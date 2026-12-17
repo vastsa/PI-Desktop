@@ -24,10 +24,11 @@ callbacks, key collisions, batching, permission failures and cancellation.
 
 After `pnpm build:js`, run `pnpm test:e2e:plugin-slot-history --base origin/main`.
 Use a trusted local Git ref for `--base`, or omit it for candidate-only checks.
-The benchmark extracts that revision's renderer and Plugin SDK sources into
-scratch space. Both sides run the same production React build mode, desktop
-CSS, other workspace dependencies, fixture, viewport and subscription counters
-in fresh Electron windows. It compares renderer work, not two packaged apps.
+The benchmark extracts that revision's renderer, Plugin SDK, shared contracts
+and translations into scratch space so the baseline never imports removed
+exports from the candidate. Both sides use the same production React build
+mode, desktop CSS, external dependencies, fixture, viewport and subscription
+counters in fresh Electron windows. It compares renderer work, not two packaged apps.
 
 | Running session | Loaded messages | Body tokens (`o200k_base`) | Replies |
 | --- | ---: | ---: | --- |

@@ -1656,7 +1656,7 @@
   with the rail's glyph at page scale plus — where the destination declares one
   — a single subtitle line.
 - Appearance content: page header and an **Interface** card with working
-  system/light/dark controls, then Sidebar, Radial context menu and Startup.
+  system/light/dark controls, then Sidebar, Sidebar modules and Startup.
   Behavior holds Session defaults (default mode, permission mode, Command
   shell), Sessions, Execution and Computer use; Context management has no settings card.
   Conversation holds Display and Input & links. System holds Network, Storage,
@@ -3692,6 +3692,14 @@ PowerShell-launched fixture; activation must not restore the native outline.
 - **Status**: Automated via `pnpm test:e2e:sidebar-sessions`; clock, eligibility,
   persistence and snapshot boundaries in `apps/desktop/test/session-auto-archive.test.mjs`.
 
+## E2E-Recent-sessions-fold
+
+- **Steps:** Start with project and temporary sessions and a legacy setting
+  that disallowed folding. Collapse Recent, reopen it, then reload.
+- **Expected:** Recent starts expanded with a disclosure. Collapsing removes
+  only its body. Reopening restores its page and rows, the projects below are
+  unaffected, and the fold state is not saved.
+
 ## E2E-LAYOUT-sidebar-height
 
 - **Preconditions**: Pinned sessions, Recent sessions, and Projects are visible.
@@ -3819,14 +3827,14 @@ PowerShell-launched fixture; activation must not restore the native outline.
      Behavior, Models, Instructions, Skills, MCP, Subagents, Projects, System,
      Cloud sync, Remote Hosts, Info, in four titled clusters.
   2. Visit Appearance: Interface (theme, language, font, font size, and on
-     macOS translucency), Sidebar with its two indented sub-switches, Radial
-     context menu, Startup. No network, storage, power or close-behavior card.
-  3. Visit Conversation: Display (show thinking + sub-row, transcript display +
-     sub-row, context usage, smooth streaming, inline visualizations) under one
+     macOS translucency), Sidebar with its nested count badge, Sidebar modules
+     and Startup. No network, storage, power or close-behavior card.
+  3. Visit Conversation: Display (show thinking + sub-row, two transcript layouts,
+     context usage, inline visualizations) under one
      visible caption saying presentation only, then Input & links (enter to
      send, paste threshold, link open destination).
   4. Visit Behavior: Session defaults (default mode, permission mode, command
-     shell), Sessions (Auto-archive after), Execution (infinite retry, scheduled tasks), Computer use last.
+     shell), Sessions (Auto-archive after), Execution (infinite retry), Computer use last.
   5. Visit System: Network, Storage, Power, and on Windows/Linux Close
      behavior.
   6. Search the rail for `theme`, `主题`, `proxy`, `scheduled`, `paste`, and

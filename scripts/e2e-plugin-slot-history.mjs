@@ -23,8 +23,9 @@ const temp = await mkdtemp(join(tmpdir(), "pi-slot-history-"));
 async function baselineSource() {
   const source = join(temp, "baseline");
   await mkdir(join(source, "scripts/e2e"), { recursive: true });
-  const archive = execFileSync("git", ["archive", base, "apps/desktop/src", "packages/plugin-sdk/src"],
-    { cwd: root, maxBuffer: 128 * 1024 * 1024 });
+  const archive = execFileSync("git", [
+    "archive", base, "apps/desktop/src", "packages/plugin-sdk/src", "packages/shared/src", "packages/i18n/src",
+  ], { cwd: root, maxBuffer: 128 * 1024 * 1024 });
   execFileSync("tar", ["-xf", "-", "-C", source], { input: archive });
   for (const file of ["transcript-long-history.tsx", "slot-history-data.mjs", "slot-history.mjs"]) {
     await cp(join(root, "scripts/e2e", file), join(source, "scripts/e2e", file));
@@ -40,11 +41,15 @@ async function bundle(side, source, styles) {
     define: { "process.env.NODE_ENV": '"production"', "import.meta.env": '{"DEV":false,"MODE":"production"}',
       SLOT_CANDIDATE: String(side === "candidate") },
     alias: {
-      "@pi-desktop/i18n": join(root, "packages/i18n/src/index.ts"),
+      "@pi-desktop/i18n": join(source, "packages/i18n/src"),
+      "@pi-desktop/shared": join(source, "packages/shared/src"),
       "@pi-desktop/plugin-sdk": join(source, "packages/plugin-sdk/src/index.ts"),
       react: join(modules, "react"), "react-dom": join(modules, "react-dom"),
     },
-    nodePaths: [modules, join(root, "packages/plugin-sdk/node_modules"), join(root, "node_modules")],
+    nodePaths: [
+      modules, join(root, "packages/plugin-sdk/node_modules"),
+      join(root, "packages/shared/node_modules"), join(root, "node_modules"),
+    ],
     plugins: [{ name: "worklet-url", setup(builder) {
       builder.onResolve({ filter: /\?url$/ }, ({ path, resolveDir }) => ({
         path: join(resolveDir, path.slice(0, -4)), namespace: "asset",

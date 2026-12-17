@@ -34,7 +34,7 @@ async function fixture(t) {
   };
   const s = {
     pr, pulls: [pr], runs: [run("ci", 2), run("pr-base", 1)], comments: [],
-    trigger: run("ci", 2), outputs: {}, tasks: {},
+    trigger: run("ci", 2), outputs: {}, tasks: {}, temp,
     files: [{ filename: "save.ts", changes: 1, patch: "@@ -1 +1 @@\n+save()" }],
   };
   const api = {
@@ -91,23 +91,27 @@ async function fixture(t) {
     const events = [
       { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Not the final review" }] } },
       { type: "message_end", message: { role: "toolResult", toolName: "review_repo", isError: false, details:{operation:options?.operation ?? "read"}, content: [{ type: "text", text: "untrusted tool output" }] } },
-      { type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "private" }, { type: "text", text }] } },
+      { type: "message_end", message: { role: "assistant", stopReason: options?.stopReason ?? "stop", content: [{ type: "thinking", thinking: "private" }, { type: "text", text }] } },
     ];
     await writeFile(file, JSON.stringify(events));
     return {STAGE:stage, RUNNER_TEMP:temp, EXECUTION_FILE:file, CONCLUSION:"success", USAGE:usage,...options};
   }
   s.execute = async (override = {}) => {
     for (const stage of JSON.parse(s.outputs.stages)) {
-      await reports.prepareStage(api.core, stage, temp);
-      const task = await readFile(join(temp, "task.txt"), "utf8");
-      s.tasks[stage] = task;
-      assert.ok(task.startsWith(reports.promptFor(stage)));
-      assert.ok(task.includes("untrusted data"));
-      await reports.saveStage(await execution(stage, override[stage]?.text ?? report[stage], override[stage]));
+      await s.inspect(stage, override[stage]);
     }
     await reports.prepareSummary(api.core, temp);
     return readFile(join(temp, "summary.txt"), "utf8");
   };
+  s.inspect = async (stage, options) => {
+    await reports.prepareStage(api.core, stage, temp, s.outputs.size);
+    const task = await readFile(join(temp, "task.txt"), "utf8");
+    s.tasks[stage] = task;
+    assert.ok(task.startsWith(reports.promptFor(stage)));
+    assert.ok(task.includes("untrusted data"));
+    return reports.saveStage(await execution(stage, options?.text ?? report[stage], options));
+  };
+  s.runId = id => { api.context.runId = id; };
   s.publish = async (changes = {}) => review.publish(api, {
     ...await execution("summary", changes.text ?? Object.values(report).join("\n")), PR_NUMBER: s.outputs.number,
     REPORT_DIR:temp, CI_RUN:s.outputs.ci,
@@ -307,6 +311,137 @@ test("listing changes without opening source cannot pass as a repository review"
   assert.match(state.comments[0].body,/Incomplete stages.*security/);
 });
 
+test("a large review budgets exploration by stage and keeps a separate final answer", async context => {
+  const state = await fixture(context);
+  await state.prepare();
+  assert.equal(state.outputs.size, "small");
+  state.files[0].changes = 26000;
+  await state.prepare();
+  assert.equal(state.outputs.size, "large");
+  await state.execute();
+  assert.match(state.tasks.data, /64 exploration turns/);
+  assert.match(state.tasks.docs, /32 exploration turns/);
+  assert.match(state.tasks.security, /start.*limit/);
+  assert.match(state.tasks.correctness, /stop early/i);
+  assert.equal(state.outputs.max_turns, "34");
+});
+
+test("size boundaries and burst limits do not force a continuation on cancelled or failed turns", async context => {
+  const { registerBudget, reviewSize, reviewBudget } = await import("./pi-review-budget.mjs");
+  const files = count => Array.from({length:count}, () => ({changes:1}));
+  for (const [count, size] of [[10,"small"],[11,"medium"],[60,"medium"],[61,"large"]]) {
+    assert.equal(reviewSize(files(count)), size);
+  }
+  for (const [changes, size] of [[500,"small"],[501,"medium"],[4000,"medium"],[4001,"large"]]) {
+    assert.equal(reviewSize([{changes}]), size);
+  }
+  assert.throws(() => reviewBudget("../other", "small"));
+  assert.throws(() => reviewBudget("security", "constructor"));
+  const state = await fixture(context);
+  const toolSets = [];
+  const handlers = {};
+  const pi = {on(name, handler) {handlers[name] = handler;}, setActiveTools(tools) {toolSets.push(tools);}};
+  for (const outcome of ["aborted", "error", "completed"]) {
+    registerBudget(pi, {stage:"docs", size:"small", dir:state.temp});
+    const result = await handlers.turn_end({outcome, entries:[], message:{}, toolResults:Array(24).fill({})});
+    if (outcome === "completed") assert.match(result.entries[0].content, /final.*Markdown/i);
+    else assert.equal(result, undefined);
+  }
+  assert.deepEqual(toolSets, [[]]);
+});
+
+test("Pi closes tools before the final answer and keeps only measured progress on timeout", async context => {
+  const { registerBudget, reviewBudget } = await import("./pi-review-budget.mjs");
+  const state = await fixture(context);
+  state.pr.title = "修复导出";
+  await state.prepare();
+  let now = 1000;
+  const handlers = {};
+  const toolSets = [];
+  const pi = {on(name, handler) {handlers[name] = handler;}, setActiveTools(tools) {toolSets.push(tools);}};
+  registerBudget(pi, {stage:"security", size:"small", dir:state.temp, now:() => now});
+  const event = {outcome:"completed", entries:[], message:{role:"assistant", usage:JSON.parse(usage), content:[{type:"thinking",thinking:"private"}]},
+    toolResults:[{toolName:"review_repo",isError:false,details:{operation:"read"},content:[{type:"text", text:"never publish this"}]}]};
+  assert.equal(await handlers.turn_end(event), undefined);
+  now += 41 * 60_000;
+  const finish = await handlers.turn_end(event);
+  assert.deepEqual(toolSets,[[]]);
+  assert.match(finish.entries.at(-1).content, /final.*Markdown/i);
+  assert.equal(await handlers.turn_end({...event,toolResults:[]}), undefined);
+  assert.deepEqual(toolSets,[[]]);
+  const progress = await readFile(join(state.temp,"security-progress.json"), "utf8");
+  assert.doesNotMatch(progress, /private|never publish/);
+  const summary = await state.execute({security:{CONCLUSION:"failure",EXECUTION_FILE:"",USAGE:"",STARTED_AT:"1000"},
+    data:{stopReason:"length",text:"Discard truncated output"}});
+  assert.doesNotMatch(summary,/Discard truncated|never publish/);
+  await state.publish({text:"请核对剩余路径。"});
+  const body = state.comments[0].body;
+  assert.match(body, /安全.*超时/);
+  assert.match(body, /数据.*输出上限/);
+  assert.match(body, /安全\*.*300.*435/);
+  assert.doesNotMatch(body, /never publish|private|Discard truncated/);
+  assert.ok(state.failure);
+  assert.ok(reviewBudget("security","small") < reviewBudget("security","medium"));
+});
+
+test("the turn limit handles parallel batches, does not count them as separate turns and never extends a final response", async context => {
+  const { registerBudget, reviewBudget } = await import("./pi-review-budget.mjs");
+  const state = await fixture(context);
+  const handlers = {};
+  const toolSets = [];
+  const pi = {on(name, handler) {handlers[name] = handler;}, setActiveTools(tools) {toolSets.push(tools);}};
+  registerBudget(pi, {stage:"docs",size:"small",dir:state.temp});
+  const total = reviewBudget("docs", "small");
+  const event = {outcome:"completed",entries:[],message:{role:"assistant"},toolResults:[{},{}]};
+  for (let turn = 1; turn < total; turn++) await handlers.turn_end(event);
+  assert.deepEqual(toolSets,[]);
+  assert.match((await handlers.turn_end(event)).entries.at(-1).content,/final.*Markdown/i);
+  assert.deepEqual(toolSets,[[]]);
+  assert.equal(await handlers.turn_end({...event,toolResults:[]}),undefined);
+  await state.prepare();
+  await state.execute();
+  await state.publish();
+  assert.match(state.comments[0].body,/docs.*budget/i);
+  assert.ok(!state.failure);
+});
+
+test("no valid inspection reports means no paid summary and no synthetic verdict", async context => {
+  const state = await fixture(context);
+  await state.prepare();
+  await state.execute(Object.fromEntries(Object.keys(report).map(stage => [stage,{CONCLUSION:"failure"}])));
+  assert.equal(state.outputs.has_reports, "false");
+  await state.publish({text:"Everything passed"});
+  assert.doesNotMatch(state.comments[0].body,/Everything passed/);
+  assert.match(state.comments[0].body,/Incomplete stages/);
+  assert.ok(state.failure);
+});
+
+test("a failed-job retry reuses successful reports and updates only its own incomplete review", async context => {
+  const state = await fixture(context);
+  await state.prepare();
+  await state.execute({docs:{CONCLUSION:"failure"}});
+  await state.publish({text:"Partial result"});
+  const original = state.comments[0].body;
+  const retry = {GITHUB_RUN_ATTEMPT:"2", text:"Recovery\n\n" + "Evidence\n\n".repeat(6800) + "Last point"};
+  await state.publish(retry);
+  assert.equal(state.comments[0].body,original);
+  assert.equal(await state.inspect("docs", {text:"Recovered documentation review"}),true);
+  state.runId(89);
+  await state.publish(retry);
+  assert.equal(state.comments[0].body,original);
+  state.runId(88);
+  await state.publish({...retry, BASE_SHA:"e".repeat(40)});
+  assert.equal(state.comments[0].body,original);
+  await state.publish(retry);
+  assert.equal(state.comments.length,2);
+  assert.match(state.comments[0].body,/Recovery/);
+  assert.match(state.comments[1].body,/Last point/);
+  assert.doesNotMatch(state.comments[1].body,/Incomplete stages|pi-review-retry/);
+  await state.publish({...retry,text:"duplicate"});
+  assert.equal(state.comments.length,2);
+  assert.match(state.comments[0].body,/Recovery/);
+});
+
 test("#2965 cannot substitute the idle composer for unobserved suggestion actions", async context => {
   const state = await fixture(context);
   state.files = [{filename:"apps/desktop/src/features/chat/composer/plugins/suggestion-controls.tsx",
@@ -439,7 +574,12 @@ test("the review tool examines pinned Git objects without reading the worktree o
   assert.throws(() => query({operation:"diff",path:".env"}), /restricted/i);
   assert.match(query({operation:"diff",path:"feature.ts"}), /\+export.*return 42/);
   assert.match(query({operation:"read",path:"feature.ts"}), /return 42/);
-  assert.match(query({operation:"read",path:"caller.ts"}), /start=201/);
+  assert.match(query({operation:"read",path:"caller.ts"}), /start=161/);
+  const window = query({operation:"read",path:"caller.ts",start:10,limit:3});
+  assert.match(window,/^10: .*\n11: .*\n12: .*\n\[More results: repeat with start=13\]$/);
+  assert.match(query({operation:"search",query:"callFeature"}), /start=21/);
+  assert.match(query({operation:"search",query:"callFeature",start:21,limit:1}), /caller.ts:21:.*\n\[More results: repeat with start=22\]/);
+  for (const limit of [0,201,1.25,"10"]) assert.throws(() => query({operation:"read",path:"caller.ts",limit}));
   assert.match(query({operation:"read",path:"caller.ts",start:201}), /262: const key = `part\\0other`/);
   assert.throws(() => query({operation:"read",path:"binary"}), /Binary/);
   assert.doesNotMatch(query({operation:"read",revision:"base",path:"feature.ts"}), /return 42/);
@@ -483,8 +623,8 @@ test("a shorter retry retires only stale bot parts for this head before marking 
   assert.equal(await state.prepare(), "123");
   state.failCleanup = false;
   await state.publish({text:"Short review"});
-  assert.deepEqual(state.comments.slice(0, -1), others);
-  assert.match(state.comments.at(-1).body, /Short review/);
+  assert.deepEqual(state.comments.slice(1), others);
+  assert.match(state.comments[0].body, /Short review/);
   assert.equal(await state.prepare(), undefined);
 });
 
@@ -605,6 +745,10 @@ test("workflow contracts preserve permission gates, only execute trusted code, a
   assert.doesNotMatch(mention, /allowed_non_write_users|allowed_bots|^ +prompt:/m);
   assert.match(automatic, /no_tools: "true"/);
   assert.match(automatic, /allowed_tools: "review_repo"/);
+  assert.match(automatic, /inspect:[\s\S]*timeout-minutes: 60/);
+  assert.match(automatic, /id: pi\n +timeout-minutes: 50/);
+  assert.match(automatic, /max_turns: .*steps.model.outputs.max_turns/);
+  assert.match(automatic, /if: steps.model.outputs.has_reports == 'true'/);
   assert.match(automatic, /--no-extensions .*--no-context-files .*pi-review-repository/);
   assert.doesNotMatch(automatic, /structured_output|json_schema|REPORTS:|allowed_tools: .*bash/);
   assert.match(automatic, /ref: \$\{\{ github.sha \}\}/);

@@ -46,73 +46,18 @@ test("totalRunningProjects counts groups with live work, not sessions", () => {
   assert.equal(totalRunningProjects([running, waiting, idle]), 2);
 });
 
-test("affordances default off so a fresh install shows a clean sidebar", () => {
-  const off = { badge: false, rail: false, railCount: false };
-  assert.deepEqual(resolveSidebarRunningAffordances(undefined), off);
-  assert.deepEqual(resolveSidebarRunningAffordances({}), off);
-  assert.deepEqual(resolveSidebarRunningAffordances(null), off);
-});
-
-test("the master switch gates both sub-switches", () => {
-  // Sub-switches left on, master off: everything is off.
-  assert.deepEqual(
-    resolveSidebarRunningAffordances({
-      sidebarRunningIndicators: false,
-      sidebarRunningBadge: true,
-      sidebarRunningRail: true,
-    }),
-    { badge: false, rail: false, railCount: false },
-  );
-  // Master off by absence (default), sub-switches on: still off.
-  assert.deepEqual(
-    resolveSidebarRunningAffordances({
-      sidebarRunningBadge: true,
-      sidebarRunningRail: true,
-    }),
-    { badge: false, rail: false, railCount: false },
-  );
-});
-
-test("each sub-switch turns off independently while the master stays on", () => {
-  assert.deepEqual(
-    resolveSidebarRunningAffordances({
-      sidebarRunningIndicators: true,
-      sidebarRunningBadge: false,
-      sidebarRunningRail: true,
-    }),
-    { badge: false, rail: true, railCount: true },
-  );
-  assert.deepEqual(
-    resolveSidebarRunningAffordances({
-      sidebarRunningIndicators: true,
-      sidebarRunningBadge: true,
-      sidebarRunningRail: false,
-    }),
-    { badge: true, rail: false, railCount: false },
-  );
-});
-
-test("both sub-switches on leave a single set of numbers", () => {
-  // The reported duplicate: badge and rail both on printed the same running
-  // count twice, side by side, because the rail's figures are the badge's
-  // stand-in rather than an addition to it.
-  assert.deepEqual(
-    resolveSidebarRunningAffordances({
-      sidebarRunningIndicators: true,
-      sidebarRunningBadge: true,
-      sidebarRunningRail: true,
-    }),
-    { badge: true, rail: true, railCount: false },
-  );
-  // The rail is on without the badge: its figures carry the count instead.
-  assert.deepEqual(
-    resolveSidebarRunningAffordances({
-      sidebarRunningIndicators: true,
-      sidebarRunningBadge: false,
-      sidebarRunningRail: true,
-    }),
-    { badge: false, rail: true, railCount: true },
-  );
+test("the master gates mutually exclusive badge and compact counts", () => {
+  for (const sidebarRunningIndicators of [undefined, false, true]) {
+    for (const sidebarRunningBadge of [undefined, false, true]) {
+      const settings = { sidebarRunningIndicators, sidebarRunningBadge };
+      const expected = {
+        badge: sidebarRunningIndicators === true && sidebarRunningBadge !== false,
+        railCount: sidebarRunningIndicators === true && sidebarRunningBadge === false,
+      };
+      assert.deepEqual(resolveSidebarRunningAffordances(settings), expected);
+      assert.deepEqual(resolveSidebarRunningAffordances({ ...settings, sidebarRunningRail: false }), expected);
+    }
+  }
 });
 
 test("the sidebar renders both affordances from the resolved switches", async () => {
@@ -129,12 +74,9 @@ test("the sidebar renders both affordances from the resolved switches", async ()
   );
   assert.match(sidebar, /const runSummary = summarizeProjectRuns\(/);
   assert.match(sidebar, /showRunBadge \? <ProjectRunBadge summary=\{runSummary\} \/>/);
-  assert.match(sidebar, /showRunRail \? <ProjectRunRail summary=\{runSummary\} \/>/);
+  assert.doesNotMatch(sidebar, /ProjectRunRail|has-run-rail/);
   assert.match(sidebar, /\{entry\.name\}<\/span>[\s\S]{0,220}ProjectRunBadge/);
-  // The rail's count is the badge's stand-in, so the header must gate it on the
-  // exclusive flag instead of the rail switch.
   assert.match(sidebar, /showRunCount \? <ProjectRunCount summary=\{runSummary\} \/>/);
-  assert.doesNotMatch(sidebar, /showRunRail \? <ProjectRunCount/);
 });
 
 test("remote project groups carry the same affordances", async () => {
@@ -143,10 +85,9 @@ test("remote project groups carry the same affordances", async () => {
     "utf8",
   );
   assert.match(remote, /summarizeProjectRuns\(sessions, runningSessions, pendingPermissions\)/);
-  assert.match(remote, /showRunRail \? <ProjectRunRail summary=\{runSummary\} \/>/);
+  assert.doesNotMatch(remote, /ProjectRunRail|has-run-rail/);
   assert.match(remote, /showRunBadge \? <ProjectRunBadge summary=\{runSummary\} \/>/);
   assert.match(remote, /showRunCount \? <ProjectRunCount summary=\{runSummary\} \/>/);
-  assert.doesNotMatch(remote, /showRunRail \? <ProjectRunCount/);
 });
 
 test("both affordance colours resolve through theme tokens", async () => {

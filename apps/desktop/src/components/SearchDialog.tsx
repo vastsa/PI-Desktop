@@ -12,7 +12,7 @@ import { searchSettings, type SettingsSearchHit } from "../lib/settings-search";
 import { useSessionSearch, useSessionSearchState } from "../hooks/use-session-search";
 import { SearchHighlight } from "./SearchHighlight";
 import { SearchSessionResults, type SearchRow } from "./SearchSessionResults";
-import type { SessionSummary, CommandItem } from "@pi-desktop/shared";
+import { sidebarModuleVisible, type SessionSummary, type CommandItem } from "@pi-desktop/shared";
 import type { SessionMeta } from "../lib/sidebar-preferences";
 import {
   IconAt,
@@ -89,7 +89,7 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   // Settings search mirrors the rail: developer-only destinations stay out of
   // the result list while developer mode is off.
   const developerMode = useAppStore((s) => s.settings?.developerMode === true);
-  const scheduledTasksEnabled = useAppStore((s) => s.settings?.scheduledTasksEnabled !== false);
+  const showScheduled = useAppStore((state) => sidebarModuleVisible(state.settings?.sidebarModules, "scheduled"));
 
   const query = useSessionSearchState((state) => state.query);
   const setQuery = useSessionSearchState((state) => state.setQuery);
@@ -211,9 +211,9 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
     const q = query.trim().toLowerCase();
     if (!q) return [];
     return PAGE_ENTRIES.filter((entry) =>
-      (entry.page !== "scheduled" || scheduledTasksEnabled) &&
+      (entry.page !== "scheduled" || showScheduled) &&
       t(entry.labelKey).toLowerCase().includes(q));
-  }, [query, t, scheduledTasksEnabled]);
+  }, [query, t, showScheduled]);
 
   const settingsHits = useMemo<SettingsSearchHit[]>(
     () =>

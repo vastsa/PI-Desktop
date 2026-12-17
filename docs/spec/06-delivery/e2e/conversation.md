@@ -2368,55 +2368,15 @@ this does not claim an installed full-app settings journey.
   `chat-context-menu-items.test.mjs`, `chat-context-menu-surface.test.mjs`);
   full UI scenario Draft
 
-## E2E-CHAT-radial-background-menu: Radial menu on the empty transcript background
+## E2E-CHAT-background-menu: Conversation menu on the empty transcript background
 
-- **Preconditions**: Settings → Appearance → Radial context menu is available. A
-  session has a completed user prompt, a completed assistant answer, and enough
-  history to scroll.
-- **Steps**: 1) With the switch off, right-click empty space below the last
-  turn and confirm the vertical conversation menu. 2) Turn the switch on and
-  right-click the same space; inspect the four sectors and their at-rest
-  icon-and-label stacks. 3) Move the pointer through each sector and click
-  Copy conversation; reopen, press the right button over a sector and release
-  it there, and confirm the action runs. 4) Set Up to Copy last
-  answer and Right to Leave empty, then reopen the ring. 5) Click the hub
-  without moving, then reopen and press Escape; repeat with an outside click,
-  a scroll, and a window resize; reopen and right-press on a sector, then
-  release over the hub and confirm nothing runs. 6) Reopen with Shift+F10, walk
-  the sectors with the arrow keys, and run one with Enter. 7) Restart the app,
-  confirm the switch and the four directions persist, then write an unknown
-  action for one direction into the settings file and confirm that direction
-  resolves to its default.
-- **Expected**: With the switch off the vertical menu opens unchanged. With it
-  on, a four-sector ring centred on the pointer replaces it and stays fully
-  inside the window near an edge. Every sector shows its action's icon and
-  label before any hover; the sector under the pointer highlights as a filled
-  sector, with no focus rectangle over it. Clicking runs that action, closes
-  the ring, and shows the usual toast where the action copies. A right-press
-  started while the ring is open runs the sector it is released on; releasing
-  over the hub dismisses without running, and the release trailing the
-  right-click that opened the ring runs nothing. A **Leave empty** direction renders a disabled sector and
-  runs nothing; Copy last answer is disabled until an answer exists.
-  Open browser reveals the work panel on a blank browser tab, the work panel
-  direction toggles — it reads Open work panel while the panel is collapsed and
-  Close work panel while it is open, and the second click closes it — and Open
-  project folder opens the session's project in the OS file manager and is
-  disabled for a session without one. A click on
-  the hub, an outside press, Escape, Tab, scroll, and resize all dismiss the
-  ring without running anything. Arrow keys move the highlight and Enter runs
-  the highlighted action. The switch and the four directions survive a restart,
-  and an unknown stored action falls back to that direction's default. Message
-  rows, links, file references, the sidebar, and the work panel keep their
-  vertical menus.
-- **Specs linked**: `04-ux/09-interaction-patterns.md` §1.11,
-  `04-ux/06-settings-ia.md`
-- **Acceptance**: C (chat stream), Quality
-- **Milestone**: M5
-- **Status**: Chromium component check (`node scripts/e2e-radial-menu.mjs`:
-  at-rest sector labels, pointer highlight, click/hub/disabled/Escape paths,
-  the right-press marking release paths, arrow-key focus, and viewport
-  clamping) plus unit coverage (`radial-menu.test.mjs`,
-  `settings-roundtrip.test.mjs`); full desktop journey Draft
+- **Steps:** Right-click the empty transcript, a message, a link and a file
+  reference, including after loading settings from a version with a custom menu.
+- **Expected:** The background opens the vertical menu with copy conversation,
+  select text, scroll to top and return to latest. Other targets retain their
+  own menus. No alternate menu or menu settings are offered.
+- **Coverage:** `pnpm test:e2e:transcript`, `chat-context-menu-items.test.mjs`,
+  `chat-context-menu-surface.test.mjs` and `scheduled-settings.test.mjs`.
 
 ## E2E-CHAT-delete-turn-preserves-other-live-outputs
 
@@ -4728,7 +4688,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
 - **Preconditions:** A turn with progress paragraph A, multiple searches plus
   thinking, progress paragraph B, multiple commands plus thinking, and a final
   answer; the `Show thinking` preference on and off; the `Transcript display`
-  preference at Flat, Commands first, and Fully folded; a restart with saved
+  preference at Commands first and Fully folded; a restart with saved
   settings; legacy message-level transcript search targets.
 - **Steps:** In Commands first and Fully folded, start with an expanded current
   group. Advance past a progress paragraph into another group while the turn is
@@ -4740,8 +4700,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   and finished reasoning row starts folded, and that each header names the actions
   it contains plus the call count
   (`搜索并读取文件 · 12 次操作`). Confirm tool and search payloads stay closed.
-  Turn `Auto-fold finished groups` off and confirm every settled group opens
-  whatever its size, then turn it back on; turn `Auto-fold finished thinking`
+  Turn `Auto-fold finished thinking`
   off and confirm every reasoning row opens, then turn it back on. On a second
   turn, explicitly
   open a completed group and confirm the choice survives subsequent updates; then
@@ -4751,11 +4710,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   splits a group. In Commands first, confirm `Bash`/run rows render as standalone
   rows beside the groups, that a normal assistant progress message or a command
   ends the current group, adjacent calls stay separate, and only the reasoning
-  row the turn is still streaming is expanded. In Flat, confirm no nested
-  activity group renders, that `Auto-fold finished groups` is absent from AI
-  settings, and the outer
-  disclosure lists tools, commands, thinking and progress in transcript order,
-  and tool details stay collapsed. In every mode confirm the turn renders exactly
+  row the turn is still streaming is expanded. In both modes confirm the turn renders exactly
   one outer disclosure and that closing it hides, then reopening restores, the
   rows under it. Stream one partial reasoning block, then finish it and send
   several more blocks inside the same 100 ms window. Inspect the header at the
@@ -4777,16 +4732,14 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   singleton segment, literal-final-item leaf selection, failure/denial/recovery,
   retained-pane remounts, run rows keeping their details closed until opened, and
   a legacy search reveal.
-  In AI settings, check the display selector in English and Simplified Chinese
+  In Conversation settings, check the display selector in English and Simplified Chinese
   at 800px, 1000px, and 1440px window widths with 100% and 150% font scales.
-  Select all three values and verify each remains visibly selected and saved.
+  Select both values and verify each remains visibly selected and saved.
 - **Expected:** A turn renders exactly one process disclosure containing every
   pre-answer row, leaving the final answer, assistant errors, stopped trailing
   text and pending actions outside it; when no final answer text exists, the
   process header and those error or pending-action surfaces remain. An untouched
-  process closes at completion. In Flat there are no nested activity groups, and
-  active tools, commands, thinking and progress rows follow transcript order with
-  tool details collapsed. In Commands first, `Bash`/run rows are standalone
+  process closes at completion. In Commands first, `Bash`/run rows are standalone
   beside the groups, adjacent calls stay separate, and a normal assistant
   progress message or a command ends a group, so the middle progress paragraph
   and each command start a new group. In Fully folded (the default), run rows
@@ -4799,7 +4752,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   live turn is still streaming starts
   expanded when `Show thinking` is on, and a group does not inherit open state
   from the reasoning inside it, so folding a group hides expanded reasoning.
-  Turning off `Auto-fold finished groups` opens every settled group; turning off
+  Turning off
   `Auto-fold finished thinking` opens every rendered reasoning row. A settled
   group's header names the actions it contains, capped at three with "and more",
   and appends the operation count as its own non-truncating token; reasoning is
@@ -4832,11 +4785,11 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   group that own the named message once per request; item-level targeting is not
   part of this change, and reasoning hidden by the preference stays hidden until
   the user turns `Show thinking` on. A saved `transcriptDisplayMode` survives
-  restart and an absent or unknown value resolves to Fully folded; saved
+  restart and a missing, retired `flat` or unknown value resolves to Fully folded; saved
   `showThinking` survives restart, and an absent value falls back to the legacy
   `thinkingDisplayMode` (`compact` hides, `detailed`/unknown/absent shows).
-  The Settings selector grows to its labels beyond the standard 240px field
-  cap. Option labels remain single-line and unclipped; the control and whole
+  Stream a reply with and without reduced motion. Only the latter releases
+  text progressively; both show the full answer on completion. Option labels remain single-line and unclipped; the control and whole
   options wrap only as needed, preserving the title/help space and preventing
   horizontal row overflow. Wide windows keep the title and control inline.
 - **Validation scope for the 2026-09-20 change:** Nested disclosure and activity

@@ -174,14 +174,13 @@ being fetched on every subsequent poll.
 
 - **Preconditions:** Candidate Desktop, Host and reused local dependencies;
   isolated profile/data/project and the local scheduled-model fixture.
-- **Steps:** With a saved task, open Settings → Behavior, observe the default-on
-  Scheduled tasks switch, turn it off, return to the app and search.
-  Reload the renderer, verify the saved off state, re-enable and run the task.
-- **Expected:** The footer and page-search entry disappear while off; the
-  settings row remains searchable. New runs are rejected, task configuration
-  and history survive, reload preserves the choice and re-enabling restores
-  the same task and normal execution. Host tests also cover due admission,
-  stale tools, restart and completion of an already-admitted run while off.
+- **Steps:** With a saved task, hide Scheduled under Appearance → Sidebar
+  modules, search, reload, restore the entry and run the same task.
+- **Expected:** Only the sidebar and page search entries disappear; the module
+  switch remains searchable. The hidden state survives reload. Tasks and run
+  history are unchanged. Even with a legacy global opt-out, the Host still
+  admits due tasks, exposes tools and permits manual runs subject to normal
+  policy. Paused tasks remain paused. Retired writes fail atomically.
 - **Coverage:** `node scripts/e2e-scheduled.mjs --settings-switch-only`,
   `apps/desktop/test/scheduled-settings.test.mjs`, Host scheduled settings tests.
 - **Specs:** `04-ux/06-settings-ia.md`, `04-ux/01-ui-ia.md` §3.3.

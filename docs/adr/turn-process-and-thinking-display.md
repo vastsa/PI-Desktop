@@ -2,8 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-09-17
-- Amended: 2026-10-22, 2026-11-04, 2026-12-04
-- Issues: #510, #461, #1806, #2094, #2690
+- Amended: 2026-10-22, 2026-11-04, 2026-12-04, 2026-12-16
+- Issues: #510, #461, #1806, #2094, #2690, #2967
 - Amends: D071, [ADR 0242](0242-delta-only-streaming-updates.md)
 
 ## Context
@@ -29,7 +29,7 @@ the turn completes; without final text the header and its error or pending-actio
 surfaces stay visible.
 
 `AppSettings.transcriptDisplayMode` decides grouping inside the disclosure:
-`flat`, `command-first`, or `fully-folded`, with absent or unknown values
+`command-first` or `fully-folded`, with absent, retired or unknown values
 resolving to `fully-folded` (the v0.20.0 layout).
 
 - `fully-folded`: contiguous activity forms ordinary groups — one contiguous
@@ -38,10 +38,8 @@ resolving to `fully-folded` (the v0.20.0 layout).
 - `command-first`: groups still render, but every `Bash`/run alias becomes a
   standalone row beside them, closed until opened; a progress message and a
   command both end the current group.
-- `flat`: no nested groups; the disclosure lists tools, commands, thinking, and
-  progress in transcript order with tool details collapsed.
 
-In the first two modes a group appears only with at least two visible items under
+In both modes a group appears only with at least two visible items under
 the current thinking preference; a singleton uses its item disclosure. Deprecated
 `keepCommandsExpanded` still loads from persisted settings, is hidden from
 Settings, is not read for rendering, and new writes store
@@ -50,15 +48,10 @@ Settings, is not read for rendering, and new writes store
 The 2026-11-04 amendment (#2094) replaced the earlier settled defaults (small
 groups and Thinking rows stayed open). A settled turn now folds both levels: its
 activity groups and every non-streaming Thinking row start closed, so expanding a
-finished turn reads as a list of headings. Two opt-outs carry the choice.
-`autoCollapseSettledGroups` (`Auto-fold finished groups`) folds settled groups
-whatever their size; when off, every settled group stays open — the four-item tier
-is retired, because a switch labelled auto-collapse must not still collapse
-something. `autoCollapseThinking` (`Auto-fold finished thinking`) folds completed
-reasoning; when off, rendered reasoning rows stay open. Each is a sub-row of the
-setting that gates it (`Show thinking`, and a non-flat `Transcript display`), and
-hiding a sub-row never writes a value, so the stored choice survives toggling the
-parent. The group no longer inherits open state from contained reasoning: closing
+finished turn reads as a list of headings. The #2967 amendment removes the
+parallel ungrouped layout and the group opt-out: a finished group always has the
+same default, independent of its size. Only `autoCollapseThinking` remains an
+opt-out, nested under `Show thinking`. Hiding it preserves the choice. The group no longer inherits open state from contained reasoning: closing
 hides expanded reasoning, reopening restores each row's own answer. Folding
 follows the group rather than the whole turn: once a group is no longer current
 and has no running tool, search or delegation, an untouched group can fold
@@ -116,8 +109,8 @@ reasoning hidden by the preference stays hidden until `showThinking` is on, and
 errors, stopped partial answers, and pending permission/question/plan/goal
 decisions stay outside hidden process content and reachable without expanding it.
 
-Settings → AI → Defaults exposes `Show thinking` (optional `showThinking`) and
-`Transcript display` (`Flat`, `Commands first`, `Fully folded`, optional
+Settings → Conversation exposes `Show thinking` (optional `showThinking`) and
+`Transcript display` (`Commands first`, `Fully folded`, optional
 `transcriptDisplayMode`); absent or invalid mode values resolve to `fully-folded`
 in both the renderer and the main-process normalizers. Absent or non-boolean
 `showThinking` falls back to legacy `thinkingDisplayMode`: `compact` hides
@@ -136,7 +129,7 @@ double-count delegate work, and never treat a failed child as a failed turn.
   preference, and reopening a turn restores group defaults and explicit choices.
 - With `showThinking` off only the live whole-run shimmer remains; stored reasoning
   reappears when it is re-enabled.
-- `transcriptDisplayMode` keeps three layouts with the released `fully-folded`
+- `transcriptDisplayMode` keeps two layouts with the released `fully-folded`
   default, and reading the mode while rendering repaints immediately.
 - The header answers "how did this turn end up" in one line; echoing the current
   command was removed because it pushed the counts off the row.

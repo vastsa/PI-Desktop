@@ -1061,24 +1061,18 @@ is not duplicated inside an ordinary group. With **Single rows**, each `Task`
 becomes a compact card in the process. `command-first` keeps those groups but lifts every
 `Bash`/run alias into a standalone row beside them: adjacent calls stay separate,
 a row's detail stays closed until the user opens it, and a normal assistant
-progress message or a command ends the current group. `flat` renders no nested
-activity groups; the outer disclosure lists tools, commands, thinking and
-progress rows in transcript order. In `command-first` and `fully-folded`, a group
+progress message or a command ends the current group. In both layouts, a group
 header appears only when at least two items are visible under the current
 thinking preference; a singleton uses its item disclosure directly, and hidden
-thinking never creates an empty wrapper. All three modes render exactly one
+thinking never creates an empty wrapper. Both modes render exactly one
 top-level process disclosure and change neither what a tool received nor what is
 stored.
 
-`Auto-fold finished groups` (`autoCollapseSettledGroups`, on by default) folds
-an untouched group when it is no longer current and has no live work, even while
-its turn continues. The current group and groups with running tools, searches,
-or delegations stay open by default. Turning the switch off leaves finished
-groups open regardless of size. `Auto-fold finished thinking`
-(`autoCollapseThinking`, on by default) keeps only reasoning the live turn is
-still streaming expanded. Each switch is a sub-row of the setting that gates it
-(`Show thinking`, and a non-flat `Transcript display`), it disappears with that
-parent, and hiding it never rewrites the stored value. A group does not inherit
+An untouched group folds when it is no longer current and has no live work,
+even while its turn continues. The current group and groups with running tools,
+searches or delegations stay open by default. `Auto-fold finished thinking`
+(`autoCollapseThinking`, on by default) keeps only streaming reasoning expanded.
+It is nested under `Show thinking`; hiding it preserves its stored value. A group does not inherit
 open state from its reasoning: folding a group hides expanded reasoning inside
 it. Explicit user choices remain authoritative, and focus or text selection
 in the group temporarily defers automatic folding. The group header
@@ -1833,7 +1827,7 @@ by current eligibility.
   a temporary conversation appears only in Recent. Recent opens with one page —
   ten roots unless Appearance → Sidebar sets another page size (3–50) — and
   Load more appends that same number of roots per click. The section header is
-  its fold control (#2706 / #2811): a folded section renders no rows at all,
+  always a fold control and starts expanded; a folded section renders no rows at all,
   and its sessions stay reachable from their project groups. In Recent and
   each project, group eligible reciprocal creator/worker links before
   pagination: all children of
@@ -2742,14 +2736,10 @@ contiguous tool/search/thinking segment between ordinary progress paragraphs
 becomes an ordinary processing group only when it has two or more visible items
 under the current thinking preference, and `Bash`/run aliases stay inside their
 group. With `command-first`, the groups remain but each `Bash`/run alias renders
-as its own row beside them, and a progress message or command ends a group. With
-`flat`, no group renders and the rows keep transcript order inside the outer
-disclosure. A singleton uses its item disclosure directly, and Task topology
+as its own row beside them, and a progress message or command ends a group. A singleton uses its item disclosure directly, and Task topology
 keeps its existing container. A Bash-only turn still has its one disclosure.
-While the turn is active, its ordinary group opens. After completion, ordinary
-groups with at most four visible items remain open; larger groups start closed,
-and Task topology groups remain open. These group defaults do not depend on the
-thinking preference. No item payload opens itself, except the display mode's
+Current or still-running groups start open. Untouched settled groups fold
+regardless of size or thinking visibility. No item payload opens itself, except the display mode's
 Thinking default: a tool, hosted-search or plan row stays a header row until the
 user opens it, whichever item of the group it is, including a Bash row whose
 detail stays closed until opened.
@@ -2781,18 +2771,15 @@ seconds when non-zero) from one hour onward. Zero-value units are omitted, so
 - The leading Lucide icon reflects the action type: file, folder, search,
   edit, terminal, web, or generic tool.
 - A multi-item group header owns elapsed time plus item and issue counts and stays
-  in the transcript after completion. Active groups stay open; after completion,
-  groups with at most four visible items and Task topology groups remain open,
-  while larger ordinary groups start closed. These defaults do not depend on the
-  thinking preference. A singleton has no group header.
+  in the transcript after completion. Only current or still-running groups
+  start open, independently of thinking visibility. A singleton has no group header.
 - Tool/search payloads stay collapsed until the user opens them; no tool/search
   row auto-opens, so a final thinking item never selects an earlier tool. With
   `Show thinking` on, streaming reasoning starts expanded in every display mode
   and finished reasoning follows `Auto-fold finished thinking`.
 - `Bash` and run rows are revealed by the turn's process disclosure. In
   `fully-folded` they sit inside their group; in `command-first` they sit at its
-  top level beside the groups with adjacent rows separate; in `flat` no groups
-  exist, so they follow transcript order inside the disclosure. They are never
+  top level beside the groups with adjacent rows separate. They are never
   siblings of the turn's process, and their details stay closed until opened.
 - The processing group spans the full available assistant column, so expanded
   result details keep a usable width even when the header or payload is short.
@@ -2888,9 +2875,7 @@ twice.
   disclosure, and a reference that matches nothing reports itself without
   opening a panel. A tool surface picks no destination of its own.
 - Click the processing header: expand/collapse only that ordered activity list.
-  Active groups stay open; after completion, ordinary groups with at most four
-  visible items and Task topology groups remain open, while larger ordinary
-  groups start closed. Opening a group does not expand every item, and sibling
+  Active groups stay open; untouched settled groups fold. Opening a group does not expand every item, and sibling
   groups remain independent.
 - Click or keyboard-activate the left rule beside expanded thinking, tool details,
   delegated work, or processing steps: collapse that owning disclosure without
@@ -3032,7 +3017,7 @@ as a conversation:
 
 - Every `Task` call in the resume chain starts its own turn: the task prompt
   is a user bubble, followed by the shared assistant process and answer.
-  Settings → Conversation controls the same three layouts, thinking visibility,
+  Settings → Conversation controls the same two layouts, thinking visibility,
   and automatic folding as in MainChat. A turn has at most one outer process,
   activity groups where the selected layout allows them, and individual tool
   and thinking details. The final answer stays outside the process. Search

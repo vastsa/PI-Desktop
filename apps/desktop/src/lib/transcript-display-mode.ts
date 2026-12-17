@@ -3,7 +3,6 @@ import type { AppSettings, TranscriptDisplayMode } from "@pi-desktop/shared";
 export type { TranscriptDisplayMode };
 
 const MODES = new Set<TranscriptDisplayMode>([
-  "flat",
   "command-first",
   "fully-folded",
 ]);
