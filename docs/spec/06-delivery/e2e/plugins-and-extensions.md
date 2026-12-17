@@ -3880,11 +3880,13 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 
 - **Preconditions**: Isolated desktop profile, local provider fixture, and an
   enabled trusted plugin with a declared v1 strategy. Start with pi-desktop.
-- **Steps**: Send an initial task. Select the plugin in Settings → Conversation,
-  send two more prompts, then select Codex style and send a fourth. Switch
-  back to pi-desktop. Inspect the fixture's requests and lifecycle log.
+- **Steps**: Send an initial task. Select the plugin in Settings → Conversation.
+  Create a new session and send two prompts there. Send two more prompts in
+  the original session, then select Codex style and send another. Switch back
+  to pi-desktop. Inspect the fixture's requests and lifecycle log.
 - **Expected**: An unselected strategy is inactive. The plugin reads bounded
-  history, reuses its own state, replaces the first task only on the wire and
+  history from the first prompt, reuses state independently in each session,
+  replaces the first task only on the wire and
   preserves each current prompt. Switching retires its scope and restores the
   original history without leaking any plugin projection. The choice is global.
   Missing strategies, invalid plans and failed writes cause zero dispatches.

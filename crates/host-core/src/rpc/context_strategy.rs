@@ -76,15 +76,14 @@ pub(super) fn append_compaction(state: &AppState, params: &Value) -> Result<Valu
     .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
     let mut transaction = None;
     if let Some(staged) = params.get("strategyState") {
-        let mut snapshot = staged.as_object().cloned().ok_or_else(invalid)?;
-        snapshot.insert("sessionId".into(), json!(session));
-        let method = if snapshot.contains_key("values") {
+        let operation = if staged.get("values").is_some() {
             transaction = Some(state.db.conn().unchecked_transaction().map_err(failed)?);
-            "contextStrategy.write"
+            CacheOp::Checkpoint
         } else {
-            "contextStrategy.validate"
+            CacheOp::Validate
         };
-        handle(state, method, &Value::Object(snapshot))?;
+        let (plugin, strategy) = authorize(state, session, staged)?;
+        cache(&state.db, session, plugin, strategy, operation, staged)?;
     }
     sessions::append_compaction(&state.db, session, &compaction).map_err(failed)?;
     if let Some(transaction) = transaction {
@@ -93,12 +92,11 @@ pub(super) fn append_compaction(state: &AppState, params: &Value) -> Result<Valu
     Ok(json!({ "ok": true }))
 }
 
-pub(super) fn handle(
+fn authorize<'params>(
     state: &AppState,
-    method: &str,
-    params: &Value,
-) -> Result<Value, JsonRpcError> {
-    let session = params["sessionId"].as_str().ok_or_else(invalid)?;
+    session: &str,
+    params: &'params Value,
+) -> Result<(&'params str, &'params str), JsonRpcError> {
     let plugin = params["pluginId"].as_str().ok_or_else(invalid)?;
     let strategy = params["strategyId"].as_str().ok_or_else(invalid)?;
     let db = &state.db;
@@ -118,6 +116,17 @@ pub(super) fn handle(
     {
         return Err(invalid());
     }
+    Ok((plugin, strategy))
+}
+
+pub(super) fn handle(
+    state: &AppState,
+    method: &str,
+    params: &Value,
+) -> Result<Value, JsonRpcError> {
+    let session = params["sessionId"].as_str().ok_or_else(invalid)?;
+    let (plugin, strategy) = authorize(state, session, params)?;
+    let db = &state.db;
     if method == "contextStrategy.history" {
         let page =
             restore::history_page(db.data_dir(), session, params["beforeItemId"].as_str(), 32)
@@ -141,7 +150,21 @@ pub(super) fn handle(
             .collect();
         return Ok(json!({"messages":messages,"hasMoreBefore":page.has_more_before}));
     }
-    cache(db, session, plugin, strategy, method, params)
+    let operation = match method {
+        "contextStrategy.read" => CacheOp::Read,
+        "contextStrategy.validate" => CacheOp::Validate,
+        "contextStrategy.write" => CacheOp::Write,
+        _ => return Err(invalid()),
+    };
+    cache(db, session, plugin, strategy, operation, params)
+}
+
+#[derive(PartialEq)]
+enum CacheOp {
+    Read,
+    Validate,
+    Write,
+    Checkpoint,
 }
 
 fn cache(
@@ -149,16 +172,20 @@ fn cache(
     session: &str,
     plugin: &str,
     strategy: &str,
-    method: &str,
+    operation: CacheOp,
     params: &Value,
 ) -> Result<Value, JsonRpcError> {
     let layout = layout::session_layout(db.data_dir(), session).map_err(failed)?;
+    let generation = layout.compaction_offsets.len();
+    let prefix = format!("{generation}:");
     let (revision, data) = db.conn().query_row(
         "SELECT revision, payload FROM context_strategy_cache WHERE session_id=?1 AND plugin_id=?2 AND strategy_id=?3 AND api_version=1",
         params![session, plugin, strategy], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))
-    ).optional().map_err(failed)?.unwrap_or_else(|| (String::new(), "{}".to_owned()));
-    if method == "contextStrategy.read" {
-        let (history, _) = layout.window_revision(None).map_err(failed)?;
+    ).optional().map_err(failed)?
+        .filter(|(revision, _)| revision.starts_with(&prefix))
+        .unwrap_or_else(|| (prefix, "{}".to_owned()));
+    if operation == CacheOp::Read {
+        let history = layout.verified_window_revision().map_err(failed)?;
         let values: Value = serde_json::from_str(&data).map_err(failed)?;
         return Ok(json!({"history":history, "revision":revision, "values":values}));
     }
@@ -168,7 +195,7 @@ fn cache(
     if params["revision"] != revision {
         return Err(invalid());
     }
-    if method == "contextStrategy.validate" {
+    if operation == CacheOp::Validate {
         return Ok(json!({"ok":true}));
     }
     let values = params["values"].as_object().ok_or_else(invalid)?;
@@ -181,8 +208,10 @@ fn cache(
     {
         return Err(invalid());
     }
+    let target = generation + usize::from(operation == CacheOp::Checkpoint);
+    let next = format!("{target}:{}", uuid::Uuid::new_v4());
     db.conn().execute("INSERT OR REPLACE INTO context_strategy_cache(session_id,plugin_id,strategy_id,api_version,revision,payload) VALUES (?1,?2,?3,1,?4,?5)",
-        params![session,plugin,strategy,uuid::Uuid::new_v4().to_string(),payload]).map_err(failed)?;
+        params![session,plugin,strategy,next,payload]).map_err(failed)?;
     Ok(json!({"ok":true}))
 }
 
@@ -281,6 +310,69 @@ mod tests {
     }
 
     #[test]
+    fn strategy_snapshots_require_verifiable_history_and_follow_its_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open_in_dir(root.path()).unwrap();
+        let session = sessions::create_session(&db, None, None, None, None, None).unwrap();
+        let call =
+            |method, params: &Value| cache(&db, &session.id, "demo", "notes", method, params);
+        assert!(call(CacheOp::Read, &Value::Null).is_err());
+        let append = |key: &str| {
+            let record = serde_json::from_value(json!({
+                "id":key,"role":"user","content":key,"createdAt":"2026-12-01T00:00:00Z"
+            }))
+            .unwrap();
+            sessions::append_message(&db, &session.id, &record, None).unwrap();
+        };
+        append("first");
+        let first = call(CacheOp::Read, &Value::Null).unwrap();
+        call(CacheOp::Validate, &first).unwrap();
+        append("second");
+        sessions::delete_message(&db, &session.id, "first").unwrap();
+        assert!(call(CacheOp::Validate, &first).is_err());
+        let fresh = call(CacheOp::Read, &Value::Null).unwrap();
+        call(CacheOp::Validate, &fresh).unwrap();
+        call(CacheOp::Write, &fresh).unwrap();
+    }
+
+    #[test]
+    fn a_synced_checkpoint_rejects_old_state_after_sqlite_rollback_and_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open_in_dir(root.path()).unwrap();
+        let session = sessions::create_session(&db, None, None, None, None, None).unwrap();
+        let id = session.id.as_str();
+        let message = serde_json::from_value(json!({
+            "id":"original","role":"user","content":"hello","createdAt":"2026-12-01T00:00:00Z"
+        }))
+        .unwrap();
+        sessions::append_message(&db, id, &message, None).unwrap();
+        let call =
+            |db: &Database, method, params: &Value| cache(db, id, "demo", "notes", method, params);
+        let mut snapshot = call(&db, CacheOp::Read, &Value::Null).unwrap();
+        snapshot["values"] = json!({"cursor":"before"});
+        call(&db, CacheOp::Write, &snapshot).unwrap();
+        let mut staged = call(&db, CacheOp::Read, &Value::Null).unwrap();
+        staged["values"] = json!({"cursor":"after"});
+        let transaction = db.conn().unchecked_transaction().unwrap();
+        call(&db, CacheOp::Checkpoint, &staged).unwrap();
+        let checkpoint = serde_json::from_value(json!({
+            "id":"checkpoint","summary":"summary","throughMessageId":"original",
+            "tokensBefore":100,"createdAt":"2026-12-01T00:01:00Z"
+        }))
+        .unwrap();
+        sessions::append_compaction(&db, id, &checkpoint).unwrap();
+        transaction.rollback().unwrap();
+        drop(db);
+        layout::invalidate(root.path(), id);
+        let reopened = Database::open_in_dir(root.path()).unwrap();
+        let clean = call(&reopened, CacheOp::Read, &Value::Null).unwrap();
+        assert_eq!(clean["values"], json!({}));
+        staged["history"] = clean["history"].clone();
+        assert!(call(&reopened, CacheOp::Write, &staged).is_err());
+        call(&reopened, CacheOp::Write, &clean).unwrap();
+    }
+
+    #[test]
     fn deleted_history_cannot_reappear_in_state_after_a_failed_index_rewrite() {
         let root = tempfile::tempdir().unwrap();
         let db = Database::open_in_dir(root.path()).unwrap();
@@ -293,21 +385,12 @@ mod tests {
             .unwrap();
             sessions::append_message(&db, id, &message, None).unwrap();
         };
-        let read = |db: &Database| {
-            cache(
-                db,
-                id,
-                "demo",
-                "notes",
-                "contextStrategy.read",
-                &Value::Null,
-            )
-            .unwrap()
-        };
+        let read =
+            |db: &Database| cache(db, id, "demo", "notes", CacheOp::Read, &Value::Null).unwrap();
         append("remove");
         let mut snapshot = read(&db);
         snapshot["values"] = json!({"note":"from removed history"});
-        cache(&db, id, "demo", "notes", "contextStrategy.write", &snapshot).unwrap();
+        cache(&db, id, "demo", "notes", CacheOp::Write, &snapshot).unwrap();
         append("keep");
         let saved = read(&db);
         assert_eq!(saved["values"], snapshot["values"]);
@@ -335,7 +418,7 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, "keep");
         assert_eq!(read(&db)["values"], json!({}));
-        assert!(cache(&db, id, "demo", "notes", "contextStrategy.write", &saved).is_err());
+        assert!(cache(&db, id, "demo", "notes", CacheOp::Write, &saved).is_err());
     }
 
     #[test]
@@ -354,18 +437,10 @@ mod tests {
         append_message(root.path(), id, &message.created_at, &message).unwrap();
         db.conn().execute("INSERT INTO messages(id,session_id,seq,role,text,created_at) VALUES('original',?1,1,'user','first',1)", [id]).unwrap();
         let read = |db: &Database, plugin| {
-            cache(
-                db,
-                id,
-                plugin,
-                "notes",
-                "contextStrategy.read",
-                &Value::Null,
-            )
-            .unwrap()
+            cache(db, id, plugin, "notes", CacheOp::Read, &Value::Null).unwrap()
         };
         let write = |db: &Database, snapshot: &Value| {
-            cache(db, id, "demo", "notes", "contextStrategy.write", snapshot)
+            cache(db, id, "demo", "notes", CacheOp::Write, snapshot)
         };
         let mut snapshot = read(&db, "demo");
         snapshot["values"] = json!({"notes":"saved"});

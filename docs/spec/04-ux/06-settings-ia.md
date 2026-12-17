@@ -64,7 +64,7 @@ the page underneath keeps its state.
   and a subject that belongs to none of them is a missing destination rather
   than an extra card on an unrelated page:
   1. **Appearance / 外观** — Lucide `Palette` (theme, language, type, chrome)
-  2. **Conversation / 对话** — Lucide `MessageSquare` (transcript presentation and composer input)
+  2. **Conversation / 对话** — Lucide `MessageSquare` (transcript presentation, context management and composer input)
   3. **Shortcuts / 快捷键** — Lucide `Keyboard` (keyboard shortcuts)
   4. **Voice / 语音** — Lucide `Mic` (Live Voice enablement and provider bindings)
   5. **Behavior / 行为** — Lucide `SlidersHorizontal` (session defaults, execution, computer use)

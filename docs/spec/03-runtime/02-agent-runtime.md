@@ -540,8 +540,9 @@ or extension set retires the previous runtime at the next safe boundary, not
 halfway through a turn. If selection or permission changes while a plugin
 is projecting, the next host validation rejects the stale plan. A plugin
 outside its activation scope or absent from a headless launch with no trusted
-extensions is unavailable, not an invitation to fall back. There is no session
-or project override.
+extensions is unavailable, not an invitation to fall back. The headless
+resolver rejects non-native selections with `CONTEXT_COMPACTION_FAILED`
+before it looks up provider credentials. There is no session or project override.
 
 Native strategies are internal policies, not bundled plugin packages. Both use
 inline automatic checkpoints at 90% of the derived `hardLimit` and accept

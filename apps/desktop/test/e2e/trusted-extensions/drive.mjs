@@ -176,6 +176,17 @@ async function selectStrategy(label, key) {
 }
 check("inactive strategy has no lifecycle effects", !readFileSync(join(root, "hooks.log"), "utf8").includes("strategy active"));
 await selectStrategy("Fixture notes", "plugin:e2e.fx/notes");
+const fresh = await tool("pi_session_create", { title: "new strategy session", projectPath: project, mode: "agent" });
+const freshId = fresh?.session?.id ?? fresh?.id;
+for (const content of ["fresh session first prompt", "fresh session second prompt"]) {
+  const prompt = await tool("pi_agent_prompt", { sessionId: freshId, content });
+  await waitForTurn(freshId, prompt.turnId);
+  await waitForReply(freshId, content);
+}
+const freshWire = JSON.stringify(readRequests().at(-1).payload.messages);
+check("global strategy handles the first prompt in a new session and persists its state",
+  freshWire.includes("FIXTURE-NOTES-2") && freshWire.includes("fresh session second prompt") &&
+  !freshWire.includes("fresh session first prompt"));
 for (const count of [1, 2]) {
   const content = "context projection " + count;
   const prompt = await tool("pi_agent_prompt", { sessionId, content });

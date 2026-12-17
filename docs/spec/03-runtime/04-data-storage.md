@@ -889,8 +889,10 @@ migration backs up the database and transactionally creates the empty
 transcripts. Its key is `(session_id, plugin_id, strategy_id, api_version)`;
 `revision` is an opaque compare-and-swap token and `payload` is a bounded
 JSON string map. A write must also match the captured transcript layout
-lineage. Appending to the same transcript preserves the captured prefix;
-rewriting it invalidates pending writes. Index rebuilds may evict derived
+lineage. A missing or unverifiable transcript cannot issue a strategy snapshot;
+the first prompt persists history before projection. Appending messages to the
+same transcript preserves the captured prefix; rewriting it invalidates
+pending writes. Index rebuilds may evict derived
 state. Deleting messages, changing a user message's text or changing roles
 invalidates the session's cache. Session deletion cascades. A fork has its own
 empty namespace. Disabling a plugin preserves the cache; uninstall clears it
@@ -905,9 +907,12 @@ file replacement must not resurrect state derived from removed content.
 Manual compression sends staged state separately from the checkpoint. The
 host validates ownership and revision under the session write lock, then holds
 the SQLite write uncommitted until the transcript append has synced. An append
-failure rolls back the cache. These are separate stores: a crash after sync
-but before SQLite commit may leave an older cache, never a cache committed
-ahead of the checkpoint. Only the transcript is authoritative.
+failure rolls back the cache. Each opaque revision includes the number of
+checkpoint records in the append-only layout. A staged checkpoint write targets
+the next generation. A crash after sync but before SQLite commit can leave the
+previous row on disk, but reads treat mismatched generations as empty and
+reject stale writes, even after restart. A checkpoint without a matching state
+write also invalidates older cache entries. Only the transcript is authoritative.
 
 ### 4.6 turns — one row per agent run
 
