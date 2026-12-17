@@ -3094,6 +3094,8 @@ session data is used.
      to change modes while a script awaits the Host, inspect `api("Bash")` with
      continuation enabled across Agent → PTC → Agent, and start an extension
      session from a saved legacy definition.
+  7. Run `node --test apps/desktop/test/background-continuations.test.mjs` to
+     attempt delivery of an Agent job after the session switches to PTC.
 - **Expected**: Six child calls share a script result. Declarations stay stable,
   bindings stay off the provider wire and restart requires fresh approval. A
   denied action leaves prior writes intact. A direct Host mode switch during
@@ -3101,8 +3103,9 @@ session data is used.
   cancelled without creating the file. Unlike Agent, PTC never offers direct
   Read. Both modes support `runInBackground`, but only the opted-in local
   Agent offers `notifyOnExit`, including after switching back from PTC.
-  The worker starts in Agent. The
-  renderer hides raw arguments, shows the last three previews, pending state,
+  Main refuses a pending automatic turn in PTC without appending a tool result.
+  The worker starts in Agent. The renderer hides raw arguments, shows the last
+  three previews, pending state,
   file and denial counts, and reveals code, output and child rows on expansion.
   Enter exposes the code and sets `aria-expanded` on the focused button.
   Disabling legacy scripts leaves the default unchanged. Stale approvals cannot
