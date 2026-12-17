@@ -10,9 +10,9 @@ import type {
 } from "@pi-desktop/shared";
 import { api } from "../lib/api";
 import { numberedReviewHunks } from "../lib/review-history";
-import { useOpenPreviewTarget } from "../hooks/use-preview-target";
+import { useReviewFileOpen } from "../hooks/use-review-file-open";
 import { useSlotSessionId } from "../plugins/renderer-slots/use-slots";
-import { isOutsideReviewPath, reviewChangeAbsolutePath } from "../lib/review-path";
+import { reviewChangeAbsolutePath } from "../lib/review-path";
 import { reviewChangeFromMessage } from "../lib/workspace-review";
 import { useAppStore } from "../stores/app-store";
 import { useCopy } from "./Markdown";
@@ -161,28 +161,32 @@ export const ReviewChangeCard = memo(function ReviewChangeCard({
   }, [openRequest]);
 
   const localToolsAllowed = useChatSessionCapability("canUseLocalTools");
-  const openTarget = useOpenPreviewTarget();
   const slotSessionId = useSlotSessionId();
   const activeSessionId = useAppStore((state) => state.activeSessionId);
+  const sessionId = slotSessionId || activeSessionId || "";
+  // The row names one recorded operation: it opens through the same recorded
+  // file path rules as the Review panel, and without a recorded root it stays
+  // plain text instead of resolving against whatever workspace is current.
+  const recorded = useReviewFileOpen(
+    change
+      ? { id: "transcript:" + change.snapshotId, path: change.path, root: change.root, entries: [{ message, change }], additions: change.additions, deletions: change.deletions }
+      : { id: "", path: "", entries: [], additions: 0, deletions: 0 },
+    sessionId,
+  );
   if (!change) return null;
 
   const absolutePath = reviewChangeAbsolutePath(change);
-  const outside = isOutsideReviewPath(change);
-  const openRecordedFile = (event: { stopPropagation(): void }) => {
-    event.stopPropagation();
-    if (!localToolsAllowed) return;
-    if (outside) {
-      // Recorded outside the workspace: the host opens the recorded file with
-      // the system default application; no internal file view (ADR 0341).
-      const sessionId = slotSessionId || activeSessionId;
-      if (!sessionId) return;
-      void api
-        .workspaceReviewOpenFile({ sessionId, snapshotId: change.snapshotId, action: "external" })
-        .catch(() => useAppStore.getState().showToast(t("panel.review.openError"), { variant: "error" }));
-      return;
-    }
-    openTarget({ kind: "file", path: absolutePath });
-  };
+  const outside = recorded.outside;
+  // A relative recorded path without its root would resolve against whatever
+  // workspace is current, so only a complete recorded identity is openable.
+  const canOpenRecordedFile =
+    localToolsAllowed && Boolean(change.root) && recorded.canOpenFile && (outside || recorded.canOpenInternal);
+  const openRecordedFile = canOpenRecordedFile
+    ? (event: { stopPropagation(): void }) => {
+        event.stopPropagation();
+        void recorded.openFile(outside ? "external" : "internal");
+      }
+    : undefined;
   const statusLabel = t(`panel.review.status.${change.status}`);
   const baseLabel = t(open ? "chat.reviewChangeHide" : "chat.reviewChangeShow", {
     status: statusLabel,
@@ -231,15 +235,17 @@ export const ReviewChangeCard = memo(function ReviewChangeCard({
         <span
           className="review-change-card-path"
           data-outside-path={outside || undefined}
-          role="link"
-          tabIndex={localToolsAllowed ? 0 : undefined}
+          role={openRecordedFile ? "link" : undefined}
+          tabIndex={openRecordedFile ? 0 : undefined}
           title={absolutePath}
           onClick={openRecordedFile}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" && event.key !== " ") return;
-            event.preventDefault();
-            openRecordedFile(event);
-          }}
+          onKeyDown={openRecordedFile
+            ? (event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                openRecordedFile(event);
+              }
+            : undefined}
         >
           {absolutePath}
         </span>

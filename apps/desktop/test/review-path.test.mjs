@@ -29,6 +29,10 @@ test("absolute review paths are returned untouched for every root kind", () => {
 test("a missing recorded root never invents a location", () => {
   assert.equal(reviewChangeAbsolutePath({ path: "src/app.ts" }), "src/app.ts");
   assert.equal(reviewChangeAbsolutePath({ path: "src/app.ts", root: "" }), "src/app.ts");
+  assert.equal(
+    reviewChangeAbsolutePath({ path: "src" + BS + "app.ts", root: "F:" + BS + "PI-Desktop" }),
+    "F:" + BS + "PI-Desktop" + BS + "src" + BS + "app.ts",
+  );
 });
 
 test("outside-workspace spellings are recognised as having no internal open", () => {
@@ -37,4 +41,6 @@ test("outside-workspace spellings are recognised as having no internal open", ()
   assert.equal(isOutsideReviewPath({ path: "../sibling/file.ts" }), true);
   assert.equal(isAbsoluteReviewPath("src/app.ts"), false);
   assert.equal(isAbsoluteReviewPath("C:" + BS + "temp"), true);
+  assert.equal(isAbsoluteReviewPath(BS + "Users" + BS + "someone" + BS + "a.ts"), true);
+  assert.equal(isOutsideReviewPath({ path: BS + "Users" + BS + "someone" + BS + "a.ts" }), true);
 });

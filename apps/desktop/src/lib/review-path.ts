@@ -10,7 +10,9 @@ const BACKSLASH = String.fromCharCode(92);
 
 /** True when the recorded path is already absolute (outside approved roots). */
 export function isAbsoluteReviewPath(path: string): boolean {
-  if (path.startsWith("/") || path.startsWith(BACKSLASH + BACKSLASH)) return true;
+  // Leading slash or backslash is a root-relative path (outside the workspace),
+  // matching the Review panel classifier.
+  if (path.startsWith("/") || path.startsWith(BACKSLASH)) return true;
   return /^[a-z]:/i.test(path) && (path.charAt(2) === "/" || path.charAt(2) === BACKSLASH);
 }
 
@@ -36,7 +38,8 @@ export function reviewChangeAbsolutePath(
   if (!path || isAbsoluteReviewPath(path)) return path;
   const root = (change.root ?? "").trim();
   if (!root) return path;
-  const separator = root.endsWith("/") || root.endsWith(BACKSLASH) ? "" : "/";
+  const windowsRoot = root.includes(BACKSLASH) && !root.includes("/");
+  const separator = root.endsWith("/") || root.endsWith(BACKSLASH) ? "" : windowsRoot ? BACKSLASH : "/";
   const leaf = path.startsWith("/") || path.startsWith(BACKSLASH) ? path.slice(1) : path;
   return root + separator + leaf;
 }
