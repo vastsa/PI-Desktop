@@ -1515,6 +1515,12 @@
 - The chat home shows no first-run checklist.
 
 ## US-UI-24b Release update cards and modal cooperation
+- With 0.25.0-beta.3 already seen, walk the five 0.25.0-beta.5 cards in
+  English and Simplified Chinese. Check the usage total (6,420), 14 days,
+  Codex style, joined status and example Chrome profile. Examples are inert:
+  no profile lookup, import, deletion or preference write. Verify the actions
+  target PR #2949, Behavior, Chat, About and System, in order. Close the last
+  card, relaunch and verify both versions can still be replayed from About.
 - With `RELEASE_UPDATE_CARDS` empty (default) nothing extra appears, and
   Settings → About shows no release-notes group.
 - With a release that ships cards (fixture build): first launch shows the
@@ -1526,7 +1532,7 @@
   scrim do not move, no second card peeks out, and nothing flashes.
 - Press `Mod+,` while a card is up: Settings opens, the cards step aside, and
   closing Settings brings back the same card. A card's *Open settings* link
-  does the same and lands on the anchored row.
+  does the same and lands on its tab or the anchored row if specified.
 - A card that links to a page or a plugin page navigates and retires the
   stack; a credit or action link to GitHub opens the system browser.
 - Relaunch: the cards do not reappear for the same release.
@@ -1539,7 +1545,7 @@
   each release that ships cards — version number, card count, *Open* — newest
   first, and at most five rows. A release without cards has no row.
 - The newest entry of the shipped build is marked *Upcoming* when the registry
-  says so (0.25.0-beta.3 today).
+  says so. Neither beta.5 nor beta.3 is marked upcoming.
 - Click *Open* on a row: Settings closes and that version's cards appear at
   their first card. Walking to the last card and closing returns to the app;
   the seeded release is not shown automatically again on the next launch.
