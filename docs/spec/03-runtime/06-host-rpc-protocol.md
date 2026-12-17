@@ -655,13 +655,13 @@ deletes per 60 seconds. P2/P3 methods are not present in protocol v11.
 
 ### Plan and Goal state and approvals
 
-Both contract kinds share these methods; the optional `kind`
-(`plan | goal`, default `plan` so a pre-D198 sidecar still works) selects which
-contract is being negotiated.
+The optional `kind` (`plan | goal`, default `plan`) distinguishes Plan from
+stored legacy Goal approvals. New Goal input starts a staged run. Both entry
+and submission reject `kind: "goal"` with `PLAN_GOAL_ACTIVATION_DISABLED`.
 
-- `plans.enter` — accepts only the active Agent turn's `sessionId`, `turnId`,
-  and `toolCallId` plus the `kind`; host-core performs the mode transition to
-  that kind's mode with a compare-and-swap update and emits `plans.changed`
+- `plans.enter` — accepts the active Agent or PTC turn's `sessionId`, `turnId`,
+  and `toolCallId` plus the `kind`; host-core performs the transition to
+  Plan with a compare-and-swap update and emits `plans.changed`
   carrying the `kind`. An unrecognized `kind` fails with `INVALID_PARAMS`
 - `plans.submit` — writes the host-owned artifact under the kind's directory and
   creates a pending proposal whose `kind` is persisted on the row
@@ -683,7 +683,11 @@ contract is being negotiated.
 
 - `scheduled.list` / `scheduled.create` / `scheduled.update` /
   `scheduled.delete`
-- `scheduled.import` — imports task records and normalizes their persisted mode
+- `scheduled.import` — one-time import of the pre-PTC Electron JSON store.
+  Preserve the legacy Agent fallback for `ptc` in the effective mode field,
+  including `operatingMode` and embedded task configuration. New task creation
+  and updates support explicit PTC. [Cloud restore](22-config-sync.md) uses
+  a separate portable representation.
 - `scheduled.run` / `scheduled.finishRun` / `scheduled.listRuns`
 
 The wire `ScheduledTask.mode` is a normalized projection of the durable
@@ -1123,9 +1127,10 @@ type ToolsExecuteResult = {
 
 ### 5.1 Plan and Goal submission and approval contracts
 
-`SubmitPlan` and `SubmitGoal` are handled as host transitions before generic
-tool execution. The host preserves the exact Markdown bytes in a new unique
-artifact under the kind's directory before publishing the proposal.
+`SubmitPlan` is a host transition before generic tool execution. The host
+preserves exact Markdown bytes in a new unique artifact before publishing the
+proposal. The `goal` kind remains readable for legacy rows; `SubmitGoal` is
+not offered and the Host rejects new Goal proposals.
 
 ```ts
 // Identical shape for both kinds; the tool name selects the kind.
@@ -1468,21 +1473,21 @@ Tool outcomes (`TOOL_DENIED`, `TOOL_TIMEOUT`, `PATH_OUTSIDE_WORKSPACE`,
 10. A forged `mode` cannot authorize a tool against the durable mode;
     Contract policy denies Write/Edit/unsafe plugin/unknown tools and applies permission
     prompts to Bash according to `ask`/`accept-edits`/`auto`
-11. SubmitPlan and SubmitGoal write exact Markdown bytes to a unique
-    `.pi/plan/*.md` or `.pi/goal/*.md` file with
+11. SubmitPlan writes exact Markdown bytes to a unique `.pi/plan/*.md` file with
     hash/size and structured title/question fields; only matching
     approve/reject responses can resolve the live `plan_approvals` row, and a
     submit tool run against the other kind fails with `PLAN_KIND_MISMATCH`
     without writing an artifact
-12. Plan and Goal expiry, abort, crash, scheduled rejection, and stale responses
+12. Plan and legacy Goal expiry, abort, crash, scheduled rejection, and stale responses
     produce the documented durable statuses and events
 13. Bash validates the pinned shell ID/dialect, streams stdout/stderr, enforces
     the 60s default/bounded override, and shuts down the complete process tree
 
 ## Scheduled automation tools
 
-Agent mode advertises on-demand ScheduledTaskList, ScheduledTaskCreate,
-ScheduledTaskUpdate and ScheduledTaskDelete tools. They run through
+Agent offers on-demand ScheduledTaskList, ScheduledTaskCreate,
+ScheduledTaskUpdate and ScheduledTaskDelete tools. Builtin PTC retains these
+as direct controls, outside the script SDK. They run through
 `tools.execute`, including existing permissions and audit records, and reuse
 the scheduled RPC domain handlers. List is low risk; mutations require normal
 approval in Ask/Accept Edits. Plan/Goal deny all four even under Auto.

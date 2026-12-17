@@ -61,7 +61,7 @@ async function resumeLegacyRuns(host, scenario, workspace, runs) {
   let child;
   try {
     child = await OfflineSidecar.start(bundle, scenario, (method, params) => host.call(method, params), 15_000);
-    for (const original of runs) {
+    for (const { original, codemodeEnabled } of runs) {
       const { sessionId, modeId: mode } = original;
       const turnId = await beginTurn(host, sessionId);
       const content = "Resume the saved step";
@@ -74,12 +74,12 @@ async function resumeLegacyRuns(host, scenario, workspace, runs) {
         message: { id: userMessageId, role: "user", content, createdAt: new Date().toISOString() } });
       await child.call("agent.prompt", { sessionId, turnId, userMessageId, content, mode, modeDefinition,
         modeTurn: prepared.modeTurn, provider: providerConfig(provider.baseUrl), projectPath: workspace,
-        commandShell: shell, thinkingLevel: "off", codemodeEnabled: true });
+        commandShell: shell, thinkingLevel: "off", codemodeEnabled });
       await child.waitFor(() => child.events.some(row => row.turnId === turnId && row.event.type === "agent_end"), "legacy turn");
       provider.check();
       const tools = provider.requests.at(-1).tools.map(tool => tool.name);
       assert.ok(tools.includes("Read") && tools.includes("CompleteStage"));
-      assert.equal(tools.includes("codemode"), mode === "goal-3");
+      assert.equal(tools.includes("codemode"), mode === "goal-3" && codemodeEnabled);
       assert.ok(!tools.includes("EnterPlanMode"));
       const { run } = await coordinator.get(sessionId);
       assert.equal(run.activeTurnId, turnId);
@@ -117,6 +117,7 @@ if (legacyBinary) {
     const saved = { ...modeSnapshot, id: "ptc", permission: "contract", stages: [], prompt: "Review only." };
     const custom = (await legacy.call("session.create", { mode: "ptc", modeSnapshot: saved })).session;
     const staged = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, id: "ptc" });
+    const stagedOptOut = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, id: "ptc" });
     const returning = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, returnTo: "ptc" });
     assert.equal(old.mode, "ptc");
     const { task } = await legacy.call("scheduled.create", { title: "Legacy", prompt: "Fixture", cadence: "manual" });
@@ -151,7 +152,21 @@ if (legacyBinary) {
     assert.equal(await modeOf(custom.id), "ptc");
     assert.equal((await current.call("settings.get")).defaultMode, "ptc");
     assert.equal((await current.call("settings.get")).codemodeEnabled, false);
-    await resumeLegacyRuns(current, scenario, workspace, [staged, returning]);
+    await resumeLegacyRuns(current, scenario, workspace, [
+      { original: staged, codemodeEnabled: true },
+      { original: stagedOptOut, codemodeEnabled: false },
+      { original: returning, codemodeEnabled: true },
+    ]);
+    const { createScheduledRuntime } = await import("../apps/desktop/electron/main/runtime/scheduled.ts");
+    const importer = createScheduledRuntime({
+      dataDir: data, getHost: () => current,
+      logger: { app: (_area, level, message) => assert.notEqual(level, "warn", message) },
+    });
+    const oldFile = JSON.stringify([{ id: "legacy-json", prompt: "Keep Agent", configJson: { operatingMode: "ptc" } }]);
+    fs.writeFileSync(importer.scheduledPath(), oldFile);
+    await importer.importLegacyScheduled();
+    assert.equal(fs.readFileSync(`${importer.scheduledPath()}.imported.bak`, "utf8"), oldFile);
+    assert.equal(await taskMode(current, "legacy-json"), "agent");
     await current.stop();
     const copy = path.join(downgrade, "pi.sqlite");
     const db = new DatabaseSync(file, { readOnly: true });

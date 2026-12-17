@@ -514,6 +514,7 @@ fn capture_automation(
     let mut result = Vec::new();
     for task in crate::scheduled::list_tasks(&st.db)? {
         let mut payload = serde_json::to_value(&task)?;
+        crate::config_sync::portable_mode::encode(payload.get_mut("mode"));
         strip_keys(
             &mut payload,
             &[

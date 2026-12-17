@@ -3081,7 +3081,8 @@ session data is used.
   4. Set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
      `node scripts/e2e-legacy-goal-migration.mjs` for upgrade and downgrade.
      Resume both a staged `ptc` and a workflow returning to `ptc` through
-     Main, the new Host and a real offline sidecar after restart.
+     Main, the new Host and a real offline sidecar after restart. Exercise
+     both legacy script preference values and import `scheduled-tasks.json`.
   5. Run `node --test apps/desktop/test/mode-runs-main.test.mjs apps/desktop/test/jev-session-launch.test.mjs`
      to inspect a reserved folder, edit and reset a new override, claim a
      legacy stage, and compare launch credentials across the four builtins.
@@ -3098,8 +3099,11 @@ session data is used.
   Disabling legacy scripts leaves the default unchanged. Stale approvals cannot
   invoke replacements. Upgrading protects unresolved `ptc` sessions with Plan,
   preserves matched policies and preferences, and keeps new PTC sessions across
-  restart. Previously unsupported `ptc` defaults and schedules stay Agent; new
-  PTC selections stay PTC. A reserved file cannot be overwritten or reset. Old
+  restart. Previously unsupported `ptc` defaults and schedules stay Agent,
+  including JSON tasks imported after migration. The original JSON file is
+  backed up unchanged. New PTC selections stay PTC. An old custom `ptc` keeps
+  its direct tools without acquiring `codemode` from either preference value.
+  A reserved file cannot be overwritten or reset. Old
   staged turns claim their snapshot; ambiguous returns and new sessions from a
   legacy extension context use Plan. The old script cannot make another model
   request or write after a runtime mode change, even after switching back.

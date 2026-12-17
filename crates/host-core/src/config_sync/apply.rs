@@ -381,6 +381,7 @@ fn apply_entity(
     }
     if entity.domain == domains::DOMAIN_AUTOMATION {
         let mut payload = entity.payload.clone();
+        crate::config_sync::portable_mode::decode_task(&mut payload);
         if let Some(path) = mapped_project_path(config, &payload)? {
             if let Some(object) = payload.as_object_mut() {
                 object.remove("workspaceProjectLogicalId");

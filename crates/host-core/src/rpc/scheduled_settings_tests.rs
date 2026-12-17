@@ -55,6 +55,40 @@ async fn tool(state: &State, session: &str, name: &str, args: Value) -> Value {
 }
 
 #[tokio::test]
+async fn legacy_scheduled_import_preserves_the_pre_ptc_effective_mode() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = open_state(dir.path());
+    let payload = json!({"tasks": [
+        {"id":"direct", "prompt":"Old", "mode":"ptc"},
+        {"id":"alias", "prompt":"Old", "operatingMode":"ptc"},
+        {"id":"nested", "prompt":"Old", "configJson":{"operatingMode":"ptc"}},
+        {"id":"string", "prompt":"Old", "config_json":"{\"mode\":\"ptc\"}"},
+        {"id":"plan", "prompt":"Plan", "mode":"plan", "config":{"mode":"ptc"}}
+    ]});
+    let imported = call(&state, "scheduled.import", payload.clone()).await;
+    assert_eq!(imported["imported"], 5);
+    let listed = call(&state, "scheduled.list", json!({})).await;
+    let tasks = listed["tasks"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("missing scheduled tasks"))?;
+    assert_eq!(tasks.len(), 5);
+    for task in tasks {
+        let expected = if task["id"] == "plan" {
+            "plan"
+        } else {
+            "agent"
+        };
+        assert_eq!(task["mode"], expected, "{}", task["id"]);
+    }
+    let update = json!({"id":"direct", "mode":"ptc"});
+    let updated = call(&state, "scheduled.update", update).await;
+    assert_eq!(updated["task"]["mode"], "ptc");
+    let repeated = call(&state, "scheduled.import", payload).await;
+    assert_eq!(repeated["imported"], 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn scheduled_settings_retired_writes_are_atomic_and_legacy_reads_preserve_other_fields() {
     let dir = tempfile::tempdir().unwrap();
     let state = open_state(dir.path());

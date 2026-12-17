@@ -117,6 +117,12 @@ fn task_mode(value: &Value) -> String {
     mode_from_config(&config_value(config_input(value)))
 }
 
+pub(crate) fn preserve_legacy_mode(task: &mut Value) {
+    if task_mode(task) == "ptc" {
+        task["mode"] = json!("agent");
+    }
+}
+
 fn config_with_mode(mut config: Value, mode: &str) -> String {
     if !config.is_object() {
         config = json!({});

@@ -76,7 +76,10 @@ v39; use a separate pre-upgrade profile for rollback, not a mode change.
 
 An encrypted configuration revision can outlive its writer and has no database
 version. Encode an explicit PTC default as `builtin:ptc` in the portable
-`defaultMode` field. A separate flag could be merged independently of the
+`defaultMode` field and use the same marker for portable automation `mode`.
+A separate flag could be merged independently of the
 value it qualifies. Decode a bare `ptc` as Agent on sync and restore, including
 after conflict resolution. Older clients treat the new spelling as unsupported.
-Automation already exports the effective task mode, not raw configuration JSON.
+Older sync writers export the effective task mode, not raw configuration JSON.
+The one-time Electron JSON import can contain raw aliases; it preserves the
+old effective mode even if the file is imported after the database upgrade.

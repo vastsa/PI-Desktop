@@ -273,6 +273,42 @@ fn application_import_distinguishes_legacy_defaults_from_explicit_ptc() -> Resul
 }
 
 #[test]
+fn automation_import_requires_explicit_builtin_ptc_on_insert_and_update() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut st = AppState::open(dir.path())?;
+    let (mut config, key) = test_config_and_key()?;
+    config.categories = BTreeMap::from([(domains::DOMAIN_AUTOMATION.into(), true)]);
+    save_config(&st, &config)?;
+    let source = crate::scheduled::create_task(
+        &st.db,
+        &json!({"title":"Task", "prompt":"Check", "cadence":"manual", "mode":"ptc"}),
+    )?;
+    let explicit = capture_manifest(&mut st, &config, &key)?
+        .entities
+        .into_iter()
+        .find(|entity| entity.domain == domains::DOMAIN_AUTOMATION)
+        .ok_or_else(|| anyhow!("scheduled task not captured"))?;
+    crate::scheduled::delete_task(&st.db, &source.id)?;
+    let mut legacy = explicit.clone();
+    legacy.payload["mode"] = json!("ptc");
+    domains::refresh_digest(&mut legacy);
+    for (revision, incoming, expected) in [
+        ("old-insert", legacy.clone(), "agent"),
+        ("new-update", explicit.clone(), "ptc"),
+        ("old-update", legacy, "agent"),
+    ] {
+        let before = capture_manifest(&mut st, &config, &key)?;
+        let bundle = single_entity_bundle(before.clone(), incoming.clone(), revision);
+        apply_entity(&mut st, &mut config, &bundle, &incoming)?;
+        let saved = crate::scheduled::get_task(&st.db, &source.id)?
+            .ok_or_else(|| anyhow!("scheduled task not imported"))?;
+        assert_eq!(saved.mode, expected, "{revision}");
+        assert!(!saved.enabled);
+    }
+    Ok(())
+}
+
+#[test]
 fn apply_bundle_revalidates_instruction_file_before_overwrite_and_delete() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut st = AppState::open(dir.path())?;

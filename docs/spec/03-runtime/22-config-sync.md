@@ -156,8 +156,10 @@ before hashing. Only this portable spelling selects the builtin on import.
 During sync, conflict application and restore, a legacy bare `"ptc"` retains
 its former effective default, Agent. The marker is part of the same scalar
 merge unit, not a second setting. Other defaults are unchanged. Automation
-exports the normalized task `mode`, not `config_json`: older writers already
-export Agent for unsupported modes; new PTC tasks retain `mode: "ptc"`.
+exports the normalized task `mode`, not `config_json`. Older writers already
+export Agent for unsupported modes. New writers use the same `"builtin:ptc"`
+marker for an explicit PTC task. Both insert and update restore that marker
+to `"ptc"` and treat unmarked legacy `"ptc"` as Agent.
 
 In `backup` mode, a run publishes a local snapshot to `backup-head`. It reads
 head metadata for CAS/history but does not download or apply remote

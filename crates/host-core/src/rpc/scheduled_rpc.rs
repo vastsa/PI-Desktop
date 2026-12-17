@@ -107,11 +107,14 @@ fn handle_with_workspace_policy(
             Ok(json!({ "ok": ok }))
         }
         "scheduled.import" => {
-            let tasks = params
+            let mut tasks = params
                 .get("tasks")
                 .and_then(|v| v.as_array())
                 .cloned()
                 .unwrap_or_default();
+            for task in &mut tasks {
+                scheduled::preserve_legacy_mode(task);
+            }
             let imported = scheduled::import_tasks(&st.db, &tasks)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "imported": imported }))

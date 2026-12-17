@@ -856,7 +856,9 @@ the open run. A matching snapshot or run, not the current catalog, identifies a
 legacy user mode. Pass `legacyPtc: true` only on that turn's user definition;
 this dispatch marker is not a YAML key or a database migration field. Preserve
 direct task calls under its original policy, with no builtin-only controls,
-Jev, or PTC routing prompt. Claim staged turns against the Host revision;
+Jev, or PTC routing prompt. Pre-PTC Desktop forwarded `codemodeEnabled` only
+for Agent. Do not give a saved custom `ptc` the new script tool for either
+preference value. Claim staged turns against the Host revision;
 never run a refused claim as the builtin. A new PTC session has no snapshot.
 An extension calling `newSession` from a legacy `ptc` definition gets Plan,
 not an unsnapshotted session with the same id. For staged user documents,

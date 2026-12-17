@@ -51,7 +51,9 @@ to your mode, then reopen Settings. For a new builtin prompt override use the
 PTC editor template and keep its `builtinOverride: ptc` line.
 
 An existing session with its matching snapshot keeps its saved policy and
-instructions. A session without a matching snapshot or run opens in
+instructions. The old Codemode preference applied only to Agent, so a saved
+custom `ptc` session keeps direct tools and does not gain the script tool.
+A session without a matching snapshot or run opens in
 Plan instead of gaining write access. A new session requested by an extension
 from a legacy `ptc` mode also starts in Plan. To use builtin PTC, switch away
 from the old mode, then explicitly select PTC.
@@ -61,7 +63,8 @@ file, change `returnTo: ptc` to `returnTo: my-ptc` for your renamed mode or
 `returnTo: builtin:ptc` to select the new builtin. Start a new run to use the
 edited definition. Old defaults and scheduled tasks with the previously
 unsupported value `ptc` keep their effective Agent behavior. This also applies
-when syncing or restoring an older configuration. To share a PTC default,
+when syncing, restoring an older configuration or importing a legacy
+`scheduled-tasks.json` file. To share a PTC default,
 upgrade both devices and select PTC on one of them.
 
 The upgrade to database version 39 creates a verified `pi.sqlite.v38.bak`

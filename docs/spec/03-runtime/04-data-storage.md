@@ -973,8 +973,9 @@ CREATE INDEX idx_plan_approvals_execution_id
 `plan_json` is the exact Markdown snapshot kept for the approval/execution
 record; it is not a canonical wrapper. `title` and `question` are separate
 structured fields. Each artifact file is immutable and unique, so a later
-Plan/Goal turn creates a new complete snapshot/approval row and never replaces an
-earlier file. Hash and byte size authenticate the file before approval, but the
+Plan submission creates a new snapshot/approval row and never replaces an
+earlier file. Goal rows here are legacy records, not the current staged runs.
+Hash and byte size authenticate the file before approval, but the
 approval UI may simply open the relative path.
 
 Approval changes `status` to `approved`, sets `execution_id` and
@@ -1496,14 +1497,16 @@ legacy `off` behavior; no database migration is required.
 Scheduled task `config_json.mode` is a durable operating-mode value. There is
 intentionally no physical `scheduled_tasks.mode` column. The v7→v8
 and v9/v10→v11 migration paths map legacy `chat` values to `plan`; new scheduled
-tasks default to `agent`, and create/update/import normalize the same values.
+tasks default to `agent`. Create and update accept explicit `ptc`. Importing
+the old Electron JSON file after upgrade keeps the prior Agent fallback for
+`ptc` in `mode` or `operatingMode`, including serialized task configuration.
 The top-level wire `ScheduledTask.mode` is only a normalized projection of this
 JSON value.
 A scheduled or unattended run whose mode is a contract mode (Plan or Goal) is
 explicitly rejected before provider work, `.pi/<kind>/*.md` creation, approval,
 or queue insertion with `PLAN_REQUIRES_INTERACTIVE_SESSION` — one shared code
 for both kinds. It cannot display an approval card or auto-approve a proposal in
-the background. The user must explicitly switch the task/session to Agent before
+the background. The user must explicitly switch the task/session to Agent or PTC before
 an unattended run can execute.
 
 ### 4.12 secrets_meta
@@ -2023,8 +2026,8 @@ columns for anything the host filters, joins, sums, or indexes.
     defaulting to `plan`, and malformed app settings/scheduled config,
     invalid modes, or invalid default shells fail closed with the pre-migration
     schema intact
-17. SubmitPlan and SubmitGoal write exact Markdown bytes to a unique
-    `.pi/plan/*.md` or `.pi/goal/*.md` file
+17. SubmitPlan writes exact Markdown bytes to a unique `.pi/plan/*.md` file.
+    Both new Plan and historical `.pi/goal/*.md` artifacts are recorded
     with SHA-256 and size; title/question stay structured and renderer reload
     retains only the pending row and original absolute deadline
 18. Full process restart marks pending/queued/running approval rows interrupted,
