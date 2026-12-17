@@ -15,9 +15,9 @@ use super::artifacts;
 use super::budget::RunBudget;
 use super::composition_snapshot::StageInterruptAction;
 use super::model::{
-    ClaimResult, ContinueResult, ControlAction, ControlParams, InterruptStageParams, ModeRun,
-    Origin, ResolveAction, ResolveParams, RunState, SettleParams, StartParams, TurnOutcome,
-    UpdateParams, WaitReason, MAX_SAFE_INTEGER, MAX_TEXT_BYTES, SETTLED_TURNS_KEPT,
+    ClaimResult, ContinueResult, ControlAction, ControlParams, HandoffParams, InterruptStageParams,
+    ModeRun, NestedKind, Origin, ResolveAction, ResolveParams, RunState, SettleParams, StartParams,
+    TurnOutcome, UpdateParams, WaitReason, MAX_SAFE_INTEGER, MAX_TEXT_BYTES, SETTLED_TURNS_KEPT,
 };
 use super::repository::{self, GateRecord};
 use super::snapshot::{self, ModeDefinition, Snapshot};
@@ -87,7 +87,7 @@ pub(super) fn apply_finish(
     run: &ModeRun,
     definition: &ModeDefinition,
 ) -> Result<()> {
-    if run.state.is_open() {
+    if run.state.is_open() || run.independent_input {
         return Ok(());
     }
     repository::return_session_mode(conn, &run.session_id, &run.mode_id, &definition.return_to)
@@ -111,7 +111,7 @@ pub fn open_run(db: &Database, session_id: &str) -> Result<Option<ModeRun>> {
 /// `modes.start`: open a run of the session's staged mode for the user turn
 /// that started it. `workspace` receives template artifacts.
 pub fn start(db: &Database, workspace: &Path, params: StartParams) -> Result<ClaimResult> {
-    start_with_snapshot(db, workspace, params, None, None)
+    start_with_snapshot(db, workspace, params, None, None, None, false)
 }
 
 /// Start a shipped Agent or Plan recipe without changing the stored input preference.
@@ -130,7 +130,7 @@ pub fn start_builtin(
     if selected.definition.composition.is_none() {
         return Err(mode_error("MODE_SNAPSHOT_INVALID"));
     }
-    start_with_snapshot(db, workspace, params, Some(selected), None)
+    start_with_snapshot(db, workspace, params, Some(selected), None, None, false)
 }
 
 pub(super) fn run_mode_selected(
@@ -159,6 +159,8 @@ pub fn start_goal(
         params,
         Some(snapshot::validate(value, GOAL_MODE_ID)?),
         None,
+        None,
+        false,
     )
 }
 
@@ -189,15 +191,25 @@ pub fn enter_plan(
     {
         return Err(mode_error("MODE_SNAPSHOT_INVALID"));
     }
-    start_with_snapshot(db, workspace, params, Some(selected), Some(agent_run_id))
+    start_with_snapshot(
+        db,
+        workspace,
+        params,
+        Some(selected),
+        Some(agent_run_id),
+        None,
+        false,
+    )
 }
 
-fn start_with_snapshot(
+pub(super) fn start_with_snapshot(
     db: &Database,
     workspace: &Path,
     params: StartParams,
     explicit: Option<Snapshot>,
     agent_run_id: Option<&str>,
+    handoff: Option<HandoffParams>,
+    independent_input: bool,
 ) -> Result<ClaimResult> {
     require_text(&params.turn_id, "turnId")?;
     if params.input.len() > MAX_TEXT_BYTES {
@@ -279,6 +291,9 @@ fn start_with_snapshot(
             .filter(|_| definition.composition.is_some())
             .cloned(),
         id,
+        parent_run_id: None,
+        nested_kind: None,
+        independent_input,
         session_id: params.session_id,
         mode_id: definition.id.clone(),
         snapshot_hash: snapshot.hash.clone(),
@@ -312,14 +327,21 @@ fn start_with_snapshot(
     };
     let tx = conn.unchecked_transaction()?;
     snapshot::store(&tx, &snapshot)?;
+    let auto_resume;
     let original_request = if let Some(agent_run_id) = agent_run_id {
+        auto_resume = false;
         Some(super::handoff::transfer_agent_claim(
             &tx,
             &run,
             agent_run_id,
         )?)
     } else {
-        super::handoff::admit_start(&tx, &run, &snapshot)?;
+        auto_resume = if let Some(handoff) = handoff {
+            super::handoff::admit_nested(&tx, &mut run, &snapshot, handoff)?
+        } else {
+            super::handoff::admit_start(&tx, &mut run, &snapshot)?;
+            false
+        };
         None
     };
     if definition.composition.is_some() {
@@ -329,6 +351,12 @@ fn start_with_snapshot(
             return Err(mode_error("MODE_BUDGET_EXHAUSTED"));
         }
         repository::insert(&tx, &run)?;
+        if auto_resume {
+            tx.execute(
+                "UPDATE mode_runs SET resume_parent=1 WHERE id=?1",
+                [&run.id],
+            )?;
+        }
         workflow_store::insert(&tx, &run, &request)?;
         let turn = run
             .active_turn_id
@@ -395,12 +423,7 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
         (run, snapshot) = owner;
     }
     if run.settled_turns.iter().any(|turn| turn == &params.turn_id) {
-        return Ok(ContinueResult {
-            interrupt_turn_id: None,
-            run,
-            continue_run: false,
-            changed: false,
-        });
+        return Ok(unchanged(run));
     }
     let held = run.claimed_by(&params.turn_id);
     let was_open = run.state.is_open();
@@ -508,6 +531,9 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
             super::deferred::clear(&tx, &run.id)?;
         }
     }
+    if composed && params.outcome != TurnOutcome::Completed {
+        super::handoff::revoke_resume(&tx, &run)?;
+    }
     repository::save(&tx, &mut run)?;
     if !composed || was_open {
         apply_finish(&tx, &run, definition)?;
@@ -515,16 +541,22 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
     if !composed && run.mode_id == GOAL_MODE_ID {
         crate::session_goals::sync_goal_run_settlement(&tx, &run)?;
     }
+    let resumed_parent = if params.outcome == TurnOutcome::Completed {
+        super::handoff::resume_parent(&tx, &run, Some(&params.turn_id))?
+    } else {
+        None
+    };
     tx.commit()?;
     Ok(ContinueResult {
         interrupt_turn_id: None,
         run,
-        continue_run,
+        continue_run: continue_run || resumed_parent.is_some(),
+        resumed_parent,
         changed: true,
     })
 }
 
-fn check_revision(run: &ModeRun, expected: i64) -> Result<()> {
+pub(super) fn check_revision(run: &ModeRun, expected: i64) -> Result<()> {
     if run.revision != expected {
         return Err(mode_error("MODE_REVISION_CONFLICT"));
     }
@@ -534,6 +566,7 @@ fn check_revision(run: &ModeRun, expected: i64) -> Result<()> {
 fn unchanged(run: ModeRun) -> ContinueResult {
     ContinueResult {
         interrupt_turn_id: None,
+        resumed_parent: None,
         run,
         continue_run: false,
         changed: false,
@@ -582,10 +615,12 @@ pub fn interrupt_stage(db: &Database, params: InterruptStageParams) -> Result<Co
         return Err(mode_error("MODE_RUN_ACTIVE"));
     }
 
+    let resume_revoked = super::handoff::revoke_resume(&tx, &run)?;
     let interrupt_turn_id = run.active_turn_id.clone();
     if action == StageInterruptAction::Pause
         && run.state == RunState::Paused
         && super::deferred::due_at(&tx, &run.id)?.is_none()
+        && !resume_revoked
     {
         return Ok(ContinueResult {
             interrupt_turn_id,
@@ -608,6 +643,7 @@ pub fn interrupt_stage(db: &Database, params: InterruptStageParams) -> Result<Co
     Ok(ContinueResult {
         run,
         interrupt_turn_id,
+        resumed_parent: None,
         continue_run: false,
         changed: true,
     })
@@ -650,6 +686,9 @@ pub(crate) fn control_in(conn: &Connection, params: ControlParams) -> Result<Con
     }
     let replacing = params.action == ControlAction::Replace;
     let interrupt_turn_id = if replacing {
+        if run.nested_kind.is_some() || super::handoff::other_owner(conn, &run, None)? {
+            return Err(mode_error("MODE_RUN_ACTIVE"));
+        }
         if run.workflow_decision.is_some() || !run_mode_selected(conn, &run, true)? {
             return Err(mode_error("MODE_CLAIM_REJECTED"));
         }
@@ -675,11 +714,15 @@ pub(crate) fn control_in(conn: &Connection, params: ControlParams) -> Result<Con
             if run.budget_exhausted() {
                 return Ok(unchanged(run));
             }
-            if !run_mode_selected(conn, &run, true)? {
+            if !super::handoff::frozen_resume(conn, &run)? && !run_mode_selected(conn, &run, true)?
+            {
                 return Err(mode_error("MODE_NOT_SELECTED"));
             }
         }
     }
+    let resume_revoked = composed
+        && params.action != ControlAction::Resume
+        && super::handoff::revoke_resume(conn, &run)?;
     let mut continue_run = false;
     match params.action {
         ControlAction::PauseAfterTurn | ControlAction::Interrupt => unreachable!(),
@@ -688,6 +731,7 @@ pub(crate) fn control_in(conn: &Connection, params: ControlParams) -> Result<Con
             RunState::Running | RunState::Waiting | RunState::BudgetExhausted => {
                 run.set_state(RunState::Paused)
             }
+            RunState::Paused if resume_revoked => {}
             _ => return Ok(unchanged(run)),
         },
         ControlAction::Resume
@@ -707,7 +751,16 @@ pub(crate) fn control_in(conn: &Connection, params: ControlParams) -> Result<Con
             _ => return Ok(unchanged(run)),
         },
         ControlAction::Stop | ControlAction::Remove | ControlAction::Replace => {
-            finish(&mut run, RunState::Stopped)
+            if matches!(
+                run.nested_kind,
+                Some(NestedKind::Staged | NestedKind::Single)
+            ) {
+                // The closed run retains its own final usage claim, not execution.
+                close_run(&mut run, RunState::Stopped);
+                run.pending_gate = None;
+            } else {
+                finish(&mut run, RunState::Stopped);
+            }
         }
     }
     if composed && !run.state.is_open() {
@@ -723,6 +776,7 @@ pub(crate) fn control_in(conn: &Connection, params: ControlParams) -> Result<Con
     }
     Ok(ContinueResult {
         interrupt_turn_id,
+        resumed_parent: None,
         run,
         continue_run,
         changed: true,
@@ -813,6 +867,7 @@ pub fn update(db: &Database, params: UpdateParams) -> Result<ContinueResult> {
     tx.commit()?;
     Ok(ContinueResult {
         interrupt_turn_id: None,
+        resumed_parent: None,
         run,
         continue_run: false,
         changed: true,
@@ -878,6 +933,7 @@ pub fn resolve(db: &Database, params: ResolveParams) -> Result<ContinueResult> {
     tx.commit()?;
     Ok(ContinueResult {
         interrupt_turn_id: None,
+        resumed_parent: None,
         run,
         continue_run,
         changed: true,

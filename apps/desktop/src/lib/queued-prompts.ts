@@ -6,6 +6,8 @@ export type QueuedPrompt = {
   content: string;
   draft: ComposerDraftSnapshot;
   createdAt: number;
+  queuedModeId?: string;
+  queuedStaged?: boolean;
   /**
    * Set once the row was promoted with Send now. Promoted rows form the head
    * of the queue in ascending priority (click) order; they start next and stay
@@ -63,15 +65,14 @@ export function isPromotedQueuedPrompt(
 }
 
 /**
- * The row Send now can still move: not awaiting Host admission, not already
- * promoted. The queue mirrors delivery order, so this is the row that would
- * start next anyway.
+ * The first ordinary row that Send now can move. Staged rows must use the
+ * normal queue even when the keyboard shortcut requests immediate delivery.
  */
 export function nextSendableQueuedPrompt(
   queue: readonly QueuedPrompt[],
 ): QueuedPrompt | undefined {
   return queue.find(
-    (item) => !isPendingQueuedPrompt(item) && !isPromotedQueuedPrompt(item),
+    (item) => !item.queuedStaged && !isPendingQueuedPrompt(item) && !isPromotedQueuedPrompt(item),
   );
 }
 

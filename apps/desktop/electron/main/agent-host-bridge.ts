@@ -133,7 +133,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     async queuedTurnDisposition(record) {
       const { sessionId } = record;
       const ordinaryDesktopInput = isOrdinaryDesktopQueuedTurn(record);
-      const readBoundary = async () => await options.queuedTurnDisposition?.(sessionId, ordinaryDesktopInput) ?? "dispatch";
+      const readBoundary = async () => await options.queuedTurnDisposition?.(sessionId, ordinaryDesktopInput, record.queuedStaged) ?? "dispatch";
       try {
         const boundary = await readBoundary();
         // Collaboration receipts have their own transactional claim/failure path.
@@ -144,7 +144,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
           "session.get", { id: sessionId, messageLimit: 1, contentLimit: 1 },
         );
         if (!session) return "hold";
-        const modeId = goalPromptMode(session.mode ?? "agent", record.startGoal === true);
+        const modeId = record.queuedModeId ?? goalPromptMode(session.mode ?? "agent", record.startGoal === true);
         const kind = boundary === "interlude" ? "interlude" : record.startGoal ? "goal" : "ordinary";
         let failure: string | undefined;
         try {
@@ -204,7 +204,9 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         const background = request[TRUSTED_BACKGROUND_CONTINUATION];
         if (background) backgroundContinuationRequest(promptRequest, background);
         if (request[QUEUED_MODE_INTERLUDE]) queuedPlanInterludeRequest(promptRequest);
-        admitModePromptRequest(promptRequest);
+        admitModePromptRequest(promptRequest, request.queuedModeId ? {
+          queuedModeId: request.queuedModeId, queuedStaged: request.queuedStaged === true,
+        } : undefined);
         const result = (await options.invoke(options.channels.agentPrompt, [
           modeOrigin ? modeContinuationRequest(promptRequest, modeOrigin, request[TRUSTED_MODE_RESUME]) : promptRequest,
         ])) as { accepted?: boolean; turnId: string };
@@ -350,6 +352,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         input: {
           text: request.content,
           startGoal: request.startGoal === true,
+          ...(request.queuedModeId ? { queuedModeId: request.queuedModeId, queuedStaged: request.queuedStaged === true } : {}),
           ...(request.sessionMessageId ? { sessionMessageId: request.sessionMessageId } : {}),
           ...(request.userMessageId ? { userMessageId: request.userMessageId } : {}),
           ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
@@ -372,6 +375,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         sessionId: request.sessionId,
         content: request.content,
         ...(request.startGoal ? { startGoal: true } : {}),
+        ...(request.queuedModeId ? { queuedModeId: request.queuedModeId, queuedStaged: request.queuedStaged === true } : {}),
         ...(request.sessionMessageId ? { sessionMessageId: request.sessionMessageId } : {}),
         ...(request.userMessageId ? { userMessageId: request.userMessageId } : {}),
         ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
@@ -419,11 +423,12 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         context: { requestId: `background-continuation-${continuation.id}` },
       });
     },
-    startModeContinuation(sessionId: string, origin: TrustedModeOrigin, content: string, afterQueuedInterlude = false, resume?: TrustedModeResume) {
+    startModeContinuation(sessionId: string, origin: TrustedModeOrigin, content: string, afterQueuedInterlude = false, resume?: TrustedModeResume, resumeAfterSingle = false) {
       return forIpc(() => agentHost.startTurn(DESKTOP_PRINCIPAL, {
         [TRUSTED_MODE_ORIGIN]: origin,
         ...(resume ? { [TRUSTED_MODE_RESUME]: resume } : {}),
         afterQueuedInterlude,
+        ...(resumeAfterSingle ? { resumeAfterSingle } : {}),
         sessionId,
         admission: "reject_if_busy",
         input: { text: content },
@@ -641,6 +646,14 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
 
 export type AgentHostBridge = ReturnType<typeof createAgentHostBridge>;
 
+function queueErrorCode({ code, details }: RacpError): string {
+  if (code === "AGENT_BUSY" && details && typeof details === "object") {
+    if ("stagedQueued" in details && details.stagedQueued === true) return "MODE_NESTED_STAGED_LOCKED";
+    if ("queueFull" in details && details.queueFull === true) return "MODE_QUEUE_FULL";
+  }
+  return code;
+}
+
 /** Surface a module error through the IPC error contract (`errorCode`). */
 async function forIpc<T>(operation: () => Promise<T>): Promise<T> {
   try {
@@ -648,7 +661,7 @@ async function forIpc<T>(operation: () => Promise<T>): Promise<T> {
   } catch (error) {
     if (error instanceof RacpError) {
       throw Object.assign(new Error(error.message), {
-        errorCode: error.code,
+        errorCode: queueErrorCode(error),
         details: error.details,
       });
     }
@@ -662,12 +675,13 @@ function toQueueSummary(entry: QueueEntryView): QueuedTurnSummary {
     sessionId: entry.turn.sessionId,
     content: entry.content,
     ...(entry.startGoal ? { startGoal: true } : {}),
+    ...(entry.queuedModeId ? { queuedModeId: entry.queuedModeId, queuedStaged: entry.queuedStaged === true } : {}),
     ...(entry.sessionMessageId ? { sessionMessageId: entry.sessionMessageId } : {}),
     ...(entry.userMessageId ? { userMessageId: entry.userMessageId } : {}),
     ...(entry.voiceOrigin ? { voiceOrigin: entry.voiceOrigin } : {}),
     ...(entry.attachments ? { attachments: entry.attachments } : {}),
     position: entry.turn.queuePosition ?? 0,
     ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
-    createdAt: entry.turn.startedAt ?? new Date().toISOString(),
+    createdAt: new Date(entry.createdAt).toISOString(),
   };
 }

@@ -64,6 +64,8 @@ export type ModeRun = {
   id: string;
   sessionId: string;
   modeId: string;
+  parentRunId?: string;
+  nestedKind?: "staged" | "single";
   snapshotHash: string;
   /** Current objective. Composition retains the original request separately. */
   input: string;
@@ -134,7 +136,7 @@ export type ModeStageOutcome =
   | { status: "blocked"; message: string; run: ModeRun }
   | { status: "finished"; unmetReason?: string; run: ModeRun };
 
-export type ModeSettleResult = { run: ModeRun | null; continue: boolean; stageTransition?: true };
+export type ModeSettleResult = { run: ModeRun | null; continue: boolean; stageTransition?: true; resumedParent?: ModeRun };
 
 /** `stop` ends the run and interrupts its active turn; `remove` ends the run
  * and lets that turn finish in the mode the session returns to. */

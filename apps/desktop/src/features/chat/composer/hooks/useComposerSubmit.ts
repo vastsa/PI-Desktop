@@ -12,7 +12,7 @@ import {
   resolveSlashDispatch,
 } from "../slash-dispatch";
 import { readEditorValue, type ComposerFileReference } from "../editor";
-import { nextSendableQueuedPrompt, type QueuedPrompt } from "../../../../lib/queued-prompts";
+import { isPendingQueuedPrompt, nextSendableQueuedPrompt, type QueuedPrompt } from "../../../../lib/queued-prompts";
 import type { ComposerDraftSnapshot } from "../../../../lib/composer-smart-stop";
 import type { ComposerDraftController } from "./useComposerDraft";
 import { submitWithLatestDraftRestore } from "./submit-with-latest-draft-restore.mjs";
@@ -89,6 +89,9 @@ export function useComposerSubmit({
     if (!serializedContent) {
       const waiting = steering && !sendBlocked ? nextSendableQueuedPrompt(queuedPrompts) : undefined;
       if (waiting) await sendQueuedNow(waiting.id);
+      else if (steering && !sendBlocked && queuedPrompts.some((item) => item.queuedStaged && !isPendingQueuedPrompt(item))) {
+        showToast(t("chat.sendNowStagedUnavailable"), { variant: "warning" });
+      }
       return;
     }
     if (sendBlocked || (steering && !steeringAllowed)) {

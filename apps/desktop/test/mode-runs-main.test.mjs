@@ -232,11 +232,11 @@ test("an unclaimed turn settles nothing", async () => {
 });
 
 test("a goal run the Host resumed is continued from the host", async () => {
-  const { coordinator, calls, continuations } = fixture();
+  const { coordinator, calls, continuations } = fixture({ open: run({ modeId: "goal" }) });
   coordinator.continueResumedGoal("s1");
   await tick();
   assert.deepEqual(continuations, [{ sessionId: "s1", origin: "host", content: MODE_CONTINUATION_CONTENT }]);
-  assert.equal(calls.length, 0, "the Host already resumed the run; nothing is asked of it");
+  assert.deepEqual(calls.map(c => c.method), ["modes.get"], "read the resumed owner without replaying resume");
 });
 
 test("stop aborts the claimed turn; approval continues with the approval origin", async () => {

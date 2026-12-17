@@ -40,10 +40,11 @@ pub use engine::{
 };
 pub(crate) use gates::claimed_run_only;
 pub use gates::{complete_stage, gate_result, GateExecution, GateExecutions};
-pub use handoff::{list_open, run_has_stage_transition};
+pub(crate) use handoff::changed_parent;
+pub use handoff::{list_open, run_has_stage_transition, start_explicit};
 pub use model::{
-    CompleteStageParams, ControlAction, ControlParams, GateResultParams, InterruptStageParams,
-    ModeRun, RunState, SessionParams, StartParams,
+    CompleteStageParams, ControlAction, ControlParams, GateResultParams, HandoffParams,
+    InterruptStageParams, ModeRun, RunState, SessionParams, StartParams,
 };
 pub use policy::{
     authorization, authorize_workflow_tool, tool_policy, tool_policy_conn, Authorization,

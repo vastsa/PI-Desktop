@@ -484,6 +484,9 @@ export const ptBR = {
     sendWhileRunning: "Enviar acompanhamento · {{shortcut}} para orientar o agente",
     steeringUnavailable: "Não é mais possível orientar esta rodada. Seu rascunho foi mantido.",
     sendNowWorkflowWaiting: "A tarefa atual ainda não terminou. Sua mensagem permanece na fila.",
+    modeNestedStagedLocked: "Já há uma tarefa de várias etapas na fila ou em aberto nesta conversa. Aguarde a conclusão ou remova a tarefa antes de enviar outra.",
+    modeQueueFull: "A fila desta conversa está cheia (10 mensagens). Remova uma mensagem da fila ou aguarde até que uma seja enviada.",
+    sendNowStagedUnavailable: "Mensagens de várias etapas precisam passar pela fila normal. O envio imediato não está disponível.",
     nativeSessionBusy: "Esta sessão nativa do Pi ainda está respondendo. Interrompa-a ou aguarde a resposta terminar antes de enviar.",
     stopGenerating: "Parar de gerar",
     running: "Em andamento…",
@@ -1011,6 +1014,7 @@ export const ptBR = {
       unavailable: "Indisponível",
     },
     run: {
+      continuationExhausted: "“{{mode}}” em “{{session}}” terminou após 3 novas tentativas sem iniciar o próximo turno. A fila continuará.",
       queueModeUnavailable: "O modo “{{mode}}” não está disponível em “{{session}}”. A mensagem foi removida da fila sem ser executada. Para tentar recuperá-la, pressione ↑ no campo de texto vazio dessa conversa.",
       queueReplyInterrupted: "Não foi possível concluir a intervenção. A tarefa original está pausada. Confirme antes de avançar para a próxima etapa.",
       region: "Execução do modo",

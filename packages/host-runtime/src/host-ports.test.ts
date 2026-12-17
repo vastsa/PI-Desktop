@@ -303,6 +303,41 @@ describe("host ports", () => {
     });
   });
 
+  it("round-trips staged and single modes while leaving legacy Goal metadata separate", async () => {
+    const base = {
+      id: "q", sessionId: "s", principal: "desktop", inputHash: "h", content: "prompt",
+      permissionMode: "ask", position: 1, createdAt: "2026-09-18T00:00:00.000Z",
+    };
+    const mode = { queuedModeId: "custom", queuedStaged: true };
+    const legacy = { ...base, id: "legacy", startGoal: true };
+    const rows = [{ ...base, ...mode }, { ...base, id: "single", ...mode, queuedStaged: false }, legacy];
+    const calls: Record<string, unknown>[] = [];
+    const store = createHostQueueStore(() => ({
+      async call<T>(method: string, params: Record<string, unknown> = {}) {
+        if (method === "session.queueList") return { entries: rows } as T;
+        calls.push(params);
+        if (params.content === "conflict") throw Object.assign(new Error("host busy"), {
+          data: { errorCode: "AGENT_BUSY", details: { stagedQueued: true } },
+        });
+        return {} as T;
+      },
+    }));
+    const restored = await store.listAll();
+    expect(restored[0]).toMatchObject(mode);
+    expect(restored[1]).toMatchObject({ ...mode, queuedStaged: false });
+    expect(restored[2]).toMatchObject({ startGoal: true });
+    expect(restored[2]).not.toHaveProperty("queuedModeId");
+    expect(restored[2]).not.toHaveProperty("queuedStaged");
+    for (const record of restored) await store.push(record);
+    expect(calls[0]).toMatchObject(mode);
+    expect(calls[1]).toMatchObject({ ...mode, queuedStaged: false });
+    expect(calls[2]).not.toHaveProperty("queuedModeId");
+    expect(calls[2]).not.toHaveProperty("queuedStaged");
+    await expect(store.push({ ...restored[0]!, content: "conflict" })).rejects.toMatchObject({
+      code: "AGENT_BUSY", details: { stagedQueued: true },
+    });
+  });
+
   it("carries the per-turn permission ceiling through the durable queue", async () => {
     const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
     const entry = (permissionCeiling?: string) => ({

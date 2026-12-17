@@ -48,14 +48,16 @@ fn claim(db: &Database, params: ClaimParams, deferred: bool) -> Result<ClaimResu
     if composed {
         workflow::publication::recover_run(db, &run.id)?;
     }
-    if composed && super::handoff::other_owner(conn, &run, Some(&params.turn_id))? {
+    if super::handoff::other_owner(conn, &run, Some(&params.turn_id))? {
         return Ok(not_claimed(run));
     }
     if composed
         && (run.workflow_decision.is_some()
             || run.advanced_in_turn
             || run.budget_exhausted()
-            || (params.origin == Origin::User && !run_mode_selected(conn, &run, false)?))
+            || (params.origin == Origin::User
+                && !run.independent_input
+                && !run_mode_selected(conn, &run, false)?))
     {
         return Ok(not_claimed(run));
     }

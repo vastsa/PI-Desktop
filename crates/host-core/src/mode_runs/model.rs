@@ -123,6 +123,9 @@ pub struct ModeRun {
     pub composition: Option<Value>,
     pub details: Option<Value>,
     pub id: String,
+    pub(super) parent_run_id: Option<String>,
+    pub(super) nested_kind: Option<NestedKind>,
+    pub(super) independent_input: bool,
     pub session_id: String,
     pub mode_id: String,
     pub snapshot_hash: String,
@@ -163,6 +166,19 @@ impl ModeRun {
     pub fn wire(&self) -> Value {
         let mut out = Map::new();
         out.insert("id".into(), json!(self.id));
+        if let Some(parent) = &self.parent_run_id {
+            out.insert("parentRunId".into(), json!(parent));
+        }
+        if let Some(kind) = self.nested_kind {
+            out.insert(
+                "nestedKind".into(),
+                json!(if kind == NestedKind::Legacy {
+                    "staged"
+                } else {
+                    kind.as_str()
+                }),
+            );
+        }
         out.insert("sessionId".into(), json!(self.session_id));
         out.insert("modeId".into(), json!(self.mode_id));
         out.insert("snapshotHash".into(), json!(self.snapshot_hash));
@@ -257,11 +273,6 @@ impl ModeRun {
         self.active_turn_id.as_deref() == Some(turn_id)
     }
 
-    pub(super) fn has_continuation_claim(&self) -> bool {
-        self.active_turn_id.is_some()
-            && matches!(self.active_origin, Some(Origin::Host | Origin::Approval))
-    }
-
     pub fn clear_claim(&mut self) {
         self.active_turn_id = None;
         self.active_origin = None;
@@ -305,6 +316,39 @@ pub struct StartParams {
     pub session_id: String,
     pub input: String,
     pub turn_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NestedKind {
+    Staged,
+    Single,
+    #[serde(skip)]
+    Legacy,
+}
+
+impl NestedKind {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Staged => "staged",
+            Self::Single => "single",
+            Self::Legacy => "legacy",
+        }
+    }
+
+    pub(super) fn parse(value: &str) -> Option<Self> {
+        [Self::Staged, Self::Single, Self::Legacy]
+            .into_iter()
+            .find(|kind| kind.as_str() == value)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HandoffParams {
+    pub parent_run_id: String,
+    pub expected_revision: i64,
+    pub kind: NestedKind,
 }
 
 #[derive(Debug, Deserialize)]
@@ -570,6 +614,7 @@ impl StageOutcome {
 #[derive(Debug, Clone)]
 pub struct ContinueResult {
     pub run: ModeRun,
+    pub resumed_parent: Option<ModeRun>,
     pub interrupt_turn_id: Option<String>,
     pub continue_run: bool,
     pub changed: bool,
@@ -578,7 +623,11 @@ pub struct ContinueResult {
 impl ContinueResult {
     pub fn wire(&self) -> Value {
         let mut result = json!({ "run": self.run.wire(), "continue": self.continue_run });
-        if self.continue_run && self.run.composition.is_some() && self.run.stage_entered {
+        if let Some(parent) = &self.resumed_parent {
+            result["resumedParent"] = parent.wire();
+        }
+        let continuation = self.resumed_parent.as_ref().unwrap_or(&self.run);
+        if self.continue_run && continuation.composition.is_some() && continuation.stage_entered {
             result["stageTransition"] = json!(true);
         }
         if let Some(turn) = &self.interrupt_turn_id {

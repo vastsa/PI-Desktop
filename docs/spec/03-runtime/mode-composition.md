@@ -28,14 +28,32 @@ does not count. Approval closes the preceding round even when the destination
 requires manual Start; Start only admits the destination and never counts again.
 An unfinished logical round may span several model turns.
 
-While any composed workflow awaits artifact approval or manual Start, the
-Composer can select another mode as an input preference. Ordinary messages in
-any selected mode go into the normal queue; **Send now** warns and leaves the
-input queued. A pending decision belongs to the frozen run, not the UI mode or
-any overlay. Ordinary queued input retains its existing interlude behavior once
-a branch authorizes a destination.
+If starting an authorized continuation fails before `session.beginTurn` is
+issued, Main retries after 1, 3 and 5 seconds, respectively. Each attempt
+requires the same Host, session, run, stage and revision, still running with
+no claim or pending decision. Busy admission yields to the active turn and
+its settlement. Never replay a possibly dispatched turn, a tool call or an
+approval. On exhaustion, stop the exact run by revision, notify the user and
+wake the session queue. A stopped child does not auto-resume its parent.
+This does not retry errors in an executing turn or change provider retries.
 
-In a local chat, **Send now** appends ordinary input to the exact live turn
+A local session admits up to ten waiting messages across all modes. Normal
+queue entries remember their selected mode ID and whether a route targets a
+stage (including a self-transition). Selecting another mode cannot retarget
+an admitted entry. Admission of one staged entry locks further staged sends
+immediately, including Send now, until cancellation, skip, or child closure.
+Refuse the send with a notice and keep the draft. Other sessions are independent.
+
+At a settled turn boundary, yield to the next eligible queued entry only after
+approval and any required manual Start. A staged child can run to completion
+but cannot start another staged child. A single-stage insertion runs its own
+recipe between turns of either workflow, then gives the interrupted workflow
+one turn before taking another entry. Exactly one execution claim may be live.
+Only normal completion can resume an automatically yielded parent. A manually
+paused parent, failed child or stopped child requires manual recovery. Startup
+preserves relationships and decisions without replaying work.
+
+In a local chat, **Send now** for single-stage input appends to the exact live turn
 without sending a mode, replacing the run, or interrupting it. The mode selected
 at the click is separate and is used only if the previous workflow has settled
 and a new turn can start. An accepted append cannot also start a turn. If the
@@ -168,7 +186,11 @@ Pending artifact approval or manual Start blocks editing or resending sent messa
 
 Changing the Composer mode while a foreground composed run awaits a decision does not invalidate that decision. Approve, Reject, and Start operate on the exact run and revision shown on the card. If the decision authorizes another stage, that continuation uses the run's frozen mode and stage permissions without changing the Composer selection. A competing active turn or stale revision still prevents the decision from starting work.
 
-All branches hold ordinary queued messages through approval and any required manual Start. Only a branch authorizing a stage (including a self-transition) opens an interlude. Eligible FIFO replies run separately without tools or workflow budget before that stage claims a turn. A failed or stopped reply requires explicit Start and preserves the exact decision and revision. A terminal result or repeat without a destination has no interlude.
+A pending decision belongs to the frozen run, not the selected input mode.
+Bound queued recipes have separate claims, tools, budgets and outputs. An
+immediate append instead inherits the live turn and supplies no new mode.
+Legacy unbound queue entries retain the earlier tool-free interlude at an
+authorized stage boundary; failure there still requires an explicit Start.
 
 Mode selection and turn finalization are session-local. Before dispatch, skip an unavailable queued mode with a notice and continue to the next item. Do not substitute another mode. A background completion belongs to its source turn and run and cannot resume a different task. Restart pauses interrupted work and withdraws old wakeups without reconstructing usage for unfinished turns. Pending decisions survive.
 
@@ -179,6 +201,8 @@ best-effort local input history; it is not a restored draft or a retry guarantee
 The notice contains neither the queued text nor attachment paths.
 
 Settings must identify unreadable bundle files and refuse a whole-bundle save until the user resolves the error. First save must report an existing mode ID instead of replacing its bundle.
+
+A mode bundle save or removal is one recoverable operation. Before changing managed files, the catalog stages replacements and records file identities and digests in a private journal beside the mode directory. Publication requires same-volume hard links. On removal, retire the legacy entry before the YAML manifest so a shadow definition cannot become active. Before the next catalog read or write, roll back a pending operation or clean up a settled one. If a file was externally replaced or edited, preserve the conflicting files and backups and report the affected bundle as unavailable rather than load a mixed definition. Never remove unrelated files. This recovery is separate from a running workflow's output publication and does not rewrite its frozen snapshot.
 
 Workspace artifact paths are relative and contain a `{runId}` directory. Snapshot
 paths also contain a `{revision}` segment. Gates run in the declared order.

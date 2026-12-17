@@ -42,7 +42,11 @@ pub fn prepare_session_mode(
     };
     let mut pause = None;
     if let Some(run) = repository::open_run(db.conn(), session_id)? {
-        if run.workflow_decision.is_some() {
+        if run.workflow_decision.is_some()
+            || run.independent_input
+            || (super::super::handoff::run_has_stage_transition(db, &run)?
+                && !super::super::handoff::draining(db.conn(), &run.id)?)
+        {
             // The selection changes only the next input. The frozen decision
             // owns the current workflow and may still authorize its own branch.
             return Ok(PreparedMode { snapshot, pause });

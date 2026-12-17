@@ -717,6 +717,7 @@ export function useAppShellRuntime() {
     // Host-pushed toasts (plugin runtime etc.) are informational.
     const offToast = api.onToast((message) => {
       if (typeof message === "string") showToast(message);
+      else if (message.exhausted) showToast(t("modes.run.continuationExhausted", message), { variant: "error", duration: 8_000 });
       else showToast(t("modes.run.queueModeUnavailable", message), { variant: "warning", duration: 8_000 });
     });
     const offNotificationSound = api.onNotificationSound(playNotificationChime);

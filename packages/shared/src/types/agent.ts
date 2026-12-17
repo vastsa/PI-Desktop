@@ -133,6 +133,8 @@ export type QueuedTurnSummary = {
   /** Set only for promoted entries; entries arrive in delivery order. */
   priority?: number;
   createdAt: string;
+  queuedModeId?: string;
+  queuedStaged?: boolean;
 };
 
 export type AgentQueuePushRequest = {
@@ -144,6 +146,9 @@ export type AgentQueuePushRequest = {
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   idempotencyKey?: string;
+  /** Desktop may request a mode ID. Main validates it and derives the staged flag. */
+  queuedModeId?: string;
+  queuedStaged?: boolean;
 };
 
 export type AgentQueueChangedEvent = {

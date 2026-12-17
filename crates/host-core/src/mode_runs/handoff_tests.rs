@@ -261,3 +261,142 @@ fn exhausted_manual_start_preserves_binding_until_budget_edit_or_explicit_abando
         }
     }
 }
+
+fn nested_start(
+    fx: &Fixture,
+    parent: &ModeRun,
+    turn: &str,
+    recipe: &Value,
+    kind: &str,
+) -> anyhow::Result<ModeRun> {
+    Ok(mode_runs::start_explicit(
+        &fx.db,
+        &fx.workspace,
+        StartParams {
+            session_id: parent.session_id.clone(),
+            turn_id: turn.into(),
+            input: format!("Request for {turn}"),
+        },
+        recipe,
+        Some(serde_json::from_value(json!({
+            "parentRunId": parent.id, "expectedRevision": parent.revision, "kind": kind
+        }))?),
+    )?
+    .run)
+}
+
+fn running_parent(fx: &Fixture) -> ModeRun {
+    let sid = configure_recipe(fx, &evidence_recipe());
+    let run = start_run(fx, &sid, "parent-1").run;
+    assert!(nested_start(fx, &run, "too-soon", &evidence_recipe(), "staged").is_err());
+    let boundary = settle(fx, &run, "parent-1", TurnOutcome::Completed);
+    assert!(boundary.continue_run);
+    assert!(nested_start(fx, &run, "stale-revision", &evidence_recipe(), "staged").is_err());
+    assert!(nested_start(fx, &boundary.run, "parent-1", &evidence_recipe(), "staged").is_err());
+    assert!(nested_start(
+        fx,
+        &boundary.run,
+        "wrong-kind",
+        &evidence_recipe(),
+        "single"
+    )
+    .is_err());
+    boundary.run
+}
+
+#[test]
+fn single_interlude_resumes_only_its_immediate_owner_after_accounting() {
+    let fx = fixture();
+    let parent = running_parent(&fx);
+    let child = nested_start(&fx, &parent, "child-1", &evidence_recipe(), "staged").unwrap();
+    let child = settle(&fx, &child, "child-1", TurnOutcome::Completed).run;
+    assert!(nested_start(&fx, &child, "deeper", &evidence_recipe(), "staged").is_err());
+    let mut reply = evidence_recipe();
+    reply["stages"][0]["exit"] = json!([]);
+    reply["stages"][0]["composition"]["output"] = json!({"history":true});
+    reply["stages"][0]["composition"]
+        .as_object_mut()
+        .unwrap()
+        .remove("onUnmet");
+    let single = nested_start(&fx, &child, "single-1", &reply, "single").unwrap();
+    let runs = mode_runs::list_open(&fx.db, &parent.session_id).unwrap();
+    assert_eq!(
+        runs.iter().map(|run| &run.id).collect::<Vec<_>>(),
+        vec![&single.id, &child.id, &parent.id]
+    );
+    assert!(nested_start(&fx, &single, "another", &reply, "single").is_err());
+    assert!(!claim(&fx, &runs[1], "wrong-owner", Origin::User).claimed);
+    assert!(!claim(&fx, &runs[2], "old-owner", Origin::Host).claimed);
+    let interlude = settle(&fx, &single, "single-1", TurnOutcome::Completed);
+    assert_eq!(interlude.run.state, RunState::Finished);
+    let resumed = interlude.resumed_parent.unwrap();
+    assert_eq!(resumed.id, child.id);
+    assert_eq!(resumed.tokens_used, 100);
+    assert!(!claim(&fx, &resumed, "single-1", Origin::Host).claimed);
+    let child = claim(&fx, &resumed, "child-2", Origin::Host).run;
+    let submitted = submit(&fx, &child, "child-2", &[("proof", "# Proof\nVerified")]);
+    assert_eq!(submitted.run.state, RunState::Finished);
+    let parent_before_settle = open_run(&fx.db, &parent.session_id).unwrap().unwrap();
+    assert_eq!(parent_before_settle.state, RunState::Paused);
+    assert!(!claim(&fx, &parent_before_settle, "too-early", Origin::User).claimed);
+    let done = settle(&fx, &submitted.run, "child-2", TurnOutcome::Completed);
+    assert_eq!(done.run.tokens_used, 200);
+    assert_eq!(done.resumed_parent.unwrap().id, parent.id);
+    assert!(!settle(&fx, &done.run, "child-2", TurnOutcome::Completed).continue_run);
+}
+
+#[test]
+fn interrupted_or_manually_paused_handoffs_never_restart_the_parent() {
+    for case in [
+        "paused-before",
+        "paused-during",
+        "stopped",
+        "error",
+        "restart",
+    ] {
+        let fx = fixture();
+        let mut parent = running_parent(&fx);
+        if case == "paused-before" {
+            parent = command(&fx, &parent, ControlAction::Pause).run;
+        }
+        let mut child =
+            nested_start(&fx, &parent, "child-1", &evidence_recipe(), "staged").unwrap();
+        let fx = match case {
+            "paused-during" => {
+                let paused = mode_runs::list_open(&fx.db, &parent.session_id)
+                    .unwrap()
+                    .remove(1);
+                assert!(command(&fx, &paused, ControlAction::Pause).changed);
+                fx
+            }
+            "stopped" => {
+                child = command(&fx, &child, ControlAction::Stop).run;
+                fx
+            }
+            "restart" => {
+                let fx = fx.restart();
+                child = open_run(&fx.db, &parent.session_id).unwrap().unwrap();
+                assert_eq!(child.state, RunState::Paused);
+                assert!(!claim(&fx, &child, "unattended", Origin::Host).claimed);
+                let resumed = command(&fx, &child, ControlAction::Resume).run;
+                child = claim(&fx, &resumed, "after-restart", Origin::Host).run;
+                fx
+            }
+            _ => fx,
+        };
+        let turn = child.active_turn_id.clone().unwrap();
+        if !matches!(case, "stopped" | "error") {
+            child = submit(&fx, &child, &turn, &[("proof", "# Proof\nVerified")]).run;
+        }
+        let outcome = if case == "error" {
+            TurnOutcome::Error
+        } else {
+            TurnOutcome::Completed
+        };
+        let done = settle(&fx, &child, &turn, outcome);
+        assert!(done.resumed_parent.is_none(), "{case}");
+        let runs = mode_runs::list_open(&fx.db, &parent.session_id).unwrap();
+        assert_eq!(runs.last().unwrap().state, RunState::Paused, "{case}");
+        assert_eq!(runs.last().unwrap().id, parent.id);
+    }
+}

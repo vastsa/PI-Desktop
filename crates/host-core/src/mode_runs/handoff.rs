@@ -1,15 +1,54 @@
 //! Host-owned handoffs between composed runs, serialized with their claims.
+use std::path::Path;
+
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::composition_snapshot::has_stage_transition;
-use super::model::{ContinueResult, ControlAction, RunState};
+use super::model::{
+    ClaimResult, ContinueResult, ControlAction, HandoffParams, NestedKind, RunState, StartParams,
+    WaitReason,
+};
 use super::snapshot::{self, Snapshot};
-use super::{mode_error, repository, ModeRun};
-use crate::db::Database;
+use super::{engine, mode_error, repository, ModeRun};
+use crate::db::{Database, MODE_RUN_SLOT};
+use serde_json::Value;
 
 pub fn list_open(db: &Database, session: &str) -> Result<Vec<ModeRun>> {
     repository::list_open(db.conn(), session)
+}
+
+pub fn start_explicit(
+    db: &Database,
+    workspace: &Path,
+    params: StartParams,
+    value: &Value,
+    handoff: Option<HandoffParams>,
+) -> Result<ClaimResult> {
+    let id = value["id"]
+        .as_str()
+        .ok_or_else(|| snapshot::invalid("missing mode id"))?;
+    // Keep the old selected Agent/Plan RPC behavior. A queue-bound recipe
+    // for a different picker, or any explicit nested recipe, is independent.
+    if handoff.is_none()
+        && matches!(id, "agent" | "plan")
+        && repository::session_mode_row(db.conn(), &params.session_id)?
+            .is_some_and(|(mode, _)| mode == id)
+    {
+        return super::start_builtin(db, workspace, params, value);
+    }
+    let selected = snapshot::validate(value, id)?;
+    if selected.definition.composition.is_none() {
+        return Err(mode_error("MODE_NOT_STAGED"));
+    }
+    engine::start_with_snapshot(db, workspace, params, Some(selected), None, handoff, true)
+}
+
+pub fn changed_parent(db: &Database, run: &ModeRun) -> Result<Option<ModeRun>> {
+    run.parent_run_id
+        .as_deref()
+        .map(|id| repository::owned(db.conn(), &run.session_id, id))
+        .transpose()
 }
 
 /// Read from the run's frozen snapshot, never the editable catalog.
@@ -34,14 +73,121 @@ fn staged_builtin(snapshot: &Snapshot, id: &str) -> bool {
 // A terminal stage may already be closed but still own its final accounting claim.
 // A turn ID already bound to another composed run must never gain new authority.
 pub(super) fn other_owner(conn: &Connection, run: &ModeRun, turn: Option<&str>) -> Result<bool> {
-    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM mode_runs r WHERE r.session_id=?1 AND r.id<>?2 AND
-        ((r.parked_goal=0 AND r.state IN ('running','paused','waiting','budget_exhausted')) OR r.active_turn_id IS NOT NULL OR
-        EXISTS(SELECT 1 FROM mode_workflow_turns t WHERE t.run_id=r.id AND t.turn_id=?3)))", params![run.session_id,run.id,turn], |row| row.get(0))?)
+    Ok(conn.query_row(&format!("SELECT EXISTS(SELECT 1 FROM mode_runs r WHERE r.session_id=?1 AND r.id<>?2 AND
+        ((r.state IN ('running','paused','waiting','budget_exhausted') AND ({MODE_RUN_SLOT}) >=
+         coalesce((SELECT {MODE_RUN_SLOT} FROM mode_runs WHERE id=?2),1)) OR r.active_turn_id IS NOT NULL OR
+        EXISTS(SELECT 1 FROM mode_workflow_turns t WHERE t.run_id=r.id AND t.turn_id=?3)))"), params![run.session_id,run.id,turn], |row| row.get(0))?)
 }
 
-pub(super) fn admit_start(conn: &Connection, run: &ModeRun, selected: &Snapshot) -> Result<()> {
+fn unrelated_work(conn: &Connection, session: &str, turn: Option<&str>) -> Result<bool> {
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND status='running' AND id IS NOT ?2)
+        OR EXISTS(SELECT 1 FROM plan_approvals WHERE session_id=?1 AND (status='pending' OR execution_state IN ('queued','running')))",
+        params![session, turn], |row| row.get(0))?)
+}
+
+pub(super) fn admit_nested(
+    conn: &Connection,
+    run: &mut ModeRun,
+    selected: &Snapshot,
+    handoff: HandoffParams,
+) -> Result<bool> {
+    let actual = if has_stage_transition(&selected.definition) {
+        NestedKind::Staged
+    } else {
+        NestedKind::Single
+    };
+    if selected.definition.composition.is_none() || handoff.kind != actual {
+        return Err(mode_error("MODE_INVALID_ARGUMENT"));
+    }
+    let mut parent = repository::open_run(conn, &run.session_id)?
+        .filter(|parent| parent.id == handoff.parent_run_id)
+        .ok_or_else(|| mode_error("MODE_RUN_ACTIVE"))?;
+    engine::check_revision(&parent, handoff.expected_revision)?;
+    if parent.nested_kind == Some(NestedKind::Single)
+        || (actual == NestedKind::Staged && parent.nested_kind.is_some())
+        || !has_stage_transition(&snapshot::require(conn, &parent.snapshot_hash)?.definition)
+        || parent.composition.is_none()
+        || parent.workflow_decision.is_some()
+        || parent.wait_reason == Some(WaitReason::Approval)
+        || parent.active_turn_id.is_some()
+        || other_owner(conn, &parent, run.active_turn_id.as_deref())?
+        || unrelated_work(conn, &run.session_id, run.active_turn_id.as_deref())?
+    {
+        return Err(mode_error("MODE_RUN_ACTIVE"));
+    }
+    if let Some(turn) = &run.active_turn_id {
+        if super::workflow_store::already_claimed(conn, &parent.id, turn)? {
+            return Err(mode_error("MODE_RUN_ACTIVE"));
+        }
+    }
+    let auto_resume = parent.state == RunState::Running;
+    if auto_resume {
+        parent.set_state(RunState::Paused);
+    }
+    super::deferred::clear(conn, &parent.id)?;
+    repository::save(conn, &mut parent)?;
+    run.parent_run_id = Some(parent.id);
+    run.nested_kind = Some(actual);
+    Ok(auto_resume)
+}
+
+/// Revoke the automatic handoff for either side of a manual pause or stop.
+pub(super) fn revoke_resume(conn: &Connection, run: &ModeRun) -> Result<bool> {
+    Ok(conn.execute("UPDATE mode_runs SET resume_parent=0 WHERE resume_parent=1 AND (id=?1 OR parent_run_id=?1)", [&run.id])? > 0)
+}
+
+pub(super) fn resume_parent(
+    conn: &Connection,
+    child: &ModeRun,
+    settled_turn: Option<&str>,
+) -> Result<Option<ModeRun>> {
+    let Some(parent_id) = &child.parent_run_id else {
+        return Ok(None);
+    };
+    if child.state != RunState::Finished
+        || child.active_turn_id.is_some()
+        || child.last_error.is_some()
+    {
+        return Ok(None);
+    }
+    if conn.execute(
+        "UPDATE mode_runs SET resume_parent=0 WHERE id=?1 AND resume_parent=1",
+        [&child.id],
+    )? == 0
+    {
+        return Ok(None);
+    }
+    let mut parent = repository::owned(conn, &child.session_id, parent_id)?;
+    if parent.state != RunState::Paused
+        || parent.budget_exhausted()
+        || parent.active_turn_id.is_some()
+        || parent.workflow_decision.is_some()
+        || other_owner(conn, &parent, None)?
+        || unrelated_work(conn, &parent.session_id, settled_turn)?
+    {
+        return Ok(None);
+    }
+    parent.set_state(RunState::Running);
+    repository::save(conn, &mut parent)?;
+    Ok(Some(parent))
+}
+
+/// Previously handed-off runs can be explicitly resumed from their frozen
+/// definition even if the picker or a catalog entry has subsequently moved.
+pub(super) fn frozen_resume(conn: &Connection, run: &ModeRun) -> Result<bool> {
+    Ok(run.independent_input
+        || conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM mode_runs WHERE parent_run_id=?1 OR (id=?1 AND parked_goal=1))",
+            [&run.id],
+            |row| row.get(0),
+        )?)
+}
+
+pub(super) fn admit_start(conn: &Connection, run: &mut ModeRun, selected: &Snapshot) -> Result<()> {
     if let Some(mut other) = repository::open_run(conn, &run.session_id)? {
-        if !staged_builtin(selected, "plan")
+        if run.independent_input
+            || !staged_builtin(selected, "plan")
+            || other.nested_kind.is_some()
             || other.mode_id != "goal"
             || other.state != RunState::Paused
             || other.active_turn_id.is_some()
@@ -56,9 +202,12 @@ pub(super) fn admit_start(conn: &Connection, run: &ModeRun, selected: &Snapshot)
             "UPDATE mode_runs SET parked_goal=1 WHERE id=?1",
             [&other.id],
         )?;
+        run.parent_run_id = Some(other.id);
+        run.nested_kind = Some(NestedKind::Legacy);
     }
-    if selected.definition.composition.is_some()
-        && other_owner(conn, run, run.active_turn_id.as_deref())?
+    if other_owner(conn, run, run.active_turn_id.as_deref())?
+        || (run.independent_input
+            && unrelated_work(conn, &run.session_id, run.active_turn_id.as_deref())?)
     {
         return Err(mode_error("MODE_RUN_ACTIVE"));
     }
@@ -83,6 +232,7 @@ pub(super) fn transfer_agent_claim(
         || !builtin(&previous, "agent")
         || !agent.claimed_by(turn)
         || agent.state != RunState::Running
+        || agent.nested_kind.is_some()
         || agent.advanced_in_turn
         || agent.workflow_decision.is_some()
         || draining(conn, &agent.id)?
@@ -155,12 +305,16 @@ pub(super) fn yield_run(
     snapshot: &Snapshot,
     action: ControlAction,
 ) -> Result<ContinueResult> {
-    if !(builtin(snapshot, "goal") || builtin(snapshot, "plan")) {
+    if !(builtin(snapshot, "goal")
+        || builtin(snapshot, "plan")
+        || has_stage_transition(&snapshot.definition))
+    {
         return Err(mode_error("MODE_INVALID_ARGUMENT"));
     }
     if run.workflow_decision.is_some() {
         return Err(mode_error("MODE_CLAIM_REJECTED"));
     }
+    revoke_resume(conn, &run)?;
     if run.active_turn_id.is_some() {
         conn.execute(
             "UPDATE mode_runs SET pause_after_turn=1 WHERE id=?1",
@@ -178,6 +332,7 @@ pub(super) fn yield_run(
     };
     Ok(ContinueResult {
         run,
+        resumed_parent: None,
         changed: true,
         continue_run: false,
         interrupt_turn_id,
@@ -202,6 +357,9 @@ pub(super) fn resume_parked(
     let mut runs = repository::list_open(conn, &goal.session_id)?.into_iter();
     let mut plan = runs.next().ok_or_else(|| mode_error("MODE_RUN_ACTIVE"))?;
     if !runs.next().is_some_and(|parked| parked.id == goal.id)
+        || runs.next().is_some()
+        || plan.nested_kind != Some(NestedKind::Legacy)
+        || plan.parent_run_id.as_deref() != Some(&goal.id)
         || !builtin(&snapshot::require(conn, &plan.snapshot_hash)?, "plan")
     {
         return Err(mode_error("MODE_RUN_ACTIVE"));
@@ -212,15 +370,11 @@ pub(super) fn resume_parked(
     if goal.budget_exhausted() {
         return Err(mode_error("MODE_BUDGET_EXHAUSTED"));
     }
-    if !repository::session_mode_row(conn, &goal.session_id)?
-        .is_some_and(|(mode, _)| mode == "plan")
-    {
-        return Err(mode_error("MODE_NOT_SELECTED"));
-    }
     // Only the displaced claim may be interrupted. Legacy permission and
     // execution decisions, and unrelated running turns, still block changes.
-    let blocked:bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM plan_approvals WHERE session_id=?1 AND (status='pending' OR execution_state IN ('queued','running'))) OR EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND status='running' AND id IS NOT ?2)", params![goal.session_id, plan.active_turn_id], |row| row.get(0))?;
-    if blocked {
+    if other_owner(conn, &plan, None)?
+        || unrelated_work(conn, &goal.session_id, plan.active_turn_id.as_deref())?
+    {
         return Err(mode_error("MODE_RUN_ACTIVE"));
     }
     let interrupt_turn_id = plan.active_turn_id.clone();
@@ -232,6 +386,7 @@ pub(super) fn resume_parked(
     repository::save(conn, &mut goal)?;
     Ok(ContinueResult {
         run: goal,
+        resumed_parent: None,
         changed: true,
         continue_run: true,
         interrupt_turn_id,

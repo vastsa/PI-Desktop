@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { RacpError } from "./errors.js";
 import { MemoryQueueStore, type QueueStore, type QueuedTurnRecord } from "./ports.js";
-import { TurnQueue } from "./turn-queue.js";
+import { hashInput, TurnQueue } from "./turn-queue.js";
 
 function record(id: string, sessionId = "s1", createdAt = 1): QueuedTurnRecord {
   return {
@@ -32,6 +32,22 @@ describe("TurnQueue", () => {
     expect(await queue.remove("s1", "missing")).toBeUndefined();
     expect((await queue.remove("s1", "b"))?.id).toBe("b");
     expect(queue.size("s1")).toBe(0);
+  });
+
+  it("keeps one staged slot per session while preserving the original hash for legacy inputs", async () => {
+    const queue = new TurnQueue(new MemoryQueueStore(), 10);
+    const mode = { queuedModeId: "workflow", queuedStaged: true };
+    expect(hashInput({ text: "legacy", startGoal: true })).toBe("51:c4f7b572");
+    expect(hashInput({ text: "legacy", ...mode })).not.toBe(hashInput({ text: "legacy" }));
+    expect(hashInput({ text: "legacy", ...mode })).not.toBe(hashInput({ text: "legacy", ...mode, queuedStaged: false }));
+    await queue.push({ ...record("first"), ...mode });
+    await queue.push({ ...record("other", "s2"), ...mode });
+    await expect(queue.push({ ...record("second"), ...mode })).rejects.toMatchObject({
+      code: "AGENT_BUSY", details: { stagedQueued: true },
+    });
+    await expect(queue.promote("s1", "first", true)).rejects.toMatchObject({ code: "CONFLICT" });
+    await queue.remove("s1", "first");
+    expect(await queue.push({ ...record("second"), ...mode })).toBe(1);
   });
 
   it("restores persisted records held until a controller resumes them", async () => {

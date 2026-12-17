@@ -62,6 +62,7 @@ pub(super) fn migrate(conn: &Connection, path: &Path, version: i64) -> Result<()
         let tx = conn.unchecked_transaction()?;
         initialize(&tx)?;
         super::mode_stage_usage_migration::initialize(&tx)?;
+        super::mode_nested_migration::initialize(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(())

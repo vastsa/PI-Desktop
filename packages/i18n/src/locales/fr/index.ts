@@ -486,6 +486,9 @@ export const fr = {
     sendWhileRunning: "Envoyer à la suite · {{shortcut}} pour réorienter",
     steeringUnavailable: "Ce tour ne peut plus recevoir de consignes. Votre brouillon a été conservé.",
     sendNowWorkflowWaiting: "La tâche en cours n’est pas terminée. Votre message reste en file d’attente.",
+    modeNestedStagedLocked: "Une tâche en plusieurs étapes est déjà en attente ou ouverte dans cette conversation. Attendez qu’elle se termine ou retirez-la avant d’en envoyer une autre.",
+    modeQueueFull: "La file d’attente de cette conversation est pleine (10 messages). Retirez un message de la file ou attendez qu’un message soit envoyé.",
+    sendNowStagedUnavailable: "Les messages en plusieurs étapes doivent passer par la file d’attente normale. L’envoi immédiat n’est pas disponible.",
     nativeSessionBusy: "Cette session Pi native répond encore. Arrêtez-la ou attendez la fin de la réponse avant d'envoyer.",
     "stopGenerating": "Arrêter de générer",
     "running": "Travailler…",
@@ -1013,6 +1016,7 @@ export const fr = {
       "unavailable": "Indisponible",
     },
     "run": {
+      "continuationExhausted": "« {{mode}} » dans « {{session}} » a pris fin après 3 nouvelles tentatives infructueuses de démarrer le tour suivant. La file continue.",
       "queueModeUnavailable": "Le mode « {{mode}} » est indisponible dans « {{session}} ». Ce message a été retiré de la file sans être exécuté. Pour tenter de le retrouver, appuyez sur ↑ dans le champ de saisie vide de cette conversation.",
       "queueReplyInterrupted": "L'intervention n'a pas pu aboutir. La tâche initiale est en pause. Confirmez pour passer à l'étape suivante.",
       "region": "Exécution du mode",

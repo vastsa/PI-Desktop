@@ -57,7 +57,10 @@ impl SettleReturnResult {
 fn pending(db: &Database, session_id: &str, run_id: &str) -> Result<Option<String>> {
     let conn = db.conn();
     let run = repository::owned(conn, session_id, run_id)?;
-    if run.state.is_open() || repository::open_run(conn, session_id)?.is_some() {
+    if run.state.is_open()
+        || run.independent_input
+        || repository::open_run(conn, session_id)?.is_some()
+    {
         return Ok(None);
     }
     let return_to = snapshot::require(conn, &run.snapshot_hash)?

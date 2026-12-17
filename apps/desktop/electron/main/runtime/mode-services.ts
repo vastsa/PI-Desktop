@@ -33,10 +33,19 @@ export function createModeServices(deps: {
     getHost: deps.getHost,
     waitForTurnSettlement: deps.waitForTurnSettlement,
     catalog,
-    startContinuation: async (sessionId, origin, content, afterQueuedInterlude) => {
+    startContinuation: async (sessionId, origin, content, afterQueuedInterlude, resumeAfterSingle) => {
       const bridge = deps.getAgentHostBridge();
       if (!bridge) throw Object.assign(new Error("agent host unavailable"), { errorCode: "AGENT_UNAVAILABLE" });
-      return bridge.startModeContinuation(sessionId, origin, content, afterQueuedInterlude);
+      return bridge.startModeContinuation(sessionId, origin, content, afterQueuedInterlude, undefined, resumeAfterSingle);
+    },
+    onContinuationExhausted: ({ sessionId, modeId }) => {
+      const notify = (title?: string) => deps.sendToRenderer(IPC.event.toast, {
+        kind: "modeContinuationExhausted", session: title?.trim() || sessionId, mode: modeId,
+      });
+      const host = deps.getHost();
+      if (!host) return notify();
+      void host.call<{ session?: { title?: string } }>("session.getMetadata", { id: sessionId })
+        .then(({ session }) => notify(session?.title), () => notify());
     },
     wakeQueue: (sessionId) => deps.getAgentHostBridge()?.agentHost.kick(sessionId, true),
     abortTurn: async (sessionId, turnId) => {

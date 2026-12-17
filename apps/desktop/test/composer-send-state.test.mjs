@@ -408,7 +408,7 @@ test("the user row is inserted before the host round trip and echoed under the s
   );
   // The row is withdrawn when the send never reached the host, but only the
   // renderer's own object: a durable echo under the same id stays.
-  assert.match(sendPrompt, /catch \(error\) \{\s*runtime\.submittedComposerDrafts\.delete\(startedIn\);\s*runtime\.retractOptimisticUserMessage\(startedIn, optimisticMessage\);/);
+  assert.match(sendPrompt, /catch \(error\) \{\s*if \(warnAdmissionError\(error\)\) \{\s*releaseUnstarted\(\);\s*return false;\s*\}\s*runtime\.submittedComposerDrafts\.delete\(startedIn\);\s*runtime\.retractOptimisticUserMessage\(startedIn, optimisticMessage\);/);
   assert.match(sessionRuntime, /function retractOptimisticUserMessage[\s\S]*?current\.messages\.includes\(message\)/);
   // A background session receives the row through its renderer cache.
   assert.match(sessionRuntime, /function insertOptimisticUserMessage[\s\S]*?upsertLiveSessionMessage\(cached, message\)/);

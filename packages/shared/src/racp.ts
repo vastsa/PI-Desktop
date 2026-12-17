@@ -503,7 +503,7 @@ export const RACP_DEFAULT_LIMITS: RacpLimits = {
   maxPromptBytes: 256 * 1024,
   maxAttachmentBytes: 50 * 1024 * 1024,
   maxSubscriptionsPerConnection: 8,
-  maxQueuedTurnsPerSession: 8,
+  maxQueuedTurnsPerSession: 10,
   replayWindowEvents: 10_000,
   replayWindowMs: 24 * 60 * 60 * 1000,
   maxConnectedClients: 16,

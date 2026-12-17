@@ -1,13 +1,21 @@
 import { racpError } from "./errors.js";
-import { isOrdinaryDesktopQueuedTurn, type QueueReorderDirection, type QueueStore, type QueuedTurnRecord } from "./ports.js";
+import { isOrdinaryDesktopQueuedTurn, type QueuedModeMetadata, type QueueReorderDirection, type QueueStore, type QueuedTurnRecord } from "./ports.js";
+
+export function stagedQueuedError() {
+  return racpError("AGENT_BUSY", "the session already has a staged task queued or open", {
+    details: { stagedQueued: true },
+  });
+}
 
 /** A retry compares the original admission input, not a mutable Host preview. */
-export function hashInput(input: { text: string } & Pick<QueuedTurnRecord, "attachments" | "startGoal" | "sessionMessageId">): string {
+export function hashInput(input: { text: string } & QueuedModeMetadata & Pick<QueuedTurnRecord, "attachments" | "startGoal" | "sessionMessageId">): string {
   const encoded = JSON.stringify({
     text: input.text,
     attachments: input.attachments ?? [],
     ...(input.startGoal ? { startGoal: true } : {}),
     ...(input.sessionMessageId ? { sessionMessageId: input.sessionMessageId } : {}),
+    queuedModeId: input.queuedModeId,
+    queuedStaged: input.queuedStaged,
   });
   let hash = 5381;
   for (let index = 0; index < encoded.length; index += 1) {
@@ -118,6 +126,10 @@ export class TurnQueue {
     return this.bySession.get(sessionId)?.length ?? 0;
   }
 
+  hasStaged(sessionId: string): boolean {
+    return this.bySession.get(sessionId)?.some((record) => record.queuedStaged === true) ?? false;
+  }
+
   peek(sessionId: string): QueuedTurnRecord | undefined {
     return this.bySession.get(sessionId)?.[0];
   }
@@ -137,6 +149,7 @@ export class TurnQueue {
 
   async push(record: QueuedTurnRecord): Promise<number> {
     const queue = this.bySession.get(record.sessionId) ?? [];
+    if (record.queuedStaged && this.hasStaged(record.sessionId)) throw stagedQueuedError();
     if (queue.length >= this.maxPerSession) {
       throw racpError("AGENT_BUSY", "the session queue is full", {
         details: { queueFull: true, maxQueuedTurnsPerSession: this.maxPerSession },
@@ -209,6 +222,7 @@ export class TurnQueue {
     if (!queue) return false;
     const record = queue.find((candidate) => candidate.id === id);
     if (!record || record.priority !== undefined) return false;
+    if (record.queuedStaged) throw racpError("CONFLICT", "a queued staged task cannot be prioritized");
     if (this.store.prioritize) await this.store.prioritize(id, plainInput);
     if (plainInput) delete record.startGoal;
     record.priority = nextPriority(queue);

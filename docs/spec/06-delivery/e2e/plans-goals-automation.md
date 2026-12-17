@@ -42,8 +42,11 @@
 
 1. Open an existing schema-37 database with a paused Goal. Upgrade with a backup and verify that its ID, objective, completed rounds and token count survive reopening.
 2. With Goal running, open the picker. Verify one ordinary Plan entry and no timed handoff actions. Selecting Plan must leave the active Goal turn and revision unchanged. Explicitly pause Goal before starting an independent Plan. Show both progress panels only if their respective recipes enable them.
-3. Resume the original Goal while the Plan is executing. An interrupted Plan cannot advance the Goal or add to its budget. The session may hold two runs but never two execution claims.
+3. For a legacy parked Goal/Plan pair, verify the existing explicit resume behavior. For a new nested pair, refuse a parent claim while its child is executing. A manually paused parent remains paused after child completion.
 4. For a custom Plan recipe with `approval: manual`, approve the last budgeted draft. Increasing the run budget must not start work or change the approved revision; a separate Start is still required. Abandoning implementation must preserve the transcript.
+5. While Goal runs, enqueue staged `aaa`, then attempt another staged send. Expect a notice, unchanged draft and one staged entry. Change the picker before dispatch. Verify that the original Goal yields to `aaa` after settlement. Repeat with a custom parent and a self-transition.
+6. During `aaa`, reject another staged send, but allow a single-stage recipe between its turns. Check separate claims and counters, then automatic return to the same Goal only on normal completion. Stop or fail the child and verify there is no automatic return. Restart with pending work: retain IDs, input and order without replay.
+7. Queue ten mixed entries in session A. Refuse entry eleven without losing the draft. Session B remains independent. Removing the queued staged entry releases its reservation.
 
 ## E2E-MODE-composed-plan-queue
 
@@ -52,7 +55,7 @@
 - **Acceptance criterion**: C / E / F / Quality
 - **Milestone**: M6+
 - **Status**: Partially automated — Electron queue suite, renderer interaction tests and Sidecar lifecycle tests cover separate boundaries.
-- **Expected**: A queued reply cannot bypass approval or Start, spend workflow budget or run twice. A failed reset blocks only the affected session.
+- **Expected**: A queued reply cannot bypass approval or Start, spend the parent budget or run twice. A failed reset blocks only the affected session.
 - **Steps**: Exercise each queue boundary in a separate run. Use the Electron command below for end-to-end dispatch.
 
 - Ask a clarifying question in a live Plan draft. Verify that the answer
@@ -81,7 +84,15 @@
 
 - Run `node scripts/e2e-composed-plan-queue.mjs` after building Desktop and Host. It uses the loopback provider and isolated Desktop, Host, and sidecar.
 - Queue an ordinary message during a busy Agent turn. Verify queue admission, dispatch after settlement, and one persisted user row.
-- Queue during Plan draft. Before approval (and before a required Start), verify the queue is unchanged and the destination has not claimed a turn. Then verify the independent reply has no workflow tools or budget use. Approval continues to the exact approved implementation; rejection returns to draft with feedback and requires approval of the new revision. Test a stale Start revision and a decision with an empty queue.
+- After approval, fail launch preparation before `session.beginTurn`. Check
+  the initial attempt and retries at cumulative 1, 4 and 9 seconds with
+  `node --test apps/desktop/test/mode-continuation-retry.test.mjs`. Verify a
+  temporary failure starts the approved stage once. On exhaustion, observe
+  one stop, one error notice and delivery of the next queued item without
+  charging extra rounds or tokens. Repeat with a live interlude, a manual
+  pause, a replaced owner and an uncertain dispatch; none may be retried
+  or stopped by the old timer.
+- Queue during Plan draft. Before approval (and before a required Start), verify the queue is unchanged and the destination has not claimed a turn. Then verify that a bound reply uses its own tools and budget, not the parent’s. Approval continues to the exact approved implementation; rejection returns to draft with feedback and requires approval of the new revision. Test a stale Start revision and a decision with an empty queue.
 
 ## E2E-MODE-default-recipes-and-prompt-declarations
 
@@ -123,6 +134,12 @@
 3. Duplicate a mode, remove its original and reload. The copy keeps its relative
    references and the original's unmanaged files are untouched. A broken YAML
    manifest reports its error without activating a neighboring `mode.md`.
+   Run `node --test apps/desktop/test/mode-bundle-recovery.test.mjs` in an
+   isolated environment. Interrupt an update and a removal with a legacy
+   shadow and an unrelated file present. Reopen the catalog: a pending change
+   restores the previous managed files, a settled change stays applied, and
+   the unrelated file is unchanged. Edit a managed file before recovery and
+   verify the catalog reports a conflict instead of overwriting that edit.
 4. From Agent and from a bundle, delegate a multiline expert request with a path
    restriction, append an instruction while running, then cancel. Verify the
    original request, separate coordinator context, write boundary and delivery
@@ -1070,9 +1087,9 @@ editing a shipped composed recipe in Desktop.
   Compatibility previews identify legacy fields without rewriting files;
   changing the format of an existing bundle does not enable Save.
 - **Stage transitions**: In Settings, verify Plan and the single-stage Goal with an `onUnmet` self-transition show the Staged badge, but terminal Agent does not. In the Host handoff test, pause and settle that Goal, start Plan, and verify both runs remain distinct. A paused Goal with only terminal destinations cannot enter that handoff.
-- **In-turn Plan entry and stage queue**: `node scripts/e2e-composed-plan-queue.mjs` uses the built Desktop, `PI_DESKTOP_HOST_BIN`, `PI_DESKTOP_ELECTRON_BIN`, and an isolated `PI_SCRATCH_DIR`. From Agent, issue `EnterPlanMode` alongside writes. Verify the durable turn ID does not change, the draft receives the bound objective and only read-only tools, neither write executes, and approved implementation receives the original request. With Plan disabled, Agent still replies without exposing the tool. Queue messages behind a built-in Plan and a custom draft; exercise approval, rejection to the same draft, and separately authorized manual Start. Verify FIFO replies before the authorized destination, exact artifact revisions, and unchanged workflow budget during the tool-free reply.
-  For detached approvals, queue ordinary input during drafting, change the Composer to Agent before deciding, and verify Approve, Reject and manual Start still target the original run and exact revision. The queued reply runs without tools and implementation or revision uses the frozen stage; the Composer stays on Agent.
-  For Send now, hold a live model request. With the same and different modes selected, verify that the plain message joins the original turn without replacing it. Repeat from a queued row and a running Goal. After the prior workflow settles, verify that one new turn starts in the mode captured at the click. For an ended reply whose Plan still awaits approval, verify the warning result, the exact decision revision, no extra model request, and the unchanged queue order.
+- **In-turn Plan entry and stage queue**: `node scripts/e2e-composed-plan-queue.mjs` uses the built Desktop, `PI_DESKTOP_HOST_BIN`, `PI_DESKTOP_ELECTRON_BIN`, and an isolated `PI_SCRATCH_DIR`. From Agent, issue `EnterPlanMode` alongside writes. Verify the durable turn ID does not change, the draft receives the bound objective and only read-only tools, neither write executes, and approved implementation receives the original request. With Plan disabled, Agent still replies without exposing the tool. Queue messages behind a built-in Plan and a custom draft; exercise approval, rejection to the same draft, and separately authorized manual Start. Verify FIFO replies before the authorized destination, exact artifact revisions, and unchanged parent budget during the independent reply.
+  For detached approvals, queue ordinary input during drafting, change the Composer to Agent before deciding, and verify Approve, Reject and manual Start still target the original run and exact revision. The queued reply uses its own mode and implementation or revision uses the frozen stage; the Composer stays on Agent.
+  For Send now, hold a live model request. With single-stage modes selected, verify that the plain message joins the original turn without replacing it. Repeat from a queued row and a running Goal. After the prior workflow settles, verify that one new turn starts in the mode captured at the click. For an ended reply whose Plan still awaits approval, verify the warning result, the exact decision revision, no extra model request, and the unchanged queue order.
   Hold a real model reply after approving or rejecting an exact artifact revision, then click Composer Stop in both built-in and custom strict Plan. Expect no open Plan, unchanged chat history, no further Plan request, and a successful switch to Goal in the same chat. Exercise a Goal with a held reply: Composer Stop leaves the same run paused, Resume reuses it, Remove allows closeout, and the separate Stop run confirmation terminates directly. Host tests also cover cancellation after the target reply has settled, pending decisions, and stale run, stage or turn IDs.
 - **Composition authoring**: Reject undeclared gate IDs, default branches, unknown checks, repeat/context and cycles without an exit. Verify both short and structured inputs and both custom and generated paths. Confirm an objective on a self-loop warns without blocking save. Switch themes, complete a YAML token and open Simulate beside Save without writing the draft. Verify no model or tool requests.
 - **Ordered routes**: Both ID outcomes short-circuit on a match. Without a match, a failed check still reaches later gates. After pending approval, test all-pass, all-fail and mixed results; mixed ends without another claim. Reject and revise a snapshot before work, then check the precise revision in two turns, per-stage and global counters, and the unchanged request. With no reply output, verify neither the live transcript nor reopened history exposes ordinary assistant text.

@@ -10,7 +10,7 @@ use anyhow::Result;
 
 use super::artifacts;
 use super::completion_report::{CompletionReport, CompletionStatus};
-use super::engine::{apply_finish, pass_transition, run_mode_selected, Transition, GOAL_MODE_ID};
+use super::engine::{apply_finish, pass_transition, Transition, GOAL_MODE_ID};
 use super::model::{
     tail, CompleteStageParams, GateResultParams, ModeRun, RunState, StageOutcome, StageStatus,
     WaitReason, MAX_TEXT_BYTES,
@@ -269,10 +269,7 @@ fn claimed_run(
             "run stage is missing or mismatched",
         ));
     }
-    if definition.composition.is_some()
-        && (run.advanced_in_turn
-            || run.workflow_decision.is_some()
-            || (!run.has_continuation_claim() && !run_mode_selected(db.conn(), &run, true)?))
+    if definition.composition.is_some() && (run.advanced_in_turn || run.workflow_decision.is_some())
     {
         return Err(mode_error("MODE_CLAIM_MISMATCH"));
     }

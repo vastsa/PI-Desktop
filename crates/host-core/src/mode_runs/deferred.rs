@@ -7,7 +7,7 @@ use super::composition_snapshot::Destination;
 use super::model::{ModeRun, RunState};
 use super::snapshot::{self, ModeDefinition, ModePermission};
 use super::{claimed_run_only, mode_error, repository};
-use crate::db::{now_ms, Database};
+use crate::db::{now_ms, Database, MODE_RUN_SLOT};
 use crate::session_goals::{optional_note, resume_minutes, CheckpointParams, DUE_LIST_LIMIT};
 
 pub(super) fn multi_round(definition: &ModeDefinition) -> bool {
@@ -153,18 +153,19 @@ pub(super) fn clear(conn: &Connection, run_id: &str) -> Result<()> {
 
 pub(crate) fn due_runs(db: &Database) -> Result<Vec<Value>> {
     let conn = db.conn();
-    let mut statement = conn.prepare_cached(
+    let mut statement = conn.prepare_cached(&format!(
         "SELECT r.session_id,r.id,r.revision FROM mode_workflows w JOIN mode_runs r ON r.id=w.run_id
          WHERE w.resume_at_ms <= ?1 AND r.state='paused' AND r.active_turn_id IS NULL
            AND (r.max_turns IS NULL OR r.rounds_completed < r.max_turns)
            AND (r.max_tokens IS NULL OR r.tokens_used < r.max_tokens)
            AND NOT EXISTS (SELECT 1 FROM mode_runs other WHERE other.session_id=r.session_id AND other.id<>r.id
-                           AND (other.active_turn_id IS NOT NULL OR (other.parked_goal=0 AND other.state IN ('running','waiting','paused','budget_exhausted'))))
+                           AND (other.active_turn_id IS NOT NULL OR (other.state IN ('running','waiting','paused','budget_exhausted')
+                             AND ({MODE_RUN_SLOT}) >= (SELECT {MODE_RUN_SLOT} FROM mode_runs WHERE id=r.id))))
            AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.session_id=r.session_id AND t.status='running')
            AND NOT EXISTS (SELECT 1 FROM plan_approvals p WHERE p.session_id=r.session_id
                            AND (p.status='pending' OR p.execution_state IN ('queued','running')))
          ORDER BY w.resume_at_ms,r.id LIMIT ?2",
-    )?;
+    ))?;
     let rows = statement.query_map(params![now_ms(), DUE_LIST_LIMIT as i64], |row| {
         Ok(json!({"sessionId": row.get::<_,String>(0)?, "runId": row.get::<_,String>(1)?, "expectedRevision": row.get::<_,i64>(2)?}))
     })?;

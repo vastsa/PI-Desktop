@@ -137,7 +137,7 @@ test("a normal busy Composer message reaches the queue through a valid session r
   const f = promptFixture({ pushQueued: async (request) => { pushed.push(request); return entry; } });
   const request = { sessionId: "target", content: "Send after this turn", userMessageId: "later" };
   assert.deepEqual(await f.enqueue(request), entry);
-  assert.deepEqual(pushed, [request]);
+  assert.deepEqual(pushed, [{ ...request, queuedModeId: "agent", queuedStaged: false }]);
   assert.deepEqual(f.sidecarCalls, []);
   assert.deepEqual(f.rows, []);
 });

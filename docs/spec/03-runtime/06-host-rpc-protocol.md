@@ -522,7 +522,10 @@ to later refresh and inference; the vendor picker does not collect them.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
   `session.queuePrioritize` / `session.queueReorder` — the Host-owned turn queue
   (D386 / ADR 0213 / ADR 0265, schema v18); push is idempotent per principal and
-  key, bounded at eight entries per session. `queuePrioritize` appends an entry
+  key, bounded at ten entries per session. Desktop entries may carry
+  `queuedModeId` and `queuedStaged`; these are routing metadata, not tool
+  authority. Only one staged entry may wait, and it cannot be promoted.
+  For other entries, `queuePrioritize` appends an entry
   to the end of its session's priority block (`priority = MAX + 1`) and refuses
   an already promoted entry with `CONFLICT`; `queueReorder` swaps one
   non-promoted entry with its adjacent non-promoted neighbour and reports
@@ -1704,7 +1707,7 @@ composed workflows. Parameters use camelCase; `?` marks an optional field.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `modes.listOpen` | `sessionId` | `{ runs: ModeRun[] }`, foreground first, then any parked Goal; empty if none. Open states are `running`, `waiting`, `paused`, and `budget_exhausted`. |
+| `modes.listOpen` | `sessionId` | `{ runs: ModeRun[] }`, foreground first, followed by suspended ancestors; empty if none. Open states are `running`, `waiting`, `paused`, and `budget_exhausted`. |
 | `modes.enterPlan` | `sessionId, runId, turnId, objective, modeSnapshot` | Claim result for the new builtin Plan draft. `runId` identifies the live builtin composed Agent run being replaced, not the returned Plan run. |
 | `modes.due` | `{}` (no fields read) | `{ runs: [{ sessionId, runId, expectedRevision }] }`; up to 50 due candidates, ordered by deadline then run ID. This read grants no claim. |
 | `modes.claimDue` | `sessionId, runId, expectedRevision, turnId, origin` | Claim result; a new deferred claim requires `origin: "host"`. A refused claim returns `claimed: false`. |
@@ -1765,7 +1768,7 @@ revokes the slot. The run projects the text as `details.acceptance` or offers
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `modes.get` | `sessionId` | `{ run: ModeRun \| null, hasStageTransition?: true }`; returns the first open run, or `null`. The flag is emitted only for a frozen composed definition with a branch to a declared stage (including itself), and omitted otherwise. It does not describe a pending transition. |
-| `modes.start` | `sessionId, input, turnId, modeSnapshot?` | Claim result. Without a snapshot, uses the session's configured staged snapshot. If supplied, it must be a valid builtin composed Agent or Plan snapshot matching the selected mode; it does not change the stored input preference. |
+| `modes.start` | `sessionId, input, turnId, modeSnapshot?, handoff?` | Claim result. Without a snapshot, uses the configured staged definition. A queue-bound composed snapshot identifies the requested mode independently of the current picker. A nested start also requires the exact parent and revision below. |
 | `modes.startGoal` | `sessionId, input, turnId, modeSnapshot` | Claim result for explicit Goal input independent of the selected mode. Requires a valid staged Goal snapshot and refuses a competing open run. |
 | `modes.resetGoalInput` | `sessionId` | `{ ok: true }`; compare-and-reset only a Goal input preference to Agent, preserving the run, permission/model fields, and any newer non-Goal preference. |
 | `modes.claimTurn` | `sessionId, runId, expectedRevision, turnId, origin` | Claim result; origins are `user`, `approval`, `host`. An ineligible or stale claim normally returns `claimed: false`, not a revision error. A pending composed decision cannot be bypassed by user input. |
@@ -1805,7 +1808,7 @@ A stage outcome always includes `run` and `status`: `failed` adds `gateIndex`,
 `advanced` adds `nextStageId`; `goto` adds `nextStageId` and `message`; `blocked`
 adds `message`; `awaiting_approval` and `finished` can add `unmetReason`.
 A continuation result is `{ run, continue, stageTransition?: true,
-interruptTurnId? }`. `stageTransition` is emitted only when `continue` is true
+interruptTurnId?, resumedParent? }`. `stageTransition` is emitted only when `continue` is true
 and a composed stage has been entered for the next claim. It is not the same as
 `modes.get.hasStageTransition`. Main uses it to coordinate a queued reply at
 the boundary before requesting a fresh workflow claim. Continuation never runs
@@ -1823,8 +1826,14 @@ merely because a caller learned the run or stage ID.
   While the active claim drains, other controls return `MODE_TURN_ACTIVE`.
   Main waits for the captured turn to settle, aborting it only if the Host
   named it for interruption. These actions are distinct from `interruptStage`.
-- A builtin staged Plan may start over a settled, paused builtin staged Goal
-  without a pending decision; the Goal remains listed but parked. Resuming
+- A local nested start supplies `modeSnapshot` and
+  `handoff: {parentRunId, expectedRevision, kind}`. The Host derives `staged`
+  or `single` from the recipe, validates the foreground parent and rejects
+  stale, competing or undecided starts. The child exposes `parentRunId`
+  and `nestedKind`. Normal completion can return `resumedParent` and
+  `continue: true`; claim that parent, not the terminal child. The Host emits
+  run changes for both sides. A manual pause does not grant auto-resume.
+- In the legacy Goal/Plan handoff, the Goal remains parked. Resuming
   that Goal can atomically retire the foreground Plan and return its exact
   `interruptTurnId`. A blocking decision or unrelated live turn cannot be
   displaced, and no new Goal claim can start while Plan's accounting drains.

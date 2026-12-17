@@ -1194,7 +1194,7 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
-  queuedTurnDisposition: (sessionId, ordinary) => modeServices.runs.queuedTurnDisposition(sessionId, ordinary),
+  queuedTurnDisposition: modeServices.runs.queuedTurnDisposition.bind(modeServices.runs),
   assertQueuedModeAvailable: modeServices.assertQueuedModeAvailable,
   getHost,
   getMainWindow,

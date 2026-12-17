@@ -493,6 +493,9 @@ export const tr = {
     sendWhileRunning: "Takip mesajı gönder · {{shortcut}} ile yönlendir",
     steeringUnavailable: "Bu tur artık yönlendirme kabul edemiyor. Taslağınız korundu.",
     sendNowWorkflowWaiting: "Mevcut görev henüz bitmedi. Mesajınız kuyrukta kalıyor.",
+    modeNestedStagedLocked: "Bu sohbette zaten kuyrukta bekleyen veya açık olan çok aşamalı bir görev var. Yeni bir görev göndermeden önce bitmesini bekleyin veya görevi kaldırın.",
+    modeQueueFull: "Bu sohbetin kuyruğu dolu (10 mesaj). Kuyruktan bir mesaj kaldırın veya bir mesajın gönderilmesini bekleyin.",
+    sendNowStagedUnavailable: "Çok aşamalı mesajlar normal kuyruktan gönderilmelidir. Hemen gönderme kullanılamaz.",
     nativeSessionBusy: "Bu yerel Pi oturumu hâlâ yanıtlıyor. Göndermeden önce durdurun veya yanıtın bitmesini bekleyin.",
     stopGenerating: "Oluşturmayı durdur",
     running: "Çalışıyor…",
@@ -1020,6 +1023,7 @@ export const tr = {
       unavailable: "Kullanılamıyor",
     },
     run: {
+      continuationExhausted: "“{{session}}” içindeki “{{mode}}” sonraki turu 3 kez yeniden başlatamadığı için sonlandırıldı. Kuyruk işlenmeye devam edecek.",
       queueModeUnavailable: "“{{session}}” oturumunda “{{mode}}” modu kullanılamıyor. Mesaj çalıştırılmadan kuyruktan kaldırıldı. Geri çağırmayı denemek için bu sohbette boş giriş alanında ↑ tuşuna basın.",
       queueReplyInterrupted: "Araya giren istek tamamlanamadı. Asıl görev duraklatıldı. Sonraki aşamaya geçmek için onaylayın.",
       region: "Mod çalışması",

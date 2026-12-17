@@ -485,6 +485,9 @@ export const es = {
     sendWhileRunning: "Enviar seguimiento · {{shortcut}} para orientar",
     steeringUnavailable: "Este turno ya no acepta indicaciones. Se conservó el borrador.",
     sendNowWorkflowWaiting: "La tarea actual no ha terminado. Tu mensaje sigue en cola.",
+    modeNestedStagedLocked: "Este chat ya tiene una tarea de varias etapas en cola o abierta. Espera a que termine o elimínala antes de enviar otra.",
+    modeQueueFull: "La cola de este chat está llena (10 mensajes). Elimina un mensaje de la cola o espera a que se envíe uno.",
+    sendNowStagedUnavailable: "Los mensajes de varias etapas deben pasar por la cola normal. No se pueden enviar de inmediato.",
     nativeSessionBusy: "Esta sesión nativa de Pi sigue respondiendo. Detenla o espera a que termine antes de enviar.",
     "stopGenerating": "Dejar de generar",
     "running": "Trabajando...",
@@ -1012,6 +1015,7 @@ export const es = {
       "unavailable": "No disponible",
     },
     "run": {
+      "continuationExhausted": "«{{mode}}» en «{{session}}» finalizó tras 3 reintentos fallidos de iniciar el siguiente turno. La cola continuará.",
       "queueModeUnavailable": "El modo «{{mode}}» no está disponible en «{{session}}». Se eliminó el mensaje de la cola sin ejecutarlo. Pulsa ↑ en el campo de texto vacío de ese chat para intentar recuperarlo.",
       "queueReplyInterrupted": "No se pudo completar la intervención. La tarea original está en pausa. Confirma antes de continuar a la siguiente etapa.",
       "region": "Ejecución del modo",

@@ -2,10 +2,11 @@ import { backgroundContinuationOrigin, backgroundCompletionMessage } from "../ru
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
 import type { AgentPromptResponse, ModeInterruptTarget } from "@pi-desktop/shared";
-import { modePermissionFor, type ModeRunResult } from "@pi-desktop/shared";
+import { isModeId, modePermissionFor, type ModeRunResult } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
-import { isAdmittedModePrompt, isQueuedPlanInterlude, modeContinuationOrigin, modeDeferredResume, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
+import { isAdmittedModePrompt, queuedModeSelection, isQueuedPlanInterlude, modeContinuationOrigin, modeDeferredResume, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
 import { isolateShippedResources, toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
+import { markContinuationDispatch } from "../runtime/mode-continuation-retry";
 import { goalPromptMode, goalStartRequested } from "../runtime/goal-start";
 import { expandSlashInvocation, visionFromModelConfig, type ComposerTemplate } from "@pi-desktop/agent-runtime";
 import { appendPromptFallbackPaths, durableUserMessageId, preparePromptAttachments, type PreparedPromptAttachment } from "../prompt-attachments";
@@ -61,7 +62,7 @@ export type AgentIpcDependencies = {
   composerCommandService: Pick<ComposerCommandService, "buildComposerCommands">;
   loadComposerTemplatesCached: (root: string | null) => Promise<ComposerTemplate[]>;
   /** Staged mode runs: claim before the sidecar starts a turn (ADR mode-definitions). */
-  modeRuns: Pick<ModeRunCoordinator, "assertEnabled" | "hasPendingDecision" | "snapshotFor" | "waitForTurnSettlement" | "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput" | "registerPlanInterlude" | "isInterlude">;
+  modeRuns: Pick<ModeRunCoordinator, "queueSelection" | "assertEnabled" | "hasPendingDecision" | "snapshotFor" | "waitForTurnSettlement" | "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput" | "registerPlanInterlude" | "isInterlude">;
 };
 
 function rejectNativeAgentOperation(sessionId: string): void {
@@ -229,11 +230,19 @@ export function registerAgentIpc({
     const bridge = agentHostBridge;
     const mode = req.composerMode;
     if (!currentHost || !currentSidecar || !bridge || !mode) return steerToLiveTurn(req);
+    const selection = await modeRuns.queueSelection(req.sessionId, mode);
+    if (selection.queuedStaged && !entryId) {
+      const entry = await bridge.queue.push({
+        sessionId: req.sessionId, content: req.content, userMessageId: req.messageId, attachments: req.attachments,
+        ...selection, startGoal: mode === "goal",
+      });
+      return { ...waiting(entry.id), accepted: true, queued: true };
+    }
     const hold = async () => {
       if (getHost() !== currentHost) throw new Error("Desktop Host changed during immediate delivery");
       if (entryId) return waiting(entryId);
       const entry = await bridge.queue.push({
-        sessionId: req.sessionId, content: req.content, userMessageId: req.messageId, attachments: req.attachments,
+        sessionId: req.sessionId, content: req.content, userMessageId: req.messageId, attachments: req.attachments, ...selection,
       });
       return { ...waiting(entry.id), accepted: true, queued: true as const };
     };
@@ -275,7 +284,12 @@ export function registerAgentIpc({
 
   async function queueGoal(request: AgentQueuePushRequest) {
     if (!agentHostBridge) throw new Error("agent host unavailable");
-    await modeRuns.assertEnabled("goal");
+    const selection = await modeRuns.queueSelection(request.sessionId, "goal");
+    if (selection.queuedStaged) {
+      return agentHostBridge.queue.push({ ...request, ...selection }, async () => {
+        await modeRuns.resetGoalInput(request.sessionId);
+      });
+    }
     await modeRuns.definitionForPrompt("goal");
     return agentHostBridge.queue.push(request, async () => {
       await modeRuns.assertEnabled("goal");
@@ -290,6 +304,7 @@ export function registerAgentIpc({
     const modeOrigin = modeContinuationOrigin(req);
     const deferredResume = modeDeferredResume(req);
     const planInterlude = isQueuedPlanInterlude(req);
+    const queued = queuedModeSelection(req);
     const background = backgroundContinuationOrigin(req);
     const sessionMessageId = sessionMessageIdForPrompt(req);
     const startGoal = goalStartRequested(req);
@@ -342,7 +357,7 @@ export function registerAgentIpc({
         ? Math.floor(req.truncateBefore)
         : undefined;
     const rewritesHistory = !!truncateFromMessageId || truncateBefore !== undefined;
-    if (!immediate && startGoal && activeTurns.has(req.sessionId)) {
+    if (!immediate && !queued && startGoal && activeTurns.has(req.sessionId)) {
       // Re-queueing under the Desktop principal would drop the ceiling.
       if (permissionCeiling) {
         throw Object.assign(new Error("Session already has an active turn"), { errorCode: ErrorCodes.AGENT_BUSY });
@@ -410,6 +425,7 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
+    if (queued && !session.remoteWorkspace) session = { ...session, mode: queued.queuedModeId };
     if (planInterlude && (session.remoteWorkspace || startGoal || sessionMessageId || voiceOrigin || rewritesHistory)) {
       throw Object.assign(new Error("Stage queue interlude is no longer available"), { errorCode: "MODE_CONTINUATION_SKIPPED" });
     }
@@ -508,6 +524,7 @@ export function registerAgentIpc({
     sidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
 
     // beginTurn atomically claims the stable queue key and freezes its surviving receipts.
+    if (modeOrigin) markContinuationDispatch(req.sessionId);
     const turn = await host.call<TurnClaim>("session.beginTurn", {
       sessionId: req.sessionId,
       providerId: launch.providerId,
@@ -550,6 +567,7 @@ export function registerAgentIpc({
           ...(background ? { background: true } : {}),
           ...(deferredResume ? { deferredResume } : {}),
           startGoal: req.startGoal,
+          ...(queued ? { queuedStaged: queued.queuedStaged } : {}),
           remoteWorkspace: Boolean(session.remoteWorkspace),
         });
         modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
@@ -859,7 +877,13 @@ export function registerAgentIpc({
     if (result.immediate !== "waiting") return result;
     // Release the session operation before entering Agent Host queue admission.
     if (!agentHostBridge) throw new Error("agent host unavailable");
+    const currentHost = getHost();
+    if (!currentHost) throw new Error("host unavailable");
+    const { session } = await currentHost.call<{ session?: { mode: string } }>("session.getMetadata", { id: req.sessionId });
+    if (!session) throw Object.assign(new Error("Session not found"), { errorCode: ErrorCodes.NOT_FOUND });
+    const selection = await modeRuns.queueSelection(req.sessionId, goalPromptMode(session.mode, req.startGoal));
     const entry = await agentHostBridge.queue.push({
+      ...selection,
       sessionId: req.sessionId, content: req.content, userMessageId: req.messageId,
       attachments: req.attachments, startGoal: goalStartRequested(req),
     });
@@ -1069,8 +1093,17 @@ export function registerAgentIpc({
     if (!host) throw new Error("host unavailable");
     const { session } = await host.call<{ session?: { mode: string } }>("session.getMetadata", { id: req.sessionId });
     if (!session) throw Object.assign(new Error("Session not found"), { errorCode: ErrorCodes.NOT_FOUND });
-    await modeRuns.assertEnabled(goalPromptMode(session.mode, req.startGoal));
-    return agentHostBridge.queue.push(sessionMessageId ? { ...req, sessionMessageId } : req);
+    if (req.queuedModeId !== undefined && (!isModeId(req.queuedModeId) || req.queuedModeId === "goal")) {
+      throw Object.assign(new Error("Invalid queued mode"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
+    }
+    const modeId = goalPromptMode(session.mode, req.startGoal);
+    // IPC may name the desired recipe, never its classification or policy.
+    const { queuedModeId: _mode, queuedStaged: _staged, ...input } = req;
+    if (sessionMessageId || req.voiceOrigin) {
+      await modeRuns.assertEnabled(modeId);
+      return agentHostBridge.queue.push(sessionMessageId ? { ...input, sessionMessageId } : input);
+    }
+    return agentHostBridge.queue.push({ ...input, ...await modeRuns.queueSelection(req.sessionId, req.queuedModeId ?? modeId) });
   });
   handle(IPC.invoke.agentQueueList, async (req: { sessionId: string }) => {
     rejectNativeAgentOperation(req.sessionId);
@@ -1090,7 +1123,7 @@ export function registerAgentIpc({
       return { ok: true };
     }
     const result = await agentHostBridge.queue.deliverNow(sessionId, req.turnId, (entry) => sendImmediately({
-      sessionId, expectedTurnId: expectedTurnId ?? "", composerMode: entry.startGoal ? "goal" : composerMode,
+      sessionId, expectedTurnId: expectedTurnId ?? "", composerMode: entry.queuedModeId ?? (entry.startGoal ? "goal" : composerMode),
       content: entry.content, attachments: entry.attachments, messageId: entry.userMessageId ?? entry.id,
     }, entry.id));
     return { ok: true, immediate: result.immediate };

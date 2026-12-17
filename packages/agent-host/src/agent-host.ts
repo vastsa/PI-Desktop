@@ -57,6 +57,7 @@ import {
   type QueuePromotion,
   type QueueReorderDirection,
   type QueueStore,
+  type QueuedModeMetadata,
   type QueuedTurnRecord,
   type QueuedTurnSkipped,
   type RuntimePort,
@@ -64,7 +65,7 @@ import {
   type SessionSummary,
 } from "./ports.js";
 import { TRUSTED_LAN_WEBUI_TURN, turnPermissionPolicy } from "./turn-permissions.js";
-import { hashInput, TurnQueue } from "./turn-queue.js";
+import { hashInput, stagedQueuedError, TurnQueue } from "./turn-queue.js";
 export { hashInput } from "./turn-queue.js";
 import { createSessionState, type SessionState } from "./session-state.js";
 import { findActiveTurn, isActive, isTerminal, type TurnRecord } from "./turn-state.js";
@@ -91,7 +92,8 @@ export type AgentHostOptions = {
 };
 
 /** A queued turn together with the prompt it will send. */
-export type QueueEntryView = {
+export type QueueEntryView = QueuedModeMetadata & {
+  createdAt: number;
   turn: RacpTurn;
   content: string;
   startGoal?: boolean;
@@ -109,6 +111,8 @@ export type StartTurnParams = {
   [TRUSTED_MODE_RESUME]?: TrustedModeResume;
   /** With approval authority, offer queued work a turn, then continue if idle. */
   afterQueuedInterlude?: boolean;
+  /** A trusted parent continuation takes one turn before any remaining queued work. */
+  resumeAfterSingle?: boolean;
   [TRUSTED_BACKGROUND_CONTINUATION]?: TrustedBackgroundContinuation;
   [TRUSTED_LAN_WEBUI_TURN]?: true;
   sessionId: string;
@@ -116,7 +120,7 @@ export type StartTurnParams = {
   /** Main-private identity captured when authorizing a Live work scope. */
   expectedWorkspaceIdentity?: string | null;
   admission?: RacpTurnAdmission;
-  input: {
+  input: QueuedModeMetadata & {
     text: string;
     startGoal?: boolean;
     attachments?: AgentPromptAttachment[];
@@ -163,6 +167,13 @@ type IdempotencyEntry = {
   voiceOrigin?: { callId: string; operationId: string };
 };
 
+function queuedModeMetadata(input: QueuedModeMetadata): QueuedModeMetadata {
+  return {
+    ...(input.queuedModeId === undefined ? {} : { queuedModeId: input.queuedModeId }),
+    ...(input.queuedStaged === undefined ? {} : { queuedStaged: input.queuedStaged }),
+  };
+}
+
 const MAX_IDEMPOTENCY_ENTRIES = 2000;
 const MAX_TURNS_PER_SESSION = 200;
 
@@ -194,6 +205,7 @@ export class AgentHost {
   private readonly runtimeAliases = new Map<string, string>();
   /** The dequeued turn whose runtime prompt acknowledgement is still pending. */
   private readonly startingQueuedTurns = new Map<string, TurnRecord>();
+  private readonly startingStagedTurns = new Set<string>();
   private readonly idempotency = new Map<string, IdempotencyEntry>();
   private readonly draining = new Set<string>();
   /** A pass that arrived while one was running: the queue must be looked at again. */
@@ -205,7 +217,14 @@ export class AgentHost {
     this.sessions = options.sessions;
     this.clock = options.clock ?? new SystemClock();
     this.ids = options.ids ?? new RandomIds();
-    this.limits = { ...RACP_DEFAULT_LIMITS, ...options.limits };
+    this.limits = {
+      ...RACP_DEFAULT_LIMITS,
+      ...options.limits,
+      maxQueuedTurnsPerSession: Math.min(
+        options.limits?.maxQueuedTurnsPerSession ?? RACP_DEFAULT_LIMITS.maxQueuedTurnsPerSession,
+        RACP_DEFAULT_LIMITS.maxQueuedTurnsPerSession,
+      ),
+    };
     this.policy = { ...RACP_DEFAULT_POLICY, ...options.policy };
     this.localApprovalLifetimeMs = options.localApprovalLifetimeMs ?? 120_000;
     this.allowRemoteSessionGrants = options.allowRemoteSessionGrants ?? false;
@@ -480,22 +499,24 @@ export class AgentHost {
 
   async startTurn(principal: Principal, params: StartTurnParams): Promise<StartTurnResult> {
     this.requireRole(principal, "turn/start");
+    const stagedAtRequest = this.stagedAtRequest(params);
     return this.withAdmission(params.sessionId, async () => {
-      if (params[TRUSTED_MODE_ORIGIN] && params.afterQueuedInterlude) {
+      if (params[TRUSTED_MODE_ORIGIN] && params.afterQueuedInterlude && !params.resumeAfterSingle) {
         if (params[TRUSTED_MODE_ORIGIN] === "approval" && principal.pairedDevice && principal.subject === DESKTOP_PRINCIPAL_SUBJECT) {
           this.queue.resumeOrdinaryDesktop(params.sessionId);
         }
         await this.drainAdmitted(params.sessionId);
       }
-      return this.startTurnAdmitted(principal, params);
+      return this.startTurnAdmitted(principal, params, stagedAtRequest);
     });
   }
 
   /** Append to the shared Host queue even when no turn is currently running. */
   async enqueueTurn(principal: Principal, params: StartTurnParams, onAccepted?: (promote: () => Promise<void>) => Promise<void>): Promise<StartTurnResult> {
     this.requireRole(principal, "turn/start");
+    const stagedAtRequest = this.stagedAtRequest(params);
     const result = await this.withAdmission(params.sessionId, () =>
-      this.startTurnAdmitted(principal, params, true, onAccepted));
+      this.startTurnAdmitted(principal, params, stagedAtRequest, true, onAccepted));
     await this.drain(params.sessionId);
     return {
       ...result,
@@ -504,9 +525,16 @@ export class AgentHost {
     };
   }
 
+  /** A request arriving during handoff must not gain a slot merely by waiting for admission. */
+  private stagedAtRequest(params: StartTurnParams): boolean {
+    return params.input.queuedStaged === true &&
+      (this.queue.hasStaged(params.sessionId) || this.startingStagedTurns.has(params.sessionId));
+  }
+
   private async startTurnAdmitted(
     principal: Principal,
     params: StartTurnParams,
+    stagedAtRequest: boolean,
     forceQueue = false,
     onQueued?: (promote: () => Promise<void>) => Promise<void>,
   ): Promise<StartTurnResult> {
@@ -523,11 +551,14 @@ export class AgentHost {
     const idempotencyKey = params.idempotencyKey ?? params.context.idempotencyKey;
     if (idempotencyKey) {
       const remembered = this.idempotency.get(`${principal.subject}|${idempotencyKey}`);
-      if (remembered) {
-        if (remembered.inputHash !== inputHash) {
+      const queued = this.queue.list(state.id).find((record) =>
+        record.principalSubject === principal.subject && record.idempotencyKey === idempotencyKey);
+      const original = remembered ?? queued;
+      if (original) {
+        if (original.inputHash !== inputHash) {
           throw racpError("IDEMPOTENCY_CONFLICT", "the idempotency key was reused with different input");
         }
-        const turn = state.turns.get(remembered.turnId);
+        const turn = (remembered && state.turns.get(remembered.turnId)) ?? (queued && this.ensureTurn(state, queued.id));
         if (turn) return { accepted: true, turn: this.toRacpTurn(state, turn), cursor: this.hub.stream(state.id).cursor() };
       }
     }
@@ -543,7 +574,8 @@ export class AgentHost {
     );
     const admission: RacpTurnAdmission = forceQueue ? "queue" : params.admission ?? "reject_if_busy";
     const modeOrigin = params[TRUSTED_MODE_ORIGIN];
-    const busy = modeOrigin && params.afterQueuedInterlude
+    if (params.input.queuedStaged && (stagedAtRequest || this.queue.hasStaged(state.id))) throw stagedQueuedError();
+    const busy = modeOrigin && (params.afterQueuedInterlude || params.resumeAfterSingle)
       ? this.isOccupied(state)
       : this.isBusy(state);
     const backgroundContinuation = params[TRUSTED_BACKGROUND_CONTINUATION];
@@ -562,6 +594,7 @@ export class AgentHost {
         principalSubject: principal.subject,
         content: params.input.text,
         startGoal: params.input.startGoal === true,
+        ...queuedModeMetadata(params.input),
         ...(params.input.sessionMessageId ? { sessionMessageId: params.input.sessionMessageId } : {}),
         ...(params.input.userMessageId ? { userMessageId: params.input.userMessageId } : {}),
         ...(params.input.voiceOrigin ? { voiceOrigin: params.input.voiceOrigin } : {}),
@@ -599,6 +632,7 @@ export class AgentHost {
         sessionId: state.id,
         content: params.input.text,
         ...(params.input.startGoal === undefined ? {} : { startGoal: params.input.startGoal }),
+        ...queuedModeMetadata(params.input),
         ...(params.input.sessionMessageId ? { sessionMessageId: params.input.sessionMessageId } : {}),
         ...(params.input.userMessageId ? { userMessageId: params.input.userMessageId } : {}),
         ...(params.input.voiceOrigin ? { voiceOrigin: params.input.voiceOrigin } : {}),
@@ -773,6 +807,7 @@ export class AgentHost {
       const entry = this.queue.list(sessionId).find((row) => row.id === turnId);
       if (!entry || entry.principalSubject !== principal.subject || entry.permissionCeiling ||
         entry.sessionMessageId || entry.voiceOrigin || entry.idempotencyKey ||
+        entry.queuedStaged ||
         entry.effectivePermissionMode !== state.permissionMode ||
         turn.deliveryPending || turn.deliveredIntoTurnId || turn.status !== "queued") {
         throw racpError("CONFLICT", "queue entry is not eligible for immediate delivery");
@@ -809,9 +844,9 @@ export class AgentHost {
       if (turn.deliveryPending || turn.deliveredIntoTurnId || turn.status !== "queued") {
         throw racpError("CONFLICT", "only a queued turn can be prioritized");
       }
-      const record = prepare && this.queue.list(state.id).find((entry) => entry.id === turnId);
-      const action = record && record.principalSubject === principal.subject && !record.permissionCeiling &&
-        !record.sessionMessageId && !record.voiceOrigin && !record.idempotencyKey ? await prepare?.(record) : undefined;
+      const record = this.queue.list(state.id).find((entry) => entry.id === turnId);
+      const action = prepare && record && !record.queuedStaged && record.principalSubject === principal.subject && !record.permissionCeiling &&
+        !record.sessionMessageId && !record.voiceOrigin && !record.idempotencyKey ? await prepare(record) : undefined;
       if (!(await this.queue.promote(state.id, turn.id, action?.plainInput))) {
         throw racpError("CONFLICT", "the turn is already prioritized");
       }
@@ -980,8 +1015,10 @@ export class AgentHost {
     const state = this.state(sessionId);
     return this.queue.list(sessionId).map((record) => ({
       turn: this.toRacpTurn(state, this.ensureTurn(state, record.id)),
+      createdAt: record.createdAt,
       content: record.content,
       ...(record.startGoal ? { startGoal: true } : {}),
+      ...queuedModeMetadata(record),
       ...(record.sessionMessageId ? { sessionMessageId: record.sessionMessageId } : {}),
       ...(record.userMessageId ? { userMessageId: record.userMessageId } : {}),
       ...(record.voiceOrigin ? { voiceOrigin: record.voiceOrigin } : {}),
@@ -1093,7 +1130,7 @@ export class AgentHost {
         }
         if (!head) return;
         const disposition = await this.runtime.queuedTurnDisposition?.(head);
-        if (disposition === "hold" || this.isOccupied(state)) return;
+        if (disposition === "hold" || (disposition === "interlude" && head.queuedStaged) || this.isOccupied(state)) return;
         if (typeof disposition === "object") {
           if (!(await this.queue.remove(sessionId, head.id))) return;
           const { modeId, errorCode } = disposition.skip;
@@ -1102,17 +1139,21 @@ export class AgentHost {
           this.onQueuedTurnSkipped?.({ ...disposition.skip, sessionId, queueEntryId: head.id });
           continue;
         }
-        const record = await this.queue.shift(sessionId);
-        if (!record) return;
-        const turn = this.ensureTurn(state, record.id);
-        turn.principalSubject = record.principalSubject;
-        this.startingQueuedTurns.set(sessionId, turn);
+        // Keep ownership of a staged slot across durable removal and the runtime handoff.
+        if (head.queuedStaged) this.startingStagedTurns.add(sessionId);
+        let turn: TurnRecord | undefined;
         try {
+          const record = await this.queue.shift(sessionId);
+          if (!record) return;
+          turn = this.ensureTurn(state, record.id);
+          turn.principalSubject = record.principalSubject;
+          this.startingQueuedTurns.set(sessionId, turn);
           const started = await this.runtime.prompt({
             ...(disposition === "interlude" ? { [QUEUED_MODE_INTERLUDE]: true as const } : {}),
             sessionId,
             content: record.content,
             startGoal: record.startGoal === true,
+            ...queuedModeMetadata(record),
             ...(record.sessionMessageId ? { sessionMessageId: record.sessionMessageId } : {}),
             ...(record.userMessageId ? { userMessageId: record.userMessageId } : {}),
             ...(record.voiceOrigin ? { voiceOrigin: record.voiceOrigin } : {}),
@@ -1125,11 +1166,14 @@ export class AgentHost {
           turn.runtimeTurnId = started.turnId;
           turn.permissionCeiling = record.permissionCeiling;
           this.runtimeAliases.set(started.turnId, turn.id);
-          if (!isActive(turn.status)) turn.status = "running";
           turn.queuePosition = undefined;
           turn.startedAt = turn.startedAt ?? new Date(this.clock.now()).toISOString();
-          state.activeTurnId = turn.id;
-          state.status = "running";
+          // The runtime may have already emitted both start and end before ack.
+          if (!isTerminal(turn.status)) {
+            if (!isActive(turn.status)) turn.status = "running";
+            state.activeTurnId = turn.id;
+            state.status = "running";
+          }
           this.renumberQueue(state);
           this.notifyQueue(sessionId);
           // Normal promoted input can join the active turn (ADR 0265), but an
@@ -1137,11 +1181,13 @@ export class AgentHost {
           if (disposition !== "interlude") void this.deliverPromotedBlock(state, started.turnId);
           return;
         } catch (error) {
+          if (!turn) throw error;
           const failure = error as { code?: string; errorCode?: string } | null;
           this.failQueuedTurn(state, turn, failure?.errorCode ?? failure?.code ?? "INTERNAL",
             error instanceof Error ? error.message : String(error));
         } finally {
           this.startingQueuedTurns.delete(sessionId);
+          this.startingStagedTurns.delete(sessionId);
         }
       }
   }
@@ -1190,7 +1236,7 @@ export class AgentHost {
         const record = this.queue.peek(state.id);
         // Receipt ledger inputs are immutable until their atomic Host claim;
         // never steer a preview into a turn that may still own a previous value.
-        if (!record || record.priority === undefined || record.startGoal || record.sessionMessageId) return undefined;
+        if (!record || record.priority === undefined || record.queuedStaged || record.startGoal || record.sessionMessageId) return undefined;
         if (this.activeRuntimeTurnId(state.id) !== runtimeTurnId) return undefined;
         const active = state.turns.get(state.activeTurnId!);
         const externalDesktopTurn = active?.principalSubject === undefined && active?.runtimeTurnId === undefined;
@@ -1511,12 +1557,16 @@ export class AgentHost {
   private ensureTurn(state: SessionState, turnId: string): TurnRecord {
     let turn = state.turns.get(turnId);
     if (!turn) {
+      const queued = this.queue.list(state.id).find((record) => record.id === turnId);
       turn = {
         id: turnId,
         sessionId: state.id,
         status: "queued",
-        admission: "reject_if_busy",
-        effectivePermissionMode: state.permissionMode,
+        admission: queued ? "queue" : "reject_if_busy",
+        effectivePermissionMode: queued?.effectivePermissionMode ?? state.permissionMode,
+        idempotencyKey: queued?.idempotencyKey,
+        principalSubject: queued?.principalSubject,
+        permissionCeiling: queued?.permissionCeiling,
       };
       state.turns.set(turnId, turn);
       this.turnIndex.set(turnId, state.id);

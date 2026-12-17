@@ -3491,6 +3491,14 @@ async fn handle_request(
                 let message = e.to_string();
                 if message == "QUEUE_FULL" {
                     rpc_err(1008, message, "AGENT_BUSY")
+                } else if message == turn_queue::STAGED_QUEUED {
+                    JsonRpcError {
+                        code: 1008,
+                        message: "the session already has a staged task queued or open".into(),
+                        data: Some(json!({
+                            "errorCode": "AGENT_BUSY", "details": { "stagedQueued": true }
+                        })),
+                    }
                 } else if message == "IDEMPOTENCY_CONFLICT" {
                     rpc_err(1008, message, "IDEMPOTENCY_CONFLICT")
                 } else if message.starts_with("session not found") {

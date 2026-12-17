@@ -451,11 +451,13 @@ pub(super) fn resolve(
     run.advanced_in_turn = false;
     repository::save(&tx, &mut run)?;
     apply_finish(&tx, &run, definition)?;
+    let resumed_parent = super::handoff::resume_parent(&tx, &run, None)?;
     tx.commit()?;
     Ok(ContinueResult {
         interrupt_turn_id: None,
         run,
-        continue_run,
+        continue_run: continue_run || resumed_parent.is_some(),
+        resumed_parent,
         changed: true,
     })
 }

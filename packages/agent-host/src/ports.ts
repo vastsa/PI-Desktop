@@ -52,7 +52,13 @@ export const DESKTOP_PRINCIPAL_SUBJECT = "desktop";
 export const TRUSTED_BACKGROUND_CONTINUATION: unique symbol = Symbol("pi-desktop.backgroundContinuation");
 export type TrustedBackgroundContinuation = { id: string; host: object };
 
-export type TurnStartRequest = {
+/** Main-resolved mode intent. Never read from serialized RACP requests. */
+export type QueuedModeMetadata = {
+  queuedModeId?: string;
+  queuedStaged?: boolean;
+};
+
+export type TurnStartRequest = QueuedModeMetadata & {
   [QUEUED_MODE_INTERLUDE]?: true;
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
   [TRUSTED_MODE_RESUME]?: TrustedModeResume;
@@ -109,7 +115,7 @@ export interface RuntimePort {
   isBusy?(sessionId: string): boolean;
 }
 
-export type QueuedTurnRecord = {
+export type QueuedTurnRecord = QueuedModeMetadata & {
   id: string;
   sessionId: string;
   principalSubject: string;
@@ -134,7 +140,7 @@ export type QueuedTurnRecord = {
 
 export function isOrdinaryDesktopQueuedTurn(record: QueuedTurnRecord): boolean {
   return record.principalSubject === DESKTOP_PRINCIPAL_SUBJECT && !record.startGoal &&
-    !record.sessionMessageId && !record.voiceOrigin;
+    !record.queuedStaged && !record.sessionMessageId && !record.voiceOrigin;
 }
 
 /** Direction of one queue reorder step. */

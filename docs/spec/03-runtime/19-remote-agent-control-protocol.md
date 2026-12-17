@@ -132,7 +132,7 @@ The Host returns:
       "maxPromptBytes": 262144,
       "maxAttachmentBytes": 52428800,
       "maxSubscriptionsPerConnection": 8,
-      "maxQueuedTurnsPerSession": 8,
+      "maxQueuedTurnsPerSession": 10,
       "replayWindowEvents": 10000
     },
     "policy": {
@@ -1204,7 +1204,7 @@ The initial target limits are:
 | Host link attachment chunk | 256 KiB |
 | Durable session event replay | 10,000 events or 24 hours |
 | Ephemeral events | Not retained |
-| Queued turns per session | 8 |
+| Queued turns per session | 10 |
 | Concurrent subscriptions per connection | 8 |
 | Connected clients per Agent Host | 16 |
 | `connection/initialize` deadline | 10 seconds |

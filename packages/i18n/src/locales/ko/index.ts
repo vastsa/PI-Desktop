@@ -492,6 +492,9 @@ export const ko = {
     sendWhileRunning: "후속 메시지 보내기 · {{shortcut}}로 방향 수정",
     steeringUnavailable: "현재 턴에 지시를 추가할 수 없습니다. 초안은 유지됩니다.",
     sendNowWorkflowWaiting: "현재 작업이 아직 끝나지 않았습니다. 메시지는 대기열에 남아 있습니다.",
+    modeNestedStagedLocked: "이 대화에 이미 대기 중이거나 종료되지 않은 다단계 작업이 있습니다. 작업이 끝날 때까지 기다리거나 작업을 제거한 뒤 다시 보내세요.",
+    modeQueueFull: "이 대화의 대기열이 가득 찼습니다(메시지 10개). 대기 중인 메시지를 제거하거나 하나가 전송될 때까지 기다리세요.",
+    sendNowStagedUnavailable: "다단계 메시지는 일반 대기열을 통해서만 보낼 수 있습니다. 즉시 전송은 사용할 수 없습니다.",
     nativeSessionBusy: "이 네이티브 Pi 세션이 아직 응답 중입니다. 중지하거나 응답이 끝난 뒤 보내세요.",
     stopGenerating: "생성 중지",
     running: "작업 중…",
@@ -1019,6 +1022,7 @@ export const ko = {
       unavailable: "사용 불가",
     },
     run: {
+      continuationExhausted: "‘{{session}}’의 ‘{{mode}}’에서 다음 턴 시작을 3회 재시도했지만 실패하여 작업을 종료했습니다. 대기열 처리는 계속됩니다.",
       queueModeUnavailable: "“{{session}}”에서 “{{mode}}” 모드를 사용할 수 없어 메시지가 실행되지 않고 대기열에서 삭제되었습니다. 해당 대화의 빈 입력창에서 ↑ 키를 눌러 복구를 시도하세요.",
       queueReplyInterrupted: "끼어들기 요청을 완료하지 못해 원래 작업을 일시 정지했습니다. 확인 후 다음 단계로 진행하세요.",
       region: "모드 실행",

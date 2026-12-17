@@ -134,15 +134,13 @@ fn resolve(
     })
 }
 
-/// A live composed continuation executes its frozen claim, not the input
-/// preference. Preserve the existing builtin Goal behavior after input reset.
+/// An exact active composed claim executes its frozen snapshot, not the input
+/// preference. Preserve the legacy Goal behavior after input reset.
 fn execution_mode(conn: &Connection, session_id: &str, mode: String) -> Result<String> {
     if let Some(run) = repository::open_run(conn, session_id)? {
-        let composed_continuation = run.composition.is_some()
-            && run.state == RunState::Running
-            && run.has_continuation_claim();
+        let composed_claim = run.composition.is_some() && run.state == RunState::Running;
         let goal_input_reset = mode == "agent" && run.mode_id == "goal";
-        if run.active_turn_id.is_some() && (composed_continuation || goal_input_reset) {
+        if run.active_turn_id.is_some() && (composed_claim || goal_input_reset) {
             return Ok(run.mode_id);
         }
     }

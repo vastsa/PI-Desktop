@@ -283,6 +283,22 @@ result terminates without authorizing the all-pass destination. Sequential
 evaluation and immutable approval binding are Host responsibilities. The
 editor simulates outcomes only and cannot mint claims or approve a revision.
 
+### One staged child per session
+
+A mode name cannot identify the suspended owner: a parent and its child may
+use the same recipe. Schema 43 binds them by run ID and records whether the
+parent yielded automatically. Keep the old parked Goal flag for compatible
+reads instead of rebuilding historical run tables. A temporary single-stage
+insertion has its own claim and budget, not another staged nesting level.
+
+Persist the selected ID and staged classification on queued Desktop input;
+a mutable picker cannot stand in for the choice made at admission. Limit the
+queue to ten per session and reserve the staged slot at enqueue, not dispatch.
+An immediate append has no new workflow identity. A restart does not execute
+queued work automatically. Older Hosts require a pre-upgrade backup.
+
+### Previous storage decisions
+
 Schema 42 adds nullable stage accounting and pending gate verdicts to the
 existing run and workflow records. Persisting them in the Host transaction
 keeps token attribution, decisions and revisions together across restarts.

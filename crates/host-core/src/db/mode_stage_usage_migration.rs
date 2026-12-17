@@ -33,13 +33,14 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
     (|| -> Result<()> {
         let tx = conn.unchecked_transaction()?;
         initialize(&tx)?;
+        super::mode_nested_migration::initialize(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(())
     })()
     .with_context(|| {
         format!(
-            "upgrade schema v41 to v42; backup {} remains",
+            "upgrade schema v41 to v{SCHEMA_VERSION}; backup {} remains",
             backup.display()
         )
     })
@@ -76,7 +77,7 @@ mod tests {
             conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap()
         };
-        assert_eq!(read_version(upgraded.conn()), 42);
+        assert_eq!(read_version(upgraded.conn()), SCHEMA_VERSION);
         let backup = Connection::open(migration_backup_path(&path, 41)).unwrap();
         assert_eq!(read_version(&backup), 41);
         assert!(backup

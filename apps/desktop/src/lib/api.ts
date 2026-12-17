@@ -2078,11 +2078,13 @@ export const api = {
       listener(payload as TrustedExtensionStatusEvent),
     );
   },
-  onToast: (listener: (message: string | { session: string; mode: string }) => void) => {
+  onToast: (listener: (message: string | { session: string; mode: string; exhausted?: true }) => void) => {
     if (!window.piDesktop?.on) return () => undefined;
     return window.piDesktop.on(IPC.event.toast, (payload) => {
       const notice = payload as { kind?: string; message?: string; session?: string; mode?: string };
-      if (notice?.kind === "queueModeUnavailable" && typeof notice.session === "string" && typeof notice.mode === "string") {
+      if (notice?.kind === "modeContinuationExhausted" && typeof notice.session === "string" && typeof notice.mode === "string") {
+        listener({ session: notice.session, mode: notice.mode, exhausted: true });
+      } else if (notice?.kind === "queueModeUnavailable" && typeof notice.session === "string" && typeof notice.mode === "string") {
         listener({ session: notice.session, mode: notice.mode });
       } else if (typeof notice?.message === "string") {
         listener(notice.message);

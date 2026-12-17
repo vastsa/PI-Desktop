@@ -80,6 +80,8 @@ pub(super) async fn handle(
 ) -> Result<Value, JsonRpcError> {
     let mut guard = state.lock().await;
     let st = &mut *guard;
+    let mut paused_parent = None;
+    let mut resumed_parent = None;
     let (response, changed) = match method {
         "modes.get" => {
             let p: SessionParams = parse(params)?;
@@ -121,18 +123,32 @@ pub(super) async fn handle(
         }
         "modes.start" | "modes.startGoal" => {
             let p: mode_runs::StartParams = parse(params.clone())?;
+            let handoff: Option<mode_runs::HandoffParams> =
+                params.get("handoff").cloned().map(parse).transpose()?;
             let workspace = local_workspace(st, &p.session_id)?;
+            let snapshot = params.get("modeSnapshot");
             let result = if method == "modes.startGoal" {
-                let value = params
-                    .get("modeSnapshot")
-                    .ok_or_else(|| error(crate::mode_runs::mode_error("MODE_SNAPSHOT_REQUIRED")))?;
-                mode_runs::start_goal(&st.db, &workspace, p, value)
-            } else if let Some(value) = params.get("modeSnapshot") {
-                mode_runs::start_builtin(&st.db, &workspace, p, value)
+                if handoff.is_some() {
+                    return Err(error(mode_runs::mode_error("MODE_INVALID_ARGUMENT")));
+                }
+                mode_runs::start_goal(
+                    &st.db,
+                    &workspace,
+                    p,
+                    snapshot
+                        .ok_or_else(|| error(mode_runs::mode_error("MODE_SNAPSHOT_REQUIRED")))?,
+                )
+            } else if let Some(value) = snapshot {
+                mode_runs::start_explicit(&st.db, &workspace, p, value, handoff)
+            } else if handoff.is_some() {
+                return Err(error(mode_runs::mode_error("MODE_SNAPSHOT_REQUIRED")));
             } else {
                 mode_runs::start(&st.db, &workspace, p)
             }
             .map_err(error)?;
+            if result.changed {
+                paused_parent = mode_runs::changed_parent(&st.db, &result.run).map_err(error)?;
+            }
             (result.wire(), result.changed.then_some(result.run))
         }
         "modes.resetGoalInput" => {
@@ -168,7 +184,9 @@ pub(super) async fn handle(
         }
         "modes.settleTurn" => {
             let result = mode_runs::settle_turn(&st.db, parse(params)?).map_err(error)?;
-            (result.wire(), result.changed.then_some(result.run))
+            let response = result.wire();
+            resumed_parent = result.resumed_parent;
+            (response, result.changed.then_some(result.run))
         }
         "modes.deferInterlude" => {
             #[derive(serde::Deserialize)]
@@ -233,7 +251,9 @@ pub(super) async fn handle(
         }
         "modes.resolve" => {
             let result = mode_runs::resolve(&st.db, parse(params)?).map_err(error)?;
-            (result.wire(), result.changed.then_some(result.run))
+            let response = result.wire();
+            resumed_parent = result.resumed_parent;
+            (response, result.changed.then_some(result.run))
         }
         _ => {
             return Err(rpc_err(
@@ -244,11 +264,19 @@ pub(super) async fn handle(
         }
     };
     let goal_session = changed
-        .as_ref()
-        .filter(|run| run.mode_id == "goal")
+        .iter()
+        .chain(paused_parent.iter())
+        .chain(resumed_parent.iter())
+        .find(|run| run.mode_id == "goal")
         .map(|run| run.session_id.clone());
     drop(guard);
+    if let Some(run) = paused_parent {
+        notify(tx, &run).await;
+    }
     if let Some(run) = changed {
+        notify(tx, &run).await;
+    }
+    if let Some(run) = resumed_parent {
         notify(tx, &run).await;
     }
     if let Some(session_id) = goal_session {
@@ -433,5 +461,77 @@ mod stage_interrupt_rpc_tests {
         assert_eq!(no_change["changed"], false);
         assert_eq!(no_change["run"], result["run"]);
         assert!(rx.try_recv().is_err());
+    }
+}
+
+#[cfg(test)]
+mod nested_rpc_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn queued_same_mode_child_is_distinct_and_resumes_the_frozen_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = AppState::open(dir.path()).unwrap();
+        app.handshook = true;
+        let session = crate::sessions::create_session(
+            &app.db,
+            None,
+            Some("agent".into()),
+            None,
+            None,
+            Some(dir.path().to_string_lossy().into_owned()),
+        )
+        .unwrap();
+        let state = Arc::new(Mutex::new(app));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let call = |method: &'static str, params| {
+            super::super::handle_request(state.clone(), method, params, tx.clone())
+        };
+        // The draft's unmet self-edge leaves a boundary without a decision.
+        let recipe: Value = serde_json::from_str(include_str!(
+            "../../../../packages/agent-runtime/test/fixtures/composed-plan-snapshot.json"
+        ))
+        .unwrap();
+        let started = call(
+            "modes.start",
+            json!({"sessionId":session.id,"turnId":"p1","input":"parent","modeSnapshot":recipe}),
+        )
+        .await
+        .unwrap();
+        let parent = call("modes.settleTurn", json!({"sessionId":session.id,"runId":started["run"]["id"],"turnId":"p1","outcome":"completed","tokens":7})).await.unwrap();
+        assert_eq!(parent["continue"], true);
+        let mut child_recipe = recipe.clone();
+        // The child can finish via a successful approval of its draft.
+        child_recipe["stages"][1]["composition"]["onPass"] = json!("finish");
+        child_recipe["stages"].as_array_mut().unwrap().remove(0);
+        let child = call("modes.start", json!({"sessionId":session.id,"turnId":"c1","input":"child","modeSnapshot":child_recipe,
+            "handoff":{"parentRunId":parent["run"]["id"],"expectedRevision":parent["run"]["revision"],"kind":"staged"}})).await.unwrap();
+        assert_eq!(child["run"]["parentRunId"], parent["run"]["id"]);
+        assert_eq!(child["run"]["nestedKind"], "staged");
+        assert_ne!(child["run"]["id"], parent["run"]["id"]);
+        let opened = call("modes.listOpen", json!({"sessionId":session.id}))
+            .await
+            .unwrap();
+        assert_eq!(opened["runs"][1]["state"], "paused");
+        assert_eq!(opened["runs"][1]["tokensUsed"], 7);
+        assert!(opened["runs"][1]["activeSinceMs"].is_null());
+        let resume = call("modes.control", json!({"sessionId":session.id,"runId":parent["run"]["id"],"expectedRevision":opened["runs"][1]["revision"],"action":"resume"})).await;
+        assert!(resume.is_err());
+        call("modes.completeStage", json!({"sessionId":session.id,"runId":child["run"]["id"],"turnId":"c1","input":"child","artifacts":{"plan":"Exact proposal"}})).await.unwrap();
+        let waiting = call("modes.settleTurn", json!({"sessionId":session.id,"runId":child["run"]["id"],"turnId":"c1","outcome":"completed","tokens":13})).await.unwrap();
+        while rx.try_recv().is_ok() {}
+        let done = call("modes.resolve", json!({"sessionId":session.id,"runId":child["run"]["id"],"expectedRevision":waiting["run"]["revision"],"artifactRevision":1,"action":"approve"})).await.unwrap();
+        assert_eq!(done["run"]["id"], child["run"]["id"]);
+        assert_eq!(done["run"]["state"], "finished");
+        assert_eq!(done["run"]["tokensUsed"], 13);
+        assert_eq!(done["continue"], true);
+        assert_eq!(done["resumedParent"]["id"], parent["run"]["id"]);
+        let changed = [rx.try_recv().unwrap(), rx.try_recv().unwrap()]
+            .map(|msg| serde_json::from_str::<Value>(&msg).unwrap());
+        assert!(changed
+            .iter()
+            .any(|event| event["params"]["run"] == done["resumedParent"]));
+        let claimed = call("modes.claimTurn", json!({"sessionId":session.id,"runId":parent["run"]["id"],"expectedRevision":done["resumedParent"]["revision"],"turnId":"p2","origin":"host"})).await.unwrap();
+        assert_eq!(claimed["definition"], recipe);
     }
 }

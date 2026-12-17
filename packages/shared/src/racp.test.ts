@@ -359,7 +359,7 @@ describe("versions and errors", () => {
     expect(RACP_DEFAULT_LIMITS.maxPromptBytes).toBe(262144);
     expect(RACP_DEFAULT_LIMITS.maxAttachmentBytes).toBe(52428800);
     expect(RACP_DEFAULT_LIMITS.replayWindowEvents).toBe(10000);
-    expect(RACP_DEFAULT_LIMITS.maxQueuedTurnsPerSession).toBe(8);
+    expect(RACP_DEFAULT_LIMITS.maxQueuedTurnsPerSession).toBe(10);
     expect(RACP_DEFAULT_POLICY).toEqual({
       remoteMaxPermissionMode: "ask",
       applyCeilingToPairedDevices: false,

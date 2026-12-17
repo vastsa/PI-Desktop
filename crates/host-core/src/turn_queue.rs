@@ -22,7 +22,8 @@ pub struct VoiceOrigin {
 }
 
 /// Initial target from the RACP limits table (spec §12).
-pub const MAX_QUEUED_TURNS_PER_SESSION: i64 = 8;
+pub const MAX_QUEUED_TURNS_PER_SESSION: i64 = 10;
+pub const STAGED_QUEUED: &str = "STAGED_QUEUED";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +37,9 @@ pub struct QueuedTurnInput {
     pub content: String,
     #[serde(default)]
     pub start_goal: bool,
+    /// Main-resolved mode intent; absent for legacy and remote requests.
+    pub queued_mode_id: Option<String>,
+    pub queued_staged: Option<bool>,
     pub session_message_id: Option<String>,
     pub user_message_id: Option<String>,
     pub voice_origin: Option<VoiceOrigin>,
@@ -58,6 +62,10 @@ pub struct QueuedTurn {
     pub input_hash: String,
     pub content: String,
     pub start_goal: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued_mode_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued_staged: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_message_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,6 +108,8 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedTurn> {
         input_hash: row.get(4)?,
         content: row.get(5)?,
         start_goal: row.get(14)?,
+        queued_mode_id: row.get(16)?,
+        queued_staged: row.get(17)?,
         session_message_id: row.get(10)?,
         attachments: attachments.and_then(|text| serde_json::from_str(&text).ok()),
         permission_mode: row.get(7)?,
@@ -114,7 +124,7 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedTurn> {
 
 const SELECT: &str = "SELECT id, session_id, principal, idempotency_key, input_hash, content,
         attachments_json, permission_mode, position, created_at, session_message_id, priority,
-        user_message_id, voice_origin_json, start_goal, permission_ceiling
+        user_message_id, voice_origin_json, start_goal, permission_ceiling, queued_mode_id, queued_staged
  FROM turn_queue";
 
 /// Delivery order: promoted entries first in click order (ascending
@@ -123,7 +133,7 @@ const ORDER_BY: &str = "ORDER BY (priority IS NULL) ASC, priority ASC, position 
 
 /// Append an entry. A reused `(session, principal, idempotencyKey)` returns
 /// the existing entry when the input hash matches and fails with
-/// `IDEMPOTENCY_CONFLICT` otherwise; a full queue fails with `QUEUE_FULL`.
+/// `IDEMPOTENCY_CONFLICT` otherwise. Limits return `QUEUE_FULL` or `STAGED_QUEUED`.
 pub fn push(db: &Database, mut input: QueuedTurnInput) -> Result<QueuedTurn> {
     if let Some(origin) = &input.voice_origin {
         if origin.call_id.trim().is_empty()
@@ -167,6 +177,8 @@ pub fn push(db: &Database, mut input: QueuedTurnInput) -> Result<QueuedTurn> {
         if let Some(existing) = existing {
             if existing.input_hash == input.input_hash
                 && existing.start_goal == input.start_goal
+                && existing.queued_mode_id == input.queued_mode_id
+                && existing.queued_staged == input.queued_staged
                 && existing.session_message_id == input.session_message_id
             {
                 return Ok(existing);
@@ -179,6 +191,8 @@ pub fn push(db: &Database, mut input: QueuedTurnInput) -> Result<QueuedTurn> {
         if input.voice_origin.is_some()
             || input.user_message_id.is_some()
             || input.start_goal
+            || input.queued_mode_id.is_some()
+            || input.queued_staged.is_some()
             || input.attachments.is_some()
         {
             return Err(anyhow!(
@@ -193,6 +207,18 @@ pub fn push(db: &Database, mut input: QueuedTurnInput) -> Result<QueuedTurn> {
         )?;
         if present {
             return Err(anyhow!("CONFLICT: delivery already has a queue entry"));
+        }
+    }
+    if input.queued_staged == Some(true) {
+        let occupied: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM turn_queue WHERE session_id = ?1 AND queued_staged = 1)
+                 OR EXISTS(SELECT 1 FROM mode_runs WHERE session_id = ?1 AND nested_kind = 'staged'
+                      AND state IN ('running', 'waiting', 'paused', 'budget_exhausted'))",
+            params![input.session_id],
+            |row| row.get(0),
+        )?;
+        if occupied {
+            return Err(anyhow!(STAGED_QUEUED));
         }
     }
     let (count, max_position): (i64, i64) = tx.query_row(
@@ -222,8 +248,8 @@ pub fn push(db: &Database, mut input: QueuedTurnInput) -> Result<QueuedTurn> {
         "INSERT INTO turn_queue (
             id, session_id, principal, idempotency_key, input_hash, content,
             attachments_json, permission_mode, position, created_at, session_message_id,
-            user_message_id, voice_origin_json, start_goal, permission_ceiling
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            user_message_id, voice_origin_json, start_goal, permission_ceiling, queued_mode_id, queued_staged
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             id,
             input.session_id,
@@ -239,7 +265,9 @@ pub fn push(db: &Database, mut input: QueuedTurnInput) -> Result<QueuedTurn> {
             input.user_message_id,
             voice_origin_json,
             input.start_goal,
-            input.permission_ceiling
+            input.permission_ceiling,
+            input.queued_mode_id,
+            input.queued_staged
         ],
     )?;
     tx.commit()?;
@@ -251,6 +279,8 @@ pub fn push(db: &Database, mut input: QueuedTurnInput) -> Result<QueuedTurn> {
         input_hash: input.input_hash,
         content: input.content,
         start_goal: input.start_goal,
+        queued_mode_id: input.queued_mode_id,
+        queued_staged: input.queued_staged,
         session_message_id: input.session_message_id,
         user_message_id: input.user_message_id,
         voice_origin: input.voice_origin,
@@ -315,15 +345,22 @@ pub fn prioritize(db: &Database, id: &str) -> Result<Option<QueuedTurn>> {
 pub fn prioritize_input(db: &Database, id: &str, plain_input: bool) -> Result<Option<QueuedTurn>> {
     let conn = db.conn();
     let tx = conn.unchecked_transaction()?;
-    let Some((session_id, priority)) = tx
-        .prepare_cached("SELECT session_id, priority FROM turn_queue WHERE id = ?1")?
+    let Some((session_id, priority, queued_staged)) = tx
+        .prepare_cached("SELECT session_id, priority, queued_staged FROM turn_queue WHERE id = ?1")?
         .query_row(params![id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, Option<bool>>(2)?,
+            ))
         })
         .optional()?
     else {
         return Ok(None);
     };
+    if queued_staged == Some(true) {
+        return Err(anyhow!("QUEUE_INPUT_NOT_EDITABLE"));
+    }
     if priority.is_some() {
         return Err(anyhow!("ALREADY_PRIORITIZED"));
     }
@@ -446,6 +483,8 @@ mod tests {
             permission_mode: "ask".into(),
             permission_ceiling: None,
             start_goal: false,
+            queued_mode_id: None,
+            queued_staged: None,
         }
     }
 
@@ -523,8 +562,103 @@ mod tests {
         for index in 0..MAX_QUEUED_TURNS_PER_SESSION - 1 {
             push(&db, input(&session_id, &format!("fill {index}"), None)).unwrap();
         }
+        assert_eq!(list(&db, Some(&session_id)).unwrap().len(), 10);
         let full = push(&db, input(&session_id, "overflow", None)).unwrap_err();
         assert_eq!(full.to_string(), "QUEUE_FULL");
+    }
+
+    #[test]
+    fn staged_slot_is_per_session_durable_and_cannot_be_promoted() {
+        let (dir, db, session_id) = open_with_session();
+        let other = sessions::create_session(&db, None, Some("agent".into()), None, None, None)
+            .unwrap()
+            .id;
+        let mut staged = input(&session_id, "staged", Some("workflow-key"));
+        staged.queued_mode_id = Some("workflow".into());
+        staged.queued_staged = Some(true);
+        let first = push(&db, staged.clone()).unwrap();
+        assert_eq!(push(&db, staged.clone()).unwrap(), first);
+        let mut changed = staged.clone();
+        changed.queued_mode_id = Some("different".into());
+        assert_eq!(
+            push(&db, changed).unwrap_err().to_string(),
+            "IDEMPOTENCY_CONFLICT"
+        );
+        let mut single = input(&session_id, "single", None);
+        single.queued_mode_id = Some("single-mode".into());
+        single.queued_staged = Some(false);
+        let single = push(&db, single).unwrap();
+        let legacy = push(&db, input(&session_id, "legacy", None)).unwrap();
+        push(
+            &db,
+            QueuedTurnInput {
+                session_id: other.clone(),
+                ..staged.clone()
+            },
+        )
+        .unwrap();
+        drop(db);
+
+        let db = Database::open_in_dir(dir.path()).unwrap();
+        assert_eq!(
+            list(&db, Some(&session_id)).unwrap(),
+            vec![first.clone(), single, legacy]
+        );
+        assert_eq!(
+            list(&db, Some(&other)).unwrap()[0].queued_staged,
+            Some(true)
+        );
+        for plain_input in [false, true] {
+            assert_eq!(
+                prioritize_input(&db, &first.id, plain_input)
+                    .unwrap_err()
+                    .to_string(),
+                "QUEUE_INPUT_NOT_EDITABLE"
+            );
+        }
+        staged.idempotency_key = None;
+        assert_eq!(
+            push(&db, staged.clone()).unwrap_err().to_string(),
+            STAGED_QUEUED
+        );
+        assert!(remove(&db, &first.id).unwrap());
+        assert_eq!(push(&db, staged).unwrap().queued_staged, Some(true));
+    }
+
+    #[test]
+    fn open_nested_staged_run_occupies_the_staged_slot() {
+        let (_dir, db, session_id) = open_with_session();
+        db.conn()
+            .execute_batch("INSERT INTO mode_snapshots(hash,json,created_at) VALUES('snap','{}',1)")
+            .unwrap();
+        db.conn().execute(
+            "INSERT INTO mode_runs(id,session_id,mode_id,snapshot_hash,input,stage_id,state,
+             tokens_used,artifact_paths,created_at,updated_at,parent_run_id,nested_kind)
+             VALUES ('parent',?1,'parent-mode','snap','input','stage','paused',0,'{}',1,1,NULL,NULL),
+                    ('nested',?1,'workflow','snap','input','stage','running',0,'{}',1,1,'parent','staged')",
+            [&session_id],
+        ).unwrap();
+        let mut staged = input(&session_id, "staged", None);
+        staged.queued_mode_id = Some("workflow".into());
+        staged.queued_staged = Some(true);
+        push(&db, input(&session_id, "ordinary", None)).unwrap();
+        for state in ["running", "waiting", "paused", "budget_exhausted"] {
+            db.conn().execute(
+                "UPDATE mode_runs SET state=?1,wait_reason=CASE WHEN ?1='waiting' THEN 'approval' END WHERE id='nested'",
+                [state],
+            ).unwrap();
+            assert_eq!(
+                push(&db, staged.clone()).unwrap_err().to_string(),
+                STAGED_QUEUED
+            );
+        }
+        db.conn()
+            .execute(
+                "UPDATE mode_runs SET state='finished' WHERE id='nested'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(push(&db, staged).unwrap().queued_staged, Some(true));
     }
 
     #[test]
@@ -633,6 +767,8 @@ mod tests {
                 .execute_batch(
                     "ALTER TABLE turn_queue DROP COLUMN voice_origin_json;
                      ALTER TABLE turn_queue DROP COLUMN user_message_id;
+                     ALTER TABLE turn_queue DROP COLUMN queued_mode_id;
+                     ALTER TABLE turn_queue DROP COLUMN queued_staged;
                      PRAGMA user_version = 19;",
                 )
                 .unwrap();
@@ -794,7 +930,11 @@ mod tests {
             second = push(&db, input(&session_id, "two", None)).unwrap();
             // A v16 database has no priority column yet.
             db.conn()
-                .execute_batch("ALTER TABLE turn_queue DROP COLUMN priority;")
+                .execute_batch(
+                    "ALTER TABLE turn_queue DROP COLUMN priority;
+                     ALTER TABLE turn_queue DROP COLUMN queued_mode_id;
+                     ALTER TABLE turn_queue DROP COLUMN queued_staged;",
+                )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 16).unwrap();
         }

@@ -157,6 +157,17 @@ Budget exhaustion, blocked results, and pauses are not proof of completion.
 | [Plan then work in rounds](../public/examples/modes/plan-then-goal.yaml) | Retain the original objective and execute against the approved revision. |
 | [Approved delivery](../public/examples/modes/approved-delivery.yaml) | Bind the work-stage objective to approved text and apply both stage and run budgets. |
 
+Each local chat can queue ten messages. Normal sends keep the selected mode.
+A stage transition (including a self-transition) makes a recipe staged. One
+queued staged request reserves the only child slot until removed, skipped or
+finished. Single-stage messages can still queue. **Send now** appends plain
+input to the live turn under its existing permissions, not a new recipe.
+
+A staged child takes over between turns after any required review and Start.
+Single-stage recipes may run between turns of the parent or child under their
+own budgets. Only normal completion resumes a parent that yielded automatically.
+After a manual pause, error or stop, resume explicitly.
+
 In a test conversation, reject revision 1, approve revision 2, check the
 exact implementation input, and exercise Stop and the last budgeted round.
 Verify that a queued message does not bypass review or Start, and do not treat

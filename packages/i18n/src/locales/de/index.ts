@@ -486,6 +486,9 @@ export const de = {
     sendWhileRunning: "Folgenachricht senden · {{shortcut}} zum Lenken",
     steeringUnavailable: "Diese Runde nimmt keine weiteren Eingaben an. Dein Entwurf wurde behalten.",
     sendNowWorkflowWaiting: "Die aktuelle Aufgabe ist noch nicht abgeschlossen. Deine Nachricht bleibt in der Warteschlange.",
+    modeNestedStagedLocked: "In diesem Chat wartet oder läuft bereits eine mehrstufige Aufgabe. Warte auf ihren Abschluss oder entferne sie, bevor du eine weitere sendest.",
+    modeQueueFull: "Die Warteschlange dieses Chats ist voll (10 Nachrichten). Entferne eine Nachricht oder warte, bis eine gesendet wird.",
+    sendNowStagedUnavailable: "Mehrstufige Nachrichten müssen über die normale Warteschlange gesendet werden. Sofortiges Senden ist nicht verfügbar.",
     nativeSessionBusy: "Diese native Pi-Sitzung antwortet noch. Stoppe sie oder warte auf die Antwort, bevor du sendest.",
     "stopGenerating": "Generieren stoppen",
     "running": "Funktioniert…",
@@ -1013,6 +1016,7 @@ export const de = {
       "unavailable": "Nicht verfügbar",
     },
     "run": {
+      "continuationExhausted": "„{{mode}}“ in „{{session}}“ wurde nach 3 erfolglosen Startversuchen für die nächste Runde beendet. Die Warteschlange wird weiter abgearbeitet.",
       "queueModeUnavailable": "Der Modus „{{mode}}“ ist in „{{session}}“ nicht verfügbar. Die Nachricht wurde ohne Ausführung aus der Warteschlange entfernt. Versuche, sie mit ↑ im leeren Eingabefeld dieses Chats abzurufen.",
       "queueReplyInterrupted": "Der Einwurf konnte nicht abgeschlossen werden. Die ursprüngliche Aufgabe wurde pausiert. Bestätige, um mit der nächsten Phase fortzufahren.",
       "region": "Modus-Lauf",

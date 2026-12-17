@@ -1,11 +1,11 @@
-# 04. Data Storage (Schema v42)
+# 04. Data Storage (Schema v43)
 
-Rust host-core targets SQLite schema **v42** (`PRAGMA user_version = 42`),
+Rust host-core targets SQLite schema **v43** (`PRAGMA user_version = 43`),
 and the shared TypeScript schema constant mirrors it. The storage version is
 independent of the IPC protocol version and the JSONL transcript format.
 Schema v37 is a historical input, not the current target: official and
 composed-mode builds used v37 and v38 for different layouts. The current Host
-reconciles the actual tables, columns, and indexes before committing v42
+reconciles the actual tables, columns, and indexes before committing v43
 (see [Schema v37 to v42 history](#schema-v37-to-v42-history)).
 
 ### Project path aliases (#2148)
@@ -497,7 +497,7 @@ PRAGMA trusted_schema = ON;       -- required by the FTS triggers (§4.8); the D
 PRAGMA auto_vacuum = INCREMENTAL; -- set at creation, before any table
 ```
 
-- `PRAGMA user_version` is the schema authority; the current target is `42`.
+- `PRAGMA user_version` is the schema authority; the current target is `43`.
   The v1 `meta` table is gone.
 - host-core is the **single writer**; statements use `prepare_cached`; every
   multi-row write runs in one transaction.
@@ -1027,6 +1027,8 @@ CREATE TABLE turn_queue (
   voice_origin_json TEXT,
   created_at       INTEGER NOT NULL,
   start_goal       INTEGER NOT NULL DEFAULT 0 CHECK (start_goal IN (0, 1)),
+  queued_mode_id   TEXT,
+  queued_staged    INTEGER,
   permission_ceiling TEXT CHECK (permission_ceiling IN ('ask', 'accept-edits', 'auto'))
 );
 CREATE INDEX idx_turn_queue_session ON turn_queue(session_id, position);
@@ -1042,7 +1044,7 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
 - `position` is per session and only grows, so a removed entry never
   reorders the rest. `principal` plus `idempotency_key` make a retried push
   return the same row; a reused key with a different `input_hash` fails with
-  `IDEMPOTENCY_CONFLICT`. A session holds at most eight entries.
+  `IDEMPOTENCY_CONFLICT`. A session holds at most ten entries.
 - `priority` (schema v18, ADR 0265) is `NULL` until the entry is promoted with
   "send now"; a promotion writes `MAX(priority) + 1` inside the session, so
   promoted entries are delivered first in click order and the remaining entries
@@ -1051,7 +1053,9 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
 - `user_message_id` and `voice_origin_json` (schema v20) retain the stable
   user-message identity and optional Live Voice operation provenance across
   restart. They are metadata only: queue recovery still does not replay work.
-  `IDEMPOTENCY_CONFLICT`. A session holds at most eight entries.
+- `queued_mode_id` and `queued_staged` preserve the selected mode ID and its
+  stage-transition classification for Desktop input. Legacy rows remain null;
+  no mode is inferred by migration. At most one staged input may wait per session.
 - `attachments_json` keeps the prompt's attachment references; bytes stay in
   the session scratch or project root like any other prompt attachment.
 - After a restart the module lists every entry, holds each session's queue
@@ -1171,15 +1175,16 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
 `mode_snapshots` stores immutable definition `json` keyed by its SHA-256
 `hash`, with `created_at`. `mode_runs` owns each run's `session_id`,
 `mode_id`, `snapshot_hash`, input, stage, state, revision, claim, and usage.
-Relevant v42 fields and indexes:
+Relevant v43 fields and indexes:
 
-- `mode_runs.parked_goal` and `pause_after_turn` are non-null integers with
-  default `0`. A parked row must be a paused `goal` with no `active_turn_id`;
-  `pause_after_turn` marks an in-flight claim draining before handoff.
-  `idx_mode_runs_open_slot` is unique on `(session_id, parked_goal)` for
-  `running`, `waiting`, `paused`, and `budget_exhausted` runs. The Host permits
-  a settled builtin composed Goal to park while a builtin composed Plan owns
-  the foreground; the parked run has no execution claim.
+- Keep `parked_goal` for existing Goal/Plan handoffs. New handoffs identify
+  the owner by `parent_run_id`, not its mode name. `nested_kind` distinguishes
+  a staged child, a temporary single-stage insertion and legacy handoffs.
+  `resume_parent` records automatic yield, never a manual pause;
+  `independent_input` separates dispatch from the current picker selection.
+  The unique open-slot index allows a root, one staged child and a temporary
+  single-stage insertion, not simultaneous execution. `pause_after_turn`
+  retains its previous meaning for draining legacy claims.
 - `mode_runs.stage_accounting_json` is nullable `TEXT`. It stores per-stage
   rounds, tokens, optional limits, and arrival information, plus the claim's
   source stage so tokens are attributed correctly even if routing changes the
@@ -1877,18 +1882,18 @@ limit, may exceed the targets. No cache eviction changes durable history.
 
 ## 7. Versioning, legacy reset, and migration safety
 
-- Fresh databases initialize the complete v42 schema in one transaction, with
+- Fresh databases initialize the complete v43 schema in one transaction, with
   no migration backup. A database with tables but no version is refused, as
   is a database newer than this Host supports.
 - **v7 was a breaking reset (D119), not an in-place migration.** Opening a
   database stamped 1–6 attempts a WAL checkpoint, archives it as
   `pi.sqlite.v6.bak`, removes leftover `-wal`/`-shm` siblings, and now
-  initializes a fresh v42 database. Sessions, providers, and settings from the
+  initializes a fresh v43 database. Sessions, providers, and settings from the
   old database are not imported. Preserve a separate copy of the complete old
   profile before opening it in a newer Host if manual recovery may be needed.
 - Supported versions v7–v35 follow the historical in-place steps before the
   current upgrade. See [Schema v37 to v42 history](#schema-v37-to-v42-history) for
-  supported inputs v36–v41 and their route to v42.
+  supported inputs v36–v42 and their route to v43.
 - **Schema v7 first reaches v8, then uses the guarded path.** The v7→v8
   migration is followed by the same guarded v8→v15 migration; schema-v9 and
   schema-v10 databases take the same guarded path and receive an exact readable
@@ -2307,7 +2312,7 @@ A run references an immutable definition snapshot, its current stage, revision,
 claim, permission origin, budgets, token usage and completed-round count.
 Gate results record the stage, action, outcome and bounded evidence. Before
 the composed v38 candidate, the index allowed at most one open run per session;
-v42 uses the two-slot index described in §4.6d. Startup clears stale claims
+v43 uses the identity-based index described in §4.6d. Startup clears stale claims
 and pauses interrupted work without replaying it. Deleting a session cascades
 its run records.
 
@@ -2392,9 +2397,9 @@ deleting application data or manually lowering the version marker.
 The versions below identify when features appeared. They are **not** a chain of
 intermediate stamps written by the current Host. For input v36–v40, the Host
 backs up the schema it actually opened, reconciles both Goal and workflow
-layouts by inspecting the schema, and commits directly to v42 in one transaction.
-For input v41, it applies only the stage-accounting and gate-progress addition
-before committing v42. Opening v42 does not rerun these migrations.
+layouts by inspecting the schema, and commits directly to v43 in one transaction.
+For input v41, it adds stage accounting, gate progress and nesting. Input v42
+only needs the nesting upgrade. An up-to-date v43 database needs no migration.
 
 1. **v37 — two historical layouts.** Official v37 introduced
    `session_goal_state`, a durable session Goal independent of any one run.
@@ -2433,11 +2438,15 @@ before committing v42. Opening v42 does not rerun these migrations.
    New ordered compositions initialize stage accounting and persist gate
    progress when waiting for approval. Existing runs are not backfilled with
    invented stage usage or verdicts; prior counters and decisions retain their
-   meaning. The v41-only upgrade leaves `pi.sqlite.v41.bak`.
+   meaning. The v41 upgrade leaves `pi.sqlite.v41.bak`.
+7. **v43 — nested workflow ownership and queued selection.** Preserve legacy
+   parked Goal/Plan pairs without granting automatic resume. Add the fields in
+   §§4.6b and 4.6d. Input v42 gets a `pi.sqlite.v42.bak` backup. Older Hosts
+   refuse v43; use a compatible pre-upgrade profile for rollback.
 
 #### Migration backups and rollback
 
-Before changing a v36–v41 database, the Host requires a successful truncating
+Before changing a v36–v42 database, the Host requires a successful truncating
 WAL checkpoint, copies the database to a sibling temporary file, verifies the
 source `user_version` and SQLite `integrity_check` on that copy, and installs
 it as `pi.sqlite.v<source>.bak`. A busy WAL or backup failure stops the upgrade.

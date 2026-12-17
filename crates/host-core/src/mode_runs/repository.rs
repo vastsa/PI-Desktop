@@ -4,9 +4,9 @@
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use super::model::{tail, ModeRun, Origin, RunState, WaitReason, MAX_SAFE_INTEGER};
+use super::model::{tail, ModeRun, NestedKind, Origin, RunState, WaitReason, MAX_SAFE_INTEGER};
 use super::{mode_error, mode_error_detail};
-use crate::db::now_ms;
+use crate::db::{now_ms, MODE_RUN_SLOT};
 
 pub const MAX_EVIDENCE_BYTES: usize = 8 * 1024;
 
@@ -14,7 +14,8 @@ const COLUMNS: &str = "id, session_id, mode_id, snapshot_hash, input, stage_id, 
     wait_reason, last_error, revision, active_turn_id, active_origin, stage_entered, \
     advanced_in_turn, pending_gate, retry_counts, rounds_completed, tokens_used, max_turns, \
     max_tokens, artifact_paths, settled_turns, created_at, updated_at, finished_at, \
-    elapsed_ms, active_since_ms, completion_report_json, stage_accounting_json";
+    elapsed_ms, active_since_ms, completion_report_json, stage_accounting_json, \
+    parent_run_id, nested_kind, independent_input";
 
 const OPEN_STATES: &str = "('running', 'waiting', 'paused', 'budget_exhausted')";
 
@@ -103,6 +104,12 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ModeRun> {
         active_since_ms: row.get(26)?,
         completion_report: optional_json_column(row, 27)?,
         stage_accounting: optional_json_column(row, 28)?,
+        parent_run_id: row.get(29)?,
+        nested_kind: row
+            .get::<_, Option<String>>(30)?
+            .map(|raw| parsed(30, raw, NestedKind::parse))
+            .transpose()?,
+        independent_input: row.get(31)?,
     })
 }
 
@@ -113,7 +120,7 @@ pub fn open_run(conn: &Connection, session_id: &str) -> Result<Option<ModeRun>> 
 
 pub(super) fn list_open(conn: &Connection, session_id: &str) -> Result<Vec<ModeRun>> {
     let mut runs = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM mode_runs WHERE session_id=?1 AND state IN {OPEN_STATES} ORDER BY parked_goal"
+        "SELECT {COLUMNS} FROM mode_runs WHERE session_id=?1 AND state IN {OPEN_STATES} ORDER BY ({MODE_RUN_SLOT}) DESC"
     ))?.query_map([session_id], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     for run in &mut runs {
         hydrate_workflow(conn, run)?;
@@ -170,7 +177,7 @@ pub fn insert(conn: &Connection, run: &ModeRun) -> Result<()> {
         .prepare_cached(&format!(
             "INSERT INTO mode_runs ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
              ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25,
-             ?26, ?27, ?28, ?29)"
+             ?26, ?27, ?28, ?29, ?30, ?31, ?32)"
         ))?
         .execute(params![
             run.id,
@@ -208,6 +215,9 @@ pub fn insert(conn: &Connection, run: &ModeRun) -> Result<()> {
                 .as_ref()
                 .map(serde_json::to_string)
                 .transpose()?,
+            run.parent_run_id,
+            run.nested_kind.map(NestedKind::as_str),
+            run.independent_input,
         ]);
     match inserted {
         Ok(_) => Ok(()),
@@ -401,6 +411,10 @@ pub fn release_stale_claims(conn: &Connection) -> Result<Vec<String>> {
 }
 
 pub(super) fn release_stale_claims_at(conn: &Connection, now: i64) -> Result<Vec<String>> {
+    conn.execute(
+        "UPDATE mode_runs SET resume_parent=0 WHERE resume_parent=1",
+        [],
+    )?;
     let ids = conn
         .prepare(&format!(
             "SELECT id FROM mode_runs WHERE (state IN {OPEN_STATES}

@@ -45,7 +45,7 @@ describe("RACP-WS handshake and authentication", () => {
     expect(init.capabilities.remoteHostProfile).toBe(true);
     expect(init.capabilities.bindings).toEqual(["RACP-WS"]);
     expect(init.capabilities.terminal).toBe(false);
-    expect(init.limits.maxQueuedTurnsPerSession).toBe(8);
+    expect(init.limits.maxQueuedTurnsPerSession).toBe(10);
     expect(init.policy.remoteMaxPermissionMode).toBe("ask");
     const ping = await client.request<{ ok: boolean }>("connection/ping");
     expect(ping.ok).toBe(true);
@@ -155,6 +155,34 @@ describe("RACP-WS turns, events, and approvals", () => {
     const queued = await client.request<{ turn: RacpTurn }>("turn/start", { sessionId: "s1", admission: "queue", input: { text: "later" }, context: context("r5") });
     expect(queued.turn.status).toBe("queued");
     expect(queued.turn.queuePosition).toBe(1);
+  });
+
+  it("caps each queue at ten without accepting private mode intent from the wire", async () => {
+    const h = await harness();
+    const { client } = await h.connect(OWNER_TOKEN);
+    try {
+      const send = (index: number) => client.request<{ turn: RacpTurn }>("turn/start", {
+        sessionId: "s1", admission: "queue", afterQueuedInterlude: true, resumeAfterSingle: true,
+        input: { text: `prompt ${index}`, queuedModeId: "forged-mode", queuedStaged: true, startGoal: true },
+        context: context(`queue-${index}`),
+      });
+      expect((await send(0)).turn.status).toBe("running");
+      for (let index = 1; index <= 10; index += 1) {
+        expect((await send(index)).turn).toMatchObject({ status: "queued", queuePosition: index });
+      }
+      await expect(send(11)).rejects.toMatchObject({
+        code: "AGENT_BUSY", details: { details: { queueFull: true, maxQueuedTurnsPerSession: 10 } },
+      });
+      expect(h.runtime.prompts[0]).not.toHaveProperty("queuedModeId");
+      expect(h.runtime.prompts[0]).not.toHaveProperty("queuedStaged");
+      for (const entry of h.host.queueEntries("s1")) {
+        expect(entry).not.toHaveProperty("queuedModeId");
+        expect(entry).not.toHaveProperty("queuedStaged");
+        expect(entry).not.toHaveProperty("startGoal");
+      }
+    } finally {
+      await client.close();
+    }
   });
 
   it("stops, interrupts, and cancels through the catalog and enforces the prompt limit", async () => {

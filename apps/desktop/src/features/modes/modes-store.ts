@@ -49,7 +49,9 @@ export function applyModeRun(sessionId: string, run: ModeRun | null): { closed: 
   const current = useModesStore.getState().runs[sessionId] ?? [];
   const open = isModeRunOpen(run.state);
   const index = current.findIndex((row) => row.id === run.id);
-  const next = current.filter((row) => row.id !== run.id && (!open || row.modeId !== run.modeId));
+  // A parent and its nested runs can share a mode, but remain distinct runs.
+  const next = current.filter((row) => row.id !== run.id &&
+    (!open || row.modeId !== run.modeId || row.parentRunId || run.parentRunId || row.nestedKind || run.nestedKind));
   if (open) next.splice(index < 0 ? next.length : index, 0, run);
   useModesStore.setState((state) => ({ runs: { ...state.runs, [sessionId]: next } }));
   return { closed: index >= 0 && !open };
