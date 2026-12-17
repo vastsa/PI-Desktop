@@ -126,7 +126,9 @@ queries and publication with local fixtures and no provider credentials.
 before the final answer. Generic filesystem tools cannot provide the same
 pinned Git views. Use `start` and `limit` for precise windows; the default
 pages are 160 source lines, 20 search hits or 80 diff lines. Inspect the
-folded usage section for actual turns, tool calls and partial counts. If
+folded usage section for actual turns, tool calls, partial counts and USD
+estimates from `.github/pi-models.json` `pricing`. The section credits
+`pi-agent-action` as the runner. If
 an inspection fails, use **Re-run failed jobs** on the original run while
 its one-day artifacts are available, rather than rerunning all inspections.
 

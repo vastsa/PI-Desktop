@@ -29,8 +29,24 @@ function mentionStage(context) {
   return command ? "analysis" : "implementation";
 }
 
+// USD per million tokens from public models.dev list prices. cache_write falls
+// back to the input rate when the catalog has no separate write price.
+function pricing(model, source = config) {
+  const table = source.pricing;
+  if (!table || !Object.hasOwn(table, model)) return null;
+  const item = table[model];
+  const rates = ["input", "output", "cache_read"];
+  const valid = item && rates.every((key) => item[key] === undefined ||
+      (typeof item[key] === "number" && Number.isFinite(item[key]) && item[key] >= 0)) &&
+    (item.cache_write === undefined || (typeof item.cache_write === "number" && Number.isFinite(item.cache_write) && item.cache_write >= 0)) &&
+    [item.input, item.output].every((rate) => typeof rate === "number");
+  if (!valid) throw new Error("Invalid Pi pricing for " + model);
+  return { input: item.input, output: item.output, cache_read: item.cache_read ?? item.input,
+    cache_write: item.cache_write ?? item.input };
+}
+
 function select(core, stage) {
   for (const [key, value] of Object.entries(profile(stage))) core.setOutput(key, value);
 }
 
-module.exports = { profile, select, mentionCommand, mentionStage };
+module.exports = { profile, pricing, select, mentionCommand, mentionStage };

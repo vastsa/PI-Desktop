@@ -190,6 +190,28 @@ test("a Chinese PR with an English commit title gets Chinese review notices and 
   assert.match(body, /未发现阻塞问题[\s\S]+1 个文件[\s\S]+仅供参考/);
   assert.match(body, /用量/);
   assert.doesNotMatch(body, /Advisory only|Text patches|Token usage|Workflow run/);
+  assert.ok(body.includes("由 [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action/) 执行。"));
+  assert.ok(body.includes("估算 (USD)"));
+});
+
+test("usage reports the pi-agent-action source and estimated USD amounts from list prices", async (context) => {
+  const state = await fixture(context);
+  const large = JSON.stringify({ input: 100000, cacheRead: 400000, cacheWrite: 20000, output: 2000, totalTokens: 522000, missing: 0 });
+  await state.prepare();
+  await state.execute({ correctness: { USAGE: large }, security: { USAGE: large }, data: { USAGE: large }, docs: { USAGE: large } });
+  await state.publish({ text: "No blocking findings.", USAGE: large });
+  const body = state.comments[0].body;
+  assert.match(body, /Est\. \(USD\)/);
+  assert.ok(body.includes("$0.0204"));
+  assert.ok(body.includes("$0.0102"));
+  assert.ok(body.includes("**$0.0918**"));
+  assert.ok(body.includes("Run by [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action/)."));
+  assert.doesNotMatch(body, /models\.dev|仅供参考|estimates?/i);
+  assert.equal(models.pricing("no-such-model"), null);
+  assert.equal(models.pricing("hy4-flash").cache_write, 0.07);
+  assert.equal(reports.estimatedCost(JSON.parse(large), null), null);
+  assert.equal(reports.estimatedCost(JSON.parse(large), models.pricing("hy4-flash")), 0.010162);
+  assert.throws(() => models.pricing("x", { pricing: { x: { input: -1, output: 1 } } }));
 });
 
 test("Chinese partial UI reviews preserve failure notices, safe file names, usage gaps and artifact links", async (context) => {
