@@ -12,6 +12,7 @@ import i18n from "i18next";
 import { en } from "@pi-desktop/i18n";
 import { register } from "node:module";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -27,6 +28,7 @@ const { parseSlashSubmission, resolveSlashDispatch } = await load(
   "../src/features/chat/composer/slash-dispatch.ts",
 );
 const { api } = await load("../src/lib/api.ts");
+const { runPaletteCommand } = await load("../src/lib/commands.ts");
 const { useAppStore } = await load("../src/stores/app-store.ts");
 const { useComposerSubmit } = await load("../src/features/chat/composer/hooks/useComposerSubmit.ts");
 
@@ -87,6 +89,37 @@ test("a mode alias keeps the running PTC session and draft intact until Stop and
     assert.deepEqual(effects, [["stop", session.id], ["configure", session.id, "agent"], ["send", "read notes"], ["clear"]]);
   });
 });
+
+for (const pending of [false, true]) {
+  const scenario = pending ? "keeps a pending Plan" : "stages Agent to Plan";
+  test(`the palette ${scenario} without persisting a rejected PTC switch`, async context => {
+    await i18n.init({ lng: "en", resources: { en: { translation: en } } });
+    const initial = useAppStore.getState();
+    context.after(() => useAppStore.setState(initial));
+    const sessionId = `palette-${pending ? "pending" : "running"}`;
+    let session = { id: sessionId, mode: pending ? "plan" : "agent", thinkingLevel: "off" };
+    const proposal = { id: "review", sessionId, status: "pending" };
+    useAppStore.setState({ activeSessionId: sessionId, sessions: [session], isRunning: true,
+      runningSessions: { [sessionId]: true }, pendingPlans: pending ? { [sessionId]: proposal } : {} });
+    const writes = [];
+    context.mock.method(api, "listSessions", async () => ({ sessions: [session] }));
+    context.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
+    context.mock.method(api, "configureSession", async (id, config) => {
+      writes.push([id, config.mode]);
+      session = { ...session, ...config };
+      return { session };
+    });
+    await runPaletteCommand(pending ? "builtin.mode.agent" : "builtin.mode.plan");
+    await assert.rejects(runPaletteCommand("builtin.mode.ptc"), { message: en.chat.ptcModeBusy });
+    assert.equal(useAppStore.getState().sessions[0].mode, "plan");
+    assert.deepEqual(writes, []);
+    useAppStore.getState().handleAgentEvent({ sessionId, ts: 1, event: { type: "agent_end" } });
+    await setImmediate();
+    assert.deepEqual(writes, pending ? [] : [[sessionId, "plan"]]);
+    assert.equal(useAppStore.getState().sessions[0].mode, "plan");
+    if (pending) assert.deepEqual(useAppStore.getState().pendingPlans[sessionId], proposal);
+  });
+}
 
 test("standalone /compact clears its submitted draft before the compaction RPC settles", async (t) => {
   const sessionId = "compact-source";

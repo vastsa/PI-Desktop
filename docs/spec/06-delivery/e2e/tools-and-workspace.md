@@ -3084,7 +3084,9 @@ session data is used.
      Repeat with a v39 Host and check preservation of a context cache row.
      Resume both a staged `ptc` and a workflow returning to `ptc` through
      Main, the new Host and a real offline sidecar after restart. Exercise
-     both legacy script preference values and import `scheduled-tasks.json`.
+     both legacy script preference values, discover and directly invoke a
+     plugin in the old Agent-level stage, approve it once and inspect the
+     `plugins.execute` notification. Import `scheduled-tasks.json`.
   5. Run `node --test apps/desktop/test/mode-runs-main.test.mjs apps/desktop/test/jev-session-launch.test.mjs`
      to inspect a reserved folder, edit and reset a new override, claim a
      legacy stage, and compare launch credentials across the four builtins.
@@ -3107,6 +3109,8 @@ session data is used.
   including JSON tasks imported after migration. The original JSON file is
   backed up unchanged. New PTC selections stay PTC. An old custom `ptc` keeps
   its direct tools without acquiring `codemode` from either preference value.
+  The direct plugin call retains its registration binding and turn identity
+  through approval. The model receives the result but not the binding.
   A reserved file cannot be overwritten or reset. Old
   staged turns claim their snapshot; ambiguous returns and new sessions from a
   legacy extension context use Plan. The old script cannot make another model

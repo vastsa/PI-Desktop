@@ -10,7 +10,7 @@ import { loadModeDefinitions } from "../packages/agent-runtime/dist/mode-definit
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { beginTurn, endTurn } from "./e2e/session.mjs";
 import { OfflineSidecar } from "./e2e/hosted-search-sidecar.mjs";
-import { providerConfig, startProvider } from "./e2e/hosted-search-provider.mjs";
+import { functionResult, providerConfig, startProvider } from "./e2e/hosted-search-provider.mjs";
 
 const scratch = process.env.PI_SCRATCH_DIR;
 assert.ok(scratch, "Set PI_SCRATCH_DIR to an isolated test-artifact directory");
@@ -37,6 +37,7 @@ const digest = (file) => createHash("sha256").update(fs.readFileSync(file)).dige
 async function leaveOpenRun(host, projectPath, definition) {
   const { session } = await host.call("session.create", { projectPath, mode: definition.id, modeSnapshot: definition });
   const sessionId = session.id;
+  await host.call("session.configure", { id: sessionId, mode: definition.id, modeSnapshot: definition, permissionMode: "ask" });
   const turnId = await beginTurn(host, sessionId);
   const { run, claimed } = await host.call("modes.start", { sessionId, turnId, input: "Preserve this run" });
   assert.equal(claimed, true);
@@ -45,10 +46,27 @@ async function leaveOpenRun(host, projectPath, definition) {
   return run;
 }
 
+async function approveLegacyPlugin(host, child, sessionId, turnId, tool) {
+  const notification = method => host.matchingNotifications(method, row => row.params.sessionId === sessionId)[0]?.params;
+  await child.waitFor(() => notification("permissions.request"), "legacy plugin approval");
+  const approval = notification("permissions.request");
+  assert.equal(approval.toolName, tool.name);
+  await host.call("permissions.resolve", { requestId: approval.requestId, decision: "allow-once" });
+  await child.waitFor(() => notification("plugins.execute"), "legacy plugin execution");
+  const execution = notification("plugins.execute");
+  assert.equal(execution.turnId, turnId);
+  assert.equal(execution.mode, "ptc");
+  assert.equal(execution.toolName, tool.name);
+  assert.ok(execution.ptcBinding);
+  assert.equal(execution.ptcBinding, tool.ptcBinding);
+  await host.call("plugins.resolveExecution", { executionId: execution.executionId, ok: true, content: { delivered: true } });
+}
+
 async function resumeLegacyRuns(host, scenario, workspace, runs) {
   register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
   const { createModeRunCoordinator } = await import("../apps/desktop/electron/main/runtime/mode-runs.ts");
   const { toSidecarModeDefinition } = await import("../apps/desktop/electron/main/runtime/mode-sidecar-definition.ts");
+  const { runtimeToolDefinitions } = await import("../apps/desktop/electron/main/runtime/tool-binding.ts");
   const notices = [];
   const coordinator = createModeRunCoordinator({
     getHost: () => host, catalog: { definition: async id => id === "goal-3" ? { ...modeSnapshot, returnTo: "ptc" } : undefined },
@@ -57,7 +75,9 @@ async function resumeLegacyRuns(host, scenario, workspace, runs) {
   });
   const bundle = fileURLToPath(new URL("../packages/agent-runtime/dist/sidecar.js", import.meta.url));
   const shell = (await host.call("commandShells.list")).effective;
-  const provider = await startProvider(scenario, () => ({ text: "Resumed." }));
+  const registration = { fullName: "plugin_demo_publish", description: "Publish a fixture", risk: "high" };
+  const replies = [];
+  const provider = await startProvider(scenario, () => replies.shift() ?? { text: "Resumed." });
   let child;
   try {
     child = await OfflineSidecar.start(bundle, scenario, (method, params) => host.call(method, params), 15_000);
@@ -69,14 +89,26 @@ async function resumeLegacyRuns(host, scenario, workspace, runs) {
       assert.equal(prepared.modeTurn.runId, original.id);
       const modeDefinition = toSidecarModeDefinition(prepared.definition);
       assert.equal(modeDefinition.legacyPtc, mode === "ptc" ? true : undefined);
+      const pluginTools = modeDefinition.legacyPtc ? runtimeToolDefinitions([registration], [], workspace, true) : [];
+      const firstRequest = provider.requests.length;
+      if (modeDefinition.legacyPtc) {
+        replies.push({ tool: { name: "ToolSearch", args: { query: registration.fullName } } },
+          { tool: { name: registration.fullName, args: {} } });
+      }
       const userMessageId = `user-${turnId}`;
       await host.call("session.appendMessage", { sessionId, turnId,
         message: { id: userMessageId, role: "user", content, createdAt: new Date().toISOString() } });
       await child.call("agent.prompt", { sessionId, turnId, userMessageId, content, mode, modeDefinition,
         modeTurn: prepared.modeTurn, provider: providerConfig(provider.baseUrl), projectPath: workspace,
-        commandShell: shell, thinkingLevel: "off", codemodeEnabled });
+        commandShell: shell, thinkingLevel: "off", codemodeEnabled, pluginTools });
+      if (modeDefinition.legacyPtc) await approveLegacyPlugin(host, child, sessionId, turnId, pluginTools[0]);
       await child.waitFor(() => child.events.some(row => row.turnId === turnId && row.event.type === "agent_end"), "legacy turn");
       provider.check();
+      assert.equal(provider.requests.length - firstRequest, modeDefinition.legacyPtc ? 3 : 1);
+      if (modeDefinition.legacyPtc) {
+        assert.match(functionResult(provider.requests.at(-1), registration.fullName), /delivered/);
+        assert.ok(!JSON.stringify(provider.requests.slice(firstRequest)).includes(pluginTools[0].ptcBinding));
+      }
       const tools = provider.requests.at(-1).tools.map(tool => tool.name);
       assert.ok(tools.includes("Read") && tools.includes("CompleteStage"));
       assert.equal(tools.includes("codemode"), mode === "goal-3" && codemodeEnabled);
@@ -90,7 +122,6 @@ async function resumeLegacyRuns(host, scenario, workspace, runs) {
       await endTurn(host, turnId);
       await coordinator.settleTurn(sessionId, turnId, { reason: "completed" });
     }
-    assert.equal(provider.requests.length, runs.length);
   } finally {
     await child?.stop();
     await provider.close();

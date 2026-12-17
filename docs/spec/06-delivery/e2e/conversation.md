@@ -1554,10 +1554,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
      file-read prompt. Inspect the provider request and the expanded script.
      While the script is running, try Plan in the picker and submit
      `/agent-mode read notes`. Stop the turn and retry the draft.
-  2. During the Agent reply, try switching to PTC, then select Plan.
+  2. During the Agent reply, select Plan in the command palette, then try PTC.
      Finish the reply and wait for the configuration to settle.
-  3. Request a change in Plan. Try the picker while a Plan proposal is pending,
-     reject it, then choose Goal and send an objective.
+  3. Request a change in Plan. While the proposal is pending and the turn is
+     still running, try the picker and the PTC palette command. Let the turn
+     end, reject the proposal, then choose Goal and send an objective.
 - **Expected**: The chip and the saved session both show `ptc` during the first read.
   The provider gets `codemode`, not direct Read, Write, Edit or Bash. Read
   appears under the script. Attempts to enter or leave PTC mid-turn show
@@ -1565,6 +1566,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   prompt. The slash draft survives and sends once under Agent on retry.
   Agent offers direct Read again. Selecting Plan
   during the Agent reply stages the next turn without changing the active one.
+  Only that Plan selection is persisted when the Agent reply ends. The rejected
+  PTC command leaves the pending proposal intact and writes no configuration.
   Plan denies Write/Edit. The pending approval disables the picker until
   resolved. Goal starts a staged run without a proposal; the input returns to
   Agent and the run keeps its own controls. There is no top-bar mode picker.
