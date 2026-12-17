@@ -405,7 +405,7 @@ mod tests {
         drop(conn);
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(version(db.conn()), 38);
+        assert_eq!(version(db.conn()), SCHEMA_VERSION);
         for column in [
             "run_base_turns",
             "run_base_tokens",
@@ -438,6 +438,6 @@ mod tests {
         // A second open with all columns present is a no-op.
         drop(db);
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(version(reopened.conn()), 38);
+        assert_eq!(version(reopened.conn()), SCHEMA_VERSION);
     }
 }

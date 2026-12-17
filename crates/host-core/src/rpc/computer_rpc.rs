@@ -43,11 +43,8 @@ fn parse_action(value: &Value) -> Result<Action, JsonRpcError> {
 /// Host refuses it for any other persisted session mode, whatever the
 /// caller claims.
 fn require_agent_session(state: &AppState, session_id: &str) -> Result<(), JsonRpcError> {
-    let mode = crate::sessions::session_mode(&state.db, session_id)
-        .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
-    if !mode
-        .as_deref()
-        .is_some_and(crate::sessions::is_agent_like_mode)
+    if !crate::mode_runs::allows_builtin_agent_tools(&state.db, session_id)
+        .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?
     {
         return Err(rpc_err(
             1006,

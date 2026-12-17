@@ -104,11 +104,27 @@ fn resolve(
                 return Ok(ToolPolicy::from_permission(snapshot.definition.permission));
             }
         }
+        if mode == "ptc" {
+            return Ok(ToolPolicy::Contract);
+        }
     }
     Ok(if crate::sessions::is_agent_like_mode(mode) {
         ToolPolicy::Agent
     } else {
         ToolPolicy::Contract
+    })
+}
+
+pub fn allows_builtin_agent_tools(db: &Database, session_id: &str) -> Result<bool> {
+    let Some((mode, hash)) = repository::session_mode_row(db.conn(), session_id)? else {
+        return Ok(false);
+    };
+    Ok(match mode.as_str() {
+        "agent" => true,
+        "ptc" if hash.is_none() => {
+            repository::open_run(db.conn(), session_id)?.is_none_or(|run| run.mode_id != "ptc")
+        }
+        _ => false,
     })
 }
 

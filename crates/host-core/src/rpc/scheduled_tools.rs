@@ -48,10 +48,8 @@ fn execute_inner(st: &AppState, p: &ToolsExecuteParams) -> Result<Value, JsonRpc
     let summary = sessions::session_summary(&st.db, &p.session_id)
         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
         .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?;
-    if !sessions::session_mode(&st.db, &p.session_id)
+    if !crate::mode_runs::allows_builtin_agent_tools(&st.db, &p.session_id)
         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-        .as_deref()
-        .is_some_and(sessions::is_agent_like_mode)
     {
         return Err(rpc_err(
             1002,

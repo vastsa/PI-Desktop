@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v36)
+# 04. Data Storage (Schema v39)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
@@ -1891,6 +1891,17 @@ limit, may exceed the targets. No cache eviction changes durable history.
   multiple completion receipts to share one turn. Migration backs up v35 and
   registers existing receipts as singletons without rewriting transcript text,
   changing queue identities, or replaying settled work.
+- **Schema v38** creates or repairs `session_goal_state` on v36 and v37,
+  including the acceptance revision and per-run usage baselines. The retired
+  `session_goals` history remains separate.
+- **Schema v39** reserves `ptc` for programmatic tool calling. After a verified
+  `pi.sqlite.v38.bak`, restore a missing session snapshot reference from an open
+  `ptc` run where possible. Preserve matching `ptc` snapshots and their policy.
+  In the same transaction, change other pre-existing `ptc` rows to `plan` and
+  clear their unusable references. Leave defaults, other modes, transcripts
+  and timestamps intact. On failure retain v38. Do not repeat this step on
+  reopen: new builtin PTC rows deliberately have no snapshot. Older binaries
+  reject v39; [rollback requires an earlier profile](../../guide/ptc.md#upgrading-and-going-back).
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded

@@ -153,7 +153,8 @@ Completion handling is the final stage's `exit` gates; compaction handling is
 - `contract` keeps today's Plan hard deny — the allowlist plus plan-safe plugin actions
   (ADR 0211) — while `agent` uses the Agent policy, and Host artifact writes through
   `CompleteStage` are limited to declared paths.
-- `Computer` and scheduled-task tools are available only in the builtin `agent` mode.
+- `Computer` and scheduled-task tools require builtin `agent` or `ptc`, never a
+  custom definition, even a pre-upgrade one named `ptc`.
 - Builtin Goal keeps the session's selected permission on every claimed turn, including
   Host continuation, which removes the second-turn Auto-to-Accept-edits downgrade; other
   unattended staged modes keep the `accept-edits` ceiling for `auto`.
@@ -176,8 +177,8 @@ Desktop attaches the catalog definition to the additive `session.create`
 `modeSnapshot` input, and the Host validates and stores it in the same transaction as
 the session, so a failed configuration cannot leave an incomplete session; legacy
 callers may omit the snapshot and keep fail-closed policy. One migration follows:
-`sessions.mode` keeps its column, with values becoming mode ids and `agent`, `plan`,
-`goal` mapping to the builtins, a session whose mode no longer exists falling back to
+`sessions.mode` keeps its column, with values becoming mode ids and `agent`, `ptc`,
+`plan`, `goal` mapping to the builtins, a session whose mode no longer exists falling back to
 `agent` and an active run keeping its snapshot. `mode_snapshots (hash, json)` stores an
 immutable definition per run, `mode_runs` is generalized from `session_goals` to store
 mode, snapshot hash, input, current stage, state, budget, usage, revision, active claim,
@@ -197,6 +198,9 @@ stage, gate index, action, result, evidence and timestamp, and existing
 - `plan`: a simple `contract` mode keeping the ADR 0053 proposal pipeline unchanged
   (EnterPlanMode, SubmitPlan, approval, queued execution) with the same behavior, tool
   names and stored approvals; a staged Plan would rewrite a released approval flow.
+- `ptc`: a simple Agent-policy mode with script-only task routing. Schema 39
+  retains matching historical snapshots and moves unresolved legacy `ptc`
+  sessions to Plan. See [PTC compatibility](ptc-mode.md#consequences).
 - `goal`: stage `work` (`agent`, `loop`, artifact `goal` from a template seeded with
   `{{run.input}}`, `inject` on compaction, gate `require: artifact:goal` with headings
   Objective, Acceptance criteria and Evidence), completion staying a model self-report,

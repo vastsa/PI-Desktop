@@ -716,9 +716,9 @@ impl PreparedMode {
     }
 }
 
-/// Validate the mode a `session.configure` asks for. Builtin `agent` and
-/// `plan` never take a snapshot (their behavior is fixed); `goal` and custom
-/// ids use the snapshot Main sends, and a custom id without one is refused.
+/// Validate the mode a `session.configure` asks for. Simple builtins ignore
+/// supplied snapshots. Reconfiguring a pre-builtin PTC session without a mode
+/// change must retain its original policy, even on a model-only change.
 pub fn prepare_session_mode(
     db: &Database,
     session_id: &str,
@@ -726,11 +726,23 @@ pub fn prepare_session_mode(
     snapshot_value: Option<&Value>,
 ) -> Result<PreparedMode> {
     let mode = crate::sessions::normalize_mode(Some(requested));
-    let snapshot = match snapshot_value.filter(|value| !value.is_null()) {
-        Some(_) if matches!(mode.as_str(), "agent" | "ptc" | "plan") => None,
-        Some(value) => Some(snapshot::validate(value, &mode)?),
-        None if crate::sessions::is_builtin_mode(&mode) => None,
-        None => return Err(mode_error("MODE_SNAPSHOT_REQUIRED")),
+    let snapshot = match mode.as_str() {
+        "agent" | "plan" => None,
+        "ptc" => match repository::session_mode_row(db.conn(), session_id)? {
+            Some((previous, Some(hash))) if previous == mode => {
+                let previous = snapshot::require(db.conn(), &hash)?;
+                if previous.definition.id != mode {
+                    return Err(mode_error("MODE_SNAPSHOT_INVALID"));
+                }
+                Some(previous)
+            }
+            _ => None,
+        },
+        _ => match snapshot_value.filter(|value| !value.is_null()) {
+            Some(value) => Some(snapshot::validate(value, &mode)?),
+            None if crate::sessions::is_builtin_mode(&mode) => None,
+            None => return Err(mode_error("MODE_SNAPSHOT_REQUIRED")),
+        },
     };
     let mut pause = None;
     if let Some(run) = repository::open_run(db.conn(), session_id)? {

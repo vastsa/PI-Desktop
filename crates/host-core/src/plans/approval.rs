@@ -143,10 +143,10 @@ impl PlanManager {
         let Some(kind) = normalize_kind(kind) else {
             return Err(plan_error("PLAN_INVALID_ARGUMENT"));
         };
-        let Some(mode) = sessions::session_mode(db, session_id)? else {
+        if sessions::session_mode(db, session_id)?.is_none() {
             return Err(plan_error("PLAN_SESSION_NOT_FOUND"));
-        };
-        if !sessions::is_agent_like_mode(&mode) {
+        }
+        if !crate::mode_runs::allows_builtin_agent_tools(db, session_id)? {
             return Err(plan_error("PLAN_ALREADY_ACTIVE"));
         }
         let now = now_ms();

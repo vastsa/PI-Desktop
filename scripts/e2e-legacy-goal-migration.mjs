@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { loadModeDefinitions } from "../packages/agent-runtime/dist/mode-definitions.js";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
@@ -27,6 +28,70 @@ assert.deepEqual(loaded.diagnostics, []);
 const modeSnapshot = loaded.definitions.find((mode) => mode.id === "goal-3");
 assert.ok(modeSnapshot?.stages[0]?.loop);
 const digest = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+
+const legacyBinary = process.env.PI_DESKTOP_LEGACY_HOST_BIN;
+if (legacyBinary) {
+  const scenario = fs.mkdtempSync(path.join(scratch, "legacy-ptc-"));
+  const data = path.join(scenario, "data");
+  const downgrade = path.join(scenario, "downgrade-copy");
+  const agents = path.join(scenario, "agents");
+  for (const dir of [data, downgrade, agents]) fs.mkdirSync(dir);
+  const env = { PI_DESKTOP_AGENTS_DIR: agents };
+  const file = path.join(data, "pi.sqlite");
+  const legacy = new Host(legacyBinary, data, { env, quiet: true });
+  const current = new Host(resolveHostBinary(), data, { env, quiet: true });
+  try {
+    await legacy.start();
+    await legacy.call("settings.set", { defaultMode: "agent", codemodeEnabled: true });
+    const old = (await legacy.call("session.create", { mode: "ptc" })).session;
+    const custom = (await legacy.call("session.create", { mode: "ptc", modeSnapshot: {
+      version: 1, id: "ptc", permission: "contract",
+    } })).session;
+    assert.equal(old.mode, "ptc");
+    await legacy.stop();
+    await current.start();
+    const modeOf = async (id) => (await current.call("session.get", { id })).session.mode;
+    assert.equal(await modeOf(old.id), "plan");
+    const settings = await current.call("settings.get");
+    assert.equal(settings.defaultMode, "agent");
+    assert.equal(settings.codemodeEnabled, true);
+    await current.call("session.configure", { id: custom.id, mode: "ptc", modelId: "fixture" });
+    const fresh = (await current.call("session.create", { mode: "ptc" })).session;
+    await current.call("settings.set", { defaultMode: "ptc", codemodeEnabled: false });
+    await current.stop();
+    await current.start();
+    assert.equal(await modeOf(fresh.id), "ptc");
+    assert.equal(await modeOf(custom.id), "ptc");
+    assert.equal((await current.call("settings.get")).defaultMode, "ptc");
+    assert.equal((await current.call("settings.get")).codemodeEnabled, false);
+    await current.stop();
+    const copy = path.join(downgrade, "pi.sqlite");
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      db.prepare("VACUUM INTO ?").run(copy);
+    } finally { db.close(); }
+    const refused = spawnSync(legacyBinary, [], {
+      env: { ...process.env, ...env, PI_DESKTOP_DATA_DIR: downgrade }, encoding: "utf8", timeout: 15_000,
+    });
+    assert.ifError(refused.error);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /database schema version 39 is newer than supported 38/);
+    for (const [source, version] of [[file + ".v38.bak", 38], [copy, 39]]) {
+      const check = new DatabaseSync(source, { readOnly: true });
+      try {
+        assert.equal(check.prepare("PRAGMA user_version").get().user_version, version);
+        const row = check.prepare("SELECT mode, mode_snapshot_hash FROM sessions WHERE id=?");
+        assert.equal(row.get(old.id).mode, version === 38 ? "ptc" : "plan");
+        assert.ok(row.get(custom.id).mode_snapshot_hash);
+        assert.equal(row.get(fresh.id)?.mode, version === 38 ? undefined : "ptc");
+      } finally { check.close(); }
+    }
+    console.log("PASS legacy PTC policy, preferences, restart, v38 backup and downgrade refusal on a copy.");
+  } finally {
+    await legacy.stop();
+    await current.stop();
+  }
+}
 
 for (const [version, constrained] of [[31, true], [32, false], [32, true]]) {
   const scenario = fs.mkdtempSync(path.join(scratch, "legacy-goal-upgrade-"));
