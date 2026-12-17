@@ -1733,7 +1733,14 @@ Project drag/drop follows these patterns:
   session-data reclamation.
 - Assistant prose may release its Markdown renderer outside a five-screen
   retention buffer and restore it inside a three-screen entry buffer, keeping
-  measured-height message/prose shells. Measurements must match the current
+  measured-height message/prose shells. Buffers apply to the prose itself,
+  bounded by its transcript row, and come from intersection and resize
+  observation, so scrolling, typing, and selection changes read no prose
+  geometry. Prose inside one long turn is released individually. Prose whose
+  row content is skipped by `content-visibility` keeps its state until that
+  content is laid out again or its row leaves the buffer; prose that was never
+  laid out is measured once in idle time before it can be released. A hidden
+  pane neither releases nor restores prose. Measurements must match the current
   width; unknown geometry is rendered, not estimated. Streaming, focus,
   selection, and search targets protect mounted content. Fenced blocks and
   tables also stay mounted because they can own diagram/plugin state or a
