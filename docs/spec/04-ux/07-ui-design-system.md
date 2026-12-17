@@ -989,7 +989,11 @@ user messages still carry the canonical path required by D124. After send, the
 transcript paints those same references as composer-matching chips — the same
 type hue and extension badge, sized to the message's own type scale — rather
 than full-path text (D320), and a referenced conversation chip carries the
-session hue.
+session hue. The transcript classifies a reference from its leaf extension
+(images included) and, when the reference travels as an attachment, from that
+attachment's `kind` and `mimeType`; a bare `@path` carries no MIME type, so an
+extension-less name only keeps a MIME-derived family while an attachment holds
+the MIME type.
 
 Large text pastes use a second presentation: text-only input at or below the
 configured `largePasteThreshold` remains native editor content, while input

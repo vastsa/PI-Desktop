@@ -2128,8 +2128,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
   collapse. Serialized `@path` file references render as compact leaf-name
   chips matching the composer node (a badge carrying the file's extension
   monogram, or its family glyph, plus an ellipsized name, all in the node's
-  fixed type hue — see `07-ui-design-system.md` §8.1; canonical path in the
-  tooltip and accessible name). An image the draft named inline (`inlinePath`
+  fixed type hue — classification reads the leaf extension, image extensions
+  included, plus an attachment's `kind`/`mimeType` when the reference travels
+  as one; see `07-ui-design-system.md` §8.1; canonical path in the tooltip and
+  accessible name). An image the draft named inline (`inlinePath`
   on the attachment) renders as the same compact image chip at that position in
   the body, so a sent message keeps the order the Composer showed. An image
   attachment without a recorded position continues the message text instead of

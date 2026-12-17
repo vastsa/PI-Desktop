@@ -40,6 +40,10 @@ const ARCHIVE_FILE_PATTERN = /\.(7z|bz2|gz|jar|rar|tar|zip)$/i;
 const SHEET_FILE_PATTERN = /\.(csv|ods|xls|xlsx)$/i;
 const AUDIO_FILE_PATTERN = /\.(flac|m4a|mp3|ogg|wav)$/i;
 const VIDEO_FILE_PATTERN = /\.(avi|mkv|m4v|mov|mp4|webm)$/i;
+// SVG has no image extension: a name-only `.svg` reference stays a file node,
+// as the transcript has always drawn it. An attachment that carries an
+// `image/svg+xml` MIME type still classifies through that MIME, like the draft.
+const IMAGE_FILE_PATTERN = /\.(avif|bmp|gif|heic|jpe?g|png|tiff?|webp)$/i;
 
 /** Names that decide their own family, ahead of extension and MIME. */
 function namedKind(kind: string, plugin: ChatNodeInput["plugin"]): ChatNodeKind | null {
@@ -55,13 +59,24 @@ function namedKind(kind: string, plugin: ChatNodeInput["plugin"]): ChatNodeKind 
  * The node family a reference belongs to. Position does not change it: a
  * positioned code file (`editor.ts (320:470)`) is still a code file, so the
  * chip's hue and badge describe what the node is rather than how it opens.
+ *
+ * The transcript knows less than the draft: a plain `@path` reference arrives
+ * as a leaf name with no attachment kind and no MIME type, so every family the
+ * name alone can decide (image extensions included) is decided here. Only a
+ * name no extension can classify relies on an attachment's MIME type.
  */
 export function chatNodeKind({ kind, name, mimeType, plugin }: ChatNodeInput): ChatNodeKind {
   const referenceKind = kind ?? "file";
   const named = namedKind(referenceKind, plugin);
   if (named) return named;
   const mime = (mimeType ?? "").toLowerCase();
-  if (referenceKind === "image" || mime.startsWith("image/")) return "image";
+  if (
+    referenceKind === "image" ||
+    mime.startsWith("image/") ||
+    IMAGE_FILE_PATTERN.test(name)
+  ) {
+    return "image";
+  }
   if (CODE_FILE_PATTERN.test(name) || /javascript|typescript|json|python/i.test(mime)) {
     return "code";
   }

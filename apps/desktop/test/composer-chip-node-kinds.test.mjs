@@ -40,6 +40,11 @@ test("draft nodes classify into the fixed type families", () => {
   assert.equal(chipKind(reference({ name: "demo.mp4" })), "video");
   assert.equal(chipKind(reference({ name: "assets.zip" })), "archive");
   assert.equal(chipKind(reference({ name: "q3-report.xlsx" })), "sheet");
+  // Image extensions count on their own: a sent `@shot.png` has no kind.
+  assert.equal(chipKind(reference({ name: "shot.png", kind: "file" })), "image");
+  assert.equal(chipKind(reference({ name: "photo.JPG", kind: "file" })), "image");
+  // SVG stays a file node, as the transcript has always drawn it.
+  assert.equal(chipKind(reference({ name: "diagram.svg" })), "file");
   assert.equal(chipKind(reference({ path: "explorer", name: "explorer", kind: "agent" })), "agent");
   assert.equal(chipKind(reference({ path: "review", name: "review", kind: "skill" })), "skill");
   assert.equal(
@@ -75,40 +80,61 @@ test("file chips wear their extension, entities keep the family glyph", () => {
   // Identity nodes and media never wear an extension badge.
   assert.equal(chipMonogram(reference({ name: "explorer", kind: "agent" })), null);
   assert.equal(chipMonogram(reference({ name: "shot.png", kind: "image" })), null);
+  // An image path without an attachment kind still reads as media, so it wears
+  // the image glyph instead of a PNG badge.
+  assert.equal(chipMonogram(reference({ name: "shot.png", kind: "file" })), null);
   assert.equal(chipMonogram(reference({ name: "voice.mp3" })), null);
 });
 
 test("composer and transcript classify one reference the same way", () => {
+  // The transcript renders a plain `@path` reference from its leaf name alone
+  // (`LinkifiedText` passes no kind or MIME type); a structured attachment adds
+  // its `kind` and `mimeType`. Both shapes must agree with the draft for every
+  // family the name can decide, and for attachments that carry a MIME type.
   const samples = [
     reference(),
-    // The two surfaces used to disagree on these two extensions.
     reference({ name: "report.html", path: "/repo/report.html" }),
     reference({ name: "clip.webm" }),
     reference({ name: "README.md", path: "/repo/README.md" }),
-    reference({ name: "notes.unknown", mimeType: "text/javascript" }),
-    reference({ name: "shot.png", kind: "image" }),
+    reference({ path: "/tmp/shot.png", name: "shot.png", kind: "image" }),
+    reference({ name: "photo.JPG", kind: "file" }),
     reference({ name: "assets.zip" }),
     reference({ name: "q3-report.xlsx" }),
+    reference({ name: "voice.mp3" }),
+    // SVG stays a file node, the way the transcript has always drawn it.
+    reference({ name: "diagram.svg" }),
   ];
   for (const sample of samples) {
     const draft = chipKind(sample);
-    // The transcript only knows the leaf name, the MIME type and image/file.
-    const sent = chatNodeKind({
-      kind: sample.kind === "image" ? "image" : "file",
-      name: sample.name,
-      mimeType: sample.mimeType,
-    });
-    assert.equal(sent, draft, `${sample.name} classified differently after send`);
+    // What LinkifiedText hands FileRefChip for a sent `@path`.
+    const sentByName = chatNodeKind({ name: sample.name });
+    assert.equal(sentByName, draft, `${sample.name} classified differently after send`);
     assert.equal(
-      chatNodeMonogram(sent, sample.name),
+      chatNodeMonogram(sentByName, sample.name),
       chipMonogram(sample),
       `${sample.name} badged differently after send`,
     );
+    // What a sent attachment hands FileRefChip.
+    const sentAttachment = chatNodeKind({
+      kind: sample.kind,
+      name: sample.name,
+      mimeType: sample.mimeType,
+    });
+    assert.equal(sentAttachment, draft, `${sample.name} attachment classified differently`);
   }
-  assert.equal(chipKind(reference({ name: "report.html" })), "code");
-  assert.equal(chipKind(reference({ name: "clip.webm" })), "video");
-  // MIME alone decides when the extension says nothing.
+  // Image paths keep the media family even when only the name reaches the chip.
+  assert.equal(chatNodeKind({ name: "shot.png" }), "image");
+  assert.equal(chatNodeKind({ name: "clip.webm" }), "video");
+  assert.equal(chatNodeKind({ name: "report.html" }), "code");
+  // A name whose family only its MIME type tells keeps that family while an
+  // attachment carries the MIME type; the bare `@path` text left after send has
+  // no MIME, so it falls back to the document family (documented in E2E-180).
   assert.equal(chipKind(reference({ name: "notes.unknown", mimeType: "text/javascript" })), "code");
+  assert.equal(
+    chatNodeKind({ kind: "file", name: "notes.unknown", mimeType: "text/javascript" }),
+    "code",
+  );
+  assert.equal(chatNodeKind({ name: "notes.unknown" }), "file");
 });
 
 function fakeElement(tagName) {

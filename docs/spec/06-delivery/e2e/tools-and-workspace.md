@@ -2222,11 +2222,18 @@ are withdrawn with ADR 0165.
     `prefers-reduced-motion: reduce` drops the transitions, and both palettes
     paint their own hue values.
   - The same reference keeps the same family, hue and monogram in the draft
-    and in the sent message: an `.html` file reads as the code family on both
-    sides, a `.webm` file as the video family, and a MIME-only classification
-    (no telling extension) lands in the same family before and after send. A
-    positioned reference shows its file name followed by the `(start:end)`
-    suffix as a quieter mono run.
+    and in the sent message for every name its extension can classify: an
+    `.html` file reads as the code family on both sides, a `.webm` file as the
+    video family, and an image such as `.png` or `.jpg` as the media family
+    even when only its name reaches the sent chip; an `.svg` reached by name
+    stays a file node.
+    A reference that travels as an attachment also keeps the classification
+    its `kind` and `mimeType` give it. A bare `@path` reference in the sent
+    message carries no MIME type, so a name no extension can classify is
+    coloured by its MIME type while an attachment holds one and falls back to
+    the document family (with its extension monogram) after send. A positioned
+    reference shows its file name followed by the `(start:end)` suffix as a
+    quieter mono run.
   - Each sent reference renders as a compact leaf-name chip, not as a full
     `@path`. The tooltip and accessible name keep the canonical path. Quoted
     and scratch-absolute paths are included.
