@@ -252,6 +252,14 @@ fn usage_below_the_run_baseline_never_rewinds_the_goal() {
     let settled = settle(&fx, &run, "t1", TurnOutcome::Completed);
     let claimed = claim(&fx, &settled.run, "t1", Origin::Host);
     assert!(claimed.claimed);
+    // Keep the baseline strictly positive even on a sub-millisecond run.
+    fx.db
+        .conn()
+        .execute(
+            "UPDATE mode_runs SET elapsed_ms = 1000, active_since_ms = NULL WHERE id = ?1",
+            [&run.id],
+        )
+        .unwrap();
     let first = checkpoint(&fx, &sid, &run.id, "t1", None, None).unwrap();
     let before = (
         first.goal.turns_used,
@@ -271,6 +279,15 @@ fn usage_below_the_run_baseline_never_rewinds_the_goal() {
 
     let paused = open_run(&fx.db, &sid).unwrap().unwrap();
     control_run(&fx, &paused, ControlAction::Resume).unwrap();
+    // Resume starts a fresh interval. Exclude real scheduler latency from
+    // this synthetic counter regression, including on a loaded CI runner.
+    fx.db
+        .conn()
+        .execute(
+            "UPDATE mode_runs SET active_since_ms = NULL WHERE id = ?1",
+            [&run.id],
+        )
+        .unwrap();
     let again = checkpoint(&fx, &sid, &run.id, "t1", None, None).unwrap();
     assert_eq!(
         (

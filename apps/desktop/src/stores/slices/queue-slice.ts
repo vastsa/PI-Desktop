@@ -15,6 +15,7 @@ import {
   enqueueQueuedPrompt,
   isPendingQueuedPrompt,
   isPromotedQueuedPrompt,
+  isStagedQueueMode,
   promoteQueuedPrompt,
   queuedPromptForSession,
   removeQueuedPrompt,
@@ -102,8 +103,7 @@ export function createQueueSlice({
     const openRuns = runs[sessionId] ?? [];
     const queue = get().queuedPrompts?.[sessionId] ?? [];
     const modeId = deferredQueueMode(sessionId) ?? session?.mode;
-    const staged = !isRemoteSession(session) && session?.source !== "pi-native" &&
-      (catalog?.modes.some((mode) => mode.id === modeId && mode.hasStageTransition === true) ?? false);
+    const staged = isStagedQueueMode(session, modeId, catalog);
     return {
       modeId,
       staged,

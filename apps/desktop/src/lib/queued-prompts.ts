@@ -1,4 +1,16 @@
+import type { ModeCatalog, SessionSummary } from "@pi-desktop/shared";
 import type { ComposerDraftSnapshot } from "./composer-smart-stop";
+import { isRemoteSession } from "./remote-session-safety";
+
+/** Only the local Desktop catalog can classify a staged queue reservation. */
+export function isStagedQueueMode(
+  session: Pick<SessionSummary, "id" | "source"> | undefined,
+  modeId: string | undefined,
+  catalog: ModeCatalog | null | undefined,
+): boolean {
+  if (!session || session.source === "pi-native" || isRemoteSession(session)) return false;
+  return catalog?.modes.some(mode => mode.id === modeId && mode.hasStageTransition === true) ?? false;
+}
 
 export type QueuedPrompt = {
   id: string;
