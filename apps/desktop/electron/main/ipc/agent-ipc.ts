@@ -996,13 +996,28 @@ export function registerAgentIpc({
       }
       const host = getHost();
       if (!host) throw new Error("host unavailable");
-      await host.call("modes.interruptStage", {
+      const interrupt = (expectedRevision: number) => host.call("modes.interruptStage", {
         sessionId: req.sessionId,
         runId: modeInterrupt.runId,
         stageId: modeInterrupt.stageId,
-        expectedRevision: modeInterrupt.expectedRevision,
+        expectedRevision,
         ...(requestedModeTurn ? { turnId: requestedModeTurn } : {}),
       });
+      try {
+        await interrupt(modeInterrupt.expectedRevision);
+      } catch (error) {
+        // Only a click bound to a live turn can survive a concurrent budget or objective edit.
+        // Never adopt a turn inferred from Main, or replay cancellation side effects.
+        const stillOwnsTurn = () => getHost() === host && activeTurns.get(req.sessionId) === modeInterrupt.turnId;
+        if ((error as { errorCode?: string } | null)?.errorCode !== "MODE_REVISION_CONFLICT"
+          || !modeInterrupt.turnId || !stillOwnsTurn()) throw error;
+        const { run } = await host.call<ModeRunResult>("modes.get", { sessionId: req.sessionId });
+        if (!stillOwnsTurn() || !run?.composition || run.sessionId !== req.sessionId
+          || run.id !== modeInterrupt.runId || run.stageId !== modeInterrupt.stageId
+          || run.activeTurnId !== modeInterrupt.turnId || run.state !== "running"
+          || run.workflowDecision || run.waitReason || !(run.revision > modeInterrupt.expectedRevision)) throw error;
+        await interrupt(run.revision);
+      }
       // A stage can still be stopped after its last reply has settled. Do not
       // issue a session-wide abort that could cancel a different turn.
       if (!abortedTurnId || activeTurns.get(req.sessionId) !== abortedTurnId) return { ok: true, aborted: false };

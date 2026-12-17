@@ -236,6 +236,27 @@ async function selectChat(id) {
 
 const composerStop = () => click("Composer Stop button", ".stop-btn");
 
+// Issue both operations in a single renderer task, before modes.changed can
+// refresh the click target. Both RPC orders must stop the original turn once.
+async function stopDuringBudgetEdit(sessionId, run) {
+  const edit = { sessionId, runId: run.id, expectedRevision: run.revision,
+    budget: { maxTurns: run.maxTurns === 19 ? 18 : 19, maxTokens: run.maxTokens ?? null } };
+  const result = await until("Stop available during budget edit", () => evaluate(`(async () => {
+    const stop = document.querySelector('.stop-btn:not(:disabled)');
+    if (!stop) return false;
+    const pending = window.piDesktop.invoke(window.piDesktop.channels.invoke.modesRunUpdate, ${JSON.stringify(edit)});
+    stop.click();
+    return await pending;
+  })()`));
+  if (!result.ok) {
+    assert.equal(result.error.code, "MODE_REVISION_CONFLICT", "Only an earlier Stop may supersede the edit");
+    return;
+  }
+  const updated = result.data.run;
+  assert.deepEqual([updated.id, updated.stageId, updated.activeTurnId, updated.revision],
+    [run.id, run.stageId, run.activeTurnId, run.revision + 1]);
+}
+
 async function selectMode(id, ...labels) {
   await click("open Composer mode picker", "button.composer-mode-chip");
   await click(`select ${id}`, ".composer-mode-menu [role=menuitemradio]", labels);
@@ -843,7 +864,8 @@ try {
       const active = await readRun(id);
       assert.equal(active.id, approval.id);
       assert.ok(active.activeTurnId);
-      await composerStop();
+      if (rejected) await stopDuringBudgetEdit(id, active);
+      else await composerStop();
       await until("Plan and its reply have both stopped", async () =>
         !(await readRun(id)) && await evaluate('!document.querySelector(".stop-btn")'));
       await ipc("sessionConfigure", id, { mode: "goal" });
@@ -879,7 +901,7 @@ try {
         console.log("PASS ordinary Plan selection leaves the active Goal unchanged");
       }
       if (remove) {
-        await composerStop();
+        await stopDuringBudgetEdit(id, original);
         const paused = await until("Goal paused with no live claim", async () => {
           const run = await readRun(id);
           return run?.state === "paused" && !run.activeTurnId && run;

@@ -158,6 +158,12 @@ During editing, use syntax highlighting, completion and the compact diagnostics 
 
 The input box Stop button selects the frozen stage's `onInterrupt`: `pause` keeps the task resumable; `stop` closes it as stopped without granting approval, counting a successful workflow round, or deleting history. Plan draft and implementation explicitly stop; Goal and ordinary Agent explicitly pause. Only the user's Stop action invokes this branch. System aborts, errors and model blockers keep their existing behavior.
 
+On a revision conflict, Main may retry the stage interrupt once with a newer
+revision only if the original click explicitly identified the same live turn,
+session, run and stage, still running without a pending decision or wait.
+Never retarget Stop to a successor. A second conflict refreshes the displayed
+run and remains visible; the cancellation itself is not replayed.
+
 Open a legacy mode to preview incompatible fields. Replace a loop with an explicit gated retry destination and a registered check; a generic ask is not versioned approval. Legacy files are not rewritten.
 
 ## Example: bounded read-only review

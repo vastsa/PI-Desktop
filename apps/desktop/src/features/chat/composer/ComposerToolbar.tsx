@@ -10,7 +10,8 @@ import {
 } from "@pi-desktop/shared";
 import { type AppState, useAppStore } from "../../../stores/app-store";
 import { ComposerModePicker } from "./ComposerModePicker";
-import { modeErrorMessage } from "../../modes/mode-run-model";
+import { modeErrorCode, modeErrorMessage } from "../../modes/mode-run-model";
+import { refreshModeRun } from "../../modes/modes-sync";
 import { useModesStore } from "../../modes/modes-store";
 import { ComposerPermissionPicker } from "./ComposerPermissionPicker";
 import { ContextUsageInspector } from "../../../components/ContextUsageInspector";
@@ -265,7 +266,10 @@ export function ComposerToolbar({
             ariaLabel={t("chat.stopGenerating")}
             disabled={!stopAllowed}
             onClick={() => void abort(interruptStageTarget(workSessionId)).catch((error) => {
-              showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+              if (workSessionId && modeErrorCode(error) === "MODE_REVISION_CONFLICT") {
+                void refreshModeRun(workSessionId).catch((failure) => showToast(modeErrorMessage(t, failure), { variant: "error" }));
+              }
+              showToast(modeErrorMessage(t, error), { variant: "error" });
             })}
           >
             <IconStop size={14} />
