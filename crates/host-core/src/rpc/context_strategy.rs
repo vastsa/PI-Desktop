@@ -2,7 +2,7 @@ use super::{rpc_err, AppState, JsonRpcError};
 use crate::{
     db::Database,
     sessions,
-    transcripts::{layout, restore},
+    transcripts::{layout, restore, CompactionRecord},
 };
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -46,7 +46,14 @@ fn failed(error: impl std::fmt::Display) -> JsonRpcError {
     rpc_err(1000, error.to_string(), "INTERNAL")
 }
 
-pub(super) fn uninstall(db: &Database, plugin: &str) -> Result<(), JsonRpcError> {
+pub(super) fn uninstall_plugin(state: &mut AppState, plugin: &str) -> Result<bool, JsonRpcError> {
+    if !state.plugins.bundled_ids.contains(plugin) {
+        uninstall(&state.db, plugin)?;
+    }
+    state.plugins.uninstall(plugin).map_err(failed)
+}
+
+fn uninstall(db: &Database, plugin: &str) -> Result<(), JsonRpcError> {
     db.conn()
         .execute(
             "DELETE FROM context_strategy_cache WHERE plugin_id = ?1",
@@ -54,6 +61,36 @@ pub(super) fn uninstall(db: &Database, plugin: &str) -> Result<(), JsonRpcError>
         )
         .map_err(failed)?;
     Ok(())
+}
+
+pub(super) fn append_compaction(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
+    let session = params["sessionId"]
+        .as_str()
+        .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+    let compaction: CompactionRecord = serde_json::from_value(
+        params
+            .get("compaction")
+            .cloned()
+            .ok_or_else(|| rpc_err(1002, "compaction required", "INVALID_PARAMS"))?,
+    )
+    .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
+    let mut transaction = None;
+    if let Some(staged) = params.get("strategyState") {
+        let mut snapshot = staged.as_object().cloned().ok_or_else(invalid)?;
+        snapshot.insert("sessionId".into(), json!(session));
+        let method = if snapshot.contains_key("values") {
+            transaction = Some(state.db.conn().unchecked_transaction().map_err(failed)?);
+            "contextStrategy.write"
+        } else {
+            "contextStrategy.validate"
+        };
+        handle(state, method, &Value::Object(snapshot))?;
+    }
+    sessions::append_compaction(&state.db, session, &compaction).map_err(failed)?;
+    if let Some(transaction) = transaction {
+        transaction.commit().map_err(failed)?;
+    }
+    Ok(json!({ "ok": true }))
 }
 
 pub(super) fn handle(
@@ -128,10 +165,15 @@ fn cache(
     layout
         .window_revision(Some(params["history"].as_str().ok_or_else(invalid)?))
         .map_err(failed)?;
+    if params["revision"] != revision {
+        return Err(invalid());
+    }
+    if method == "contextStrategy.validate" {
+        return Ok(json!({"ok":true}));
+    }
     let values = params["values"].as_object().ok_or_else(invalid)?;
     let payload = serde_json::to_string(values).map_err(failed)?;
-    if params["revision"] != revision
-        || values.len() > 128
+    if values.len() > 128
         || payload.len() > 256 * 1024
         || values
             .iter()
@@ -162,6 +204,80 @@ mod tests {
         ] {
             assert!(validate_setting(&json!({"contextStrategy":invalid})).is_err());
         }
+    }
+
+    #[test]
+    fn manual_state_follows_the_checkpoint_and_cannot_outlive_uninstall() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = AppState::open(root.path()).unwrap();
+        let plugin = root.path().join("demo");
+        std::fs::create_dir(&plugin).unwrap();
+        std::fs::write(plugin.join("main.js"), "export function onLoad() {}").unwrap();
+        std::fs::write(plugin.join("agent.ts"), "export default function() {}").unwrap();
+        let manifest = json!({
+            "schemaVersion":1, "id":"demo.notes", "name":"Demo", "version":"1.0.0",
+            "main":"main.js", "permissions":["agent.extension"], "contributes":{
+                "agentExtensions":["agent.ts"],
+                "contextStrategies":[{"id":"notes", "name":"Notes", "apiVersion":1}]
+            }
+        });
+        std::fs::write(plugin.join("manifest.json"), manifest.to_string()).unwrap();
+        state.plugins.load_dev(plugin.to_str().unwrap()).unwrap();
+        state
+            .db
+            .set_setting("app", &json!({"contextStrategy":"plugin:demo.notes/notes"}))
+            .unwrap();
+        let session = sessions::create_session(&state.db, None, None, None, None, None).unwrap();
+        let owner = json!({"sessionId":session.id,"pluginId":"demo.notes","strategyId":"notes"});
+        let message: MessageRecord = serde_json::from_value(json!({
+            "id":"original", "role":"user", "createdAt":"2026-12-01T00:00:00Z",
+            "blocks":[{"type":"text","text":"🧭".repeat(8193)}]
+        }))
+        .unwrap();
+        append_message(root.path(), &session.id, &message.created_at, &message).unwrap();
+        let page = handle(&state, "contextStrategy.history", &owner).unwrap();
+        assert_eq!(page["messages"][0]["text"], "🧭".repeat(8192));
+        let read = |state: &AppState| handle(state, "contextStrategy.read", &owner).unwrap();
+        let original = read(&state);
+        let mut snapshot = original.clone();
+        snapshot["pluginId"] = owner["pluginId"].clone();
+        snapshot["strategyId"] = owner["strategyId"].clone();
+        snapshot["values"] = json!({"key":"cache-only"});
+        let mut request = json!({
+            "sessionId":session.id,"strategyState":snapshot,"compaction":{
+                "id":"checkpoint","summary":"","throughMessageId":"original",
+                "tokensBefore":100,"createdAt":"2026-12-01T00:01:00Z"
+            }
+        });
+        assert!(append_compaction(&state, &request).is_err());
+        assert_eq!(read(&state), original);
+        request["compaction"]["summary"] = json!("summary");
+        append_compaction(&state, &request).unwrap();
+        assert_eq!(read(&state)["values"], snapshot["values"]);
+        assert!(append_compaction(&state, &request).is_err());
+        let sessions::ForkSessionResult::Created(fork) =
+            sessions::fork_session_through(&state.db, &session.id, None, None).unwrap()
+        else {
+            panic!("expected fork");
+        };
+        let mut fork_owner = owner.clone();
+        fork_owner["sessionId"] = json!(fork.summary.id);
+        assert_eq!(
+            handle(&state, "contextStrategy.read", &fork_owner).unwrap()["values"],
+            json!({})
+        );
+        state.db.conn().execute_batch("CREATE TRIGGER block_cleanup BEFORE DELETE ON context_strategy_cache BEGIN SELECT RAISE(ABORT, 'blocked'); END;").unwrap();
+        assert!(uninstall_plugin(&mut state, "demo.notes").is_err());
+        assert_eq!(read(&state)["values"], snapshot["values"]);
+        state
+            .db
+            .conn()
+            .execute_batch("DROP TRIGGER block_cleanup")
+            .unwrap();
+        assert!(uninstall_plugin(&mut state, "demo.notes").unwrap());
+        assert!(!uninstall_plugin(&mut state, "demo.notes").unwrap());
+        state.plugins.load_dev(plugin.to_str().unwrap()).unwrap();
+        assert_eq!(read(&state)["values"], json!({}));
     }
 
     #[test]

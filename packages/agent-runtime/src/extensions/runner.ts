@@ -10,6 +10,7 @@
  * never throws into extension code.
  */
 import { managedExec } from "./managed-exec.js";
+import { extensionIdentity } from "./identity.js";
 import type { ContextCoordinator } from "../context-coordinator.js";
 import type { ContextStrategy, ContextStrategyScope } from "@pi-desktop/plugin-sdk";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
@@ -281,7 +282,7 @@ function streamForAgent(
 }
 
 
-const factoryCache = new Map<string, ExtensionFactory>();
+const factoryCache = new Map<string, { identity: string; factory: ExtensionFactory }>();
 
 /** Drop cached module factories; the next Runner reloads from disk (spec §4.3). */
 export function clearTrustedExtensionCache(): void {
@@ -359,7 +360,9 @@ export class TrustedExtensionRunner {
       setStubSymbolReporter(spec.id, reportStub);
       setMissingCodingAgentApiReporter(spec.id, reportMissingApi);
       const virtualModules = createVirtualModules({ extensionId: spec.id });
-      let factory = factoryCache.get(spec.id);
+      const identity = extensionIdentity(spec);
+      const cached = factoryCache.get(spec.id);
+      let factory = cached?.identity === identity ? cached.factory : undefined;
       // A cached module keeps the pi-tui symbols it imported the first time;
       // report them here so this session's diagnostics say so too.
       if (factory) for (const symbol of knownStubSymbols(spec.id)) reportStub(symbol);
@@ -380,7 +383,7 @@ export class TrustedExtensionRunner {
           this.failed.add(spec.id);
           continue;
         }
-        factoryCache.set(spec.id, factory);
+        factoryCache.set(spec.id, { identity, factory });
       }
       try {
         const loadedFactory = factory;

@@ -3,6 +3,9 @@ import type { RuntimeHost } from "./host-client.js";
 import { estimateText } from "./context-plan.js";
 
 type Snapshot = { history: string; revision: string; values: Record<string, string> };
+export type StagedStrategyState = Omit<Snapshot, "values"> & {
+  pluginId: string; strategyId: string; values?: Snapshot["values"];
+};
 
 export async function strategyContext(
   host: RuntimeHost, owner: { sessionId: string; pluginId: string; strategyId: string }, signal: AbortSignal,
@@ -58,12 +61,14 @@ export async function strategyContext(
   };
   return {
     context,
-    async commit() {
+    stage(): StagedStrategyState {
       check();
       sealed = true;
-      if (!dirty) return;
-      await host.call("contextStrategy.write", { ...owner, ...snapshot });
-      signal.throwIfAborted();
+      return {
+        pluginId: owner.pluginId, strategyId: owner.strategyId,
+        history: snapshot.history, revision: snapshot.revision,
+        ...(dirty ? { values: snapshot.values } : {}),
+      };
     },
   };
 }

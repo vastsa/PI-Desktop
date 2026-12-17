@@ -891,7 +891,15 @@ transcripts. Its key is `(session_id, plugin_id, strategy_id, api_version)`;
 JSON string map. A write must also match the captured transcript layout
 revision. Deleting messages, changing a user message's text or changing roles
 invalidates the session's cache. Session deletion cascades. A fork has its own
-empty namespace. Disabling a plugin preserves the cache; uninstall removes it.
+empty namespace. Disabling a plugin preserves the cache; uninstall clears it
+before removing the registry entry, so a failed cleanup blocks uninstall.
+
+Manual compression sends staged state separately from the checkpoint. The
+host validates ownership and revision under the session write lock, then holds
+the SQLite write uncommitted until the transcript append has synced. An append
+failure rolls back the cache. These are separate stores: a crash after sync
+but before SQLite commit may leave an older cache, never a cache committed
+ahead of the checkpoint. Only the transcript is authoritative.
 
 ### 4.6 turns — one row per agent run
 

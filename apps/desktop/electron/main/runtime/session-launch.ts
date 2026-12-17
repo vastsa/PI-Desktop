@@ -900,6 +900,7 @@ export function createSessionLaunchRuntime({
           .filter((extension) => pluginActiveInProject(extension.pluginId, projectPath))
           .map((extension) => ({
             id: extension.id, entry: extension.entry, pluginId: extension.pluginId,
+            pluginRuntimeId: plugins.getLoaded(extension.pluginId)?.runtimeId,
             contextStrategies: plugins.getLoaded(extension.pluginId)?.manifest.contributes?.contextStrategies,
             label: extension.pluginName,
             source: "plugin" as const,

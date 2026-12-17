@@ -7,7 +7,7 @@ import {
 } from "@pi-desktop/shared";
 import { automaticCompactionThresholdFor, type ContextBudget } from "./context-budget.js";
 import { applyContextPlan, contextUnits } from "./context-plan.js";
-import { strategyContext } from "./context-strategy-state.js";
+import { strategyContext, type StagedStrategyState } from "./context-strategy-state.js";
 import { HandlerLifecycle } from "./extensions/handler-lifecycle.js";
 import { isKnownExtensionEvent, TRUSTED_EXTENSION_EVENT_CAPABILITIES } from "./extensions/event-capabilities.js";
 import type { RuntimeHost } from "./host-client.js";
@@ -15,7 +15,7 @@ import { userMessageTextForCheckpoint } from "./checkpoint-users.js";
 import { CODEX_USER_TAIL_SHAPE } from "./compaction-tail.js";
 
 type Input = { messages: AgentMessage[]; reason: ContextStrategyRequest["reason"] };
-type Projection = { messages: AgentMessage[]; summary?: string };
+type Projection = { messages: AgentMessage[]; summary?: string; strategyState?: StagedStrategyState };
 type BudgetFor = (messages: AgentMessage[], basis: "history" | "projection") => ContextBudget;
 type Policy = {
   checkpointDetails?: { retainedTailShape?: typeof CODEX_USER_TAIL_SHAPE };
@@ -129,7 +129,7 @@ export class ContextCoordinator {
       await definition.activate?.(scope);
       signal.throwIfAborted();
       for (const install of staged) install();
-    }, lifecycle.signal, TRUSTED_EXTENSION_HANDLER_TIMEOUT_MS).catch(async (error: unknown) => {
+    }, AbortSignal.any([lifecycle.signal, this.lifetime.signal]), TRUSTED_EXTENSION_HANDLER_TIMEOUT_MS).catch(async (error: unknown) => {
       await this.dispose();
       throw error;
     });
@@ -180,11 +180,17 @@ export class ContextCoordinator {
         const projected = plan.operations.length || (this.prompt && !manual)
           ? this.budgetFor(result.messages, "projection") : budget;
         if (projected.tokens >= budget.hardLimit) throw new LocalRequestError("context-validation");
-        await resources.commit();
+        const strategyState = resources.stage();
+        if (manual) return { ...result, strategyState };
+        await this.host.call(strategyState.values ? "contextStrategy.write" : "contextStrategy.validate", {
+          sessionId: this.sessionId, ...strategyState,
+        });
+        operation.throwIfAborted();
         return result;
       }, stop, TRUSTED_EXTENSION_HANDLER_TIMEOUT_MS);
     } catch (cause) {
       stop.throwIfAborted();
+      if (reason === "requested") throw new Error("CONTEXT_COMPACTION_FAILED: the selected strategy could not prepare the requested context");
       throw new LocalRequestError("context-validation", { cause });
     }
   }

@@ -72,7 +72,7 @@ use crate::scratch;
 use crate::sessions::{self, UiMessage};
 use crate::state::{AppState, HOST_VERSION, PROTOCOL_VERSION};
 use crate::tools::{self, ToolsExecuteParams};
-use crate::transcripts::{self, CompactionRecord};
+use crate::transcripts;
 use crate::turn_permissions;
 use crate::turn_queue;
 use crate::visualizations;
@@ -2887,7 +2887,10 @@ async fn handle_request(
             )?;
             Ok(json!({ "session": session }))
         }
-        "contextStrategy.read" | "contextStrategy.write" | "contextStrategy.history" => {
+        "contextStrategy.read"
+        | "contextStrategy.validate"
+        | "contextStrategy.write"
+        | "contextStrategy.history" => {
             let st = state.lock().await;
             context_strategy::handle(&st, method, &params)
         }
@@ -3022,21 +3025,8 @@ async fn handle_request(
             Ok(json!({ "ok": true, "count": recovered.len() }))
         }
         "session.appendCompaction" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let compaction: CompactionRecord = serde_json::from_value(
-                params
-                    .get("compaction")
-                    .cloned()
-                    .ok_or_else(|| rpc_err(1002, "compaction required", "INVALID_PARAMS"))?,
-            )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
             let st = state.lock().await;
-            sessions::append_compaction(&st.db, session_id, &compaction)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "ok": true }))
+            context_strategy::append_compaction(&st, &params)
         }
         "session.replaceMessages" => {
             let session_id = params
@@ -5252,12 +5242,8 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
             let mut st = state.lock().await;
-            let ok = st
-                .plugins
-                .uninstall(id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let ok = context_strategy::uninstall_plugin(&mut st, id)?;
             if ok {
-                context_strategy::uninstall(&st.db, id)?;
                 if let Err(error) = crate::plugins::remove_plugin_providers(&st.db, &st.secrets, id)
                 {
                     tracing::warn!(plugin = id, %error, "plugin provider removal failed");

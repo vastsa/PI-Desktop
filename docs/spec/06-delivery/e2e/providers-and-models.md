@@ -1216,7 +1216,7 @@ with only Host API controlled. Running-turn configuration remains queued.
   - At the hard boundary a durable checkpoint is created before the next model
     request. The complete visible transcript is unchanged, and the continued
     task stays below the model-aware safe budget.
-  - After a checkpoint the next provider request contains no assistant or tool
+  - With the default pi-desktop strategy, the next provider request after a checkpoint contains no assistant or tool
     message from before the boundary — only the summary and, while an active
     turn continues, its latest user message, which may carry the
     checkpoint-truncation marker. A completed-turn checkpoint has an empty
@@ -1240,23 +1240,16 @@ with only Host API controlled. Running-turn configuration remains queued.
     replaced the failed assistant with a summary or retained user message, the
     retry keeps that current compacted transcript and calls `continue()`; it
     does not surface the missing-assistant guard error (issue #1768).
-  - If automatic summary generation fails, a durable retained-tail fallback
-    checkpoint is appended, the run stays active, and one warning explains
-    that older model context was reduced; the transcript row for that
-    checkpoint reads "summary generation failed · recent context retained",
-    never `summary ≈N tokens` (ADR 0282). Before that fallback, the summary
-    request retries transient provider failures up to three times with
-    2s/4s/8s backoff, Stop cancels the backoff, deterministic failures do not
-    retry, and an input whose serialized prompt exceeds the window is sent
-    once more with tool results cut to a short prefix rather than skipping the
-    model. If fallback persistence or the safe budget guard fails,
-    `CONTEXT_COMPACTION_FAILED` is emitted once.
-    The fallback's recovery notice precedes the retained window even when it
-    contains only the active request.
-  - If the newest checkpoint is already the transcript leaf when a follow-up
-    prompt crosses the hard budget, the runtime rebuilds a smaller tail from
-    the full transcript and carries the existing summary forward instead of
-    reporting that there is no new context to compact.
+  - Summary requests retry transient provider failures up to three times with
+    2s/4s/8s backoff. Stop cancels the backoff. Deterministic failures do not
+    retry. Oversized summary inputs are reduced and, if necessary, chunked.
+    If compaction still fails, the turn ends with `CONTEXT_COMPACTION_FAILED`.
+    No new checkpoint, successful recovery toast or follow-up request appears.
+  - If the latest checkpoint is already the transcript leaf and a follow-up
+    cannot fit, the turn stops rather than replacing the valid checkpoint
+    with a smaller window. Reopening a pre-upgrade retained-tail checkpoint
+    still shows the historical failed-summary label and replays its recovery
+    notice before the retained window.
   - The budget reminders appear at most once each per checkpoint window, never
     in the transcript, and never in a persisted system prompt. On a model
     without mid-conversation system messages (for example a local OpenAI

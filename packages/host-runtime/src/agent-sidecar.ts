@@ -64,6 +64,7 @@ const HOST_PROXY_ALLOWED = new Set([
   "session.get",
   "session.restoreContext",
   "contextStrategy.read",
+  "contextStrategy.validate",
   "contextStrategy.write",
   "contextStrategy.history",
   "session.appendMessage",

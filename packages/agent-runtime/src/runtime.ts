@@ -1,5 +1,7 @@
 import { appendLocalFileReferenceContext } from "@pi-desktop/shared";
 import { ContextCoordinator } from "./context-coordinator.js";
+import { extensionIdentity } from "./extensions/identity.js";
+import type { StagedStrategyState } from "./context-strategy-state.js";
 import { validateReplacement } from "./context-plan.js";
 import { selectRetainedUserMessages } from "./checkpoint-users.js";
 import { LocalRequestError } from "@earendil-works/pi-ai";
@@ -1237,7 +1239,7 @@ export type RuntimeMatchConfig = {
  * message that requested any is never a silent turn: the loop keeps going and
  * the user sees the tool activity. */
 function trustedExtensionIds(specs: TrustedExtensionSpec[]): string {
-  return specs.map((spec) => JSON.stringify([spec.id, spec.pluginId, spec.contextStrategies])).sort().join("\n");
+  return specs.map(extensionIdentity).sort().join("\n");
 }
 
 function messageRequestsTools(message: unknown): boolean {
@@ -1293,6 +1295,7 @@ type ShapedPreparation = CompactionPreparation & {
 
 type CheckpointBuildSuccess = {
   ok: true;
+  strategyState?: StagedStrategyState;
   checkpoint: ContextCompactionRecord;
   entries: Entry[];
   budget: ContextBudget;
@@ -1306,6 +1309,7 @@ type CompactionFailureReason =
 
 type CheckpointBuildFailure = {
   ok: false;
+  manualMessage?: string;
   entries: Entry[];
   budget: ContextBudget;
   preparation?: ShapedPreparation;
@@ -8098,6 +8102,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     checkpoint: ContextCompactionRecord,
     reason: ContextCompactionReason,
     willRetry: boolean,
+    strategyState?: StagedStrategyState,
   ): Promise<boolean> {
     const systemMessage = systemTranscriptCheckpoint(this.agent.state.messages);
     checkpoint = {
@@ -8126,10 +8131,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       await this.host.call("session.appendCompaction", {
         sessionId: this.sessionId,
         compaction: checkpoint,
+        ...(strategyState ? { strategyState } : {}),
       });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.emitCompactionFailure(reason, checkpoint.tokensBefore, message);
+    } catch {
+      this.emitCompactionFailure(reason, checkpoint.tokensBefore, "Could not save the context checkpoint");
       return false;
     }
 
@@ -8299,6 +8304,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         message: preparation.ok
           ? "No new context is available to compact"
           : preparation.error.message,
+        ...(!preparation.ok ? { manualMessage: "Could not prepare the history within the context budget" } : {}),
       };
     }
 
@@ -8314,7 +8320,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           ...this.checkpointDetails(preparation.value), ...this.retainedReasoningForCheckpoint(preparation.value),
           retainedTailMode: retentionMode, strategy: "summary",
         });
-        return { ok: true, entries, budget, preparation: preparation.value, checkpoint };
+        return { ok: true, entries, budget, preparation: preparation.value, checkpoint, strategyState: projection.strategyState };
       } catch {
         return { ok: false, entries, budget, message: "Context strategy could not compact the history" };
       }
@@ -8378,6 +8384,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         preparation: preparation.value,
         tokensBefore: preparation.value.tokensBefore,
         message: error instanceof Error ? error.message : String(error),
+        manualMessage: "The provider could not generate a context summary",
       };
     }
     if (!result.ok) {
@@ -8388,6 +8395,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         preparation: preparation.value,
         tokensBefore: preparation.value.tokensBefore,
         message: result.error.message,
+        manualMessage: "The provider could not generate a context summary",
       };
     }
 
@@ -8481,10 +8489,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.compactionAbort = undefined;
     }
     if (!build.ok) {
-      this.emitCompactionFailure(reason, build.tokensBefore, build.message);
+      this.emitCompactionFailure(reason, build.tokensBefore, reason === "manual" ? build.manualMessage ?? build.message : build.message);
       return false;
     }
-    return this.persistCheckpoint(build.checkpoint, reason, willRetry);
+    return this.persistCheckpoint(build.checkpoint, reason, willRetry, build.strategyState);
   }
 
   async compactManually(): Promise<void> {
@@ -8498,7 +8506,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     try {
       const ok = await this.runCompaction("manual", false);
       if (!ok) {
-        throw Object.assign(new Error("context compaction failed"), {
+        const detail = this.lastCompactionFailure ?? "The operation was cancelled";
+        throw Object.assign(new Error(`context compaction failed: ${detail}`), {
           errorCode: "CONTEXT_COMPACTION_FAILED",
         });
       }

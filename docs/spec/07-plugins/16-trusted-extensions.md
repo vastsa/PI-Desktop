@@ -256,7 +256,9 @@ never in Electron main, the renderer, or a plugin host process.
 
 - Each desktop session gets its own Runner. The Runner is created with the
   session's runtime and disposed when the session's runtime is discarded.
-- Module instances are shared across Runners because jiti caches modules.
+- The sidecar shares module factories across Runners in the same plugin
+  runtime generation. A new plugin runtime id or changed strategy declarations
+  invalidate both runtime reuse and the cached factory at the same path.
   Module-level state is therefore shared between sessions, matching what an
   extension author sees when pi runs several sessions in one process. This
   is documented, not worked around, in v1.
@@ -282,6 +284,7 @@ unsupported ones.
 
 | Class | Members |
 |---|---|
+| Supported for declared trusted plugin strategies | `registerContextStrategy` (only the globally selected strategy activates; see §5.1) |
 | Supported | `registerTool`, `registerCommand`, `registerAgent`, `registerProvider` (plugin-owned compatibility alias; same shape as `registerAgent`), `unregisterAgent`, `unregisterProvider`, `on(...)` for every event in §6, `exec`, `getActiveTools`, `getAllTools`, `setActiveTools`, `getCommands`, `setModel` (configured models and plugin agents; idle-only; persists the current session binding), `getThinkingLevel`, `setThinkingLevel`, `setSessionName`, `getSessionName`, `sendUserMessage` (Host-owned queue, D386), `getFlag` |
 | Supported on context | `ui.notify`, `ui.confirm`, `ui.select`, `ui.input`, `ui.setStatus`, `ui.setWorkingMessage`, `cwd`, `modelRegistry`, `isIdle`, `abort`, `hasPendingMessages`, `getContextUsage`, `compact`, `getSystemPrompt`, `waitForIdle`, `newSession`, `fork` |
 | Deferred to v2 | `sendMessage`, `appendEntry`, `setLabel`, `sessionManager` read API, `switchSession`, `registerShortcut`, `registerMarkdownTransformer`, `ui.setEditorText`, `ui.getEditorText`, `ui.addAutocompleteProvider`, `registerFlag` value editing |
@@ -377,7 +380,10 @@ the entire compactable range and cannot discard an unrepresented entry.
 returns at most 32 text-only items per page (8,192 characters each), up to
 eight pages per projection. `context.state.get/set` operates on a private
 snapshot (128 keys, 128 bytes per key, 256 KiB serialized; `undefined` deletes).
-Only a validated, budgeted plan can commit staged state. This cache is not a
+The host checks selection, authorization and revisions again after projection,
+including for read-only plans. Only a validated, budgeted plan can commit staged
+state. For `/compact`, the host commits it only after the checkpoint append
+succeeds; state is never part of the transcript. This cache is not a
 provider delivery receipt. The runtime owns all identities, roles, checkpoint
 anchors and persistence. Missing, revoked, invalid or failing strategies stop
 the request instead of invoking a native policy or sending the original input.
@@ -562,7 +568,7 @@ or a change to the top-level protocol version.
 | Method | Purpose |
 |---|---|
 | `extensions.commands.publish` | Replace the session's registered command list |
-| `contextStrategy.read`, `contextStrategy.write`, `contextStrategy.history` | Host-owned revisioned state and bounded history; require the currently selected, declared, enabled, authorized and in-scope plugin |
+| `contextStrategy.read`, `contextStrategy.validate`, `contextStrategy.write`, `contextStrategy.history` | Host-owned revisioned state and bounded history; require the currently selected, declared, enabled, authorized and in-scope plugin |
 | `extensions.ui.request` | One interactive or status call from §9 |
 | `extensions.diagnostics.publish` | Replace the session's diagnostics list |
 | `extensions.model.configure` | Validate and persist a plugin-owned provider/model binding through `session.configure`, then broadcast `session:modelChanged` |

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ContextCompactionRecord, TrustedExtensionSpec, UiMessage } from "@pi-desktop/shared";
 import type { ContextStrategy, ContextStrategyContext } from "@pi-desktop/plugin-sdk";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { IdleCacheWarming } from "./idle-cache-warming.js";
 import { ContextCoordinator } from "./context-coordinator.js";
 import { applyContextPlan, contextUnits, validateReplacement } from "./context-plan.js";
 import { clearTrustedExtensionCache } from "./extensions/runner.js";
@@ -23,7 +24,8 @@ afterEach(async () => {
 });
 
 async function fixture(options: {
-  source?: string; tool?: boolean; failStorage?: boolean; retry?: boolean; onSystemWrite?: () => void;
+  source?: string; tool?: boolean | "new_context"; failStorage?: boolean; retry?: boolean; onSystemWrite?: () => void;
+  failCheckpoint?: boolean; revoke?: boolean;
   history?: UiMessage[];
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "pi-strategy-"));
@@ -44,7 +46,7 @@ async function fixture(options: {
     }
     const tool = options.tool && requests.length === 1;
     const delta = tool ? { role: "assistant", tool_calls: [
-      { index: 0, id: "transaction", type: "function", function: { name: "missing_tool", arguments: "{}" } },
+      { index: 0, id: "transaction", type: "function", function: { name: options.tool === "new_context" ? options.tool : "missing_tool", arguments: "{}" } },
     ] } : { role: "assistant", content: "Checkpoint fixture." };
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.end(`data: ${JSON.stringify({ id: "fixture", choices: [{ index: 0, delta, finish_reason: tool ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`);
@@ -67,7 +69,11 @@ async function fixture(options: {
           options.onSystemWrite?.();
         }
         if (method === "contextStrategy.write" && options.failStorage) throw new Error("Storage unavailable");
-        if (method === "session.appendCompaction") checkpoint = (params as { compaction: ContextCompactionRecord }).compaction;
+        if (method === "contextStrategy.validate" && options.revoke) throw new Error("Strategy was revoked");
+        if (method === "session.appendCompaction") {
+          if (options.failCheckpoint) throw new Error("private storage error");
+          checkpoint = (params as { compaction: ContextCompactionRecord }).compaction;
+        }
         writes.push({ method, params });
         if (method === "contextStrategy.read") return { revision: "", history: "v1", values: {} } as Result;
         return undefined as Result;
@@ -87,7 +93,7 @@ async function fixture(options: {
     onEvent: ({ event }) => events.push(event),
   };
   return {
-    requests, writes, events, get checkpoint() { return checkpoint; },
+    requests, writes, events, base, get checkpoint() { return checkpoint; },
     async start(contextStrategy?: string, compaction?: ContextCompactionRecord) {
       const runtime = new DesktopAgentRuntime({ ...base, contextStrategy, compaction });
       runtimes.push(runtime);
@@ -138,6 +144,19 @@ function controlledStrategy(strategy: ContextStrategy) {
   const projectRequest = () => coordinator.project({ ...input, messages: [...input.messages] });
   return { coordinator, lifecycle, writes, activate, projectRequest };
 }
+
+it("retires a pending activation on disposal without waiting for the handler timeout", async () => {
+  let retired = 0;
+  const run = controlledStrategy({
+    id: "notes", activate: () => new Promise<void>(() => {}),
+    project: () => ({ operations: [] }), deactivate() { retired++; },
+  });
+  const activating = run.activate();
+  await run.coordinator.dispose();
+  await expect(activating).rejects.toThrow();
+  expect(retired).toBe(1);
+  await expect(run.projectRequest()).rejects.toThrow(/unavailable/);
+});
 
 it("retires a cancelled projection and prevents late writes while keeping the next request usable", async () => {
   let notify!: (context: ContextStrategyContext) => void;
@@ -250,6 +269,46 @@ it("projects once per logical request, preserving the current tool transaction a
   expect(run.checkpoint).toBeUndefined();
 });
 
+it("reloads a changed strategy implementation even at the same entry path", async () => {
+  const run = await fixture({ source: project });
+  const runtime = await run.start(selected);
+  const config = { ...run.base, contextStrategy: selected };
+  const entry = config.trustedExtensions![0]!;
+  expect(runtime.firstMismatch(config)).toBeNull();
+  expect(runtime.firstMismatch({ ...config, trustedExtensions: [{ ...entry, contextStrategies: [] }] })).toBe("trustedExtensions");
+  run.base.trustedExtensions = [{ ...entry, pluginRuntimeId: "reloaded" }];
+  expect(runtime.firstMismatch({ ...config, trustedExtensions: run.base.trustedExtensions })).toBe("trustedExtensions");
+  await runtime.dispose();
+  writeFileSync(entry.entry, `export default function(pi) { ${project.replace("NOTES-", "RELOADED-")} }`);
+  const reloaded = await run.start(selected);
+  await reloaded.prompt("After plugin reload");
+  expect(run.requests[0]).toContain("RELOADED-1-request");
+});
+
+it("never remembers a plugin projection for idle cache warming", async () => {
+  const remember = vi.spyOn(IdleCacheWarming.prototype, "remember");
+  try {
+    const run = await fixture({ source: project });
+    for (const strategy of [selected, "pi-desktop"]) {
+      const runtime = await run.start(strategy);
+      runtime.setCacheWarmingEnabled(true);
+      runtime.setCacheWarmingForeground(true);
+      await runtime.prompt("Warm only native contexts");
+      expect(remember.mock.calls.length > 0).toBe(strategy === "pi-desktop");
+      await runtime.dispose();
+    }
+  } finally {
+    remember.mockRestore();
+  }
+});
+
+it("revalidates a read-only projection before sending it", async () => {
+  const run = await fixture({ source: project, revoke: true });
+  const runtime = await run.start(selected);
+  await runtime.prompt("Revoked while projecting").catch((error: unknown) => expect(error).toBeInstanceOf(Error));
+  expect(run.requests).toHaveLength(0);
+});
+
 it("reuses a projected request across transport retries", async () => {
   const run = await fixture({ source: project, retry: true });
   const runtime = await run.start(selected);
@@ -289,6 +348,42 @@ it("stops at a failed tool continuation without dispatching a second request", a
   expect(run.requests).toHaveLength(1);
   expect(run.checkpoint).toBeUndefined();
   expect(JSON.stringify(run.events)).not.toContain("private failure");
+});
+
+it.each([true, false])("sends manual state only with the checkpoint (append failure: %s)", async (failCheckpoint) => {
+  const run = await fixture({ failCheckpoint, source: `
+    pi.registerContextStrategy({id:"notes", async project(request, context) {
+      await context.state.set("note", "cache-only");
+      const ids = request.entries.filter(entry => entry.removable).map(entry => entry.id);
+      return {operations:[{kind:"summarize",ids,text:"checkpoint summary"}]};
+    }});` });
+  const runtime = await run.start(selected);
+  if (failCheckpoint) {
+    await expect(runtime.compactManually()).rejects.toThrow(/save.*checkpoint/i);
+    expect(run.checkpoint).toBeUndefined();
+    expect(JSON.stringify(run.events)).not.toContain("private storage error");
+  } else {
+    await runtime.compactManually();
+    expect(run.writes).toContainEqual({ method: "session.appendCompaction", params: {
+      sessionId: "fixture", compaction: run.checkpoint,
+      strategyState: { pluginId: "demo", strategyId: "notes", history: "v1", revision: "", values: { note: "cache-only" } },
+    } });
+    expect(JSON.stringify(run.checkpoint)).not.toContain("cache-only");
+  }
+  expect(run.writes).not.toContainEqual(expect.objectContaining({ method: "contextStrategy.write" }));
+});
+
+it("reports an empty new_context plan as a compaction failure and lets the next prompt recover", async () => {
+  const run = await fixture({ tool: "new_context", source: `
+    pi.registerContextStrategy({id:"notes", project() { return {operations:[]}; }});` });
+  const runtime = await run.start(selected);
+  await runtime.prompt("Request new context").catch((error: unknown) => expect(error).toBeInstanceOf(Error));
+  expect(run.requests).toHaveLength(1);
+  expect(JSON.stringify(run.events)).toContain("CONTEXT_COMPACTION_FAILED");
+  expect(run.checkpoint).toBeUndefined();
+  await runtime.prompt("Next instruction");
+  expect(run.requests).toHaveLength(2);
+  expect(run.requests[1]).toContain("Next instruction");
 });
 
 it("routes explicit extension compaction and manual compaction to the selected strategy", async () => {

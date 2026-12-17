@@ -10,6 +10,7 @@ export type TrustedExtensionSource = "user" | "project" | "manual" | "plugin";
 /** One loadable entry, keyed by the realpath of its entry file. */
 export type TrustedExtensionSpec = {
   pluginId?: string;
+  pluginRuntimeId?: string;
   contextStrategies?: ContextStrategyDescriptor[];
   /** Realpath of the entry file. Stable identity for enablement and diagnostics. */
   id: string;
