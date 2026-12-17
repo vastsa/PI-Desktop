@@ -416,6 +416,21 @@ test("a sent file reference renders its type hue and extension badge", () => {
   );
   assert.match(html, /<span class="composer-chip-name">shot\.png<\/span>/);
   assert.doesNotMatch(html, />PNG</, "an image wears its glyph, not a monogram");
+  // A positioned sent reference stays the leaf name: the range suffix is a
+  // draft detail (D693, E2E-180) and the canonical path stays in the aria-label.
+  const positioned = renderToStaticMarkup(
+    React.createElement(shared.FileRefChip, {
+      name: "editor.ts",
+      path: "src/editor.ts",
+      line: 320,
+      column: 470,
+      onOpen: () => {},
+    }),
+  );
+  assert.match(positioned, /data-kind="code"/);
+  assert.match(positioned, /<span class="composer-chip-name">editor\.ts<\/span>/);
+  assert.doesNotMatch(positioned, /composer-chip-extra/);
+  assert.match(positioned, /aria-label="editor\.ts — src\/editor\.ts"/);
 });
 
 test("a folder reference carries the folder kind on its card", () => {

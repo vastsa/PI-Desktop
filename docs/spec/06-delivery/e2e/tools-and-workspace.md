@@ -2241,9 +2241,11 @@ are withdrawn with ADR 0165.
     message carries no MIME type: a name whose extension says nothing is
     classified from its MIME type in the draft (and when an attachment carries
     one), and falls back to the document family — with its extension monogram —
-    once only the `@path` text is rendered after send. A positioned reference
-    shows its file name followed by the `(start:end)` suffix as a quieter mono
-    run.
+    once only the `@path` text is rendered after send. In the draft, a
+    positioned reference shows its file name followed by the `(start:end)`
+    suffix as a quieter mono run; a sent chip is the leaf name only (its
+    tooltip and accessible name keep the canonical path), with no range suffix
+    painted in the bubble.
   - Each sent reference renders as a compact leaf-name chip, not as a full
     `@path`. The tooltip and accessible name keep the canonical path. Quoted
     and scratch-absolute paths are included.

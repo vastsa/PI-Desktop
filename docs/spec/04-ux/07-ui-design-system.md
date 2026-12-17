@@ -970,7 +970,8 @@ The passive project / Local / branch rail remains removed under D095. When the
 draft references files, each reference is an atomic inline **outline tag**
 painted inside the editable draft at its sentinel position (issue #2978): 21px
 tall with 6px corners, a 5% fill and an inset 1px ring at 42% of the node's
-type hue, a hue-coloured 16px badge, a 12px medium label and a focus-visible
+type hue, a hue-coloured badge of at least 16px (it widens for a three-letter
+monogram), a 12px medium label and a focus-visible
 remove button. Hover raises the ring to 74% of the same hue and the label to
 primary ink; keyboard focus — or a focused remove button — draws a 2px ring at
 55%; the remove button's hover/focus fill is 18% of the hue with the hue as
@@ -981,8 +982,9 @@ plugin; image, audio and video share the media hue and unknown documents share
 the document hue, and the plugin mark no longer rides the accent tint). A file
 wears its extension as its badge (`TS`, `MD`, `ZIP`: the first three letters of
 a one-to-four-letter extension, otherwise the family glyph), while identity
-nodes keep their glyph. A positioned reference keeps its `(start:end)` suffix
-as a quieter mono run. `prefers-reduced-motion: reduce` drops the transitions.
+nodes keep their glyph. In the draft, a positioned reference keeps its
+`(start:end)` suffix as a quieter mono run; a sent chip stays the leaf name and
+does not paint a range suffix. `prefers-reduced-motion: reduce` drops the transitions.
 The canonical path is tooltip/accessibility metadata and never textarea body
 copy, including after unanswered smart-stop restoration. Dispatch and persisted
 user messages still carry the canonical path required by D124. After send, the
