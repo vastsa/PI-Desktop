@@ -3724,8 +3724,12 @@ reasoning-level control.
   session immediately while idle. During a turn, the renderer applies the
   latest selection optimistically as a next-turn choice and persists it only
   after `agent_end` or `error`; the host never mutates the running turn's pinned
-  configuration. An optimistic model or thinking pin must not keep capability
-  fields computed for an unpinned or previous model. The Composer falls back to
+  configuration. Switching into or out of PTC is idle-only: refuse the
+  selection without staging it, keep the current mode and draft, and prompt
+  the user to stop or wait before retrying. Same-mode model, thinking and
+  permission edits still stage normally. An optimistic model or thinking pin
+  must not keep capability fields computed for an unpinned or previous model.
+  The Composer falls back to
   the selected model's catalog/binding levels whenever the session snapshot has
   no usable thinking menu (`supportsReasoning: false`, a missing level list, or
   an empty list), so changing a level during a turn cannot collapse the submenu

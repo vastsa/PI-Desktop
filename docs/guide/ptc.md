@@ -10,7 +10,11 @@ description: Use scripts for multi-step tasks while keeping normal approvals and
 Choose **PTC** in the Composer or enter `/ptc-mode` before a prompt. To start
 new sessions in PTC, change **Settings → Behavior → Session defaults**.
 Existing defaults stay as they are. Use `/agent-mode` to return to direct tool
-calls. If you previously enabled Codemode, Agent and custom modes or stages
+calls. Switch into or out of PTC between turns. If a turn is running, wait for
+it to finish or choose **Stop**, then switch again. A refused switch keeps
+your draft and does not send or queue the prompt.
+
+If you previously enabled Codemode, Agent and custom modes or stages
 with Agent permission can still use scripts alongside direct calls.
 Choose **Settings → Behavior → Execution → Disable Agent scripts** to turn that
 off. This one-way action disappears after use and does not change PTC or your

@@ -482,6 +482,7 @@ export const ptBR = {
     sendWhileRunning: "Enviar acompanhamento · {{shortcut}} para orientar o agente",
     steeringUnavailable: "Não é mais possível orientar esta rodada. Seu rascunho foi mantido.",
     nativeSessionBusy: "Esta sessão nativa do Pi ainda está respondendo. Interrompa-a ou aguarde a resposta terminar antes de enviar.",
+    ptcModeBusy: "O modo não mudou. Interrompa o turno atual ou aguarde o fim dele antes de mudar de modo.",
     stopGenerating: "Parar de gerar",
     running: "Em andamento…",
     loadingSession: "Carregando conversa…",

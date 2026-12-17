@@ -40,6 +40,10 @@ review, search, approval and audit. A stopped or failed script cannot roll
 back an earlier write. Delegates and collaboration workers keep their own
 tool selection. Changing the runtime mode or its definition aborts the old
 script, including auxiliary model calls that do not use the tool registry.
+Desktop does not reconfigure a running turn (ADR 0073). Staging a switch
+across the PTC boundary would make the chip advertise a tool path the live
+turn is not using. Reject that switch until idle rather than implicitly
+stopping work or staging it alongside next-turn model preferences.
 The old boolean applies to Agent and Agent-level user modes and stages;
 selecting PTC does not write it. Only a user with that preference enabled sees
 a one-way opt-out. The LAN WebUI still admits only ordinary local Agent turns;

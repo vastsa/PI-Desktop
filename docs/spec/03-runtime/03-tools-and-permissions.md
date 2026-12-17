@@ -268,8 +268,9 @@ registration or replaced MCP configuration invalidates the old binding. Keep
 and the host's actual permission, scope and audit checks. No blanket approval.
 
 Changing the runtime mode or its definition cancels an active script and its
-pending Host or model calls. Switching back does not revive it. An optimistic
-Composer selection queued for the next turn is not a runtime mode change.
+pending Host or model calls. Switching back does not revive it. A next-turn
+Composer selection is not a runtime mode change. Desktop refuses to stage
+switches into or out of PTC until the session is idle.
 
 In both PTC and legacy Agent scripts, awaiting foreground `tools.Bash` waits
 for completion or failure. The Host must not automatically turn that call into

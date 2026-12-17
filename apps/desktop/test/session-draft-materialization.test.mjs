@@ -60,6 +60,29 @@ function fixture(t) {
   return { get, set, runtime, coordination, gate, created: () => created };
 }
 
+for (const [mode, target] of [["ptc", "plan"], ["ptc", "custom"], ["agent", "ptc"]]) {
+  test(`running ${mode} refuses a switch to ${target} without losing the pending model`, async context => {
+    const { get, set, coordination } = fixture(context);
+    const session = { id: "live", mode, modelId: "old", thinkingLevel: "high" };
+    set({ activeSessionId: session.id, sessions: [session], runningSessions: { live: true } });
+    const writes = [];
+    context.mock.method(api, "configureSession", async (id, config) => {
+      writes.push({ id, ...config });
+      return { session: { ...session, ...config } };
+    });
+    await get().configureActiveSession({ mode, modelId: "next", thinkingLevel: "high" });
+    await assert.rejects(get().configureActiveSession({ mode: target, thinkingLevel: "off" }));
+    assert.equal(get().sessions[0].mode, mode);
+    assert.equal(get().runningSessions.live, true);
+    assert.deepEqual(writes, []);
+    set({ runningSessions: { live: false } });
+    await coordination.flushPendingSessionConfiguration(session.id);
+    assert.deepEqual(writes, [{ id: session.id, mode, modelId: "next", thinkingLevel: "high" }]);
+    await get().configureActiveSession({ mode: target, thinkingLevel: "high" });
+    assert.equal(get().sessions[0].mode, target);
+  });
+}
+
 test("first prompt during New Task creation uses the same durable row", async t => {
   const f = fixture(t);
   const creation = f.get().newSession({ projectPath: "/synthetic/project" });
