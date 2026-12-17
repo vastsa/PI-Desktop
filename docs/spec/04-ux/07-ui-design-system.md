@@ -994,7 +994,11 @@ session hue. The transcript classifies a sent reference from its leaf extension
 attachment's `kind` and `mimeType`. A bare `@path` reference carries no MIME
 type in the sent message: an extension-less name whose family was known only
 from a MIME type (in the draft, or on an attachment) falls back to the document
-family after send.
+family after send. A folder reference is not a text chip: it keeps the two-line
+`DirectoryReferenceCard` above the draft and above the sent message text, marked
+`data-kind="dir"` and painted with the same outline states in the folder hue —
+its folder icon takes `--ds-chip-hue-dir`, and hover, keyboard focus and the
+remove button mirror `.composer-chip`.
 
 Large text pastes use a second presentation: text-only input at or below the
 configured `largePasteThreshold` remains native editor content, while input

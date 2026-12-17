@@ -2221,7 +2221,10 @@ are withdrawn with ADR 0165.
     wears its extension monogram (`TS`, `MD`, `XLS`, `ZIP`: the first three
     letters of a one-to-four-letter extension) in place of the family glyph,
     in the same hue; identity, folder, image, audio/video and plugin nodes
-    keep their glyph. Hover raises the ring to 74% and the label to primary
+    keep their glyph. A folder reference keeps its two-line card above the
+    draft and the message text (`data-kind="dir"`) and wears the same 5% fill,
+    42% ring, hover, keyboard-focus and remove states in the folder hue, with
+    its folder icon in that hue. Hover raises the ring to 74% and the label to primary
     ink; keyboard focus — not a pointer click — and a keyboard-focused remove
     button draw a 2px ring at 55%; the draft badge is hidden from assistive
     technology because the chip's aria-label already names it;

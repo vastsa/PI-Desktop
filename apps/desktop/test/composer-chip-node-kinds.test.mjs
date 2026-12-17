@@ -15,11 +15,12 @@ const { chipKind, chipMonogram, paintEditorValue } = await import(
 const { chatNodeKind, chatNodeMonogram } = await import("../src/lib/chat-node-kind.ts");
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
-const [tokens, composerStyles, messagesStyles, shared] = await Promise.all([
+const [tokens, composerStyles, messagesStyles, shared, directoryCard] = await Promise.all([
   read("../src/styles/tokens.css"),
   read("../src/styles/composer.css"),
   read("../src/styles/messages.css"),
   read("../src/features/chat/transcript/shared.tsx"),
+  read("../src/features/chat/DirectoryReferenceCard.tsx"),
 ]);
 
 const reference = (overrides = {}) => ({
@@ -348,5 +349,41 @@ test("sent-message chips classify and badge through the shared rules", () => {
   assert.match(
     messagesStyles,
     /\.message-row \.composer-chip-icon\[data-mono\] \{[^}]*font-size: var\(--text-3xs\);/,
+  );
+});
+
+test("folder references paint the folder hue on their card", () => {
+  // A folder never becomes a text chip: it keeps its two-line card above the
+  // draft (and the message text) and wears the same outline in the folder hue.
+  assert.match(directoryCard, /className="directory-reference-card" data-kind="dir"/);
+  const start = composerStyles.indexOf(".directory-reference-card {");
+  assert.notEqual(start, -1, "the folder card rule is missing");
+  const card = composerStyles.slice(start, composerStyles.indexOf("}", start));
+  assert.match(card, /--chip-hue: var\(--ds-chip-hue-dir\);/);
+  assert.match(card, /background: color-mix\(in oklab, var\(--chip-hue\) 5%, transparent\);/);
+  assert.match(
+    card,
+    /box-shadow: inset 0 0 0 1px color-mix\(in oklab, var\(--chip-hue\) 42%, transparent\);/,
+  );
+  assert.doesNotMatch(card, /border: 1px solid/);
+  assert.match(
+    composerStyles,
+    /\.directory-reference-card:hover \{\n  box-shadow: inset 0 0 0 1px color-mix\(in oklab, var\(--chip-hue\) 74%, transparent\);/,
+  );
+  assert.match(
+    composerStyles,
+    /\.directory-reference-card:has\(:focus-visible\) \{\n  outline: 2px solid color-mix\(in oklab, var\(--chip-hue\) 55%, transparent\);/,
+  );
+  assert.match(
+    composerStyles,
+    /\.directory-reference-main > svg \{\n  flex: none;\n  color: var\(--chip-hue\);/,
+  );
+  assert.match(
+    composerStyles,
+    /\.directory-reference-remove\.btn:hover,\n\.directory-reference-remove\.btn:focus-visible \{\n  background: color-mix\(in oklab, var\(--chip-hue\) 18%, transparent\);\n  color: var\(--chip-hue\);/,
+  );
+  assert.match(
+    composerStyles,
+    /@media \(prefers-reduced-motion: reduce\) \{\n  \.directory-reference-card \{\n    transition: none;/,
   );
 });

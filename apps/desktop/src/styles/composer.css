@@ -1684,13 +1684,33 @@
   min-height: 1lh;
 }
 
+/* A folder reference keeps its two-line card (name, folder label, reveal
+   action) and wears the same outline as the other nodes, in the folder hue: a
+   5% fill, a 42% inset ring, hover at 74%, keyboard focus at 55% and the
+   remove button's 18% fill, mirroring .composer-chip (D693, #2978). */
 .directory-reference-card {
+  --chip-hue: var(--ds-chip-hue-dir);
   display: inline-flex;
   align-items: flex-start;
   max-width: min(100%, 240px);
-  border: 1px solid var(--ds-border-default);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-2xs);
+  background: color-mix(in oklab, var(--chip-hue) 5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 42%, transparent);
+  color: var(--ds-text-secondary);
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.directory-reference-card:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 74%, transparent);
   color: var(--ds-text-primary);
+}
+
+.directory-reference-card:has(:focus-visible) {
+  outline: 2px solid color-mix(in oklab, var(--chip-hue) 55%, transparent);
+  outline-offset: 1px;
 }
 
 .directory-reference-main,
@@ -1706,6 +1726,7 @@
 
 .directory-reference-main > svg {
   flex: none;
+  color: var(--chip-hue);
 }
 
 .directory-reference-details {
@@ -1734,4 +1755,16 @@
   min-height: 0;
   padding: 0;
   margin: 2px 2px 0 0;
+}
+
+.directory-reference-remove.btn:hover,
+.directory-reference-remove.btn:focus-visible {
+  background: color-mix(in oklab, var(--chip-hue) 18%, transparent);
+  color: var(--chip-hue);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .directory-reference-card {
+    transition: none;
+  }
 }

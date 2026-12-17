@@ -157,6 +157,21 @@ const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.
   "./shared": shared,
 });
 
+const { DirectoryReferenceCard } = load(
+  new URL("../src/features/chat/DirectoryReferenceCard.tsx", import.meta.url),
+  {
+    "react/jsx-runtime": jsxRuntime,
+    "react-i18next": { useTranslation: () => ({ t, i18n: { language: locale } }) },
+    "@pi-desktop/shared": await import("@pi-desktop/shared"),
+    "../../components/icons": { IconFolder: Icon, IconX: Icon },
+    "../../components/ui": {
+      Button: ({ variant: _variant, ...props }) => React.createElement("button", props),
+    },
+    "../../lib/api": { api: { fsRevealDirectory: async () => undefined } },
+    "../../stores/app-store": { useAppStore: { getState: () => ({ showToast: () => undefined }) } },
+  },
+);
+
 const referenced = {
   kind: "session",
   name: "Nightly review",
@@ -401,4 +416,28 @@ test("a sent file reference renders its type hue and extension badge", () => {
   );
   assert.match(html, /<span class="composer-chip-name">shot\.png<\/span>/);
   assert.doesNotMatch(html, />PNG</, "an image wears its glyph, not a monogram");
+});
+
+test("a folder reference carries the folder kind on its card", () => {
+  // The folder keeps its two-line card (name, folder label, reveal action); the
+  // folder hue is painted by class, and data-kind names the family for the
+  // tests and future styling that share the chip vocabulary.
+  locale = "en";
+  const html = renderToStaticMarkup(
+    React.createElement(DirectoryReferenceCard, {
+      path: "/workspace/docs",
+      name: "docs",
+      sessionId: "session-a",
+      onRemove: () => {},
+    }),
+  );
+  assert.match(html, /class="directory-reference-card" data-kind="dir"/);
+  assert.match(html, /class="directory-reference-name">docs<\/span>/);
+  assert.ok(html.includes(catalogs.en.chat.directoryReference), "the folder label stays");
+  assert.match(
+    html,
+    new RegExp(`aria-label="${catalogs.en.chat.removeFileReference.replace("{{name}}", "docs")}"`),
+    "the remove button keeps its localized label",
+  );
+  assert.match(html, /title="\/workspace\/docs"/);
 });

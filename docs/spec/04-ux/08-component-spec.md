@@ -46,7 +46,12 @@ directory listings or file previews indefinitely (Refs #1731).
 
 Native folder paste adds compact cards in a wrapping row above the editable
 text. Each card shows a folder icon, ellipsized name, localized Folder type,
-full-path tooltip and accessible remove button. Short names use their natural
+full-path tooltip and accessible remove button. Since D693 (#2978) the card
+wears the same outline as the composer nodes in the folder hue:
+`data-kind="dir"`, a 5% fill and 42% inset ring of `--ds-chip-hue-dir`, the
+folder icon in that hue, hover at 74%, keyboard focus at 55% and the remove
+button's 18% fill; the two-line layout, reveal action and remove behavior are
+unchanged. Short names use their natural
 width. In mixed pastes, folders keep their selection order in the row and
 regular files remain inline at the caret. A folder-only paste preserves the
 selected text. The source draft/session owns pending results and newer edits
