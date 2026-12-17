@@ -858,6 +858,11 @@ this dispatch marker is not a YAML key or a database migration field. Preserve
 direct task calls under its original policy, with no builtin-only controls,
 Jev, or PTC routing prompt. Claim staged turns against the Host revision;
 never run a refused claim as the builtin. A new PTC session has no snapshot.
+An extension calling `newSession` from a legacy `ptc` definition gets Plan,
+not an unsnapshotted session with the same id. For staged user documents,
+`returnTo: ptc` warns and resolves to Plan; `returnTo: builtin:ptc` compiles
+to the ordinary `ptc` id. Removal releases the live turn to the target from
+the claimed Host snapshot, never the source mode's current file.
 
 The live planning state is derived and projected as:
 

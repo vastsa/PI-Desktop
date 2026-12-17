@@ -176,6 +176,16 @@ describe("parseModeDefinition", () => {
     expect(result.warnings).toContain("stages.b: unreachable from the first stage");
   });
 
+  it("requires an explicit builtin target before a staged document can return to PTC", () => {
+    const staged = { name: "feature", stages: { work: {} } };
+    const legacy = parse({ ...staged, returnTo: "ptc" });
+    expect(legacy).toMatchObject({ ok: true, definition: { returnTo: "plan" } });
+    expect(legacy.warnings.join()).toContain("builtin:ptc");
+    expect(parse({ ...staged, returnTo: "builtin:ptc" })).toMatchObject({ ok: true, definition: { returnTo: "ptc" } });
+    expect(errors({ ...staged, returnTo: "builtin:other" }).join()).toContain("invalid mode id");
+    expect(errors({ ...staged, name: "ptc", returnTo: "builtin:ptc" }).join()).toContain("another mode");
+  });
+
   it("rejects returnTo pointing at itself", () => {
     expect(errors({ name: "feature", returnTo: "feature", stages: { a: {} } })).toContain("returnTo: must name another mode");
   });

@@ -86,7 +86,7 @@ export function createModeRunCoordinator(deps: {
   isQuitting: () => boolean;
 }) {
   /** Durable turn id → the run it holds a claim on. */
-  const turnRuns = new Map<string, { sessionId: string; runId: string }>();
+  const turnRuns = new Map<string, { sessionId: string; runId: string; returnTo: string }>();
   const pendingContinuations = new Set<string>();
 
   function host(): HostCaller {
@@ -202,8 +202,8 @@ export function createModeRunCoordinator(deps: {
         if (legacyPtc || input.origin !== "user") throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
         return undefined;
       }
-      turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id });
       const definition = claim.definition ?? selected;
+      turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id, returnTo: definition?.returnTo ?? "plan" });
       if (!definition) {
         await this.abandonTurn(input.sessionId, input.turnId);
         throw Object.assign(new Error("Mode run snapshot is unavailable"), { errorCode: "MODE_NOT_FOUND" });
@@ -291,8 +291,7 @@ export function createModeRunCoordinator(deps: {
         } else if (request.action === "remove") {
           // The session already returned to its return mode in the Host.
           await (async () => {
-            const definition = result.run ? await deps.catalog.definition(result.run.modeId) : undefined;
-            const returnTo = definition?.returnTo ?? "agent";
+            const { returnTo } = active[1];
             const returnDefinition = await deps.catalog.definition(returnTo);
             // A deleted return mode falls back to Agent, as settleReturn does.
             const mode = returnDefinition || isPlainMode(returnTo) ? returnTo : "agent";

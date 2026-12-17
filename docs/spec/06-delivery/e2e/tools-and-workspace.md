@@ -3035,22 +3035,30 @@ session data is used.
      with a replaced registration or a different project after approval.
   4. Set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
      `node scripts/e2e-legacy-goal-migration.mjs` for upgrade and downgrade.
+     Resume both a staged `ptc` and a workflow returning to `ptc` through
+     Main, the new Host and a real offline sidecar after restart.
   5. Run `node --test apps/desktop/test/mode-runs-main.test.mjs apps/desktop/test/jev-session-launch.test.mjs`
      to inspect a reserved folder, edit and reset a new override, claim a
      legacy stage, and compare launch credentials across the four builtins.
+  6. Run `pnpm --filter @pi-desktop/agent-runtime test -- src/codemode/runtime-codemode.test.ts src/extensions/runtime-lifecycle.test.ts`
+     to change modes while a script awaits the Host and start an extension
+     session from a saved legacy definition.
 - **Expected**: Six child calls share a script result. Declarations stay stable,
   bindings stay off the provider wire and restart requires fresh approval. A
   denied action leaves prior writes intact; stopping before approval writes
-  nothing. Only Agent offers direct Read. The worker starts in Agent. The
+  nothing. Unlike Agent, PTC never offers direct Read. The worker starts in Agent. The
   renderer hides raw arguments, shows the last three previews, pending state,
   file and denial counts, and reveals code, output and child rows on expansion.
   Enter exposes the code and sets `aria-expanded` on the focused button.
   Disabling legacy scripts leaves the default unchanged. Stale approvals cannot
   invoke replacements. Upgrading protects unresolved `ptc` sessions with Plan,
   preserves matched policies and preferences, and keeps new PTC sessions across
-  restart. Previously unsupported `ptc` schedules stay Agent; new PTC schedules
-  stay PTC. A reserved file cannot be overwritten or reset, and old staged turns
-  claim their snapshot. Only opted-in Agent and PTC launches receive Jev and
+  restart. Previously unsupported `ptc` defaults and schedules stay Agent; new
+  PTC selections stay PTC. A reserved file cannot be overwritten or reset. Old
+  staged turns claim their snapshot; ambiguous returns and new sessions from a
+  legacy extension context use Plan. The old script cannot make another model
+  request or write after a runtime mode change, even after switching back.
+  Only opted-in Agent and PTC launches receive Jev and
   Computer. The older Host refuses a v39 copy without changing records; the
   separate v38 backup remains readable.
 - **Specs linked**: [Tool routing](../../03-runtime/03-tools-and-permissions.md#_2-3-ptc-routing-adr-ptc-mode),

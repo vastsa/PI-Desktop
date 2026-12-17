@@ -38,7 +38,8 @@ type CommandItem = {
 1. Built-in commands
  - New task
  - Compact conversation context
- - Switch to Agent / Plan / Goal
+ - Switch to Agent / PTC / Plan / Goal. `builtin.mode.ptc` also has the
+   Composer alias `/ptc-mode` (see [builtin commands](../04-ux/04-builtin-commands.md)).
 2. Loaded plugin runtime registrations (`pi.commands.register`), filtered by
    activation scope; the manifest provides declaration metadata
 3. Trusted agent-extension commands (`source: "extension"`)

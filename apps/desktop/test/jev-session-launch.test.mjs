@@ -165,8 +165,16 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
     assert.equal(codemodeAgent.sidecarParams.codemodeEnabled, true);
     const optedOut = await launch("agent", false, { codemodeEnabled: false });
     assert.equal("codemodeEnabled" in optedOut.sidecarParams, false);
-    const codemodePlan = await launch("plan", false, { codemodeEnabled: true });
-    assert.equal("codemodeEnabled" in codemodePlan.sidecarParams, false);
+    for (const mode of ["plan", "goal"]) {
+      const restricted = await launch(mode, false, { codemodeEnabled: true });
+      assert.equal("codemodeEnabled" in restricted.sidecarParams, false);
+    }
+    for (const enabled of [false, true]) {
+      const custom = await launch("custom", true, { codemodeEnabled: enabled, computerUse: { enabled: true } });
+      assert.equal(custom.sidecarParams.codemodeEnabled, enabled || undefined);
+      assert.equal("computerUseEnabled" in custom.sidecarParams, false);
+      assert.equal("jevApiKey" in custom.sidecarParams, false);
+    }
 
     failJevSecretRead = true;
     const unavailable = await launch("agent", true);

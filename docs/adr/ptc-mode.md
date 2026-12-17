@@ -38,7 +38,9 @@ round trips, but neither a speedup nor a provider cache hit is guaranteed.
 Only script output returns to the model. Child events stay available for
 review, search, approval and audit. A stopped or failed script cannot roll
 back an earlier write. Delegates and collaboration workers keep their own
-tool selection. The old boolean remains validated and readable by Agent;
+tool selection. Changing the runtime mode or its definition aborts the old
+script, including auxiliary model calls that do not use the tool registry.
+The old boolean applies to Agent and Agent-level user modes and stages;
 selecting PTC does not write it. Only a user with that preference enabled sees
 a one-way opt-out. The LAN WebUI still admits only ordinary local Agent turns;
 its additive `readOnlyReason: "ptc"` explains why a PTC conversation is read-only.
@@ -59,7 +61,15 @@ saved policy on same-mode configuration or grant builtin-only controls to a
 legacy custom mode. On prompt dispatch Main asks for the old snapshot alongside
 the run, rather than inferring identity from a mutable file or renderer flag.
 A saved custom mode keeps its own prompt and tools; its staged turns must claim
-the run before dispatch. New builtin sessions use no snapshot. Old scheduled
+the run before dispatch. New builtin sessions use no snapshot. An extension's
+new session cannot inherit an old snapshot by name, so it starts in Plan.
+
+Previously, `returnTo: ptc` could refer to a restricted mode. Copy referenced
+definitions with a Plan target and rebind sessions and open runs atomically.
+This keeps historical snapshots immutable and avoids trusting a file that may
+have changed since the run started. On disk the ambiguous spelling warns and
+resolves to Plan; `returnTo: builtin:ptc` explicitly opts into the builtin.
+The normalized snapshot still uses ordinary mode ids. Defaults and old scheduled
 tasks are different: an unsupported `ptc` value meant Agent, so preserve that
 effective mode instead of opting an unattended task into scripts. Older Hosts refuse
 v39; use a separate pre-upgrade profile for rollback, not a mode change.

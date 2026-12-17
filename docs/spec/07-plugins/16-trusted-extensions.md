@@ -344,7 +344,7 @@ are honored where the event type defines a result.
 
 For `before_agent_start`, each handler receives its own payload copy containing
 the last successfully returned string `systemPrompt` and the current turn's
-`mode` (`agent`, `plan`, or `goal` on Desktop; optional on older hosts).
+`mode` (`agent`, `ptc`, `plan`, `goal`, or a custom id on Desktop; optional on older hosts).
 Mode is guidance, not authorization. The desktop supplies
 extensions sorted by extension ID; handlers within an extension run in
 registration order. Returning `event.systemPrompt + suffix` preserves earlier

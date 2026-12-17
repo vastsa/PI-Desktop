@@ -10,7 +10,8 @@ description: Use scripts for multi-step tasks while keeping normal approvals and
 Choose **PTC** in the Composer or enter `/ptc-mode` before a prompt. To start
 new sessions in PTC, change **Settings → Behavior → Session defaults**.
 Existing defaults stay as they are. Use `/agent-mode` to return to direct tool
-calls. If you previously enabled Codemode, Agent can still run scripts too.
+calls. If you previously enabled Codemode, Agent and custom modes or stages
+with Agent permission can still use scripts alongside direct calls.
 Choose **Settings → Behavior → Execution → Disable Agent scripts** to turn that
 off. This one-way action disappears after use and does not change PTC or your
 default mode. New profiles have no Codemode switch.
@@ -51,10 +52,15 @@ PTC editor template and keep its `builtinOverride: ptc` line.
 
 An existing session with its matching snapshot keeps its saved policy and
 instructions. A session without a matching snapshot or run opens in
-Plan instead of gaining write access. To use builtin PTC, switch away from the
-old mode, then explicitly select PTC. An old scheduled task whose configuration
-contained the previously unsupported `ptc` value continues to use Agent. Select
-PTC explicitly to change how that task runs.
+Plan instead of gaining write access. A new session requested by an extension
+from a legacy `ptc` mode also starts in Plan. To use builtin PTC, switch away
+from the old mode, then explicitly select PTC.
+
+An existing workflow that returns to `ptc` now returns to Plan. In a mode
+file, change `returnTo: ptc` to `returnTo: my-ptc` for your renamed mode or
+`returnTo: builtin:ptc` to select the new builtin. Start a new run to use the
+edited definition. Old defaults and scheduled tasks with the previously
+unsupported value `ptc` keep their effective Agent behavior.
 
 The upgrade to database version 39 creates a verified `pi.sqlite.v38.bak`
 before migrating version 38. This database copy is not a full profile backup.

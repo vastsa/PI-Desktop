@@ -4,8 +4,13 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
+import { register } from "node:module";
+import { fileURLToPath } from "node:url";
 import { loadModeDefinitions } from "../packages/agent-runtime/dist/mode-definitions.js";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
+import { beginTurn, endTurn } from "./e2e/session.mjs";
+import { OfflineSidecar } from "./e2e/hosted-search-sidecar.mjs";
+import { providerConfig, startProvider } from "./e2e/hosted-search-provider.mjs";
 
 const scratch = process.env.PI_SCRATCH_DIR;
 assert.ok(scratch, "Set PI_SCRATCH_DIR to an isolated test-artifact directory");
@@ -29,23 +34,90 @@ const modeSnapshot = loaded.definitions.find((mode) => mode.id === "goal-3");
 assert.ok(modeSnapshot?.stages[0]?.loop);
 const digest = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
+async function leaveOpenRun(host, projectPath, definition) {
+  const { session } = await host.call("session.create", { projectPath, mode: definition.id, modeSnapshot: definition });
+  const sessionId = session.id;
+  const turnId = await beginTurn(host, sessionId);
+  const { run, claimed } = await host.call("modes.start", { sessionId, turnId, input: "Preserve this run" });
+  assert.equal(claimed, true);
+  await endTurn(host, turnId);
+  await host.call("modes.settleTurn", { sessionId, runId: run.id, turnId, tokens: 12, outcome: "completed" });
+  return run;
+}
+
+async function resumeLegacyRuns(host, scenario, workspace, runs) {
+  register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
+  const { createModeRunCoordinator } = await import("../apps/desktop/electron/main/runtime/mode-runs.ts");
+  const { toSidecarModeDefinition } = await import("../apps/desktop/electron/main/runtime/mode-sidecar-definition.ts");
+  const notices = [];
+  const coordinator = createModeRunCoordinator({
+    getHost: () => host, catalog: { definition: async id => id === "goal-3" ? { ...modeSnapshot, returnTo: "ptc" } : undefined },
+    notifyTurn: async (_sessionId, _turnId, notice) => notices.push(notice), isQuitting: () => true,
+    logger: { app: (...args) => assert.fail(JSON.stringify(args)) },
+  });
+  const bundle = fileURLToPath(new URL("../packages/agent-runtime/dist/sidecar.js", import.meta.url));
+  const shell = (await host.call("commandShells.list")).effective;
+  const provider = await startProvider(scenario, () => ({ text: "Resumed." }));
+  let child;
+  try {
+    child = await OfflineSidecar.start(bundle, scenario, (method, params) => host.call(method, params), 15_000);
+    for (const original of runs) {
+      const { sessionId, modeId: mode } = original;
+      const turnId = await beginTurn(host, sessionId);
+      const content = "Resume the saved step";
+      const prepared = await coordinator.prepareTurn({ sessionId, turnId, sessionMode: mode, content, origin: "user" });
+      assert.equal(prepared.modeTurn.runId, original.id);
+      const modeDefinition = toSidecarModeDefinition(prepared.definition);
+      assert.equal(modeDefinition.legacyPtc, mode === "ptc" ? true : undefined);
+      const userMessageId = `user-${turnId}`;
+      await host.call("session.appendMessage", { sessionId, turnId,
+        message: { id: userMessageId, role: "user", content, createdAt: new Date().toISOString() } });
+      await child.call("agent.prompt", { sessionId, turnId, userMessageId, content, mode, modeDefinition,
+        modeTurn: prepared.modeTurn, provider: providerConfig(provider.baseUrl), projectPath: workspace,
+        commandShell: shell, thinkingLevel: "off", codemodeEnabled: true });
+      await child.waitFor(() => child.events.some(row => row.turnId === turnId && row.event.type === "agent_end"), "legacy turn");
+      provider.check();
+      const tools = provider.requests.at(-1).tools.map(tool => tool.name);
+      assert.ok(tools.includes("Read") && tools.includes("CompleteStage"));
+      assert.equal(tools.includes("codemode"), mode === "goal-3");
+      assert.ok(!tools.includes("EnterPlanMode"));
+      const { run } = await coordinator.get(sessionId);
+      assert.equal(run.activeTurnId, turnId);
+      await coordinator.control({ sessionId, runId: run.id, expectedRevision: run.revision, action: "remove" });
+      const expected = mode === "ptc" ? "agent" : "plan";
+      assert.equal(notices.at(-1).mode, expected);
+      assert.equal((await host.call("session.get", { id: sessionId })).session.mode, expected);
+      await endTurn(host, turnId);
+      await coordinator.settleTurn(sessionId, turnId, { reason: "completed" });
+    }
+    assert.equal(provider.requests.length, runs.length);
+  } finally {
+    await child?.stop();
+    await provider.close();
+  }
+}
+
 const legacyBinary = process.env.PI_DESKTOP_LEGACY_HOST_BIN;
 if (legacyBinary) {
   const scenario = fs.mkdtempSync(path.join(scratch, "legacy-ptc-"));
   const data = path.join(scenario, "data");
   const downgrade = path.join(scenario, "downgrade-copy");
   const agents = path.join(scenario, "agents");
-  for (const dir of [data, downgrade, agents]) fs.mkdirSync(dir);
+  const workspace = path.join(scenario, "workspace");
+  for (const dir of [data, downgrade, agents, workspace]) fs.mkdirSync(dir);
   const env = { PI_DESKTOP_AGENTS_DIR: agents };
   const file = path.join(data, "pi.sqlite");
   const legacy = new Host(legacyBinary, data, { env, quiet: true });
   const current = new Host(resolveHostBinary(), data, { env, quiet: true });
   try {
     await legacy.start();
-    await legacy.call("settings.set", { defaultMode: "agent", codemodeEnabled: true });
+    await legacy.call("settings.set", { defaultMode: "ptc", codemodeEnabled: true });
+    assert.equal((await legacy.call("settings.get")).defaultMode, "ptc");
     const old = (await legacy.call("session.create", { mode: "ptc" })).session;
     const saved = { ...modeSnapshot, id: "ptc", permission: "contract", stages: [], prompt: "Review only." };
     const custom = (await legacy.call("session.create", { mode: "ptc", modeSnapshot: saved })).session;
+    const staged = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, id: "ptc" });
+    const returning = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, returnTo: "ptc" });
     assert.equal(old.mode, "ptc");
     const { task } = await legacy.call("scheduled.create", { title: "Legacy", prompt: "Fixture", cadence: "manual" });
     const taskMode = async (host, id) => (await host.call("scheduled.list")).tasks.find(item => item.id === id)?.mode;
@@ -53,6 +125,7 @@ if (legacyBinary) {
     const imported = new DatabaseSync(file);
     try {
       imported.prepare("UPDATE scheduled_tasks SET config_json = ? WHERE id = ?").run('{"mode":"ptc"}', task.id);
+      imported.prepare("UPDATE sessions SET mode_snapshot_hash = NULL WHERE id = ?").run(staged.sessionId);
     } finally { imported.close(); }
     await legacy.start();
     assert.equal(await taskMode(legacy, task.id), "agent");
@@ -78,6 +151,7 @@ if (legacyBinary) {
     assert.equal(await modeOf(custom.id), "ptc");
     assert.equal((await current.call("settings.get")).defaultMode, "ptc");
     assert.equal((await current.call("settings.get")).codemodeEnabled, false);
+    await resumeLegacyRuns(current, scenario, workspace, [staged, returning]);
     await current.stop();
     const copy = path.join(downgrade, "pi.sqlite");
     const db = new DatabaseSync(file, { readOnly: true });
@@ -94,10 +168,17 @@ if (legacyBinary) {
       const check = new DatabaseSync(source, { readOnly: true });
       try {
         assert.equal(check.prepare("PRAGMA user_version").get().user_version, version);
+        const app = check.prepare("SELECT value_json FROM kv WHERE ns='app' AND key='app'").get();
+        assert.equal(JSON.parse(app.value_json).defaultMode, "ptc");
         const row = check.prepare("SELECT mode, mode_snapshot_hash FROM sessions WHERE id=?");
         assert.equal(row.get(old.id).mode, version === 38 ? "ptc" : "plan");
         assert.ok(row.get(custom.id).mode_snapshot_hash);
         assert.equal(row.get(fresh.id)?.mode, version === 38 ? undefined : "ptc");
+        const runHash = check.prepare("SELECT snapshot_hash FROM mode_runs WHERE id=?").get(returning.id).snapshot_hash;
+        const target = check.prepare("SELECT json FROM mode_snapshots WHERE hash=?");
+        assert.equal(JSON.parse(target.get(returning.snapshotHash).json).returnTo, "ptc");
+        assert.equal(JSON.parse(target.get(runHash).json).returnTo, version === 38 ? "ptc" : "plan");
+        assert.equal(row.get(returning.sessionId).mode, version === 38 ? "goal-3" : "plan");
         const config = check.prepare("SELECT config_json FROM scheduled_tasks WHERE id=?").get(task.id);
         assert.equal(JSON.parse(config.config_json).mode, version === 38 ? "ptc" : "agent");
       } finally { check.close(); }

@@ -426,9 +426,13 @@ export function parseModeDefinition(frontmatter: unknown, body: string, options:
     budget = readBudget(raw.budget, ctx);
     const declaredReturn = readString(raw.returnTo, "returnTo", ctx);
     if (declaredReturn !== undefined) {
-      if (!ID_RE.test(declaredReturn)) ctx.errors.push(`returnTo: invalid mode id "${declaredReturn}"`);
-      else if (declaredReturn === id) ctx.errors.push("returnTo: must name another mode");
-      returnTo = declaredReturn;
+      returnTo = declaredReturn === "builtin:ptc" ? "ptc" : declaredReturn;
+      if (!ID_RE.test(returnTo)) ctx.errors.push(`returnTo: invalid mode id "${declaredReturn}"`);
+      else if (returnTo === id) ctx.errors.push("returnTo: must name another mode");
+      else if (declaredReturn === "ptc") {
+        ctx.warnings.push('returnTo: reserved legacy target "ptc" uses Plan. Name the renamed mode or use "builtin:ptc" for built-in PTC.');
+        returnTo = "plan";
+      }
     }
     if (!isPlainObject(raw.stages)) ctx.errors.push("stages: expected a map of stage ids");
     else {

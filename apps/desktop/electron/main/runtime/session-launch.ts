@@ -17,6 +17,7 @@ import {
 import {
   type CommandShellCatalog,
   GEN_UI_DIRECTORY_NAME,
+  acceptsCodemodePreference,
   imageGenerationBindings,
   isActiveInProject,
   isAgentLikeMode,
@@ -832,7 +833,7 @@ export function createSessionLaunchRuntime({
         ...(isAgentLikeMode(mode) && settings.computerUse?.enabled === true
           ? { computerUseEnabled: true }
           : {}),
-        ...(mode === "ptc" || (mode === "agent" && settings.codemodeEnabled === true)
+        ...(mode === "ptc" || (acceptsCodemodePreference(mode) && settings.codemodeEnabled === true)
           ? { codemodeEnabled: true }
           : {}),
         commandShell,

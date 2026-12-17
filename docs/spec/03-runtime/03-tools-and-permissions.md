@@ -208,8 +208,10 @@ an attachment before opening or persisting a turn. See
 
 ### 2.2 Codemode (ADR codemode-sandbox-boundary)
 
-PTC always declares `codemode`. Agent still honors the strictly boolean
-`AppSettings.codemodeEnabled` (off when absent); there is no longer a settings
+PTC always declares `codemode`. Agent and custom modes or stages with Agent
+permission honor the strictly boolean `AppSettings.codemodeEnabled` (off when
+absent). The flag never enables scripts in Plan, Goal, Contract stages or a
+saved legacy `ptc` definition. There is no longer a settings
 switch for this legacy preference. Upgraded users with the flag set to `true`
 can disable it once without changing the chosen mode. When enabled it is
 declared with the first request. Its `code` runs
@@ -264,6 +266,10 @@ not in tool arguments, schemas or script metadata. A changed project, removed
 registration or replaced MCP configuration invalidates the old binding. Keep
 `pi.agent.registerTool`, the plan-safe gate, the plugin's Agent policy view,
 and the host's actual permission, scope and audit checks. No blanket approval.
+
+Changing the runtime mode or its definition cancels an active script and its
+pending Host or model calls. Switching back does not revive it. An optimistic
+Composer selection queued for the next turn is not a runtime mode change.
 
 In both PTC and legacy Agent scripts, awaiting foreground `tools.Bash` waits
 for completion or failure. The Host must not automatically turn that call into

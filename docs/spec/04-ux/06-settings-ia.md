@@ -480,8 +480,8 @@ Card order is **Session defaults → Sessions → Execution → Computer use**.
 - **Execution** card: the foreground cache warming, background-job
   continuation and infinite provider retry switches. Select
   PTC as a mode instead of toggling Codemode. The optional legacy boolean
-  `AppSettings.codemodeEnabled` remains valid for Agent; never migrate the
-  user's default. Only a strict `true` shows **Disable Agent scripts** with
+  `AppSettings.codemodeEnabled` remains valid for Agent and Agent-level user
+  modes and stages; never opt the user into PTC. Only a strict `true` shows **Disable Agent scripts** with
   an explanation. It saves only `codemodeEnabled: false` and disappears;
   there is no enable switch. The retry switch is off by default and explains
   that network/transient provider failures keep retrying until success; Stop

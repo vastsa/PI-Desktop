@@ -63,7 +63,7 @@ function fixture({ open = null, claim, settle = { run: null, continue: false }, 
       if (method === "modes.get") return { run: open, ...(params.includePtcSnapshot && ptcSnapshot ? { ptcSnapshot } : {}) };
 
       if (method === "modes.start" || method === "modes.claimTurn") {
-        const answer = claim ?? { claimed: true, run: run({ activeTurnId: params.turnId }), enteredStage: method === "modes.start", definition: staged };
+        const answer = claim ?? { claimed: true, run: run({ activeTurnId: params.turnId }), enteredStage: method === "modes.start", definition: { ...staged, returnTo: featureReturnTo } };
         return answer.run?.modeId === "goal" ? { ...answer, goalAcceptance: "Tests pass", goalAcceptanceRevision: 2 } : answer;
       }
       if (method === "modes.startGoal") return { claimed: true, run: run({ modeId: "goal", activeTurnId: params.turnId }), enteredStage: true, definition: params.modeSnapshot };
@@ -472,6 +472,17 @@ test("an open run or a settled session asks the Host nothing more (#2204)", asyn
   const settled = fixture();
   assert.equal(await settled.coordinator.settleReturn("s1", run({ state: "finished" })), false);
   assert.equal(settled.calls.length, 1);
+});
+
+test("remove uses the claimed return target even when the source file now points at builtin PTC", async () => {
+  const { coordinator, notices } = fixture({
+    open: run(), featureReturnTo: "ptc",
+    claim: { claimed: true, run: run({ activeTurnId: "t1" }), definition: { ...staged, returnTo: "plan" } },
+    settle: { run: run({ state: "stopped", revision: 4, finishedAt: "t" }), continue: false },
+  });
+  await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });
+  await coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "remove" });
+  assert.deepEqual(notices, [{ sessionId: "s1", turnId: "t1", runId: "run1", action: "release", mode: "plan" }]);
 });
 
 test("remove releases the turn to agent when the return mode was deleted (#2204)", async () => {

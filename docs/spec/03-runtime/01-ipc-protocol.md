@@ -219,10 +219,11 @@ type ThinkingLevel =
   | "off" | "minimal" | "low" | "medium"
   | "high" | "xhigh" | "max";
 type SessionThinkingLevel = ThinkingLevel | "omit";
+type Mode = "agent" | "ptc" | "plan" | "goal" | (string & {});
 
 type SessionConfigureRequest = {
   id: string;
-  mode: "plan" | "goal" | "agent";
+  mode: Mode;
   providerId?: string;
   modelId?: string;
   thinkingLevel: SessionThinkingLevel;
@@ -231,7 +232,9 @@ type SessionConfigureRequest = {
 };
 ```
 
-`session/configure` is accepted only while the session is idle. Mode, provider,
+`Mode` also accepts a valid custom mode id. Main resolves custom definitions;
+the renderer cannot supply a trusted snapshot. `session/configure` is accepted
+only while the session is idle. Mode, provider,
 model, permission, and shell-default changes are rejected while a turn or a
 Plan/Goal `pending`/`queued`/`running` record exists. The renderer may keep these
 controls editable during a turn, but it queues the latest full configuration
@@ -995,7 +998,7 @@ type SessionSummary = {
  projectPath?: string;
  modelId?: string;
  providerId?: string;
-  mode: "plan" | "goal" | "agent";
+ mode: Mode;
  thinkingLevel: SessionThinkingLevel;
  supportsReasoning?: boolean;
  supportedThinkingLevels?: ThinkingLevel[];

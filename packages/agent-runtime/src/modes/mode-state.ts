@@ -39,6 +39,7 @@ function sameDefinition(left: ModeDefinition | undefined, right: ModeDefinition 
 export class RuntimeModeState {
   private currentModeId: Mode;
   private currentDefinition?: ModeDefinition;
+  private scripts = new AbortController();
   private turn?: ModeTurnContext;
   /** Whether the claimed turn is still running (CompleteStage, injects). */
   private turnActive = false;
@@ -95,6 +96,10 @@ export class RuntimeModeState {
     return this.currentModeId === "ptc" && !this.currentDefinition?.legacyPtc;
   }
 
+  get scriptSignal(): AbortSignal {
+    return this.scripts.signal;
+  }
+
   /**
    * Switch the session mode or its definition. Returns whether tools and
    * prompt depend on something that changed. A different mode drops the run
@@ -103,6 +108,8 @@ export class RuntimeModeState {
   setMode(modeId: Mode, definition?: ModeDefinition): boolean {
     const own = ownModeDefinition(modeId, definition);
     if (modeId === this.currentModeId && sameDefinition(own, this.currentDefinition)) return false;
+    this.scripts.abort();
+    this.scripts = new AbortController();
     if (modeId !== this.currentModeId) this.dropTurn();
     this.currentModeId = modeId;
     this.currentDefinition = own;

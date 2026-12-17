@@ -66,7 +66,6 @@ function runtimeFixture(
     fileBatches?: boolean;
     history?: UiMessage[];
     deny?: (toolName: string) => boolean;
-    /** Hold this tool's Host execution until Host receives `tools.abort` for it. */
     holdUntilAbort?: string;
   },
 ) {
@@ -103,7 +102,7 @@ function runtimeFixture(
         if (options.holdUntilAbort === call.toolName) {
           heldStarted();
           await new Promise<void>((resolve) => held.set(call.toolCallId, resolve));
-          return { ok: false, content: "Command aborted", errorCode: "TOOL_ABORTED" } as T;
+          if (aborts.includes(call.toolCallId)) return { ok: false, content: "Command aborted", errorCode: "TOOL_ABORTED" } as T;
         }
         return { ok: true, content: call.toolName === "Skill" ? "skill-start\n" + "rule\n".repeat(3200) + "skill-end" : "alpha\nbeta\ngamma" } as T;
       }
@@ -112,7 +111,7 @@ function runtimeFixture(
     onEvent: (event) => { events.push(event); },
   });
   cleanups.push(() => runtime.dispose());
-  return { runtime, events, executed, aborts, heldStarted: heldStartedPromise };
+  return { runtime, events, executed, aborts, heldStarted: heldStartedPromise, release: () => held.forEach(resolve => resolve()) };
 }
 
 const SCRIPT = `
@@ -161,6 +160,53 @@ describe("codemode through the session runtime", () => {
     const names = model.requests[0].tools?.map(tool => tool.name);
     expect(names).toContain("Read");
     expect(names).not.toContain("codemode");
+  });
+
+  it.each([false, true])("honors optional scripts (%s) only in Agent-level user modes and stages", async enabled => {
+    const model = await fixtureModel([{ text: "Simple" }, { text: "Staged" }, { text: "Contract" }, { text: "Goal" }]);
+    const fixture = runtimeFixture(model.provider, { codemodeEnabled: enabled });
+    const simple = { ...builtinModeDefinition("agent")!, id: "custom", source: "user" as const };
+    fixture.runtime.setMode("custom", simple);
+    await fixture.runtime.prompt("Use my mode", "simple", "turn-simple");
+    const stage = { ...builtinModeDefinition("goal")!.stages[0], permission: "agent" as const, onEnter: [], onCompaction: [] };
+    fixture.runtime.setMode("custom", { ...simple, permission: "contract", stages: [stage] });
+    await fixture.runtime.prompt({ text: "Start", modeTurn: {
+      runId: "run", stageId: stage.id, origin: "user", enteredStage: true, input: "Work", artifactPaths: {},
+    } }, "stage", "turn-stage");
+    fixture.runtime.setMode("custom", { ...simple, permission: "contract" });
+    await fixture.runtime.prompt("Review", "review", "turn-review");
+    fixture.runtime.setMode("goal", builtinModeDefinition("goal"));
+    await fixture.runtime.prompt("Goal", "goal", "turn-goal");
+    for (const request of model.requests.slice(0, 2)) {
+      expect(request.tools?.map(tool => tool.name)).toContain("Write");
+      expect(request.tools?.some(tool => tool.name === "codemode")).toBe(enabled);
+    }
+    for (const request of model.requests.slice(2)) expect(request.tools?.map(tool => tool.name)).not.toContain("codemode");
+  });
+
+  it.each(["agent", "plan", "ptc"] as const)("revokes an awaiting script before switching to %s", async target => {
+    const model = await fixtureModel([
+      { call: { id: "pending", name: "codemode", args: { code: `
+        await tools.Read({ path: "notes.txt" });
+        await models.complete({ prompt: "stale mode request" });
+        await tools.Write({ path: "copy.txt", content: "stale" });
+      ` } } },
+      { text: "Interrupted" }, { text: "New mode" },
+    ]);
+    const fixture = runtimeFixture(model.provider, { mode: "ptc", codemodeEnabled: false, holdUntilAbort: "Read" });
+    const pending = fixture.runtime.prompt("Copy", "copy", "turn-copy");
+    await fixture.heldStarted;
+    if (target === "ptc") fixture.runtime.setMode("agent");
+    fixture.runtime.setMode(target);
+    fixture.release();
+    await pending;
+    expect(JSON.stringify(model.requests.map(request => request.input.filter(item => item.role === "user")))).not.toContain("stale mode request");
+    expect(fixture.executed.map(call => call.toolName)).toEqual(["Read"]);
+    expect(fixture.events.find(row => row.event.type === "tool_end" && !row.nestedParentToolCallId)?.event).toMatchObject({ isError: true });
+    await fixture.runtime.prompt("Continue", "next", "turn-next");
+    const names = model.requests.at(-1)?.tools?.map(tool => tool.name);
+    expect(names?.includes("codemode")).toBe(target === "ptc");
+    expect(names?.includes("Read")).toBe(target !== "ptc");
   });
 
   it("routes PTC work only through scripts, keeps declarations stable and restores Agent on switch", async () => {

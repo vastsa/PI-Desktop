@@ -51,6 +51,67 @@ fn settle(
 }
 
 #[test]
+fn legacy_ptc_returns_fail_closed_without_rewriting_history_or_new_runs() {
+    let mut fx = fixture();
+    let path = fx.workspace.parent().unwrap().join("pi.sqlite");
+    let original = returning_to("ptc");
+    let configured = |fx: &Fixture| {
+        let sid = session(fx, "agent");
+        super::tests::configure(&fx.db, &sid, "feature", Some(&original)).unwrap();
+        sid
+    };
+    let idle = configured(&fx);
+    let active = configured(&fx);
+    let open = start_run(&fx, &active, "work").run;
+    let past = configured(&fx);
+    let closed = start_run(&fx, &past, "past").run;
+    control_run(&fx, &closed, ControlAction::Stop).unwrap();
+    fx.db
+        .conn()
+        .pragma_update(None, "user_version", 38)
+        .unwrap();
+    fx.db = crate::db::Database::open(&path).unwrap();
+
+    let restored = open_run(&fx.db, &active).unwrap().unwrap();
+    assert_ne!(restored.snapshot_hash, open.snapshot_hash);
+    for sid in [&active, &idle] {
+        assert_eq!(
+            mode_row(&fx.db, sid).1.as_ref(),
+            Some(&restored.snapshot_hash)
+        );
+    }
+    assert_eq!(
+        snapshot::require(fx.db.conn(), &open.snapshot_hash)
+            .unwrap()
+            .value,
+        original
+    );
+    assert_eq!(
+        repository::owned(fx.db.conn(), &past, &closed.id)
+            .unwrap()
+            .snapshot_hash,
+        open.snapshot_hash
+    );
+    assert_eq!(mode_row(&fx.db, &past), ("plan".into(), None));
+    control_run(&fx, &restored, ControlAction::Remove).unwrap();
+    let started = start_run(&fx, &idle, "next").run;
+    super::tests::complete(&fx, &started, "next", None).unwrap();
+    let fresh = configured(&fx);
+    let new_run = start_run(&fx, &fresh, "fresh").run;
+    control_run(&fx, &new_run, ControlAction::Stop).unwrap();
+    fx.db = crate::db::Database::open(&path).unwrap();
+    for sid in [&active, &idle] {
+        assert_eq!(mode_row(&fx.db, sid), ("plan".into(), None));
+        assert_eq!(
+            tool_policy(&fx.db, sid).unwrap(),
+            Some(ToolPolicy::Contract)
+        );
+    }
+    assert_eq!(mode_row(&fx.db, &fresh), ("ptc".into(), None));
+    assert!(allows_builtin_agent_tools(&fx.db, &fresh).unwrap());
+}
+
+#[test]
 fn a_deleted_return_mode_falls_back_to_agent() {
     let fx = fixture();
     let (sid, run) = closed_run(&fx);

@@ -49,6 +49,13 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
          )",
         [],
     )?;
+    crate::mode_runs::migrate_ptc_returns(&tx)?;
+    tx.execute(
+        "UPDATE kv SET value_json = json_set(value_json, '$.defaultMode', 'agent')
+         WHERE ns = 'app' AND key = 'app'
+           AND json_extract(CASE WHEN json_valid(value_json) THEN value_json END, '$.defaultMode') = 'ptc'",
+        [],
+    )?;
     preserve_scheduled_modes(&tx)?;
     tx.pragma_update(None, "user_version", 39)?;
     tx.commit().with_context(|| {
@@ -63,6 +70,26 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
 mod tests {
     use crate::db::{Connection, Database};
     use crate::scheduled::get_task;
+
+    #[test]
+    fn only_the_unsupported_v38_default_falls_back_to_agent() {
+        for mode in ["ptc", "plan", "goal", "agent"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("pi.sqlite");
+            let db = Database::open(&path).unwrap();
+            let mut settings = serde_json::json!({
+                "defaultMode": mode, "codemodeEnabled": true, "extension": {"defaultMode": "ptc"}
+            });
+            db.set_setting("app", &settings).unwrap();
+            db.conn().pragma_update(None, "user_version", 38).unwrap();
+            drop(db);
+            let db = Database::open(&path).unwrap();
+            if mode == "ptc" {
+                settings["defaultMode"] = serde_json::json!("agent");
+            }
+            assert_eq!(db.get_setting("app").unwrap(), Some(settings));
+        }
+    }
 
     #[test]
     fn old_schedules_keep_their_effective_mode_but_new_ptc_tasks_survive_reopen() {

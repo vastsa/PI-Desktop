@@ -16,6 +16,10 @@ export function isAgentLikeMode(value: unknown): value is "agent" | "ptc" {
  */
 export type Mode = BuiltinMode | (string & {});
 
+export function acceptsCodemodePreference(mode: Mode): boolean {
+  return mode === "agent" || !isBuiltinMode(mode);
+}
+
 const MODE_ID_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 
 /** Normalize mode values at compatibility boundaries. Older persisted and

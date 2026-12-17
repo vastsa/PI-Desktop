@@ -427,7 +427,8 @@ to later refresh and inference; the vendor picker does not collect them.
   `thinkingLevel` preserves the current value; optional boolean `fastMode`
   (ADR 0334) follows the same rule, and a non-boolean is `INVALID_PARAMS`;
   invalid modes or levels return
-  `INVALID_PARAMS`; mode is `plan | goal | agent` and changing any session
+  `INVALID_PARAMS`; mode is `agent | ptc | plan | goal` or a custom mode id
+  with its validated snapshot. Changing any session
   configuration is allowed only while idle and without a pending/queued/running
   Plan or Goal record. An internal model-only caller may pass
   `expectedAgentModel: { projectPath, providerId, modelId }` (all three keys
@@ -629,7 +630,8 @@ deletes per 60 seconds. P2/P3 methods are not present in protocol v11.
   with a warning, demotes later `in_progress` items to `pending`, and rejects
   more than 50 items or malformed values. The owner session and running turn
   come from the trusted transport fields, never from tool arguments.
-- TodoWrite is allowed only for an Agent session's own running turn. Plan/Goal,
+- TodoWrite requires the session's own running turn and Host-resolved Agent
+  policy, including PTC and Agent-level stages. Contract-level,
   delegated, plugin, and MCP calls receive a tool result error and do not mutate
   storage. A successful replacement advances the session revision even when
   `todos` is empty and emits `todos.changed` after the transaction commits.
@@ -1026,7 +1028,8 @@ type ToolsExecuteParams = {
   toolName: string
   args: unknown
   /** Diagnostic/request context only; never used for authorization. */
-  requestedMode?: "plan" | "goal" | "agent"
+  mode: string
+  ptcBinding?: string
   expectedCommandShellId?: CommandShellId
   /** Bash only: dialect pinned by the same runtime turn. */
   expectedCommandShellDialect?: "powershell" | "cmd" | "posix"
@@ -1043,9 +1046,9 @@ type ToolsExecuteParams = {
 Authoritative mode and workspace resolution are session-scoped:
 
 1. Host loads `sessionId` and resolves its persisted `project_id`/path.
-2. Host reads the persisted `sessions.mode` and validates it as `plan | agent`.
-   A conflicting `requestedMode` is ignored for authorization and recorded only
-   as diagnostic data.
+2. Host resolves policy from the session, its run and saved snapshot. A
+   conflicting request `mode` never authorizes a call. For PTC plugin and MCP
+   tools, forward the opaque `ptcBinding` for Main's registration recheck.
 3. That path becomes the tool sandbox root for permission preview, execution,
    artifact paths, and audit context. A tool's explicit `path` may name an
    outside location only after the host applies the outside-path permission
@@ -1463,8 +1466,8 @@ Tool outcomes (`TOOL_DENIED`, `TOOL_TIMEOUT`, `PATH_OUTSIDE_WORKSPACE`,
    the source and its regenerate revisions unchanged
 9. Forking through a message excludes every later source row and rejects an
    unknown message without creating a child
-10. A forged `requestedMode` cannot authorize a tool against the durable mode;
-    Plan and Goal deny Write/Edit/plugin/unknown tools and apply permission
+10. A forged `mode` cannot authorize a tool against the durable mode;
+    Contract policy denies Write/Edit/unsafe plugin/unknown tools and applies permission
     prompts to Bash according to `ask`/`accept-edits`/`auto`
 11. SubmitPlan and SubmitGoal write exact Markdown bytes to a unique
     `.pi/plan/*.md` or `.pi/goal/*.md` file with
@@ -1702,7 +1705,7 @@ ADR `mode-definitions` adds the following Host methods. Parameters use camelCase
 | `modes.completeStage` | `sessionId, runId, turnId, summary, artifacts?, input?, report?` | failed, run, awaiting_approval, advanced, goto, blocked or finished outcome; `MODE_INPUT_CHANGED` when `input` (the input the turn was claimed with) differs from the run's current input |
 | `modes.gateResult` | `sessionId, runId, turnId, gateIndex, toolCallId` | next stage outcome |
 | `modes.settleTurn` | `sessionId, runId, turnId, tokens, outcome, error?` | `{ run, continue }` |
-| `modes.control` | `sessionId, runId, expectedRevision, action` | `{ run, continue }`; pause, resume, stop or remove. Stop and remove both end the run; Electron main interrupts the active turn only for stop |
+| `modes.control` | `sessionId, runId, expectedRevision, action` | `{ run, continue }`; pause, resume, stop or remove. Stop and remove both end the run; Main interrupts the active turn for stop and releases it to the claimed snapshot's `returnTo` for remove |
 | `modes.update` | `sessionId, runId, expectedRevision, input?, budget?` | `{ run, continue: false }`; edits an open run's input and `{ maxTurns, maxTokens }` budget (both fields required, `null` is unlimited), effective from the next claim |
 | `modes.resolve` | `sessionId, runId, expectedRevision, action` | `{ run, continue }`; approve or reject |
 | `modes.settleReturn` | `sessionId, runId, mode?, modeSnapshot?` | `{ pending, applied }`; after a run closed, reports the custom `returnTo` the session waits on (`pending`). Called again with that `mode`, it stores `modeSnapshot` for it, or moves the session to `agent` when the snapshot is absent because the mode no longer exists |

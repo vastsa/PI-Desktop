@@ -1,5 +1,5 @@
 import { activationInstructions, optionalToolsPrompt, ptcControls } from "./codemode/tool-surface.js";
-import { appendLocalFileReferenceContext } from "@pi-desktop/shared";
+import { acceptsCodemodePreference, appendLocalFileReferenceContext } from "@pi-desktop/shared";
 import { buildJobTools } from "./background-job-tools.js";
 import {
   BASH_PATCH_FAILURE_KEY, MutationRecoveryGuard, mutationFailureKey, isPatchCommand,
@@ -2148,7 +2148,7 @@ export class DesktopAgentRuntime {
     this.fastMode = opts.fastMode === true;
     this.jevApiKey = opts.jevApiKey;
     this.computerUseEnabled = opts.computerUseEnabled === true;
-    this.codemodeEnabled = opts.mode !== "ptc" && opts.codemodeEnabled === true;
+    this.codemodeEnabled = acceptsCodemodePreference(opts.mode) && opts.codemodeEnabled === true;
     this.host = opts.host;
     this.batchPlanner = new BatchPlanner(this.host, this.sessionId);
     this.onDiagnostic = opts.onDiagnostic ?? (() => undefined);
@@ -3019,7 +3019,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // is retired rather than left advertising a stale set.
       ["computerUseEnabled", this.computerUseEnabled === (config.computerUseEnabled === true)],
       // Codemode changes the tool list as well.
-      ["codemodeEnabled", this.mode === "ptc" || this.codemodeEnabled === (config.codemodeEnabled === true)],
+      ["codemodeEnabled", !acceptsCodemodePreference(this.mode) || this.codemodeEnabled === (config.codemodeEnabled === true)],
       ["thinkingLevel", this.thinkingLevel === clampThinkingLevel(config.provider, config.thinkingLevel)],
       ["pluginTools", current === next],
       ["commandShell", safeJson(this.commandShell) === safeJson(config.commandShell)],
@@ -3292,7 +3292,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         try {
           await runtime.host.call("session.create", {
             projectPath: runtime.projectPath,
-            mode: runtime.mode,
+            mode: runtime.modeState.definition?.legacyPtc ? "plan" : runtime.mode,
           });
           return { cancelled: false };
         } catch {
@@ -4382,7 +4382,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         ? [createJevClassifierTool(this.jevApiKey)]
         : [];
     const codemodeTools: AgentTool[] =
-      agentLevel && (this.modeState.usesPtc() || (this.mode !== "ptc" && this.codemodeEnabled)) ? [this.buildCodemodeTool()] : [];
+      agentLevel && (this.modeState.usesPtc() || (acceptsCodemodePreference(this.mode) && this.codemodeEnabled)) ? [this.buildCodemodeTool()] : [];
 
     // Plugins contribute Agent tools by default. Plan/Goal modes only
     // expose plugins that declare plan-safe actions (ADR 0211); the
@@ -4506,6 +4506,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private buildCodemodeTool(): AgentTool {
+    const modeSignal = this.modeState.scriptSignal;
     const tool = createSessionCodemodeTool({
       sessionId: this.sessionId,
       active: () => this.activeTools().filter(tool => !this.directTools?.has(tool.name) && this.isToolAllowedInMode(tool.name)),
@@ -4528,8 +4529,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // Like a direct Read after a writable `Task` in the same message, a
       // script waits for that delegate before any nested call runs.
       execute: async (toolCallId, params, signal, onUpdate) => {
-        await this.waitForBatchWritableDelegations(toolCallId, signal);
-        return tool.execute(toolCallId, params, signal, onUpdate);
+        const scriptSignal = signal ? AbortSignal.any([signal, modeSignal]) : modeSignal;
+        await this.waitForBatchWritableDelegations(toolCallId, scriptSignal);
+        return tool.execute(toolCallId, params, scriptSignal, onUpdate);
       },
     };
   }

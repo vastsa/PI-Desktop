@@ -128,7 +128,7 @@ specified but unscheduled.
 5. On tool call:
  5.1 pi requests tool execution via host bridge
   5.2 Rust resolves the durable session mode and evaluates the authoritative
-      Plan/Goal/Agent tool policy before permission modes
+      tool policy (including PTC's Agent policy or the active stage) before permission modes
   5.3 UI confirms if required, including a separate Plan/Goal approval request and
       the selected shell identity for Bash
  5.4 Rust resolves the durable session's project and executes the tool in that

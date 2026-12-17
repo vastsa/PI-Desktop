@@ -17,6 +17,35 @@ use super::repository;
 use super::snapshot;
 use crate::db::{now_ms, Database};
 
+pub(crate) fn migrate_ptc_returns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    let mut query = tx.prepare(
+        "SELECT hash FROM mode_snapshots
+         WHERE hash IN (
+           SELECT mode_snapshot_hash FROM sessions WHERE mode_snapshot_hash IS NOT NULL
+           UNION SELECT snapshot_hash FROM mode_runs WHERE state IN ('running','waiting','paused','budget_exhausted')
+         ) AND json_extract(CASE WHEN json_valid(json) THEN json END, '$.returnTo') = 'ptc'",
+    )?;
+    let hashes = query
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for hash in hashes {
+        let mut saved = snapshot::require(tx, &hash)?;
+        saved.value["returnTo"] = Value::String("plan".into());
+        let replacement = snapshot::validate(&saved.value, &saved.definition.id)?;
+        snapshot::store(tx, &replacement)?;
+        tx.execute(
+            "UPDATE sessions SET mode_snapshot_hash=?1 WHERE mode_snapshot_hash=?2",
+            [&replacement.hash, &hash],
+        )?;
+        tx.execute(
+            "UPDATE mode_runs SET snapshot_hash=?1 WHERE snapshot_hash=?2
+             AND state IN ('running','waiting','paused','budget_exhausted')",
+            [&replacement.hash, &hash],
+        )?;
+    }
+    Ok(())
+}
+
 /// `modes.settleReturn`. Without `mode` it only reports the pending return
 /// mode. With `mode` (the reported id) it applies `modeSnapshot`, or the
 /// `agent` fallback when the snapshot is absent.
