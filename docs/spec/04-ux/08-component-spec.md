@@ -3389,10 +3389,11 @@ reasoning-level control.
   second status row parked above the composer; a staged mode choice still
   updates the chip immediately and does not start that pulse until the
   in-flight turn actually projects `planning`.
-- The permission chip remains visible in Agent, Plan, and Goal for a stable
-  toolbar rhythm. Agent and Plan expose the effective selectable permission;
-  Goal displays the localized Auto label as a disabled, non-opening chip while
-  the approval card remains the separate place for choosing execution policy.
+- Agent, Plan, and Goal show the effective session permission in the Composer.
+  The menu changes only this session's Ask / Accept edits / Auto preference.
+  Selecting Goal does not select Auto. Where available, the approval card is
+  another entry point for choosing execution policy. Neither control overrides
+  Host tool policy, stage restrictions, or the turn's permission ceiling.
   The permission menu stays 120px wide; its Chinese Composer short label for
   Accept edits is `允许编辑` / `允許編輯` so the option remains single-line
   beside its selection indicator.
