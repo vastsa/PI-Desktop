@@ -138,9 +138,10 @@ being fetched on every subsequent poll.
 - Copy validation checks both catalog entries and the existing shared label
   mapping. Existing Scheduled component/user-path coverage is unchanged.
 
-## E2E-1174: Return a paired tool denial in Plan/Goal
+## E2E-1174: Return a paired tool denial in Plan or legacy Goal without a snapshot
 
-- Seed earlier tool-call history, then switch an Agent session to Plan or Goal.
+- Seed earlier tool-call history, then set Plan or a legacy Goal without a
+  snapshot in the runtime fixture. Do not use a claimed Goal `work` stage.
   A loopback Responses gateway emits Edit, Write or Task only if that tool is
   declared in the request; an undeclared name would cause a 502.
 - Verify all six mode/tool combinations reach the normal tool-result path:
@@ -179,7 +180,7 @@ being fetched on every subsequent poll.
 ## E2E-PLAN-WORKSPACE: Missing workspace does not strand a contract turn
 
 - **Preconditions**: Isolated host, active global workspace, temporary session
-  without a persisted project workspace; repeat for Plan and Goal.
+  without a persisted project workspace; select Plan.
 - **Steps**: Enter the contract from Agent mode and submit. In the runtime,
   submit from a workspace-less contract session, receive the tool error, deliver
   a final explanation, and repeat on
@@ -357,13 +358,13 @@ being fetched on every subsequent poll.
   terminal states while the renderer remains alive. 3) Approve and reject a
   proposal, confirming that the approval surface disappears after host
   confirmation. 4) Inspect the Commands section and confirm it contains exactly
-  `builtin.session.new`, `builtin.agent.compact`, and the three
-  `builtin.mode.*` commands, with only `/new`, `/compact`, `/agent-mode`,
-  `/plan-mode`, and `/goal-mode` in the builtin `/` group. Confirm the removed
+  `builtin.session.new`, `builtin.agent.compact`, `builtin.session.fast` and the
+  four `builtin.mode.*` commands, with `/new`, `/compact`, `/fast`, `/agent-mode`,
+  `/ptc-mode`, `/plan-mode` and `/goal-mode` in the builtin `/` group. Confirm the removed
   command IDs and `newChat` / `openProject` / `openSettings` dispatch aliases are
-  absent. Use `/plan-mode` / `/agent-mode` slash aliases to switch the active
+  absent. Use `/ptc-mode`, `/plan-mode` and `/agent-mode` to switch the active
   idle session, confirming the Composer chip changes immediately. Type a prompt
-  after either alias in the same draft and send it; confirm the mode changes and
+  after each alias in the same draft and send it; confirm the mode changes and
   the prompt remains as a visible user turn. Send an alias alone and confirm it
   remains a local mode switch without creating an empty transcript turn. If
   prompt dispatch fails, confirm the complete draft remains editable. 5) Reload
@@ -373,10 +374,10 @@ being fetched on every subsequent poll.
   request-changes controls. Host/app restart recovery is exercised separately
   by E2E-108 and E2E-109.
 - **Expected**: Agent is the default; the left-of-input Composer chip is the
-  sole active-session Agent/PTC/Plan/Goal control; Plan and Goal show
-  Ask/Accept edits/Auto, the submitted title, an artifact opener,
-  remembered approval mode, approve/reject only, shell catalog/fallback status,
-  and localized failed-closed states. No
+  sole active-session Agent/PTC/Plan/Goal control. Plan approval shows the title,
+  artifact opener, Ask/Accept edits/Auto initialized from the owning session,
+  and approve/reject only. New Goal runs show run controls instead. Verify the
+  shell catalog/fallback status and localized failed-closed states. No
   Chat mode, `/chat-mode`, request-changes action, inline Markdown/hash/size
   requirement, or stale actionable queue is exposed; terminal checkpoint
   metadata may remain non-actionable only for the current renderer lifetime,
@@ -399,9 +400,9 @@ being fetched on every subsequent poll.
   renderer reload, EN/zh-CN, and 1280×800 / 900×700 rendering. E2E-108/E2E-109
   cover Host restart interruption, stale-action rejection, and no replay.
 
-## E2E-146a: Approved Plan/Goal progress text continues once
+## E2E-146a: Approved Plan or legacy Goal progress text continues once
 
-- **Preconditions**: A project-bound session has an approved Plan or Goal and a
+- **Preconditions**: A project-bound session has an approved Plan or legacy Goal and a
   deterministic provider fixture. One fixture ends with short forward-looking
   progress text and no tool call; a second ends with a normal final report;
 - **Steps**:
@@ -508,34 +509,32 @@ being fetched on every subsequent poll.
 - **Milestone**: M5
 - **Status**: Documented; provider/UI journey Draft (run only in a capable environment when this surface changes)
 
-## E2E-121: Goal approval resumes autonomous acceptance-criteria execution
+## E2E-121: A user-selected Goal runs to evidence or a blocker
 
-- **Preconditions**: A project-bound session has a configured provider and is
-  idle in Agent mode; the workspace permits host artifact creation and has no
-  prior test goal artifact.
-- **Steps**: 1) Switch the session to Goal and let the Agent call
-  `EnterGoalMode`, then `SubmitGoal(title, markdown, question)`. 2) Inspect the
-  exact Markdown bytes in the new `.pi/goal/*.md` artifact and the matching
-  `plan_approvals` row. 3) Confirm the shared approval card exposes only
-  Approve/Reject and that Goal denies Write/Edit/plugin tools while Bash follows
-  the selected permission mode. 4) Approve with Ask and observe the same Agent
-  resume in Agent mode. 5) Inspect the final response for criterion-by-criterion
-  verification or an explicit boundary, then reload the session.
-- **Expected**: Goal uses the Plan approval pipeline without a second planner;
-  the artifact is immutable and the row records `kind = goal`, path, hash,
-  size, and execution state. Approval is a separate user decision, transitions
-  the session to Agent, and starts autonomous work only after approval. The
-  transcript remains reviewable after reload and no scheduled/unattended Goal
-  run can bypass the approval boundary.
-- **Specs linked**: `03-runtime/02-agent-runtime.md`,
-  `03-runtime/03-tools-and-permissions.md`, `03-runtime/04-data-storage.md`,
-  `03-runtime/06-host-rpc-protocol.md`, `03-runtime/10-session-state-machine.md`,
-  `04-ux/01-ui-ia.md`, `04-ux/08-component-spec.md`, D198
+- **Preconditions**: Idle project session, shipped Goal definition, isolated
+  writable workspace and deterministic model fixture.
+- **Steps**: Select Goal in the Composer or use `/goal-mode`, then send an
+  objective with checkable criteria. Observe the `work` claim and Agent input
+  reset. Continue once under the same run and stage policy. Finish via
+  `CompleteStage` with the declared goal artifact and per-criterion evidence.
+  Reload and inspect the run and transcript. Repeat with a blocked report.
+- **Expected**: Selection alone starts no turn. Sending starts a staged run,
+  not a proposal or approval card. The run keeps the session's tool permissions
+  and budget. Completion requires the Objective, Acceptance criteria and Evidence
+  headings in the run's `.pi/goals/` artifact. A valid blocker waits without
+  automatic continuation. Reload preserves the outcome without replaying work.
+  Legacy proposals are covered separately by E2E-custom-mode-prompt-admission;
+  new Goal proposal RPCs fail with `PLAN_GOAL_ACTIVATION_DISABLED`.
+- **Specs linked**: [Runtime](../../03-runtime/02-agent-runtime.md),
+  [policy](../../03-runtime/03-tools-and-permissions.md),
+  [session state](../../03-runtime/10-session-state-machine.md),
+  [mode definitions](../../../adr/mode-definitions.md).
 - **Acceptance**: C (conversation & stream), E (tools & permissions),
   F (persistence), H (diagnostics), Security
 - **Milestone**: M6+
-- **Status**: Unit/source-contract covered (`packages/agent-runtime` and
-  host-core Goal tests); full UI journey Draft (run only in a capable environment when this surface changes)
+- **Status**: Offline coverage in `scripts/e2e-goal-run-repairs.mjs`,
+  `scripts/e2e-goal-completion.mjs` and Host `legacy_goal_activation_is_disabled`.
+  The combined interactive Composer journey remains manual.
 
 ## E2E-PLAN-005: Plan-mode plugin tools with `planSafeActions` are read-only (D384)
 

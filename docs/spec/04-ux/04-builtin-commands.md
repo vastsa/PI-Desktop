@@ -62,8 +62,8 @@ builtin command contracts.
   stored switch on an unconfigured model has no effect at launch. Remote
   sessions refuse it. The risk is medium because the priority tier
   spends plan limits faster or bills more per token.
-- `SubmitPlan` and `SubmitGoal` are model tools, not palette commands. There is
-  no Chat mode or request-changes alias.
+- `SubmitPlan` is a model tool, not a palette command. `/goal-mode` selects
+  staged Goal; there is no Goal proposal tool, Chat mode or request-changes alias.
 - The former app/project/settings/plugin/log commands remain available through
   their dedicated surfaces where applicable, but are not part of the command
   palette or the composer builtin namespace.

@@ -468,6 +468,7 @@ section mirrors only marketplace/catalog items still blocking nothing.
 | D685 | Composer model picker: text rail and segmented reasoning | **Amend D458: the reasoning control in the combined Composer model menu is a segmented track with a raised pill under the selected level, placed in the menu footer, instead of a rail with track dots. The native range input, its column geometry, latest-wins commits and keyboard ownership are unchanged. The model list uses a text-only source rail with one sliding marker; Escape clears a typed search before closing the menu. Renderer only. See `04-ux/08-component-spec.md` and E2E-050.** | The dot rail and colored source tiles read heavy next to compact model rows; a segmented pill and a text rail match the rest of the menu chrome. |
 | D690 | Differing spellings of one tool argument are rejected | **Amend D273: when a `Read`/`Write`/`Edit`/`BrowserPreview`/`Glob`/`Grep` call names one argument under several accepted spellings with different values, the runtime fails it with `INVALID_ARGUMENT` before execution and quotes every value; identical values still fold to one. The canonical name no longer silently wins. Runtime only: no IPC, storage, host-protocol, or schema change.** | Issue #2552: calls stored `path` with conversational junk (`Wizard.tsx here?`, `Wizard.tsx:{`) beside a clean `file_path`. Canonical-wins ran the junk path every time, and host-core never saw the clean value. Picking either spelling is a guess; naming both lets the next call send one. |
 | D692 | Preview program for test builds | **Amend D120 / D628: Settings → Info offers a preview program instead of a channel selector. Joining is a consent gate — test builds arrive first, they share local data with the release version, and a migrated data set cannot be rolled back — and it persists a per-install `updateChannel` of `beta`; leaving restores `stable` and stops future test builds. `stable` keeps `allowPrerelease = false` and GitHub's latest published release; `beta` sets `allowPrerelease = true` with an explicit `beta` provider channel. Both force `allowDowngrade = false`, because electron-updater's channel setter enables downgrades and Host data does not migrate backwards. Issue #2846.** | Preview users could only reach test builds by downloading from GitHub Releases, and an earlier decision froze one hard-coded stable rule. A bare channel dropdown buried the shared-data risk in a selection instead of naming it. |
+| D693 | PTC in the Composer mode menu | **Amend D663: list Agent, PTC, Plan and Goal before custom modes.** | Give scripted tasks a distinct entry point without changing the default or granting extra permissions. See [PTC mode](../../adr/ptc-mode.md). |
 
 ## R. Decision rules going forward
 
@@ -5525,3 +5526,15 @@ See ADR 0344.
   is absent and the GitHub provider falls back to the platform's `latest*.yml`.
 - See `docs/spec/04-ux/09-interaction-patterns.md` §1.9, ADR 0022, and
   E2E-067D.
+
+## 2026-12-17 — Add PTC to the Composer mode menu (D693)
+
+- Amend D663: the menu lists Agent, PTC, Plan and Goal, in that order, before
+  user-defined modes. The chip still shows only the committed mode. Agent
+  remains the default; the old script preference does not select PTC.
+- PTC changes how ordinary tools are called, not their authorization. The
+  provider receives `codemode` and explicit controls, and each nested SDK call
+  retains the Agent policy and Host approval checks. Plan alone accepts new
+  proposals; users start staged Goal runs by selecting Goal and sending input.
+- See [ADR: PTC](../../adr/ptc-mode.md), [mode definitions](../../adr/mode-definitions.md)
+  and the [component spec](../04-ux/08-component-spec.md).

@@ -41,10 +41,9 @@ Keep parallel sessions for refactor, debugging, docs, etc.
 Install or develop local plugins for commands, panels, tools, skills, themes,
 MCP servers, resident services, and message-bus integrations.
 
-### F. Approved plans and goals
-Use Plan to review an implementation checkpoint before execution, or Goal to
-approve an outcome and acceptance criteria before the Agent chooses and runs
-the steps.
+### F. Plan approval and staged goals
+Use Plan to review a checkpoint before execution, or select Goal to pursue
+an objective across turns and review the evidence for each criterion.
 
 ### G. Daily workflow support
 Import sessions from other local agents, prepare file references in the
@@ -70,7 +69,7 @@ across devices without synchronizing conversation history or source files.
 - Tool-call visualization
 - Permission confirmations
 - JSONL transcript persistence with a SQLite index
-- Agent / Plan / Goal operating contracts with host-owned approval artifacts
+- Agent / PTC / Plan / Goal operating modes on one agent runtime
 - Work panel: Review artifacts, Browser previews, transcript-linked files, and the vendored file manager view
 - Project archive, multi-project sidebar, session fork/import, and notifications
 - Opt-in local MCP control for project, session, Agent, workspace, and reviewed
@@ -98,18 +97,16 @@ across devices without synchronizing conversation history or source files.
 | Product selector | Behavior |
 |---|---|
 | Agent | The pi Agent runs with the full execution tool set under the selected permission policy. |
-| Plan | The same pi Agent runs in planning state. It can inspect with Read/Glob/Grep/BrowserPreview, run Bash under the selected permission policy, use plan/context controls, and call `SubmitPlan(title, markdown, question)`. Host-core preserves the exact Markdown bytes in a new immutable `<workspaceRoot>/.pi/plan/*.md` artifact before separate approval; title/question remain structured approval fields and the card opens the artifact. Write/Edit/plugin tools are denied. |
-| Goal | The same pi Agent negotiates an outcome contract through `SubmitGoal(title, markdown, question)`, preserving an immutable `<workspaceRoot>/.pi/goal/*.md` artifact before separate approval. After approval it returns to Agent mode and works toward the stated acceptance criteria, reporting the criteria it verified or the boundary that stopped it. |
+| PTC | Select PTC in the Composer, use `/ptc-mode`, or set the session default. The provider sees `codemode` and explicit controls only. Ordinary task tools, including activated plugin and MCP tools, run through the sandbox SDK under the same per-call permissions and approvals as Agent. |
+| Plan | Select Plan or use `EnterPlanMode` from Agent or PTC. The same agent inspects the workspace and calls `SubmitPlan(title, markdown, question)` for approval. Write/Edit are denied and only declared plan-safe plugin actions may run. |
+| Goal | The user selects Goal and sends an objective. The Host starts a staged run. The shipped `work` stage uses Agent permissions and requires an evidence artifact for completion. Sending a Goal does not create a Plan approval. |
 
-Plan and Goal are contract modes, not strict read-only security profiles: Bash
-under `ask` or `accept-edits` prompts, while Bash under `auto` runs without
-confirmation and may mutate the workspace or scratch directory. The mode
-selector and `EnterPlanMode`/`EnterGoalMode` all address the same Agent;
-approval transitions that Agent into Agent execution without creating a second
-planner. Approval is approve/reject only, and the explicit execution permission
-selection defaults to Ask. A host restart interrupts pending, queued, or
-running contract work without replay; an already-approved interrupted run
-leaves the session in Agent.
+Plan is not a strict read-only security boundary: Bash under `ask` or
+`accept-edits` prompts, while Bash under `auto` may mutate the workspace.
+The approval card opens the Plan artifact and defaults to the session's
+effective permission. Approval resumes in Agent; rejection leaves Plan editable.
+Restart interrupts pending, queued or running Plan work without replay. Stored
+legacy Goal proposals remain distinct from [staged runs](../../adr/mode-definitions.md).
 
 Existing persisted `Chat` mode values migrate to `Plan`. New sessions and new
 scheduled tasks default to Agent. The conversation surface may continue to use
@@ -123,10 +120,11 @@ the internal `page = "chat"` route value; that value is not an operating mode.
 4. Sessions survive restart
 5. Renderer never has direct Node/FS privileges
 6. UI is fully usable in English
-7. A submitted Plan or Goal cannot cross into execution without a separate
-   matching approval; its exact Markdown bytes are preserved in a unique
-   `.pi/<kind>/*.md` artifact and the approval row records its path, hash, and
-   size
+7. A submitted Plan requires matching approval before execution; its exact
+   Markdown bytes are preserved in a unique `.pi/plan/*.md` artifact and the
+   approval row records its path, hash, size, title and question.
+8. PTC cannot call ordinary task tools directly, and no script receives a
+   blanket approval. Goal completion must satisfy the active run's gates.
 
 ## 8. Naming
 

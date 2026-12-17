@@ -6,7 +6,7 @@
 > Stack: Electron + **Rust host core** + pi Agent Harness + user-installable plugins
 
 The baseline is a frozen decision artifact, not a complete list of every
-feature in the current app. The current implementation adds Goal contracts,
+feature in the current app. The current implementation adds PTC and staged Goal runs,
 standalone MCP/Skills/Subagents, plugin marketplace and launcher flows, session
 import, scheduled tasks, next-turn composer configuration, and host-owned
 session collaboration messages. The host wire protocol is v11; storage schema
@@ -85,9 +85,10 @@ docs/spec/
 4. pi agent engine in Node sidecar
 5. Host RPC = stdio JSON-RPC NDJSON
 6. SQLite owned by Rust only
-7. Default mode = Agent; operating selector = Agent | Plan | Goal. Plan and Goal
-   are contract states of the same Agent and are not strict read-only security
-   profiles because Bash follows the selected permission mode
+7. Default mode = Agent; builtin selector = Agent | PTC | Plan | Goal.
+   Agent and [PTC](../adr/ptc-mode.md) share the Agent tool policy; PTC routes
+   ordinary tasks through scripts. Plan negotiates approval under the contract
+   policy. Goal starts a user-selected staged run governed by its current stage.
 8. SubmitPlan writes exact Markdown bytes to a new host-owned
    `.pi/plan/*.md` artifact; title/question stay structured in
    `plan_approvals`, approval opens the artifact, is approve/reject only, and

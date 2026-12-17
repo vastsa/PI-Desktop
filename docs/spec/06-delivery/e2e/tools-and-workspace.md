@@ -2996,12 +2996,17 @@ session data is used.
   never-activated on-demand tool, lists models and requests a sub-model
   completion. Activate a plugin tool with
   ToolSearch and call it from a script while Host denies Bash. Stop a script
-  whose nested Bash call is held by Host. Replay a transcript that contains a
+  whose nested Bash call is held by Host. In both Agent and PTC, copy a file
+  with Host file batches enabled. In a separate script, await Bash
+  and read its output file in the same script. Then issue a final direct Bash
+  call in Agent. Replay a transcript that contains a
   nested row. Select PTC in Session defaults and return to Agent.
 - Expected: nested Host calls carry `<callId>/<n>` and `nestedParentToolCallId`
-  only. `api()` shows the callable tool's signature and excludes the
+  only. Each batched Read and Write carries its own Host admission ticket.
+  `api()` shows the callable tool's signature and excludes the
   unavailable tool. The inactive tool is absent from the sandbox. Host denial rejects inside
-  the script; Stop sends `tools.abort` for the nested call; only the script
+  the script; Stop sends `tools.abort` for the nested call; only the direct
+  Agent Bash call requests `yieldAfterInitialWait` from Host; only the script
   result reaches the next request; model metadata carries no credential or
   header; each physical request emits distinct identified usage; nested rows
   are not replayed; the packaged worker and WASM run outside node_modules and a

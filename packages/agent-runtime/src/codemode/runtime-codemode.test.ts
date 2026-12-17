@@ -61,6 +61,7 @@ function runtimeFixture(
     codemodeEnabled: boolean;
     mode?: "ptc" | "agent";
     withControls?: boolean;
+    fileBatches?: boolean;
     history?: UiMessage[];
     deny?: (toolName: string) => boolean;
     /** Hold this tool's Host execution until Host receives `tools.abort` for it. */
@@ -72,7 +73,7 @@ function runtimeFixture(
   let heldStarted!: () => void;
   const heldStartedPromise = new Promise<void>((resolve) => { heldStarted = resolve; });
   const events: AgentEventEnvelope[] = [];
-  const executed: Array<{ toolName: string; toolCallId: string }> = [];
+  const executed: Array<{ toolName: string; toolCallId: string; yieldAfterInitialWait?: boolean; fileBatchTicket?: string }> = [];
   const runtime = new DesktopAgentRuntime({
     sessionId: "codemode-fixture", mode: options.mode ?? "agent", provider, thinkingLevel: "off", history: options.history ?? [],
     pluginTools: [...pluginTools, { ...pluginTools[0], name: "mcp_notes_find", mcpServerId: "notes" }],
@@ -81,7 +82,9 @@ function runtimeFixture(
     compactionSettings: { enabled: false, reserveTokens: 0, keepRecentTokens: 0 },
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
     host: { call: async <T>(method: string, params?: unknown): Promise<T> => {
-      if (method === "tools.fileBatchCapabilities") return { version: 1, supported: false } as T;
+      if (method === "tools.fileBatchCapabilities") return { version: 1, supported: options.fileBatches === true } as T;
+      if (method === "tools.fileBatchRegister") return { ticket: `ticket:${(params as { toolCallId: string }).toolCallId}` } as T;
+      if (["tools.fileBatchSeal", "tools.fileBatchAbandon", "tools.fileBatchClose"].includes(method)) return undefined as T;
       if (method === "session.appendMessage") return undefined as T;
       if (method === "project.instructions.resolve") return undefined as T;
       if (method === "tools.abort") {
@@ -91,8 +94,8 @@ function runtimeFixture(
         return undefined as T;
       }
       if (method === "tools.execute") {
-        const call = params as { toolName: string; toolCallId: string };
-        executed.push({ toolName: call.toolName, toolCallId: call.toolCallId });
+        const call = params as (typeof executed)[number];
+        executed.push(call);
         if (options.deny?.(call.toolName)) return { ok: false, denied: true, content: "Permission denied by the user" } as T;
         if (options.holdUntilAbort === call.toolName) {
           heldStarted();
@@ -250,7 +253,7 @@ describe("codemode through the session runtime", () => {
     const callerId = start?.event.type === "tool_start" ? start.event.toolCallId : "";
     expect(callerId).toMatch(/^call_code/);
     // The nested Read went to Host under a child id; the inactive plugin never did.
-    expect(f.executed).toEqual([{ toolName: "Read", toolCallId: `${callerId}/1` }]);
+    expect(f.executed).toMatchObject([{ toolName: "Read", toolCallId: `${callerId}/1` }]);
 
     const nested = f.events.filter((envelope) => envelope.nestedParentToolCallId === callerId);
     expect(nested.map((envelope) => envelope.event.type)).toEqual(
@@ -280,6 +283,39 @@ describe("codemode through the session runtime", () => {
     expect(usage.filter((entry) => entry.providerId === "account-fixture" && entry.modelId === "fixture-model").length)
       .toBeGreaterThanOrEqual(3);
     expect(new Set(usage.map((entry) => entry.operationId)).size).toBe(usage.length);
+  });
+
+  it.each(["agent", "ptc"] as const)("%s preserves Host admission tickets for nested file calls", async mode => {
+    const model = await fixtureModel([
+      { call: { id: "script", name: "codemode", args: { code: `
+        const content = await tools.Read({ path: "source.txt" });
+        await tools.Write({ path: "copy.txt", content });
+      ` } } },
+      { text: "Done" },
+    ]);
+    const fixture = runtimeFixture(model.provider, { mode, codemodeEnabled: mode === "agent", fileBatches: true });
+    await fixture.runtime.prompt("Copy the file", "copy-user", "copy-turn");
+    expect(fixture.executed.map(call => call.toolName)).toEqual(["Read", "Write"]);
+    for (const call of fixture.executed) expect(call.fileBatchTicket).toBe(`ticket:${call.toolCallId}`);
+  });
+
+  it.each(["agent", "ptc"] as const)("%s waits for foreground Bash before the next script step", async mode => {
+    const model = await fixtureModel([
+      { call: { id: "script", name: "codemode", args: { code: `
+        await tools.Bash({ command: "generate-report" });
+        return await tools.Read({ path: "report.txt" });
+      ` } } },
+      { text: "Done" },
+      { call: { id: "direct", name: "Bash", args: { command: "generate-report" } } },
+      { text: "Running" },
+    ]);
+    const fixture = runtimeFixture(model.provider, { mode, codemodeEnabled: mode === "agent" });
+    await fixture.runtime.prompt("Read the report", "script-user", "script-turn");
+    expect(fixture.executed.map(call => call.toolName)).toEqual(["Bash", "Read"]);
+    expect(fixture.executed[0].yieldAfterInitialWait).not.toBe(true);
+    fixture.runtime.setMode("agent");
+    await fixture.runtime.prompt("Regenerate the report", "direct-user", "direct-turn");
+    expect(fixture.executed.at(-1)).toMatchObject({ toolName: "Bash", yieldAfterInitialWait: true });
   });
 
   it.each(["agent", "ptc"] as const)("%s surfaces Host denials to the script after activation", async mode => {

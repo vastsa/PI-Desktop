@@ -215,12 +215,11 @@ export class NestedToolRunner {
               return binding.execute(...params);
             },
           };
-          const tools = this.host.tools().map(candidate => candidate === binding ? guarded : candidate);
           const finalized = await runToolCall(toolCall, {
             ...this.host.hooks(),
-            tools,
+            tools: [guarded],
             assistantMessage: message,
-            context: { messages: [], tools: [...tools] },
+            context: { messages: [], tools: [...this.host.tools()] },
             ...(signal ? { signal } : {}),
             onUpdate: (partialResult) => {
               this.host.emit({ type: "tool_update", toolCallId: toolCall.id, partialResult }, callerId);

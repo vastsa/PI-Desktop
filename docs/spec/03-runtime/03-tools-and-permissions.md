@@ -109,10 +109,11 @@ See [ordered preparation](../../adr/parallel-read-batches.md) and
 |---|---|
 | Default mode | Agent |
 | Agent tools | Read / Glob / Grep / Write / Edit / Bash + Computer under an active scope grant + registered plugin tools + optional Jev classifier + optional `codemode` |
+| PTC tools | Agent permissions; ordinary tasks run only through the `codemode` SDK (§2.3) |
 | Plan tools | Read / Glob / Grep / BrowserPreview / Bash / SubmitPlan + plugin tools that declare plan-safe actions |
-| Goal tools | Read / Glob / Grep / BrowserPreview / Bash / SubmitGoal + plugin tools that declare plan-safe actions |
-| Plan and Goal hard deny | Write / Edit / Computer / plugin tools without `planSafeActions` / unknown tools / the other kind's submit tool |
-| Plugin `planSafeActions` | Non-empty array of `action` strings; runtime hides plugin tools without one in Plan/Goal, host admits listed tools, plugin-runtime rejects any action outside the list (ADR 0211) |
+| Goal tools | Current stage policy plus run controls; the shipped `work` stage uses `agent`. No new Goal proposals. |
+| Contract policy hard deny | Write / Edit / Computer / plugin tools without `planSafeActions` / unknown tools |
+| Plugin `planSafeActions` | Non-empty array of `action` strings; under `contract` the runtime hides plugins without one, Host admits listed tools, plugin-runtime rejects any action outside the list (ADR 0211) |
 | Local permission approval | No automatic deadline; explicit decision or cancellation required |
 | allow-session scope | toolName |
 | Bash style | non-interactive; selected host catalog shell with streamed output |
@@ -134,8 +135,7 @@ Let the agent get things done, but stay under control by default.
 | `BrowserPreview` | low | Open a workspace-relative preview in the bundled Browser plugin (fails if `pi.browser` is disabled) |
 | `EnterPlanMode` | low | Move the same Agent from Agent or PTC to Plan after host validation |
 | `SubmitPlan` | low | Preserve exact Markdown bytes in a new `.pi/plan/*.md` artifact and request approval |
-| `EnterGoalMode` | low | Move the same Agent from Agent to Goal after host validation |
-| `SubmitGoal` | low | Preserve exact Markdown bytes in a new `.pi/goal/*.md` artifact and request approval |
+| `CompleteStage` | run control | Report a claimed stage's outcome and submit declared artifacts to Host gates (§10.1) |
 | `Write` | high | Create/overwrite files; returns the post-write `tag` |
 | `Edit` | high | Modify files through line-anchored ops against a verified `tag` ([18](18-line-anchored-edit-contract.md)) |
 | `Bash` | high | Execute commands |
@@ -150,21 +150,22 @@ Let the agent get things done, but stay under control by default.
 The first Agent request includes `Read`, `Bash`, `Edit`, `Write`, `Glob`, and
 `Grep`. Keeping workspace listing and content search in the initial schema
 avoids a discovery round trip for routine project exploration (the amendment
-to ADR 0048 records this change). Plan and Goal keep their read/inspection core.
+to ADR 0048 records this change). Contract stages keep their inspection core.
 `Skill` is deliberately not deferred: a `/skill:<skill-id>` invocation instructs the
 model to call it, and a tool absent from the schema cannot be called at all, so
 it ships with the first request whenever the skill catalog is non-empty (D404,
 ADR 0230). The runtime still registers optional capabilities without sending
 their full schemas up front:
 
-- `BrowserPreview`
+- `BrowserPreview` (deferred in Agent; a direct control in PTC)
 - `PluginCheck`, `PluginScaffold`, and `PluginPack`
 - plugin-declared agent tools
 - `JevClassify` when the user enables Jev and saves a TypeSafe API key
 
 These tools appear in a bounded `# On-demand tools` catalog with compact
 descriptions. The model calls the local `ToolSearch` tool with an exact name or
-capability query; the matching schemas become available on the next model turn.
+capability query; activated tools become callable in the next PTC script or,
+outside PTC, on the next model turn.
 Within one runtime, activation survives subsequent prompts; a catalog rebuild
 prunes removed tools. PTC restores activation only for a matched declaration
 snapshot, never from a previous Agent tool list or a nested audit row. Legacy
@@ -185,7 +186,7 @@ structured classifier call, not a chat model or workspace operation. The Agent
 must supply its JSON state and typed questions; those values go directly to
 TypeSafe when the tool is called. The tool validates JSON shape and bounds the
 payload to 24 KiB, uses the pi-ai `jev-latest` classifier with a 45-second
-timeout, and returns only structured answers and reported usage. Plan and Goal
+timeout, and returns only structured answers and reported usage. Contract stages
 never receive the tool. The settings disclosure warns users not to pass secrets
 or personal information.
 
@@ -261,6 +262,12 @@ not in tool arguments, schemas or script metadata. A changed project, removed
 registration or replaced MCP configuration invalidates the old binding. Keep
 `pi.agent.registerTool`, the plan-safe gate, the plugin's Agent policy view,
 and the host's actual permission, scope and audit checks. No blanket approval.
+
+In both PTC and legacy Agent scripts, awaiting foreground `tools.Bash` waits
+for completion or failure. The Host must not automatically turn that call into
+a background job: later script steps may depend on its output. Explicit
+`runInBackground` and the final direct Bash call in an Agent response keep
+their normal behavior.
 
 ## 3. Common Tool Constraints
 
@@ -436,9 +443,9 @@ as binary content.
 - **Permissions.** `Write`/`Edit` whose `path` is lexically inside the
   session's scratch root auto-allow without a permission card — they cannot
   touch the project. The lexical check only skips the prompt; execution still
-  goes through the full resolver, so it is not an escape vector. Plan and Goal do
-  not expose Write/Edit, so the scratch auto-allow rule cannot make those tools
-  available in either. A contract-mode Bash call may still create or mutate
+  goes through the full resolver, so it is not an escape vector. The scratch
+  auto-allow rule cannot override a contract denial of Write/Edit.
+  A contract-mode Bash call may still create or mutate
   scratch data when its permission mode allows it.
 - **Artifacts.** Successful scratch writes are not recorded in the
   `artifacts` table; artifact-driven file tabs represent workspace
@@ -498,8 +505,8 @@ visualization lives as long as its session:
   `.html`; anything else in this root fails with a tool error. `Read` is
   allowed.
 - **Permissions.** `Write`/`Edit` inside the root auto-allow without a card,
-  under the same conditions as scratch. Plan and Goal expose no Write/Edit, so
-  contract modes cannot write here. Results carry `root: "visualization"`, are
+  under the same conditions as scratch. Contract policy still denies Write/Edit
+  here. Results carry `root: "visualization"`, are
   not recorded as artifacts. Successful Write/Edit operations retain bounded
   review evidence without granting rollback access outside the workspace.
 - **Lifecycle.** Created lazily on the first write. Deleted with
@@ -842,8 +849,8 @@ self-declared by an MCP server is not trusted, unlike the risk in a plugin
 manifest the user accepted. Under `ask` and `accept-edits` an MCP tool call
 shows an approval card with reason "MCP server tool requires approval"; an
 `allow-session` grant suppresses further prompts for that tool name in that
-session (grants are in-memory only). `auto` auto-allows it, and the Plan/Goal
-contract-mode hard deny still applies (D640, ADR `mcp-tool-approval-risk`).
+session (grants are in-memory only). `auto` auto-allows it under Agent policy;
+the contract hard deny still applies (D640, ADR `mcp-tool-approval-risk`).
 
 ### Decision Types
 
@@ -1046,7 +1053,7 @@ A document may opt into the parent session's live tool catalog with
 `tools: inherit` or `tools: [inherit, Bash]` (ADR 0246 / D415). At `Task` spawn
 the runtime unions `toolCatalog` keys (including deferred plugin/MCP tools)
 with any assignable extras, then drops `Task` / `TaskWait` / `TaskList` /
-`TaskStop`, `EnterPlanMode` / `EnterGoalMode`, `asktool`, `new_context`, and
+`TaskStop`, `EnterPlanMode`, `asktool`, `new_context`, `codemode`, and
 `ToolSearch`. Builtins do not opt in. `inherit` is visible in the Markdown and
 in Settings; host-core keeps the token so an inherit-only document still
 loads. Plugin tools, `Skill`, and MCP tools are therefore available to a
@@ -1107,9 +1114,8 @@ non-empty (ADR 0211 / D384):
 3. PluginManager registers them into the ToolHost
 4. execution goes through the unified permission/audit/timeout wrapper
 
-A plugin tool without `planSafeActions` is hidden from the model in Plan and
-Goal. A direct attempt returns `PLUGIN_DISABLED_IN_PLAN` — the `_IN_PLAN` codes
-are shared by both contract modes rather than duplicated per kind — and is
+A plugin tool without `planSafeActions` is hidden under contract policy.
+A direct attempt returns `PLUGIN_DISABLED_IN_PLAN` and is
 audited as a contract-mode policy denial. When the list is present, host-core
 admits the tool and the plugin-runtime rejects any `action` outside the list
 with `PERMISSION_DENIED`. Missing or invalid plugin risk defaults to `medium`

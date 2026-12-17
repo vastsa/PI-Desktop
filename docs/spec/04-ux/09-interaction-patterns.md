@@ -1244,9 +1244,13 @@ Agent calls a permission-gated tool (including Plan/Goal Bash under Ask or Accep
 
 ## 5A. Plan and Goal workflow
 
-1. The user selects Plan or Goal while the session is idle, or the same Agent
-   calls `EnterPlanMode` / `EnterGoalMode`; the host persists/validates the
-   matching contract mode and the renderer projects `planning`.
+Selecting Goal and sending an objective starts a staged run. Input returns to
+Agent while the Host retains the Goal claim, stage policy and evidence gates.
+The UI shows run controls, not a proposal card. Stored legacy Goal approvals
+remain distinguishable from new runs. The following workflow is for Plan:
+
+1. The user selects Plan while idle, or the same agent calls `EnterPlanMode`
+   from Agent or PTC. The Host validates the transition to `planning`.
 2. The Agent investigates with the selected contract tool set. Read/Glob/Grep and
    BrowserPreview are allowed; Bash follows the visible permission mode. A
    contract-mode Bash command may mutate under Auto, so the mode chip remains visible.
@@ -1254,22 +1258,22 @@ Agent calls a permission-gated tool (including Plan/Goal Bash under Ask or Accep
    Planning row occupies the same reserved tail slot as Working until completion
    or pending user interaction. A known runtime phase takes precedence; tool
    and answer output do not hide the running status.
-3. The Agent calls `SubmitPlan` or `SubmitGoal` alone in its tool batch.
+3. The Agent calls `SubmitPlan` alone in its tool batch.
    Host-core preserves the exact Markdown bytes in a new immutable
-   `.pi/plan/*.md` or `.pi/goal/*.md` artifact, records its path/hash/size and structured
+   `.pi/plan/*.md` artifact, records its path/hash/size and structured
    title/question, and the renderer displays the shared contract approval card with
    only the title and artifact opener; the question remains host-side contract data.
    The opener hands that path to the bundled file view when it is launchable and to
    the host file tab otherwise, so the artifact opens beside the conversation in the
    same view the user's other project files use (D452).
-4. Approve requires Ask / Accept edits / Auto selection. The renderer remembers
-   the last selected mode on this device and uses it as the next approval's
-   default. Host-core commits the approval, `mode = agent`, permission mode,
+4. Approve requires Ask / Accept edits / Auto selection. The default follows
+   the [owning session's effective permission](../../adr/plan-approval-session-permission.md).
+   Host-core commits the approval, `mode = agent`, permission mode,
    and `queued` state atomically; the same Agent continues on a fresh turn with
    Agent tools.
 5. Reject stops the pending run and keeps the durable session in its contract
    mode. The live state returns to editable planning; revisions are new-turn
-   `SubmitPlan`/`SubmitGoal` calls with a new complete Markdown snapshot and new artifact. Earlier snapshots
+   `SubmitPlan` calls with a new complete Markdown snapshot and new artifact. Earlier snapshots
    remain immutable; there is no request-changes action.
 6. Expiry, abort, persistence failure, renderer/host/sidecar crash, or stale
    response renders a failed-closed state. A host restart interrupts pending,

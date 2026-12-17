@@ -473,9 +473,9 @@ no empty assistant message.
 Decision D193 and D446 (ADR 0239 amendment); see E2E-146 and
 E2E-SESSION-completion-notice-allows-silence.
 
-### 5e.1. Progress-only recovery for approved Plan/Goal execution
+### 5e.1. Progress-only recovery for approved Plan and legacy Goal execution
 
-An approved Plan or Goal can still stop after a visible progress update when
+An approved Plan or legacy Goal can still stop after a visible progress update when
 the model puts its narration in a text-only assistant message and emits the
 tool call in a later message. Ordinary Agent prompts do not use this recovery.
 The runtime only arms it for a successful, non-aborted message with no tool
@@ -1784,19 +1784,17 @@ context budgets. Preserve the complete schema fingerprint for activation
 replay, including hidden tools. Without matching evidence, do not infer PTC
 activation from another mode's declarations. ToolSearch changes the activation
 section and result, not the tool array. Keep nested results out of model replay.
-No prompt transformation guarantees a provider cache hit. Both contract modes keep
-their read/inspection core available, while the kind's submit tool
-(`SubmitPlan` or `SubmitGoal`) is exposed only during the planning state, and
-only for the active kind. Deferred tools are registered but their names and
-compact
+No prompt transformation guarantees a provider cache hit. Contract stages keep
+their inspection core. Only Plan offers `SubmitPlan`; a claimed staged run
+offers `CompleteStage` instead. Deferred tools are registered but their names and compact
 one-line descriptions appear in an `# On-demand tools` catalog; parameter
 schemas do not. The catalog is bounded so a plugin with many tools cannot
 recreate the original prompt bloat.
 The model calls `ToolSearch` with an exact name or a short capability query.
 The sidecar activates up to four matches, records their names in the canonical
-`details.addedToolNames` field, and rebuilds the next-turn context with those
-schemas. Providers with native deferred-tool search receive the definitions at
-that load point; other providers receive the active definitions normally.
+`details.addedToolNames` field, and updates the next script's SDK in PTC.
+Outside PTC, providers with native deferred-tool search receive the definitions
+at that load point; other providers receive the active definitions normally.
 
 Deferred activation is sticky for the live runtime. At restoration, recorded
 system messages (including a compaction checkpoint) define the active baseline
@@ -1873,22 +1871,14 @@ must not describe Plan as a strict read-only security boundary.
 
 ### 7.2a Goal prompt requirements
 
-The Goal prompt tells the same Agent to negotiate a goal contract before any
-autonomous work. It asks for what to achieve rather than how: the outcome, the
-acceptance criteria, and the boundaries. It must not enumerate implementation
-steps, because the Agent decides those itself after approval. Every acceptance
-criterion must be objectively checkable by the Agent after execution — a command
-that must pass, or an observable behavior. The Agent inspects the workspace and
-asks about anything ambiguous first, then calls `SubmitGoal` immediately exactly
-once in the current turn with one complete Markdown snapshot.
-
-The one-submit rule, the historical-checkpoint rule, the revise-after-close rule,
-the no-chat-confirmation rule, and the host-writes-the-artifact rule are the same
-as Plan's, with `SubmitGoal` and `.pi/goal/*.md` in place of their Plan
-equivalents. The prompt additionally states that once approved, the contract is
-the standard the Agent works against: it pursues the goal autonomously, chooses
-its own approach, and stops only when every acceptance criterion is verified or a
-boundary blocks it.
+The shipped Goal prompt follows the user-selected staged run. Without a run
+section, answer directly rather than reporting progress. During the `work`
+stage, pursue the objective in the run input, clarify genuine ambiguities and
+record the objective, checkable acceptance criteria and evidence in the
+declared `.pi/goals/<run-id>.md` artifact. Use `CompleteStage` to report
+completion or a blocker. The Host enforces the run budget, checks the artifact
+and decides whether to continue. A report is not independent verification.
+Legacy proposal history does not instruct the model to submit a new Goal.
 
 ### 7.2b Subagent prompt composition (D201, ADR 0062)
 
@@ -2189,9 +2179,10 @@ future adoption conditions.
 
 ### Session job controls
 
-Agent-mode TaskWait, TaskList and TaskStop are available even without configured
-subagents. Task itself still requires a subagent catalog. Plan/Goal retain the
-declarations for conversation compatibility and reject their execution.
+Agent and PTC offer TaskWait, TaskList and TaskStop even without configured
+subagents. Task itself still requires a subagent catalog. Contract-level modes
+and stages retain these declarations for conversation compatibility but reject
+their execution. The shipped Goal `work` stage uses Agent policy.
 
 Bash background startup and Task startup return an additive `job: {kind, id}`
 reference, where kind is `bash` or `delegation`; their original identifiers

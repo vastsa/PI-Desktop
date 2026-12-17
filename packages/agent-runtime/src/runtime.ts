@@ -2519,7 +2519,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // before the next model request in the same run.
       beforeToolCall: (context) => this.directTools && !this.directTools.has(context.toolCall.name)
         ? Promise.resolve({ block: true, reason: "PTC requires codemode for task tools." })
-        : this.beforeToolCall(context),
+        : this.beforeToolCall(context, "model"),
       // pi prepares the entire parallel batch in source order before launching
       // execution. Any sequential member still makes the whole batch sequential.
       toolExecution: "parallel",
@@ -2880,6 +2880,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private async beforeToolCall(
     context: BeforeToolCallContext,
+    source: "model" | "script" | "prefetch",
   ): Promise<BeforeToolCallResult | undefined> {
     if (this.pendingSteering.size && context.toolCall.name !== SUBAGENT_WAIT_TOOL_NAME) {
       return { block: true, reason: "Skipped because new user input is waiting." };
@@ -2909,7 +2910,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       if (!this.fileLineReadCalls.has(context.toolCall.id)) await this.registerBatchCall(context);
       // A later tool in the same model response may depend on Bash finishing.
       // Yield only when the next action can see and respond to the running job.
-      if (context.toolCall.name === "Bash" && isAgentLikeMode(this.mode)
+      if (source === "model" && context.toolCall.name === "Bash" && this.mode === "agent"
           && !this.remoteWorkspace && !this.delegateToolCalls.has(context.toolCall.id)
           && toolCalls.at(-1)?.id === context.toolCall.id) {
         this.bashYieldCalls.add(context.toolCall.id);
@@ -4514,7 +4515,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       active: () => this.activeTools().filter(tool => !this.directTools?.has(tool.name) && this.isToolAllowedInMode(tool.name)),
       excluded: CODEMODE_EXCLUDED_TOOL_NAMES,
       hooks: {
-        beforeToolCall: (context) => this.beforeToolCall(context),
+        beforeToolCall: (context) => this.beforeToolCall(context, "script"),
         afterToolCall: (context) => this.afterToolCall(context),
       },
       model: () => this.model,
@@ -9878,7 +9879,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         },
         context: { messages: this.agent.state.messages, tools },
         beforeToolCall: async context => {
-          const decision = await this.beforeToolCall(context);
+          const decision = await this.beforeToolCall(context, "prefetch");
           if (decision?.block) prefetch.blocked = true;
           return decision;
         },
