@@ -523,10 +523,13 @@
   color: var(--ds-text-primary);
 }
 
-/* Keyboard focus — and a chip whose remove button holds focus — draws a 2px
-   ring in the chip's own hue instead of the neutral accent ring. */
+/* Keyboard focus — and a keyboard-focused remove button — draws a 2px ring in
+   the chip's own hue instead of the neutral accent ring. A pointer click also
+   focuses a chip, so :focus-within would paint the ring for mouse users too;
+   :focus-visible and :has() keep the ring to the keyboard path. */
 .composer-chip[data-action="expand-text-reference"]:focus-visible,
-.composer-chip:focus-within {
+.composer-chip:focus-visible,
+.composer-chip:has(.composer-chip-remove:focus-visible) {
   outline: 2px solid color-mix(in oklab, var(--chip-hue) 55%, transparent);
   outline-offset: 1px;
 }

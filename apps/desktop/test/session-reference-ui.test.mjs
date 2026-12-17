@@ -377,3 +377,28 @@ test("a session link in the message body renders as that chip", () => {
   assert.match(source, /data-action="open-session-reference"/);
   assert.match(source, /session\.id === sessionId/);
 });
+
+test("a sent file reference renders its type hue and extension badge", () => {
+  // The transcript classifies from the leaf name alone here: LinkifiedText
+  // passes no attachment kind or MIME type for a plain `@path`.
+  locale = "en";
+  const html = renderToStaticMarkup(
+    React.createElement(shared.LinkifiedText, {
+      text: "open @src/editor.ts and @shots/shot.png now",
+    }),
+  );
+  assert.match(html, /<button[^>]*data-kind="code"[^>]*>/, "the code file keeps its family");
+  assert.match(
+    html,
+    /<span class="composer-chip-icon" data-mono="" aria-hidden="true">TS<\/span>/,
+    "the sent file wears the same extension monogram as the draft",
+  );
+  assert.match(html, /<span class="composer-chip-name">editor\.ts<\/span>/);
+  assert.match(
+    html,
+    /<button[^>]*data-kind="image"[^>]*>/,
+    "an image path reads as media without an attachment kind",
+  );
+  assert.match(html, /<span class="composer-chip-name">shot\.png<\/span>/);
+  assert.doesNotMatch(html, />PNG</, "an image wears its glyph, not a monogram");
+});

@@ -2204,12 +2204,16 @@ are withdrawn with ADR 0165.
   session scratch, and a plugin can insert a positioned (line-range) reference
   into the open draft. The bundled File Manager plugin is loaded.
 - **Steps**: 1) Attach a workspace source file, a workspace HTML file, a
-  whitespace-named file, and a pasted scratch file via composer chips; also
-  attach the folder, the spreadsheet, the Markdown file and the positioned
-  reference so the draft mixes several node kinds. Inspect the draft nodes.
-  2) Send. 3) Inspect the user bubble. 4) Click the HTML chip, then the
-  workspace source chip, then the scratch chip. 5) Attach the file that lives
-  in the project's second folder and click its chip.
+  whitespace-named file, an image, an audio or video file, and a pasted scratch
+  file via composer chips; also attach the folder, the spreadsheet, the
+  Markdown file and the positioned reference, add a session link, type an
+  `@agent` mention and a skill command, and — with a plugin that writes marks
+  enabled — add a plugin mark, so the draft mixes every node kind. 2) Inspect
+  the draft nodes in both themes: hover a chip, Tab to a chip and to its remove
+  button, click an interactive chip with the pointer, and repeat with reduced
+  motion enabled. 3) Send. 4) Inspect the user bubble. 5) Click the HTML chip,
+  then the workspace source chip, then the scratch chip. 6) Attach the file
+  that lives in the project's second folder and click its chip.
 - **Expected**:
   - Every draft and sent node is the outline tag (D693, #2978): `data-kind`
     names the node's family, and the draft box paints a 5% fill with an inset
@@ -2218,7 +2222,9 @@ are withdrawn with ADR 0165.
     letters of a one-to-four-letter extension) in place of the family glyph,
     in the same hue; identity, folder, image, audio/video and plugin nodes
     keep their glyph. Hover raises the ring to 74% and the label to primary
-    ink; keyboard focus and a focused remove button draw a 2px ring at 55%;
+    ink; keyboard focus — not a pointer click — and a keyboard-focused remove
+    button draw a 2px ring at 55%; the draft badge is hidden from assistive
+    technology because the chip's aria-label already names it;
     `prefers-reduced-motion: reduce` drops the transitions, and both palettes
     paint their own hue values.
   - The same reference keeps the same family, hue and monogram in the draft
@@ -2229,11 +2235,12 @@ are withdrawn with ADR 0165.
     stays a file node.
     A reference that travels as an attachment also keeps the classification
     its `kind` and `mimeType` give it. A bare `@path` reference in the sent
-    message carries no MIME type, so a name no extension can classify is
-    coloured by its MIME type while an attachment holds one and falls back to
-    the document family (with its extension monogram) after send. A positioned
-    reference shows its file name followed by the `(start:end)` suffix as a
-    quieter mono run.
+    message carries no MIME type: a name whose extension says nothing is
+    classified from its MIME type in the draft (and when an attachment carries
+    one), and falls back to the document family — with its extension monogram —
+    once only the `@path` text is rendered after send. A positioned reference
+    shows its file name followed by the `(start:end)` suffix as a quieter mono
+    run.
   - Each sent reference renders as a compact leaf-name chip, not as a full
     `@path`. The tooltip and accessible name keep the canonical path. Quoted
     and scratch-absolute paths are included.

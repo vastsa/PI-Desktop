@@ -219,6 +219,8 @@ test("painted chips carry their kind, extension badge and range suffix", () => {
   assert.equal(codeIcon.className, "composer-chip-icon");
   assert.equal(codeIcon.dataset.mono, "");
   assert.equal(codeIcon.textContent, "TS");
+  // The badge repeats the chip's aria-label, so assistive technology skips it.
+  assert.equal(codeIcon.attrs["aria-hidden"], "true");
   const codeName = codeChip.children[1];
   assert.equal(codeName.textContent, "editor.ts");
   assert.equal(codeName.children[0].className, "composer-chip-extra");
@@ -228,6 +230,7 @@ test("painted chips carry their kind, extension badge and range suffix", () => {
   const skillIcon = skillChip.children[0];
   assert.equal(skillIcon.dataset.mono, undefined);
   assert.match(skillIcon.innerHTML, /^<svg /);
+  assert.equal(skillIcon.attrs["aria-hidden"], "true");
   assert.equal(skillChip.children[1].textContent, "review");
   assert.deepEqual(skillChip.children[1].children, []);
 });
@@ -297,10 +300,13 @@ test("the chip is the outline tag and maps every kind to its hue", () => {
     composerStyles,
     /\.composer-chip:hover \{\n  box-shadow: inset 0 0 0 1px color-mix\(in oklab, var\(--chip-hue\) 74%, transparent\);/,
   );
+  // The ring stays on the keyboard path: a pointer click focuses a chip too, so
+  // :focus-within would paint it for mouse users as well.
   assert.match(
     composerStyles,
-    /\.composer-chip:focus-within \{\n  outline: 2px solid color-mix\(in oklab, var\(--chip-hue\) 55%, transparent\);/,
+    /\.composer-chip\[data-action="expand-text-reference"\]:focus-visible,\n\.composer-chip:focus-visible,\n\.composer-chip:has\(\.composer-chip-remove:focus-visible\) \{\n  outline: 2px solid color-mix\(in oklab, var\(--chip-hue\) 55%, transparent\);/,
   );
+  assert.doesNotMatch(composerStyles, /\.composer-chip:focus-within/);
   assert.match(
     composerStyles,
     /\.composer-chip-remove:hover,\n\.composer-chip-remove:focus-visible \{\n  background: color-mix\(in oklab, var\(--chip-hue\) 18%, transparent\);\n  color: var\(--chip-hue\);/,

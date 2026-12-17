@@ -443,6 +443,9 @@ function buildChipElement(
 
   const icon = document.createElement("span");
   icon.className = "composer-chip-icon";
+  // The glyph or monogram repeats the chip's aria-label; hide it from assistive
+  // technology the way the transcript chip does.
+  icon.setAttribute("aria-hidden", "true");
   const monogram = chipMonogram(reference);
   if (monogram) {
     // A file wears its extension instead of a glyph: `TS`, `MD`, `ZIP`.
