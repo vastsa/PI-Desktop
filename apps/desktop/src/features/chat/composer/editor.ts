@@ -345,16 +345,29 @@ const CHIP_ICON_SVG: Record<string, string> = {
   fold: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
 };
 
-function chipIconKey(reference: ComposerFileReference): string {
-  if (reference.plugin?.kind === "mark") return "plugin";
-  if (reference.plugin?.kind === "fold") return "fold";
-  if (reference.kind === "session") return "session";
-  if (reference.kind === "agent" || reference.kind === "skill") return reference.kind;
-  if (reference.kind === "directory") return "dir";
-  if (reference.lineRange) return "file";
-  const mime = reference.mimeType ?? "";
-  if (reference.kind === "image" || mime.startsWith("image/")) return "image";
-  const name = reference.name;
+/** The node family a chip belongs to; the stylesheet maps each to one hue. */
+export type ChipKind =
+  | "dir"
+  | "image"
+  | "code"
+  | "archive"
+  | "sheet"
+  | "audio"
+  | "video"
+  | "file"
+  | "session"
+  | "plugin"
+  | "agent"
+  | "skill"
+  | "fold";
+
+/** Families the name and MIME type decide on their own. */
+function fileChipKind(
+  name: string,
+  mime: string,
+  kind: ComposerFileReference["kind"],
+): ChipKind {
+  if (kind === "image" || mime.startsWith("image/")) return "image";
   if (CODE_FILE_PATTERN.test(name) || /javascript|typescript|json|python/i.test(mime)) {
     return "code";
   }
@@ -363,6 +376,43 @@ function chipIconKey(reference: ComposerFileReference): string {
   if (AUDIO_FILE_PATTERN.test(name) || mime.startsWith("audio/")) return "audio";
   if (VIDEO_FILE_PATTERN.test(name) || mime.startsWith("video/")) return "video";
   return "file";
+}
+
+/**
+ * The node family a reference belongs to. Position does not change it: a
+ * positioned code file (`editor.ts (320:470)`) is still a code file, so the
+ * chip's hue and badge describe what the node is rather than how it opens.
+ */
+export function chipKind(reference: ComposerFileReference): ChipKind {
+  if (reference.plugin?.kind === "mark") return "plugin";
+  if (reference.plugin?.kind === "fold") return "fold";
+  if (reference.kind === "session") return "session";
+  if (reference.kind === "agent" || reference.kind === "skill") return reference.kind;
+  if (reference.kind === "directory") return "dir";
+  return fileChipKind(reference.name, reference.mimeType ?? "", reference.kind);
+}
+
+/**
+ * The glyph key. A positioned reference reads as a text range rather than a
+ * preview target, so it never takes the image glyph.
+ */
+function chipIconKey(reference: ComposerFileReference): string {
+  const kind = chipKind(reference);
+  return reference.lineRange && kind === "image" ? "file" : kind;
+}
+
+/**
+ * The extension monogram a file chip wears instead of a glyph: `TS`, `MD`,
+ * `ZIP`. Only files carry one — a skill, an agent, a session or a plugin mark
+ * is named by identity, not by extension. Three letters of a one-to-four-letter
+ * extension read as the file type (`.xlsx` -> `XLS`); a longer extension would
+ * lose too much in the badge, so the family glyph stays.
+ */
+export function chipMonogram(reference: ComposerFileReference): string | null {
+  const kind = chipKind(reference);
+  if (kind !== "code" && kind !== "archive" && kind !== "sheet" && kind !== "file") return null;
+  const extension = /\.([A-Za-z0-9]{1,4})$/.exec(reference.name)?.[1];
+  return extension ? extension.slice(0, 3).toUpperCase() : null;
 }
 
 function chipSvg(key: string, size = 13): string {
@@ -389,6 +439,8 @@ function buildChipElement(
   chip.className = "composer-chip";
   chip.contentEditable = "false";
   chip.dataset.token = token;
+  // The kind picks the chip's hue and badge: it is the node's type, not its state.
+  chip.dataset.kind = chipKind(reference);
   // A mark names the plugin that put it there where a file names its path.
   const origin = isPluginMark(reference)
     ? (reference.plugin?.pluginId ?? "")
@@ -435,7 +487,14 @@ function buildChipElement(
 
   const icon = document.createElement("span");
   icon.className = "composer-chip-icon";
-  icon.innerHTML = chipSvg(chipIconKey(reference), 13);
+  const monogram = chipMonogram(reference);
+  if (monogram) {
+    // A file wears its extension instead of a glyph: `TS`, `MD`, `ZIP`.
+    icon.dataset.mono = "";
+    icon.textContent = monogram;
+  } else {
+    icon.innerHTML = chipSvg(chipIconKey(reference), 13);
+  }
 
   const nameSpan = document.createElement("span");
   nameSpan.className = "composer-chip-name";
@@ -446,6 +505,18 @@ function buildChipElement(
     nameSpan.textContent += ` · ${Number(size.toFixed(1))} ${["B", "KiB", "MiB", "GiB"][unit]}`;
     chip.title += ` (${reference.size} B)`;
     chip.setAttribute("aria-label", `${reference.name} — ${chip.title}`);
+  }
+
+  // A positioned reference keeps its `(start:end)` suffix as a quieter mono run:
+  // the file name stays the loudest part of the tag.
+  const rangeSuffix =
+    reference.lineRange && !reference.localReference ? label.slice(reference.name.length) : "";
+  if (rangeSuffix) {
+    nameSpan.textContent = reference.name;
+    const extra = document.createElement("span");
+    extra.className = "composer-chip-extra";
+    extra.textContent = rangeSuffix;
+    nameSpan.append(extra);
   }
 
   const remove = document.createElement("button");

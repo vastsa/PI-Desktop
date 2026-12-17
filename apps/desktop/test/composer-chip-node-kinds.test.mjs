@@ -1,0 +1,273 @@
+/**
+ * #2978: draft nodes read by type. The chip is an outline tag whose hue names
+ * the node's kind (tokens.css), a file wears its extension as the badge, and
+ * the composer and the transcript classify a reference the same way.
+ */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { register } from "node:module";
+import test from "node:test";
+
+register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+const { chipKind, chipMonogram, paintEditorValue } = await import(
+  "../src/features/chat/composer/editor.ts"
+);
+
+const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
+const [tokens, composerStyles, shared] = await Promise.all([
+  read("../src/styles/tokens.css"),
+  read("../src/styles/composer.css"),
+  read("../src/features/chat/transcript/shared.tsx"),
+]);
+
+const reference = (overrides = {}) => ({
+  id: "composer-file-1",
+  sessionId: "session-1",
+  path: "/repo/editor.ts",
+  name: "editor.ts",
+  kind: "file",
+  ...overrides,
+});
+
+test("draft nodes classify into the fixed type families", () => {
+  assert.equal(chipKind(reference()), "code");
+  assert.equal(chipKind(reference({ path: "/repo/README.md", name: "README.md" })), "file");
+  assert.equal(chipKind(reference({ path: "/repo/docs", name: "docs", kind: "directory" })), "dir");
+  assert.equal(chipKind(reference({ path: "/tmp/shot.png", name: "shot.png", kind: "image" })), "image");
+  assert.equal(chipKind(reference({ name: "voice.mp3" })), "audio");
+  assert.equal(chipKind(reference({ name: "demo.mp4" })), "video");
+  assert.equal(chipKind(reference({ name: "assets.zip" })), "archive");
+  assert.equal(chipKind(reference({ name: "q3-report.xlsx" })), "sheet");
+  assert.equal(chipKind(reference({ path: "explorer", name: "explorer", kind: "agent" })), "agent");
+  assert.equal(chipKind(reference({ path: "review", name: "review", kind: "skill" })), "skill");
+  assert.equal(
+    chipKind(reference({ path: "session-2", name: "修复登录卡死", kind: "session" })),
+    "session",
+  );
+  assert.equal(
+    chipKind(reference({ path: "", name: "draft-bridge", plugin: { kind: "mark", pluginId: "p", send: "" } })),
+    "plugin",
+  );
+  assert.equal(
+    chipKind(reference({ path: "", name: "fold", plugin: { kind: "fold", pluginId: "p", send: "", count: 2 } })),
+    "fold",
+  );
+});
+
+test("a positioned reference keeps the file's family and badge", () => {
+  const ranged = reference({ lineRange: { start: 320, end: 470 } });
+  assert.equal(chipKind(ranged), "code");
+  assert.equal(chipMonogram(ranged), "TS");
+});
+
+test("file chips wear their extension, entities keep the family glyph", () => {
+  assert.equal(chipMonogram(reference()), "TS");
+  assert.equal(chipMonogram(reference({ name: "useComposerDraft.tsx" })), "TSX");
+  assert.equal(chipMonogram(reference({ name: "release-notes.md" })), "MD");
+  assert.equal(chipMonogram(reference({ name: "assets.zip" })), "ZIP");
+  // Four letters keep their first three, the way the badge reads in the design.
+  assert.equal(chipMonogram(reference({ name: "q3-report.xlsx" })), "XLS");
+  // No extension, or one too long to abbreviate, leaves the family glyph in place.
+  assert.equal(chipMonogram(reference({ name: "Makefile" })), null);
+  assert.equal(chipMonogram(reference({ name: "App.svelte" })), null);
+  // Identity nodes and media never wear an extension badge.
+  assert.equal(chipMonogram(reference({ name: "explorer", kind: "agent" })), null);
+  assert.equal(chipMonogram(reference({ name: "shot.png", kind: "image" })), null);
+  assert.equal(chipMonogram(reference({ name: "voice.mp3" })), null);
+});
+
+function fakeElement(tagName) {
+  return {
+    nodeType: 1,
+    tagName: tagName.toUpperCase(),
+    className: "",
+    dataset: {},
+    attrs: {},
+    children: [],
+    childNodes: [],
+    title: "",
+    textContent: "",
+    innerHTML: "",
+    setAttribute(name, value) {
+      this.attrs[name] = value;
+    },
+    hasAttribute(name) {
+      return name in this.attrs;
+    },
+    addEventListener() {},
+    append(...items) {
+      this.children.push(...items);
+      this.childNodes.push(...items);
+    },
+    appendChild(node) {
+      this.children.push(node);
+      this.childNodes.push(node);
+      return node;
+    },
+  };
+}
+
+test("painted chips carry their kind, extension badge and range suffix", () => {
+  const container = {
+    childNodes: [],
+    replaceChildren() {
+      this.childNodes = [];
+    },
+    appendChild(node) {
+      this.childNodes.push(node);
+      return node;
+    },
+  };
+  globalThis.document = {
+    createTextNode(text) {
+      return { nodeType: 3, nodeValue: text };
+    },
+    createElement: fakeElement,
+  };
+  globalThis.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 };
+
+  const codeRef = reference({ token: "\ue001", lineRange: { start: 320, end: 470 } });
+  const skillRef = reference({
+    token: "\ue002",
+    path: "review",
+    name: "review",
+    kind: "skill",
+  });
+  const byToken = new Map([
+    ["\ue001", codeRef],
+    ["\ue002", skillRef],
+  ]);
+  const noop = () => {};
+  paintEditorValue(
+    container,
+    "look \ue001 and \ue002",
+    byToken,
+    () => "Remove",
+    noop,
+    noop,
+    noop,
+    noop,
+  );
+
+  const chips = container.childNodes.filter((node) => node.className === "composer-chip");
+  assert.equal(chips.length, 2);
+
+  const [codeChip, skillChip] = chips;
+  assert.equal(codeChip.dataset.kind, "code");
+  const codeIcon = codeChip.children[0];
+  assert.equal(codeIcon.className, "composer-chip-icon");
+  assert.equal(codeIcon.dataset.mono, "");
+  assert.equal(codeIcon.textContent, "TS");
+  const codeName = codeChip.children[1];
+  assert.equal(codeName.textContent, "editor.ts");
+  assert.equal(codeName.children[0].className, "composer-chip-extra");
+  assert.equal(codeName.children[0].textContent, " (320:470)");
+
+  assert.equal(skillChip.dataset.kind, "skill");
+  const skillIcon = skillChip.children[0];
+  assert.equal(skillIcon.dataset.mono, undefined);
+  assert.match(skillIcon.innerHTML, /^<svg /);
+  assert.equal(skillChip.children[1].textContent, "review");
+  assert.deepEqual(skillChip.children[1].children, []);
+});
+
+test("each node kind maps to one hue token defined for both themes", async () => {
+  const hues = [
+    "code",
+    "doc",
+    "dir",
+    "media",
+    "skill",
+    "agent",
+    "session",
+    "archive",
+    "sheet",
+    "plugin",
+  ];
+  for (const hue of hues) {
+    const definitions = tokens.match(new RegExp(`--ds-chip-hue-${hue}: #[0-9a-f]{6};`, "g"));
+    assert.equal(definitions?.length, 2, `${hue} needs a dark and a light value`);
+  }
+  // The dark hue values are the design table's; light corrects them for white.
+  assert.match(tokens, /--ds-chip-hue-code: #38bdf8;/);
+  assert.match(tokens, /--ds-chip-hue-code: #0369a1;/);
+  assert.match(tokens, /--ds-chip-hue-plugin: #e2e8f0;/);
+  assert.match(tokens, /--ds-chip-hue-plugin: #334155;/);
+});
+
+test("the chip is the outline tag and maps every kind to its hue", () => {
+  const start = composerStyles.indexOf(".composer-chip {");
+  assert.notEqual(start, -1, "the composer chip rule is missing");
+  const chip = composerStyles.slice(start, composerStyles.indexOf("}", start));
+  assert.match(chip, /--chip-hue: var\(--ds-chip-hue-doc\);/);
+  assert.match(chip, /height: 21px;/);
+  assert.match(chip, /border-radius: var\(--radius-2xs\);/);
+  assert.match(chip, /background: color-mix\(in oklab, var\(--chip-hue\) 5%, transparent\);/);
+  assert.match(
+    chip,
+    /box-shadow: inset 0 0 0 1px color-mix\(in oklab, var\(--chip-hue\) 42%, transparent\);/,
+  );
+  assert.doesNotMatch(chip, /--ds-tile-deep/);
+
+  const mappings = [
+    ["dir", "dir"],
+    ["code", "code"],
+    ["archive", "archive"],
+    ["sheet", "sheet"],
+    ["skill", "skill"],
+    ["agent", "agent"],
+    ["session", "session"],
+  ];
+  for (const [kind, hue] of mappings) {
+    assert.match(
+      composerStyles,
+      new RegExp(`\\.composer-chip\\[data-kind="${kind}"\\] \\{\\n  --chip-hue: var\\(--ds-chip-hue-${hue}\\);`),
+    );
+  }
+  for (const kind of ["image", "audio", "video"]) {
+    assert.match(composerStyles, new RegExp(`\\.composer-chip\\[data-kind="${kind}"\\]`));
+  }
+  assert.match(composerStyles, /--chip-hue: var\(--ds-chip-hue-media\);/);
+  assert.match(composerStyles, /--chip-hue: var\(--ds-chip-hue-plugin\);/);
+
+  // Hover, focus and the remove button all move within the node's own hue; the
+  // plugin mark no longer rides the accent tint.
+  assert.match(
+    composerStyles,
+    /\.composer-chip:hover \{\n  box-shadow: inset 0 0 0 1px color-mix\(in oklab, var\(--chip-hue\) 74%, transparent\);/,
+  );
+  assert.match(
+    composerStyles,
+    /\.composer-chip:focus-within \{\n  outline: 2px solid color-mix\(in oklab, var\(--chip-hue\) 55%, transparent\);/,
+  );
+  assert.match(
+    composerStyles,
+    /\.composer-chip-remove:hover,\n\.composer-chip-remove:focus-visible \{\n  background: color-mix\(in oklab, var\(--chip-hue\) 18%, transparent\);\n  color: var\(--chip-hue\);/,
+  );
+  assert.doesNotMatch(composerStyles, /\.composer-chip\[data-plugin-mark\]/);
+});
+
+test("the badge, the range suffix and reduced motion are part of the tag", () => {
+  assert.match(
+    composerStyles,
+    /\.composer-chip-icon \{[^}]*width: 16px;[^}]*color: var\(--chip-hue\);/,
+  );
+  assert.match(
+    composerStyles,
+    /\.composer-chip-icon\[data-mono\] \{[^}]*font-family: var\(--font-mono\);[^}]*font-size: var\(--text-4xs\);/,
+  );
+  assert.match(
+    composerStyles,
+    /\.composer-chip-extra \{[^}]*color: var\(--ds-text-muted\);[^}]*font-family: var\(--font-mono\);/,
+  );
+  assert.match(
+    composerStyles,
+    /@media \(prefers-reduced-motion: reduce\) \{\n  \.composer-chip,\n  \.composer-chip-remove \{\n    transition: none;/,
+  );
+});
+
+test("sent-message chips classify by the same families", () => {
+  assert.match(shared, /export function fileChipKind\(name: string, kind\?: "image" \| "file"\)/);
+  assert.match(shared, /data-kind=\{family\}/);
+  assert.match(shared, /data-kind="session"/);
+});

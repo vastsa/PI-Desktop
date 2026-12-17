@@ -182,6 +182,24 @@
   --usage-write: #e3bf61;
   --usage-miss: #f28599;
   --usage-rate: #63d9b5;
+  /*
+    Draft node hues (#2978). One fixed hue per node type, so a draft mixing
+    files, folders, images, skills, subagents and sessions reads by type at a
+    glance instead of by icon alone. The chip paints its 5% fill, 42% ring and
+    badge ink from the hue; light corrects each hue for a white plate. Media
+    (image / audio / video) and unknown documents share the two broad families
+    the design table folds them into.
+  */
+  --ds-chip-hue-code: #38bdf8;
+  --ds-chip-hue-doc: #94a3b8;
+  --ds-chip-hue-dir: #f5b642;
+  --ds-chip-hue-media: #f472b6;
+  --ds-chip-hue-skill: #a78bfa;
+  --ds-chip-hue-agent: #fb923c;
+  --ds-chip-hue-session: #34d399;
+  --ds-chip-hue-archive: #d4a373;
+  --ds-chip-hue-sheet: #4ade80;
+  --ds-chip-hue-plugin: #e2e8f0;
   --ds-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.55);
   --ds-shadow-model-menu: var(--ds-shadow-dialog);
   /* Codex --elevation-prominent (same stroke+lift in dark and light) */
@@ -344,6 +362,17 @@
   --usage-write: #dfb54b;
   --usage-miss: #ee798a;
   --usage-rate: #087c5d;
+  /* Draft node hues, corrected for the white plate (see the dark block). */
+  --ds-chip-hue-code: #0369a1;
+  --ds-chip-hue-doc: #475569;
+  --ds-chip-hue-dir: #b45309;
+  --ds-chip-hue-media: #be185d;
+  --ds-chip-hue-skill: #6d28d9;
+  --ds-chip-hue-agent: #c2410c;
+  --ds-chip-hue-session: #047857;
+  --ds-chip-hue-archive: #92400e;
+  --ds-chip-hue-sheet: #15803d;
+  --ds-chip-hue-plugin: #334155;
   --ds-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.12);
   /* Preserve the opaque light model menu's existing stroke and lift. */
   --ds-shadow-model-menu:
@@ -448,6 +477,10 @@
   --text-lg-plus: calc(18px * var(--font-scale));
   --text-xl: calc(20px * var(--font-scale));
   --text-2xl: calc(28px * var(--font-scale));
+
+  /* Below the ramp's floor: the composer chip's extension monogram (TS / MD /
+     ZIP) sits in a 16px badge, where one more step down would overflow the box. */
+  --text-4xs: calc(8.5px * var(--font-scale));
 
   --font-weight-normal: 400;
   --font-weight-medium: 500;

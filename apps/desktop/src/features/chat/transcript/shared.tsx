@@ -429,22 +429,48 @@ export function ToolActionIcon({ action }: { action: ToolAction }) {
 /** Actions whose path/url argument makes sense to preview in the panel. */
 export const PREVIEWABLE_ACTIONS = new Set<ToolAction>(["read", "write", "edit", "fetch"]);
 
-export function fileChipIcon(name: string, kind?: "image" | "file") {
+/** The file family a leaf name reads as; pairs the chip with its type hue. */
+export type FileChipKind = "image" | "code" | "archive" | "sheet" | "audio" | "video" | "file";
+
+export function fileChipKind(name: string, kind?: "image" | "file"): FileChipKind {
   if (kind === "image" || /\.(avif|bmp|gif|heic|jpe?g|png|tiff?|webp)$/i.test(name)) {
-    return IconImage;
+    return "image";
   }
   if (
     /\.(cjs|css|go|html?|java|js|json|jsx|kt|mjs|php|py|rb|rs|sh|sql|svelte|swift|toml|ts|tsx|vue|ya?ml)$/i.test(
       name,
     )
   ) {
-    return IconCode;
+    return "code";
   }
-  if (/\.(7z|bz2|gz|jar|rar|tar|zip)$/i.test(name)) return IconArchive;
-  if (/\.(csv|ods|xls|xlsx)$/i.test(name)) return IconSheet;
-  if (/\.(flac|m4a|mp3|ogg|wav)$/i.test(name)) return IconAudio;
-  if (/\.(avi|mkv|m4v|mov|mp4|webm)$/i.test(name)) return IconVideo;
-  return IconFileText;
+  if (/\.(7z|bz2|gz|jar|rar|tar|zip)$/i.test(name)) return "archive";
+  if (/\.(csv|ods|xls|xlsx)$/i.test(name)) return "sheet";
+  if (/\.(flac|m4a|mp3|ogg|wav)$/i.test(name)) return "audio";
+  if (/\.(avi|mkv|m4v|mov|mp4|webm)$/i.test(name)) return "video";
+  return "file";
+}
+
+function fileChipGlyph(kind: FileChipKind) {
+  switch (kind) {
+    case "image":
+      return IconImage;
+    case "code":
+      return IconCode;
+    case "archive":
+      return IconArchive;
+    case "sheet":
+      return IconSheet;
+    case "audio":
+      return IconAudio;
+    case "video":
+      return IconVideo;
+    default:
+      return IconFileText;
+  }
+}
+
+export function fileChipIcon(name: string, kind?: "image" | "file") {
+  return fileChipGlyph(fileChipKind(name, kind));
 }
 
 /** Compact leaf-name chip matching the composer file node (D320). */
@@ -472,7 +498,8 @@ export function FileRefChip({
   column?: number;
 } & SourcePositionProps) {
   const { t } = useTranslation();
-  const Icon = fileChipIcon(name, kind);
+  const family = fileChipKind(name, kind);
+  const Icon = fileChipGlyph(family);
   const { fileMenu, openFileMenu, closeFileMenu } = useChatFileMenu();
   const html = isHtmlFilePath(path) || isHtmlFilePath(name);
   return (
@@ -481,6 +508,7 @@ export function FileRefChip({
         type="button"
         className="composer-chip chat-file-chip"
         {...position}
+        data-kind={family}
         title={`${html ? t("chat.previewUrl") : t("chat.openFile")} — ${path}`}
         aria-label={`${name} — ${path}`}
         onClick={() => onOpen(path, undefined, mimeType, { line, column })}
@@ -531,6 +559,7 @@ function SessionChip({ sessionId, fallbackName, ...position }: {
       className="composer-chip chat-file-chip"
       {...position}
       data-action="open-session-reference"
+      data-kind="session"
       data-session-id={sessionId}
       title={t("chat.sessionReferenceOpen", { title: name })}
       aria-label={label}

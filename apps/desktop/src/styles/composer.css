@@ -436,45 +436,125 @@
   cursor: text;
 }
 
-/* Atomic inline attachment chip inside the editable draft. */
+/* Atomic inline attachment chip inside the editable draft: an outline tag.
+   One fixed hue per node type (tokens.css) carries the 5% fill, the 42% ring,
+   the badge and the hover ink, so a draft mixing files, folders, images,
+   skills, subagents and sessions reads by type before the label is read
+   (#2978). */
 .composer-chip {
+  --chip-hue: var(--ds-chip-hue-doc);
   display: inline-flex;
   max-width: min(100%, 240px);
-  height: 20px;
+  height: 21px;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   margin: 0 2px;
-  border-radius: var(--radius-md);
-  padding: 0 4px 0 6px;
-  background: var(--ds-tile-deep);
+  border-radius: var(--radius-2xs);
+  padding: 0 3px 0 5px;
+  background: color-mix(in oklab, var(--chip-hue) 5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 42%, transparent);
   color: var(--ds-text-secondary);
-  font-size: var(--text-xs-plus);
-  line-height: var(--leading-compact);
+  font-size: var(--text-sm);
+  line-height: var(--leading-none);
   vertical-align: middle;
   white-space: nowrap;
   user-select: none;
   -webkit-user-select: none;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+/* The hue names the node's type, never its state. Every kind maps to one token;
+   a plain document — and any kind the editor has not learned yet — keeps the
+   neutral doc hue the rule above sets. */
+.composer-chip[data-kind="dir"] {
+  --chip-hue: var(--ds-chip-hue-dir);
+}
+
+.composer-chip[data-kind="code"] {
+  --chip-hue: var(--ds-chip-hue-code);
+}
+
+.composer-chip[data-kind="archive"] {
+  --chip-hue: var(--ds-chip-hue-archive);
+}
+
+.composer-chip[data-kind="sheet"] {
+  --chip-hue: var(--ds-chip-hue-sheet);
+}
+
+/* Stills, audio and video are one media family: three media glyphs already
+   separate them, and a fourth hue would only add noise. */
+.composer-chip[data-kind="image"],
+.composer-chip[data-kind="audio"],
+.composer-chip[data-kind="video"] {
+  --chip-hue: var(--ds-chip-hue-media);
+}
+
+.composer-chip[data-kind="skill"] {
+  --chip-hue: var(--ds-chip-hue-skill);
+}
+
+.composer-chip[data-kind="agent"] {
+  --chip-hue: var(--ds-chip-hue-agent);
+}
+
+.composer-chip[data-kind="session"] {
+  --chip-hue: var(--ds-chip-hue-session);
+}
+
+/* A plugin mark — and the plugin fold — read as authored text, not a file, so
+   they keep the neutral plugin hue the design gives them instead of accent. */
+.composer-chip[data-kind="plugin"],
+.composer-chip[data-kind="fold"] {
+  --chip-hue: var(--ds-chip-hue-plugin);
 }
 
 .composer-chip[data-action="expand-text-reference"] {
   cursor: pointer;
 }
 
-.composer-chip[data-action="expand-text-reference"]:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ds-accent) 72%, transparent);
-  outline-offset: 1px;
-}
-
-/* A plugin mark: text the plugin sends in its place, not a file. */
-.composer-chip[data-plugin-mark] {
-  background: color-mix(in oklab, var(--ds-accent) 14%, var(--ds-tile-deep));
+/* Hover raises the ring to 74% of the same hue and lets the label read at full
+   ink; the fill and the hue stay put, so hover never reads as another type. */
+.composer-chip:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 74%, transparent);
   color: var(--ds-text-primary);
 }
 
+/* Keyboard focus — and a chip whose remove button holds focus — draws a 2px
+   ring in the chip's own hue instead of the neutral accent ring. */
+.composer-chip[data-action="expand-text-reference"]:focus-visible,
+.composer-chip:focus-within {
+  outline: 2px solid color-mix(in oklab, var(--chip-hue) 55%, transparent);
+  outline-offset: 1px;
+}
+
+/* The badge carries the hue: a family glyph at 13px, or the extension monogram
+   a file wears in its place. The monogram may grow past the 16px box so a
+   three-letter extension (ZIP / XLS / TSX) never drops below the mono floor. */
 .composer-chip-icon {
   display: inline-flex;
+  width: 16px;
+  height: 16px;
   flex: 0 0 auto;
-  color: var(--ds-text-muted);
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-3xs);
+  color: var(--chip-hue);
+}
+
+.composer-chip-icon[data-mono] {
+  width: auto;
+  min-width: 16px;
+  padding: 0 2px;
+  font-family: var(--font-mono);
+  font-size: var(--text-4xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-none);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
 }
 
 .composer-chip-name {
@@ -482,12 +562,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: var(--font-weight-medium);
+}
+
+/* A positioned reference keeps its `(start:end)` suffix as a quieter mono run:
+   the file name stays the loudest part of the tag. */
+.composer-chip-extra {
+  margin-left: 1px;
+  color: var(--ds-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-3xs);
+  font-weight: var(--font-weight-normal);
 }
 
 .composer-chip-remove {
   display: inline-flex;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
@@ -500,8 +591,17 @@
 
 .composer-chip-remove:hover,
 .composer-chip-remove:focus-visible {
-  background: var(--ds-bg-hover);
-  color: var(--ds-text-primary);
+  background: color-mix(in oklab, var(--chip-hue) 18%, transparent);
+  color: var(--chip-hue);
+}
+
+/* These chips are chrome, not content: reduced motion keeps their state changes
+   legible without the fade. */
+@media (prefers-reduced-motion: reduce) {
+  .composer-chip,
+  .composer-chip-remove {
+    transition: none;
+  }
 }
 
 .composer-input::placeholder {
