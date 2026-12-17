@@ -281,7 +281,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts
       - id: changes
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const { planUI } = require('./scripts/pi-ui-paths.cjs')

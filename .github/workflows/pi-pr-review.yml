@@ -37,7 +37,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - id: gate
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: await require('./scripts/pi-pr-review.cjs').prepare({ github, context, core })
       - uses: actions/upload-artifact@v7
@@ -82,7 +82,7 @@ jobs:
           name: pi-review-input
           path: ${{ runner.temp }}
       - id: model
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: await require('./scripts/pi-review-report.cjs').prepareStage(core, process.env.STAGE, process.env.RUNNER_TEMP)
       - uses: Tioit-Wang/pi-agent-action/base-action@v1
@@ -102,7 +102,7 @@ jobs:
           prompt_file: ${{ runner.temp }}/task.txt
       - name: Record findings and measured usage even on failure
         if: ${{ !cancelled() }}
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         env:
           STARTED_AT: ${{ steps.model.outputs.started_at }}
           CONCLUSION: ${{ steps.pi.outputs.conclusion }}
@@ -142,7 +142,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/reports
       - id: model
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const path = require('node:path').join(process.env.RUNNER_TEMP, 'reports')
@@ -164,7 +164,7 @@ jobs:
           prompt_file: ${{ runner.temp }}/reports/summary.txt
       - name: Recheck the head and publish the advisory review
         if: ${{ !cancelled() && steps.model.outcome == 'success' }}
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         env:
           PR_NUMBER: ${{ needs.gate.outputs.number }}
           BASE_SHA: ${{ needs.gate.outputs.base }}
