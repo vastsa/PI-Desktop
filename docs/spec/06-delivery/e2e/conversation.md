@@ -1547,19 +1547,26 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 
 ## E2E-088: Composer Agent/PTC/Plan/Goal chip updates the session
 
-- **Preconditions**: Chat route active; a session selected.
-- **Steps**: 1) Click the left-of-input Composer mode chip to enter Plan. 2)
-  Send a prompt that would normally require Write/Edit and observe behavior. 3)
-  Click the same Composer chip to return to Agent. 4) Begin a turn and try to
-  toggle mode mid-run or while a pending Plan approval is visible.
-- **Expected**: The Composer chip updates the active session `mode` (Plan and
-  Goal hard-deny Write/Edit and plugin tools while Bash follows the selected
-  permission mode; Agent allows its normal tools per permission settings). The
-  chip is disabled while a turn or active pending approval exists and re-enables
-  after the session returns idle/planning. No top-bar mode control is rendered.
-- **Specs linked**: `04-ux/08-component-spec.md` (§2, §11),
-  `03-runtime/03-tools-and-permissions.md` (§10),
-  `03-runtime/04-data-storage.md` (§8)
+- **Preconditions**: Select an idle local Agent session in a test workspace.
+  Use an offline provider fixture that records declarations and can pause a turn.
+- **Steps**:
+  1. Open the Composer mode chip, choose PTC and read back the session. Send a
+     file-read prompt. Inspect the provider request and the expanded script.
+  2. Switch back to Agent and repeat the read. While the reply is in flight,
+     select Plan. Finish the reply and wait for the configuration to settle.
+  3. Request a change in Plan. Try the picker while a Plan proposal is pending,
+     reject it, then choose Goal and send an objective.
+- **Expected**: The chip and the saved session both show `ptc` after step 1.
+  The provider gets `codemode`, not direct Read, Write, Edit or Bash. Read
+  appears under the script. Agent offers direct Read again. Selecting Plan
+  during the Agent reply stages the next turn without changing the active one.
+  Plan denies Write/Edit. The pending approval disables the picker until
+  resolved. Goal starts a staged run without a proposal; the input returns to
+  Agent and the run keeps its own controls. There is no top-bar mode picker.
+- **Specs linked**: [Composer, §11](../../04-ux/08-component-spec.md),
+  [tool routing, §2.3 and §10](../../03-runtime/03-tools-and-permissions.md),
+  [storage](../../03-runtime/04-data-storage.md),
+  [E2E-1178: routing and approval](tools-and-workspace.md#e2e-1178-ptc-routing-approval-and-partial-execution)
 - **Acceptance**: C, E
 - **Milestone**: M2
 - **Status**: Draft

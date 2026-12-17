@@ -1081,23 +1081,22 @@ not inherit this exception.
 
 Before generic permission evaluation, host-core applies the mode policy:
 
-- Plan and Goal allow `Read`, `Glob`, `Grep`, `BrowserPreview`, `Bash`, and the
-  kind's submit tool (`SubmitPlan` / `SubmitGoal`) as applicable to the live
-  planning state.
-- Plan and Goal deny `Write`, `Edit`, every plugin tool, and unknown tools under
-  all permission modes and grants. The host reads the session's **durable** mode
-  for this check, so a sidecar claiming `agent` in `tools.execute` cannot widen
-  it, and the `*_IN_PLAN` error codes are shared by both kinds.
-- Plan and Goal `Bash` follows the resolved permission mode: `ask` and
-  `accept-edits`
-  emit `permissions.request`; `auto` executes without confirmation and may
+- Plan permits `Read`, `Glob`, `Grep`, `BrowserPreview`, `Bash` and plugin
+  actions declared plan-safe. Only Plan accepts a new proposal via `SubmitPlan`.
+- The Host resolves policy from the durable session, snapshot and claimed
+  stage. Contract policy denies `Write`, `Edit`, unsafe plugin actions and
+  unknown tools regardless of grants or the sidecar's `mode` field. A Goal
+  run follows its stage policy; the shipped `work` stage uses Agent policy.
+- In Plan, `Bash` follows the resolved permission mode: `ask` and
+  `accept-edits` emit `permissions.request`; `auto` runs without confirmation and may
   mutate. The host re-resolves the effective shell ID/dialect and requires the
   exact `expectedCommandShellId` and `expectedCommandShellDialect` before
   permission evaluation and again before spawn; it streams stdout/stderr
   separately. A configured shell may fall back to the first available platform
   shell before the turn pin is created, but execution never changes shell
   after the pin.
-- Agent applies the normal registered-tool and permission policy.
+- Agent and builtin PTC apply the normal registered-tool and permission policy
+  to each call. A PTC script does not receive a blanket grant.
 
 The visible tool list is not the security boundary; a forged RPC call is
 authorized by this host-side matrix.

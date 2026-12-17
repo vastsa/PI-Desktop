@@ -422,13 +422,12 @@ received the reply. A verdict the sidecar itself reported (for example
 
 ### 5.5 Plan and Goal checkpoint approval
 
-Contract approval is separate from a tool permission. Plan and Goal share this
-whole surface; `kind` is the only discriminator (**D198**). The renderer receives
-the
-host-written artifact metadata from the same Agent and resolves it through
-typed preload IPC; it never changes the session mode optimistically. Contract
-entry
-and submission remain Agent/host operations, not renderer preload methods.
+Contract approval is separate from a tool permission. Plan and stored legacy
+Goal approvals share this surface; `kind` distinguishes them (**D198**).
+New Goal input starts a staged run instead. The renderer receives Host-written
+artifact metadata and resolves the proposal through typed preload IPC. It
+does not optimistically approve a mode transition. Contract entry and
+submission remain Agent/Host operations, not renderer preload methods.
 
 ```ts
 type PlanningState = "inactive" | "planning" | "awaiting_approval";
