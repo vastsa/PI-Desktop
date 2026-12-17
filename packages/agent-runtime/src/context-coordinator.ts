@@ -16,6 +16,7 @@ import { CODEX_USER_TAIL_SHAPE } from "./compaction-tail.js";
 
 type Input = { messages: AgentMessage[]; reason: ContextStrategyRequest["reason"] };
 type Projection = { messages: AgentMessage[]; summary?: string };
+type BudgetFor = (messages: AgentMessage[], basis: "history" | "projection") => ContextBudget;
 type Policy = {
   checkpointDetails?: { retainedTailShape?: typeof CODEX_USER_TAIL_SHAPE };
   project(input: Input, signal?: AbortSignal): Promise<Projection>;
@@ -45,6 +46,9 @@ type Registration = {
 
 export class ContextCoordinator {
   readonly id: string;
+  private readonly host: RuntimeHost;
+  private readonly sessionId: string;
+  private readonly budgetFor: BudgetFor;
   private readonly policy: Policy;
   private readonly registrations: Registration[] = [];
   private readonly lifetime = new AbortController();
@@ -54,8 +58,10 @@ export class ContextCoordinator {
   private prompt?: string;
   private sealed = false;
 
-  constructor(id: string | undefined, private readonly host: RuntimeHost, private readonly sessionId: string,
-    private readonly budgetFor: (messages: AgentMessage[]) => ContextBudget) {
+  constructor(id: string | undefined, host: RuntimeHost, sessionId: string, budgetFor: BudgetFor) {
+    this.host = host;
+    this.sessionId = sessionId;
+    this.budgetFor = budgetFor;
     this.id = id ?? DEFAULT_CONTEXT_STRATEGY;
     const builtin = builtinPolicies.get(this.id);
     this.policy = builtin ?? {
@@ -148,7 +154,7 @@ export class ContextCoordinator {
     const registration = this.active;
     if (!registration) throw new Error("CONTEXT_COMPACTION_FAILED: selected strategy unavailable; check Conversation settings");
     const { definition, pluginId, strategyId } = registration;
-    const budget = this.budgetFor(messages);
+    const budget = this.budgetFor(messages, "history");
     const stop = AbortSignal.any([this.lifetime.signal, this.lifecycle.signal, ...(signal ? [signal] : [])]);
     const manual = reason === "manual";
     const units = contextUnits(messages, manual);
@@ -171,7 +177,9 @@ export class ContextCoordinator {
             content: `Context strategy guidance (plugin):\n${JSON.stringify(this.prompt)}`,
           });
         }
-        if (this.budgetFor(result.messages).tokens >= budget.hardLimit) throw new LocalRequestError("context-validation");
+        const projected = plan.operations.length || (this.prompt && !manual)
+          ? this.budgetFor(result.messages, "projection") : budget;
+        if (projected.tokens >= budget.hardLimit) throw new LocalRequestError("context-validation");
         await resources.commit();
         return result;
       }, stop, TRUSTED_EXTENSION_HANDLER_TIMEOUT_MS);

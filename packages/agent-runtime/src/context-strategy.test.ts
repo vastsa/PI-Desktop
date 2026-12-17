@@ -24,6 +24,7 @@ afterEach(async () => {
 
 async function fixture(options: {
   source?: string; tool?: boolean; failStorage?: boolean; retry?: boolean; onSystemWrite?: () => void;
+  history?: UiMessage[];
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "pi-strategy-"));
   const entry = join(root, "strategy.ts");
@@ -73,7 +74,7 @@ async function fixture(options: {
       },
       onNotification: () => () => {},
     },
-    sessionId: "fixture", projectPath: root, mode: "agent", thinkingLevel: "off", history,
+    sessionId: "fixture", projectPath: root, mode: "agent", thinkingLevel: "off", history: options.history ?? history,
     provider: {
       id: "fixture", name: "Fixture", apiKey: "", authKind: "none", modelId: "fixture",
       baseUrl: `http://127.0.0.1:${address.port}/v1`, supportsReasoning: false, supportedThinkingLevels: ["off"],
@@ -255,6 +256,26 @@ it("reuses a projected request across transport retries", async () => {
   await runtime.prompt("Retry this");
   expect(run.requests).toHaveLength(2);
   expect(run.requests.every((request) => request.includes("NOTES-1-request"))).toBe(true);
+});
+
+it("recounts a shortened prefix instead of charging the retained reply's original usage", async () => {
+  const run = await fixture({
+    history: history.map((row, index) => {
+      if (index === 0) return { ...row, content: "old history ".repeat(40_000) };
+      if (index !== 3) return row;
+      return { ...row, usage: { inputTokens: 125_000, outputTokens: 10, totalTokens: 125_010 } };
+    }),
+    source: `pi.registerContextStrategy({id: "notes", project(request) {
+      const ids = request.entries.filter(entry => entry.removable).slice(0, 2).map(entry => entry.id);
+      return { operations: [{ kind: "omit", ids }] };
+    }});`,
+  });
+  const runtime = await run.start(selected);
+  await runtime.prompt("Continue after shortening");
+  expect(run.requests).toHaveLength(1);
+  expect(run.requests[0]).not.toContain("old history");
+  expect(run.requests[0]).toContain("second reply");
+  expect(run.requests[0]).toContain("Continue after shortening");
 });
 
 it("stops at a failed tool continuation without dispatching a second request", async () => {

@@ -305,6 +305,7 @@ export type TrustedExtensionRunnerOptions = {
 };
 
 export class TrustedExtensionRunner {
+  private readonly options: TrustedExtensionRunnerOptions;
   private readonly bridge: TrustedExtensionBridge;
   private readonly loaded = new Map<string, LoadedExtension>();
   private readonly diagnostics = new Map<string, TrustedExtensionDiagnostic>();
@@ -316,7 +317,8 @@ export class TrustedExtensionRunner {
   private readonly lifecycle = new HandlerLifecycle();
   private readonly processes = new Set<Promise<ExtensionExecResult>>();
 
-  constructor(private readonly options: TrustedExtensionRunnerOptions) {
+  constructor(options: TrustedExtensionRunnerOptions) {
+    this.options = options;
     this.bridge = options.bridge;
   }
 

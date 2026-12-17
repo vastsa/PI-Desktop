@@ -230,7 +230,6 @@ import {
   type RuntimeProviderConfig,
 } from "./provider-binding.js";
 import {
-  contextBudgetFor,
   automaticCompactionThresholdFor,
   contextBudgetLimitsFor,
   retainedUserMessageBudget,
@@ -2070,7 +2069,7 @@ export class DesktopAgentRuntime {
     this.projectInstructionUpdates.reset(opts.projectInstructions);
     this.projectMemory = opts.projectMemory?.trim() || undefined;
     this.compactionEnabled = compactionEnabled(opts.compactionSettings);
-    this.coordinator = new ContextCoordinator(opts.contextStrategy, opts.host, opts.sessionId, (messages) => this.contextBudget(messages));
+    this.coordinator = new ContextCoordinator(opts.contextStrategy, opts.host, opts.sessionId, this.contextBudget.bind(this));
     this.compactionStrategy = opts.contextStrategy ? "summary" : resolveCompactionStrategy(opts.compactionStrategy);
 
     this.rebuildToolCatalog();
@@ -2172,6 +2171,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         this.inFlightContextEstimate = estimateContextTokens(
           context.messages ?? [],
           m,
+          this.coordinator.usesCheckpoints ? "history" : "projection",
         );
         // A new model request starts a new transport streak: the evidence that
         // justified a rebuild does not carry into the next request (issue #234).
@@ -7483,15 +7483,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.setAgentTools(this.activeTools());
   }
 
-  private contextBudget(messages: AgentMessage[]): ContextBudget {
-    const budget = contextBudgetFor(this.model, messages);
+  private contextBudget(messages: AgentMessage[], basis: "history" | "projection" = "history"): ContextBudget {
+    const budget = contextBudgetLimitsFor(this.model);
     // Calibration learns from message usage; the output-cap estimator adds the
     // active system prompt and tool schemas that the provider also receives.
     // Taking the larger full-request estimate avoids double-counting overhead
     // once unanchored calibration has learned it, while keeping that overhead as
     // a hard floor before the first usable sample.
     const calibratedMessageTokens = this.contextCalibration.correct(
-      estimateContextTokens(messages, this.model),
+      estimateContextTokens(messages, this.model, basis),
     );
     const requestTokens = estimateOutputCapInputTokens(
       {

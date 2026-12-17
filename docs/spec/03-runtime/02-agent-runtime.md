@@ -546,7 +546,9 @@ inline automatic checkpoints at 90% of the derived `hardLimit` and accept
 instead projects each logical request, including the first and tool follow-ups,
 using the plan contract in `07-plugins/16-trusted-extensions.md` §5.1. The host
 journals originals, validates the projection and checks the effective budget
-again after dynamic context contributions. Transport retries reuse the projection;
+again after dynamic context contributions. A plan that changes the prefix is
+recounted without the original replies' usage anchors, which measured a different
+request. Stored usage and billing records are unchanged. Transport retries reuse the projection;
 plugin projections do not participate in idle cache warming. Explicit manual
 compaction goes through the same coordinator and host checkpoint writer.
 
