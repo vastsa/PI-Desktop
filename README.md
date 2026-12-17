@@ -234,12 +234,12 @@ Or you can turn it into:
 
 ---
 
-## Three ways to work
+## Built-in modes
 
 <table>
 <tr>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
 
 ### Agent
 
@@ -251,7 +251,19 @@ Best for day-to-day development.
 
 </td>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
+
+### PTC
+
+**Batch tool calls in a script.**
+
+The agent can filter many files in a sandbox and return only the results you need. Each call keeps its permission checks.
+
+[Try `/ptc-mode`](docs/guide/ptc.md)
+
+</td>
+
+<td width="25%" valign="top">
 
 ### Plan
 
@@ -263,13 +275,13 @@ Best for refactors and high-risk changes.
 
 </td>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
 
 ### Goal
 
 **Define the outcome. Let the agent choose the path.**
 
-Lock the objective and acceptance criteria, then let the agent drive execution.
+Send an objective. The agent works in stages and reports evidence before finishing.
 
 Best for complex and long-running tasks.
 
@@ -571,7 +583,7 @@ Choose a local repository
 
 **Start working**
 
-Agent / Plan / Goal
+Agent / PTC / Plan / Goal
 
 </td>
 

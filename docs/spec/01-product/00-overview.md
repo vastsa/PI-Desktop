@@ -32,8 +32,9 @@ PI-Desktop =
 6. Ship as a global product with English as default language
 7. Let the same Agent inspect a task, submit a structured Plan, and continue in
    Agent only after a separate user approval
-8. Let the same Agent negotiate an approved Goal contract and then pursue its
-   acceptance criteria autonomously in Agent mode
+8. Start a staged Goal run when the user sends an objective. The shipped work
+   stage requires completion evidence, not a Plan approval. Existing Goal
+   approvals belong to the legacy workflow.
 9. Make project sessions, imports, extensions, and scheduled prompts practical
    for daily local work
 10. Synchronize explicitly selected portable configuration through a
@@ -66,9 +67,9 @@ PI-Desktop =
 1. Launch PI-Desktop
 2. Configure provider/API key
 3. Open a project workspace
-4. Create a session and send a task
+4. Create a session
 5. Choose Agent for direct tools, PTC for scripted tasks, Plan for a proposal,
-   or Goal for a staged objective
+   or Goal for a staged objective, then send the task
 6. In Plan, approve or reject the checkpoint and choose the execution permission mode
 7. Approve local tool execution when required
 8. Review diffs, command output in the transcript, browser previews, and files in the work panel

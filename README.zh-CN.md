@@ -235,12 +235,12 @@ PI-Desktop 可以只是一个 Coding Agent。
 
 ---
 
-## 三种工作方式
+## 工作方式
 
 <table>
 <tr>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
 
 ### Agent
 
@@ -252,7 +252,19 @@ PI-Desktop 可以只是一个 Coding Agent。
 
 </td>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
+
+### PTC
+
+**工具脚本**
+
+PTC 通过沙盒脚本调用任务工具，每次调用仍遵循智能体的权限与审批规则。
+
+[`/ptc-mode` (English)](docs/guide/ptc.md)
+
+</td>
+
+<td width="25%" valign="top">
 
 ### Plan
 
@@ -264,7 +276,7 @@ PI-Desktop 可以只是一个 Coding Agent。
 
 </td>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
 
 ### Goal
 
@@ -572,7 +584,7 @@ Execution
 
 **开始工作**
 
-Agent / Plan / Goal
+Agent / PTC / Plan / Goal
 
 </td>
 

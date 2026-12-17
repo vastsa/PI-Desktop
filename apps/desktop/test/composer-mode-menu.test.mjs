@@ -9,7 +9,7 @@ import { slotSsr } from "./helpers/slot-ssr.mjs";
  * one state per click, so reaching Goal from Agent took two clicks and the two
  * other modes were never on screen; a row of three always-visible options fixed
  * the clicks but cost the toolbar a wide cluster. The chip names the committed
- * mode only, and the menu lists the three modes with their check marks.
+ * mode only, and the menu lists the available modes with their check marks.
  */
 
 const modePicker = await readComposerModule("ComposerModePicker.tsx");

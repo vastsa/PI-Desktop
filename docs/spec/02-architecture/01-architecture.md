@@ -64,7 +64,8 @@ not pass through Rust host-core or the agent sidecar (D120 / ADR 0022).
 - workspace path enforcement
 - builtin tool execution
 - permission policy evaluation
-- durable session mode resolution (`agent | plan`)
+- durable [session mode](../03-runtime/10-session-state-machine.md) resolution
+  for Agent, PTC, Plan, Goal and user definitions
 - plan approval records, requests, and atomic Plan → Agent transition
 - plugin install/registry/lifecycle services
 - sqlite adapters / secure storage glue
@@ -127,10 +128,10 @@ specified but unscheduled.
 4. UI renders text deltas
 5. On tool call:
  5.1 pi requests tool execution via host bridge
-  5.2 Rust resolves the durable session mode and evaluates the authoritative
-      tool policy (including PTC's Agent policy or the active stage) before permission modes
-  5.3 UI confirms if required, including a separate Plan/Goal approval request and
-      the selected shell identity for Bash
+ 5.2 Rust resolves the durable session mode and evaluates the authoritative
+     tool policy (including PTC's Agent policy or the active stage) before permission modes
+ 5.3 UI confirms if required, showing the selected shell identity for Bash.
+     Plan submission has a separate approval. New Goal runs use stage gates.
  5.4 Rust resolves the durable session's project and executes the tool in that
      workspace sandbox (never whichever sidebar tab is currently active)
  5.5 result returns to pi runtime
