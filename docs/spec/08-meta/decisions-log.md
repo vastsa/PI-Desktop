@@ -5555,9 +5555,9 @@ See ADR 0344.
   their glyph. In the draft, a positioned reference keeps
   its `(start:end)` suffix as a dimmer mono run instead of folding the range
   into the label's single weight; a sent chip is the leaf name only. A new
-  `--text-4xs` (8.5px) step exists only for
-  this monogram; the monogram box may grow past 16px so three letters never
-  shrink below it, and message chips re-scale it to `--text-3xs`.
+  `--text-4xs` (8.5px) step exists only for the draft's
+  monogram; the monogram box may grow past 16px so three letters never
+  shrink below it, and sent-message chips re-scale it to `--text-3xs`.
 - A folder reference is not a text chip: it keeps its two-line
   `DirectoryReferenceCard` above the draft and the message text, marked
   `data-kind="dir"`, and wears the same outline states in the folder hue, with

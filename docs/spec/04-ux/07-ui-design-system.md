@@ -399,7 +399,7 @@ All font sizes come from the `--text-*` ramp defined in the `@theme` block of `s
 
 | Token | Size | Usage |
 |---|---|---|
-| `--text-4xs` | 8.5px | Below the ramp's floor: the draft/transcript node tag's extension monogram badge only (`#2978`) |
+| `--text-4xs` | 8.5px | Below the ramp's floor: the **draft** node tag's extension monogram badge only (`#2978`); sent-message monograms use `--text-3xs` |
 | `--text-3xs` | 10.5px | Smallest chrome (kbd hints); the node tag's `(start:end)` range suffix |
 | `--text-xs` (alias `--text-2xs`) | 11px | Timestamps, badges, tool status |
 | `--text-xs-plus` | 11.5px | Muted metadata, menu subtitles |
