@@ -14,14 +14,34 @@ let cells = [];
 let cellIndex = 0;
 let pendingEffects = [];
 let renderRequested = false;
+let dispatches = 0;
+// Earlier mounts stay alive - their setters still work - until `__unmount`.
+let retired = [];
 
 /** Reset every cell and start a fresh mount. */
 export function __mount(hookFn) {
+  retired.push(cells);
   cells = [];
   cellIndex = 0;
   pendingEffects = [];
   renderRequested = false;
+  dispatches = 0;
   return __render(hookFn);
+}
+
+/**
+ * Unmount every component mounted since the last call: run each effect
+ * cleanup, as React does when a component leaves the tree.
+ */
+export function __unmount() {
+  for (const mounted of [...retired, cells]) {
+    for (const cell of mounted) {
+      if (typeof cell?.cleanup === "function") cell.cleanup();
+    }
+  }
+  retired = [];
+  cells = [];
+  pendingEffects = [];
 }
 
 /** Re-run the hook against the surviving cells; runs scheduled effect bodies. */
@@ -43,6 +63,15 @@ export function __renderRequested() {
   return renderRequested;
 }
 
+/**
+ * Every state setter call since the mount, including ones whose value matches
+ * the current state. React queues each of those on the hook until the
+ * component renders again, so a dispatch is a retained update, not a no-op.
+ */
+export function __dispatches() {
+  return dispatches;
+}
+
 export function useState(initial) {
   const index = cellIndex++;
   if (cells[index] === undefined) {
@@ -50,6 +79,7 @@ export function useState(initial) {
   }
   const cell = cells[index];
   const setState = (action) => {
+    dispatches++;
     const next = typeof action === "function" ? action(cell.value) : action;
     if (Object.is(next, cell.value)) return;
     cell.value = next;

@@ -30,13 +30,13 @@ test("automatic disclosure does not claim a reading position", () => {
   // transient hold, never a permanent disclosure choice - recording those
   // moments is what used to disable automatic folding for the pane's life.
   const claimBody = disclosure.match(
-    /const claim = useCallback\(\(\) => \{[\s\S]*?\n  \}, \[scope\.claim, syncReading\]\);/,
+    /const claim = useCallback\(\(\) => \{[\s\S]*?\n  \}, \[claimReading, scope\.claim\]\);/,
   )?.[0];
   assert.ok(claimBody, "the transient reading hold is missing");
   assert.doesNotMatch(claimBody, /choices\.set/);
   assert.match(
     disclosure,
-    /if \(!choice && previousDerived\.current && !derivedOpen && ownsReading\(\)\) setReading\(true\);/,
+    /if \(!choice && previousDerived\.current && !derivedOpen && ownsReading\(\)\) holdReading\(\);/,
   );
   const revealEffect = disclosure.match(
     /useLayoutEffect\(\(\) => \{\s*if \(revealRequest === undefined[\s\S]*?\n  \}, \[choices, key, scope\.reveal, revealRequest\]\);/,
@@ -202,13 +202,11 @@ test("a nested owner holds its own position and passes the hold outward", () => 
 
 test("a level's reading protection is restricted to its body and excludes its title toggle", () => {
   // Focus on the toggle header itself must not mark the level as 'reading'
-  // and force it open prematurely before click completes.
+  // and force it open prematurely before click completes. The hold only ever
+  // sees the body; transcript-reading-hold.test.mjs drives its behavior.
   assert.match(
     disclosure,
-    /const ownsReading = useCallback\(\s*\(\) => ownsReadingPosition\(bodyRef\.current\),\s*\[\],\s*\);/,
+    /const \{ reading, ownsReading, claimReading, holdReading \} = useReadingHold\(bodyRef\);/,
   );
-  assert.match(
-    disclosure,
-    /const syncReading = useCallback\(\s*\(\) => setReading\(ownsReadingPosition\(bodyRef\.current\)\),\s*\[\],\s*\);/,
-  );
+  assert.doesNotMatch(disclosure, /useReadingHold\(titleRef\)/);
 });
