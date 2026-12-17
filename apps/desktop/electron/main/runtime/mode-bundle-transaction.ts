@@ -2,14 +2,16 @@ import { createHash } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { link, mkdir, open, readdir, rename, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { MODE_BUNDLE_FILE, MODE_DOCUMENT_FILE, MODE_LIMITS } from "@pi-desktop/shared";
+import { isModeId, MODE_BUNDLE_FILE, MODE_DOCUMENT_FILE, MODE_LIMITS } from "@pi-desktop/shared";
 import {
-  errorMessage, inspectModeDirectory, inspectModeFile, invalid, readModeBytes,
+  bundleError, code, errorMessage, inspectModeDirectory, inspectModeFile, invalid, readModeBytes, statIfPresent,
   referencePath, sameEntry, sameVersion,
 } from "./mode-bundle-files";
 
 // Siblings of mode directories, never a journal supplied *by* a bundle.
 export const MODE_JOURNAL_PREFIX = ".mode-bundle-txn-";
+export const COPY_PREFIX = MODE_JOURNAL_PREFIX + "copy-";
+const copyJournal = (destination: string) => join(dirname(destination), COPY_PREFIX + basename(destination));
 const PREPARE = "prepare.json";
 const PENDING = "pending.json";
 const LINK_PROBE = "link-probe";
@@ -25,7 +27,7 @@ type Identity = Pick<Stats, "dev" | "ino">;
 type Image = Identity & { mode: number; mtimeMs: number; digest: string };
 type Entry = { reference: string; parent: Identity; before: Image | null; after: Image | null; keep: boolean };
 type Journal = { version: 1; directory: Identity; entries: Entry[] };
-export type BundleChange = { reference: string; before: Stats | undefined; text?: string; keep?: boolean };
+export type BundleChange = { reference: string; before: Stats | undefined; text?: string | Buffer; mode?: number; keep?: boolean };
 
 export class ModeBundleRecoveryError extends Error {
   readonly errorCode = "MODE_BUNDLE_UNREADABLE";
@@ -171,7 +173,10 @@ async function settle(dir: string): Promise<void> {
   await syncDirectory(dir);
 }
 
-async function clean(dir: string, info: Identity, journal?: Journal): Promise<void> {
+// Bind the private namespace to this directory, not just a recognizable name.
+const ownerMarker = (info: Identity) => `owner-${hash(JSON.stringify(identity(info)))}`;
+
+async function clean(dir: string, info: Identity, journal?: Journal, copy = false): Promise<void> {
   await checkDirectory(dir, info);
   if (!journal) {
     // A process can stop between creating the capability-probe link and removing it.
@@ -188,6 +193,7 @@ async function clean(dir: string, info: Identity, journal?: Journal): Promise<vo
   // Don't recursively remove arbitrary paths, even in the journal directory.
   for (const name of names) {
     if (name === SETTLED && journal) continue;
+    if (copy && name === ownerMarker(info)) continue;
     const slot = /^(new|old)-(0|[1-9][0-9]*)$/.exec(name);
     const index = slot ? Number(slot[2]) : MAX_ENTRIES;
     const expected = journal?.entries[index]?.[slot?.[1] === "old" ? "before" : "after"];
@@ -202,6 +208,7 @@ async function clean(dir: string, info: Identity, journal?: Journal): Promise<vo
   }
   await syncDirectory(dir);
   if (journal) await unlink(join(dir, SETTLED));
+  if (copy) await rmdir(join(dir, ownerMarker(info)));
   await syncDirectory(dir);
   await rmdir(dir);
   await syncDirectory(dirname(dir));
@@ -237,18 +244,56 @@ async function rollback(modeDir: string, dir: string, info: Identity, journal: J
   await settle(dir);
 }
 
-async function recover(modeDir: string): Promise<void> {
-  const dir = journalPath(modeDir);
+// Copy stages an entire tree inside a private sibling journal. Never follow
+// links, publish extra files or recursively unlink unexpected user additions.
+async function checkCopyTree(root: string, expected?: ReadonlySet<string>) {
+  const pending = [root];
+  const dirs: string[] = [];
+  const allowed = new Set<string>();
+  for (const file of expected ?? []) {
+    for (let dir = dirname(file); dir !== root; dir = dirname(dir)) allowed.add(dir);
+  }
+  while (pending.length) {
+    const dir = pending.pop()!;
+    if (dirs.length > MODE_LIMITS.bundleFiles * MODE_LIMITS.bundlePathChars || !await inspectModeDirectory(dir)) throw invalid("invalid copy directory");
+    dirs.push(dir);
+    for (const item of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, item.name);
+      if (item.isDirectory() && (!expected || allowed.has(path))) pending.push(path);
+      else if (!item.isFile() || !expected?.has(path)) throw invalid("unexpected file in staged mode copy");
+    }
+  }
+  if (!expected) for (const dir of dirs.reverse()) await rmdir(dir);
+}
+
+async function recover(modeDir: string, copy = false): Promise<void> {
+  const dir = copy ? copyJournal(modeDir) : journalPath(modeDir);
+  if (copy) modeDir = join(dir, "bundle");
   const info = await inspectModeDirectory(dir);
   if (!info) return;
+  if (copy && !await inspectModeDirectory(join(dir, ownerMarker(info)))) {
+    // Exited just after mkdir or just before rmdir. Never adopt nonempty directories.
+    if ((await readdir(dir)).length) throw invalid("unrecognized mode copy journal");
+    await rmdir(dir);
+    return;
+  }
   const pending = await readModeBytes(join(dir, PENDING), MAX_LOG_BYTES);
   const settled = await readModeBytes(join(dir, SETTLED), MAX_LOG_BYTES);
   if (pending && settled) throw invalid("multiple mode bundle journal states");
   const manifest = pending ?? settled;
   const journal = manifest && decode(modeDir, manifest.bytes);
-  if (pending && journal) await rollback(modeDir, dir, info, journal);
-  else if (settled) await syncDirectory(dir); // The previous process may have exited directly after the rename.
-  await clean(dir, info, journal);
+  const staging = copy && await inspectModeDirectory(modeDir);
+  if (pending && journal) {
+    // A missing tree after rename means publication committed. The final
+    // destination may have changed since then; never use it for rollback.
+    if (copy && !staging) await settle(dir);
+    else await rollback(modeDir, dir, info, journal);
+  } else if (settled) await syncDirectory(dir);
+  if (staging) {
+    await checkDirectory(modeDir, journal?.directory ?? staging);
+    await checkCopyTree(modeDir);
+  }
+  await clean(dir, info, journal, copy);
 }
 
 const tails = new Map<string, Promise<void>>();
@@ -258,7 +303,10 @@ export function withRecoveredMode<T>(directory: string, use: () => Promise<T>): 
   const modeDir = resolve(directory);
   const key = caseKey(journalPath(modeDir));
   const task = (tails.get(key) ?? Promise.resolve()).then(async () => {
-    try { await recover(modeDir); } catch (error) { throw new ModeBundleRecoveryError(error); }
+    try {
+      await recover(modeDir);
+      if (isModeId(basename(modeDir))) await recover(modeDir, true);
+    } catch (error) { throw new ModeBundleRecoveryError(error); }
     return use();
   });
   const tail = task.then(() => undefined, () => undefined);
@@ -267,21 +315,28 @@ export function withRecoveredMode<T>(directory: string, use: () => Promise<T>): 
 }
 
 /** Must run inside withRecoveredMode. The original file is the byte-preserving backup. */
-export async function transactModeBundle(directory: string, changes: BundleChange[]): Promise<void> {
-  const modeDir = resolve(directory);
+export async function transactModeBundle(directory: string, changes: BundleChange[], operation: "edit" | "copy" = "edit"): Promise<void> {
+  const destination = resolve(directory);
+  const copy = operation === "copy";
+  const dir = copy ? copyJournal(destination) : journalPath(destination);
+  const modeDir = copy ? join(dir, "bundle") : destination;
   if (changes.length > MAX_ENTRIES) throw invalid("too many managed files in the mode bundle transaction");
   validateReferences(modeDir, changes);
-  if (!(await inspectModeDirectory(modeDir))) {
+  if (!copy && !(await inspectModeDirectory(modeDir))) {
     await mkdir(modeDir, { recursive: true });
     await syncDirectory(dirname(modeDir));
   }
-  const modeInfo = await inspectModeDirectory(modeDir);
-  if (!modeInfo) throw invalid("the mode directory disappeared");
-  const dir = journalPath(modeDir);
   await mkdir(dir, { mode: 0o700 });
   try {
     const info = await inspectModeDirectory(dir);
     if (!info) throw invalid("the mode bundle journal directory disappeared");
+    if (copy) {
+      await mkdir(join(dir, ownerMarker(info)));
+      await mkdir(modeDir);
+      await syncDirectory(dir);
+    }
+    const modeInfo = await inspectModeDirectory(modeDir);
+    if (!modeInfo) throw invalid("the mode directory disappeared");
     const journal: Journal = { version: 1, directory: identity(modeInfo), entries: [] };
     for (const [index, change] of changes.entries()) {
       const live = referencePath(modeDir, change.reference);
@@ -300,7 +355,7 @@ export async function transactModeBundle(directory: string, changes: BundleChang
       const parent = await inspectModeDirectory(parentPath);
       if (!parent || parent.dev !== info.dev) throw invalid(`${change.reference}: missing parent or different filesystem from the bundle journal`);
       await checkDirectory(dir, info);
-      const after = change.text === undefined ? null : await stage(join(dir, `new-${index}`), change.text, change.before?.mode ?? 0o666);
+      const after = change.text === undefined ? null : await stage(join(dir, `new-${index}`), change.text, change.before?.mode ?? change.mode ?? 0o666);
       journal.entries.push({ reference: change.reference, parent: identity(parent), keep: change.keep ?? false,
         before: former ? image(former.info, former.bytes) : null, after });
     }
@@ -338,10 +393,23 @@ export async function transactModeBundle(directory: string, changes: BundleChang
       const { entry, original, replacement, next } = await inspectState(modeDir, dir, journal, info, i);
       if (entry.keep ? !original : !replacement || !!next) conflict(entry);
     }
+    if (copy) {
+      await checkDirectory(modeDir, modeInfo);
+      await checkCopyTree(modeDir, new Set(changes.map(change => referencePath(modeDir, change.reference))));
+      const exists = () => bundleError("MODE_ALREADY_EXISTS", `the destination "${basename(destination)}" already exists`);
+      if (await statIfPresent(destination)) throw exists();
+      try {
+        await rename(modeDir, destination);
+      } catch (error) {
+        if (code(error) === "EEXIST" || code(error) === "ENOTEMPTY" || await statIfPresent(destination)) throw exists();
+        throw error;
+      }
+      await syncDirectory(dirname(destination));
+    }
     await settle(dir);
-    await clean(dir, info, journal);
+    await clean(dir, info, journal, copy);
   } catch (error) {
-    try { await recover(modeDir); } catch (recoveryError) {
+    try { await recover(destination, copy); } catch (recoveryError) {
       throw new ModeBundleRecoveryError(new AggregateError([error, recoveryError], `${errorMessage(error)}; ${errorMessage(recoveryError)}`));
     }
     throw error;

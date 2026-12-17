@@ -221,6 +221,8 @@ Settings must identify unreadable bundle files and refuse a whole-bundle save un
 
 A mode bundle save or removal is one recoverable operation. Before changing managed files, the catalog stages replacements and records file identities and digests in a private journal beside the mode directory. Publication requires same-volume hard links. On removal, retire the legacy entry before the YAML manifest so a shadow definition cannot become active. Before the next catalog read or write, roll back a pending operation or clean up a settled one. If a file was externally replaced or edited, preserve the conflicting files and backups and report the affected bundle as unavailable rather than load a mixed definition. Never remove unrelated files. This recovery is separate from a running workflow's output publication and does not rewrite its frozen snapshot.
 
+Copy stages all referenced files, templates, skills and the renamed manifest in a private sibling journal. A single directory rename publishes the verified tree. Before publication, interruption leaves the requested mode name free; the next catalog load or same-name retry rolls back the private copy. After publication, recovery cleans only the journal. Never merge into an existing destination or infer ownership from a missing manifest.
+
 Workspace artifact paths are relative and contain a `{runId}` directory. Snapshot
 paths also contain a `{revision}` segment. Gates run in the declared order.
 The registered `check:nonempty` check verifies that the artifact contains text.

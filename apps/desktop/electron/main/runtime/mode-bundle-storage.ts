@@ -257,13 +257,13 @@ async function syncPublishedDirectory(parent: string): Promise<void> {
   try {
     await syncDirectory(parent);
   } catch (error) {
-    // Publication already succeeded. Keep the file in the copy rollback list.
+    // The preference has already been published.
     console.warn("Could not sync mode directory after publication", code(error));
   }
 }
 
 /** Stage both paths; link publishes a new name without replacing a late arrival. */
-async function writeModeFile(target: FileTarget, content: string | Buffer, mode = 0o666): Promise<FileTarget> {
+async function writeModeFile(target: FileTarget, content: string, mode: number): Promise<void> {
   await assertUnchanged(target);
   const parent = dirname(target.path);
   await mkdir(parent, { recursive: true });
@@ -305,23 +305,17 @@ async function writeModeFile(target: FileTarget, content: string | Buffer, mode 
       }
     }
   }
-  // Linking and unlinking change ctime. Rollback needs the published version.
+  // Linking and unlinking change ctime, so check identity and content metadata.
   const published = await inspectModeFile(target.path);
   if (!published || !sameEntry(published, staged) || published.size !== staged.size || published.mtimeMs !== staged.mtimeMs) {
     throw invalid(`${target.reference}: published file changed`);
   }
   await syncPublishedDirectory(parent);
-  return { ...target, before: published };
 }
 
 /** Catalog-owned metadata, subject to the same path/link checks as documents. */
 export async function writeModePreference(dir: string, filename: string, content: string): Promise<void> {
   await writeModeFile(await inspectTarget(dir, filename), content, 0o600);
-}
-
-async function unlinkChecked(target: FileTarget): Promise<void> {
-  await assertUnchanged(target);
-  if (target.before) await unlink(target.path);
 }
 
 async function readWriteTarget(modeDir: string, reference: string, maxBytes: number = MODE_LIMITS.fileBytes) {
@@ -587,36 +581,12 @@ async function copyRecoveredModeBundle(fromDir: string, toDir: string, expectedL
 
   await addSkillFiles(fromDir, add);
   plan.set(MODE_BUNDLE_FILE, { bytes: renamedBytes, mode: file.info.mode });
-
-  // Reserve the destination with an exclusive mkdir. Publish the manifest last;
-  // on failure roll back only files that this copy created, not concurrent additions.
+  // Publish a complete directory, not a sequence of visible destination files.
   await assertUnchanged(manifest);
   if (legacy) await assertUnchanged(legacy);
   if (!(await inspectModeDirectory(parent))) throw invalid("the destination parent directory disappeared");
-  try {
-    await mkdir(toDir);
-  } catch (error) {
-    if (code(error) === "EEXIST") throw bundleError("MODE_ALREADY_EXISTS", `the destination "${copyId}" already exists`);
-    throw error;
-  }
-  const written: FileTarget[] = [];
-  try {
-    for (const [reference, { bytes, mode }] of plan) {
-      const target = { reference, path: referencePath(toDir, reference), before: undefined };
-      written.push(await writeModeFile(target, bytes, mode));
-    }
-  } catch (error) {
-    try {
-      for (const target of written.reverse()) {
-        await unlinkChecked(target);
-        await pruneEmptyParents(toDir, target.path);
-      }
-      await removeIfEmpty(toDir);
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], `mode copy failed: ${errorMessage(error)}; cleanup failed: ${errorMessage(cleanupError)}`);
-    }
-    throw error;
-  }
+  const changes = [...plan].map(([reference, { bytes, mode }]) => ({ reference, before: undefined, text: bytes, mode }));
+  await transactModeBundle(toDir, changes, "copy");
 }
 
 /** Preflight every managed path before unlinking; remove a legacy shadow before mode.yaml. */

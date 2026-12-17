@@ -143,6 +143,10 @@
    restores the previous managed files, a settled change stays applied, and
    the unrelated file is unchanged. Edit a managed file before recovery and
    verify the catalog reports a conflict instead of overwriting that edit.
+   Interrupt a duplicate during file publication and immediately before the
+   final directory rename. Reopen and retry the same name without manual
+   cleanup. After the rename, reopening must keep the entire copy. Verify
+   unrelated directories, concurrent user files and the source stay intact.
 4. From Agent and from a bundle, delegate a multiline expert request with a path
    restriction, append an instruction while running, then cancel. Verify the
    original request, separate coordinator context, write boundary and delivery

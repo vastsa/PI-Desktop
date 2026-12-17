@@ -56,7 +56,7 @@ import {
   writeLegacyMode,
   writeModeBundle,
 } from "./mode-bundle-storage";
-import { MODE_JOURNAL_PREFIX, ModeBundleRecoveryError, withRecoveredMode } from "./mode-bundle-transaction";
+import { COPY_PREFIX, MODE_JOURNAL_PREFIX, ModeBundleRecoveryError, withRecoveredMode } from "./mode-bundle-transaction";
 import {
   isBuiltinId, isOverrideFingerprint, isVersionedBuiltinSource, resolveBuiltinOverride, saveBuiltinChoice,
   withBuiltinSelection, type LegacyBuiltinDocument,
@@ -119,6 +119,21 @@ export async function readUserModeDocuments(dir: string = modeDefinitionsDir(), 
   });
   const documents: UserModeDocument[] = [];
   entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  // A crash before directory publication leaves no public entry to trigger
+  // recovery. Serialize cleanup with reads and copies of that same destination.
+  const present = new Set(entries.map(entry => entry.name));
+  const copies = entries.filter(entry => entry.isDirectory() && entry.name.startsWith(COPY_PREFIX));
+  for (const entry of copies.slice(0, MAX_USER_MODE_DIRECTORIES)) {
+    const id = entry.name.slice(COPY_PREFIX.length);
+    if (!isModeId(id) || present.has(id)) continue;
+    try {
+      await withRecoveredMode(join(dir, id), async () => {});
+    } catch (error) {
+      if (!(error instanceof ModeBundleRecoveryError)) throw error;
+      documents.push({ dirName: id, filePath: join(dir, id, MODE_DOCUMENT_NAME), source: "", templates: {},
+        bundle: { filePath: join(dir, id, MODE_BUNDLE_FILE), source: null, problem: error.message, subagents: [] } });
+    }
+  }
   const candidates = entries.filter(({ name }) => !name.startsWith(MODE_JOURNAL_PREFIX)
     && name !== ".availability" && (!ignoreBuiltins || name !== ".builtin-overrides"));
   for (const entry of candidates.slice(0, MAX_USER_MODE_DIRECTORIES)) {

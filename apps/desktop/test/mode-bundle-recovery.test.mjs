@@ -77,7 +77,8 @@ async function worker(root, operation, fault, breakpoint) {
     console.log(JSON.stringify(await service.catalog()));
   } else {
     try {
-      if (operation === "update") await service.writeBundle(id, bundle("Updated"));
+      if (operation === "copy") await service.copy(id, "duplicate");
+      else if (operation === "update") await service.writeBundle(id, bundle("Updated"));
       else await service.remove(id);
     } catch (error) {
       if (fault === "error" && hit && error.code === "EIO") return;
@@ -90,6 +91,56 @@ async function worker(root, operation, fault, breakpoint) {
 if (process.argv[2] === "--recovery-worker") {
   await worker(...process.argv.slice(3));
 } else {
+  for (const [fault, breakpoint] of [["exit-after", "link:main.md"], ["exit", "rename:duplicate"]]) {
+    test(`a copy interrupted at ${breakpoint} leaves the name free and a fresh process can retry`, async t => {
+      const { root, mode } = await fixture(t);
+      const copy = join(root, "duplicate");
+      await run(root, "copy", fault, 79, breakpoint);
+      await assert.rejects(fs.stat(copy), { code: "ENOENT" });
+      const listing = JSON.parse(await run(root, "catalog", "none", 0));
+      assert.equal(listing.modes.some(entry => entry.id === "duplicate"), false);
+      assert.deepEqual(await fs.readdir(root), [id]);
+      await run(root, "copy", "none", 0);
+      assert.equal(await fs.readFile(join(copy, "prompts/main.md"), "utf8"), bundle("Original").prompt);
+      assert.equal(await fs.readFile(join(copy, "agents/reviewer.md"), "utf8"), bundle("Original").agents["agents/reviewer.md"]);
+      assert.equal(await fs.readFile(join(mode, "mode.yaml"), "utf8"), bundle("Original").source);
+      assert.deepEqual((await fs.readdir(root)).sort(), ["duplicate", id]);
+    });
+  }
+
+  test("catalog discovery never cleans a directory by its copy prefix alone", async t => {
+    const { root } = await fixture(t);
+    const dir = join(root, ".mode-bundle-txn-copy-duplicate");
+    await fs.mkdir(dir);
+    await fs.writeFile(join(dir, "new-0"), "User file");
+    await (await catalog(root)).catalog();
+    assert.equal(await fs.readFile(join(dir, "new-0"), "utf8"), "User file");
+  });
+
+  test("an interrupted copy cannot erase external changes or occupy a user directory", async t => {
+    const { root } = await fixture(t);
+    await run(root, "copy", "exit", 79, "rename:duplicate");
+    const staged = join(root, ".mode-bundle-txn-copy-duplicate", "bundle", "prompts/main.md");
+    await fs.writeFile(staged, "External edit");
+    const target = join(root, "duplicate");
+    await fs.mkdir(target);
+    await fs.writeFile(join(target, "mine.txt"), "Keep");
+    const service = await catalog(root);
+    await assert.rejects(service.copy(id, "duplicate"));
+    assert.equal(await fs.readFile(staged, "utf8"), "External edit");
+    assert.deepEqual(await fs.readdir(target), ["mine.txt"]);
+    assert.equal(await fs.readFile(join(target, "mine.txt"), "utf8"), "Keep");
+  });
+
+  test("a committed copy survives exit before cleanup and cannot be overwritten", async t => {
+    const { root } = await fixture(t);
+    await run(root, "copy", "exit-after", 79, "rename:duplicate");
+    const service = await catalog(root);
+    assert.equal((await service.readBundle("duplicate")).prompt, bundle("Original").prompt);
+    await assert.rejects(service.copy(id, "duplicate"), { errorCode: "MODE_ALREADY_EXISTS" });
+    assert.deepEqual((await fs.readdir(root)).sort(), ["duplicate", id]);
+  });
+
   test("a failed update restores the previous bundle before returning EIO", async (t) => {
     const { root, mode } = await fixture(t);
     await run(root, "update", "error", 0);
