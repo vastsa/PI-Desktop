@@ -122,6 +122,12 @@
   vertical-align: top;
 }
 
+/* The extension badge follows the message's own scale: the draft's 8.5px mono
+   would be a speck beside prose, and the box still centres it on the line. */
+.message-row .composer-chip-icon[data-mono] {
+  font-size: var(--text-3xs);
+}
+
 /* A conversation reference is the message chip whose label can be as long as a
    conversation title. An atomic chip that does not fit is pushed whole onto the
    next line and leaves the rest of its line blank, so this one is an inline run

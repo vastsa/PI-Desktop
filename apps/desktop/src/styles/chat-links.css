@@ -36,10 +36,13 @@
   appearance: none;
   -webkit-appearance: none;
 }
+
+/* Only the ink moves on hover: the type-hue ring and fill come from the shared
+   .composer-chip rule, so a sent file node reads as the same tag it was in the
+   draft instead of reverting to the neutral tile. */
 .chat-file-chip:hover,
 .chat-file-chip:focus-visible {
   color: var(--ds-text-primary);
-  background: var(--ds-tile-hover);
 }
 
 /* Path/URL tokens inside plain user-message text. */

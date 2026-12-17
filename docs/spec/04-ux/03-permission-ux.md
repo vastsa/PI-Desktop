@@ -31,7 +31,7 @@ policy; a contract stage retains Plan restrictions. See the
 [Host policy matrix](../03-runtime/03-tools-and-permissions.md) and
 [mode definitions](../../adr/mode-definitions.md).
 
-Decision sources: D003/D189/D190/D195 (ADR 0057), D693 and
+Decision sources: D003/D189/D190/D195 (ADR 0057), D694 and
 [PTC mode](../../adr/ptc-mode.md).
 
 ## 3. Decision types
