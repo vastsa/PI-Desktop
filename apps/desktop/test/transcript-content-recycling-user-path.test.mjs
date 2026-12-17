@@ -14,7 +14,9 @@ const { build } = createRequire(join(root, "packages/agent-runtime/package.json"
  * Prose recycling in a real renderer (#2988), with the production row and
  * pane containment: content-visibility skips far rows, and a hidden pane skips
  * everything. Reading, typing, and selecting must not read prose geometry;
- * far prose is still released at its measured height and restored on return.
+ * far prose is still released at its measured height and restored on return,
+ * a hidden pane changes nothing until shown, and distant prose inside one long
+ * turn is released once that turn is laid out.
  */
 const fixture = String.raw`
 import React from "react";
@@ -38,6 +40,8 @@ const viewport = () => $(".thread-scroll");
 const prose = (index) => $('[data-row="' + index + '"] .prose-chat');
 const isMounted = (index) => prose(index).dataset.transcriptContent === "mounted";
 const mountedRows = () => $$(".message-row").filter((row) => row.querySelector('[data-transcript-content="mounted"]')).length;
+const states = () => $$(".prose-chat").map((element) => element.dataset.transcriptContent).join();
+let root;
 
 /** Frames plus idle periods until no shell changes state. */
 async function settle() {
@@ -74,7 +78,8 @@ Element.prototype.getBoundingClientRect = function () {
 
 window.recyclingProbe = async () => {
   await i18n.use(initReactI18next).init({ lng: "en", resources: { en: { translation: {} } } });
-  flushSync(() => createRoot($("#root")).render(<>
+  root = createRoot($("#root"));
+  flushSync(() => root.render(<>
     <div className="session-pane" data-visible="true">
       <section className="thread-scroll">
         {sources.map((source, index) => <div className="message-row assistant" data-row={index} key={index}>
@@ -128,21 +133,75 @@ window.recyclingProbe = async () => {
   await settle();
   check(!isMounted(0), "collapsing the selection did not release far prose");
 
-  // A hidden pane keeps exactly what it rendered and restores the reader's rows.
-  const before = $$(".prose-chat").map((element) => element.dataset.transcriptContent).join();
+  // A hidden pane keeps exactly what it rendered, even when the reader's hold
+  // ends and the pane narrows meanwhile; once shown, it follows the reader again.
+  viewport().scrollTop = 0;
+  await settle();
+  window.getSelection().selectAllChildren(prose(0).querySelector("p"));
+  viewport().scrollTop = viewport().scrollHeight;
+  await settle();
+  check(isMounted(0), "selected prose was released before hiding");
+  const before = states();
   const pane = $(".session-pane");
   pane.dataset.visible = "false";
   await settle();
-  check($$(".prose-chat").map((element) => element.dataset.transcriptContent).join() === before,
-    "hiding the pane changed rendered prose");
+  window.getSelection().removeAllRanges();
+  pane.style.width = "600px";
+  await settle();
+  check(states() === before, "a hidden pane changed rendered prose");
+  pane.style.width = "";
   pane.dataset.visible = "true";
   await settle();
   visibleRowsMounted("shown");
+  check(!isMounted(0), "a hold that ended while hidden kept far prose once shown");
   return { initial, typingReads, peaks };
+};
+
+/*
+ * A turn inside the entry buffer but beyond the rows content-visibility lays
+ * out grows long, so its new prose first reports no position. Once the reader
+ * reaches the turn, it is laid out and its distant prose is released.
+ */
+window.longTurnProbe = async () => {
+  const PARTS = 40;
+  root.unmount();
+  root = createRoot($("#root"));
+  const renderTurn = (parts) => flushSync(() => root.render(<div className="session-pane" data-visible="true">
+    <section className="thread-scroll">
+      {[0, 1, 2].map((index) => <div className="message-row assistant" data-row={index} key={index}>
+        <TranscriptProse source={sources[index]} streaming={false} />
+      </div>)}
+      <div className="message-row assistant" data-row="turn">
+        <div className="turn">
+          {sources.slice(0, parts).map((source, index) => <TranscriptProse source={source} streaming={false} key={index} />)}
+        </div>
+      </div>
+    </section>
+  </div>));
+  renderTurn(1);
+  await settle();
+  renderTurn(PARTS);
+  await settle();
+  const turn = $('[data-row="turn"]');
+  const parts = () => [...turn.querySelectorAll(".prose-chat")];
+  check(parts().length === PARTS, "the long turn did not render its prose");
+  viewport().scrollTop = turn.offsetTop - 100;
+  await settle();
+  const bounds = viewport().getBoundingClientRect();
+  const visible = parts().filter((element) => {
+    const rect = element.getBoundingClientRect();
+    return rect.bottom > bounds.top && rect.top < bounds.bottom;
+  });
+  check(visible.length > 0 && visible.every((element) => element.dataset.transcriptContent === "mounted"),
+    "visible prose in the long turn is not rendered");
+  const mounted = parts().filter((element) => element.dataset.transcriptContent === "mounted").length;
+  check(mounted < PARTS / 2, "distant prose inside the long turn stayed rendered: " + mounted + " of " + PARTS);
+  check(parts().at(-1).dataset.transcriptContent !== "mounted", "the end of the long turn stayed rendered");
+  return { mounted, parts: PARTS };
 };
 `;
 
-test("prose recycling follows the reader in a real renderer without reading geometry on input", {
+test("prose recycling follows the reader in a real renderer, without reading geometry on input or changing a hidden pane", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async (t) => {
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(), "pi-prose-recycling-"));
@@ -171,7 +230,7 @@ body { margin: 0; }
 .session-pane[data-visible="false"] { position: absolute; inset: 0; visibility: hidden; content-visibility: hidden; pointer-events: none; }
 .thread-scroll { height: 600px; overflow: auto; overflow-anchor: none; }
 .message-row { display: flex; padding: 12px 0; content-visibility: auto; contain-intrinsic-size: auto 140px; }
-.prose-chat { width: 100%; }
+.prose-chat, .turn { width: 100%; }
 </style><div id="root"></div><script type="module" src="renderer.js"></script>`);
     await writeFile(join(temp, "main.cjs"), `
 const { app, BrowserWindow } = require("electron");
@@ -184,7 +243,9 @@ app.whenReady().then(async () => {
   try {
     await win.loadFile(path.join(__dirname, "index.html"));
     win.webContents.focus();
-    console.log("PROSE_RECYCLING " + JSON.stringify(await win.webContents.executeJavaScript("window.recyclingProbe()")));
+    const result = await win.webContents.executeJavaScript("window.recyclingProbe()");
+    result.longTurn = await win.webContents.executeJavaScript("window.longTurnProbe()");
+    console.log("PROSE_RECYCLING " + JSON.stringify(result));
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
 });

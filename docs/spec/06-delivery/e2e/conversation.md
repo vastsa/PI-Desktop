@@ -3759,8 +3759,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   `apps/desktop/test/transcript-content-recycling-user-path.test.mjs` uses the
   production row and hidden-pane containment: far rows release at their
   measured height, traversal does not accumulate rendered rows, a selection
-  holds prose until it collapses, hiding the pane changes nothing, and 300
-  composer selection changes read no prose geometry.
+  holds prose until it collapses, a hidden pane changes nothing while a
+  selection collapses or the pane narrows, prose added to a skipped long turn
+  is released once the turn is laid out, and 300 composer selection changes
+  read no prose geometry.
   A separate variant includes a 1,600-paragraph final answer. `--manual-smoke` drives the
   manual toolbar through two 100-message pages and reset, sending 24 native
   wheel events in each direction per pending page; directional movement,

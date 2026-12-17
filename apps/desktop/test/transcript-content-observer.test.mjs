@@ -49,6 +49,27 @@ function environment(t) {
   document.getSelection = () => document.selection;
   const viewport = Object.assign(new EventTarget(), { ownerDocument: document, visible: true, height: 600 });
   viewport.checkVisibility = () => viewport.visible;
+  // Dispatch at a node inside the viewport reaches the viewport's listeners
+  // while capturing, and while bubbling only when the event bubbles.
+  const listening = [];
+  const capturing = (options) => options === true || Boolean(options?.capture);
+  const { addEventListener, removeEventListener } = viewport;
+  viewport.addEventListener = (type, listener, options) => {
+    listening.push({ type, listener, capture: capturing(options) });
+    addEventListener.call(viewport, type, listener, options);
+  };
+  viewport.removeEventListener = (type, listener, options) => {
+    const index = listening.findIndex((entry) =>
+      entry.type === type && entry.listener === listener && entry.capture === capturing(options));
+    if (index >= 0) listening.splice(index, 1);
+    removeEventListener.call(viewport, type, listener, options);
+  };
+  const dispatchWithin = (target, event) => {
+    Object.defineProperty(event, "target", { value: target });
+    for (const { type, listener, capture } of [...listening]) {
+      if (type === event.type && (capture || event.bubbles)) listener(event);
+    }
+  };
   viewport.contains = (node) => node?.viewport === viewport;
   const row = () => Object.assign(new Element(), {
     viewport, contains(node) { return node === this || node?.row === this; },
@@ -82,12 +103,13 @@ function environment(t) {
     boundingClientRect: box ? { width: 800, height: 240 } : { width: 0, height: 0 },
   });
   const report = (observer, target, isIntersecting, options) => observer.callback([entry(target, isIntersecting, options)]);
-  /** Content inside `container` stops (or starts) being skipped by `content-visibility`. */
-  const reveal = (container, skipped = false) => {
-    const event = Object.assign(new Event("contentvisibilityautostatechange"), { skipped });
-    Object.defineProperty(event, "target", { value: container });
-    viewport.dispatchEvent(event);
-  };
+  /**
+   * Content inside `container` stops (or starts) being skipped by
+   * `content-visibility`. The engine dispatches at the container; this one does
+   * not bubble, so only a capturing viewport listener can receive it.
+   */
+  const reveal = (container, skipped = false) =>
+    dispatchWithin(container, Object.assign(new Event("contentvisibilityautostatechange"), { skipped }));
   const resize = (target, inlineSize, blockSize) =>
     resizes.at(-1).callback([{ target, borderBoxSize: [{ inlineSize, blockSize }] }]);
   const flushFrames = () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach((callback) => callback()); };
@@ -97,7 +119,7 @@ function environment(t) {
   };
   return {
     document, viewport, row, shell, observers, entry, report, reveal, resize, flushFrames, flushIdle,
-    frames, idles, intersections, resizes, collapsed, reads: () => reads,
+    frames, idles, intersections, resizes, collapsed, reads: () => reads, listeners: () => listening.length,
   };
 }
 
@@ -133,6 +155,7 @@ test("a viewport shares one pair of buffers, observes each shell and row once, a
   second.stop();
   standalone.stop();
   assert.equal(entry.observed.size + exit.observed.size + env.resizes[0].observed.size, 0);
+  assert.equal(env.listeners(), 0, "a released viewport kept a listener");
   env.viewport.dispatchEvent(new Event("scroll"));
   env.document.dispatchEvent(new Event("selectionchange"));
   assert.equal(env.frames.size, 0, "a released viewport still listened");
@@ -265,6 +288,48 @@ test("a hidden or collapsed viewport neither evicts nor trusts its reports", (t)
   assert.equal(exit.observations, observations + 2, "discarded reports for the shell and its row were not requested again");
   env.report(exit, element.target, false);
   assert.deepEqual(element.state.updates, [[false, 240]]);
+});
+
+test("a hidden viewport defers focus, selection, and size changes until it is shown", (t) => {
+  const env = environment(t);
+  const held = measured(env);
+  const selected = measured(env);
+  const { entry, exit } = env.observers();
+  env.document.activeElement = { parent: held };
+  for (const element of [held, selected]) {
+    env.report(entry, element.target, false);
+    env.report(exit, element.target, false);
+  }
+  assert.deepEqual(held.state.updates, [], "focused content was released");
+  assert.deepEqual(selected.state.updates, [[false, 240]]);
+
+  env.viewport.visible = false;
+  env.document.activeElement = null;
+  env.viewport.dispatchEvent(new Event("focusout"));
+  env.document.selection = {
+    isCollapsed: false, rangeCount: 1,
+    getRangeAt: () => ({ intersectsNode: (node) => node === env.viewport }),
+    containsNode: (node) => node === selected,
+  };
+  env.document.dispatchEvent(new Event("selectionchange"));
+  env.resize(held, 700, 310);
+  env.resize(selected, 700, 240);
+  env.flushFrames();
+  env.flushIdle();
+  assert.deepEqual(held.state.updates, [], "a hidden pane released content when focus left");
+  assert.deepEqual(selected.state.updates, [[false, 240]], "a hidden pane restored selected or resized content");
+
+  // Showing the pane produces reports; every position is requested again and decided.
+  env.viewport.visible = true;
+  const observations = exit.observations;
+  env.report(entry, held.target, false);
+  assert.equal(exit.observations, observations + 4, "positions discarded while hidden were not requested again");
+  env.report(exit, held.target, false);
+  env.report(entry, selected.target, false);
+  env.report(exit, selected.target, false);
+  assert.deepEqual(held.state.updates, [[false, 310]], "the size laid out while hidden was not kept");
+  assert.deepEqual(selected.state.updates, [[false, 240], [true, 240]], "a selection made while hidden was not rendered");
+  assert.equal(env.reads(), 0);
 });
 
 test("reader-held content stays until released, and unrelated typing wakes nothing", (t) => {

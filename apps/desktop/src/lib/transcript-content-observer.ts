@@ -90,7 +90,8 @@ class TranscriptContentObserver {
     this.resize = new ResizeObserver(this.measure);
     viewport.addEventListener("scroll", this.release, { passive: true });
     viewport.addEventListener("focusout", this.release);
-    viewport.addEventListener("contentvisibilityautostatechange", this.reveal);
+    // Dispatched at the row whose content changed; capturing does not rely on it bubbling.
+    viewport.addEventListener("contentvisibilityautostatechange", this.reveal, { capture: true });
     viewport.ownerDocument.addEventListener("selectionchange", this.select);
   }
 
@@ -144,7 +145,7 @@ class TranscriptContentObserver {
     this.resize.disconnect();
     this.viewport.removeEventListener("scroll", this.release);
     this.viewport.removeEventListener("focusout", this.release);
-    this.viewport.removeEventListener("contentvisibilityautostatechange", this.reveal);
+    this.viewport.removeEventListener("contentvisibilityautostatechange", this.reveal, { capture: true });
     this.viewport.ownerDocument.removeEventListener("selectionchange", this.select);
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     if (this.idle !== null) cancelIdleCallback(this.idle);
@@ -157,7 +158,7 @@ class TranscriptContentObserver {
       // Skipped targets report an empty root as well, so read it from a placed one.
       const placed = entries.find((entry) => entry.boundingClientRect.height > 0);
       const collapsed = placed !== undefined && !(placed.rootBounds && placed.rootBounds.height > 0);
-      if (collapsed || !this.viewport.checkVisibility()) {
+      if (collapsed || this.hidden()) {
         this.stale = true;
         return;
       }
@@ -171,6 +172,17 @@ class TranscriptContentObserver {
         for (const record of target.shells) this.decide(record);
       }
     };
+  }
+
+  /**
+   * A hidden pane neither releases nor restores content, whatever focus,
+   * selection, or size changes reach it meanwhile. Showing it produces
+   * reports, and those request every position again and decide every shell.
+   */
+  private hidden(): boolean {
+    if (this.viewport.checkVisibility()) return false;
+    this.stale = true;
+    return true;
   }
 
   /** Reports only cover changes, so discarded ones are requested again in full. */
@@ -208,13 +220,16 @@ class TranscriptContentObserver {
   }
 
   private readonly measure = (entries: ResizeObserverEntry[]) => {
+    // Sizes are the engine's own layout and are kept even while hidden, because
+    // an unchanged size is never reported again; only the decision waits.
+    const deciding = !this.hidden();
     for (const entry of entries) {
       const record = this.shells.get(entry.target);
       const [size] = entry.borderBoxSize;
       // A shell without a box (display: none) has no width to compare against.
       if (!record || !size || size.inlineSize <= 0) continue;
       this.record(record, size.inlineSize, size.blockSize);
-      this.decide(record);
+      if (deciding) this.decide(record);
     }
   };
 
@@ -274,6 +289,7 @@ class TranscriptContentObserver {
 
   private readonly reconcile = () => {
     this.frame = null;
+    if (this.hidden()) return;
     // A selection extended across released content renders it, so copying keeps its text.
     if (this.selecting) for (const record of this.shells.values()) if (!record.mounted) this.dirty.add(record);
     for (const record of [...this.dirty]) this.decide(record);
@@ -285,10 +301,9 @@ class TranscriptContentObserver {
 
   private readonly measureUnmeasured = (deadline: IdleDeadline) => {
     this.idle = null;
-    if (!this.viewport.checkVisibility()) {
+    if (this.hidden()) {
       // Showing the viewport produces reports, and those decide these shells again.
       this.unmeasured.clear();
-      this.stale = true;
       return;
     }
     let first = true;
