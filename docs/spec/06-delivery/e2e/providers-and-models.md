@@ -1261,6 +1261,13 @@ with only Host API controlled. Running-turn configuration remains queued.
     compaction warning, because the user asked for it. Compaction failures
     surface once through `CONTEXT_COMPACTION_FAILED` without duplicate error
     toasts.
+  - The guard that ends a turn with a local `CONTEXT_TOO_LARGE` when automatic
+    compaction is disabled has no E2E step because the desktop has no
+    user-reachable switch to disable protection (construction-time override
+    only, see `03-runtime/02-agent-runtime.md`). It is covered by the runtime
+    test in `packages/agent-runtime/src/runtime.test.ts`: one terminal local
+    `CONTEXT_TOO_LARGE` error and no follow-up provider request or transient
+    retry (issue #2879).
   - Settings search finds **Conversation → Context management**. It contains
     exactly one global **Compression strategy** selector, with pi-desktop
     selected and Codex style available. There is no session or project override

@@ -10272,6 +10272,74 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     await runtime.dispose();
   });
 
+  // #2879: the guard throws inside the agent loop after a tool batch, so the
+  // failure reaches the runtime as a pi-agent-core error message instead of a
+  // prompt preflight. It must surface once as a local terminal error and never
+  // draw from the provider retry budget, even with infinite retry enabled.
+  it("surfaces the disabled-compaction hard-limit guard once without a follow-up provider request", async () => {
+    const onEvent = vi.fn();
+    const runtime = createRuntime({
+      onEvent,
+      host: {
+        call: vi.fn(async (method: string) => {
+          if (method === "tools.execute") return { ok: true, content: "file fixture" };
+          return undefined;
+        }),
+      },
+      compactionSettings: {
+        enabled: false,
+        reserveTokens: 16_384,
+        keepRecentTokens: 20_000,
+      },
+    });
+    const internal = runtime as any;
+    internal.infiniteProviderRetry = true;
+    const claim = vi.spyOn(internal, "claimProviderRetry");
+    let overBudget = false;
+    vi.spyOn(internal, "contextBudget").mockImplementation(() => ({
+      tokens: overBudget ? 225_000 : 1_000,
+      hardLimit: 224_000,
+      requestHeadroom: 32_000,
+    }));
+    let requests = 0;
+    internal.models = {
+      streamSimple: () => {
+        requests += 1;
+        // The first request fits and asks for a tool; the tool result pushes
+        // the follow-up turn over the hard budget, where prepareNextTurn
+        // throws before a second provider request could be built.
+        overBudget = true;
+        const message = assistantMessage({
+          content: [{ type: "toolCall", id: "read-1", name: "Read", arguments: { path: "a.txt" } }],
+          stopReason: "toolUse",
+        }) as AssistantMessage;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          stream.push({ type: "start", partial: message });
+          stream.push({ type: "done", reason: "toolUse", message });
+          stream.end(message);
+        });
+        return stream;
+      },
+    };
+
+    await runtime.prompt("read a.txt", "user-1");
+
+    expect(requests).toBe(1);
+    expect(claim).not.toHaveBeenCalled();
+    expect(internal.pendingProviderRetry).toBeUndefined();
+    expect(internal.providerTransientRetryAttempt).toBe(0);
+    const events = onEvent.mock.calls.map(([envelope]) => (envelope as any).event);
+    const errors = events.filter((event) => event.type === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0].error).toMatchObject({
+      code: "CONTEXT_TOO_LARGE",
+      retriable: false,
+      details: { origin: "local" },
+    });
+    await runtime.dispose();
+  });
+
   it("withdraws the compaction tool when automatic protection is disabled", async () => {
     const runtime = createRuntime();
     const before = (runtime as any).agent.state.tools.map(
