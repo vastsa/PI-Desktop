@@ -732,9 +732,7 @@ export function createSessionSlice({
       // worktree) attaches it to a project (issue #2455). An active remote
       // project is the exception above: it has no temporary group.
       const requestedProjectPath =
-        options && "projectPath" in options
-          ? options.projectPath ?? null
-          : null;
+        options && "projectPath" in options ? options.projectPath ?? null : null;
       const isolated = options?.isolated === true;
       const scopeKey = `${runtime.newSessionScopeKey(requestedProjectPath)}${isolated ? "\u0000isolated" : ""}`;
       const pending = runtime.pendingNewSessionRequests.get(scopeKey);
@@ -754,12 +752,13 @@ export function createSessionSlice({
         ) {
           const workspace = await get().activateProject(requestedProjectPath, {
             navigationIntent: intent,
+            carryUnsentDraft: !isolated,
           });
           if (!runtime.navigationIntentIsCurrent(intent)) return null;
           if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
         }
         if (requestedProjectPath === null && get().workspace) {
-          await get().clearProject({ navigationIntent: intent });
+          await get().clearProject({ navigationIntent: intent, carryUnsentDraft: !isolated });
           if (!runtime.navigationIntentIsCurrent(intent)) return null;
         }
 
@@ -844,12 +843,13 @@ export function createSessionSlice({
         ) {
           const workspace = await get().activateProject(source.projectPath, {
             navigationIntent: intent,
+            carryUnsentDraft: false,
           });
           if (!runtime.navigationIntentIsCurrent(intent)) return;
           if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
         }
       } else if (state.workspace) {
-        await get().clearProject({ navigationIntent: intent });
+        await get().clearProject({ navigationIntent: intent, carryUnsentDraft: false });
         if (!runtime.navigationIntentIsCurrent(intent)) return;
       }
 

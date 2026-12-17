@@ -41,6 +41,7 @@ import {
 } from "../../lib/sidebar-session-groups";
 import type { AppState } from "../app-state";
 import type { SessionRuntime } from "../runtime/session-runtime";
+import { carryUnsentDraftSession } from "../runtime/unsent-draft-carry";
 import type { StoreAccess } from "./types";
 import { createSessionArchiveActions } from "./session-archive";
 
@@ -288,18 +289,24 @@ export function createProjectSlice({
         ? withProjectDisplayName(result.workspace, get().projectMeta)
         : null;
       if (!workspace?.path) return null;
-      if (
+      const switchesVisibleProject =
         normalizeProjectPath(get().activeProjectPath) !==
-          normalizeProjectPath(workspace.path) &&
-        !preserveConversation
-      ) {
+        normalizeProjectPath(workspace.path);
+      // An unsent New Task is the same conversation in any project: carry that
+      // slot, and with it the composer draft, into the project being opened
+      // instead of dropping the active session for a different one.
+      const carried =
+        switchesVisibleProject &&
+        !preserveConversation &&
+        !workspace.remote &&
+        opts?.carryUnsentDraft !== false &&
+        (await carryUnsentDraftSession({ get, set, runtime }, workspace.path));
+      if (!runtime.navigationIntentIsCurrent(intent)) return null;
+      if (switchesVisibleProject && !preserveConversation) {
         get().resetWorkPanelContext();
       }
 
       set((state) => {
-        const switchesVisibleProject =
-          normalizeProjectPath(state.activeProjectPath) !==
-          normalizeProjectPath(workspace.path);
         const openProjectPaths = promoteProjectPath(
           state.openProjectPaths,
           workspace.path,
@@ -311,7 +318,7 @@ export function createProjectSlice({
           openProjectPaths,
           openProjects,
           page: "chat" as const,
-          ...(switchesVisibleProject && !preserveConversation
+          ...(switchesVisibleProject && !preserveConversation && !carried
             ? {
                 ...clearSessionPanes(),
                 activeSessionId: undefined,
@@ -437,11 +444,18 @@ export function createProjectSlice({
       const preserveConversation = runtime.isSessionSelectionForIntent(intent);
       await api.clearProject();
       if (!runtime.navigationIntentIsCurrent(intent)) return;
+      // Leaving a project for Temporary keeps an unsent New Task the same
+      // conversation: the slot moves out of the project with its draft.
+      const carried =
+        !preserveConversation &&
+        opts?.carryUnsentDraft !== false &&
+        (await carryUnsentDraftSession({ get, set, runtime }, null));
+      if (!runtime.navigationIntentIsCurrent(intent)) return;
       if (!preserveConversation) get().resetWorkPanelContext();
       set({
         workspace: null,
         activeProjectPath: undefined,
-        ...(preserveConversation
+        ...(preserveConversation || carried
           ? {}
           : {
               ...clearSessionPanes(),
