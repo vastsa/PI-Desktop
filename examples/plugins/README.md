@@ -55,6 +55,15 @@ The scoped views share `views/notes.html` and read `piViewScope`,
 
 Related spec: `docs/spec/07-plugins/03-plugin-api.md` § 6.0.
 
+## code-review
+
+[Code Review](code-review/README.md) is a no-build example of demand-driven
+slots. A host-rendered help button works before the first `/` query. The
+renderer then offers a review prompt and loads a scoped button only for
+visible replies with fenced code. Run `pnpm test:e2e:plugin-slot-history`
+for three million-token histories or `pnpm test:e2e:plugin-ui-slots` for
+installation and real input in the complete app.
+
 ## ui-slots-lab
 
 Test plugin for the renderer UI slots (`docs/plugin-plan/`). It puts one

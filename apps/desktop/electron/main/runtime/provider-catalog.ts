@@ -3,8 +3,6 @@ import {
   SESSION_THINKING_LEVELS,
   defaultCommandShellForPlatform,
   isCommandShellId,
-  normalizeRadialMenuPreferences,
-  radialMenuWriteError,
   normalizeSidebarModulePreferences,
   sidebarModulesWriteError,
   validateNetworkProxy,
@@ -26,7 +24,10 @@ import {
   catalogModelConfigFor,
   type ModelsDevCatalog,
 } from "../models-dev-catalog";
+import { rejectRetiredSettings, withoutRetiredSettings } from "../../../src/lib/retired-settings.ts";
+import { isTranscriptDisplayMode } from "../../../src/lib/transcript-display-mode.ts";
 import { normalizeRecentSessionsPreferences } from "../../../src/lib/sidebar-recent-sessions-settings.ts";
+import { resolveSessionAutoArchiveDays } from "../../../src/lib/session-auto-archive.ts";
 
 const ErrorCodes = {
   ...SharedErrorCodes,
@@ -176,26 +177,19 @@ export function createProviderCatalogRuntime({
   ): T & { defaultCommandShell: CommandShellId } => {
     const value = (
       settings && typeof settings === "object" ? settings : {}
-    ) as T & { defaultCommandShell?: unknown; radialMenu?: unknown };
+    ) as T & { defaultCommandShell?: unknown; transcriptDisplayMode?: unknown };
     return {
-      ...(value as T),
+      ...withoutRetiredSettings(value),
       backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled === true,
       infiniteProviderRetry: (value as T & { infiniteProviderRetry?: unknown })
         .infiniteProviderRetry === true,
       keepAwakeWhileRunning: (value as T & { keepAwakeWhileRunning?: unknown })
         .keepAwakeWhileRunning === true,
-      scheduledTasksEnabled: (value as T & { scheduledTasksEnabled?: unknown })
-        .scheduledTasksEnabled !== false,
       jevEnabled: (value as T & { jevEnabled?: unknown }).jevEnabled === true,
       codemodeEnabled: (value as T & { codemodeEnabled?: unknown }).codemodeEnabled === true,
-      transcriptDisplayMode:
-        (value as T & { transcriptDisplayMode?: unknown }).transcriptDisplayMode === "flat" ||
-        (value as T & { transcriptDisplayMode?: unknown }).transcriptDisplayMode === "command-first" ||
-        (value as T & { transcriptDisplayMode?: unknown }).transcriptDisplayMode === "fully-folded"
-          ? (value as T & { transcriptDisplayMode?: unknown }).transcriptDisplayMode
-          : "fully-folded",
-      autoCollapseSettledGroups:
-        (value as T & { autoCollapseSettledGroups?: unknown }).autoCollapseSettledGroups !== false,
+      transcriptDisplayMode: isTranscriptDisplayMode(value.transcriptDisplayMode)
+        ? value.transcriptDisplayMode
+        : "fully-folded",
       autoCollapseThinking:
         (value as T & { autoCollapseThinking?: unknown }).autoCollapseThinking !== false,
       sessionContextDefaultOpen: (value as T & { sessionContextDefaultOpen?: unknown }).sessionContextDefaultOpen !== false,
@@ -203,7 +197,7 @@ export function createProviderCatalogRuntime({
       // shared rule the renderer reads with, so an unusable value falls back to
       // the shipped default instead of failing the whole settings read.
       ...normalizeRecentSessionsPreferences(value),
-      radialMenu: normalizeRadialMenuPreferences(value.radialMenu),
+      sessionAutoArchiveDays: resolveSessionAutoArchiveDays((value as T & { sessionAutoArchiveDays?: unknown }).sessionAutoArchiveDays),
       ...(Object.prototype.hasOwnProperty.call(value, "sidebarModules")
         ? {
             sidebarModules: normalizeSidebarModulePreferences(
@@ -224,12 +218,12 @@ export function createProviderCatalogRuntime({
     if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
       return settings;
     }
+    rejectRetiredSettings(settings);
     const value = settings as T & {
       defaultCommandShell?: unknown;
       infiniteProviderRetry?: unknown;
       backgroundJobContinuationEnabled?: unknown;
       keepAwakeWhileRunning?: unknown;
-      scheduledTasksEnabled?: unknown;
       jevEnabled?: unknown;
       codemodeEnabled?: unknown;
       updatePreference?: unknown;
@@ -239,10 +233,9 @@ export function createProviderCatalogRuntime({
       macosWindowTranslucency?: unknown;
       startupAnimation?: unknown;
       transcriptDisplayMode?: unknown;
-      radialMenu?: unknown;
-      autoCollapseSettledGroups?: unknown;
       autoCollapseThinking?: unknown;
       sessionContextDefaultOpen?: unknown;
+      sessionAutoArchiveDays?: unknown;
       codeFontFamily?: unknown;
     };
     if (
@@ -282,14 +275,6 @@ export function createProviderCatalogRuntime({
       });
     }
     if (
-      Object.prototype.hasOwnProperty.call(value, "scheduledTasksEnabled") &&
-      typeof value.scheduledTasksEnabled !== "boolean"
-    ) {
-      throw Object.assign(new Error("scheduledTasksEnabled is invalid"), {
-        errorCode: ErrorCodes.INVALID_PARAMS,
-      });
-    }
-    if (
       Object.prototype.hasOwnProperty.call(value, "jevEnabled") &&
       typeof value.jevEnabled !== "boolean"
     ) {
@@ -307,19 +292,9 @@ export function createProviderCatalogRuntime({
     }
     if (
       Object.prototype.hasOwnProperty.call(value, "transcriptDisplayMode") &&
-      value.transcriptDisplayMode !== "flat" &&
-      value.transcriptDisplayMode !== "command-first" &&
-      value.transcriptDisplayMode !== "fully-folded"
+      !isTranscriptDisplayMode(value.transcriptDisplayMode)
     ) {
       throw Object.assign(new Error("transcriptDisplayMode is invalid"), {
-        errorCode: ErrorCodes.INVALID_PARAMS,
-      });
-    }
-    if (
-      Object.prototype.hasOwnProperty.call(value, "autoCollapseSettledGroups") &&
-      typeof value.autoCollapseSettledGroups !== "boolean"
-    ) {
-      throw Object.assign(new Error("autoCollapseSettledGroups is invalid"), {
         errorCode: ErrorCodes.INVALID_PARAMS,
       });
     }
@@ -330,6 +305,9 @@ export function createProviderCatalogRuntime({
       throw Object.assign(new Error("autoCollapseThinking is invalid"), {
         errorCode: ErrorCodes.INVALID_PARAMS,
       });
+    }
+    if (value.sessionAutoArchiveDays != null && !resolveSessionAutoArchiveDays(value.sessionAutoArchiveDays)) {
+      throw Object.assign(new Error("sessionAutoArchiveDays is invalid"), { errorCode: ErrorCodes.INVALID_PARAMS });
     }
     if (Object.prototype.hasOwnProperty.call(value, "sessionContextDefaultOpen") && typeof value.sessionContextDefaultOpen !== "boolean") {
       throw Object.assign(new Error("sessionContextDefaultOpen is invalid"), { errorCode: ErrorCodes.INVALID_PARAMS });
@@ -358,12 +336,6 @@ export function createProviderCatalogRuntime({
           errorCode: ErrorCodes.INVALID_PARAMS,
         });
       }
-    }
-    const radialMenuProblem = radialMenuWriteError(value.radialMenu);
-    if (radialMenuProblem) {
-      throw Object.assign(new Error(radialMenuProblem), {
-        errorCode: ErrorCodes.INVALID_PARAMS,
-      });
     }
     const sidebarModulesProblem = sidebarModulesWriteError(
       (value as T & { sidebarModules?: unknown }).sidebarModules,

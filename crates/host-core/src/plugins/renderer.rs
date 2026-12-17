@@ -110,6 +110,32 @@ mod tests {
     }
 
     #[test]
+    fn slot_metadata_accepts_own_commands_and_requires_authorized_renderer_keys() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("plugin");
+        let mut value = manifest(json!({ "contributes": {
+            "commands": [{ "id": "demo.run", "title": "Run" }],
+            "uiSlots": [{"id":"run", "slot":"composerControl", "position":"right", "title":"Run", "command":"demo.run"}]
+        }}));
+        write(&root, &value, &[]);
+        assert!(PluginManager::read_manifest(&root).is_ok());
+        value["contributes"]["uiSlots"][0]["command"] = json!("other.run");
+        write(&root, &value, &[]);
+        assert!(rejection(&root).contains("uiSlots"));
+        value["contributes"] =
+            json!({"rendererActivation":[{"slot":"blockRenderer","key":"demo.renderer:chart"}]});
+        write(&root, &value, &[]);
+        assert!(rejection(&root).contains("rendererActivation"));
+        value["renderer"] = json!("renderer.mjs");
+        value["permissions"] = json!(["renderer.extension"]);
+        write(&root, &value, &["renderer.mjs"]);
+        assert!(PluginManager::read_manifest(&root).is_ok());
+        value["contributes"]["rendererActivation"][0]["key"] = json!("other:chart");
+        write(&root, &value, &[]);
+        assert!(rejection(&root).contains("rendererActivation"));
+    }
+
+    #[test]
     fn a_granted_module_entry_inside_the_package_is_accepted() {
         let dir = tempdir().unwrap();
         let root = dir.path().join("plugin");

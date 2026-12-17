@@ -21,6 +21,30 @@ const entry = (overrides = {}) => ({
   ...overrides,
 });
 
+test("hidden panes skip the visible-only region, not legacy components or host content", async (t) => {
+  const ssr = await slotSsr(t);
+  const { SlotSessionProvider } = await ssr.load("/src/plugins/renderer-slots/use-slots.tsx");
+  const { EntryExtraStack } = await ssr.load("/src/features/chat/transcript/EntryExtraStack.tsx");
+  ssr.register("demo.a", { slot: "entryExtra", component: propsProbe("visible"), visibility: "visible" });
+  ssr.register("demo.a", { slot: "entryExtra", component: propsProbe("legacy") });
+  const show = (visible) => ssr.render(createElement(SlotSessionProvider, { sessionId: "local", visible }, "reply",
+    createElement(EntryExtraStack, { message: { id: "a1", role: "assistant", content: "reply" } })), { sessionId: null });
+  const hidden = show(false);
+  assert.match(hidden, /^reply/);
+  assert.equal(probed(hidden, "legacy").length, 1);
+  assert.equal(probed(hidden, "visible").length, 0);
+  assert.equal(probed(show(true), "visible").length, 1);
+});
+
+test("an explicitly undefined loader does not defer an eager component", async (context) => {
+  const ssr = await slotSsr(context);
+  const { EntryExtraStack } = await ssr.load("/src/features/chat/transcript/EntryExtraStack.tsx");
+  ssr.register("demo.a", { slot: "entryExtra", component: propsProbe("eager"), load: undefined });
+  const message = { id: "a1", role: "assistant", content: "reply" };
+  const html = ssr.render(createElement(EntryExtraStack, { message }));
+  assert.equal(probed(html, "eager").length, 1);
+});
+
 test("a registration's component is rendered as its own element, so its hooks are its own", async (t) => {
   const ssr = await slotSsr(t);
   const { slotElement, SlotMount } = await ssr.load("/src/plugins/renderer-slots/use-slots.tsx");

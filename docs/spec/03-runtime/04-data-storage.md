@@ -532,12 +532,20 @@ reasoning visibility. It is a portable application preference and synchronizes
 across devices like the legacy field. Missing values fall back to the legacy
 `thinkingDisplayMode` field (`compact` hides, `detailed`/unknown/absent shows),
 which is retained only for persisted-settings compatibility and as that
-fallback. The app settings JSON also optionally stores `transcriptDisplayMode`
-(`flat` | `command-first` | `fully-folded`) for transcript process grouping:
-`flat` renders no nested activity groups, `command-first` renders `Bash`/run rows
+fallback.
+
+Settings reads omit `radialMenu`, `sidebarRunningRail`,
+`sidebarRecentSessionsFoldable`, `autoCollapseSettledGroups`, `smoothStreaming`
+and `scheduledTasksEnabled`. Writes containing these keys or the retired `flat`
+layout are rejected before mutation. Other saved fields survive upgrades;
+no database schema change or eager rewrite is needed.
+
+The app settings JSON also optionally stores `transcriptDisplayMode`
+(`command-first` | `fully-folded`) for transcript process grouping:
+`command-first` renders `Bash`/run rows
 as standalone rows beside activity groups, and `fully-folded` keeps each command
-inside the group around it. Missing or unknown values normalize to
-`fully-folded` in both the renderer and main-process settings normalizers. It is
+inside the group around it. Missing, legacy `flat` or unknown values normalize to
+`fully-folded` on settings reads and when capturing or applying synced settings. It is
 a portable application preference and changes presentation only. The deprecated
 `keepCommandsExpanded` boolean is retained only for persisted-settings
 compatibility; it is no longer exposed in Settings and no longer read for
@@ -1220,8 +1228,10 @@ type Block =
   answer previews do not expose or mix reasoning.
 - Per-response usage/model metadata rides in the file line's `meta` object;
   `turns` holds the summable rollup — no `json_each` at query time. Optional
-  response stream duration and estimated tool token footprints are preserved
-  with the message metadata so the context inspector survives reload.
+  `providerWaitMs`, `modelStreamDurationMs`, response duration and estimated
+  tool token footprints survive reload. Per-operation `modelCall` remains in
+  `meta.usage` and the usage ledger. Missing fields require no backfill or
+  schema migration.
 - Ordering: `seq` is allocated O(1) inside the index transaction via
   `UPDATE sessions SET last_seq = last_seq + 1 … RETURNING last_seq`; the
   file's line order is the same ordering. `UNIQUE(session_id, seq)` doubles

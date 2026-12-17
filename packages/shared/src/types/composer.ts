@@ -56,7 +56,7 @@ export type ComposerPastedFile = {
 
 /** Trusted main/renderer transport; the renderer revision is never sent to plugins. */
 export type ComposerSuggestionMessage =
-  | { kind: "target"; requestId: string; sessionId: string }
+  | { kind: "target"; requestId: string; sessionId: string; pluginId?: string; retainForSession?: boolean; replaceRequestId?: string }
   | ({
       kind: "offer";
       requestId: string;
@@ -64,15 +64,19 @@ export type ComposerSuggestionMessage =
       sessionId: string;
       turnId?: string;
       expiresAt: number;
+      retainForSession?: boolean;
+      controls?: { navigate: boolean; regenerate: boolean };
     } & (
       | { text: string }
       | { candidates: readonly string[]; revision: string; validUntil: number }
     ))
-  | { kind: "clear"; pluginId?: string; sessionId?: string };
+  | { kind: "clear"; pluginId?: string; sessionId?: string; preserveRetained?: boolean };
 
 export type ComposerSuggestionAnswer = {
   requestId: string;
   shown: boolean;
+  retained?: boolean;
+  action?: "regenerate";
   reason?: "session-not-visible" | "draft-not-empty" | "stale-turn" | "replaced" | "unsupported";
   /** Present only when the renderer has an eligible empty composer for the target probe. */
   revision?: string;

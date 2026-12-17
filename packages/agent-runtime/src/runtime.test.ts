@@ -2167,6 +2167,8 @@ describe("DesktopAgentRuntime configuration matching", () => {
     expect(edit.description).toContain("never old_string");
     expect(edit.description).toContain("same path concurrently");
     expect(edit.description).toContain("PUT N.=M:");
+    expect(edit.description).toContain("+--- writes --- at column one");
+    expect(edit.description).toContain("+ --- writes one leading space");
     expect(edit.description).toContain("PUT 48.=48:");
     expect(edit.description).toContain("followed by + rows is invalid");
     expect(edit.description).toContain("classify the error");
@@ -2910,6 +2912,354 @@ describe("DesktopAgentRuntime configuration matching", () => {
     ).toHaveLength(0);
 
     await runtime.dispose();
+  });
+
+  describe("mutation recovery guard is batch-aware", () => {
+    const editArgs = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
+
+    /** Host answering each tool call by id; file-batch writes stay path-serialized. */
+    function mutationHost(byId: Record<string, unknown>, fileBatches = false) {
+      const byPath = new Map<string, Promise<unknown>>();
+      return {
+        call: vi.fn(async (method: string, params?: any) => {
+          if (method === "project.instructions.resolve") return { entries: [] };
+          if (method === "tools.fileBatchCapabilities") return { version: 1, supported: fileBatches };
+          if (method === "tools.fileBatchRegister") return { ticket: `ticket-${params?.toolCallId}` };
+          if (
+            method === "tools.fileBatchSeal" ||
+            method === "tools.fileBatchClose" ||
+            method === "tools.fileBatchAbandon"
+          ) {
+            return { ok: true };
+          }
+          if (method !== "tools.execute") return undefined;
+          const result = byId[params?.toolCallId as string];
+          if (!fileBatches) return result;
+          // The real Host serializes conflicting same-path writes inside one
+          // batch; mirror that order so the parallel batch is deterministic.
+          const path = String(params?.args?.path ?? "");
+          const previous = byPath.get(path) ?? Promise.resolve();
+          const mine = previous.then(() => result);
+          byPath.set(path, mine.catch(() => undefined));
+          return mine;
+        }),
+      };
+    }
+
+    function budgetErrors(events: any[]) {
+      return events.filter(
+        (event) =>
+          (event.type === "message_end" &&
+            event.message?.error?.code === "MUTATION_RETRY_BUDGET_EXHAUSTED") ||
+          (event.type === "error" && event.error?.code === "MUTATION_RETRY_BUDGET_EXHAUSTED"),
+      );
+    }
+
+    function terminatedIds(events: any[]) {
+      return events
+        .filter((event) => event.type === "tool_end" && event.result?.terminate === true)
+        .map((event) => event.toolCallId as string)
+        .sort();
+    }
+
+    it.each([false, true])(
+      "counts one strike and one grace for a whole assistant batch of Edit mismatches (file batches: %s)",
+      async (fileBatches) => {
+        const requests: AgentMessage[][] = [];
+        const events: any[] = [];
+        const stale = {
+          ok: false,
+          isError: true,
+          errorCode: "EDIT_TAG_MISMATCH",
+          content: { error: "stale tag" },
+        };
+        const host = mutationHost(
+          { m1: stale, m2: stale, m3: stale, m4: stale, m5: stale, m6: stale },
+          fileBatches,
+        );
+        const runtime = createRuntime({
+          host,
+          projectPath: "/root",
+          onEvent: (envelope) => { events.push((envelope as any).event); },
+        });
+        (runtime as any).models = {
+          streamSimple: scriptedStream(
+            [
+              [
+                toolCall("m1", "Edit", editArgs),
+                toolCall("m2", "Edit", { ...editArgs, tag: "BBBB" }),
+                toolCall("m3", "Edit", { ...editArgs, ops: "PUT 2.=2:\n+other" }),
+              ],
+              [toolCall("m4", "Edit", editArgs)],
+              [toolCall("m5", "Edit", editArgs)],
+              [toolCall("m6", "Edit", editArgs)],
+            ],
+            requests,
+          ),
+        };
+        try {
+          await runtime.prompt("Fix the typo");
+        } finally {
+          await runtime.dispose();
+        }
+        expect(requests.length).toBe(4);
+        expect(terminatedIds(events)).toEqual(["m6"]);
+        expect(budgetErrors(events).filter((event) => event.type === "message_end")).toHaveLength(1);
+        expect(budgetErrors(events).filter((event) => event.type === "error")).toHaveLength(1);
+        expect((runtime as any).turnHadError).toBe(true);
+      },
+    );
+
+    it.each([false, true])(
+      "terminates every call of the batch that reaches the mutation budget (file batches: %s)",
+      async (fileBatches) => {
+        const requests: AgentMessage[][] = [];
+        const events: any[] = [];
+        const invalid = { ok: false, isError: true, errorCode: "EDIT_RANGE_INVALID", content: {} };
+        const host = mutationHost({ e1: invalid, e2: invalid, e3: invalid, e4: invalid }, fileBatches);
+        const runtime = createRuntime({
+          host,
+          projectPath: "/root",
+          onEvent: (envelope) => { events.push((envelope as any).event); },
+        });
+        (runtime as any).models = {
+          streamSimple: scriptedStream(
+            [
+              [toolCall("e1", "Edit", editArgs)],
+              [toolCall("e2", "Edit", editArgs)],
+              [
+                toolCall("e3", "Edit", editArgs),
+                toolCall("e4", "Edit", { ...editArgs, tag: "FFFF", ops: "PUT 2.=2:\n+x" }),
+              ],
+            ],
+            requests,
+          ),
+        };
+        try {
+          await runtime.prompt("Fix it");
+        } finally {
+          await runtime.dispose();
+        }
+        expect(requests.length).toBe(3);
+        expect(terminatedIds(events)).toEqual(["e3", "e4"]);
+        const row = budgetErrors(events).find((event) => event.type === "message_end");
+        expect(row?.message.error.details).toEqual(
+          expect.objectContaining({ kind: "edit", lastErrorCode: "EDIT_RANGE_INVALID" }),
+        );
+        expect((runtime as any).turnHadError).toBe(true);
+        expect(runtime.getStatus().isRunning).toBe(false);
+      },
+    );
+
+    it("accumulates mutation strikes across separate assistant batches with one grace per recoverable code", async () => {
+      const requests: AgentMessage[][] = [];
+      const events: any[] = [];
+      const failure = (errorCode: string) => ({
+        ok: false,
+        isError: true,
+        errorCode,
+        content: { error: "stale tag" },
+      });
+      const host = mutationHost({
+        e1: failure("EDIT_TAG_MISMATCH"),
+        e2: failure("EDIT_TAG_UNKNOWN"),
+        e3: failure("EDIT_LINES_UNSEEN"),
+        e4: failure("EDIT_TAG_MISMATCH"),
+        e5: failure("EDIT_TAG_MISMATCH"),
+        e6: failure("EDIT_TAG_MISMATCH"),
+      });
+      const runtime = createRuntime({
+        host,
+        projectPath: "/root",
+        onEvent: (envelope) => { events.push((envelope as any).event); },
+      });
+      (runtime as any).models = {
+        streamSimple: scriptedStream(
+          [
+            [toolCall("e1", "Edit", editArgs)],
+            [toolCall("e2", "Edit", editArgs)],
+            [toolCall("e3", "Edit", editArgs)],
+            [toolCall("e4", "Edit", editArgs)],
+            [toolCall("e5", "Edit", editArgs)],
+            [toolCall("e6", "Edit", editArgs)],
+          ],
+          requests,
+        ),
+      };
+      try {
+        await runtime.prompt("Fix it");
+      } finally {
+        await runtime.dispose();
+      }
+      expect(requests.length).toBe(6);
+      expect(terminatedIds(events)).toEqual(["e6"]);
+      expect(budgetErrors(events).filter((event) => event.type === "message_end")).toHaveLength(1);
+      expect((runtime as any).turnHadError).toBe(true);
+    });
+
+    it("counts the shell patch bucket once per assistant batch", async () => {
+      const requests: AgentMessage[][] = [];
+      const events: any[] = [];
+      const corrupt = {
+        ok: false,
+        isError: true,
+        errorCode: "TOOL_FAILED",
+        content: { exitCode: 128, stderr: "corrupt patch" },
+      };
+      const host = mutationHost({ p1: corrupt, p2: corrupt, p3: corrupt, p4: corrupt, p5: corrupt });
+      const runtime = createRuntime({
+        host,
+        projectPath: "/root",
+        onEvent: (envelope) => { events.push((envelope as any).event); },
+      });
+      (runtime as any).models = {
+        streamSimple: scriptedStream(
+          [
+            [
+              toolCall("p1", "Bash", { command: "git apply a.patch" }),
+              toolCall("p2", "Bash", { command: "patch -p1 < b.diff" }),
+              toolCall("p3", "Bash", { command: "apply_patch <<'EOF'\n*** Begin Patch\nEOF" }),
+            ],
+            [toolCall("p4", "Bash", { command: "git apply d.patch" })],
+            [toolCall("p5", "Bash", { command: "git apply e.patch" })],
+          ],
+          requests,
+        ),
+      };
+      try {
+        await runtime.prompt("Apply the patch");
+      } finally {
+        await runtime.dispose();
+      }
+      expect(requests.length).toBe(3);
+      expect(terminatedIds(events)).toEqual(["p5"]);
+      const row = budgetErrors(events).find((event) => event.type === "message_end");
+      expect(row?.message.error.details).toEqual(expect.objectContaining({ kind: "patch-command" }));
+      expect((runtime as any).turnHadError).toBe(true);
+    });
+
+    it("clears the pending mutation termination when a same-path write lands", async () => {
+      const root = await mkdtemp(join(tmpdir(), "pi-mutation-batch-"));
+      try {
+        await mkdir(join(root, "src"));
+        await writeFile(join(root, "src", "example.ts"), "original\n");
+        const results = [
+          { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+          { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+          { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+          { ok: true, isError: false, content: { tag: "C3D4" } },
+        ];
+        let call = 0;
+        const host = {
+          call: vi.fn(async (method: string) =>
+            method === "tools.execute" ? results[call++] : undefined),
+        };
+        const events: any[] = [];
+        const runtime = createRuntime({
+          host,
+          projectPath: root,
+          onEvent: (envelope) => { events.push((envelope as any).event); },
+        });
+        const edit = runtimeTool(runtime, "Edit");
+        const args = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
+        try {
+          await edit.execute("edit-1", args);
+          await edit.execute("edit-2", args);
+          const crossing = await edit.execute("edit-3", args);
+          expect(crossing.terminate).toBe(true);
+          const landed = await edit.execute("edit-4", args);
+          expect(landed.terminate).toBeUndefined();
+          expect((runtime as any).pendingMutationTermination).toBeUndefined();
+          await (runtime as any).handleAgentEvent({ type: "agent_end", messages: [] });
+          expect(budgetErrors(events)).toHaveLength(0);
+          expect((runtime as any).turnHadError).toBe(false);
+        } finally {
+          await runtime.dispose();
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+
+    it("keeps the pending termination when a success lands on a different path", async () => {
+      const results = [
+        { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+        { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+        { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+        { ok: true, isError: false, content: { tag: "C3D4" } },
+      ];
+      let call = 0;
+      const host = {
+        call: vi.fn(async (method: string) =>
+          method === "tools.execute" ? results[call++] : undefined),
+      };
+      const events: any[] = [];
+      const runtime = createRuntime({
+        host,
+        projectPath: "/root",
+        onEvent: (envelope) => { events.push((envelope as any).event); },
+      });
+      const edit = runtimeTool(runtime, "Edit");
+      const args = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
+      try {
+        await edit.execute("edit-1", args);
+        await edit.execute("edit-2", args);
+        await edit.execute("edit-3", args);
+        await edit.execute("edit-4", { ...args, path: "src/other.ts" });
+        expect((runtime as any).pendingMutationTermination).toBeDefined();
+        await (runtime as any).handleAgentEvent({ type: "agent_end", messages: [] });
+        expect(budgetErrors(events).some((event) => event.type === "error")).toBe(true);
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it("keeps the parent's pending termination when a delegate lands on the same path", async () => {
+      const events: any[] = [];
+      let failing = true;
+      const host = {
+        call: vi.fn(async (method: string) => {
+          if (method !== "tools.execute") return undefined;
+          return failing
+            ? { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} }
+            : { ok: true, isError: false, content: { tag: "C3D4" } };
+        }),
+      };
+      const runtime = createRuntime({
+        host,
+        onEvent: (envelope) => { events.push((envelope as any).event); },
+      });
+      const internal = runtime as unknown as {
+        agent: Agent;
+        scopeDelegateTools: (tools: AgentTool[], definition: SubagentDefinition, owner: string) => AgentTool[];
+        pendingMutationTermination?: unknown;
+        handleAgentEvent: (event: unknown) => Promise<void>;
+      };
+      const edit = internal.agent.state.tools.find((tool) => tool.name === "Edit")!;
+      const definition: SubagentDefinition = {
+        name: "writer",
+        description: "Edits files",
+        prompt: "Edit the file",
+        source: "user",
+        tools: ["Edit"],
+      };
+      const [delegate] = internal.scopeDelegateTools([edit], definition, "writer-run");
+      const args = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
+      try {
+        await edit.execute("parent-1", args);
+        await edit.execute("parent-2", args);
+        const crossing = await edit.execute("parent-3", args);
+        expect(crossing.terminate).toBe(true);
+        expect(internal.pendingMutationTermination).toBeDefined();
+        failing = false;
+        expect(await delegate.execute("child-1", args)).not.toHaveProperty("terminate", true);
+        expect(internal.pendingMutationTermination).toBeDefined();
+        await internal.handleAgentEvent({ type: "agent_end", messages: [] });
+        expect(budgetErrors(events).some((event) => event.type === "error")).toBe(true);
+      } finally {
+        await runtime.dispose();
+      }
+    });
   });
 
   it("recreates the runtime when project instructions change", async () => {

@@ -1061,24 +1061,18 @@ is not duplicated inside an ordinary group. With **Single rows**, each `Task`
 becomes a compact card in the process. `command-first` keeps those groups but lifts every
 `Bash`/run alias into a standalone row beside them: adjacent calls stay separate,
 a row's detail stays closed until the user opens it, and a normal assistant
-progress message or a command ends the current group. `flat` renders no nested
-activity groups; the outer disclosure lists tools, commands, thinking and
-progress rows in transcript order. In `command-first` and `fully-folded`, a group
+progress message or a command ends the current group. In both layouts, a group
 header appears only when at least two items are visible under the current
 thinking preference; a singleton uses its item disclosure directly, and hidden
-thinking never creates an empty wrapper. All three modes render exactly one
+thinking never creates an empty wrapper. Both modes render exactly one
 top-level process disclosure and change neither what a tool received nor what is
 stored.
 
-`Auto-fold finished groups` (`autoCollapseSettledGroups`, on by default) folds
-an untouched group when it is no longer current and has no live work, even while
-its turn continues. The current group and groups with running tools, searches,
-or delegations stay open by default. Turning the switch off leaves finished
-groups open regardless of size. `Auto-fold finished thinking`
-(`autoCollapseThinking`, on by default) keeps only reasoning the live turn is
-still streaming expanded. Each switch is a sub-row of the setting that gates it
-(`Show thinking`, and a non-flat `Transcript display`), it disappears with that
-parent, and hiding it never rewrites the stored value. A group does not inherit
+An untouched group folds when it is no longer current and has no live work,
+even while its turn continues. The current group and groups with running tools,
+searches or delegations stay open by default. `Auto-fold finished thinking`
+(`autoCollapseThinking`, on by default) keeps only streaming reasoning expanded.
+It is nested under `Show thinking`; hiding it preserves its stored value. A group does not inherit
 open state from its reasoning: folding a group hides expanded reasoning inside
 it. Explicit user choices remain authoritative, and focus or text selection
 in the group temporarily defers automatic folding. The group header
@@ -1739,8 +1733,19 @@ by an inner box with `min-height: 0`, never faded — opacity stays 1 for the wh
 fold — and the 2px / 7px inset lives on the list inside that clip, so it travels
 with the rows instead of holding the closed row open. Under
 `prefers-reduced-motion: reduce` the fold keeps both endpoints and runs in a
-near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
-`inert`, so they leave the tab order as well as the accessibility tree.
+near-zero duration. Local and remote project bodies become `aria-hidden` and
+`inert` at the start of a fold. Keep children only for the running transition,
+then unmount them. Initially folded groups and folds without motion have no
+rows. Expanding or reversing restores the rows before the first open frame;
+an obsolete transition must not unmount them.
+
+Memoized session rows receive scalar display state and use current action
+handlers. A catalog refresh reuses unchanged summaries by ID, including nested
+fields and sidebar flags, and keeps the array when order and contents match.
+Recent and project occurrences remain independent. While eligible rows are
+visible, read collaboration data on activation, plugin changes, collaboration
+events and worker settlement, not every session refresh. Filter the snapshot
+by current eligibility.
 
 ### 6.3 States
 
@@ -1822,7 +1827,7 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
   a temporary conversation appears only in Recent. Recent opens with one page —
   ten roots unless Appearance → Sidebar sets another page size (3–50) — and
   Load more appends that same number of roots per click. The section header is
-  its fold control (#2706 / #2811): a folded section renders no rows at all,
+  always a fold control and starts expanded; a folded section renders no rows at all,
   and its sessions stay reachable from their project groups. In Recent and
   each project, group eligible reciprocal creator/worker links before
   pagination: all children of
@@ -2313,14 +2318,21 @@ Single message render — either user (plaintext) or assistant (markdown streami
 - Assistant meta: optional model badge under the answer, followed immediately
   by the turn usage capsule whenever that completed visual turn has usage. The
   capsule always shows the turn's average generation speed and compact total
-  tokens; hovering or keyboard-focusing it opens a fixed-position popover with
-  the compact total, the cache-read/input/output composition bar, exact
-  cache-read/input/output counts (cache write only when non-zero), and an
-  exact total. The total is `input + output + cacheRead + cacheWrite` summed
+  tokens. Hover for 100 ms or focus to inspect the exact total. A 160 ms
+  entrance rises from the capsule, with its lower edge anchored 8 px above
+  the trigger. Cap height, scroll internally and keep the heading visible;
+  prefer below only if less than 152 px is available above and below is larger.
+  Group read, uncached and written tokens under input. Use all three for the
+  cache-share bar. Split output only when reasoning is known. Preserve reported
+  zeroes. The total is `input + output + cacheRead + cacheWrite` summed
   across the visual turn's assistant messages; `output` already carries the
   reasoning tokens, so `reasoningTokens` is never added again, and subagent
-  spend is not included (D103). Speed is summed output tokens over summed
-  response duration. When pay-as-you-go requests in the turn have a price, the
+  spend is not included (D103). The model-call row opens on 130 ms hover
+  or activation, expanding in 150 ms and remaining open while reading. Show
+  observed call count, elapsed request time, total output divided by total
+  request time including wait, per-call speed extrema, first-token mean/range
+  and stop-reason counts. Missing call data falls back to legacy capsule
+  throughput, not invented samples. When pay-as-you-go requests in the turn have a price, the
   capsule appends the turn cost after the total and its accessible name ends
   with it; the popover then adds a cost row and a one-line explanation
   (provider-billed, catalog estimate, lower bound, or subscription). Turns with
@@ -2330,14 +2342,13 @@ Single message render — either user (plaintext) or assistant (markdown streami
   accessible name states the speed and total and that activating it shows the
   breakdown. The popover portals to the document body, clamps to the
   conversation pane, repositions on scroll, resize, and pane geometry, closes
-  on pointer leave after a short grace delay (unless the trigger still has
+  on pointer leave after 140 ms grace and 90 ms exit (unless the dialog or trigger has
   keyboard focus), Escape, or an outside pointer press, and disables its
-  transition under reduced motion. The compact
+  animations under reduced motion. The compact
   Codex-style context inspector lives in the composer right toolbar,
   immediately left of the model × reasoning chip, and always mirrors the
   newest assistant turn that reported usage (D347). Occupancy, remaining
-  capacity, used/window counts, turn total, and provider
-  input/output/cache/reasoning/hit-rate are that turn's newest usage-bearing
+  capacity and used/window counts use that turn's newest usage-bearing
   assistant message (the last model request), using
   `input + output + cacheRead + cacheWrite` (D355; `output` already carries the
   reasoning tokens, so `reasoningTokens` is never added again). They are not
@@ -2353,7 +2364,7 @@ Single message render — either user (plaintext) or assistant (markdown streami
   regardless of display mode, without making color the only signal.
   Clicking the trigger (or activating it from the keyboard) toggles a
   non-modal panel whose heading follows the same display-mode figure,
-  followed by used/window counts, unboxed turn/speed summary values, a cost
+  followed by used/window counts, a capacity bar, turn total and speed, a cost
   row, and the elapsed session time. The cost row shows the newest turn's cost
   and the whole-session total; the session figure is read from Host
   (`session/usageCost`) only while the panel is open, refreshes in place when
@@ -2369,10 +2380,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   and streamed response are separate; parallel top-level tools count overlapping
   time once, and nested delegate timing is excluded. Older messages retain the
   existing response duration for the model row but cannot contribute request
-  wait. Model usage is compressed into one
-  inline summary row that retains exact last-request
-  input/output/cache/reasoning values
-  and the provider-reported cache hit rate when available. Tool usage is
+  wait. A scope selector switches the shared token and call breakdown between
+  the last request, visual turn and full session (default) without changing
+  capacity. Session usage shares the timing history read, counts only settled
+  parent messages and deduplicates physical operation IDs across pages.
+  Pending history and initial cost reads use the localized loading label,
+  not partial session totals. Failed history reads show unavailable. Tool usage is
   compressed into one aggregate row showing tool types, calls, and estimated
   tokens; per-tool rows, share bars, source badges, and the explanatory
   estimate note are intentionally omitted from the default view. Rows below
@@ -2514,11 +2527,20 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   changing literal code/escaped markers; shared by splitting and rendering),
   `remark-math` + `rehype-katex` (inline `$…$` or `\(…\)`, display `$$…$$`
   or `\[…\]`). Raw HTML is
-  parsed by `rehype-raw` and immediately constrained by the extended
+  parsed by `rehype-raw`, normalized as described below and constrained by the extended
   `rehype-sanitize` default schema; only the renderer-owned audio/video/source
   additions and the `math-inline`/`math-display` classes on `code` (which keep
   TeX `\[…\]` in display layout) are admitted. KaTeX's Vite-inlined WOFF2 fonts
   are allowed by the renderer's `font-src 'self' data:` CSP directive.
+- **Malformed HTML and rendering failures**: A raw name such as `<input.json>`
+  or `<video#file>` is not a native control or media element. Recover the name
+  from its parser offset, preserve bare placeholders as text, and move any
+  children of actual HTML void elements immediately after them, in order.
+  All resulting nodes still pass through the same sanitizer. Real GFM task
+  checkboxes remain disabled and retain their checked state. If parsing or
+  rendering still throws, only that Markdown instance shows a localized notice
+  and the full, inert source with its original offsets. A changed source retries
+  rich rendering without remounting healthy messages on each streaming update.
 - **Copying a formula (D619)**: a selection that covers rendered math reaches
   the clipboard as the TeX it was written in — `$…$` inline, `$$…$$` on its own
   lines, each run widened past any run inside the formula the way a code span's
@@ -2714,14 +2736,10 @@ contiguous tool/search/thinking segment between ordinary progress paragraphs
 becomes an ordinary processing group only when it has two or more visible items
 under the current thinking preference, and `Bash`/run aliases stay inside their
 group. With `command-first`, the groups remain but each `Bash`/run alias renders
-as its own row beside them, and a progress message or command ends a group. With
-`flat`, no group renders and the rows keep transcript order inside the outer
-disclosure. A singleton uses its item disclosure directly, and Task topology
+as its own row beside them, and a progress message or command ends a group. A singleton uses its item disclosure directly, and Task topology
 keeps its existing container. A Bash-only turn still has its one disclosure.
-While the turn is active, its ordinary group opens. After completion, ordinary
-groups with at most four visible items remain open; larger groups start closed,
-and Task topology groups remain open. These group defaults do not depend on the
-thinking preference. No item payload opens itself, except the display mode's
+Current or still-running groups start open. Untouched settled groups fold
+regardless of size or thinking visibility. No item payload opens itself, except the display mode's
 Thinking default: a tool, hosted-search or plan row stays a header row until the
 user opens it, whichever item of the group it is, including a Bash row whose
 detail stays closed until opened.
@@ -2753,18 +2771,15 @@ seconds when non-zero) from one hour onward. Zero-value units are omitted, so
 - The leading Lucide icon reflects the action type: file, folder, search,
   edit, terminal, web, or generic tool.
 - A multi-item group header owns elapsed time plus item and issue counts and stays
-  in the transcript after completion. Active groups stay open; after completion,
-  groups with at most four visible items and Task topology groups remain open,
-  while larger ordinary groups start closed. These defaults do not depend on the
-  thinking preference. A singleton has no group header.
+  in the transcript after completion. Only current or still-running groups
+  start open, independently of thinking visibility. A singleton has no group header.
 - Tool/search payloads stay collapsed until the user opens them; no tool/search
   row auto-opens, so a final thinking item never selects an earlier tool. With
   `Show thinking` on, streaming reasoning starts expanded in every display mode
   and finished reasoning follows `Auto-fold finished thinking`.
 - `Bash` and run rows are revealed by the turn's process disclosure. In
   `fully-folded` they sit inside their group; in `command-first` they sit at its
-  top level beside the groups with adjacent rows separate; in `flat` no groups
-  exist, so they follow transcript order inside the disclosure. They are never
+  top level beside the groups with adjacent rows separate. They are never
   siblings of the turn's process, and their details stay closed until opened.
 - The processing group spans the full available assistant column, so expanded
   result details keep a usable width even when the header or payload is short.
@@ -2860,9 +2875,7 @@ twice.
   disclosure, and a reference that matches nothing reports itself without
   opening a panel. A tool surface picks no destination of its own.
 - Click the processing header: expand/collapse only that ordered activity list.
-  Active groups stay open; after completion, ordinary groups with at most four
-  visible items and Task topology groups remain open, while larger ordinary
-  groups start closed. Opening a group does not expand every item, and sibling
+  Active groups stay open; untouched settled groups fold. Opening a group does not expand every item, and sibling
   groups remain independent.
 - Click or keyboard-activate the left rule beside expanded thinking, tool details,
   delegated work, or processing steps: collapse that owning disclosure without
@@ -3004,7 +3017,7 @@ as a conversation:
 
 - Every `Task` call in the resume chain starts its own turn: the task prompt
   is a user bubble, followed by the shared assistant process and answer.
-  Settings → Conversation controls the same three layouts, thinking visibility,
+  Settings → Conversation controls the same two layouts, thinking visibility,
   and automatic folding as in MainChat. A turn has at most one outer process,
   activity groups where the selected layout allows them, and individual tool
   and thinking details. The final answer stays outside the process. Search
@@ -3340,6 +3353,15 @@ reasoning-level control.
 
 ### 11.3 Layout
 
+- Session-retained suggestions show the selected candidate in the empty
+  placeholder. Optional previous / accept / next and independent regenerate
+  actions use the existing left `composerControl` slot, never a second inline
+  button row. The navigation buttons use labeled up/down chevron icons.
+  A single candidate hides the arrows. Accept fills the draft
+  without sending. Switching away and back restores an unhandled selection.
+- When a `composerControl` slot is mounted and the two toolbar groups cannot
+  fit side by side, move the right group to a trailing-aligned second line
+  rather than clipping individual controls. Without slots the layout is unchanged.
 - Height: compact one-line shell by default; textarea auto-grows through seven
   visible lines, then the textarea scrolls internally
 - Workspace context: no project, Local, or branch rail is rendered or

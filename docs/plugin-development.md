@@ -996,9 +996,70 @@ through the window's import map, so no bundled React is needed.
 app's own React, so `renderer.extension` is a high-risk permission: grant it
 only to code you trust.
 
-`examples/plugins/ui-slots-lab` mounts a sample on every slot.
+`examples/plugins/ui-slots-lab` mounts a sample on every slot. For a smaller
+example, load `examples/plugins/code-review` as a development plugin. Click
+**Review help**, then type `/review` in a local chat. The first `/` activates
+the renderer and **Review code** offers a prompt chip. Replies with fenced code
+gain **Insert review prompt** near the viewport. It inserts plain text without
+reading the draft or sending it. Disable competing `/` providers for this demo.
 `packages/plugin-sdk/src/renderer.ts` carries the types and each slot's props,
 and the manifest side is [spec 07-plugins/02 §3.2](spec/07-plugins/02-plugin-manifest-schema.md).
+
+#### Choose the smallest UI contribution
+
+For a label, badge, command button or menu, let the host draw the control.
+Register the command with `pi.commands.register` in your main entry and use
+the same command ID in both declarations. This path does not need `renderer`
+or `renderer.extension` and does not pass message content to the command.
+
+```json
+{
+  "contributes": {
+    "commands": [{ "id": "demo.run", "title": "Run report" }],
+    "uiSlots": [
+      { "id": "report", "slot": "composerControl", "position": "right", "title": "Report", "command": "demo.run" }
+    ]
+  }
+}
+```
+
+For custom React UI, keep the renderer grant. To delay the entire renderer
+until a matching tool, closed code fence or typed trigger, add e.g.
+`"rendererActivation": [{ "slot": "blockRenderer", "key": "demo.lab:chart" }]`
+under `contributes` for plugin `demo.lab`. Register the matching slot from
+`onLoad`. This does not delay `main` or reserve a key. Omit the array if any
+custom toolbar button must be available immediately. `activationEvents` alone
+does not defer loading.
+
+For a large reply widget, defer just its component. Keep the registration
+handle if a setting can change ordering or matching without a full reload:
+
+```js
+export function onLoad(pi) {
+  const report = pi.slots.register({
+    slot: "entryExtra",
+    id: "report",
+    when: { hasCode: true },
+    visibility: "visible",
+    load: async (signal) => {
+      const module = await import("./report.mjs");
+      signal.throwIfAborted();
+      return module.Report;
+    },
+  });
+  report.update({ order: 10 });
+}
+```
+
+Call `report()` to unregister early. Group synchronous changes with
+`pi.slots.batch(() => { ... })`. A visible-only component can remount; keep
+durable state outside it. For timers or listeners, create a scope inside the
+component's effect, add cleanup functions with `scope.add`, pass `scope.signal`
+to cancellable work and return `scope.dispose` from the effect. Create the
+scope with `pi.slots.createScope()`. Unload also disposes outstanding scopes.
+Feature-detect the new methods when supporting older hosts; use an eager
+`component` and a normal disposer there. See [slot options and lifetimes](spec/07-plugins/03-plugin-api.md).
+
 ### 6.13 Model providers and OAuth
 
 Declare providers with `provider.register`. The host owns the provider row,
@@ -1490,7 +1551,8 @@ unsupported. The panel bridge is a smaller surface listed in API spec §6.
 | `pi.events` | `on`, `off` |
 
 Renderer modules use a different `pi`: `plugin.id` / `version`,
-`slots.register`, `ui.injectStyle`, `ui.openLayer`, `composer.subscribeDraft`,
+`slots.register`, `slots.batch`, `slots.createScope`, `ui.injectStyle`,
+`ui.openLayer`, `composer.subscribeDraft`,
 and `dispatch`. Draft subscriptions require `composer.readDraft` in
 `rendererActions`. Draft replacements use the captured `generation` as `expectedGeneration`,
 require a user input event while the Composer is unfocused, and preserve every
@@ -1506,7 +1568,7 @@ host store state. No renderer action sends a message.
 | `apps/desktop/electron/main/plugin-runtime.ts`, `plugin-host-process.mjs` | Broker dispatch, process callbacks, lifecycle, events, audit, and limits |
 | `apps/desktop/electron/preload/plugin-panel.ts` | Actual panel bridge and page-owned chrome |
 | `apps/desktop/test/plugin-*.test.mjs` | Host API, lifecycle, invocation scope, and representative plugin paths |
-| `examples/plugins/hello`, `ui-slots-lab`, `fetch-redirect`, `roundtable` | Working contributions and focused probes |
+| `examples/plugins/hello`, `ui-slots-lab`, `code-review`, `fetch-redirect`, `roundtable` | Working contributions and focused probes |
 
 `docs/plugin-plan` contains slot/API review pages and proposed runtime hooks.
 A draft page is not an implemented SDK export. Start with the current SDK and

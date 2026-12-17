@@ -65,6 +65,8 @@ The scenarios are specified in
 | `e2e-provider-recovery.mjs` | `node scripts/e2e-provider-recovery.mjs` | Isolated desktop with a localhost fault-injection provider: socket failures, interrupted streams, Responses recovery, exhausted retries, Continue, and recovery across eleven real Read calls. Requires a built desktop/runtime and host binary (`PI_DESKTOP_HOST_BIN` when outside the checkout); retains screenshots and JSON under `.artifacts/issue-699/` |
 | `e2e-settings-scroll.mjs` | `pnpm test:e2e:settings-scroll` | Production Settings component navigation, search anchoring, focus-on-mount, and scroll behavior |
 | `e2e-transcript-render.mjs` | `pnpm test:e2e:transcript` | Production transcript render boundaries, runtime status geometry, and deterministic smooth-text cadence |
+| `e2e-plugin-ui-slots.mjs` | `pnpm test:e2e:plugin-ui-slots` | Install UI Slots Lab and Code Review in an isolated app; exercise all seven slots and deferred activation |
+| `e2e-plugin-slot-history.mjs` | `pnpm test:e2e:plugin-slot-history [--base <ref>] [--out <directory>]` | Compare real renderer slot work and verify Code Review across three million-token histories; write PNGs and raw JSON outside source control |
 | `e2e-transcript-history-loading.mjs` | `node scripts/e2e-transcript-history-loading.mjs [--manual]` | Production transcript and `SessionPane`/store probe for unlocked ahead-loading prefetch (`100px` mid-IO scroll + `<= 2px` prepend anchor), adaptive speed/latency lead and unlocked hard-edge fallback, paired idle/running × tail/paginated smooth return-to-latest (`>= 3` intermediate frames, `<= 2px` reversal, no blank frame), native wheel input, and error/empty/hide recovery; included by `e2e-transcript-render.mjs`. `--manual` opens a disposable 1,000-message synthetic conversation (40 initially loaded, 100 per page) with page-complete/fail controls and request status; `--manual-smoke` verifies toolbar paging/reset and bidirectional native-wheel frame gaps; see [manual cases](../tests/history-loading-scroll-test-cases.md) |
 | `e2e-transcript-anchor-repair.mjs` | `node scripts/e2e-transcript-anchor-repair.mjs` | Real React/Markdown/Chromium clamp, source/text/character reconstruction, native input/layout and boundary regressions; nonempty painted crops, `<2px` samples, `--inject-drift` negative control; isolated profile, no Host/providers; included in transcript-render CI |
 | `manual-transcript-desktop.mjs` | `node scripts/manual-transcript-desktop.mjs [--smoke\|--interaction-smoke]` | Complete PI-Desktop sidebar/chat/Composer with scratch-isolated Host data and 1,000-message plus long-answer sessions. `--smoke` checks readiness; `--interaction-smoke` crosses a real Host page with native wheel input and checks the actual latest button, nonblank navigation and <=2px arrival drift. Automated modes confirm normal application quit; no provider is configured |
@@ -73,6 +75,7 @@ The scenarios are specified in
 | `e2e-config-sync-multidevice.mjs` | `pnpm test:e2e:config-sync` | Four isolated host-core processes against a SigV4-validating local S3 fixture; covers credential opt-out, approvals, concurrent edits/conflict resolution, mapped skill resources, deletion, sync/backup restore, restart, password rewrap, encrypted storage and cleanup |
 | `e2e-supervision.mjs` | `pnpm test:e2e:supervision` | Process supervision and restart behavior |
 | `e2e-subagents.mjs` | `pnpm test:e2e:subagents` | Subagent registry over RPC, then through the real loader (D202) |
+| `e2e-subagent-scratch.mjs` | `pnpm test:e2e:subagent-scratch` | Offline Task delegation with the real runtime and Host: scoped scratch Write/Edit, sibling denial, and parent readback |
 | `e2e-send-now-subagents.mjs` | `pnpm test:e2e:send-now-subagents` | Production Composer queue and Main IPC with real Rust Host/agent sidecar and a local SSE fixture; Send now wakes TaskWait, preserves two live delegates and reports, and retains ordinary FIFO input. Uses temporary HOME/data and accepts `PI_DESKTOP_HOST_BIN` for a reused Host binary. |
 | `e2e-agent-live.mjs` | `node scripts/e2e-agent-live.mjs` | Live streaming chat through agent-runtime + host-core. Requires `PI_DESKTOP_TEST_API_KEY`, `PI_DESKTOP_TEST_BASE_URL`, and `PI_DESKTOP_TEST_MODEL` (no defaults), so it has no `pnpm` alias |
 
@@ -102,7 +105,7 @@ the candidate/base and Host binary hash; uncommitted task changes are explicit.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs two jobs on pushes to `main`, on pull requests,
+`.github/workflows/ci.yml` includes these jobs on pushes to `main`, on pull requests,
 and on manual dispatch, skipping both when a change touches only `docs/**` or
 `**/*.md`:
 
@@ -110,6 +113,45 @@ and on manual dispatch, skipping both when a change touches only `docs/**` or
   `pnpm build:js`, `pnpm --filter @pi-desktop/desktop typecheck`, `pnpm lint`,
   `pnpm -r --if-present test`
 - **Rust host-core test** — `cargo test -p host-core --locked`
+
+After applicable checks succeed, `pi-pr-review.cjs` prepares a change inventory
+and patch excerpts. Each inspection uses `pi-review-repository.mjs` from the
+trusted checkout to read Git objects at `REVIEW_BASE` and `REVIEW_HEAD`, not
+the runner filesystem. `pi-review-report.cjs` extracts final Markdown from
+the Pi execution file; only the stage report is uploaded, not the event log.
+Run `node --test scripts/pi-pr-review.test.mjs` to test the gate, repository
+queries and publication with local fixtures and no provider credentials.
+
+`pi-review-budget.mjs` uses Pi's `turn_end` hook to retire `review_repo`
+before the final answer. Generic filesystem tools cannot provide the same
+pinned Git views. Use `start` and `limit` for precise windows; the default
+pages are 160 source lines, 20 search hits or 80 diff lines. Inspect the
+folded usage section for actual turns, tool calls and partial counts. If
+an inspection fails, use **Re-run failed jobs** on the original run while
+its one-day artifacts are available, rather than rerunning all inspections.
+
+For budget comparisons, replay the same ordered `tool_execution_start`
+arguments against the same two Git objects. Compare tool output bytes,
+distinct files read and whether the originally cited head lines were in the
+returned read windows. Keep parallel calls in their original turn. These
+measure retrieval, not model quality, billed tokens or provider latency.
+
+For example, the #2732 replay used the 898 recoverable queries from run
+`49804368043` at base `a3490a444025` and head `5104d867c982`. The original
+windows returned 5,294,487 bytes across 118 distinct files read. The large
+budget returned 2,365,039 bytes in 523 queries across 98 files. Across the
+four inspections it still reached all 13 cited source locations in comment
+`7772420801`; applying the shorter 32-turn budget to every inspector with
+the same new windows reached only 10. This is a replay of fixed queries,
+not a live comparison of the resulting findings.
+
+For a PR with a supported visible control, `pi-ui-paths.cjs` supplies the same
+`PI_UI_TARGETS` JSON to both isolated `pi-ui-capture.mjs` runs and the offline
+comparison job. `node scripts/pi-ui-demo.mjs <root> <surface> <base-sha> <head-sha>`
+reads `<root>/before` and `<root>/after` and writes `<root>/preview` only if
+the captured controls match the change. Use a fresh output root per surface.
+See [the PR evidence rules](../docs/spec/06-delivery/03-ai-development-workflow.md)
+for supported destinations and when screenshots must be supplied manually.
 
 `.github/workflows/docs-check.yml` covers the paths `ci.yml` ignores: it runs
 `pnpm docs:check` (the docs locale pair check) when `docs/**`, the READMEs, the

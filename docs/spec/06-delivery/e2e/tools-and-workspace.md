@@ -1193,7 +1193,8 @@ journeys cover successful reads, saves and directory browsing.
     — or a third failed shell patch command — returns a terminating tool result
     plus a visible `MUTATION_RETRY_BUDGET_EXHAUSTED` row, stops the mutation
     workflow, and does not repeatedly modify an old patch artifact or its hunk
-    headers.
+    headers. Calls issued in one assistant batch count as one attempt, and the
+    batch's remaining results terminate with it.
   - The final file contains exactly the intended change, and diff/review data
     contains no partial or interleaved mutation.
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md`,
@@ -1997,15 +1998,33 @@ journeys cover successful reads, saves and directory browsing.
   1. Use Read to display the file content and record the whole-file `tag`.
   2. Issue an Edit with that `tag` and a `PUT N.=N:` whose body uses LF-only
      endings (as the model always produces from Read output).
-  3. Inspect the file on disk after the edit.
+  3. Repeat with a UTF-8 BOM, replacing the first line with `+---`, `+ ---`
+     and `+  indented` in separate calls. Inspect the bytes on disk.
 - **Expected**: The Edit succeeds and returns a new `tag`. The written file
   preserves CRLF line endings throughout — both in modified and unmodified
-  lines. No `MUTATION_RETRY_BUDGET_EXHAUSTED` error occurs.
+  lines. The BOM is preserved and the three rows start with zero, one and
+  two spaces respectively. No `MUTATION_RETRY_BUDGET_EXHAUSTED` error occurs.
 - **Specs linked**: `03-runtime/18-line-anchored-edit-contract.md` §3.1,
   `03-runtime/03-tools-and-permissions.md`
 - **Acceptance**: E (tools & permissions)
 - **Milestone**: M5
 - **Status**: Documented
+
+## E2E-Task-scoped-scratch: Delegate a report without touching the project
+
+- **Preconditions**: A local Agent project, a write-capable role, an empty
+  session scratch path and the offline model fixture.
+- **Steps**: Start `Task` with only the absolute scratch `report.md` in
+  `scope.write`. Have the worker `Write` the report, `Edit` its frontmatter,
+  and try to write an unlisted sibling. `TaskWait`, then `Read` the report as
+  the parent.
+- **Expected**: Bash is withheld. Both authorized writes report `scratch`,
+  the sibling returns `WRITE_SCOPE_VIOLATION`, and the parent sees the exact
+  indentation. No permission card, sibling file or project file appears.
+  Other sessions, visualization paths, redirected roots, `.git` and cross-root
+  moves remain refused. Denials never initialize a missing scratch tree.
+- **Coverage**: `pnpm test:e2e:subagent-scratch` with built shared,
+  agent-runtime and host-core; `cargo test -p host-core --locked write_scope_`.
 
 ## E2E-142: Background delegation converges through TaskWait and honors permission scopes
 
@@ -2645,33 +2664,16 @@ are withdrawn with ADR 0165.
      remote host's project.
   4. Open Settings → Appearance → Sidebar and turn off **Show running activity
      on projects**, then re-check the sidebar.
-  5. Turn the master switch back on and turn on **Activity rail**.
-  6. Turn off **Count badge** only and re-check; turn it back on.
-  7. Turn off **Activity rail** only and re-check; turn it back on.
-  8. Enable the OS "reduce motion" setting and re-check the rail.
-- **Expected**: A project with live work marks its header — the collapsed
-  header shows only the count badge by default; the activity rail is off.
-  Running and permission-waiting counts are separate figures and never merge
-  into one number. The remote host group shows the same default. Turning on the
-  activity rail displays it alongside the badge, while the counts stay in the
-  badge alone; with the badge switched off the rail takes them over, so no
-  group ever shows the same figure twice. The master switch removes
-  both affordances at once and leaves the two sub-switches disabled while
-  retaining their stored value, so
-  re-enabling the master restores the previous choice. Each sub-switch hides
-  only its own affordance. Under reduced motion both affordances stay visible
-  with their animation removed. Settings persist across a renderer reload.
-- **Specs linked**: `04-ux/01-ui-ia.md` §3.2, `04-ux/06-settings-ia.md`
-  (General → Sidebar card).
-- **Acceptance**: The "is anything running under here?" answer is available
-  from a collapsed project group, and each affordance can be switched off
-  independently through a persisted setting.
-- **Status**: Draft. Existing unit coverage in
-  `apps/desktop/test/sidebar-project-runs.test.mjs` covers count
-  classification, master/sub-switch gating, both render call sites, and
-  theme-token and reduced-motion guarantees. It does not exercise settings
-  API default normalization or the full interaction; those remain manual
-  validation in a capable environment.
+  5. Turn the master back on. Switch **Count badge** off, reload, and restore it.
+  6. Enable the OS reduced-motion setting and inspect the counts.
+- **Expected**: Local and remote headers show separate running and waiting
+  counts exactly once, as badges by default or compact counts when badges are
+  off. No moving track appears. Turning off the master hides both forms and
+  disables the nested switch without resetting its choice. Reduced motion
+  keeps the counts visible and static.
+- **Specs linked**: `04-ux/01-ui-ia.md` §3.2, `04-ux/06-settings-ia.md`.
+- **Coverage**: `apps/desktop/test/sidebar-project-runs.test.mjs` and
+  `apps/desktop/test/sidebar-modules-visibility.test.mjs`.
 
 ## Computer use (ADR 0342, ADR 0344)
 

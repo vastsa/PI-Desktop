@@ -172,6 +172,7 @@ async fn application_show_thinking_roundtrips_and_keeps_local_only_settings() ->
             "showThinking": true,
             "thinkingDisplayMode": "detailed",
             "transcriptDisplayMode": "flat",
+            "autoCollapseSettledGroups": false,
             "keepCommandsExpanded": true,
             "defaultPermissionMode": "accept-edits",
         }),
@@ -182,7 +183,8 @@ async fn application_show_thinking_roundtrips_and_keeps_local_only_settings() ->
     let settings = app_settings(&state)?;
     assert_eq!(settings["showThinking"], true);
     assert_eq!(settings["thinkingDisplayMode"], "detailed");
-    assert_eq!(settings["transcriptDisplayMode"], "flat");
+    assert_eq!(settings["transcriptDisplayMode"], "fully-folded");
+    assert!(settings.get("autoCollapseSettledGroups").is_none());
     assert_eq!(settings["keepCommandsExpanded"], true);
     assert_eq!(settings["defaultPermissionMode"], "ask");
     Ok(())

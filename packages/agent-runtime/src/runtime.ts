@@ -1,8 +1,7 @@
 import { appendLocalFileReferenceContext } from "@pi-desktop/shared";
 import { buildJobTools } from "./background-job-tools.js";
 import {
-  MAX_MUTATION_RECOVERY_FAILURES, BASH_PATCH_FAILURE_KEY,
-  RECOVERABLE_MUTATION_ERROR_CODES, mutationFailureKey, isPatchCommand,
+  BASH_PATCH_FAILURE_KEY, MutationRecoveryGuard, mutationFailureKey, isPatchCommand,
   mutationTerminationAdvice, mutationTerminationMessage,
 } from "./mutation-recovery.js";
 import { DESKTOP_AGENT_IDENTITY } from "./agent-identity.js";
@@ -2076,14 +2075,14 @@ export class DesktopAgentRuntime {
    * discarding the structured diagnostics returned in `details`. */
   private failedHostToolCalls = new Set<string>();
   /** Per-prompt mutation failures provide one recovery attempt, then stop. */
-  private mutationFailureCounts = new Map<string, number>();
-  /** `<failure key> <error code>` pairs that already spent their free retry. */
-  private mutationRecoveryGraces = new Set<string>();
+  private mutationRecovery = new MutationRecoveryGuard();
   /** Why the recovery guard ended the turn, pending its visible error row. */
   private pendingMutationTermination?: {
     kind: "edit" | "patch-command";
     target: string;
     lastErrorCode?: string;
+    /** Failure key whose budget was exhausted; a landed write on it cancels this. */
+    key?: string;
   };
   private terminatingToolCalls = new Set<string>();
   private delegateMutationTerminations = new Map<string, { code: string; message: string }>();
@@ -2764,15 +2763,19 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    */
   private resolveOwnToolOutcome({
     toolCall,
+    assistantMessage,
   }: AfterToolCallContext): SubagentToolOutcome | undefined {
     const terminate = this.terminatingToolCalls.delete(toolCall.id);
     const failed = this.failedHostToolCalls.delete(toolCall.id);
     const error = this.delegateMutationTerminations.get(toolCall.id);
     this.delegateMutationTerminations.delete(toolCall.id);
-    if (!failed) return terminate ? { terminate: true } : undefined;
+    // pi stops only a batch whose every result terminates; a landed write cleared the mark.
+    const stop =
+      terminate === true || this.mutationRecovery.batchTerminated(assistantMessage);
+    if (!failed) return stop ? { terminate: true } : undefined;
     return {
       isError: true,
-      ...(terminate ? { terminate: true } : {}),
+      ...(stop ? { terminate: true } : {}),
       ...(error ? { error } : {}),
     };
   }
@@ -3640,7 +3643,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         case "Write":
           return `Create or overwrite a file. Deliverables go into the workspace; temporary/intermediate files go into the scratch directory.${scratchPathHint}${externalPathHint}`;
         case "Edit":
-          return `Replace, insert, or delete lines in an existing file. Names positions and supplies new content only — never old_string. Required: path, tag (4 hex from the latest Read/Grep/Write/Edit), ops. Ops: PUT N.=M: replace inclusive lines N–M; PUT <N: insert before N; PUT >N: insert after N; PUT >$: append; CUT N.=M delete; REM delete the file; MV DEST rename after other ops. Body rows are + plus the final line text. Every PUT with body rows must include the trailing colon, for example PUT 48.=48:; PUT 48.=48 followed by + rows is invalid. A colonless PUT is only for a register paste such as PUT <1 @name. No -old or context rows. Ranges name only the lines being changed. Re-ground on the tag returned by every successful write. After one failed Edit, classify the error: Read the live file for a stale tag or unseen lines (or retry unchanged on a complete EDIT_LINES_UNSEEN reveal), but correct syntax or range errors directly; do not guess. Do not edit the same path concurrently.${scratchPathHint}${externalPathHint}`;
+          return `Replace, insert, or delete lines in an existing file. Names positions and supplies new content only — never old_string. Required: path, tag (4 hex from the latest Read/Grep/Write/Edit), ops. Ops: PUT N.=M: replace inclusive lines N–M; PUT <N: insert before N; PUT >N: insert after N; PUT >$: append; CUT N.=M delete; REM delete the file; MV DEST rename after other ops. Body rows are +TEXT with no separator: +--- writes --- at column one; + --- writes one leading space. Every PUT with body rows must include the trailing colon, for example PUT 48.=48:; PUT 48.=48 followed by + rows is invalid. A colonless PUT is only for a register paste such as PUT <1 @name. No -old or context rows. Ranges name only the lines being changed. Re-ground on the tag returned by every successful write. After one failed Edit, classify the error: Read the live file for a stale tag or unseen lines (or retry unchanged on a complete EDIT_LINES_UNSEEN reveal), but correct syntax or range errors directly; do not guess. Do not edit the same path concurrently.${scratchPathHint}${externalPathHint}`;
         case "Bash":
           return `${commandShellToolDescription(this.commandShell, this.scratchDir)} Use Edit or Write instead of apply_patch, git apply, or patch; do not retry a failed shell patch command repeatedly.`;
         case "TodoWrite":
@@ -3920,6 +3923,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           });
         }
         const delegate = this.delegateExecution.getStore();
+        // The assistant batch this call was prepared in, if any. A direct
+        // invocation has none and falls back to its own identity below.
+        const mutationBatch = this.mutationRecovery.takeCallBatch(
+          delegate?.owner ?? "parent",
+          toolCallId,
+        );
         if (signal) {
           signal.addEventListener("abort", abort, { once: true });
         }
@@ -4074,34 +4083,20 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           : failedPatchCommand
             ? "patch-command"
             : undefined;
-        // A recoverable code is forgiven once per path, not once per call: a
-        // stale tag followed by unseen lines is two different honest failures,
-        // while the same code twice on the same path is a model that ignored
-        // what the first error told it.
-        const graceKey =
-          failureKey !== undefined &&
-          typeof result.errorCode === "string" &&
-          RECOVERABLE_MUTATION_ERROR_CODES.has(result.errorCode)
-            ? `${failureKey} ${result.errorCode}`
-            : undefined;
-        const grantedRecoveryGrace =
-          graceKey !== undefined && !this.mutationRecoveryGraces.has(graceKey);
-        if (graceKey !== undefined && grantedRecoveryGrace) {
-          this.mutationRecoveryGraces.add(graceKey);
-        }
-        const mutationFailureAttempt =
-          failureKey && !grantedRecoveryGrace
-            ? (this.mutationFailureCounts.get(failureKey) ?? 0) + 1
-            : undefined;
+        // One assistant message is one blind attempt: the guard spends at most
+        // one strike and one grace per failure key for the whole batch.
         const terminateAfterMutationFailure =
-          mutationFailureAttempt !== undefined &&
-          mutationFailureAttempt >= MAX_MUTATION_RECOVERY_FAILURES;
-        if (failureKey && mutationFailureAttempt !== undefined) {
-          this.mutationFailureCounts.set(failureKey, mutationFailureAttempt);
-        }
+          failureKey !== undefined &&
+          this.mutationRecovery.countFailure(
+            failureKey,
+            typeof result.errorCode === "string" ? result.errorCode : undefined,
+            mutationBatch,
+          );
         // The guard counts consecutive failures. A write that landed is
         // progress, so it clears that path's history instead of leaving one
-        // stale strike to terminate the next unrelated failure.
+        // stale strike to terminate the next unrelated failure. It also
+        // cancels a termination this batch armed for that path: the model
+        // already recovered, so the turn must not report the guard stop.
         if (!failureKey && result.ok) {
           const succeededTarget =
             PATH_MUTATING_TOOLS.has(toolName) && typeof recordParams?.path === "string"
@@ -4113,16 +4108,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ? `${mutationOwner ?? "parent"}\0${succeededTarget}`
             : undefined;
           if (succeededKey !== undefined) {
-            this.mutationFailureCounts.delete(succeededKey);
-            for (const key of this.mutationRecoveryGraces) {
-              if (key.startsWith(`${succeededKey} `)) {
-                this.mutationRecoveryGraces.delete(key);
-              }
+            this.mutationRecovery.recordSuccess(succeededKey, mutationBatch);
+            if (this.pendingMutationTermination?.key === succeededKey) {
+              this.pendingMutationTermination = undefined;
             }
           }
         }
-        if (terminateAfterMutationFailure) {
+        if (terminateAfterMutationFailure && failureKey !== undefined) {
           this.terminatingToolCalls.add(toolCallId);
+          // Every result of this batch must carry terminate for pi to stop.
+          this.mutationRecovery.terminateBatch(mutationBatch, failureKey);
           // The loop stops after this batch, so nothing downstream would
           // explain why. Hold the reason for agent_end to turn into a visible
           // row instead of a turn that just ends.
@@ -4133,6 +4128,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               ...(typeof result.errorCode === "string"
                 ? { lastErrorCode: result.errorCode }
                 : {}),
+              key: failureKey,
             };
           } else {
             const kind = mutationFailureKind ?? "edit";
@@ -5312,7 +5308,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               `No delegation model overrides are configured. ${DELEGATION_DEFAULT_MODEL_GUIDANCE} ${DELEGATION_MODEL_OPT_IN_GUIDANCE}`,
             ]),
         "The delegate cannot see this conversation. If the user explicitly names an expert, use that exact role and copy only the relevant, contiguous user text into `userRequest` (required for @expert). Put your paths, assumptions and reporting instructions in `task`, not in `userRequest`. Preserve all user restrictions; report conflicts, and ask for clarification rather than inventing a quote or substituting a role.",
-        "Use `scope.write` on a new Task to enforce a one-off write boundary. It only narrows the role's existing access; tools such as Bash that cannot enforce the boundary are withheld. An empty write list forbids writing; omitting scope keeps existing behavior.",
+        "Use `scope.write` on a new Task to narrow the role's existing access to workspace paths or explicit absolute paths in this session's scratch directory. Relative paths are workspace-only. Tools such as Bash that cannot enforce the boundary are withheld. An empty write list forbids writing; omitting scope keeps existing behavior.",
         "Make several Task calls in one assistant message to run them concurrently. Use TaskSend for corrections to a running delegate, TaskWait to converge and TaskStop to cancel. For a settled delegate, pass its `resume` delegationId and omit `model`, `thinkingLevel`, and `scope`; its original role and restrictions still apply.",
         `Available subagents:\n${catalog}`,
       ].join("\n\n"),
@@ -5326,7 +5322,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         }),
         userRequest: Type.Optional(Type.String({ description: "Verbatim relevant words from a user message for this exact expert. Required for an explicit @expert. No paraphrases, coordinator instructions, or unrelated messages." })),
         scope: Type.Optional(Type.Object({
-          write: Type.Array(Type.String(), { description: "File or directory paths the delegate may write under; [] forbids all writes." }),
+          write: Type.Array(Type.String(), { description: "Workspace files or directories, or absolute paths in this session's scratch directory. No other external paths. [] forbids all writes." }),
         }, { additionalProperties: false, description: "One-off write boundary for a new delegation; omit on resume." })),
         description: Type.Optional(
           Type.String({
@@ -7043,6 +7039,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const selected = context.context?.tools?.find((tool) => tool.name === name);
     const builtin = builtinToolNames ? builtinToolNames.has(name) : selected && this.builtinTools.has(selected);
     if (!builtin) return;
+    // Record which assistant batch this prepared call belongs to: every call of
+    // one message was issued before the model saw any result, so the guard
+    // counts that batch once, never once per call.
+    const preparedBatch: unknown = context.assistantMessage;
+    if (typeof preparedBatch === "object" && preparedBatch !== null) {
+      this.mutationRecovery.recordCallBatch(
+        this.delegateExecution.getStore()?.owner ?? "parent",
+        context.toolCall.id,
+        preparedBatch,
+      );
+    }
     if (!builtinToolNames && READ_ONLY_CORE_TOOLS.has(name)) {
       await this.waitForBatchWritableDelegations(context.toolCall.id);
     }
@@ -7311,13 +7318,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private clearMutationRecovery(owner: string): void {
-    const prefix = `${owner}\0`;
-    for (const key of this.mutationFailureCounts.keys()) {
-      if (key.startsWith(prefix)) this.mutationFailureCounts.delete(key);
-    }
-    for (const key of this.mutationRecoveryGraces) {
-      if (key.startsWith(prefix)) this.mutationRecoveryGraces.delete(key);
-    }
+    this.mutationRecovery.clearOwner(owner);
   }
 
   /**
@@ -10118,10 +10119,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
     if (!runner.hasHandlers("before_agent_start")) return;
     const base = this.composeSystemPrompt();
-    const prompt = await runner.emitBeforeAgentStart(
-      typeof input === "string" ? input : input.text,
-      base,
-    );
+    const prompt = await runner.emitBeforeAgentStart(typeof input === "string" ? input : input.text, base, this.mode);
     this.setAgentSystemPrompt(prompt ?? base);
   }
   /**
@@ -10383,8 +10381,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.delegationWaitTargets = undefined;
     this.pathInstructionClaims.clear();
     this.failedHostToolCalls.clear();
-    this.mutationFailureCounts.clear();
-    this.mutationRecoveryGraces.clear();
+    this.mutationRecovery.dispose();
     this.delegateMutationTerminations.clear();
     this.pendingMutationTermination = undefined;
     this.terminatingToolCalls.clear();

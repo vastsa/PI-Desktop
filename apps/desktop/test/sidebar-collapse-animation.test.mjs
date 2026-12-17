@@ -270,26 +270,10 @@ test("the clip closes the 0fr row and the list owns the group inset", () => {
   assert.match(rule(String.raw`\.sidebar-session-groups`), /gap:\s*1px/);
 });
 
-test("the project body renders the grid, clip, and list layers", () => {
-  assert.match(
-    sidebarSource,
-    /className=\{`sidebar-session-group-body project \$\{collapsedProject \? "collapsed" : ""\}`\}/,
-  );
-  assert.match(sidebarSource, /aria-hidden=\{collapsedProject\}/);
-  // `inert` is the React 19 boolean form, and only while folded: the rows stay
-  // mounted inside the 0fr row, so they must leave the tab order as well as the
-  // accessibility tree.
-  assert.match(sidebarSource, /inert=\{collapsedProject \? true : undefined\}/);
-  assert.match(
-    sidebarSource,
-    /<div className="sidebar-session-group-clip">\s*<div className="sidebar-session-group-list">/,
-  );
-  // The list layer has to be innermost, or the rows sit outside the inset the
-  // fold is supposed to carry away.
-  assert.match(
-    sidebarSource,
-    /sidebar-session-group-list">\s*\{entry\.sessions\.length > 0 \? renderProjectSessions\(visibleSessions\) : \(/,
-  );
+test("local and remote projects share the same accessible fold", async () => {
+  const remote = await readFile(new URL("../src/components/remote/RemoteProjectGroups.tsx", import.meta.url), "utf8");
+  assert.match(sidebarSource, /<SidebarProjectBody[^>]*collapsed=\{collapsedProject\}/);
+  assert.match(remote, /<SidebarProjectBody[^>]*collapsed=\{collapsed\}/);
 });
 
 test("reduced motion keeps the fold's endpoints and drops its travel", () => {

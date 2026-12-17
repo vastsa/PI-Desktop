@@ -15,7 +15,6 @@ mod remote_tools;
 mod response_limits;
 mod review_actions_rpc;
 mod scheduled_rpc;
-mod scheduled_settings;
 mod scheduled_tools;
 mod session_configuration;
 mod session_display;
@@ -916,6 +915,7 @@ fn prompt_enhancement_template_error(field: &str, value: &Value) -> Option<Strin
 
 fn normalize_settings_value(mut value: Value) -> Value {
     if let Some(object) = value.as_object_mut() {
+        crate::retired_settings::normalize(object);
         object.remove("planApprovalPermissionMode");
         if object.get("defaultMode").and_then(Value::as_str) == Some("chat") {
             object.insert("defaultMode".into(), Value::String("plan".into()));
@@ -1088,15 +1088,8 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
             "INVALID_PARAMS",
         ));
     }
-    if object
-        .get("scheduledTasksEnabled")
-        .is_some_and(|enabled| !enabled.is_boolean())
-    {
-        return Err(rpc_err(
-            1002,
-            "scheduledTasksEnabled must be a boolean",
-            "INVALID_PARAMS",
-        ));
+    if let Some(key) = crate::retired_settings::invalid_field(object) {
+        return Err(rpc_err(1002, format!("{key} is invalid"), "INVALID_PARAMS"));
     }
     if let Some(policy) = object.get("networkPolicy").filter(|v| !v.is_null()) {
         let Some(policy) = policy.as_object() else {
@@ -4042,11 +4035,8 @@ async fn handle_request(
 
         "tools.list" => {
             let mut definitions = tools::builtin_tool_defs();
-            let st = state.lock().await;
-            if scheduled_settings::enabled(&st)? {
-                if let Some(items) = definitions.as_array_mut() {
-                    items.extend(scheduled_tools::definitions());
-                }
+            if let Some(items) = definitions.as_array_mut() {
+                items.extend(scheduled_tools::definitions());
             }
             Ok(json!({ "tools": definitions }))
         }
@@ -4694,7 +4684,7 @@ async fn handle_request(
                     .map(|scope| {
                         ws_path
                             .as_deref()
-                            .and_then(|root| scope.bind(root))
+                            .and_then(|root| scope.bind(root, &data_dir, &p.session_id))
                             .ok_or_else(|| {
                                 rpc_err(
                                     1003,
@@ -4714,32 +4704,29 @@ async fn handle_request(
                 } else {
                     visualizations::session_dir(&data_dir, &p.session_id)
                 };
-                let review_roots = if write_scope.is_some() {
-                    ContainedRoots::new()
-                } else {
-                    local_contained_roots(&data_dir, &p.session_id, false)
-                };
-                let pending_review = if remote_workspace.is_some()
-                    || write_scope.as_ref().is_some_and(|scope| {
-                        !tools::can_review_scoped_write(
-                            ws_path.as_deref(),
-                            &review_roots,
-                            &p.args,
-                            scope,
-                        )
-                    }) {
+                let pending_review = if remote_workspace.is_some() {
                     None
                 } else {
-                    review::prepare_change(
-                        &data_dir,
-                        &p.session_id,
-                        &p.tool_call_id,
-                        ws_path.as_deref(),
-                        &review_roots,
-                        &p.tool_name,
-                        &p.args,
-                        write_scope.is_none() && external_path_permission,
-                    )
+                    let roots = local_contained_roots(&data_dir, &p.session_id, false);
+                    match &write_scope {
+                        Some(scope) => review::prepare_scoped_change(
+                            &data_dir,
+                            &p,
+                            ws_path.as_deref(),
+                            &roots,
+                            scope,
+                        ),
+                        None => review::prepare_change(
+                            &data_dir,
+                            &p.session_id,
+                            &p.tool_call_id,
+                            ws_path.as_deref(),
+                            &roots,
+                            &p.tool_name,
+                            &p.args,
+                            external_path_permission,
+                        ),
+                    }
                     .unwrap_or_else(|error| {
                         tracing::warn!(
                             session_id = %p.session_id,

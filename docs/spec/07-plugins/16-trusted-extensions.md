@@ -343,7 +343,9 @@ are honored where the event type defines a result.
 | `user_bash`, `session_before_switch`, `session_before_tree`, `session_tree`, `ui_prompt_start`, `ui_prompt_end` | Not emitted in v1 | n/a |
 
 For `before_agent_start`, each handler receives its own payload copy containing
-the last successfully returned string `systemPrompt`. The desktop supplies
+the last successfully returned string `systemPrompt` and the current turn's
+`mode` (`agent`, `plan`, or `goal` on Desktop; optional on older hosts).
+Mode is guidance, not authorization. The desktop supplies
 extensions sorted by extension ID; handlers within an extension run in
 registration order. Returning `event.systemPrompt + suffix` preserves earlier
 additions. Returning a different string, including an empty string, deliberately

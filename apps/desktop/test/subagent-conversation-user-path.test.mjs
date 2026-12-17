@@ -64,7 +64,7 @@ window.piDesktop = { invoke: async (channel, args) => {
   return { ok: true, data: { pending: args.delegationIds } };
 } };
 const settings = { transcriptDisplayMode: "fully-folded", showThinking: true,
-  autoCollapseSettledGroups: true, autoCollapseThinking: true };
+  autoCollapseThinking: true };
 useAppStore.setState({ activeSessionId: sessionId, retainedSessionIds: [sessionId],
   sessions: [session], settings, messages, runningSessions: { [sessionId]: true } });
 
@@ -161,14 +161,12 @@ window.probe = async () => {
   check(list.scrollWidth <= list.clientWidth + 1, "narrow messages overflowed their transcript column");
   unfold(process());
   check(!open(group()), "settled group must default to folded");
-  click(toggle("Fold finished groups"));
-  check(open(group()), "disabling automatic group folding did not open a settled group");
+  check(!toggle("Fold finished groups") && !toggle("Smooth streaming"), "obsolete switches remain");
+  unfold(group());
   click(toggle("Fold finished thinking"));
   check(open(reasoning()), "disabling automatic thinking folding did not open settled reasoning");
   click(toggle("Fold finished thinking"));
-  click(toggle("Fold finished groups"));
-  check(!open(group()), "re-enabling automatic group folding did not close the group");
-  unfold(group());
+  check(open(group()), "thinking choices must not close a manually opened group");
   check(!open(reasoning()), "settled reasoning must default to folded");
   unfold(reasoning());
   click(process());
@@ -180,8 +178,7 @@ window.probe = async () => {
   click(node("task-first"));
   check(open(process()) && open(group()), "returning to the tab lost its manual choices");
 
-  click(radio("Flat"));
-  check(!q("#main .process-activity-group.grouped") && !group() && process(), "Flat did not remove inner groups from both transcripts");
+  check(!radio("Flat"), "obsolete display mode remains");
   click(radio("Commands first"));
   check(q("#main .turn-run-row") && q("#panel .turn-run-row"), "Commands first did not lift commands in both transcripts");
   click(radio("Fully folded"));

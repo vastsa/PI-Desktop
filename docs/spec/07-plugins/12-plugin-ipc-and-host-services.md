@@ -40,7 +40,14 @@ They are not plugin-process APIs or panel bridge channel names. The handler
 registrations, rather than the conceptual services above, define what is callable.
 
 ### plugin domain
-- `plugin/list`
+- `plugin/list` — ready plugins may include `uiSlots`; authorized renderer
+  descriptors may also include `activateOn` (manifest §3.3).
+- `commandPalette/execute(commandId, owner?)` — existing one-argument palette
+  calls are unchanged. Host slot controls additionally supply `{ pluginId,
+  slotId }`. After resolving the workspace, main checks that the same load is
+  ready, active, owns the registered command and names it in that declaration.
+  It rejects built-ins, extension commands and stale or mismatched owners.
+  The command receives no message, session, draft or DOM payload.
 - `plugin/rendererCall`
 - `plugin/composerTransform`
 - `plugin/importExtension`
@@ -132,6 +139,15 @@ host-core through `ipc/market-ipc.ts`.
 - `IPC.event.pluginComposerSuggestion` — `pi-desktop/plugin/composer/event/suggestion`
 - `IPC.event.toast` — `pi-desktop/app/event/toast`, including runtime crash and
   development reload feedback
+
+Composer `target` and `offer` messages optionally carry `retainForSession`.
+The main-window-only `plugin/composer/suggestionResult` reply can acknowledge
+inactive retention separately from visibility. A selection-only `clear` sets
+`preserveRetained`; a turn or plugin clear does not. For an explicit refresh
+the renderer replies with `action: "regenerate"` and the offer's `requestId`.
+Main resolves the owner from the outstanding group, not from caller-supplied
+plugin or session IDs, and checks project eligibility and turn before delivery.
+No draft content is included in this exchange.
 
 There are no separate load-error, permission-required, or update-available
 events in `IPC.event`. Development permission reviews are invoke responses;

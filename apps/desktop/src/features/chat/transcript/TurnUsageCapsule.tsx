@@ -9,10 +9,10 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { formatCompactTokenCount, type MessageUsage } from "@pi-desktop/shared";
-import {
-  placeContextInspector,
-  type ContextInspectorPlacement,
-} from "../../../lib/context-inspector-position";
+import { placeTurnUsage } from "../../../lib/context-inspector-position";
+import { Button } from "../../../components/ui";
+import { IconChevronDown } from "../../../components/icons";
+import { UsageDetails } from "../context-usage/UsageDetails";
 import {
   turnUsageBreakdown,
   type TurnUsageBreakdown,
@@ -27,7 +27,7 @@ import {
 import { useAppStore } from "../../../stores/app-store";
 import { usageCostText } from "../context-usage/usage-cost-text";
 
-const CLOSE_DELAY_MS = 120;
+type Phase = "closed" | "pending" | "open" | "grace" | "exiting";
 
 type CompositionSegment = {
   key: "cache" | "input" | "output" | "write";
@@ -89,13 +89,12 @@ export function TurnUsageCapsule({
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const closeTimerRef = useRef<number | null>(null);
-  const overTriggerRef = useRef(false);
-  const overPanelRef = useRef(false);
-  const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState<ContextInspectorPlacement | null>(
-    null,
-  );
+  const [phase, setPhase] = useState<Phase>("closed");
+  const [position, setPosition] = useState<ReturnType<typeof placeTurnUsage>>(null);
+  const open = phase === "open" || phase === "grace";
+  const mounted = open || phase === "exiting";
+  const keyboardFocus = useRef(false);
+  const hovered = useRef(false);
 
   const breakdown = turnUsageBreakdown(usage);
   const compactTotal = formatCompactTokenCount(breakdown.totalTokens);
@@ -110,10 +109,7 @@ export function TurnUsageCapsule({
             count: formatCompactTokenCount(throughput),
           },
         );
-  const numberFormat = useMemo(
-    () => new Intl.NumberFormat(i18n.language),
-    [i18n.language],
-  );
+  const show = () => setPhase("open");
   const providers = useAppStore((state) => state.providers);
   const costView = useMemo(
     () => usageCostView(summarizeUsageCost(
@@ -128,124 +124,65 @@ export function TurnUsageCapsule({
     : usageCostText(costView, t, i18n.language);
   const inlineCost = costView.kind === "billed" ? cost : undefined;
 
-  const cancelClose = useCallback(() => {
-    if (closeTimerRef.current === null) return;
-    window.clearTimeout(closeTimerRef.current);
-    closeTimerRef.current = null;
+  const dismiss = useCallback(() => {
+    setPhase("closed");
+    setPosition(null);
+    keyboardFocus.current = false;
+    hovered.current = false;
   }, []);
 
-  const scheduleClose = useCallback(() => {
-    cancelClose();
-    // Hovering the capsule and its panel keeps the popover open, and keyboard
-    // focus owns it until focus moves away.
-    if (
-      overTriggerRef.current ||
-      overPanelRef.current ||
-      document.activeElement === triggerRef.current
-    ) {
-      return;
-    }
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      setOpen(false);
-      setPosition(null);
-    }, CLOSE_DELAY_MS);
-  }, [cancelClose]);
+  const leave = () => {
+    if (keyboardFocus.current || hovered.current) return;
+    setPhase((current) => current === "pending" ? "closed" : current === "open" ? "grace" : current);
+  };
 
-  const openPopover = useCallback(() => {
-    cancelClose();
-    setOpen(true);
-  }, [cancelClose]);
+  useEffect(() => {
+    if (phase === "closed" || phase === "open") return;
+    const timer = phase === "pending" ? window.setTimeout(() => setPhase("open"), 100)
+      : phase === "grace" ? window.setTimeout(() => setPhase("exiting"), 140)
+      : window.setTimeout(dismiss, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 90);
+    return () => window.clearTimeout(timer);
+  }, [dismiss, phase]);
 
   const updatePosition = useCallback(() => {
     const trigger = triggerRef.current;
-    const popover = popoverRef.current;
-    if (!trigger || !popover) return;
-
-    const triggerRect = trigger.getBoundingClientRect();
-    if (triggerRect.bottom <= 0 || triggerRect.top >= window.innerHeight) {
-      setOpen(false);
-      setPosition(null);
-      return;
-    }
-
-    const popoverRect = popover.getBoundingClientRect();
-    const paneRect = trigger.closest(".main-pane")?.getBoundingClientRect();
-    const next = placeContextInspector({
-      trigger: {
-        left: triggerRect.left,
-        top: triggerRect.top,
-        bottom: triggerRect.bottom,
-      },
-      popover: { width: popoverRect.width, height: popoverRect.height },
-      pane: paneRect ? { left: paneRect.left, right: paneRect.right } : null,
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-    });
-    if (!next) {
-      setOpen(false);
-      setPosition(null);
-      return;
-    }
-
-    setPosition((previous) =>
-      previous?.top === next.top &&
-      previous.left === next.left &&
-      previous.maxWidth === next.maxWidth
-        ? previous
-        : next,
-    );
-  }, []);
-
-  useEffect(() => cancelClose, [cancelClose]);
+    if (!trigger) return;
+    const next = placeTurnUsage(trigger.getBoundingClientRect(),
+      trigger.closest(".main-pane")?.getBoundingClientRect() ?? null,
+      { width: window.innerWidth, height: window.innerHeight });
+    if (next) setPosition(next);
+    else dismiss();
+  }, [dismiss]);
 
   useLayoutEffect(() => {
-    if (!open) return;
-    const frame = window.requestAnimationFrame(updatePosition);
-    return () => window.cancelAnimationFrame(frame);
-  }, [open, updatePosition]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleViewportChange = () => updatePosition();
+    if (!mounted) return;
+    updatePosition();
+    const pane = triggerRef.current?.closest(".main-pane");
+    const observer = new ResizeObserver(updatePosition);
+    if (pane) observer.observe(pane);
+    const handleViewportChange = (event: Event) => {
+      if (event.target !== popoverRef.current) updatePosition();
+    };
     window.addEventListener("resize", handleViewportChange);
     window.addEventListener("scroll", handleViewportChange, true);
     return () => {
+      observer.disconnect();
       window.removeEventListener("resize", handleViewportChange);
       window.removeEventListener("scroll", handleViewportChange, true);
     };
-  }, [open, updatePosition]);
+  }, [mounted, updatePosition]);
 
-  // Sidebar and work-panel changes move the pane's right edge without a window
-  // resize or scroll event, so the open popover watches the pane geometry.
+  const active = phase !== "closed";
   useEffect(() => {
-    if (!open || typeof ResizeObserver === "undefined") return;
-    const pane = triggerRef.current?.closest(".main-pane");
-    if (!pane) return;
-    const observer = new ResizeObserver(updatePosition);
-    observer.observe(pane);
-    return () => observer.disconnect();
-  }, [open, updatePosition]);
-
-  useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
-      if (!target) return;
-      if (
-        triggerRef.current?.contains(target) ||
-        popoverRef.current?.contains(target)
-      ) {
-        return;
-      }
-      cancelClose();
-      setOpen(false);
-      setPosition(null);
+      if (!triggerRef.current?.contains(target) && !popoverRef.current?.contains(target)) dismiss();
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      cancelClose();
-      setOpen(false);
-      setPosition(null);
+      if (popoverRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
+      dismiss();
     };
     window.addEventListener("pointerdown", handlePointerDown, true);
     window.addEventListener("keydown", handleKeyDown);
@@ -253,99 +190,67 @@ export function TurnUsageCapsule({
       window.removeEventListener("pointerdown", handlePointerDown, true);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [cancelClose, open]);
+  }, [active, dismiss]);
 
-  const popover = open ? (
+  const pointerLeave = () => {
+    hovered.current = false;
+    leave();
+  };
+  const blur = () => {
+    keyboardFocus.current = false;
+    leave();
+  };
+  const popover = mounted && position ? (
     <div
       ref={popoverRef}
       id={panelId}
-      className={`turn-usage-popover${position ? " is-open" : ""}`}
+      className="turn-usage-popover"
       role="dialog"
       aria-label={t("chat.usageTurnTotal")}
-      style={
-        position
-          ? {
-              top: `${position.top}px`,
-              left: `${position.left}px`,
-              maxWidth: `${position.maxWidth}px`,
-            }
-          : undefined
-      }
-      onPointerEnter={() => {
-        overPanelRef.current = true;
-        cancelClose();
-      }}
-      onPointerLeave={() => {
-        overPanelRef.current = false;
-        scheduleClose();
-      }}
+      data-exiting={!open}
+      data-below={position.top !== undefined}
+      style={position}
+      onPointerEnter={() => { hovered.current = true; show(); }}
+      onPointerLeave={pointerLeave}
+      onFocus={(event) => { keyboardFocus.current = event.target.matches(":focus-visible"); show(); }}
+      onBlur={blur}
     >
-      <div className="turn-usage-popover-head">
-        <span className="turn-usage-popover-title">
-          {t("chat.usageTurnTotal")}
-        </span>
-        <span className="turn-usage-popover-total">{compactTotal}</span>
-      </div>
-      <CompositionBar breakdown={breakdown} />
-      <dl className="turn-usage-rows">
-        <div className="turn-usage-row">
-          <dt>{t("chat.usageCacheRead")}</dt>
-          <dd>{numberFormat.format(breakdown.cacheReadTokens)}</dd>
-        </div>
-        <div className="turn-usage-row">
-          <dt>{t("chat.usageInput")}</dt>
-          <dd>{numberFormat.format(breakdown.inputTokens)}</dd>
-        </div>
-        <div className="turn-usage-row">
-          <dt>{t("chat.usageOutput")}</dt>
-          <dd>{numberFormat.format(breakdown.outputTokens)}</dd>
-        </div>
-        {breakdown.cacheWriteTokens > 0 ? (
-          <div className="turn-usage-row">
-            <dt>{t("chat.usageCacheWrite")}</dt>
-            <dd>{numberFormat.format(breakdown.cacheWriteTokens)}</dd>
-          </div>
-        ) : null}
-      </dl>
-      <div className="turn-usage-popover-footer">
-        <span>{t("chat.usageTotal")}</span>
-        <strong>{numberFormat.format(breakdown.totalTokens)}</strong>
-      </div>
-      {cost ? (
-        <div className="turn-usage-popover-footer turn-usage-cost">
-          <span>{t("chat.usageCost")}</span>
-          <strong>{cost.text}</strong>
-        </div>
-      ) : null}
-      {cost ? <p className="turn-usage-cost-help">{cost.help}</p> : null}
+      <UsageDetails usage={usage} cost={cost} />
     </div>
   ) : null;
 
   return (
     <>
-      <button
+      <Button
         ref={triggerRef}
         type="button"
+        variant="ghost"
         className="turn-usage-capsule"
-        data-open={open ? "true" : "false"}
+        data-open={open}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        aria-label={t("chat.usageTurnAria", {
-          speed,
-          count: compactTotal,
-        }) + (inlineCost ? ` ${t("chat.usageCost")} ${inlineCost.text}` : "")}
-        onPointerEnter={() => {
-          overTriggerRef.current = true;
-          openPopover();
+        aria-label={t("chat.usageTurnAria", { speed, count: compactTotal }) +
+          (inlineCost ? ` ${t("chat.usageCost")} ${inlineCost.text}` : "")}
+        onPointerEnter={(event) => {
+          if (event.pointerType === "touch") return;
+          hovered.current = true;
+          setPhase((current) => current === "closed" ? "pending" : "open");
         }}
-        onPointerLeave={() => {
-          overTriggerRef.current = false;
-          scheduleClose();
+        onPointerLeave={pointerLeave}
+        onPointerCancel={pointerLeave}
+        onFocus={(event) => {
+          keyboardFocus.current = event.currentTarget.matches(":focus-visible");
+          show();
         }}
-        onFocus={openPopover}
-        onBlur={scheduleClose}
-        onClick={openPopover}
+        onBlur={blur}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp" || (event.key === "Tab" && !event.shiftKey)) {
+            const details = popoverRef.current?.querySelector("button");
+            if (details) { event.preventDefault(); details.focus(); }
+          }
+        }}
+        onClick={show}
       >
         <CompositionBar breakdown={breakdown} />
         <span className="turn-usage-speed">{speed}</span>
@@ -361,7 +266,8 @@ export function TurnUsageCapsule({
             <span className="turn-usage-cost-value">{inlineCost.text}</span>
           </>
         ) : null}
-      </button>
+        <IconChevronDown size={11} />
+      </Button>
       {popover && typeof document !== "undefined"
         ? portalToBody(popover)
         : null}

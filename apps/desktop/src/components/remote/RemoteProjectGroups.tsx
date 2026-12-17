@@ -15,10 +15,10 @@ import { useAppStore } from "../../stores/app-store";
 import {
   ProjectRunBadge,
   ProjectRunCount,
-  ProjectRunRail,
 } from "../ProjectRunIndicator";
 import { IconChevronDown, IconFolder, IconNewProject } from "../icons";
 import { TooltipButton } from "../ui";
+import { SidebarProjectBody } from "../SidebarProjectBody";
 
 /** The same project/chat hierarchy, keyed by Host identity rather than local paths. */
 export function RemoteProjectGroups({
@@ -62,19 +62,15 @@ export function RemoteProjectGroups({
         const runSummary = summarizeProjectRuns(sessions, runningSessions, pendingPermissions);
         const runIsLive = projectRunSummaryIsLive(runSummary);
         const showRunBadge = runAffordances.badge && runIsLive;
-        const showRunRail = runAffordances.rail && runIsLive;
-        // Same exclusivity rule as the local sidebar: one set of numbers, owned by
-        // the badge while it is on and by the rail when it is off.
         const showRunCount = runAffordances.railCount && runIsLive;
         const collapseKey = remoteProjectCollapseKey(project.key);
         const collapsed = projectCollapsed[collapseKey] ?? false;
         return (
           <section
-            className={`sidebar-session-group project-group ${runIsLive ? "has-running-sessions" : ""} ${showRunRail ? "has-run-rail" : ""} ${collapsed ? "is-collapsed" : ""}`}
+            className={`sidebar-session-group project-group ${runIsLive ? "has-running-sessions" : ""} ${collapsed ? "is-collapsed" : ""}`}
             key={project.key}
             data-sidebar-project-group={project.key}
           >
-            {showRunRail ? <ProjectRunRail summary={runSummary} /> : null}
             <div
               className="sidebar-session-group-header"
               onClick={(event) => {
@@ -126,19 +122,9 @@ export function RemoteProjectGroups({
                 <IconNewProject size={14} />
               </TooltipButton>
             </div>
-            <div
-              id={`${project.key}-sessions`}
-              className={`sidebar-session-group-body project ${collapsed ? "collapsed" : ""}`}
-              role="region"
-              aria-hidden={collapsed}
-              inert={collapsed ? true : undefined}
-            >
-              <div className="sidebar-session-group-clip">
-                <div className="sidebar-session-group-list">
-                  {renderSessions(sessions)}
-                </div>
-              </div>
-            </div>
+            <SidebarProjectBody id={`${project.key}-sessions`} collapsed={collapsed}>
+              {() => renderSessions(sessions)}
+            </SidebarProjectBody>
           </section>
         );
       })}

@@ -1,5 +1,24 @@
 # E2E Scenarios: Conversation and Sessions
 
+## E2E-1177: Malformed Markdown stays local
+
+- **Preconditions**: A session contains a completed Task and a stored checkpoint.
+- **Steps**: Open the delegate from the session context card. Its reply contains
+  `<summary>` and `<changes>` lines, a backtick-wrapped command with `<input.json>`
+  and `<output-directory>`, then a checked task. Replace the reply with deeply
+  nested raw HTML that exceeds the parser stack, then with valid bold Markdown.
+  Open the checkpoint containing `<video.mp4>`, `<audio#file>`, `<img.jpg>` and
+  `<source.wav>` followed by text.
+- **Expected**: The command retains its arguments and only the real task has a
+  disabled checkbox. A failed reply shows the full source as text and a localized
+  notice without losing the task prompt or panel. Rich formatting returns on the
+  next source change. The checkpoint keeps the following text with no active media.
+- **Specs linked**: `04-ux/08-component-spec.md` §8.7, `05-security/01-security.md`.
+- **Acceptance criterion**: C / Quality. **Milestone**: M6+.
+- **Status**: Automated in `apps/desktop/test/session-context-user-path.test.mjs`
+  and `apps/desktop/test/compaction-summary-user-path.test.mjs`. Parser coverage:
+  `apps/desktop/test/markdown-void-elements.test.mjs`.
+
 ## E2E-SUBAGENT-styles
 
 Start two delegates in a local session with the default **Topology** style.
@@ -2349,55 +2368,15 @@ this does not claim an installed full-app settings journey.
   `chat-context-menu-items.test.mjs`, `chat-context-menu-surface.test.mjs`);
   full UI scenario Draft
 
-## E2E-CHAT-radial-background-menu: Radial menu on the empty transcript background
+## E2E-CHAT-background-menu: Conversation menu on the empty transcript background
 
-- **Preconditions**: Settings → Appearance → Radial context menu is available. A
-  session has a completed user prompt, a completed assistant answer, and enough
-  history to scroll.
-- **Steps**: 1) With the switch off, right-click empty space below the last
-  turn and confirm the vertical conversation menu. 2) Turn the switch on and
-  right-click the same space; inspect the four sectors and their at-rest
-  icon-and-label stacks. 3) Move the pointer through each sector and click
-  Copy conversation; reopen, press the right button over a sector and release
-  it there, and confirm the action runs. 4) Set Up to Copy last
-  answer and Right to Leave empty, then reopen the ring. 5) Click the hub
-  without moving, then reopen and press Escape; repeat with an outside click,
-  a scroll, and a window resize; reopen and right-press on a sector, then
-  release over the hub and confirm nothing runs. 6) Reopen with Shift+F10, walk
-  the sectors with the arrow keys, and run one with Enter. 7) Restart the app,
-  confirm the switch and the four directions persist, then write an unknown
-  action for one direction into the settings file and confirm that direction
-  resolves to its default.
-- **Expected**: With the switch off the vertical menu opens unchanged. With it
-  on, a four-sector ring centred on the pointer replaces it and stays fully
-  inside the window near an edge. Every sector shows its action's icon and
-  label before any hover; the sector under the pointer highlights as a filled
-  sector, with no focus rectangle over it. Clicking runs that action, closes
-  the ring, and shows the usual toast where the action copies. A right-press
-  started while the ring is open runs the sector it is released on; releasing
-  over the hub dismisses without running, and the release trailing the
-  right-click that opened the ring runs nothing. A **Leave empty** direction renders a disabled sector and
-  runs nothing; Copy last answer is disabled until an answer exists.
-  Open browser reveals the work panel on a blank browser tab, the work panel
-  direction toggles — it reads Open work panel while the panel is collapsed and
-  Close work panel while it is open, and the second click closes it — and Open
-  project folder opens the session's project in the OS file manager and is
-  disabled for a session without one. A click on
-  the hub, an outside press, Escape, Tab, scroll, and resize all dismiss the
-  ring without running anything. Arrow keys move the highlight and Enter runs
-  the highlighted action. The switch and the four directions survive a restart,
-  and an unknown stored action falls back to that direction's default. Message
-  rows, links, file references, the sidebar, and the work panel keep their
-  vertical menus.
-- **Specs linked**: `04-ux/09-interaction-patterns.md` §1.11,
-  `04-ux/06-settings-ia.md`
-- **Acceptance**: C (chat stream), Quality
-- **Milestone**: M5
-- **Status**: Chromium component check (`node scripts/e2e-radial-menu.mjs`:
-  at-rest sector labels, pointer highlight, click/hub/disabled/Escape paths,
-  the right-press marking release paths, arrow-key focus, and viewport
-  clamping) plus unit coverage (`radial-menu.test.mjs`,
-  `settings-roundtrip.test.mjs`); full desktop journey Draft
+- **Steps:** Right-click the empty transcript, a message, a link and a file
+  reference, including after loading settings from a version with a custom menu.
+- **Expected:** The background opens the vertical menu with copy conversation,
+  select text, scroll to top and return to latest. Other targets retain their
+  own menus. No alternate menu or menu settings are offered.
+- **Coverage:** `pnpm test:e2e:transcript`, `chat-context-menu-items.test.mjs`,
+  `chat-context-menu-surface.test.mjs` and `scheduled-settings.test.mjs`.
 
 ## E2E-CHAT-delete-turn-preserves-other-live-outputs
 
@@ -2529,21 +2508,26 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Steps**: 1) Open the session. 2) Confirm the completed turn shows a model
   badge and no context inspector under the answer. Confirm the turn usage
   capsule follows the badge with its average speed and compact total, then
-  hover or keyboard-focus it and inspect the cache-read/input/output exact
-  counts, the turn total, and cache write only when non-zero. Move the pointer
-  into the popover and confirm it stays open, then dismiss it with Escape and
+  pass over it briefly (no panel), then hover for 100 ms or keyboard-focus it.
+  Inspect exact input, cache and output including reported zeroes. Cross the
+  gap, hover the call row for 130 ms and check the bottom edge stays anchored
+  during expansion. Check observed time, speed, first token and stop reasons
+  before and after reload. Check narrow panes, reduced motion and missing data.
+  On touch, tap the capsule and then the call row to inspect the same details.
+  Leave for less than 140 ms and return, then dismiss it with Escape and
   with an outside pointer press. 3) Hover the composer
   toolbar inspector trigger, confirm the panel stays closed, then click it.
   4) Inspect the remaining-token-plus-percentage heading, used/window counts,
-  unboxed turn/speed values, total session duration, and three timing rows for
+  turn/speed values, total session duration, and three timing rows for
   network/provider wait, streamed model response (including thinking and
   answer), and tool execution, each with its share of session duration. Confirm
   overlapping top-level tool calls are counted once, nested delegate timings
-  are excluded, and one inline provider-usage summary plus one aggregate
-  tool-usage summary remain. There is no doubled heading rule or inner section
-  hairline. For a transcript with more than one loaded page, wait for earlier
-  timing metadata to finish loading and confirm the cumulative values include
-  it. 5) Scroll the transcript and resize the window while the
+  are excluded, and switch between request, turn and session. Check the
+  aggregate tool summary. There is no doubled heading rule or inner section
+  hairline. With multiple history pages, check the localized loading state,
+  then verify that replayed operations count once across page boundaries.
+  Switch sessions during a pending read and verify the old response neither
+  starts another read nor changes the new totals. 5) Scroll the transcript and resize the window while the
   panel is open. Toggle and resize the sidebar and work panel while the panel
   remains open. 6) Move the pointer away from the panel, then dismiss it by
   clicking the trigger again, clicking outside it, and pressing Escape from
@@ -2587,12 +2571,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   percentage is relative to that wall-time span. Earlier transcript pages load
   only while the inspector is open. Provider
   values remain exact, tool values remain visibly approximate through the `~`
-  aggregate total, and no per-tool list, source badge, progress bar, or
-  explanatory estimate paragraph is rendered. Occupancy, turn total, and
-  provider cache/input/output/reasoning/hit-rate are the last usage-bearing
-  assistant message, not the summed tool-loop, so cache read stays on the
-  same scale as the context window; this last-request value remains distinct
-  from the capsule's visual-turn aggregate. The cache hit rate is omitted
+  aggregate total, and no per-tool list or source badge is rendered.
+  Capacity always uses the latest request or newer compaction. The turn
+  matches the capsule. The session includes earlier pages without duplicating
+  operations or nested calls. Changing scopes never changes capacity. The cache hit rate is omitted
   when cache-read metadata is absent rather than inferred. A published 1m-class
   limit (for example `gpt-5.6-luna` at 1,050,000 tokens) is shown instead of
   128k, the same effective window is used by the agent runtime, and a non-default
@@ -4706,7 +4688,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
 - **Preconditions:** A turn with progress paragraph A, multiple searches plus
   thinking, progress paragraph B, multiple commands plus thinking, and a final
   answer; the `Show thinking` preference on and off; the `Transcript display`
-  preference at Flat, Commands first, and Fully folded; a restart with saved
+  preference at Commands first and Fully folded; a restart with saved
   settings; legacy message-level transcript search targets.
 - **Steps:** In Commands first and Fully folded, start with an expanded current
   group. Advance past a progress paragraph into another group while the turn is
@@ -4718,8 +4700,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   and finished reasoning row starts folded, and that each header names the actions
   it contains plus the call count
   (`搜索并读取文件 · 12 次操作`). Confirm tool and search payloads stay closed.
-  Turn `Auto-fold finished groups` off and confirm every settled group opens
-  whatever its size, then turn it back on; turn `Auto-fold finished thinking`
+  Turn `Auto-fold finished thinking`
   off and confirm every reasoning row opens, then turn it back on. On a second
   turn, explicitly
   open a completed group and confirm the choice survives subsequent updates; then
@@ -4729,11 +4710,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   splits a group. In Commands first, confirm `Bash`/run rows render as standalone
   rows beside the groups, that a normal assistant progress message or a command
   ends the current group, adjacent calls stay separate, and only the reasoning
-  row the turn is still streaming is expanded. In Flat, confirm no nested
-  activity group renders, that `Auto-fold finished groups` is absent from AI
-  settings, and the outer
-  disclosure lists tools, commands, thinking and progress in transcript order,
-  and tool details stay collapsed. In every mode confirm the turn renders exactly
+  row the turn is still streaming is expanded. In both modes confirm the turn renders exactly
   one outer disclosure and that closing it hides, then reopening restores, the
   rows under it. Stream one partial reasoning block, then finish it and send
   several more blocks inside the same 100 ms window. Inspect the header at the
@@ -4755,16 +4732,14 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   singleton segment, literal-final-item leaf selection, failure/denial/recovery,
   retained-pane remounts, run rows keeping their details closed until opened, and
   a legacy search reveal.
-  In AI settings, check the display selector in English and Simplified Chinese
+  In Conversation settings, check the display selector in English and Simplified Chinese
   at 800px, 1000px, and 1440px window widths with 100% and 150% font scales.
-  Select all three values and verify each remains visibly selected and saved.
+  Select both values and verify each remains visibly selected and saved.
 - **Expected:** A turn renders exactly one process disclosure containing every
   pre-answer row, leaving the final answer, assistant errors, stopped trailing
   text and pending actions outside it; when no final answer text exists, the
   process header and those error or pending-action surfaces remain. An untouched
-  process closes at completion. In Flat there are no nested activity groups, and
-  active tools, commands, thinking and progress rows follow transcript order with
-  tool details collapsed. In Commands first, `Bash`/run rows are standalone
+  process closes at completion. In Commands first, `Bash`/run rows are standalone
   beside the groups, adjacent calls stay separate, and a normal assistant
   progress message or a command ends a group, so the middle progress paragraph
   and each command start a new group. In Fully folded (the default), run rows
@@ -4777,7 +4752,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   live turn is still streaming starts
   expanded when `Show thinking` is on, and a group does not inherit open state
   from the reasoning inside it, so folding a group hides expanded reasoning.
-  Turning off `Auto-fold finished groups` opens every settled group; turning off
+  Turning off
   `Auto-fold finished thinking` opens every rendered reasoning row. A settled
   group's header names the actions it contains, capped at three with "and more",
   and appends the operation count as its own non-truncating token; reasoning is
@@ -4810,11 +4785,11 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   group that own the named message once per request; item-level targeting is not
   part of this change, and reasoning hidden by the preference stays hidden until
   the user turns `Show thinking` on. A saved `transcriptDisplayMode` survives
-  restart and an absent or unknown value resolves to Fully folded; saved
+  restart and a missing, retired `flat` or unknown value resolves to Fully folded; saved
   `showThinking` survives restart, and an absent value falls back to the legacy
   `thinkingDisplayMode` (`compact` hides, `detailed`/unknown/absent shows).
-  The Settings selector grows to its labels beyond the standard 240px field
-  cap. Option labels remain single-line and unclipped; the control and whole
+  Stream a reply with and without reduced motion. Only the latter releases
+  text progressively; both show the full answer on completion. Option labels remain single-line and unclipped; the control and whole
   options wrap only as needed, preserving the title/help space and preventing
   horizontal row overflow. Wide windows keep the title and control inline.
 - **Validation scope for the 2026-09-20 change:** Nested disclosure and activity

@@ -5713,6 +5713,7 @@ export class PluginRuntime {
         getCapabilities: async () => ({
           sessionUserMessagePersisted: loaded.permissions.has("session.observe"),
           composerSuggestionCandidates: true,
+          composerSessionSuggestions: true,
         }),
         getAppearance: async () =>
           this.services.getAppearance?.() ?? {
@@ -5960,8 +5961,7 @@ export class PluginRuntime {
          * One dismissible line in the placeholder layer of the composer the
          * user is looking at (`composer.suggest`, ADR 0333).
          */
-        suggest: async (input?: PluginComposerSuggestInput) =>
-          this.suggestComposer(loaded, input),
+        suggest: async (input?: PluginComposerSuggestInput) => this.suggestComposer(loaded, input),
         clearSuggestion: async (input?: PluginComposerClearSuggestionInput) =>
           this.clearComposerSuggestion(loaded, input),
         getSuggestionTarget: async (input: unknown) => {

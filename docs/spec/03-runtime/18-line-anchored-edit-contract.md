@@ -292,8 +292,10 @@ an alias rejected by those checks keeps their error (for example,
 
 ### 7.4 Body rows
 
-A body row is `+` followed by the row's final text, with leading whitespace
-preserved. A bare `+` is an empty line.
+A body row is `+TEXT` with **no separator**. Only the first `+` is removed.
+For YAML frontmatter, `+---` writes `---` at column one; `+ ---` writes a
+leading space before `---`. `+  key: value` keeps both spaces. A bare `+` is
+an empty line.
 
 There is no `-old` row and no context row. The range already expresses the
 deletion; the body is only what the file will contain. A literal leading `-` or
@@ -486,6 +488,18 @@ occurrence, because repeating one of those means the model is guessing.
 Counting a grace is per code, not per call, so a stale tag followed by unseen
 lines is two distinct honest failures while the same code twice is not.
 
+One assistant batch counts as one attempt. Every tool call in the same
+assistant message was issued before the model saw any of that message's
+results, so sibling failures on the same key add nothing: the first counted
+failure of a batch spends the strike or the grace, and the rest of that batch
+spends neither. A call prepared outside an assistant message (a direct or
+internal invocation) keeps its own identity and counts alone.
+
+| Same assistant batch on one path | Outcome |
+|---|---|
+| Three `EDIT_TAG_MISMATCH` calls | One grace, no strike; the next batch starts at attempt 1 |
+| Three `EDIT_PARSE_FAILED` calls | One strike; the batch alone cannot reach attempt 3 |
+
 The runtime identifies an existing target by its filesystem canonical path,
 resolved against the session project (or scratch root for a temporary session)
 before the mutation runs. Relative and
@@ -506,7 +520,11 @@ successful-write resets. A new parent prompt resets only the parent's recovery
 state; still-running delegates retain theirs until they settle.
 
 When the count does reach the limit the tool result carries `terminate: true`
-and the agent loop stops after that batch. Stopping there must not leave a turn
+and so does every other result of that same batch: pi stops the loop only when
+all results of a batch terminate, so the siblings end together instead of
+carrying the run forward. A write that lands on the exhausted key clears the
+pending termination and its history, so a turn that already recovered never
+reports the guard stop at its end. Stopping there must not leave a turn
 that merely ends: the runtime finalizes the assistant row with
 `MUTATION_RETRY_BUDGET_EXHAUSTED` — retriable, `details.kind` of `edit` or
 `patch-command`, plus the last error code and a class-specific `details.recovery`

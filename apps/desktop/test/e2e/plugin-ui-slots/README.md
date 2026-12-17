@@ -9,7 +9,16 @@ Chat Completions stub; no real provider or network access is used.
 pnpm build:js
 cargo build -p host-core            # or set PI_DESKTOP_HOST_BIN
 pnpm test:e2e:plugin-ui-slots
+node scripts/e2e-plugin-ui-slots.mjs --enhancements
+node scripts/e2e-plugin-ui-slots.mjs --enhancements --memory-off
 ```
+
+The `--enhancements` variant loads bundled Official Enhancements instead of
+the lab. It checks policy and scoped recall through the real agent and plugin
+processes, then exercises three suggestions, session restoration, regeneration
+and draft-only acceptance using trusted clicks in the left Composer slot.
+Add `--memory-off` to keep the same stored fact but verify that neither the
+policy nor the tool is available to the model, even after tool discovery.
 
 | File | Role |
 | --- | --- |
@@ -18,7 +27,9 @@ pnpm test:e2e:plugin-ui-slots
 | `seed.mjs` | Provider row for the stub and `plugins.loadDev` of a copy of the lab, through host-core JSON-RPC |
 | `clients.mjs` | MCP control client (sessions, prompts, turn status) and a CDP renderer client, with trusted mouse and text input |
 | `drive.mjs` | The scenarios and their checks |
+| `enhancements.mjs` | Isolated memory and suggestion fixture, model responses and slot journey |
 | `composer-draft.mjs` | The composer draft, `#` trigger and attachment scenarios |
+| `drive-demand.mjs` | Enables a copy of `examples/plugins/code-review` and exercises its host command, first query, draft insertion, pane switching and disposal |
 
 Covered behavior (`E2E-PLUGIN-ui-slots-*` in the E2E test plan):
 
@@ -60,6 +71,15 @@ Covered behavior (`E2E-PLUGIN-ui-slots-*` in the E2E test plan):
   closing one, and the root leaving with the last layer
 - disabling the plugin removes every mount, menu, block, layer and sheet;
   enabling it mounts fresh samples
+- Code Review runs a host-rendered command before its renderer starts;
+  typing `/review` activates it for that same query. A trusted click on a
+  matching reply inserts the review prompt. Switching sessions and disabling
+  the plugin remove its visible contributions.
+
+For load counts, scope disposal and a side-by-side performance screenshot,
+run `pnpm test:e2e:plugin-slot-history --base origin/main`. It uses the same
+example on three loaded histories, each over one million `o200k_base` tokens.
+See [the scenario](../../../../../docs/spec/06-delivery/e2e/plugins-and-extensions.md#e2e-plugin-ui-slots-demand).
 
 Environment knobs: `E2E_ROOT` (fixed run root, kept), `E2E_KEEP_ARTIFACTS=1`,
 `E2E_TIMEOUT_MS` (drive budget, default 240000), `DEBUG_E2E=1` (Electron
