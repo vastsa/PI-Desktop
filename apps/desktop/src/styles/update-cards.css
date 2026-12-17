@@ -80,6 +80,34 @@
     var(--ds-bg-inset);
 }
 
+.update-card-example {
+  width: 100%;
+  max-width: 420px;
+  margin: auto;
+  min-height: 0;
+  pointer-events: none;
+}
+
+.update-card-usage-example {
+  width: min(300px, 100%);
+  margin: auto;
+  padding: 10px 18px;
+  background: var(--ds-bg-primary);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--ds-border-subtle);
+}
+
+@media (max-width: 820px) {
+  .update-card-example .settings-row {
+    padding: 7px 12px;
+    gap: 4px;
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .update-card-example .settings-row-control { width: auto; }
+}
+
 .update-card-state {
   position: absolute;
   top: 10px;

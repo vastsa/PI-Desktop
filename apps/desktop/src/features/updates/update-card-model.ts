@@ -21,6 +21,11 @@ export type UpdateCardLink =
   | { kind: "external"; url: string };
 
 export type UpdateCardPreviewKind =
+  | "usage"
+  | "archive"
+  | "context"
+  | "preview"
+  | "cookies"
   | "composer"
   | "thinking"
   | "goal"

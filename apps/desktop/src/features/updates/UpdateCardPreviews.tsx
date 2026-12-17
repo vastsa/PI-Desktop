@@ -25,6 +25,7 @@ import { useAppStore } from "../../stores/app-store";
 import type { UpdateCardLocaleCopy } from "./update-card-content";
 import type { UpdateCardPreviewKind } from "./update-card-model";
 import { useLiveCardSettings } from "./use-live-card-settings";
+import { ReleaseExamples } from "./ReleaseExamples";
 
 type PreviewCopy = UpdateCardLocaleCopy["preview"];
 
@@ -60,6 +61,12 @@ export function UpdateCardPreview({
   onState: (label: string) => void;
 }) {
   switch (kind) {
+    case "usage":
+    case "archive":
+    case "context":
+    case "preview":
+    case "cookies":
+      return <ReleaseExamples kind={kind} />;
     case "composer":
       return <ComposerPreview copy={preview.composer} onState={onState} />;
     case "thinking":
