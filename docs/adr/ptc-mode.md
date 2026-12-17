@@ -53,7 +53,7 @@ reserved and block edits and reset until the user renames it. Never rewrite a
 user's folder, references, or instructions during discovery.
 Previously that id could mean a custom restricted mode. Merely adding it to the
 builtin fallback would silently elevate sessions missing a matching snapshot.
-Schema 39 therefore distinguishes existing rows once, using a backed-up data
+Schema 40 therefore distinguishes existing rows once, using a backed-up data
 migration rather than changing the table layout or trusting a client flag.
 Preserve matching snapshots, including the snapshot of an open run when its
 session lost that reference. Move unresolved rows to Plan. Do not erase the
@@ -72,7 +72,7 @@ resolves to Plan; `returnTo: builtin:ptc` explicitly opts into the builtin.
 The normalized snapshot still uses ordinary mode ids. Defaults and old scheduled
 tasks are different: an unsupported `ptc` value meant Agent, so preserve that
 effective mode instead of opting an unattended task into scripts. Older Hosts refuse
-v39; use a separate pre-upgrade profile for rollback, not a mode change.
+v40; use a separate pre-upgrade profile for rollback, not a mode change.
 
 An encrypted configuration revision can outlive its writer and has no database
 version. Encode an explicit PTC default as `builtin:ptc` in the portable

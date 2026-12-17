@@ -68,7 +68,7 @@ fn legacy_ptc_returns_fail_closed_without_rewriting_history_or_new_runs() {
     control_run(&fx, &closed, ControlAction::Stop).unwrap();
     fx.db
         .conn()
-        .pragma_update(None, "user_version", 38)
+        .pragma_update(None, "user_version", 39)
         .unwrap();
     fx.db = crate::db::Database::open(&path).unwrap();
 

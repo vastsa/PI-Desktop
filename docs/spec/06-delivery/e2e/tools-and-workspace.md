@@ -3080,6 +3080,7 @@ session data is used.
      with a replaced registration or a different project after approval.
   4. Set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
      `node scripts/e2e-legacy-goal-migration.mjs` for upgrade and downgrade.
+     Repeat with a v39 Host and check preservation of a context cache row.
      Resume both a staged `ptc` and a workflow returning to `ptc` through
      Main, the new Host and a real offline sidecar after restart. Exercise
      both legacy script preference values and import `scheduled-tasks.json`.
@@ -3108,8 +3109,8 @@ session data is used.
   legacy extension context use Plan. The old script cannot make another model
   request or write after a runtime mode change, even after switching back.
   Only opted-in Agent and PTC launches receive Jev and
-  Computer. The older Host refuses a v39 copy without changing records; the
-  separate v38 backup remains readable.
+  Computer. Each older Host refuses a v40 copy without changing records.
+  The v39 backup and, when starting from v38, the v38 backup remain readable.
 - **Specs linked**: [Tools and permissions, §2.3 PTC routing](../../03-runtime/03-tools-and-permissions.md),
   [Component spec, §8.3a Tool scripts](../../04-ux/08-component-spec.md),
   [Permission UX, §2 Mode matrix](../../04-ux/03-permission-ux.md),

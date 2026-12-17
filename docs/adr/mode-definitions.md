@@ -201,7 +201,7 @@ stage, gate index, action, result, evidence and timestamp, and existing
 - `plan`: a simple `contract` mode keeping the ADR 0053 proposal pipeline unchanged
   (EnterPlanMode, SubmitPlan, approval, queued execution) with the same behavior, tool
   names and stored approvals; a staged Plan would rewrite a released approval flow.
-- `ptc`: a simple Agent-policy mode with script-only task routing. Schema 39
+- `ptc`: a simple Agent-policy mode with script-only task routing. Schema 40
   retains matching historical snapshots and moves unresolved legacy `ptc`
   sessions to Plan. See [PTC compatibility](ptc-mode.md#consequences).
 - `goal`: stage `work` (`agent`, `loop`, artifact `goal` from a template seeded with

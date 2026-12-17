@@ -1,13 +1,10 @@
 /**
  * Conversation destination (D684): how a transcript is presented and how the
- * composer takes input.
- *
- * These rows used to sit in the AI destination's Defaults card, between the
- * permission mode and the command shell. Nothing here changes what the model
- * does — the Display card says so once, so no row has to repeat it.
+ * composer takes input, plus global context management.
  */
 import { isSubagentStyle, resolveSubagentStyle, type AppSettings } from "@pi-desktop/shared";
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
+import { ContextStrategySettings } from "./ContextStrategySettings";
 import { useTranslation } from "react-i18next";
 import { SettingsToggle } from "../../../components/ui";
 import { ShowThinkingRow } from "../../../components/settings/ShowThinkingRow";
@@ -63,6 +60,7 @@ export function ConversationSettings({
         </SettingsRow>
       </SettingsCard>
 
+      <ContextStrategySettings settings={settings} saveSettings={saveSettings} />
       <SettingsCard title={t("settings.chatInput")}>
         <SettingsRow
           title={t("settings.enterToSend")}

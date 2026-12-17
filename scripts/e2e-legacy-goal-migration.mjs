@@ -124,7 +124,12 @@ if (legacyBinary) {
     const taskMode = async (host, id) => (await host.call("scheduled.list")).tasks.find(item => item.id === id)?.mode;
     await legacy.stop();
     const imported = new DatabaseSync(file);
+    const legacyVersion = imported.prepare("PRAGMA user_version").get().user_version;
     try {
+      assert.ok([38, 39].includes(legacyVersion));
+      if (legacyVersion === 39) {
+        imported.prepare("INSERT INTO context_strategy_cache VALUES (?, 'fixture', 'example', 1, 'rev', '{}')").run(custom.id);
+      }
       imported.prepare("UPDATE scheduled_tasks SET config_json = ? WHERE id = ?").run('{"mode":"ptc"}', task.id);
       imported.prepare("UPDATE sessions SET mode_snapshot_hash = NULL WHERE id = ?").run(staged.sessionId);
     } finally { imported.close(); }
@@ -178,27 +183,34 @@ if (legacyBinary) {
     });
     assert.ifError(refused.error);
     assert.notEqual(refused.status, 0);
-    assert.match(refused.stderr, /database schema version 39 is newer than supported 38/);
-    for (const [source, version] of [[file + ".v38.bak", 38], [copy, 39]]) {
+    assert.ok(refused.stderr.includes(`database schema version 40 is newer than supported ${legacyVersion}`));
+    for (let version = legacyVersion; version <= 40; version += 1) {
+      const before = version < 40;
+      const source = before ? `${file}.v${version}.bak` : copy;
       const check = new DatabaseSync(source, { readOnly: true });
       try {
         assert.equal(check.prepare("PRAGMA user_version").get().user_version, version);
+        const cache = check.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='context_strategy_cache'").get();
+        assert.equal(Boolean(cache), version >= 39);
+        if (legacyVersion === 39) {
+          assert.equal(check.prepare("SELECT revision FROM context_strategy_cache WHERE session_id = ?").get(custom.id)?.revision, "rev");
+        }
         const app = check.prepare("SELECT value_json FROM kv WHERE ns='app' AND key='app'").get();
         assert.equal(JSON.parse(app.value_json).defaultMode, "ptc");
         const row = check.prepare("SELECT mode, mode_snapshot_hash FROM sessions WHERE id=?");
-        assert.equal(row.get(old.id).mode, version === 38 ? "ptc" : "plan");
+        assert.equal(row.get(old.id).mode, before ? "ptc" : "plan");
         assert.ok(row.get(custom.id).mode_snapshot_hash);
-        assert.equal(row.get(fresh.id)?.mode, version === 38 ? undefined : "ptc");
+        assert.equal(row.get(fresh.id)?.mode, before ? undefined : "ptc");
         const runHash = check.prepare("SELECT snapshot_hash FROM mode_runs WHERE id=?").get(returning.id).snapshot_hash;
         const target = check.prepare("SELECT json FROM mode_snapshots WHERE hash=?");
         assert.equal(JSON.parse(target.get(returning.snapshotHash).json).returnTo, "ptc");
-        assert.equal(JSON.parse(target.get(runHash).json).returnTo, version === 38 ? "ptc" : "plan");
-        assert.equal(row.get(returning.sessionId).mode, version === 38 ? "goal-3" : "plan");
+        assert.equal(JSON.parse(target.get(runHash).json).returnTo, before ? "ptc" : "plan");
+        assert.equal(row.get(returning.sessionId).mode, before ? "goal-3" : "plan");
         const config = check.prepare("SELECT config_json FROM scheduled_tasks WHERE id=?").get(task.id);
-        assert.equal(JSON.parse(config.config_json).mode, version === 38 ? "ptc" : "agent");
+        assert.equal(JSON.parse(config.config_json).mode, before ? "ptc" : "agent");
       } finally { check.close(); }
     }
-    console.log("PASS legacy PTC policy, preferences, restart, v38 backup and downgrade refusal on a copy.");
+    console.log(`PASS v${legacyVersion} to v40: legacy PTC, JSON import, context cache, backups, restart and downgrade refusal.`);
   } finally {
     await legacy.stop();
     await current.stop();

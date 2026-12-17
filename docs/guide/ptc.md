@@ -67,8 +67,10 @@ when syncing, restoring an older configuration or importing a legacy
 `scheduled-tasks.json` file. To share a PTC default,
 upgrade both devices and select PTC on one of them.
 
-The upgrade to database version 39 creates a verified `pi.sqlite.v38.bak`
-before migrating version 38. This database copy is not a full profile backup.
+The upgrade to database version 40 creates a verified `pi.sqlite.v39.bak`
+before migrating version 39. Upgrading from version 38 also keeps a separate
+`pi.sqlite.v38.bak` before adding the context strategy cache. These database
+copies are not full profile backups.
 Older builds refuse the newer database, even if you change the default back
 to Agent. To go back, quit Desktop, preserve the upgraded directory, and use
 the older app with a **separate copy of the complete pre-upgrade backup**.

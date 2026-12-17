@@ -162,6 +162,7 @@ type RuntimeParams = {
   projectInstructions?: ProjectInstructions;
   projectMemory?: string;
   compactionSettings?: ContextCompactionSettings;
+  contextStrategy?: string;
   attachmentsDir?: string;
   userMessageId?: string;
   sessionMessage?: SessionMessageOrigin;
@@ -259,6 +260,7 @@ async function runtimeFor(
   }
   const config = {
     mode,
+    contextStrategy: params.contextStrategy,
     provider,
     thinkingLevel,
     pluginTools,
@@ -336,6 +338,7 @@ async function runtimeFor(
     checkpointAnchorIndex,
     archivedHistory: true,
     compactionSettings: params.compactionSettings,
+    contextStrategy: config.contextStrategy,
     pluginTools,
     pluginSkills,
     trustedExtensions,

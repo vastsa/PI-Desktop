@@ -6,6 +6,9 @@ import type { PluginLocalizedString } from "./localized-string.js";
 import { validateUiSlots, type PluginUiSlot, type PluginRendererActivation } from "./ui-slots.js";
 export type { PluginUiSlot, PluginRendererActivation } from "./ui-slots.js";
 export * from "./context-cards.js";
+import { validateAgentContributions, type ContextStrategyContribution } from "./context-strategies.js";
+export type * from "./context-strategies.js";
+export { MAX_AGENT_EXTENSIONS_PER_PLUGIN } from "./context-strategies.js";
 export * from "./localized-string.js";
 import {
   parseFsPolicy,
@@ -179,6 +182,7 @@ export type PluginManifest = {
      * the plugin directory (spec 07-plugins/16).
      */
     agentExtensions?: string[];
+    contextStrategies?: ContextStrategyContribution[];
     /**
      * Providers this plugin adds to Settings' provider list. Requires the
      * `provider.register` permission; each row is read-only for the user and
@@ -1681,8 +1685,6 @@ export type PluginModule = PluginContextCardHooks & {
   ) => Promise<PluginModelContextResult | void> | PluginModelContextResult | void;
 };
 
-/** Upper bound on ExtensionAPI modules one plugin may contribute. */
-export const MAX_AGENT_EXTENSIONS_PER_PLUGIN = 8;
 /** Upper bound on system-wide accelerators one plugin may declare. */
 export const MAX_GLOBAL_SHORTCUTS_PER_PLUGIN = 8;
 
@@ -2125,21 +2127,8 @@ export function validateContributions(
     if (pathError) return pathError;
   }
 
-  const agentExtensions = contributes.agentExtensions ?? [];
-  if (!Array.isArray(agentExtensions)) return "contributes.agentExtensions must be an array";
-  if (agentExtensions.length > MAX_AGENT_EXTENSIONS_PER_PLUGIN) {
-    return `contributes.agentExtensions allows at most ${MAX_AGENT_EXTENSIONS_PER_PLUGIN} entries`;
-  }
-  for (const entry of agentExtensions) {
-    if (typeof entry !== "string" || !entry.trim()) {
-      return "contributes.agentExtensions entries must be paths";
-    }
-    const pathError = relativePathError(entry, "contributes.agentExtensions path");
-    if (pathError) return pathError;
-    if (!/\.(ts|mts|js|mjs)$/.test(entry)) {
-      return "contributes.agentExtensions entries must be .ts or .js files";
-    }
-  }
+  const agentError = validateAgentContributions(contributes.agentExtensions ?? [], contributes.contextStrategies, relativePathError);
+  if (agentError) return agentError;
 
   const declaredProviders = contributes.providers ?? [];
   if (!Array.isArray(declaredProviders)) return "contributes.providers must be an array";

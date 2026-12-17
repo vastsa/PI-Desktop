@@ -32,7 +32,7 @@ fn preserve_scheduled_modes(tx: &rusqlite::Transaction<'_>) -> Result<()> {
 }
 
 pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
-    let backup = create_migration_backup(conn, path, 38)?;
+    let backup = create_migration_backup(conn, path, 39)?;
     let tx = conn.unchecked_transaction()?;
     tx.execute(
         "UPDATE sessions SET mode_snapshot_hash = run.snapshot_hash FROM mode_runs AS run
@@ -57,10 +57,10 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
         [],
     )?;
     preserve_scheduled_modes(&tx)?;
-    tx.pragma_update(None, "user_version", 39)?;
+    tx.pragma_update(None, "user_version", 40)?;
     tx.commit().with_context(|| {
         format!(
-            "commit schema v38 to v39 PTC migration; backup {} remains",
+            "commit schema v39 to v40 PTC migration; backup {} remains",
             backup.display()
         )
     })
@@ -72,7 +72,7 @@ mod tests {
     use crate::scheduled::get_task;
 
     #[test]
-    fn only_the_unsupported_v38_default_falls_back_to_agent() {
+    fn only_the_unsupported_pre_ptc_default_falls_back_to_agent() {
         for mode in ["ptc", "plan", "goal", "agent"] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("pi.sqlite");
@@ -81,7 +81,7 @@ mod tests {
                 "defaultMode": mode, "codemodeEnabled": true, "extension": {"defaultMode": "ptc"}
             });
             db.set_setting("app", &settings).unwrap();
-            db.conn().pragma_update(None, "user_version", 38).unwrap();
+            db.conn().pragma_update(None, "user_version", 39).unwrap();
             drop(db);
             let db = Database::open(&path).unwrap();
             if mode == "ptc" {
@@ -119,7 +119,7 @@ mod tests {
         let other = r#"{ "mode": "plan", "operatingMode": "ptc" }"#;
         insert(&db, "other", other);
         insert(&db, "malformed", "{bad");
-        db.conn().pragma_update(None, "user_version", 38).unwrap();
+        db.conn().pragma_update(None, "user_version", 39).unwrap();
         drop(db);
         let db = Database::open(&path).unwrap();
         for (id, mode) in [("old", "agent"), ("alias", "agent"), ("other", "plan")] {
@@ -147,7 +147,7 @@ mod tests {
                 "INSERT INTO sessions(id,title,mode,created_at,updated_at) VALUES ('s','','ptc',1,1);
                  CREATE TRIGGER refuse_update BEFORE UPDATE OF mode ON sessions
                  BEGIN SELECT RAISE(ABORT, 'locked mode'); END;
-                 PRAGMA user_version=38;",
+                 PRAGMA user_version=39;",
             )
             .unwrap();
         drop(db);
@@ -165,7 +165,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 38);
+        assert_eq!(version, 39);
         assert_eq!(mode, "ptc");
     }
 }

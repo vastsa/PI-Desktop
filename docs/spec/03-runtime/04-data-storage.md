@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v39)
+# 04. Data Storage (Schema v40)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
@@ -446,8 +446,10 @@ Rules:
   longer exists is dropped, per record, on read and on fork.
   `throughMessageId` is the durable transcript boundary;
   `firstKeptMessageId` and `retainedTail` reproduce the summary + applicable
-  context after restart. `retainedTail` holds at most the latest user message
-  for an active turn; a completed-turn checkpoint has an empty tail. The
+  context after restart. By default `retainedTail` holds at most the latest user
+  message for an active turn; a completed-turn checkpoint has an empty tail.
+  `details.retainedTailShape = "codex-users-v1"` instead preserves an ordered,
+  bounded list of text-only user messages before the summary in either mode. The
   `details.retainedTailMode` value (`active_turn` or `completed_turn`) preserves
   that boundary, while legacy records are normalized to their latest user
   message. When the bound model requires DeepSeek-style reasoning replay,
@@ -457,10 +459,8 @@ Rules:
   completed turns are harvested: an `error`, `aborted`, or `deferred` assistant
   is left out, as it is from the rebuilt context. If the active message crossed the retention limit it is stored in
   marked, truncated form; the original message lines stay complete and
-  authoritative for UI/diagnostics. An automatic compaction failure may store
-  `details.fallback = "retained_tail"` and a short recovery summary instead of
-  an LLM-generated summary; the complete transcript remains authoritative and
-  the fallback tail is only a model-context recovery view. `details` also
+  authoritative for UI/diagnostics. Existing `details.fallback = "retained_tail"`
+  records remain readable. Failed compactions append no checkpoint. `details` also
   carries the checkpoint generation and the compaction family, both opaque to
   the host.
 - Writers append with flush + fsync (message durability ≈ WAL
@@ -880,6 +880,44 @@ CREATE INDEX idx_session_import_origins_plugin
   old absolute data prefix, JSON escaping, or canonical alias spelling.
   Relocating the data directory before forking must retain those child copies.
   Cleanup and copying refuse redirected visualization base/session directories.
+
+### 4.5a Derived context strategy cache (schema v39)
+
+The global choice lives only in the `app` settings blob. The v38 → v39
+migration backs up the database and transactionally creates the empty
+`context_strategy_cache` table and invalidation triggers without modifying
+transcripts. Its key is `(session_id, plugin_id, strategy_id, api_version)`;
+`revision` is an opaque compare-and-swap token and `payload` is a bounded
+JSON string map. A write must also match the captured transcript layout
+lineage. A missing or unverifiable transcript cannot issue a strategy snapshot;
+the first prompt persists history before projection. Appending messages to the
+same transcript preserves the captured prefix; rewriting it invalidates
+pending writes. Index rebuilds may evict derived
+state. Deleting messages, changing a user message's text or changing roles
+invalidates the session's cache. Session deletion cascades. A fork has its own
+empty namespace. Disabling a plugin preserves the cache; uninstall clears it
+before removing the registry entry, so a failed cleanup blocks uninstall.
+Bundled plugins are rejected before eviction. Once removal starts, a later
+registry save failure does not restore derived state: the registry may already
+have changed, and a reinstall must not inherit the previous plugin's notes.
+
+Canonical history replacements (including deletion, truncation and revision
+switches) and unindexed replay repairs commit cache eviction before modifying
+the transcript. Eviction failure prevents the rewrite. Index triggers remain
+a backstop, not the sole guard: a crash or failed index transaction after the
+file replacement must not resurrect state derived from removed content.
+
+Manual compression sends staged state separately from the checkpoint. The
+host validates ownership and revision under the session write lock, then holds
+the SQLite write uncommitted until the transcript append has synced. An append
+failure rolls back the cache. Each opaque revision includes the number of
+checkpoint records in the append-only layout. A staged checkpoint write targets
+the next generation. A read-only manual plan advances only its own matching
+revision in the same transaction, without replacing the payload or reviving
+an expired row. A crash after sync but before SQLite commit can leave the
+previous row on disk, but reads treat mismatched generations as empty and
+reject stale writes, even after restart. Other strategies' older cache entries
+expire at the boundary. Only the transcript is authoritative.
 
 ### 4.6 turns — one row per agent run
 
@@ -1897,8 +1935,10 @@ limit, may exceed the targets. No cache eviction changes durable history.
 - **Schema v38** creates or repairs `session_goal_state` on v36 and v37,
   including the acceptance revision and per-run usage baselines. The retired
   `session_goals` history remains separate.
-- **Schema v39** reserves `ptc` for programmatic tool calling. After a verified
-  `pi.sqlite.v38.bak`, restore a missing session snapshot reference from an open
+- **Schema v39** adds the derived context strategy cache and invalidation
+  triggers (§4.5a), keeping `pi.sqlite.v38.bak` before the upgrade.
+- **Schema v40** reserves `ptc` for programmatic tool calling. After a verified
+  `pi.sqlite.v39.bak`, restore a missing session snapshot reference from an open
   `ptc` run where possible. Preserve matching `ptc` snapshots and their policy.
   In the same transaction, change other pre-existing `ptc` sessions to `plan` and
   clear their unusable references. For a snapshot with `returnTo: "ptc"`, store
@@ -1909,9 +1949,9 @@ limit, may exceed the targets. No cache eviction changes durable history.
   effective top-level `ptc` with its old fallback `agent` (`mode` takes precedence
   over `operatingMode`). Do not rewrite malformed configurations, nested fields
   or unrelated tasks. Leave supported defaults, other modes, transcripts
-  and timestamps intact. On failure retain v38. Do not repeat this step on
+  and timestamps intact. On failure retain v39. Do not repeat this step on
   reopen: new builtin PTC rows deliberately have no snapshot. Older binaries
-  reject v39; [rollback requires an earlier profile](../../guide/ptc.md#upgrading-and-going-back).
+  reject v40; [rollback requires an earlier profile](../../guide/ptc.md#upgrading-and-going-back).
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded

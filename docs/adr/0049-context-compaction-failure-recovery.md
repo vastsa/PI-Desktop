@@ -1,6 +1,6 @@
 # ADR 0049: Recover automatic context compaction failures with a retained tail
 
-- Status: Accepted
+- Status: Superseded for new checkpoints by [Global context strategies](global-context-strategies.md). Existing retained-tail checkpoints remain readable.
 - Date: 2026-08-04
 - Amends: ADR 0030 / D158
 - Amended by: ADR 0061 (the fallback stays reserved for the blocking hard

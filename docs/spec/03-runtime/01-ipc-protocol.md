@@ -840,10 +840,10 @@ labels it as a failed summary, never as a summary of N tokens). The record itsel
 far larger than an event should be — and is instead read from
 `SessionDetail.compactions` on session open or fork.
 
-Automatic summary failures may still produce a successful lifecycle event with
-`fallback: "retained_tail"`; this means a durable, aggressively bounded tail
-checkpoint was installed and the run may continue with reduced historical
-context. Manual compaction never silently falls back.
+`fallback: "retained_tail"` is retained for older events and persisted marks.
+New automatic and manual checkpoint failures produce `compaction_end` with
+`ok: false`, no new mark and no continuation on reduced or unchanged history.
+An ordinary plugin projection is request-only and emits no checkpoint mark.
 
 Provider `error` events may include bounded diagnostic fields in
 `AppError.details`: `phase` (`request` or `stream`), `providerStatus`,
@@ -1309,7 +1309,10 @@ streamed stdout/stderr events. A v7 or older host, and any incompatible v8
 peer, must fail the handshake so a desktop cannot display Plan while silently
 losing the artifact, queue, shell, or policy boundary.
 `pi-desktop/agent/compact` and `session.appendCompaction` remain part of the v9
-contract. The Goal contract is additive inside v9 (**D198**): `kind` is optional
+contract. A manual plugin checkpoint can include a separate `strategyState`
+argument (`pluginId`, `strategyId`, `history`, `revision`, optional `values`).
+The outer `sessionId` owns both operations. Absence of `values` means validate
+only. Native checkpoints omit the argument. The Goal contract is additive inside v9 (**D198**): `kind` is optional
 on the wire and absent means `plan`, so a peer that predates Goal keeps working
 and simply never negotiates one.
 

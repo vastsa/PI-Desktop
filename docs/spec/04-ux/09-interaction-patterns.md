@@ -1101,14 +1101,12 @@ of their own targets.
 - `compaction_start` keeps the session running. Threshold and overflow
   `compaction_end` events remain inside the active run; only `agent_end` or
   `error` settles it. A manual-only checkpoint settles on `compaction_end`.
-- Every successful compaction shows one warning toast: earlier detail is gone,
-  and starting a fresh session is a decision only the user can make. The three
-  more specific toasts stay on top of it — a successful manual `/compact`
-  result, a warning before an overflow retry, and the fallback warning below.
-- If automatic summary generation fails but a retained-tail checkpoint is
-  persisted, `compaction_end.fallback = "retained_tail"` shows one warning
-  toast and the active run continues with reduced historical context.
-- Manual failure shows one error toast. Automatic hard/overflow failure does
+- Every successful checkpoint shows one warning toast about lost detail. A
+  manual success or an overflow retry also has a specific notification.
+- Failed automatic compaction stops the turn without appending a checkpoint,
+  including at the soft threshold. Existing `retained_tail` checkpoints can
+  still be reopened and are labeled as historical recovery windows.
+- Manual failure shows one error toast. Automatic threshold/overflow failure does
   not duplicate the assistant error with a toast; the terminal error remains
   attached to the failed turn.
 - Compaction never removes visible transcript messages. The checkpoint affects

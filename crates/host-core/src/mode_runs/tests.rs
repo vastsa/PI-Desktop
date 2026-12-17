@@ -608,7 +608,7 @@ fn legacy_ptc_sessions_do_not_gain_builtin_permissions_on_upgrade() {
             [&staged.hash],
         )
         .unwrap();
-    db.conn().pragma_update(None, "user_version", 38).unwrap();
+    db.conn().pragma_update(None, "user_version", 39).unwrap();
     drop(db);
 
     let db = Database::open(&path).unwrap();
@@ -638,7 +638,7 @@ fn legacy_ptc_sessions_do_not_gain_builtin_permissions_on_upgrade() {
         ("ptc".into(), Some(old.hash.clone()))
     );
     assert_eq!(mode_row(&db, "other"), ("agent".into(), None));
-    let backup = rusqlite::Connection::open(crate::db::migration_backup_path(&path, 38)).unwrap();
+    let backup = rusqlite::Connection::open(crate::db::migration_backup_path(&path, 39)).unwrap();
     let original: String = backup
         .query_row(
             "SELECT mode FROM sessions WHERE id='unresolved'",

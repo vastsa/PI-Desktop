@@ -153,6 +153,7 @@ impl Database {
                 super::turn_permission_ceiling_migration::initialize(&tx)?;
                 super::session_collaboration_migration::initialize_batches(&tx)?;
                 tx.execute_batch(super::SESSION_GOAL_SCHEMA)?;
+                tx.execute_batch(super::context_strategy_migration::SCHEMA)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
             }
@@ -222,7 +223,7 @@ impl Database {
             26 => {
                 migrate_v26_to_v27(&conn, path)?;
             }
-            27..=38 => {}
+            27..=39 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -326,8 +327,10 @@ impl Database {
         if (36..=37).contains(&version) {
             super::session_goal_migration::migrate(&conn, path)?;
         }
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version == 38 {
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 38 {
+            super::context_strategy_migration::migrate(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 39 {
             super::ptc_migration::migrate(&conn, path)?;
         }
         let db = Self { conn, data_dir };

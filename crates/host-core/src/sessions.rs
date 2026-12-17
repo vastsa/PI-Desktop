@@ -2538,6 +2538,7 @@ fn repair_unindexed_transcript_message(
     let Some(position) = records.iter().position(|existing| existing.id == record.id) else {
         return Ok(false);
     };
+    history_mutations::invalidate_strategy_cache(db, session_id)?;
     if !transcripts::update_message(db.data_dir(), session_id, record)? {
         return Ok(false);
     }
@@ -3043,18 +3044,7 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
     let session_created = session_created_at(db, session_id)?;
     crate::session_collaboration::validate_replacement(db, session_id, messages)?;
     let (records, texts) = records_and_texts(messages);
-    let compactions: Vec<CompactionRecord> =
-        transcripts::read_compactions(db.data_dir(), session_id)?
-            .into_iter()
-            .filter(|record| compaction_valid_for_records(record, &records))
-            .collect();
-    transcripts::write_transcript_with_compactions(
-        db.data_dir(),
-        session_id,
-        &session_created,
-        &records,
-        &compactions,
-    )?;
+    history_mutations::replace_canonical_history(db, session_id, &session_created, &records)?;
     let conn = db.conn();
     // A rewrite reseats every index row, so the turn each surviving message was
     // produced in has to be carried across it. Dropping it here cost the whole
@@ -3939,13 +3929,6 @@ fn activate_message_revision_with_prefix(
     }
 
     let (records, texts) = records_and_texts(&combined);
-    // A checkpoint whose anchors survive the switch stays valid; the rest is
-    // dropped with the branch it summarised, exactly as on truncation.
-    let compactions: Vec<CompactionRecord> =
-        transcripts::read_compactions(db.data_dir(), session_id)?
-            .into_iter()
-            .filter(|record| compaction_valid_for_records(record, &records))
-            .collect();
     // The switch drops everything the restored variant does not contain. Any
     // other family whose root is in that prefix was referenced rather than
     // copied while it was live, so it has to be stored in full before the
@@ -3957,13 +3940,7 @@ fn activate_message_revision_with_prefix(
         &combined,
         &[root_user_id.to_string()],
     )?;
-    transcripts::write_transcript_with_compactions(
-        db.data_dir(),
-        session_id,
-        &session_created,
-        &records,
-        &compactions,
-    )?;
+    history_mutations::replace_canonical_history(db, session_id, &session_created, &records)?;
     // Reseating the index rows must carry each surviving message's owning turn
     // across, or the whole session loses its turn/token attribution on switch.
     let mut owning_turns: HashMap<String, String> = HashMap::new();
