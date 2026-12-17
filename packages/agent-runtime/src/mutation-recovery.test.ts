@@ -2,7 +2,7 @@ import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { isPatchCommand, mutationFailureKey } from "./mutation-recovery.js";
+import { MutationRecoveryGuard, isPatchCommand, mutationFailureKey } from "./mutation-recovery.js";
 
 describe("mutationFailureKey", () => {
   it("uses a stable lexical identity when the target does not exist", async () => {
@@ -170,5 +170,56 @@ describe("isPatchCommand", () => {
     expect(isPatchCommand("cat <<A <<B; patch -p1 < x.diff\nA\nB")).toBe(true);
     // Both spellings of the first tag still queue with a later one.
     expect(isPatchCommand("cat <<-'A' <<\"B\"\n\tbody\n\tA\nB\npatch notes")).toBe(true);
+  });
+});
+
+describe("MutationRecoveryGuard", () => {
+  const key = "parent\0/tmp/example.ts";
+
+  it("spends one strike and one grace for a whole assistant batch", () => {
+    const guard = new MutationRecoveryGuard();
+    const batch = {};
+    // First recoverable code takes the batch's one grace; siblings add nothing.
+    expect(guard.countFailure(key, "EDIT_TAG_MISMATCH", batch)).toBe(false);
+    expect(guard.countFailure(key, "EDIT_TAG_MISMATCH", batch)).toBe(false);
+    expect(guard.countFailure(key, "EDIT_PARSE_FAILED", batch)).toBe(false);
+    // Separate assistant messages spend the remaining strikes one per batch.
+    expect(guard.countFailure(key, "EDIT_TAG_MISMATCH", {})).toBe(false);
+    expect(guard.countFailure(key, "EDIT_TAG_MISMATCH", {})).toBe(false);
+    expect(guard.countFailure(key, "EDIT_TAG_MISMATCH", {})).toBe(true);
+  });
+
+  it("counts direct invocations without a batch on their own", () => {
+    const guard = new MutationRecoveryGuard();
+    expect(guard.countFailure(key, "EDIT_RANGE_INVALID", undefined)).toBe(false);
+    expect(guard.countFailure(key, "EDIT_RANGE_INVALID", undefined)).toBe(false);
+    expect(guard.countFailure(key, "EDIT_RANGE_INVALID", undefined)).toBe(true);
+  });
+
+  it("clears history and the armed batch stop when a write lands", () => {
+    const guard = new MutationRecoveryGuard();
+    const batch = {};
+    expect(guard.countFailure(key, "EDIT_RANGE_INVALID", {})).toBe(false);
+    expect(guard.countFailure(key, "EDIT_RANGE_INVALID", {})).toBe(false);
+    expect(guard.countFailure(key, "EDIT_RANGE_INVALID", batch)).toBe(true);
+    guard.terminateBatch(batch, key);
+    expect(guard.batchTerminated(batch)).toBe(true);
+    guard.recordSuccess(key, batch);
+    expect(guard.batchTerminated(batch)).toBe(false);
+    expect(guard.countFailure(key, "EDIT_RANGE_INVALID", {})).toBe(false);
+  });
+
+  it("keeps owners and prepared call batches isolated", () => {
+    const guard = new MutationRecoveryGuard();
+    const parentBatch = {};
+    const delegateBatch = {};
+    guard.recordCallBatch("parent", "edit-1", parentBatch);
+    guard.recordCallBatch("writer", "edit-1", delegateBatch);
+    expect(guard.takeCallBatch("parent", "edit-1")).toBe(parentBatch);
+    expect(guard.takeCallBatch("parent", "edit-1")).toBeUndefined();
+    expect(guard.takeCallBatch("writer", "edit-1")).toBe(delegateBatch);
+    expect(guard.countFailure("parent\0/tmp/example.ts", "EDIT_PARSE_FAILED", {})).toBe(false);
+    guard.clearOwner("parent");
+    expect(guard.countFailure("parent\0/tmp/example.ts", "EDIT_PARSE_FAILED", {})).toBe(false);
   });
 });

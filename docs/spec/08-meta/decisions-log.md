@@ -2990,6 +2990,7 @@ See ADR 0206, E2E-096 / E2E-149.
 
 - Two counted failures ended a prompt while the model was still applying a distinct recovery hint.
 - Decision D379 amends D186 and ADR 0087 / ADR 0207: three counted failures per prompt, then `terminate: true` with `MUTATION_RETRY_BUDGET_EXHAUSTED`, which also covers shell patch commands.
+- Per-batch correction (issue #2961): one assistant message counts once per failure key (one strike or one grace), reaching the limit marks every call of that batch `terminate: true`, and a landed write on the exhausted key clears the pending termination. See ADR 0207.
 
 See ADR 0207, E2E-140 / E2E-141.
 
