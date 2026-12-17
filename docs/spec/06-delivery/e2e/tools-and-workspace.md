@@ -2198,19 +2198,60 @@ are withdrawn with ADR 0165.
 ## E2E-180: Sent file references stay chips and open on click
 
 - **Preconditions**: An Agent session in a workspace that contains a nested
-  source file, an HTML file, and a file whose name contains whitespace, and a
-  project group whose second folder holds a source file of its own. The
-  composer can also paste an OS file into session scratch. The bundled File
-  Manager plugin is loaded.
+  source file, an HTML file, a Markdown file, a spreadsheet, a folder, and a
+  file whose name contains whitespace, and a project group whose second folder
+  holds a source file of its own. The composer can also paste an OS file into
+  session scratch, and a plugin can insert a positioned (line-range) reference
+  into the open draft. The bundled File Manager plugin is loaded.
 - **Steps**: 1) Attach a workspace source file, a workspace HTML file, a
-  whitespace-named file, and a pasted scratch file via composer chips, then
-  send. 2) Inspect the user bubble. 3) Click the HTML chip, then the workspace
-  source chip, then the scratch chip. 4) Attach the file that lives in the
-  project's second folder and click its chip.
+  whitespace-named file, an image, an audio or video file, and a pasted scratch
+  file via composer chips; also attach the folder, the spreadsheet, the
+  Markdown file and the positioned reference, add a session link, type an
+  `@agent` mention and a skill command, and — with a plugin that writes marks
+  enabled — add a plugin mark, so the draft mixes every node kind. 2) Inspect
+  the draft nodes in both themes: hover a chip, Tab to a chip and to its remove
+  button, click an interactive chip with the pointer, and repeat with reduced
+  motion enabled. 3) Send. 4) Inspect the user bubble. 5) Click the HTML chip,
+  then the workspace source chip, then the scratch chip. 6) Attach the file
+  that lives in the project's second folder and click its chip.
 - **Expected**:
-  - Each sent reference renders as a compact leaf-name chip (icon + name),
-    not as a full `@path`. The tooltip and accessible name keep the
-    canonical path. Quoted and scratch-absolute paths are included.
+  - Every draft and sent node is the outline tag (D693, #2978): `data-kind`
+    names the node's family, and the draft box paints a 5% fill with an inset
+    1px ring at 42% of that family's `--ds-chip-hue-*` colour. A file node
+    wears its extension monogram (`TS`, `MD`, `XLS`, `ZIP`: the first three
+    letters of a one-to-four-letter extension) in place of the family glyph,
+    in the same hue; identity, folder, image, audio/video and plugin nodes
+    keep their glyph. A folder reference keeps its two-line card above the
+    draft and the message text (`data-kind="dir"`) and wears the same 5% fill,
+    42% ring, hover, keyboard-focus and remove states in the folder hue, with
+    its folder icon in that hue. Hover raises the ring to 74% and the label to primary
+    ink; keyboard focus — not a pointer click — and a keyboard-focused remove
+    button draw a 2px ring at 55%; the draft badge is hidden from assistive
+    technology because the chip's aria-label already names it;
+    `prefers-reduced-motion: reduce` drops the transitions, and both palettes
+    paint their own hue values.
+  - The same reference keeps the same family, hue and monogram in the draft
+    and in the sent message for every name its extension can classify: an
+    `.html` file reads as the code family on both sides, a `.webm` file as the
+    video family, and an image such as `.png` or `.jpg` as the media family
+    even when only its name reaches the sent chip; an `.svg` reached by name
+    stays a file node.
+    A reference that travels as an attachment also keeps the classification
+    its `kind` and `mimeType` give it. A bare `@path` reference in the sent
+    message carries no MIME type: a name whose extension says nothing is
+    classified from its MIME type in the draft (and when an attachment carries
+    one), and falls back to the document family — with its extension monogram —
+    once only the `@path` text is rendered after send. In the draft, a
+    positioned reference shows its file name followed by the `(start:end)`
+    suffix as a quieter mono run; a sent chip is the leaf name only (its
+    tooltip and accessible name keep the canonical path), with no range suffix
+    painted in the bubble. Selecting across draft nodes, or across a sent
+    message, and copying yields the reference text (the leaf name, plus the
+    draft range suffix where shown) without the monogram badge, which is
+    painted from `data-mono` rather than a text node.
+  - Each sent reference renders as a compact leaf-name chip, not as a full
+    `@path`. The tooltip and accessible name keep the canonical path. Quoted
+    and scratch-absolute paths are included.
   - A chip plus a short prompt keeps the user plate content-sized; it does
     not stretch to the `min(82%, 600px)` ceiling.
   - Clicking an unpositioned project or scratch HTML chip opens the work-panel
@@ -2227,13 +2268,17 @@ are withdrawn with ADR 0165.
     (ADR 0263).
   - The persisted user message still contains the canonical `@path` text for
     the agent.
-- **Specs linked**: `04-ux/08-component-spec.md` §8.3 / §11.8,
-  `04-ux/09-interaction-patterns.md` §8a.2, `03-runtime/01-ipc-protocol.md`,
-  ADR 0163, ADR 0241, ADR 0262, ADR 0263, `08-meta/decisions-log.md` (D320)
+- **Specs linked**: `04-ux/07-ui-design-system.md` §5.2 / §6.4 / §8.1,
+  `04-ux/08-component-spec.md` §8.3 / §11.8, `04-ux/09-interaction-patterns.md`
+  §8a.2, `03-runtime/01-ipc-protocol.md`, ADR 0163, ADR 0241, ADR 0262,
+  ADR 0263, `08-meta/decisions-log.md` (D320, D693)
 - **Acceptance**: C (conversation & stream), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`chat-links.test.mjs`, `transcript-file-chips.test.mjs`,
-  `fs-panel-guard.test.mjs`, `transcript-style.test.mjs`); full UI journey Draft (run only in a capable environment when this surface changes)
+  `fs-panel-guard.test.mjs`, `transcript-style.test.mjs`,
+  `composer-chip-node-kinds.test.mjs`); full UI journey Draft (run only in a
+  capable environment when this surface changes), including the themed hue
+  values, hover/focus rings and the reduced-motion path
 
 ## E2E-182: Relative file paths in chat and markdown preview open
 

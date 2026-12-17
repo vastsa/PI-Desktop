@@ -468,6 +468,7 @@ section mirrors only marketplace/catalog items still blocking nothing.
 | D685 | Composer model picker: text rail and segmented reasoning | **Amend D458: the reasoning control in the combined Composer model menu is a segmented track with a raised pill under the selected level, placed in the menu footer, instead of a rail with track dots. The native range input, its column geometry, latest-wins commits and keyboard ownership are unchanged. The model list uses a text-only source rail with one sliding marker; Escape clears a typed search before closing the menu. Renderer only. See `04-ux/08-component-spec.md` and E2E-050.** | The dot rail and colored source tiles read heavy next to compact model rows; a segmented pill and a text rail match the rest of the menu chrome. |
 | D690 | Differing spellings of one tool argument are rejected | **Amend D273: when a `Read`/`Write`/`Edit`/`BrowserPreview`/`Glob`/`Grep` call names one argument under several accepted spellings with different values, the runtime fails it with `INVALID_ARGUMENT` before execution and quotes every value; identical values still fold to one. The canonical name no longer silently wins. Runtime only: no IPC, storage, host-protocol, or schema change.** | Issue #2552: calls stored `path` with conversational junk (`Wizard.tsx here?`, `Wizard.tsx:{`) beside a clean `file_path`. Canonical-wins ran the junk path every time, and host-core never saw the clean value. Picking either spelling is a guess; naming both lets the next call send one. |
 | D692 | Preview program for test builds | **Amend D120 / D628: Settings → Info offers a preview program instead of a channel selector. Joining is a consent gate — test builds arrive first, they share local data with the release version, and a migrated data set cannot be rolled back — and it persists a per-install `updateChannel` of `beta`; leaving restores `stable` and stops future test builds. `stable` keeps `allowPrerelease = false` and GitHub's latest published release; `beta` sets `allowPrerelease = true` with an explicit `beta` provider channel. Both force `allowDowngrade = false`, because electron-updater's channel setter enables downgrades and Host data does not migrate backwards. Issue #2846.** | Preview users could only reach test builds by downloading from GitHub Releases, and an earlier decision froze one hard-coded stable rule. A bare channel dropdown buried the shared-data risk in a selection instead of naming it. |
+| D693 | Draft nodes read by type, not by icon alone | **The composer's and the transcript's node tag is an outline tag: 21px tall, 6px corners, a 5% fill and an inset 1px ring at 42% of the node's kind hue, a hue-coloured badge of at least 16px (it widens for a three-letter monogram), a 12px medium label and a 15px remove button. Hover raises the ring to 74% and the label to primary ink; keyboard focus (not a pointer click), and a keyboard-focused remove button, draw a 2px ring at 55% of the same hue; the remove button's hover/focus fill is 18% of the hue. Ten paired `--ds-chip-hue-*` tokens (code, document, folder, media, skill, subagent, session, archive, sheet, plugin) carry dark `#38bdf8` / `#94a3b8` / `#f5b642` / `#f472b6` / `#a78bfa` / `#fb923c` / `#34d399` / `#d4a373` / `#4ade80` / `#e2e8f0` and light `#0369a1` / `#475569` / `#b45309` / `#be185d` / `#6d28d9` / `#c2410c` / `#047857` / `#92400e` / `#15803d` / `#334155`; images, audio and video share the media hue, unknown documents share the document hue, and the plugin mark no longer rides the accent tint. A file wears its extension monogram (`TS`, `MD`, `ZIP`: first three letters of a one-to-four-letter extension, else its family glyph), painted from `data-mono` as generated content rather than a text node so copy never carries the badge, and identity nodes keep their glyph; in the draft, a positioned reference keeps its `(start:end)` suffix as a dimmer mono run, while a sent chip is the leaf name only. Renderer only: no IPC, host-protocol, persistence or plugin contract change. The composer and the transcript share one classifier and monogram helper (`lib/chat-node-kind`), so a reference keeps its family, hue and badge before and after send wherever the sent message can classify it (leaf extension, image extensions included, or an attachment's kind/MIME); a bare `@path` sent without a MIME type falls back to the document family when no extension can classify the name. A folder reference keeps its two-line `DirectoryReferenceCard` above the draft and the message text, marked `data-kind="dir"` and painted with the same outline states in the folder hue. Issue #2978. See E2E-180.** | A draft mixing a range reference, a skill, a subagent, a screenshot, a folder and a session read as one neutral tile, so only tiny 13px glyphs told the types apart; a fixed hue per kind lets the type be read before the label is. |
 
 ## R. Decision rules going forward
 
@@ -5534,3 +5535,49 @@ See ADR 0344.
   is absent and the GitHub provider falls back to the platform's `latest*.yml`.
 - See `docs/spec/04-ux/09-interaction-patterns.md` §1.9, ADR 0022, and
   E2E-067D.
+
+## 2026-12-17 — Draft nodes read by type (D693)
+
+- Each file, folder, image, skill, subagent, session, archive, sheet or plugin
+  mark in the composer draft — and the same reference once sent — is an outline
+  tag: 21px tall, 6px corners, a 5% fill with an inset 1px ring at 42% of the
+  node's kind hue, a hue-coloured badge of at least 16px (it widens for a
+  three-letter monogram), a 12px medium label, and a remove button whose
+  hover/focus fill is 18% of the hue with the hue as ink. Hover raises the
+  ring to 74% and the label to primary ink; keyboard focus — not a pointer
+  click — and a keyboard-focused remove button draw a 2px ring at 55% of the
+  same hue. Hover and focus never change the hue: it names the node's kind,
+  never its state.
+- Ten paired `--ds-chip-hue-*` tokens carry the design table's values: code
+  `#38bdf8`/`#0369a1`, document `#94a3b8`/`#475569`, folder `#f5b642`/`#b45309`,
+  media `#f472b6`/`#be185d`, skill `#a78bfa`/`#6d28d9`, subagent
+  `#fb923c`/`#c2410c`, session `#34d399`/`#047857`, archive
+  `#d4a373`/`#92400e`, sheet `#4ade80`/`#15803d`, plugin
+  `#e2e8f0`/`#334155`. Images, audio and video share the media hue, unknown
+  documents share the document hue, and the plugin mark drops the accent tint
+  it carried before.
+- A file's badge is its extension monogram (`TS`, `MD`, `ZIP`: the first three
+  letters of a one-to-four-letter extension, otherwise its family glyph),
+  painted from the badge's `data-mono` attribute as generated content so a
+  selection or copy never carries it as `TSeditor.ts`, and identity nodes keep
+  their glyph. In the draft, a positioned reference keeps
+  its `(start:end)` suffix as a dimmer mono run instead of folding the range
+  into the label's single weight; a sent chip is the leaf name only. A new
+  `--text-4xs` (8.5px) step exists only for the draft's
+  monogram; the monogram box may grow past 16px so three letters never
+  shrink below it, and sent-message chips re-scale it to `--text-3xs`.
+- A folder reference is not a text chip: it keeps its two-line
+  `DirectoryReferenceCard` above the draft and the message text, marked
+  `data-kind="dir"`, and wears the same outline states in the folder hue, with
+  its folder icon in that hue and unchanged reveal and remove behavior.
+- The transcript classifies and badges sent file and session chips through the
+  same shared classifier and monogram (`lib/chat-node-kind`), so a sent
+  reference keeps its draft family, hue and badge wherever the message can
+  classify it: by leaf extension (image extensions included) or by an
+  attachment's `kind`/`mimeType`. A bare `@path` reference carries no MIME type
+  after send, so an extension-less name whose family only a MIME type told
+  falls back to the document family.
+  `prefers-reduced-motion: reduce` drops the chip's transitions. Renderer
+  only: no IPC, host-protocol, persistence or plugin contract change. See
+  `04-ux/07-ui-design-system.md` §5.2/§6.4/§8.1,
+  `04-ux/08-component-spec.md`, and E2E-180.

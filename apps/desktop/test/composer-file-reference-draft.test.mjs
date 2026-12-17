@@ -58,7 +58,18 @@ test("file card shows size, remains removable, and does not expand or preview co
       append(...items) { this.children.push(...items); },
     };
   }
-  const globals = { document: { createElement: element }, chipIconKey: () => "file", chipSvg: () => "", isPluginMark: () => false, fileLineLabel, composerMentionText };
+  // The chip's type hue and badge come from the classification helpers the
+  // dedicated node-kind test covers; here they are stubbed like the icon key.
+  const globals = {
+    document: { createElement: element },
+    chipIconKey: () => "file",
+    chipKind: () => "file",
+    chipMonogram: () => "BIN",
+    chipSvg: () => "",
+    isPluginMark: () => false,
+    fileLineLabel,
+    composerMentionText,
+  };
   globals.isEditableTextReference = loadFunction("../src/features/chat/composer/editor.ts", "isEditableTextReference", globals);
   const build = loadFunction("../src/features/chat/composer/editor.ts", "buildChipElement", globals);
   let removed;
