@@ -756,8 +756,9 @@ provider such as DashScope/Qwen or z.ai is not recovered as an overflow and then
 reported as a generic `PROVIDER_ERROR`. Bedrock's
 `prompt is too long: N tokens > M maximum` form maps to this path.
 
-Automatic protection is always enabled and is not user-configurable. The
-runtime still accepts a construction-time override that disables it, used by
+Users can select a global strategy, but cannot disable automatic protection
+or configure its thresholds. The runtime still accepts a construction-time
+override that disables protection, used by
 tests; persisted `contextCompaction` settings are ignored so a session cannot
 be left with the guard off and no way to restore it. Manual `/compact` remains
 available while the session is idle. Checkpoint generation is abortable and

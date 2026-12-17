@@ -1151,10 +1151,11 @@ with only Host API controlled. Running-turn configuration remains queued.
 
 - **Preconditions**: Provider configured with known pi-ai context/output
   limits; a fixture can produce repeated tool turns and large capped tool
-  results without finishing the agent run. Automatic protection is always on
-  and has no settings.
+  results without finishing the agent run. Automatic protection is always on.
+  Use the default global pi-desktop compression strategy for this scenario.
 - **Steps**:
-  1. Start one agent task whose tool loop grows past the hard budget.
+  1. Search Settings for `Compression strategy` and verify the global choice.
+     Start one agent task whose tool loop grows past the hard budget.
   2. Let at least three `turn_end` events occur before `agent_end`; observe the
      composer/session controls, processing rows, transcript, and toasts.
   3. Continue until a checkpoint is installed, then allow the task to finish.
@@ -1260,8 +1261,11 @@ with only Host API controlled. Running-turn configuration remains queued.
     compaction warning, because the user asked for it. Compaction failures
     surface once through `CONTEXT_COMPACTION_FAILED` without duplicate error
     toasts.
-  - Settings contains no context-management card and Settings search returns no
-    compaction rows.
+  - Settings search finds **Conversation → Context management**. It contains
+    exactly one global **Compression strategy** selector, with pi-desktop
+    selected and Codex style available. There is no session or project override
+    and no switch to disable protection. See `E2E-HOOKS-context-strategy` for
+    switching between native and plugin strategies.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `03-runtime/02-agent-runtime.md`, `03-runtime/03-tools-and-permissions.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/06-host-rpc-protocol.md`,
