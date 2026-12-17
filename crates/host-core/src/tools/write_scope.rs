@@ -206,30 +206,34 @@ impl BoundWriteScope {
         create_parents: bool,
     ) -> io::Result<ScopedTarget<'a>> {
         let grant = self.grant(path).ok_or(io::ErrorKind::PermissionDenied)?;
-        // Pin each component from the absolute volume root, not from a
-        // previously resolved string. Never follow a link introduced by a
-        // concurrent namespace change, even while creating missing parents.
-        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        let volume = path.ancestors().last().ok_or(io::ErrorKind::InvalidInput)?;
-        let relative = parent.strip_prefix(volume).map_err(io::Error::other)?;
-        let mut pinned = platform::Parent::open_root(volume)?;
-        let mut address = volume.to_owned();
-        for component in relative.components() {
-            let Component::Normal(child) = component else {
-                return Err(io::ErrorKind::InvalidInput.into());
-            };
-            address.push(child);
-            let may_create = create_parents && address.starts_with(grant.create_from);
-            pinned.open_dir(child, may_create)?;
-            pinned.verify_address(&address)?;
-        }
-        Ok(ScopedTarget {
-            parent: pinned,
-            name,
-            path,
-        })
+        open_pinned(path, create_parents.then_some(grant.create_from))
     }
+}
+
+/// Pin each component from the absolute volume root, not from a previously
+/// resolved string. Never follow a link introduced by a concurrent namespace
+/// change, even while creating missing parents below `create_from`.
+fn open_pinned<'a>(path: &'a Path, create_from: Option<&Path>) -> io::Result<ScopedTarget<'a>> {
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let volume = path.ancestors().last().ok_or(io::ErrorKind::InvalidInput)?;
+    let relative = parent.strip_prefix(volume).map_err(io::Error::other)?;
+    let mut pinned = platform::Parent::open_root(volume)?;
+    let mut address = volume.to_owned();
+    for component in relative.components() {
+        let Component::Normal(child) = component else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        address.push(child);
+        let may_create = create_from.is_some_and(|from| address.starts_with(from));
+        pinned.open_dir(child, may_create)?;
+        pinned.verify_address(&address)?;
+    }
+    Ok(ScopedTarget {
+        parent: pinned,
+        name,
+        path,
+    })
 }
 
 /// A checked pathname anchored to its actual parent object, not a second
@@ -282,11 +286,18 @@ pub(crate) fn open_workspace_file(root: &Path, path: &Path) -> io::Result<fs::Fi
     if !root.is_absolute() || !plain_path(path) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let scope = BoundWriteScope {
-        root: root.to_owned(),
-        entries: vec![path.to_owned()],
-    };
-    scope.open_target(path, false)?.open_read()
+    // Same containment as a scoped write grant: inside the root, never
+    // through `.git`, and never creating a missing component.
+    let inside = path.strip_prefix(root).is_ok_and(|relative| {
+        !relative.as_os_str().is_empty()
+            && !relative
+                .components()
+                .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+    });
+    if !inside {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    open_pinned(path, None)?.open_read()
 }
 
 fn require_single_link(file: &fs::File) -> io::Result<()> {
