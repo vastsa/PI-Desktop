@@ -1,8 +1,8 @@
 /** Disk ownership and link checks for the mode catalog (issue #2544). */
 import { randomUUID } from "node:crypto";
-import { constants, type Stats } from "node:fs";
-import { lstat, mkdir, open, opendir, realpath, rename, rmdir, unlink } from "node:fs/promises";
-import { basename, dirname, join, parse, resolve, sep } from "node:path";
+import type { Stats } from "node:fs";
+import { mkdir, open, opendir, rename, rmdir, unlink } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   MODE_BUNDLE_FILE,
   MODE_DOCUMENT_FILE,
@@ -10,7 +10,6 @@ import {
   MODE_SKILLS_DIR,
   isComposedModeManifestVersion,
   isModeId,
-  normalizeModeBundlePath,
   type ModeDefinition,
   type ModeBundleContents as ModeBundleDraft,
 } from "@pi-desktop/shared";
@@ -25,22 +24,17 @@ import {
   type UserModeBundleFile,
 } from "@pi-desktop/agent-runtime";
 import { discoverModeSkills } from "./mode-skills";
+import {
+  bundleError, code, errorMessage, inspectModeDirectory, inspectModeFile, invalid,
+  isInsideDirectory, readModeBytes, referencePath, resolveBundleReference,
+  sameEntry, sameVersion, statIfPresent, type ModeBundleError,
+} from "./mode-bundle-files";
+import { ModeBundleRecoveryError, transactModeBundle, withRecoveredMode, type BundleChange } from "./mode-bundle-transaction";
+
+export { inspectModeDirectory, isInsideDirectory, resolveBundleReference, type ModeBundleError } from "./mode-bundle-files";
 
 const TEMPLATE_DIR = "templates";
 const MAX_PROMPT_FILE_BYTES = MODE_LIMITS.promptBytes * 2;
-
-export type ModeBundleError = Error & { errorCode: string; data?: Record<string, unknown> };
-
-function bundleError(errorCode: string, message: string, data?: Record<string, unknown>): ModeBundleError {
-  return Object.assign(new Error(message), {
-    errorCode,
-    ...(data ? { data: { errorCode, ...data } } : {}),
-  });
-}
-
-function invalid(message: string): ModeBundleError {
-  return bundleError("MODE_DEFINITION_INVALID", message, { errors: [message] });
-}
 
 export function unreadableModeFile(reference: string, reason: string): ModeBundleError {
   return bundleError("MODE_BUNDLE_UNREADABLE", `${reference}: ${reason}`, { reference });
@@ -50,126 +44,6 @@ export function modeAlreadyExists(id: string): ModeBundleError {
   return bundleError("MODE_ALREADY_EXISTS", `Mode "${id}" already exists`, { id });
 }
 
-function code(error: unknown): string | undefined {
-  return (error as NodeJS.ErrnoException | undefined)?.code;
-}
-
-function errorMessage(error: unknown): string {
-  if (code(error) === "ELOOP") return "is a symbolic link; copy the file into the mode instead";
-  if (code(error) === "EACCES" || code(error) === "EPERM") return "is not readable";
-  return error instanceof Error ? error.message : String(error);
-}
-
-async function statIfPresent(path: string): Promise<Stats | undefined> {
-  try {
-    return await lstat(path);
-  } catch (error) {
-    if (code(error) === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
-/** Check ancestors top down: lstat of the leaf alone would follow a junction above it. */
-export async function inspectModeDirectory(path: string): Promise<Stats | undefined> {
-  const absolute = resolve(path);
-  const { root } = parse(absolute);
-  let current = root;
-  let info = await statIfPresent(root);
-  for (const segment of absolute.slice(root.length).split(sep).filter(Boolean)) {
-    if (!info) return undefined;
-    current = join(current, segment);
-    info = await statIfPresent(current);
-    if (info?.isSymbolicLink()) throw invalid(`${basename(current)}: is a symbolic link or junction`);
-    if (info && !info.isDirectory()) throw invalid(`${basename(current)}: is not a directory`);
-  }
-  return info;
-}
-
-export function isInsideDirectory(root: string, candidate: string): boolean {
-  const from = resolve(root);
-  const to = resolve(candidate);
-  return from === to || to.startsWith(from.endsWith(sep) ? from : `${from}${sep}`);
-}
-
-export function resolveBundleReference(
-  modeDir: string,
-  reference: string,
-): { ok: true; path: string } | { ok: false; error: string } {
-  const normalized = normalizeModeBundlePath(reference);
-  if (!normalized.ok) return normalized;
-  const segments = normalized.path.split("/");
-  if (segments.some((part) => /[:<>"|?*\u0000-\u001f]|[. ]$/.test(part)
-    || /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i.test(part))) {
-    return { ok: false, error: "must use portable file names, without device names, streams or trailing dots/spaces" };
-  }
-  const target = resolve(modeDir, ...segments);
-  if (!isInsideDirectory(modeDir, target)) return { ok: false, error: "must stay inside the mode directory" };
-  return { ok: true, path: target };
-}
-
-function referencePath(modeDir: string, reference: string): string {
-  if (reference !== reference.trim()) throw invalid(`${reference}: uses a noncanonical file name`);
-  const resolved = resolveBundleReference(modeDir, reference);
-  if (!resolved.ok) throw invalid(`${reference}: ${resolved.error}`);
-  return resolved.path;
-}
-
-function fileProblem(info: Stats): string | undefined {
-  if (info.isSymbolicLink()) return "is a symbolic link; copy the file into the mode instead";
-  if (!info.isFile()) return "is not a regular file";
-  if (info.nlink !== 1) return "is hardlinked; copy the file into the mode instead";
-  return undefined;
-}
-
-async function inspectModeFile(path: string): Promise<Stats | undefined> {
-  const parent = dirname(path);
-  if (!(await inspectModeDirectory(parent))) return undefined;
-  const info = await statIfPresent(path);
-  if (!info) return undefined;
-  const problem = fileProblem(info);
-  if (problem) throw invalid(problem);
-  // A trusted ancestor can use a Windows short name (for example TEMP), but
-  // a reference's leaf must actually have the name it claims.
-  if (process.platform === "win32" && basename(await realpath(path)).toLowerCase() !== basename(path).toLowerCase()) {
-    throw invalid("uses an aliased file name");
-  }
-  return info;
-}
-
-function sameEntry(a: Stats, b: Stats): boolean {
-  return a.dev === b.dev && a.ino === b.ino;
-}
-
-function sameVersion(a: Stats, b: Stats): boolean {
-  return sameEntry(a, b) && a.nlink === b.nlink && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
-}
-
-/** Bounded, byte-preserving read; verify the opened file before reading any data. */
-async function readModeBytes(path: string, maxBytes: number): Promise<{ bytes: Buffer; info: Stats } | undefined> {
-  const expected = await inspectModeFile(path);
-  if (!expected) return undefined;
-  if (expected.size > maxBytes) throw invalid(`larger than ${maxBytes} bytes`);
-  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-  try {
-    const info = await handle.stat();
-    const problem = fileProblem(info);
-    if (problem) throw invalid(problem);
-    if (!sameVersion(info, expected) || !(await inspectModeDirectory(dirname(path)))) {
-      throw invalid("changed while being opened");
-    }
-    const bytes = Buffer.allocUnsafe(info.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const chunk = await handle.read(bytes, length, bytes.length - length, null);
-      if (chunk.bytesRead === 0) break;
-      length += chunk.bytesRead;
-    }
-    if (length !== info.size || !sameVersion(info, await handle.stat())) throw invalid("changed while being read");
-    return { bytes: bytes.subarray(0, length), info };
-  } finally {
-    await handle.close();
-  }
-}
 
 /** A missing file has no problem; a present but unusable file never counts as missing. */
 export async function readModeBundleFile(
@@ -350,9 +224,16 @@ export async function readModeBundle(
   modeDir: string,
   options: { maxPromptBytes?: number; maxAgentBytes?: number; strict?: boolean } = {},
 ): Promise<ModeBundleContents> {
-  const bundle = await readUserModeBundle(modeDir, options);
-  const agents = Object.fromEntries(bundle.subagents.flatMap((file) => file.text === null ? [] : [[file.path, file.text]]));
-  return { source: bundle.source, ...(bundle.problem ? { problem: bundle.problem } : {}), prompt: bundle.prompt?.text ?? "", agents };
+  try {
+    return await withRecoveredMode(modeDir, async () => {
+      const bundle = await readUserModeBundle(modeDir, options);
+      const agents = Object.fromEntries(bundle.subagents.flatMap((file) => file.text === null ? [] : [[file.path, file.text]]));
+      return { source: bundle.source, ...(bundle.problem ? { problem: bundle.problem } : {}), prompt: bundle.prompt?.text ?? "", agents };
+    });
+  } catch (error) {
+    if (options.strict || !(error instanceof ModeBundleRecoveryError)) throw error;
+    return { source: null, problem: error.message, prompt: "", agents: {} };
+  }
 }
 
 type FileTarget = { reference: string; path: string; before: Stats | undefined };
@@ -426,45 +307,21 @@ async function readWriteTarget(modeDir: string, reference: string, maxBytes: num
   }
 }
 
-const creatingModes = new Map<string, Promise<void>>();
-
 /** No replacement on first save, including when a mode directory already holds user files. */
-async function writeNewMode(modeDir: string, reference: string, source: string, files: { target: FileTarget; text: string }[]) {
-  const path = resolve(modeDir);
-  const key = process.platform === "win32" ? path.toLowerCase() : path;
-  const id = basename(path);
-  async function occupied(): Promise<boolean> {
-    return !!(await inspectModeDirectory(path)) && (!!(await statIfPresent(join(path, MODE_BUNDLE_FILE)))
-      || !!(await statIfPresent(join(path, MODE_DOCUMENT_FILE))));
-  }
-  async function publish() {
-    if (await occupied()) throw modeAlreadyExists(id);
-    const written: FileTarget[] = [];
-    try {
-      for (const { target } of files) await assertUnchanged(target);
-      for (const { target, text } of files) written.push(await writeModeFile(target, text));
-      if (await occupied()) throw modeAlreadyExists(id);
-      await writeModeFile({ reference, path: join(path, reference), before: undefined }, source);
-    } catch (error) {
-      try {
-        for (const target of written.reverse()) await unlinkChecked(target);
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], `mode creation failed: ${errorMessage(error)}; cleanup failed: ${errorMessage(cleanupError)}`);
-      }
-      if (await occupied()) throw modeAlreadyExists(id);
-      throw error;
+async function writeNewMode(modeDir: string, reference: string, source: string, files: BundleChange[]) {
+  const id = basename(resolve(modeDir));
+  if (await inspectModeDirectory(modeDir)) {
+    if (await statIfPresent(join(modeDir, MODE_BUNDLE_FILE)) || await statIfPresent(join(modeDir, MODE_DOCUMENT_FILE))) {
+      throw modeAlreadyExists(id);
     }
   }
-
-  // In-process writers share the full creation boundary, not just the manifest.
-  // An external same-path arrival is still refused by the exclusive file open.
-  const pending = (creatingModes.get(key) ?? Promise.resolve()).then(publish, publish);
-  creatingModes.set(key, pending);
-  try {
-    await pending;
-  } finally {
-    if (creatingModes.get(key) === pending) creatingModes.delete(key);
+  for (const file of files) {
+    const target = await inspectTarget(modeDir, file.reference);
+    if (target.before) throw invalid(`${file.reference}: would overwrite an unmanaged file`);
   }
+  const otherEntry = reference === MODE_BUNDLE_FILE ? MODE_DOCUMENT_FILE : MODE_BUNDLE_FILE;
+  await transactModeBundle(modeDir, [...files, { reference: otherEntry, before: undefined, keep: true },
+    { reference, before: undefined, text: source }]);
 }
 
 /** Write referenced documents first, and replace only files the previous manifest owned. */
@@ -472,6 +329,15 @@ export async function writeModeBundle(
   modeDir: string,
   contents: { source: string; prompt: string; agents: Record<string, string> },
   allowExisting = true,
+  expectedLegacySource?: string,
+): Promise<void> {
+  return withRecoveredMode(modeDir, () => saveModeBundle(modeDir, contents, allowExisting, expectedLegacySource));
+}
+
+async function saveModeBundle(
+  modeDir: string,
+  contents: ModeBundleDraft,
+  allowExisting: boolean,
   expectedLegacySource?: string,
 ): Promise<void> {
   if (Buffer.byteLength(contents.source) > MODE_LIMITS.fileBytes) {
@@ -487,10 +353,7 @@ export async function writeModeBundle(
 
   if (!allowExisting) {
     await readTemplates(modeDir, templates, true);
-    const files = incomingFiles.map(({ reference, text }) => ({
-      // Never replace an unmanaged file even if the directory is otherwise vacant.
-      target: { reference, path: referencePath(modeDir, reference), before: undefined }, text,
-    }));
+    const files = incomingFiles.map(({ reference, text }) => ({ reference, before: undefined, text }));
     return writeNewMode(modeDir, MODE_BUNDLE_FILE, contents.source, files);
   }
 
@@ -508,6 +371,7 @@ export async function writeModeBundle(
 
   // Draft texts cannot stand in for a failed read of a file the saved mode owns.
   const ownedFiles = new Map<string, FileTarget>();
+  let checkedTemplates = templates;
   if (previousPaths?.ok) {
     for (const { reference, maxBytes } of bundleDocuments(previousPaths.references)) {
       const { target } = await readWriteTarget(modeDir, reference, maxBytes);
@@ -521,33 +385,49 @@ export async function writeModeBundle(
       if (!(error instanceof Error && "errorCode" in error)) throw error;
       // Malformed template declarations cannot establish ownership.
     }
-    await readTemplates(modeDir, [...new Set([...previousTemplates, ...templates])], true);
-  } else {
-    await readTemplates(modeDir, templates, true);
+    checkedTemplates = [...new Set([...previousTemplates, ...templates])];
+  }
+  const kept = new Map<string, FileTarget>();
+  for (const reference of checkedTemplates) {
+    const { target } = await readWriteTarget(modeDir, reference);
+    if (!target.before) throw unreadableModeFile(reference, "not found in the mode directory");
+    kept.set(reference, target);
   }
   if (!composed && !manifest.before && legacy?.before) {
     const { bytes } = await readWriteTarget(modeDir, MODE_DOCUMENT_FILE);
-    if (bytes !== undefined) await readLegacyModeTemplates(modeDir, bytes.toString("utf8"), true);
+    if (bytes !== undefined) {
+      const legacyTemplates = await readLegacyModeTemplates(modeDir, bytes.toString("utf8"), true);
+      for (const reference of Object.keys(legacyTemplates)) {
+        if (kept.has(reference)) continue;
+        const { target } = await readWriteTarget(modeDir, reference);
+        if (!target.before) throw unreadableModeFile(reference, "not found in the mode directory");
+        kept.set(reference, target);
+      }
+    }
   }
 
-  const targets: { target: FileTarget; text: string }[] = [];
+  const changes: BundleChange[] = [];
   for (const { reference, text } of incomingFiles) {
     const owned = ownedFiles.get(reference);
     const target = owned ?? await inspectTarget(modeDir, reference);
     if (target.before && !owned) throw invalid(`${reference}: would overwrite an unmanaged file`);
-    targets.push({ target, text });
+    changes.push({ ...target, text });
   }
-  await assertUnchanged(manifest);
-  if (legacy) await assertUnchanged(legacy);
-  for (const owned of ownedFiles.values()) await assertUnchanged(owned);
-  for (const { target, text } of targets) await writeModeFile(target, text);
-  await writeModeFile(manifest, contents.source);
-  // Preserve a legacy document beside a versioned manifest. Only the original
-  // unversioned bundle-write path retires a Markdown source.
-  if (!composed && legacy) await unlinkChecked(legacy);
+  for (const owned of ownedFiles.values()) {
+    if (!changes.some(({ reference }) => owned.reference === reference)) kept.set(owned.reference, owned);
+  }
+  for (const target of kept.values()) changes.push({ ...target, keep: true });
+  changes.push({ ...manifest, text: contents.source });
+  // Only the unversioned authoring path retires a neighboring Markdown entry.
+  if (legacy) changes.push({ ...legacy, keep: composed });
+  await transactModeBundle(modeDir, changes);
 }
 
 export async function writeLegacyMode(modeDir: string, source: string, allowExisting: boolean, expectedSource?: string): Promise<void> {
+  return withRecoveredMode(modeDir, () => saveLegacyMode(modeDir, source, allowExisting, expectedSource));
+}
+
+async function saveLegacyMode(modeDir: string, source: string, allowExisting: boolean, expectedSource?: string): Promise<void> {
   if (!allowExisting) {
     if (expectedSource !== undefined) throw invalid("mode.md: the legacy override must already exist");
     await readLegacyModeTemplates(modeDir, source, true);
@@ -559,10 +439,15 @@ export async function writeLegacyMode(modeDir: string, source: string, allowExis
   if (expectedSource !== undefined && bytes?.toString("utf8") !== expectedSource) {
     throw invalid("mode.md: the legacy override changed since it was checked");
   }
-  if (bytes !== undefined) await readLegacyModeTemplates(modeDir, bytes.toString("utf8"), true);
-  await readLegacyModeTemplates(modeDir, source, true);
-  await assertUnchanged(manifest);
-  await writeModeFile(target, source);
+  const templates = { ...(bytes === undefined ? {} : await readLegacyModeTemplates(modeDir, bytes.toString("utf8"), true)),
+    ...await readLegacyModeTemplates(modeDir, source, true) };
+  const changes: BundleChange[] = [{ ...manifest, keep: true }];
+  for (const reference of Object.keys(templates)) {
+    const { target: template } = await readWriteTarget(modeDir, reference);
+    if (!template.before) throw unreadableModeFile(reference, "not found in the mode directory");
+    changes.push({ ...template, keep: true });
+  }
+  await transactModeBundle(modeDir, [...changes, { ...target, text: source }]);
 }
 
 async function requiredFile(modeDir: string, reference: string, maxBytes: number): Promise<{ bytes: Buffer; info: Stats }> {
@@ -604,8 +489,18 @@ async function addSkillFiles(modeDir: string, add: (reference: string) => Promis
 export async function copyModeBundle(fromDir: string, toDir: string, expectedLegacySource?: string): Promise<void> {
   fromDir = resolve(fromDir);
   toDir = resolve(toDir);
+  const sourceKey = process.platform === "win32" ? fromDir.toLowerCase() : fromDir;
+  const destinationKey = process.platform === "win32" ? toDir.toLowerCase() : toDir;
+  if (!isModeId(basename(toDir)) || isInsideDirectory(sourceKey, destinationKey)) {
+    throw invalid("the copy needs a different mode directory");
+  }
+  // Lock both paths in a consistent order while reading and publishing a copy.
+  const [first, second] = sourceKey < destinationKey ? [fromDir, toDir] : [toDir, fromDir];
+  return withRecoveredMode(first, () => withRecoveredMode(second, () => copyRecoveredModeBundle(fromDir, toDir, expectedLegacySource)));
+}
+
+async function copyRecoveredModeBundle(fromDir: string, toDir: string, expectedLegacySource?: string): Promise<void> {
   const copyId = basename(toDir);
-  if (!isModeId(copyId) || isInsideDirectory(fromDir, toDir)) throw invalid("the copy needs a different mode directory");
   // Check the dormant entry too, but never read or copy its contents.
   const legacy = expectedLegacySource === undefined ? await inspectTarget(fromDir, MODE_DOCUMENT_FILE) : undefined;
   const manifest = await inspectTarget(fromDir, MODE_BUNDLE_FILE);
@@ -699,6 +594,10 @@ export async function copyModeBundle(fromDir: string, toDir: string, expectedLeg
 
 /** Preflight every managed path before unlinking; remove a legacy shadow before mode.yaml. */
 export async function removeModeFiles(modeDir: string): Promise<boolean> {
+  return withRecoveredMode(modeDir, () => removeRecoveredModeFiles(modeDir));
+}
+
+async function removeRecoveredModeFiles(modeDir: string): Promise<boolean> {
   const manifest = await inspectTarget(modeDir, MODE_BUNDLE_FILE);
   const legacy = await inspectTarget(modeDir, MODE_DOCUMENT_FILE);
   const targets: FileTarget[] = [];
@@ -720,11 +619,7 @@ export async function removeModeFiles(modeDir: string): Promise<boolean> {
       }
       targets.push(target);
     }
-    await assertUnchanged(manifest);
-    await assertUnchanged(legacy);
-    for (const target of targets) await unlinkChecked(target);
-    await unlinkChecked(legacy);
-    await unlinkChecked(manifest);
+    await transactModeBundle(modeDir, [legacy, manifest, ...targets]);
     for (const target of targets) await pruneEmptyParents(modeDir, target.path);
   }
   return removeIfEmpty(modeDir);
