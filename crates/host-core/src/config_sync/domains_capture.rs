@@ -3,8 +3,7 @@ use super::*;
 fn capture_application(st: &AppState) -> Result<PortableEntity> {
     let mut settings = st.db.get_setting("app")?.unwrap_or_else(|| json!({}));
     if let Some(object) = settings.as_object_mut() {
-        object.retain(|key, _| PORTABLE_APPLICATION_FIELDS.contains(&key.as_str()));
-        crate::retired_settings::normalize_display_mode(object);
+        crate::config_sync::application::capture(object);
     }
     Ok(entity(
         DOMAIN_APPLICATION,

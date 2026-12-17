@@ -73,3 +73,10 @@ The normalized snapshot still uses ordinary mode ids. Defaults and old scheduled
 tasks are different: an unsupported `ptc` value meant Agent, so preserve that
 effective mode instead of opting an unattended task into scripts. Older Hosts refuse
 v39; use a separate pre-upgrade profile for rollback, not a mode change.
+
+An encrypted configuration revision can outlive its writer and has no database
+version. Encode an explicit PTC default as `builtin:ptc` in the portable
+`defaultMode` field. A separate flag could be merged independently of the
+value it qualifies. Decode a bare `ptc` as Agent on sync and restore, including
+after conflict resolution. Older clients treat the new spelling as unsupported.
+Automation already exports the effective task mode, not raw configuration JSON.

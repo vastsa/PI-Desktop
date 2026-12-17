@@ -1,3 +1,4 @@
+mod application;
 mod crypto;
 pub(crate) mod domains;
 pub(crate) mod engine;

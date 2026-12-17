@@ -151,6 +151,14 @@ not merged as arbitrary arrays. Tombstones carry deletion state and refreshed
 digests and remain in subsequent baselines. An unselected category is not a
 deletion.
 
+Application capture encodes a local `defaultMode: "ptc"` as `"builtin:ptc"`
+before hashing. Only this portable spelling selects the builtin on import.
+During sync, conflict application and restore, a legacy bare `"ptc"` retains
+its former effective default, Agent. The marker is part of the same scalar
+merge unit, not a second setting. Other defaults are unchanged. Automation
+exports the normalized task `mode`, not `config_json`: older writers already
+export Agent for unsupported modes; new PTC tasks retain `mode: "ptc"`.
+
 In `backup` mode, a run publishes a local snapshot to `backup-head`. It reads
 head metadata for CAS/history but does not download or apply remote
 configuration. Multiple devices keep independent snapshots in that history,

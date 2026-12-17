@@ -208,7 +208,7 @@ fn capture_manifest(
     .manifest)
 }
 
-fn instruction_bundle(
+fn single_entity_bundle(
     local_before: RevisionManifest,
     entity: PortableEntity,
     revision_id: &str,
@@ -230,6 +230,46 @@ fn instruction_bundle(
         journal_state: "applying".into(),
         remote_revision_id: revision_id.into(),
     }
+}
+
+#[test]
+fn application_import_distinguishes_legacy_defaults_from_explicit_ptc() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut st = AppState::open(dir.path())?;
+    let (mut config, key) = test_config_and_key()?;
+    config.categories = BTreeMap::from([(domains::DOMAIN_APPLICATION.into(), true)]);
+    save_config(&st, &config)?;
+    st.db.set_setting("app", &json!({"defaultMode": "ptc"}))?;
+    let explicit = capture_manifest(&mut st, &config, &key)?
+        .entities
+        .into_iter()
+        .find(|entity| entity.domain == domains::DOMAIN_APPLICATION)
+        .ok_or_else(|| anyhow!("application preferences not captured"))?;
+
+    for (revision, payload, expected) in [
+        ("legacy", json!({"defaultMode": "ptc"}), Some("agent")),
+        ("explicit", explicit.payload.clone(), Some("ptc")),
+        ("other", json!({"defaultMode": "goal"}), Some("goal")),
+        ("unset", json!({}), None),
+    ] {
+        let local = json!({"defaultMode": "plan", "defaultPermissionMode": "ask"});
+        st.db.set_setting("app", &local)?;
+        let before = capture_manifest(&mut st, &config, &key)?;
+        let mut incoming = explicit.clone();
+        incoming.payload = payload;
+        incoming.payload["defaultPermissionMode"] = json!("full");
+        domains::refresh_digest(&mut incoming);
+        let bundle = single_entity_bundle(before.clone(), incoming, revision);
+        apply_bundle_locked(&mut st, &mut config, &key, None, &before, &bundle)?;
+        let saved = st.db.get_setting("app")?.unwrap_or_default();
+        assert_eq!(
+            saved.get("defaultMode").and_then(Value::as_str),
+            expected,
+            "{revision}"
+        );
+        assert_eq!(saved["defaultPermissionMode"], "ask");
+    }
+    Ok(())
 }
 
 #[test]
@@ -279,7 +319,7 @@ fn apply_bundle_revalidates_instruction_file_before_overwrite_and_delete() -> Re
     domains::refresh_digest(&mut remote_entity);
 
     // Control: with no mid-batch edit the remote update applies.
-    let bundle = instruction_bundle(local_before.clone(), remote_entity.clone(), "rev-inst-1");
+    let bundle = single_entity_bundle(local_before.clone(), remote_entity.clone(), "rev-inst-1");
     apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
     assert_eq!(std::fs::read_to_string(&agents_path)?, "remote-v1");
 
@@ -295,7 +335,7 @@ fn apply_bundle_revalidates_instruction_file_before_overwrite_and_delete() -> Re
     let mut remote_entity = before_entity.clone();
     remote_entity.payload["content"] = json!("remote-v2");
     domains::refresh_digest(&mut remote_entity);
-    let bundle = instruction_bundle(local_before.clone(), remote_entity.clone(), "rev-inst-2");
+    let bundle = single_entity_bundle(local_before.clone(), remote_entity.clone(), "rev-inst-2");
     let hook_path = agents_path.clone();
     APPLY_AFTER_CAPTURE_HOOK.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
@@ -317,7 +357,7 @@ fn apply_bundle_revalidates_instruction_file_before_overwrite_and_delete() -> Re
     let mut delete_entity = before_entity;
     delete_entity.deleted = true;
     domains::refresh_digest(&mut delete_entity);
-    let bundle = instruction_bundle(local_before.clone(), delete_entity, "rev-inst-3");
+    let bundle = single_entity_bundle(local_before.clone(), delete_entity, "rev-inst-3");
     let hook_path = agents_path.clone();
     APPLY_AFTER_CAPTURE_HOOK.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {

@@ -60,7 +60,9 @@ An existing workflow that returns to `ptc` now returns to Plan. In a mode
 file, change `returnTo: ptc` to `returnTo: my-ptc` for your renamed mode or
 `returnTo: builtin:ptc` to select the new builtin. Start a new run to use the
 edited definition. Old defaults and scheduled tasks with the previously
-unsupported value `ptc` keep their effective Agent behavior.
+unsupported value `ptc` keep their effective Agent behavior. This also applies
+when syncing or restoring an older configuration. To share a PTC default,
+upgrade both devices and select PTC on one of them.
 
 The upgrade to database version 39 creates a verified `pi.sqlite.v38.bak`
 before migrating version 38. This database copy is not a full profile backup.
