@@ -20,6 +20,7 @@ const load = (relative) => import(pathToFileURL(join(here, relative)).href);
 
 const { api } = await load("../src/lib/api.ts");
 const {
+  cachedSkillTitle,
   fetchComposerCommands,
   prewarmComposerCommands,
   readComposerCommandsCache,
@@ -45,6 +46,16 @@ async function withCommandSource(replacement, body) {
 }
 
 test.afterEach(() => resetComposerCommandCache());
+
+test("sent Skill labels resolve only in the catalog's workspace and mode", async () => {
+  const commands = [{ kind: "skill", skillId: "plugin/review", title: "Review" }];
+  await withCommandSource(async () => ({ commands }), async () => {
+    await fetchComposerCommands("/repo", "agent");
+    assert.equal(cachedSkillTitle("/repo", "agent", "plugin/review"), "Review");
+    assert.equal(cachedSkillTitle("/other", "agent", "plugin/review"), undefined);
+    assert.equal(cachedSkillTitle("/repo", "plan", "plugin/review"), undefined);
+  });
+});
 
 test("the pre-warm seeds the cache before the user types a slash", async () => {
   await withCommandSource(

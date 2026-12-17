@@ -4988,11 +4988,16 @@ Conversation overflow                    Composer draft (unsent)
   unknown id, or a `remote:` identifier stays plaintext rather than becoming a
   reference. A paste cannot make the app read a transcript its reader could not
   open.
-- A chip inside a message borrows that message's own face, size and leading, and
-  its tile is sized and aligned by that leading so it covers exactly one line of
-  message text: the label sits on the line's baseline instead of poking out of
-  the composer's compact box. The 11.5px/20px metric is draft-only.
-- A conversation reference is an inline run rather than an atomic chip: it breaks
+- User-message chips retain the draft's compact atomic outline, badge, label
+  scale and 4px side margins, without the editing control. File and session
+  markers are separated from adjoining words on send so they remain distinct.
+  A mouse selection or Select All in the composer copies the selected text and
+  node labels. Pasting back into that draft restores independent references;
+  other apps and unrelated drafts receive plain text, not internal tokens.
+  Skill and agent mentions keep their type icons and inline attachment order.
+  A Skill uses its matching workspace and mode catalog title when available,
+  otherwise its recorded ID. No catalog request is made for historical rows.
+- In non-user prose a conversation reference is an inline run: it breaks
   with the line it sits on, so a reference too wide for the line continues on the
   next line and leaves the line it started on filled. Chromium never fragments a
   `<button>`, so this chip carries the button role and its Enter and Space

@@ -116,6 +116,7 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
 });
 
 const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.tsx", import.meta.url), {
+  "../../../lib/composer-command-source": { cachedSkillTitle: () => undefined },
   react: React,
   "react/jsx-runtime": jsxRuntime,
   "react-i18next": { useTranslation: () => ({ t, i18n: { language: locale } }) },
@@ -393,6 +394,21 @@ test("a session link in the message body renders as that chip", () => {
   assert.match(source, /session\.id === sessionId/);
 });
 
+test("sending references between words keeps file labels, ranges and sizes in place", async () => {
+  const { serializeComposerFileReferences } = await import("@pi-desktop/shared");
+  const content = serializeComposerFileReferences("before\ue001then\ue002and\ue003after", [
+    { kind: "file", path: "src/a.ts", token: "\ue001" },
+    { kind: "file", path: "/repo/b.ts", token: "\ue002", lineRange: { start: 4, end: 8 } },
+    { kind: "file", path: "/repo/notes.md", token: "\ue003" },
+  ]);
+  const html = renderRow({ ...userMessage, content, attachments: [
+    { kind: "file", ref: "/repo/b.ts", name: "b.ts", lineRange: { start: 4, end: 8 }, inlinePath: "/repo/b.ts (4:8)" },
+    { kind: "file", ref: "/repo/notes.md", name: "notes.md", localReference: "local", size: 2048, inlinePath: "@/repo/notes.md" },
+  ] });
+  assert.match(html, /before .*?>a\.ts<.*?then .*?>b\.ts<span class="composer-chip-extra"> \(4:8\)<.*?and .*?>notes\.md · 2 KiB<.*?after/);
+  assert.doesNotMatch(html, /message-attachment-image-chip/);
+});
+
 test("a sent file reference renders its type hue and extension badge", () => {
   // The transcript classifies from the leaf name alone here: LinkifiedText
   // passes no attachment kind or MIME type for a plain `@path`.
@@ -417,8 +433,6 @@ test("a sent file reference renders its type hue and extension badge", () => {
   );
   assert.match(html, /<span class="composer-chip-name">shot\.png<\/span>/);
   assert.doesNotMatch(html, />PNG</, "an image wears its glyph, not a monogram");
-  // A positioned sent reference stays the leaf name: the range suffix is a
-  // draft detail (D693, E2E-180) and the canonical path stays in the aria-label.
   const positioned = renderToStaticMarkup(
     React.createElement(shared.FileRefChip, {
       name: "editor.ts",

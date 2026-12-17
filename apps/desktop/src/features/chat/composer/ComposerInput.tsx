@@ -41,6 +41,7 @@ export type ComposerInputProps = {
    * when nothing else claims those keys.
    */
   suggestion?: ComposerSuggestionView | null;
+  onCopy: (event: ClipboardEvent<HTMLDivElement>) => void;
   onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
   onAcceptCompletion: (index: number) => void;
   onSubmit: (steering?: boolean) => void;
@@ -78,6 +79,7 @@ export function ComposerInput({
   runActive,
   composerAc,
   suggestion = null,
+  onCopy,
   onPaste,
   onAcceptCompletion,
   onSubmit,
@@ -136,6 +138,7 @@ export function ComposerInput({
           autoCorrect="off"
           autoCapitalize="off"
           translate="no"
+          onCopy={onCopy}
           onPaste={onPaste}
           onInput={(event) => {
             const element = event.currentTarget;

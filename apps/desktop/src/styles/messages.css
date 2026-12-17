@@ -49,13 +49,7 @@
   max-width: 240px;
 }
 
-/* A chip inside a message belongs to that message: it borrows the message's own
-   face, size and leading and only keeps the tile surface. The composer's fixed
-   11.5px/20px box is a draft-only metric, and as a message chip it clipped the
-   message's own line box. Sized by the inherited leading and aligned to the
-   line, the tile covers exactly one line of message text, so the label sits on
-   that line's baseline and the chip reads as a run of it. */
-.message-row .composer-chip {
+.message-row:not(.user) .composer-chip {
   height: auto;
   padding: 0 6px;
   font: inherit;
@@ -63,9 +57,7 @@
   vertical-align: top;
 }
 
-/* The extension badge follows the message's own scale: the draft's 8.5px mono
-   would be a speck beside prose, and the box still centres it on the line. */
-.message-row .composer-chip-icon[data-mono] {
+.message-row:not(.user) .composer-chip-icon[data-mono] {
   font-size: var(--text-3xs);
 }
 
@@ -74,7 +66,7 @@
    next line and leaves the rest of its line blank, so this one is an inline run
    instead: it breaks with the text, its first line still reaches the right edge
    of the line it started on, and the tile continues over the break. */
-.message-row .composer-chip[data-action="open-session-reference"] {
+.message-row:not(.user) .composer-chip[data-action="open-session-reference"] {
   display: inline;
   /* An inline box is as tall as the font (about 1.18em here), so half of the
      leading has to come back as padding for the tile to cover the line box. */
@@ -86,13 +78,13 @@
 }
 
 /* `gap` only spaces flex items: an inline run needs the icon's own gap. */
-.message-row .composer-chip[data-action="open-session-reference"] .composer-chip-icon {
+.message-row:not(.user) .composer-chip[data-action="open-session-reference"] .composer-chip-icon {
   margin-right: 4px;
 }
 
 /* Break the label where the line needs it instead of ellipsising it: on a full
    line the label is the only part long enough to reach the right edge. */
-.message-row .composer-chip[data-action="open-session-reference"] .composer-chip-name {
+.message-row:not(.user) .composer-chip[data-action="open-session-reference"] .composer-chip-name {
   overflow: visible;
   overflow-wrap: anywhere;
   text-overflow: clip;
