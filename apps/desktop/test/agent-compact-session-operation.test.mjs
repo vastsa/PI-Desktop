@@ -10,6 +10,8 @@ import { IPC } from "../../../packages/shared/src/protocol.ts";
 import { builtinModeRuns } from "./helpers/builtin-mode-runs.mjs";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+const modeRuns = await import("../electron/main/runtime/mode-runs.ts");
+const continuationRetry = await import("../electron/main/runtime/mode-continuation-retry.ts");
 const modeSidecarDefinition = await import("../electron/main/runtime/mode-sidecar-definition.ts");
 
 function load(relative, imports) {
@@ -61,10 +63,6 @@ function buildHarness({ hostCall, sidecarCall }) {
     setProjectInstructionRoot() {},
   };
   const goalStart = load("../electron/main/runtime/goal-start.ts", {});
-  const modeRuns = load("../electron/main/runtime/mode-runs.ts", {
-    "./goal-start": goalStart,
-    "./mode-sidecar-definition": modeSidecarDefinition,
-  });
   const agentIpc = load("../electron/main/ipc/agent-ipc.ts", {
     "@pi-desktop/shared": {
       IPC,
@@ -77,6 +75,7 @@ function buildHarness({ hostCall, sidecarCall }) {
     },
     "../composer-mcp": { expandMcpInvocation: () => null },
     "../runtime/mode-runs": modeRuns,
+    "../runtime/mode-continuation-retry": continuationRetry,
     "../runtime/mode-sidecar-definition": modeSidecarDefinition,
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,

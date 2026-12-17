@@ -37,6 +37,8 @@ class SidecarTransport {
   clearVendorAuthBindings(sessionId) { this.calls.push(["clearVendorAuthBindings", sessionId]); }
 }
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+const modeRuns = await import("../electron/main/runtime/mode-runs.ts");
+const continuationRetry = await import("../electron/main/runtime/mode-continuation-retry.ts");
 const sidecarDefinition = await import("../electron/main/runtime/mode-sidecar-definition.ts");
 const builtinLegacyPlan = { id: "plan", source: "builtin", version: 1, permission: "contract", stages: [] };
 let effectivePlan;
@@ -282,10 +284,8 @@ test("Desktop prompt and compact handlers refuse the stale runtime after a succe
     "@pi-desktop/agent-runtime": { visionFromModelConfig: () => false },
     "../composer-mcp": {},
     "../runtime/goal-start": goalStart,
-    "../runtime/mode-runs": load("../electron/main/runtime/mode-runs.ts", {
-      "./goal-start": goalStart,
-      "./mode-sidecar-definition": sidecarDefinition,
-    }),
+    "../runtime/mode-runs": modeRuns,
+    "../runtime/mode-continuation-retry": continuationRetry,
     "../runtime/mode-sidecar-definition": sidecarDefinition,
     "../runtime/background-continuations": { backgroundContinuationOrigin() {} },
     "../prompt-attachments": {
