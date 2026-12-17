@@ -907,7 +907,7 @@
 
 .review-change-card-path {
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   overflow: hidden;
   color: var(--ds-text-secondary);
   font-family: var(--font-mono);
@@ -929,6 +929,25 @@
 
 .review-change-card-header:hover .review-change-card-path {
   color: var(--ds-text-primary);
+}
+
+/* The path text is the row's only file link; the rest of the head toggles the
+   change, so the link shrinks to its own text instead of filling the row. */
+.review-change-card-path[role="link"] {
+  cursor: pointer;
+  border-radius: var(--radius-2xs);
+}
+
+.review-change-card-path[role="link"]:hover,
+.review-change-card-path[role="link"]:focus-visible {
+  color: var(--ds-text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.review-change-card-path[role="link"]:focus-visible {
+  outline: 1.5px solid var(--ds-focus);
+  outline-offset: 1px;
 }
 
 .review-change-card-counts {
