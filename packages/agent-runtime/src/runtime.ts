@@ -5148,6 +5148,20 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return matchesDelegationModel(provider, model) ? provider : undefined;
   }
 
+  /**
+   * Post-approval confirmation of a one-shot role model change. The user
+   * consented to the exact recorded binding, and the launch catalog or an
+   * on-demand grant may predate a revocation made while the confirmation was
+   * open, so the host is asked for the current grant of that binding. The
+   * exact `providerId/modelId` key avoids re-parsing the recorded alias, which
+   * can match several accounts; `matchesDelegationModel` still requires the
+   * host to return the same provider and model id.
+   */
+  private async reconfirmDelegationModelGrant(model: DelegationModelSelection): Promise<RuntimeProviderConfig | undefined> {
+    const provider = await this.resolveSubagentModel(`${model.providerId}/${model.modelId}`, true);
+    return matchesDelegationModel(provider, model) ? provider : undefined;
+  }
+
   private legacyDelegationModelSelection(provider: RuntimeProviderConfig, role: SubagentDefinition): DelegationModelSelection | undefined {
     const pin = [role.model, ...(role.fallbackModels ?? [])].find((candidate) =>
       candidate && this.subagentProviders[subagentModelKey(candidate)] === provider,
@@ -5392,9 +5406,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           if (cancelled()) return fail(parentEnded);
           if (!approved) return fail(`The user did not authorize a model change for ${definition.name}. Omit \`model\` on a new Task to keep its configured model.`);
           // Opt-in may have changed while the confirmation was open. The
-          // user's one-shot consent only applies to the exact resolved binding.
+          // user's one-shot consent only applies to the exact resolved binding,
+          // confirmed against the host's current grant rather than the turn's
+          // launch snapshot.
           if (selected.source === "override") {
-            provider = await awaitAuthorization(this.revalidateDelegationModel(selected, definition)).catch(() => undefined);
+            provider = await awaitAuthorization(this.reconfirmDelegationModelGrant(selected)).catch(() => undefined);
             if (cancelled()) return fail(parentEnded);
             if (!provider) return fail("The approved model is no longer available for delegation. No work was started.");
           }

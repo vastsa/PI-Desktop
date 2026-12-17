@@ -356,9 +356,46 @@ describe("Task delegation on the real child loop", () => {
       expect(result.details).toHaveProperty("error", expect.stringContaining(decision === "declined" ? "did not authorize" : "no longer authorized"));
       expect(f.requests).toHaveLength(0);
     }
-    // The post-ask revalidation reuses the launch catalog instead of querying
-    // the host alias grant a second time (#2926).
-    expect(trace).toEqual(decision === "declined" ? ["model", "ask"] : ["model", "ask", "role"]);
+    // An approved change reconfirms the host's current grant for the exact
+    // binding after the dialog; a declined change never reaches that check.
+    expect(trace).toEqual(decision === "declined" ? ["model", "ask"] : ["model", "ask", "model", "role"]);
+  });
+
+  it.each(["approved", "revoked"])("reconfirms an approved role model grant against the host by exact provider id: %s", async (outcome) => {
+    const keys: string[] = [];
+    const asked = deferred<AskToolRequest>();
+    const f = await modelServer((req, res) => reply(res, req.model, "Done."));
+    const custom = { ...f.provider("m1"), id: "uuid-custom", modelId: "m1" };
+    const { runtime } = session(f.provider("parent"), (method, params) => {
+      if (method === "provider.resolveSubagentModel") {
+        const key = (params as { key: string }).key;
+        keys.push(key);
+        if (key === "custom/m1") return custom;
+        // The grant is valid while the dialog is open and revoked before the
+        // user approves the one-shot change.
+        return outcome === "approved" && key === "uuid-custom/m1" ? custom : null;
+      }
+      if (method === "delegation.validateRole") return { allowed: true };
+      return undefined;
+    }, {
+      subagents: [privateRole], subagentProviders: { "fixture/primary": f.provider("primary") },
+      onEvent: ({ event }) => { if (event.type === "asktool_request") asked.resolve(event.request); },
+    });
+    const pending = tool(runtime, "Task").execute("task", { agent: "fixer", task: "Review.", model: "custom/m1" });
+    const request = await asked.promise;
+    expect(keys).toEqual(["custom/m1"]);
+    runtime.resolveAskTool({ sessionId: request.sessionId, requestId: request.requestId, answers: [["Allow this delegation"]] });
+    const result = await pending;
+    if (outcome === "approved") {
+      await waitForTask(runtime, resultId(result));
+      expect(f.requests.map((req) => req.model)).toEqual(["m1"]);
+    } else {
+      expect(result.details).toHaveProperty("error", expect.stringContaining("no longer available for delegation"));
+      expect(f.requests).toHaveLength(0);
+    }
+    // The post-approval confirmation asks for the recorded binding itself, not
+    // the alias key that may match several accounts.
+    expect(keys).toEqual(["custom/m1", "uuid-custom/m1"]);
   });
 
   it("does not launch after cancellation while the final catalog validation is outstanding", async () => {
