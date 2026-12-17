@@ -3040,7 +3040,7 @@ session data is used.
   5. Run `node --test apps/desktop/test/mode-runs-main.test.mjs apps/desktop/test/jev-session-launch.test.mjs`
      to inspect a reserved folder, edit and reset a new override, claim a
      legacy stage, and compare launch credentials across the four builtins.
-  6. Run `pnpm --filter @pi-desktop/agent-runtime test -- src/codemode/runtime-codemode.test.ts src/extensions/runtime-lifecycle.test.ts`
+  6. Run `pnpm --filter @pi-desktop/agent-runtime exec vitest run src/codemode/runtime-codemode.test.ts src/extensions/runtime-lifecycle.test.ts`
      to change modes while a script awaits the Host and start an extension
      session from a saved legacy definition.
 - **Expected**: Six child calls share a script result. Declarations stay stable,
@@ -3061,9 +3061,9 @@ session data is used.
   Only opted-in Agent and PTC launches receive Jev and
   Computer. The older Host refuses a v39 copy without changing records; the
   separate v38 backup remains readable.
-- **Specs linked**: [Tool routing](../../03-runtime/03-tools-and-permissions.md#_2-3-ptc-routing-adr-ptc-mode),
+- **Specs linked**: [Tools and permissions, §2.3 PTC routing](../../03-runtime/03-tools-and-permissions.md),
   [storage](../../03-runtime/04-data-storage.md), [settings](../../04-ux/06-settings-ia.md).
 - **Acceptance criterion**: C / E / F / G / Security.
 - **Milestone**: M6+.
-- **Status**: Automated with the five commands above. Performance is separate:
+- **Status**: Automated by the commands in Steps. Performance is separate:
   [paired local baseline](../../../project/ptc-baseline.md).
