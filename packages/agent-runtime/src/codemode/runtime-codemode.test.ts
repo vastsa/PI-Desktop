@@ -66,6 +66,7 @@ function runtimeFixture(
     fileBatches?: boolean;
     history?: UiMessage[];
     deny?: (toolName: string) => boolean;
+    pluginFailure?: "TOOL_TURN_CANCELLED" | "TOOL_NOT_FOUND";
     holdUntilAbort?: string;
     unbound?: boolean;
   },
@@ -102,6 +103,9 @@ function runtimeFixture(
       if (method === "tools.execute") {
         const call = params as (typeof executed)[number];
         executed.push(call);
+        if (options.pluginFailure && call.toolName === "plugin_alpha") {
+          return { ok: false, errorCode: options.pluginFailure, content: { error: "Dispatch refused" } } as T;
+        }
         if (options.deny?.(call.toolName)) return { ok: false, denied: true, content: "Permission denied by the user" } as T;
         if (options.holdUntilAbort === call.toolName) {
           heldStarted();
@@ -477,6 +481,37 @@ describe("codemode through the session runtime", () => {
     expect(bashStart?.nestedParentToolCallId).toBeTruthy();
     const bashEnd = f.events.find((envelope) => envelope.event.type === "tool_end" && envelope.event.toolCallId === bashId);
     expect(bashEnd?.event).toMatchObject({ isError: true });
+  });
+
+  it.each(["agent", "ptc"] as const)("%s stops a script on turn cancellation but allows recovery from a missing registration", async mode => {
+    for (const pluginFailure of ["TOOL_TURN_CANCELLED", "TOOL_NOT_FOUND"] as const) {
+      const model = await fixtureModel([
+        { call: { id: "find", name: "ToolSearch", args: { query: "plugin_alpha" } } },
+        { call: { id: "script", name: "codemode", args: { code: `
+          try { await tools.plugin_alpha({}); }
+          catch { await tools.Write({ path: "fallback.txt", content: "fallback" }); }
+        ` } } },
+        { text: "Done" },
+      ]);
+      const fixture = runtimeFixture(model.provider, { mode, codemodeEnabled: true, pluginFailure });
+      await fixture.runtime.prompt("Use the plugin", "use-plugin", "turn-plugin");
+      const cancelled = pluginFailure === "TOOL_TURN_CANCELLED";
+      expect(fixture.executed.map(call => call.toolName)).toEqual(cancelled ? ["plugin_alpha"] : ["plugin_alpha", "Write"]);
+      expect(model.requests).toHaveLength(cancelled ? 2 : 3);
+      const ends = fixture.events.filter(row => row.event.type === "tool_end");
+      const parent = ends.filter(row => !row.nestedParentToolCallId).at(-1);
+      const details = cancelled
+        ? { errorKind: "aborted", calls: [{ name: "plugin_alpha", status: "cancelled" }] }
+        : { status: "completed", calls: [{ status: "error" }, { status: "ok" }] };
+      expect(parent?.event).toMatchObject({ result: { details } });
+      if (cancelled) {
+        expect(ends.find(row => row.nestedParentToolCallId)?.event).toMatchObject({
+          isError: true, result: { details: { errorKind: "aborted" } },
+        });
+        await fixture.runtime.prompt("Continue", "resume", "turn-resume");
+        expect(model.requests).toHaveLength(3);
+      }
+    }
   });
 
   it.each(["agent", "ptc"] as const)("%s Stop aborts the script's in-flight Host call", async mode => {

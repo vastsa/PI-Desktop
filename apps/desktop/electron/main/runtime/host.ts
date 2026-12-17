@@ -193,8 +193,16 @@ export function createHostRuntime({
         const tool = plugins.getTools().find((t) => t.fullName === q.toolName);
         let payload: Record<string, unknown>;
         const bound = q.mode === "ptc" || q.ptcBinding != null;
-        if (bound && (!q.ptcBinding || !isTurnDispatchable(q.sessionId ?? "", q.turnId))) {
+        const cancelledTurn = () => ({
+          executionId: q.executionId,
+          ok: false,
+          errorCode: "TOOL_TURN_CANCELLED",
+          content: { error: `turn ${q.turnId ?? "(none)"} is no longer dispatchable` },
+        });
+        if (bound && !q.ptcBinding) {
           payload = { executionId: q.executionId, ok: false, errorCode: "TOOL_NOT_FOUND", content: { error: "Inactive script tool binding" } };
+        } else if (bound && !isTurnDispatchable(q.sessionId ?? "", q.turnId)) {
+          payload = cancelledTurn();
         } else if (q.toolName.startsWith("mcp_")) {
           try {
             const result = await userMcp.callTool(q.toolName, q.args, projectPath, q.sessionId, q.ptcBinding ?? undefined);
@@ -284,14 +292,7 @@ export function createHostRuntime({
             // standalone caller that ever needs the channel must be distinguished
             // by an explicit origin instead of by an absent identity.
             if (!isTurnDispatchable(q.sessionId ?? "", q.turnId)) {
-              payload = {
-                executionId: q.executionId,
-                ok: false,
-                errorCode: "TOOL_TURN_CANCELLED",
-                content: {
-                  error: `turn ${q.turnId ?? "(none)"} is no longer dispatchable`,
-                },
-              };
+              payload = cancelledTurn();
             } else if ((bound || sessionMode === "ptc") && (!q.ptcBinding || !q.sessionId ||
               (sessionProjects.get(q.sessionId) ?? null) !== projectPath ||
               !plugins.getTools().includes(tool) || !pluginActiveInProject(tool.pluginId, projectPath))) {

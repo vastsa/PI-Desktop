@@ -3863,6 +3863,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         } | undefined;
         let executionError: unknown;
         let executionFailed = false;
+        const dispatchTurnId = delegate?.turnId ?? this.turnId;
         try {
           const execution = this.host.call<{
               ok: boolean;
@@ -3872,7 +3873,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               denied?: boolean;
             }>("tools.execute", {
               sessionId: this.sessionId,
-              turnId: delegate?.turnId ?? this.turnId,
+              turnId: dispatchTurnId,
               toolCallId,
               toolName,
               args: params,
@@ -4144,7 +4145,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           const issues = checkGenUiFragment(recordParams.content);
           if (issues.length > 0) text += `\n${genUiFragmentCheckNote(issues)}`;
         }
-        if (this.directTools && result.denied) details = { denied: true, result: details };
+        if (scripted && !result.ok && result.errorCode === "TOOL_TURN_CANCELLED") {
+          if (dispatchTurnId && dispatchTurnId === this.turnId && !signal?.aborted && !this.runCancelled) this.cancelTurnWork();
+          details = { errorKind: "aborted", result: details };
+        } else if (this.directTools && result.denied) details = { denied: true, result: details };
         else if (this.directTools && result.errorCode === "TOOL_ABORTED") details = { errorKind: "aborted", result: details };
         return {
           content: [{ type: "text", text }, ...imageBlocks],
@@ -9794,6 +9798,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ? this.activeTurnSettlements.get(turnId)
       : undefined;
     const delegates = this.runningDelegations().map((record) => record.completion);
+    this.cancelTurnWork();
+    await Promise.allSettled([...(settlement ? [settlement] : []), ...delegates]);
+  }
+
+  private cancelTurnWork(): void {
     this.acceptingSteering = false;
     this.gracefulStopRequested = false;
     this.runCancelled = true;
@@ -9815,7 +9824,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // the whole session until it finished on its own (#1767). Drive the tools
     // from here as well, so a stop always releases them.
     for (const abortTool of [...this.activeToolAborts]) abortTool();
-    await Promise.allSettled([...(settlement ? [settlement] : []), ...delegates]);
   }
 
   private trackTurnOperation<T>(

@@ -3078,7 +3078,8 @@ session data is used.
      and denied calls, expand and collapse the script, check Stop, then focus
      the disclosure and expand it with Enter.
   3. Run `node --test apps/desktop/test/plugin-execute-notification.test.mjs`
-     with a replaced registration or a different project after approval.
+     with a replaced registration, a different project, and plugin and MCP
+     notifications arriving after turn ownership changed.
   4. Set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
      `node scripts/e2e-legacy-goal-migration.mjs` for upgrade and downgrade.
      Repeat with a v39 Host and check preservation of a context cache row.
@@ -3092,8 +3093,9 @@ session data is used.
      legacy stage, and compare launch credentials across the four builtins.
   6. Run `pnpm --filter @pi-desktop/agent-runtime exec vitest run src/codemode/runtime-codemode.test.ts src/extensions/runtime-lifecycle.test.ts`
      to change modes while a script awaits the Host, inspect `api("Bash")` with
-     continuation enabled across Agent → PTC → Agent, and start an extension
-     session from a saved legacy definition.
+     continuation enabled across Agent → PTC → Agent, try a fallback Write
+     after a plugin call loses its turn, and start an extension session from
+     a saved legacy definition.
   7. Run `node --test apps/desktop/test/background-continuations.test.mjs` to
      attempt delivery of an Agent job after the session switches to PTC.
 - **Expected**: Six child calls share a script result. Declarations stay stable,
@@ -3111,6 +3113,9 @@ session data is used.
   Disabling legacy scripts leaves the default unchanged. Stale approvals cannot
   invoke replacements in either script path. In both modes the stale call
   never reaches the MCP server; the fresh retry reaches it once.
+  A late bound call resolves once with `TOOL_TURN_CANCELLED`, not
+  `TOOL_NOT_FOUND`. A catch block cannot run the fallback Write or start a
+  model follow-up after cancellation. The next user turn still works.
   Upgrading protects unresolved `ptc` sessions with Plan,
   preserves matched policies and preferences, and keeps new PTC sessions across
   restart. Previously unsupported `ptc` defaults and schedules stay Agent,

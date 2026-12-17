@@ -84,6 +84,7 @@ const TOOL_NAME = VALUE_BY_FIELD.toolName;
 function fixture({ activeTurn, registrations } = {}) {
   const calls = [];
   const invocations = [];
+  const mcpInvocations = [];
   let notification = null;
 
   const activeTurns = new Map();
@@ -128,7 +129,7 @@ function fixture({ activeTurn, registrations } = {}) {
       ],
       drainToasts: () => [],
     },
-    userMcp: { callTool: async () => null },
+    userMcp: { callTool: async (name) => { mcpInvocations.push(name); return null; } },
     pluginActiveInProject: () => true,
     sendToRenderer() {},
     emitAgentEvent() {},
@@ -149,6 +150,7 @@ function fixture({ activeTurn, registrations } = {}) {
   return {
     calls,
     invocations,
+    mcpInvocations,
     notify: (method, params) => notification(method, params),
   };
 }
@@ -202,10 +204,22 @@ for (const mode of ["ptc", "agent"]) test(`${mode} scripts reject replaced plugi
     const harness = fixture({ activeTurn: TURN_ID, registrations: [current] });
     const [resolution] = await dispatch(harness, { ...fullPayload(), mode, ptcBinding });
     assert.equal(resolution.params.ok, ok);
+    if (!ok) assert.equal(resolution.params.errorCode, "TOOL_NOT_FOUND");
   }
   assert.deepEqual(modes, ["agent", "agent"]);
-  const [inactive] = await dispatch(fixture(), { ...fullPayload(), mode, toolName: "mcp_notes_echo", ptcBinding: "bound" });
-  assert.equal(inactive.params.errorCode, "TOOL_NOT_FOUND");
+});
+
+for (const mode of ["ptc", "agent"]) test(`${mode} scripts preserve cancellation for late plugin and MCP notifications`, async () => {
+  for (const toolName of [TOOL_NAME, "mcp_notes_echo"]) {
+    const registration = { fullName: TOOL_NAME, pluginId: "demo", execute: assert.fail };
+    const harness = fixture({ activeTurn: "next-turn", registrations: [registration] });
+    const payload = { ...fullPayload(), mode, toolName, ptcBinding: toolBinding(registration, null, toolName) };
+    const resolved = await dispatch(harness, payload);
+    assertRefused(resolved, payload.executionId);
+    assert.equal(resolved[0].params.content.error, `turn ${TURN_ID} is no longer dispatchable`);
+    assert.deepEqual(harness.invocations, []);
+    assert.deepEqual(harness.mcpInvocations, []);
+  }
 });
 
 test("PTC cannot fall back to an unbound plugin call", async () => {
@@ -293,4 +307,5 @@ test("an mcprefixed tool keeps its own path", async () => {
   assert.equal(resolved.length, 1);
   assert.equal(resolved[0].params.ok, true);
   assert.equal(f.invocations.length, 0, "an mcp tool never reaches the plugin runtime");
+  assert.deepEqual(f.mcpInvocations, [payload.toolName]);
 });
