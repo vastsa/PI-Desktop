@@ -10,6 +10,9 @@
  * never throws into extension code.
  */
 import { managedExec } from "./managed-exec.js";
+import { extensionIdentity } from "./identity.js";
+import type { ContextCoordinator } from "../context-coordinator.js";
+import type { ContextStrategy, ContextStrategyScope } from "@pi-desktop/plugin-sdk";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import {
   createAssistantMessageEventStream,
@@ -214,15 +217,9 @@ function extensionErrorResult(model: Model<Api>, error: unknown): AssistantMessa
   return {
     role: "assistant",
     content: [],
-    api: model.api,
-    provider: model.provider,
-    model: model.id,
+    api: model.api, provider: model.provider, model: model.id,
     usage: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 0,
+      input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     },
     stopReason: "error",
@@ -285,7 +282,7 @@ function streamForAgent(
 }
 
 
-const factoryCache = new Map<string, ExtensionFactory>();
+const factoryCache = new Map<string, { identity: string; factory: ExtensionFactory }>();
 
 /** Drop cached module factories; the next Runner reloads from disk (spec §4.3). */
 export function clearTrustedExtensionCache(): void {
@@ -301,6 +298,7 @@ function errorStack(err: unknown): string | undefined {
 }
 
 export type TrustedExtensionRunnerOptions = {
+  coordinator?: ContextCoordinator;
   specs: TrustedExtensionSpec[];
   bridge: TrustedExtensionBridge;
   /** Names an extension tool may not take (core, plugin, MCP tools). */
@@ -308,12 +306,11 @@ export type TrustedExtensionRunnerOptions = {
 };
 
 export class TrustedExtensionRunner {
+  private readonly options: TrustedExtensionRunnerOptions;
   private readonly bridge: TrustedExtensionBridge;
-  private readonly specs: TrustedExtensionSpec[];
-  private readonly reservedToolNames: () => Iterable<string>;
   private readonly loaded = new Map<string, LoadedExtension>();
   private readonly diagnostics = new Map<string, TrustedExtensionDiagnostic>();
-  private readonly reports = new Map<string, TrustedExtensionLoadReport>();
+  private readonly failed = new Set<string>();
   private publishScheduled = false;
   private disposed = false;
   private closing = false;
@@ -322,19 +319,18 @@ export class TrustedExtensionRunner {
   private readonly processes = new Set<Promise<ExtensionExecResult>>();
 
   constructor(options: TrustedExtensionRunnerOptions) {
+    this.options = options;
     this.bridge = options.bridge;
-    this.specs = options.specs;
-    this.reservedToolNames = options.reservedToolNames ?? (() => []);
   }
 
   get extensionIds(): string[] {
-    return this.specs.map((spec) => spec.id);
+    return this.options.specs.map((spec) => spec.id);
   }
 
   /** Load every entry. A failing entry is reported and skipped (spec §4.4). */
   async load(): Promise<TrustedExtensionLoadReport[]> {
     const signal = this.lifecycle.signal;
-    for (const spec of this.specs) {
+    for (const spec of this.options.specs) {
       if (this.closing || signal.aborted) break;
       const extension: LoadedExtension = {
         spec,
@@ -364,7 +360,9 @@ export class TrustedExtensionRunner {
       setStubSymbolReporter(spec.id, reportStub);
       setMissingCodingAgentApiReporter(spec.id, reportMissingApi);
       const virtualModules = createVirtualModules({ extensionId: spec.id });
-      let factory = factoryCache.get(spec.id);
+      const identity = extensionIdentity(spec);
+      const cached = factoryCache.get(spec.id);
+      let factory = cached?.identity === identity ? cached.factory : undefined;
       // A cached module keeps the pi-tui symbols it imported the first time;
       // report them here so this session's diagnostics say so too.
       if (factory) for (const symbol of knownStubSymbols(spec.id)) reportStub(symbol);
@@ -377,15 +375,15 @@ export class TrustedExtensionRunner {
         } catch (err) {
           if (signal.aborted) break;
           this.report(spec.id, "load_error", errorMessage(err), undefined, errorStack(err));
-          this.reports.set(spec.id, this.errorReport(spec.id));
+          this.failed.add(spec.id);
           continue;
         }
         if (!factory) {
           this.report(spec.id, "load_error", "module has no default export function");
-          this.reports.set(spec.id, this.errorReport(spec.id));
+          this.failed.add(spec.id);
           continue;
         }
-        factoryCache.set(spec.id, factory);
+        factoryCache.set(spec.id, { identity, factory });
       }
       try {
         const loadedFactory = factory;
@@ -395,20 +393,15 @@ export class TrustedExtensionRunner {
       } catch (err) {
         if (signal.aborted) break;
         this.report(spec.id, "factory_error", errorMessage(err), undefined, errorStack(err));
-        this.reports.set(spec.id, this.errorReport(spec.id));
+        this.failed.add(spec.id);
         continue;
       }
       if (this.closing || signal.aborted) break;
       this.loaded.set(spec.id, extension);
-      this.reports.set(spec.id, {
-        extensionId: spec.id,
-        state: "loaded",
-        toolNames: [...extension.tools.keys()],
-        commandNames: [...extension.commands.keys()],
-        agentNames: [...extension.agents.keys()],
-        eventNames: [...extension.handlers.keys()],
-      });
     }
+    if (this.closing || signal.aborted) return this.getLoadReports();
+    await this.options.coordinator?.activate(this.loaded, this.lifecycle).catch(() =>
+      this.report("context", "handler_error", "Context strategy activation failed"));
     if (this.closing || signal.aborted) return this.getLoadReports();
     this.bridge.publishCommands(this.getCommands());
     this.flushDiagnostics();
@@ -427,6 +420,7 @@ export class TrustedExtensionRunner {
     this.lifecycle.cancel();
     this.disposal = Promise.resolve().then(async () => {
       try {
+        await this.options.coordinator?.dispose().catch(() => this.report("context", "handler_error", "Context strategy shutdown failed"));
         await this.dispatch("session_shutdown", { type: "session_shutdown", reason: "quit" });
       } finally {
         this.disposed = true;
@@ -439,7 +433,15 @@ export class TrustedExtensionRunner {
   }
 
   getLoadReports(): TrustedExtensionLoadReport[] {
-    return [...this.reports.values()];
+    return this.options.specs.flatMap<TrustedExtensionLoadReport>(({ id }) => {
+      const extension = this.loaded.get(id);
+      if (!extension && !this.failed.has(id)) return [];
+      return {
+        extensionId: id, state: extension ? "loaded" : "error",
+        toolNames: [...(extension?.tools.keys() ?? [])], commandNames: [...(extension?.commands.keys() ?? [])],
+        agentNames: [...(extension?.agents.keys() ?? [])], eventNames: [...(extension?.handlers.keys() ?? [])],
+      };
+    });
   }
 
   getAgents(): RegisteredTrustedExtensionAgent[] {
@@ -635,10 +637,6 @@ export class TrustedExtensionRunner {
       }
     }
     return acc;
-  }
-
-  private errorReport(extensionId: string): TrustedExtensionLoadReport {
-    return { extensionId, state: "error", toolNames: [], commandNames: [], agentNames: [], eventNames: [] };
   }
 
   private report(
@@ -861,7 +859,8 @@ export class TrustedExtensionRunner {
 
   private createApi(extension: LoadedExtension): Record<string, unknown> {
     const bridge = this.operationBridge();
-    const api: Record<string, unknown> = {
+    const api: Record<string, unknown> & Pick<ContextStrategyScope, "registerTool" | "on"> = {
+      registerContextStrategy: (strategy: ContextStrategy) => this.options.coordinator?.register(extension.spec, strategy, api),
       on: (event: string, handler: Handler) => {
         if (typeof handler !== "function") return;
         if (!isKnownExtensionEvent(event)) {
@@ -881,7 +880,7 @@ export class TrustedExtensionRunner {
           this.report(extension.spec.id, "rejected_registration", "tool needs a name and execute()", name || "tool");
           return;
         }
-        const reserved = new Set(this.reservedToolNames());
+        const reserved = new Set(this.options.reservedToolNames?.());
         const takenByExtension = [...this.loaded.values()].some(
           (other) => other !== extension && other.tools.has(name),
         );

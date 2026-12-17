@@ -60,9 +60,18 @@ pub(super) fn migrate(conn: &Connection, path: &Path, version: i64) -> Result<()
     let backup = create_migration_backup(conn, path, version)?;
     (|| -> Result<()> {
         let tx = conn.unchecked_transaction()?;
-        initialize(&tx)?;
-        super::mode_stage_usage_migration::initialize(&tx)?;
-        super::mode_nested_migration::initialize(&tx)?;
+        // Official v39 has the context cache but no composition tables. Preview
+        // v39 through v43 have workflow tables but may lack the cache entirely.
+        if version <= 40 {
+            initialize(&tx)?;
+        }
+        if version <= 41 {
+            super::mode_stage_usage_migration::initialize(&tx)?;
+        }
+        if version <= 42 {
+            super::mode_nested_migration::initialize(&tx)?;
+        }
+        tx.execute_batch(super::context_strategy_migration::SCHEMA)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(())
@@ -254,6 +263,84 @@ INSERT INTO plan_approvals(request_id,session_id,turn_id,tool_call_id,kind,plan_
             rows(conn, "SELECT resume_note FROM mode_workflows"),
             vec![vec![Value::Text(note)]]
         );
+    }
+
+    #[test]
+    fn merges_context_cache_and_workflows_from_both_v39_layouts_and_v43() {
+        for (source, official) in [(39, true), (39, false), (43, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("pi.sqlite");
+            let old = if official {
+                let conn = official_v38(&path);
+                conn.execute_batch(super::super::context_strategy_migration::SCHEMA)
+                    .unwrap();
+                conn.execute_batch(
+                    "INSERT INTO context_strategy_cache VALUES('s','plugin','strategy',1,'rev','{}');",
+                )
+                .unwrap();
+                conn
+            } else {
+                let conn = v36_base(&path);
+                let tx = conn.unchecked_transaction().unwrap();
+                initialize(&tx).unwrap();
+                if source == 43 {
+                    super::super::mode_stage_usage_migration::initialize(&tx).unwrap();
+                    super::super::mode_nested_migration::initialize(&tx).unwrap();
+                } else {
+                    tx.execute_batch(
+                        "ALTER TABLE mode_workflows DROP COLUMN logical_rounds;
+                         ALTER TABLE mode_workflows DROP COLUMN acceptance;
+                         ALTER TABLE mode_workflows DROP COLUMN acceptance_init_turn_id;",
+                    )
+                    .unwrap();
+                }
+                tx.commit().unwrap();
+                conn.execute_batch(COMMON_DATA).unwrap();
+                conn.execute_batch(
+                    "INSERT INTO mode_workflows(run_id,request) VALUES('g','saved');",
+                )
+                .unwrap();
+                conn
+            };
+            old.pragma_update(None, "user_version", source).unwrap();
+            drop(old);
+            for _ in 0..2 {
+                let db = Database::open(&path).unwrap();
+                let conn = db.conn();
+                assert_v39(conn);
+                let cache = "SELECT name FROM sqlite_master WHERE name IN
+                    ('context_strategy_cache','context_cache_delete','context_cache_edit')";
+                assert_eq!(rows(conn, cache).len(), 3);
+                for other in 36..SCHEMA_VERSION {
+                    if other != source {
+                        assert!(!migration_backup_path(&path, other).exists());
+                    }
+                }
+                let backup = Connection::open(migration_backup_path(&path, source)).unwrap();
+                assert_eq!(version(&backup), source);
+                assert_same_rows(
+                    &backup,
+                    conn,
+                    &["SELECT id, input, tokens_used FROM mode_runs"],
+                );
+                if official {
+                    assert_same_rows(
+                        &backup,
+                        conn,
+                        &[
+                            "SELECT * FROM context_strategy_cache",
+                            "SELECT * FROM session_goal_state",
+                        ],
+                    );
+                } else {
+                    assert_same_rows(
+                        &backup,
+                        conn,
+                        &["SELECT run_id, request FROM mode_workflows"],
+                    );
+                }
+            }
+        }
     }
 
     #[test]

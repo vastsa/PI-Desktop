@@ -1658,8 +1658,9 @@
 - Appearance content: page header and an **Interface** card with working
   system/light/dark controls, then Sidebar, Sidebar modules and Startup.
   Behavior holds Session defaults (default mode, permission mode, Command
-  shell), Sessions, Execution and Computer use; Context management has no settings card.
-  Conversation holds Display and Input & links. System holds Network, Storage,
+  shell), Sessions, Execution and Computer use. Conversation holds Display,
+  Context management (one global Compression strategy selector) and Input & links.
+  System holds Network, Storage,
   Power and, on Windows/Linux, Close behavior. Shortcuts holds
   the Keyboard shortcuts card.
   File-open target, language

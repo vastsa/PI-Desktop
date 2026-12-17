@@ -7,7 +7,7 @@ pub(crate) use serde_json::Value;
 pub(crate) use std::path::{Path, PathBuf};
 
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 43;
+pub const SCHEMA_VERSION: i64 = 44;
 pub(crate) use mode_nested_migration::MODE_RUN_SLOT;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
@@ -17,6 +17,7 @@ pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
 pub const NOTIFICATION_KEEP: i64 = 200;
 
 mod completion_report_migration;
+mod context_strategy_migration;
 mod legacy_goal_migration;
 mod migrations;
 mod mode_composition_migration;

@@ -1921,10 +1921,10 @@ tree left on disk and verify that the Host resumes its cleanup.
 - **Preconditions**: App running with developer mode enabled, at least one configured provider, one retained project, and one archived project.
 - **Steps**:
   1. Open Settings and inspect the complete settings rail.
-  2. Open General and change the theme in its Appearance card using the
-     searchable theme picker.
-  3. Open AI and inspect the Permissions and Defaults cards, including the
-     Command shell row; confirm Context management has no settings card.
+  2. Open Appearance and change the theme using the searchable theme picker.
+  3. Inspect Behavior → Session defaults, including Command shell. In
+     Conversation → Context management, confirm there is one global
+     Compression strategy selector and no session override.
   4. Open Shortcuts and inspect the Keyboard shortcuts card.
   5. Open Instructions and save global instructions.
   6. Open Models and inspect the provider studio and inline import action.
@@ -1940,7 +1940,7 @@ tree left on disk and verify that the Host resumes its cleanup.
   14. Restore the archived project, then activate it.
   15. Archive one project session, open it from Projects, and return to Projects.
   16. Return to the app shell and open Plugins.
-- **Expected**: The rail contains exactly Appearance, Conversation, Shortcuts, Voice, Behavior, Models, Instructions, Skills, MCP, Subagents, Projects, System, Cloud sync, Remote Hosts, and Info in that order, each with its semantic Lucide icon (Palette / MessageSquare / Keyboard / Mic / Sliders / Bot / FileText / BookOpen / Server / Sparkles / Archive / Monitor / CloudDownload / Globe / Info), and no two destinations share a glyph. The flat directory is visually grouped under four muted, non-interactive headings — Preferences / 偏好 for Appearance, Conversation, Shortcuts, and Voice; Agent / 智能体 for Behavior, Models, Instructions, Skills, MCP, and Subagents; Workspace / 工作区 for Projects; System / 系统 for System, Cloud sync, Remote Hosts, and Info — with whitespace and no divider lines between groups; searching keeps the destination results flat and hides empty groups together with their headings. The selected row carries an accent-tinted pill and an accent glyph, and the content pane opens with that same glyph at page scale beside the title. There is no General and no AI destination (D684): theme and type are Appearance, the transcript and composer rows are Conversation, network/storage/power are System, and the permission mode, default mode and Command shell row are Behavior → Session defaults; an available selected shell is represented by the selector without a duplicate Configured status, while default, fallback, and no-effective-shell states remain explicit; Context management has no settings card; Keyboard shortcuts and global instructions have their own destinations; Developer lives under Info; Projects shows active, closed, and archived durable rows without a visibility toggle, grouping them under the always-visible Pinned / All projects / Archived strips (D168/D267/D455) with per-section counts in a one-column workbench. The destination renders no hero block and no page-level counter run: the intro is one quiet description line, and each group strip's count agrees with its rendered rows; a click selects a row without leaving Settings; sorting by Name reorders rows inside every section without hiding any; search matches project fields and session titles and reports a match count, a session-title result selects its owning project, lists sessions in the inspector by latest activity with relative update times, and reveals history in batches of eight; clearing the search restores the complete index. The inspector menu closes on Escape and on an outside press. Bootstrap completion and background refreshes do not return Settings or Extensions to the chat home; the destination changes only after an explicit navigation action. Restore keeps the archive open and activation returns to chat with the restored project retained in the sidebar. Opening an archived session succeeds before clearing its archived state, returns to chat with that session selected, and makes it visible in the project sidebar; returning to Project archive no longer shows that session as archived. The home sidebar and global page results have no standalone Projects destination; Settings search finds Projects; Plugins remains an independent app-shell destination.
+- **Expected**: The rail contains exactly Appearance, Conversation, Shortcuts, Voice, Behavior, Models, Instructions, Skills, MCP, Subagents, Projects, System, Cloud sync, Remote Hosts, and Info in that order, each with its semantic Lucide icon (Palette / MessageSquare / Keyboard / Mic / Sliders / Bot / FileText / BookOpen / Server / Sparkles / Archive / Monitor / CloudDownload / Globe / Info), and no two destinations share a glyph. The flat directory is visually grouped under four muted, non-interactive headings — Preferences / 偏好 for Appearance, Conversation, Shortcuts, and Voice; Agent / 智能体 for Behavior, Models, Instructions, Skills, MCP, and Subagents; Workspace / 工作区 for Projects; System / 系统 for System, Cloud sync, Remote Hosts, and Info — with whitespace and no divider lines between groups; searching keeps the destination results flat and hides empty groups together with their headings. The selected row carries an accent-tinted pill and an accent glyph, and the content pane opens with that same glyph at page scale beside the title. There is no General and no AI destination (D684): theme and type are Appearance, the transcript and composer rows are Conversation, network/storage/power are System, and the permission mode, default mode and Command shell row are Behavior → Session defaults; an available selected shell is represented by the selector without a duplicate Configured status, while default, fallback, and no-effective-shell states remain explicit; Conversation → Context management offers a single global Compression strategy selector; Keyboard shortcuts and global instructions have their own destinations; Developer lives under Info; Projects shows active, closed, and archived durable rows without a visibility toggle, grouping them under the always-visible Pinned / All projects / Archived strips (D168/D267/D455) with per-section counts in a one-column workbench. The destination renders no hero block and no page-level counter run: the intro is one quiet description line, and each group strip's count agrees with its rendered rows; a click selects a row without leaving Settings; sorting by Name reorders rows inside every section without hiding any; search matches project fields and session titles and reports a match count, a session-title result selects its owning project, lists sessions in the inspector by latest activity with relative update times, and reveals history in batches of eight; clearing the search restores the complete index. The inspector menu closes on Escape and on an outside press. Bootstrap completion and background refreshes do not return Settings or Extensions to the chat home; the destination changes only after an explicit navigation action. Restore keeps the archive open and activation returns to chat with the restored project retained in the sidebar. Opening an archived session succeeds before clearing its archived state, returns to chat with that session selected, and makes it visible in the project sidebar; returning to Project archive no longer shows that session as archived. The home sidebar and global page results have no standalone Projects destination; Settings search finds Projects; Plugins remains an independent app-shell destination.
   Cloud sync and Remote Hosts appear in packaged Settings with Experimental
   badges on their navigation rows and page titles; see `04-ux/06-settings-ia.md`.
 - **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/01-ui-ia.md`, `03-runtime/11-provider-model-system.md`
@@ -3829,9 +3829,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   3. Trigger compaction during task D after tool results cross the 90% trigger
      while remaining below the hard limit; capture the follow-up provider
      request and confirm it uses the checkpoint.
-  4. Force summary plus retained-tail recovery to fail once below `hardLimit`
-     and once at/above it; the soft failure may proceed unchanged, while the
-     hard-boundary failure must not send the provider request.
+  4. Force summary generation to fail once below `hardLimit` and once at/above
+     it. Neither may append a recovery checkpoint or dispatch the next request.
   5. Start an approved plan execution with the estimate at 91% of `hardLimit`;
      capture the first request and confirm preflight compaction runs before
      `continue()` while retaining the internal approved-plan instruction.
@@ -3843,8 +3842,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    `floor(hardLimit * 0.9)` for prompt, approved-plan, and in-run turn
    preflights; the estimate includes serialized messages, the active system
    prompt, and tool schemas. A request is never issued at or above `hardLimit`.
-   A failed soft-trigger summary may proceed only while below the hard budget,
-   and hard-limit failure remains fail-closed. A completed-turn checkpoint has
+   Failed summaries stop the turn at both thresholds. With pi-desktop
+   compression, a completed-turn checkpoint has
    an empty retained tail; the next request contains its summary plus task C
    and no bare A/B prompts. An approved-plan checkpoint uses active-turn
    retention so the instruction survives before `continue()`. An active
@@ -3853,10 +3852,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    `retainedTailMode`, and legacy multi-user tails normalize to the latest user
    message. During recoverable overflow compaction, the existing assistant
    bubble stays streaming without an error card; a successful retry completes
-   that same bubble once. A failed retry surfaces its terminal error. If
-   automatic summary generation fails at the hard boundary, the
-   fallback retains a bounded recent user tail. The visible transcript remains
-   complete and checkpoint rows remain.
+   that same bubble once. A failed retry surfaces its terminal error. With
+   Codex style, recent user text precedes the summary in chronological order
+   after restart. Neither policy rewrites the visible transcript.
 - **Specs linked**: `03-runtime/02-agent-runtime.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/16-tool-result-limits.md`,
   `08-meta/decisions-log.md` (D623), ADR 0064, ADR 0136

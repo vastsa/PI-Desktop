@@ -6,6 +6,7 @@ export const deEntries: ChangelogEntry[] = [
     date: "2026-12-03",
     highlights: [
       "Wenn du geplante Aufgaben global deaktiviert hast, laufen aktive Aufgaben nach dem Update wieder. Das Ausblenden in der Seitenleiste hält sie nicht an. Pausiere die gewünschten Aufgaben einzeln.",
+      "Wähle für alle Unterhaltungen die Komprimierung von pi-desktop, den Codex-Stil oder eine Strategie eines vertrauenswürdigen Plugins.",
       "Fahre über den Verbrauch einer Antwort, um Cache, Ausgabe und Modellaufrufe zu sehen. Im Kontextbereich lassen sich Anfrage, Runde und Sitzung vergleichen.",
       "Unter Einstellungen → Verhalten lassen sich inaktive Sitzungen nach 7, 14 oder 30 Tagen automatisch archivieren. Große Seitenleisten werden effizienter aktualisiert.",
       "Reagiert das Fenster nicht mehr, kannst du im Dialog oder im Infobereich „Oberfläche neu laden“ wählen. Laufende Aufgaben werden nicht unterbrochen.",

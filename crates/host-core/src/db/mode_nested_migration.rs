@@ -1,7 +1,7 @@
 //! Schema 43 retains legacy parked runs and adds identity-based nesting.
 use rusqlite::Transaction;
 
-use super::{create_migration_backup, Connection, Context, Path, Result, SCHEMA_VERSION};
+use super::Result;
 
 // Shared with claim admission and foreground ordering. The old parked Goal
 // slot remains readable and never confers explicit nested-run authority.
@@ -48,27 +48,9 @@ pub(super) fn initialize(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
-    let backup = create_migration_backup(conn, path, 42)?;
-    (|| -> Result<()> {
-        let tx = conn.unchecked_transaction()?;
-        initialize(&tx)?;
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        tx.commit()?;
-        Ok(())
-    })()
-    .with_context(|| {
-        format!(
-            "upgrade schema v42 to v43; backup {} remains",
-            backup.display()
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::db::{migration_backup_path, Database};
+    use crate::db::{migration_backup_path, Connection, Database, SCHEMA_VERSION};
 
     #[test]
     fn v42_preserves_parked_pair_and_unbound_queue_with_backup() {
@@ -100,7 +82,7 @@ mod tests {
 
         let db = Database::open(&path).unwrap();
         let backup = Connection::open(migration_backup_path(&path, 42)).unwrap();
-        for (conn, version) in [(db.conn(), 43), (&backup, 42)] {
+        for (conn, version) in [(db.conn(), SCHEMA_VERSION), (&backup, 42)] {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                     .unwrap(),

@@ -6,6 +6,7 @@ export const enEntries: ChangelogEntry[] = [
     date: "2026-12-03",
     highlights: [
       "If you turned off scheduled tasks globally, enabled tasks resume after the update. Hiding them in the sidebar does not stop them. Pause each task you want to stop.",
+      "Choose pi-desktop or Codex-style compression for all conversations, or select a strategy from a trusted plugin.",
       "Hover over a reply’s usage to see cache, output and model call details. The context panel now compares the last request, this turn and the full session.",
       "In Settings → Behavior, choose whether to archive inactive sessions after 7, 14, or 30 days. Large sidebars also update more efficiently.",
       "If the window freezes, choose Reload interface in the prompt or tray menu to keep running tasks going without restarting the app.",

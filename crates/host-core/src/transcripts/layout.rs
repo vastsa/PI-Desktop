@@ -158,6 +158,12 @@ impl TranscriptLayout {
         })
     }
 
+    pub(crate) fn verified_window_revision(&self) -> Result<String> {
+        self.append_lineage
+            .context("transcript has no verifiable history yet")?;
+        Ok(self.window_revision(None)?.0)
+    }
+
     /// A physical snapshot freezes the complete byte prefix and its row count.
     /// Only the verified writer may carry its lineage across an append.
     pub(crate) fn window_revision(&self, expected: Option<&str>) -> Result<(String, u64)> {

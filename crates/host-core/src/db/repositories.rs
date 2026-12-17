@@ -155,6 +155,7 @@ impl Database {
                 super::mode_goal_schema_migration::initialize(&tx)?;
                 super::mode_stage_usage_migration::initialize(&tx)?;
                 super::mode_nested_migration::initialize(&tx)?;
+                tx.execute_batch(super::context_strategy_migration::SCHEMA)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
             }
@@ -231,7 +232,7 @@ impl Database {
             31 => {}
             32 => {}
             33 => {}
-            34..=42 => {}
+            34..=43 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -332,12 +333,8 @@ impl Database {
             super::session_collaboration_migration::migrate_batches(&conn, path)?;
         }
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (36..=40).contains(&version) {
+        if (36..=43).contains(&version) {
             super::mode_goal_schema_migration::migrate(&conn, path, version)?;
-        } else if version == 41 {
-            super::mode_stage_usage_migration::migrate(&conn, path)?;
-        } else if version == 42 {
-            super::mode_nested_migration::migrate(&conn, path)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;

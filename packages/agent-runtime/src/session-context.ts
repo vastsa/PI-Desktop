@@ -16,6 +16,7 @@ import { recoverMalformedToolCalls } from "./tool-call-recovery.js";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { checkpointFallback } from "@pi-desktop/shared";
+import { CODEX_USER_TAIL_SHAPE } from "./compaction-tail.js";
 import {
   createBranchSummaryMessage,
   createCompactionSummaryMessage,
@@ -71,14 +72,17 @@ export function sessionEntryToContextMessages(
           );
       const tail = entry.retainedTail.filter((message) => isContextMessage(message) &&
         !(message.role === "system" && system.length > 0));
+      const codex = details && typeof details === "object" && "retainedTailShape" in details &&
+        details.retainedTailShape === CODEX_USER_TAIL_SHAPE && checkpointFallback(details) === undefined;
       const resume = details && typeof details === "object" &&
         "retainedTailMode" in details && details.retainedTailMode === "active_turn" &&
         checkpointFallback(details) === undefined &&
         entry.summary.trim().length > 0 && reasoning.length === 0 &&
-        tail.length === 1 && tail[0]?.role === "user";
+        (codex || (tail.length === 1 && tail[0]?.role === "user"));
       const summary = createCompactionSummaryMessage(
         entry.summary, entry.tokensBefore, entry.timestamp, Boolean(resume),
       );
+      if (codex) return [...system, ...tail, summary, ...reasoning];
       return resume
         ? [...system, ...tail, summary]
         : [...system, summary, ...reasoning, ...tail];

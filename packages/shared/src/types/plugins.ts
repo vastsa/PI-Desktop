@@ -414,6 +414,7 @@ export type PluginSummary = {
   /** Live state of the plugin's `contributes.agentExtensions` modules, from
    * the most recent session that loaded them (spec 07-plugins/16 §11). */
   agentExtension?: PluginAgentExtensionStatus;
+  contextStrategies?: import("../trusted-extensions.js").ContextStrategyDescriptor[];
 };
 
 /** What the agent process reported for one plugin's ExtensionAPI modules. */

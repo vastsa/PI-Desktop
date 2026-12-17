@@ -1,11 +1,11 @@
-# 04. Data Storage (Schema v43)
+# 04. Data Storage (Schema v44)
 
-Rust host-core targets SQLite schema **v43** (`PRAGMA user_version = 43`),
+Rust host-core targets SQLite schema **v44** (`PRAGMA user_version = 44`),
 and the shared TypeScript schema constant mirrors it. The storage version is
 independent of the IPC protocol version and the JSONL transcript format.
 Schema v37 is a historical input, not the current target: official and
-composed-mode builds used v37 and v38 for different layouts. The current Host
-reconciles the actual tables, columns, and indexes before committing v43
+composed-mode builds used v37, v38 and v39 for different layouts. The current Host
+reconciles the actual tables, columns, and indexes before committing v44
 (see [Schema v37 to v42 history](#schema-v37-to-v42-history)).
 
 ### Project path aliases (#2148)
@@ -452,8 +452,10 @@ Rules:
   longer exists is dropped, per record, on read and on fork.
   `throughMessageId` is the durable transcript boundary;
   `firstKeptMessageId` and `retainedTail` reproduce the summary + applicable
-  context after restart. `retainedTail` holds at most the latest user message
-  for an active turn; a completed-turn checkpoint has an empty tail. The
+  context after restart. By default `retainedTail` holds at most the latest user
+  message for an active turn; a completed-turn checkpoint has an empty tail.
+  `details.retainedTailShape = "codex-users-v1"` instead preserves an ordered,
+  bounded list of text-only user messages before the summary in either mode. The
   `details.retainedTailMode` value (`active_turn` or `completed_turn`) preserves
   that boundary, while legacy records are normalized to their latest user
   message. When the bound model requires DeepSeek-style reasoning replay,
@@ -463,10 +465,8 @@ Rules:
   completed turns are harvested: an `error`, `aborted`, or `deferred` assistant
   is left out, as it is from the rebuilt context. If the active message crossed the retention limit it is stored in
   marked, truncated form; the original message lines stay complete and
-  authoritative for UI/diagnostics. An automatic compaction failure may store
-  `details.fallback = "retained_tail"` and a short recovery summary instead of
-  an LLM-generated summary; the complete transcript remains authoritative and
-  the fallback tail is only a model-context recovery view. `details` also
+  authoritative for UI/diagnostics. Existing `details.fallback = "retained_tail"`
+  records remain readable. Failed compactions append no checkpoint. `details` also
   carries the checkpoint generation and the compaction family, both opaque to
   the host.
 - Writers append with flush + fsync (message durability ≈ WAL
@@ -890,6 +890,44 @@ CREATE INDEX idx_session_import_origins_plugin
   old absolute data prefix, JSON escaping, or canonical alias spelling.
   Relocating the data directory before forking must retain those child copies.
   Cleanup and copying refuse redirected visualization base/session directories.
+
+### 4.5a Derived context strategy cache (official v39, integrated v44)
+
+The global choice lives only in the `app` settings blob. The v44 migration
+preserves an existing official cache and otherwise creates the empty
+`context_strategy_cache` table and invalidation triggers without modifying
+transcripts. Its key is `(session_id, plugin_id, strategy_id, api_version)`;
+`revision` is an opaque compare-and-swap token and `payload` is a bounded
+JSON string map. A write must also match the captured transcript layout
+lineage. A missing or unverifiable transcript cannot issue a strategy snapshot;
+the first prompt persists history before projection. Appending messages to the
+same transcript preserves the captured prefix; rewriting it invalidates
+pending writes. Index rebuilds may evict derived
+state. Deleting messages, changing a user message's text or changing roles
+invalidates the session's cache. Session deletion cascades. A fork has its own
+empty namespace. Disabling a plugin preserves the cache; uninstall clears it
+before removing the registry entry, so a failed cleanup blocks uninstall.
+Bundled plugins are rejected before eviction. Once removal starts, a later
+registry save failure does not restore derived state: the registry may already
+have changed, and a reinstall must not inherit the previous plugin's notes.
+
+Canonical history replacements (including deletion, truncation and revision
+switches) and unindexed replay repairs commit cache eviction before modifying
+the transcript. Eviction failure prevents the rewrite. Index triggers remain
+a backstop, not the sole guard: a crash or failed index transaction after the
+file replacement must not resurrect state derived from removed content.
+
+Manual compression sends staged state separately from the checkpoint. The
+host validates ownership and revision under the session write lock, then holds
+the SQLite write uncommitted until the transcript append has synced. An append
+failure rolls back the cache. Each opaque revision includes the number of
+checkpoint records in the append-only layout. A staged checkpoint write targets
+the next generation. A read-only manual plan advances only its own matching
+revision in the same transaction, without replacing the payload or reviving
+an expired row. A crash after sync but before SQLite commit can leave the
+previous row on disk, but reads treat mismatched generations as empty and
+reject stale writes, even after restart. Other strategies' older cache entries
+expire at the boundary. Only the transcript is authoritative.
 
 ### 4.6 turns — one row per agent run
 
@@ -1890,18 +1928,18 @@ limit, may exceed the targets. No cache eviction changes durable history.
 
 ## 7. Versioning, legacy reset, and migration safety
 
-- Fresh databases initialize the complete v43 schema in one transaction, with
+- Fresh databases initialize the complete v44 schema in one transaction, with
   no migration backup. A database with tables but no version is refused, as
   is a database newer than this Host supports.
 - **v7 was a breaking reset (D119), not an in-place migration.** Opening a
   database stamped 1–6 attempts a WAL checkpoint, archives it as
   `pi.sqlite.v6.bak`, removes leftover `-wal`/`-shm` siblings, and now
-  initializes a fresh v43 database. Sessions, providers, and settings from the
+  initializes a fresh v44 database. Sessions, providers, and settings from the
   old database are not imported. Preserve a separate copy of the complete old
   profile before opening it in a newer Host if manual recovery may be needed.
 - Supported versions v7–v35 follow the historical in-place steps before the
   current upgrade. See [Schema v37 to v42 history](#schema-v37-to-v42-history) for
-  supported inputs v36–v42 and their route to v43.
+  supported inputs v36–v43 and their route to v44.
 - **Schema v7 first reaches v8, then uses the guarded path.** The v7→v8
   migration is followed by the same guarded v8→v15 migration; schema-v9 and
   schema-v10 databases take the same guarded path and receive an exact readable
@@ -2405,9 +2443,9 @@ deleting application data or manually lowering the version marker.
 The versions below identify when features appeared. They are **not** a chain of
 intermediate stamps written by the current Host. For input v36–v40, the Host
 backs up the schema it actually opened, reconciles both Goal and workflow
-layouts by inspecting the schema, and commits directly to v43 in one transaction.
-For input v41, it adds stage accounting, gate progress and nesting. Input v42
-only needs the nesting upgrade. An up-to-date v43 database needs no migration.
+layouts by inspecting the schema, and commits directly to v44 in one transaction.
+Input v41 also needs stage accounting, gate progress and nesting; v42 needs
+nesting. All paths through v43 ensure the context cache and its triggers exist.
 
 1. **v37 — two historical layouts.** Official v37 introduced
    `session_goal_state`, a durable session Goal independent of any one run.
@@ -2422,7 +2460,8 @@ only needs the nesting upgrade. An up-to-date v43 database needs no migration.
    `idx_mode_runs_one_open` with the two-slot unique index. Existing runs
    without either flag gain `0`; an existing parked Goal and its foreground
    Plan are preserved.
-3. **v39 — reconciliation.** Combines both layouts, adding missing tables,
+3. **v39 — two layouts.** Official builds added the context strategy cache.
+   The composed candidate combined both Goal and workflow layouts, adding missing tables,
    indexes, and columns without inferring Goal or workflow rows from legacy
    runs. If the old gate action constraint needs widening, only the gate table
    is replaced, retaining IDs, outcomes, and evidence. It adds the run-owned
@@ -2451,10 +2490,13 @@ only needs the nesting upgrade. An up-to-date v43 database needs no migration.
    parked Goal/Plan pairs without granting automatic resume. Add the fields in
    §§4.6b and 4.6d. Input v42 gets a `pi.sqlite.v42.bak` backup. Older Hosts
    refuse v43; use a compatible pre-upgrade profile for rollback.
+8. **v44 — unified context and workflow storage.** Preserve the official v39
+   cache and add missing workflow structures; upgrade composed databases through
+   v43 without resetting run ownership, budgets, or queued selections.
 
 #### Migration backups and rollback
 
-Before changing a v36–v42 database, the Host requires a successful truncating
+Before changing a v36–v43 database, the Host requires a successful truncating
 WAL checkpoint, copies the database to a sibling temporary file, verifies the
 source `user_version` and SQLite `integrity_check` on that copy, and installs
 it as `pi.sqlite.v<source>.bak`. A busy WAL or backup failure stops the upgrade.
@@ -2468,7 +2510,7 @@ An older Host rejects a database stamped above its supported version. For
 downgrade or manual recovery, stop Desktop and all Host writers and preserve
 the current profile before restoring into a separate location. Use a verified
 pre-upgrade profile from the same point in time and compatible with the exact
-older build: matching a v37 or v38 stamp does not establish that the layout
+older build: matching a v37, v38 or v39 stamp does not establish that the layout
 matches. The `.bak` file contains only SQLite data, not transcript files or
 their revisions, attachments, secrets, or other profile files. Do not simply
 swap it into a newer profile or pair a restored database with the current

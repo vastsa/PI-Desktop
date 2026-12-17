@@ -1,6 +1,6 @@
 //! Schema 42 adds stage-local accounting and durable in-flight gate verdicts.
 
-use super::{create_migration_backup, Connection, Context, Path, Result, SCHEMA_VERSION};
+use super::Result;
 use rusqlite::Transaction;
 
 pub(super) fn initialize(tx: &Transaction<'_>) -> Result<()> {
@@ -28,28 +28,9 @@ pub(super) fn initialize(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
-    let backup = create_migration_backup(conn, path, 41)?;
-    (|| -> Result<()> {
-        let tx = conn.unchecked_transaction()?;
-        initialize(&tx)?;
-        super::mode_nested_migration::initialize(&tx)?;
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        tx.commit()?;
-        Ok(())
-    })()
-    .with_context(|| {
-        format!(
-            "upgrade schema v41 to v{SCHEMA_VERSION}; backup {} remains",
-            backup.display()
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::db::{migration_backup_path, Database};
+    use crate::db::{migration_backup_path, Connection, Database, SCHEMA_VERSION};
 
     #[test]
     fn upgrades_v41_without_inventing_usage_or_gate_results_for_existing_runs() {

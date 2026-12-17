@@ -376,7 +376,7 @@ Gold source: local Codex electron captures; latest row wins where rows conflict.
 | D369 | Effective subagent thinking metadata | *(amended by D395)* **Subagent results and lifecycle snapshots carry the effective `modelId` and `thinkingLevel`, and delegation surfaces show the raw canonical non-`off` level.** | Cards need the level actually sent. See ADR 0202, ADR 0221. |
 
 | D395 | Canonical thinking-level values in the UI | **Amend D369 / ADR 0202: composer, model configuration, and delegation surfaces render canonical thinking-level values directly instead of translating them, and the locale entries are removed.** | Levels are protocol values, not locale strings. See ADR 0221, ADR 0202. |
-| D445 | Compaction summary retries and is right-sized before retained-tail recovery | **Amend ADR 0049 / D203: the summary request retries a bounded policy, is sized by the serialized prompt, and tries one reduced input before falling back.** | Six of ten checkpoints were a 112-token notice. See ADR 0282, ADR 0049. |
+| D445 | Compaction summary retries and sizing | **The summary uses bounded retries and serialized prompt sizing. The subsequent fallback is superseded by [global context strategies](../../adr/global-context-strategies.md).** | Six of ten checkpoints were a 112-token notice. See ADR 0282, ADR 0049. |
 
 ## N. Notification decisions
 
@@ -1131,7 +1131,15 @@ See ADR 0048.
 - Mutation recovery is finite: one unique local `Edit`, else a `Write` rewrite, then one fresh read or regeneration after a mismatch, with a second same-path `Edit` failure or a failed shell patch emitting the terminating hint.
 See ADR 0050.
 
-## 2026-08-04 — Recover automatic compaction failures with a retained tail
+## 2026-12-17 — One global context strategy and terminal compression failures
+
+The [global context strategy decision](../../adr/global-context-strategies.md)
+amends D158, D200, D203, D445, D617 and D623. A single Conversation setting
+selects the strategy. The host validates plans and owns checkpoint writes.
+The historical fallback rules below are for replay only: new failures stop
+the request without substituting a strategy or creating a recovery checkpoint.
+
+## 2026-08-04 — Recover automatic compaction failures with a retained tail (superseded)
 
 - Automatic threshold and provider-overflow compaction failures now attempt a deterministic, aggressively bounded retained-tail checkpoint before the turn ends, keeping the previous summary when available and the visible transcript untouched, with host persistence and the hard-budget recheck still mandatory.
 - The summary input is preflighted against the model window so an obviously oversized request goes straight to the bounded path instead of a provider rejection or timeout.
@@ -4321,7 +4329,7 @@ See ADR 0233.
   shutdown, the confirmation dialog, and the close behavior stay the ones the app
   already has. See `03-runtime/07-process-model.md` §3 and E2E-076.
 
-## 2026-09-22 — A failed compaction keeps the recent window (D617, issue #827)
+## 2026-09-22 — A failed compaction keeps the recent window (D617, issue #827; fallback superseded)
 
 - D617 keeps the real recent window when an automatic compaction's summary
   fails: the newest contiguous messages, every role, bounded by the keep-recent

@@ -533,10 +533,30 @@ preserve the existing session/checkpoint behavior while keeping the Rust host
 as the only durable session owner; OpenCode DCP remains an AGPL-3.0 behavioral
 reference only, not a linked or copied dependency.
 
-Compaction follows Codex's mechanism (ADR 0064, amended by D623): it remains
-inline at turn boundaries, and the model can request it through `new_context`.
-Automatic compaction starts at 90% of the derived `hardLimit`; there is no
-background pre-computation.
+**Global strategy.** `AppSettings.contextStrategy` is the only selection.
+Absent means `pi-desktop`; `codex` and `plugin:<pluginId>/<id>` are explicit
+choices. The runtime coordinator resolves it at acquisition. A changed choice
+or extension set retires the previous runtime at the next safe boundary, not
+halfway through a turn. If selection or permission changes while a plugin
+is projecting, the next host validation rejects the stale plan. A plugin
+outside its activation scope or absent from a headless launch with no trusted
+extensions is unavailable, not an invitation to fall back. The headless
+resolver rejects non-native selections with `CONTEXT_COMPACTION_FAILED`
+before it looks up provider credentials. There is no session or project override.
+
+Native strategies are internal policies, not bundled plugin packages. Both use
+inline automatic checkpoints at 90% of the derived `hardLimit` and accept
+`new_context` requests. Neither speculates in the background. A plugin strategy
+instead projects each logical request, including the first and tool follow-ups,
+using the plan contract in `07-plugins/16-trusted-extensions.md` §5.1. The host
+journals originals, validates the projection and checks the effective budget
+again after dynamic context contributions. A plan that changes the prefix is
+recounted without the original replies' usage anchors, which measured a different
+request. Stored usage and billing records are unchanged. Transport retries reuse the projection;
+plugin projections do not participate in idle cache warming. Explicit manual
+compaction goes through the same coordinator and host checkpoint writer.
+
+**Native checkpoint lifecycle.**
 
 pi 0.84.4+ invokes `prepareNextTurn` only when the loop will start another
 assistant turn in the same run — including between a completed tool batch and
@@ -557,11 +577,10 @@ For every pi loop turn:
    summary family, generation is mandatory; the runtime preflights the summary
    input against the model window, reduces it once, and then splits a range that
    still does not fit into chunks that each do, so a prompt too large for one
-   request is summarized by several (ADR 0302). An automatic summary failure
-   first attempts a deterministic retained-tail checkpoint. If a soft-trigger
-   compaction fails but the request remains below `hardLimit`, the unchanged
-   context may proceed; once the hard boundary is reached, failure is terminal.
-5. successful generation or deterministic recovery first appends the
+   request is summarized by several (ADR 0302). A failed compaction stops the
+   request even below the hard limit. No fallback checkpoint or unchanged
+   request is substituted.
+5. successful generation first appends the
    checkpoint through host-core, then installs its summary plus the applicable
    retained tail as the runtime context for the next provider request; every
    checkpoint is re-estimated before persistence and continuation, and cannot
@@ -573,28 +592,21 @@ without persisting anything or changing the active checkpoint; installation
 re-estimates, appends through host-core, updates the active checkpoint, and
 emits `compaction_end`. The blocking path composes the two back to back.
 
-**What survives a checkpoint.** A successful checkpoint leaves the model context
+**What survives a checkpoint.** The default pi-desktop policy leaves model context
 as the summary plus, at most, one **user** message; assistant and tool messages
 are dropped from model context and remain in the visible transcript. The
 runtime-owned preparation chooses the cut point and preserves turn-boundary
 and split-turn handling, then folds the split-turn prefix and recent tail back
 into the summary input so the summary covers the whole compacted range.
 
-A **retained-tail fallback** is the exception, because no summary covers its
-range: it keeps the real recent window — the newest contiguous messages of the
-compacted range, every role, bounded by the keep-recent target and by what the
-safe budget leaves once the carried-forward summary and the recovery notice are
-paid for — and records `details.retainedTailShape` as `recent_window`, so a
-rebuild replays that window instead of narrowing it back to one user message
-(ADR 0302, issue #827). It drops the assistant messages pi drops from the
-rebuilt context anyway (error, aborted, deferred) and any tool result whose tool
-call is not in the window, because a provider rejects a result whose call is
-missing. An `active_turn` fallback also keeps the active task's user message
-ahead of the window when the window itself cannot hold it, so the continuation
-never loses its goal.
+**Codex-style compression** retains a bounded suffix of user messages in
+chronological order before the summary in both lifecycle modes. Non-text parts
+become omission markers. The newest messages take priority; the oldest included
+message may be truncated. `details.retainedTailShape = "codex-users-v1"` makes
+this shape replayable even if the global choice subsequently changes. This is
+local compression with the current provider, not a remote Codex endpoint.
 
-The retention mode is selected from the lifecycle that requested compaction. It
-decides what a *successful* checkpoint leaves behind:
+The default pi-desktop policy uses the following task boundary:
 
 - An `active_turn` checkpoint is created while the provider must continue the
   current task after a tool result, a `toolUse` turn, or overflow recovery. It
@@ -610,43 +622,18 @@ decides what a *successful* checkpoint leaves behind:
   a new user prompt, or for manual compaction. It carries no naked historical
   user messages. The summary is authoritative for completed work, and the next
   user prompt is the only new task after the checkpoint.
-- A retained-tail fallback carries its recent window in both modes, because the
-  alternative is an empty context; the mode still decides whether it has to
-  keep the active task's user message as well.
-  Its recovery notice precedes that window even if only the user message fits.
-- The `fresh_window` family remains the deliberate no-summary exception from
-  ADR 0064 and always carries an empty tail.
 
-The retained-tail mode and shape are stored in the checkpoint's opaque `details`
-field, so a restart preserves the same task boundary and the same treatment of
-the tail. A checkpoint without the shape marker — every successful checkpoint,
-and every record written before the marker existed — is normalized to its latest
-user message only, so a restart cannot restore a sequence of
-executable-looking old requests. Dropping an assistant message also drops its
-tool calls, and the fallback drops the results of calls it did not keep, so no
-orphaned tool call or unmatched result can reach the provider. Assistant
-thinking shares the same character budget as text. Answer text is reserved
-first; a thinking block that has to be shortened drops its provider signature,
-so the replay is not a mutated signed trace. A block that still fits keeps its
-signature, and redacted thinking is left unchanged. The retained tail
-is re-estimated with the summary before persistence and before continuation, so
-an oversized request still cannot pass the guard. A fallback also records
-`details.failureReason` — `no_new_history`, `summary_budget`,
-`summary_provider`, or `checkpoint_oversized` — a closed vocabulary rather than
-provider error text, which can carry endpoint details.
+The mode is stored in `details.retainedTailMode`. Unmarked old tails normalize
+to at most the latest user message and none for completed turns. Older recovery
+records marked `recent_window` continue to replay their bounded window, dropping
+orphan tool results and errored, aborted or deferred assistants. The recovery
+notice is not used as source material for a later summary. No new recovery
+windows are written. An oversized checkpoint is rejected before persistence.
 
-**Two compaction families.** Both run the same lifecycle — budget
-re-estimation, host-core append, `compaction_end`, transcript row, warning:
-
-- `summary` (the default) requests a summary from the model;
-- `fresh_window` requests nothing and installs a checkpoint with an empty
-  retained tail and a fixed marker text saying the history was reset without
-  being summarized.
-
-The family is resolved from a construction option, then
-`PI_DESKTOP_COMPACTION_STRATEGY`. It is not a setting, is absent from
-`AppSettings` and i18n, and exists so the no-summary mechanism is implemented
-and testable.
+The legacy construction-only `fresh_window` test mechanism remains separate
+from the settings picker. An explicit global choice takes precedence over
+`PI_DESKTOP_COMPACTION_STRATEGY`; neither native picker option clears history
+without generating a summary.
 
 **Model-facing surface.** `new_context` takes no parameters and starts a new
 context window at the next turn boundary; it never clears or resets environment
@@ -671,10 +658,8 @@ the runtime-owned preparation is derived from the model window as 20% of the har
 8,000–64,000 tokens, then capped at half the hard budget; it decides where the
 boundary falls, not what survives it. The active-user retention limit is
 20,000 tokens, capped at half the hard budget so retention alone cannot fill a
-small window and leave the summary no room. A fallback's window is capped by
-25% of the hard budget and by the room the carried-forward summary and the
-recovery notice leave, so recovery cannot install a checkpoint the guard
-rejects. None of these values are configurable.
+small window and leave the summary no room. Codex style shares this aggregate
+user budget. None of these values are configurable.
 
 **Estimate calibration (D606).** Every threshold above is compared against one
 number, corrected against observed request usage. The runtime estimator anchors
@@ -757,24 +742,15 @@ range's file list appended on the last one, and the checkpoint reports the summe
 usage of the requests that produced it. A budget therefore decides how many
 requests a summary takes, not whether the model is asked at all (ADR 0302); only
 an empty range, or one past that request bound, still gives up on the summary
-(ADR 0282). If normal compaction still fails during an automatic threshold or
-overflow recovery, the runtime persists a short recovery checkpoint with the
-previous summary (when available) and the bounded recent window described above.
-The complete transcript remains durable and visible, while the next model
-request receives only that recovery checkpoint and applicable tail. The
-lifecycle event marks this as `fallback: "retained_tail"`, and the checkpoint's
-mark carries the same `fallback`, so the renderer shows a warning and labels
-the transcript row as a failed summary rather than a false success. The window
-is sized from the local estimate while installation re-estimates with the
-calibrated one, so a window the calibrated estimate still puts at or above the
-safe budget is halved and retried, down to 1/128 of its first size, before the
-recovery gives up (issue #2494). If the fallback cannot be prepared, persisted,
-or kept below the safe budget, the user row and an assistant error remain
-durable and no provider request starts. That `CONTEXT_COMPACTION_FAILED` error
-is classified as local (`details.origin: "local"`), so it carries no stream
-timings or HTTP status from an earlier request, and its message names the
-checkpoint failure that caused it.
-Provider-reported context overflow is the last recovery layer: omit the failed
+(ADR 0282). After bounded attempts, a failed automatic compaction ends the
+turn with a local `CONTEXT_COMPACTION_FAILED` error. No next provider request
+starts. The user row and error remain visible, and the most recent valid
+checkpoint stays in effect. A rejected plugin projection is a local,
+non-retryable `CONTEXT_COMPACTION_FAILED` on both ordinary and manual requests.
+The message directs the user to Conversation settings, never exposing plugin
+exceptions. Plugin strategies do not invoke native overflow recovery.
+
+For the native strategies, provider-reported context overflow is the last recovery layer: omit the failed
 assistant from model context, compact once, and retry once. A second overflow
 remains terminal and is reported as `CONTEXT_TOO_LARGE`: the error classifier
 recognizes every overflow wording pi-ai's `isContextOverflow` recognizes, so a
@@ -782,8 +758,9 @@ provider such as DashScope/Qwen or z.ai is not recovered as an overflow and then
 reported as a generic `PROVIDER_ERROR`. Bedrock's
 `prompt is too long: N tokens > M maximum` form maps to this path.
 
-Automatic protection is always enabled and is not user-configurable. The
-runtime still accepts a construction-time override that disables it, used by
+Users can select a global strategy, but cannot disable automatic protection
+or configure its thresholds. The runtime still accepts a construction-time
+override that disables protection, used by
 tests; persisted `contextCompaction` settings are ignored so a session cannot
 be left with the guard off and no way to restore it. Manual `/compact` remains
 available while the session is idle. Checkpoint generation is abortable and
