@@ -68,7 +68,7 @@ stage instead of mapping legacy `contract` blindly. Replace `loop`, legacy
 explicit inputs. Recheck artifact paths and use `headings`, not
 `requiredHeadings`. Do not copy a legacy shell gate or generic approval prompt
 into the composed format. Manifest versions are distinct from the execution
-snapshot and [database schema](../spec/03-runtime/04-data-storage.md#schema-v37-to-v42-history).
+snapshot and [database schema](../spec/03-runtime/04-data-storage.md#schema-migration-history).
 
 ## Describe a stage
 

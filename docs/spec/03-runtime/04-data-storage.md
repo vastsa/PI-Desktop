@@ -6,7 +6,7 @@ independent of the IPC protocol version and the JSONL transcript format.
 Schema v37 is a historical input, not the current target: official and
 composed-mode builds used v37, v38 and v39 for different layouts. The current Host
 reconciles the actual tables, columns, and indexes before committing v44
-(see [Schema v37 to v42 history](#schema-v37-to-v42-history)).
+(see [Schema migration history](#schema-migration-history)).
 
 ### Project path aliases (#2148)
 
@@ -1938,7 +1938,7 @@ limit, may exceed the targets. No cache eviction changes durable history.
   old database are not imported. Preserve a separate copy of the complete old
   profile before opening it in a newer Host if manual recovery may be needed.
 - Supported versions v7–v35 follow the historical in-place steps before the
-  current upgrade. See [Schema v37 to v42 history](#schema-v37-to-v42-history) for
+  current upgrade. See [Schema migration history](#schema-migration-history) for
   supported inputs v36–v43 and their route to v44.
 - **Schema v7 first reaches v8, then uses the guarded path.** The v7→v8
   migration is followed by the same guarded v8→v15 migration; schema-v9 and
@@ -2438,7 +2438,7 @@ the backup. Mode snapshots, permissions, and staged-run contracts are unchanged.
 Older Host binaries reject schema 33; retain the compatible backup rather than
 deleting application data or manually lowering the version marker.
 
-### Schema v37 to v42 history
+### Schema migration history
 
 The versions below identify when features appeared. They are **not** a chain of
 intermediate stamps written by the current Host. For input v36–v40, the Host
@@ -2446,6 +2446,8 @@ backs up the schema it actually opened, reconciles both Goal and workflow
 layouts by inspecting the schema, and commits directly to v44 in one transaction.
 Input v41 also needs stage accounting, gate progress and nesting; v42 needs
 nesting. All paths through v43 ensure the context cache and its triggers exist.
+
+#### Schema v37 to v42 history
 
 1. **v37 — two historical layouts.** Official v37 introduced
    `session_goal_state`, a durable session Goal independent of any one run.
@@ -2486,11 +2488,14 @@ nesting. All paths through v43 ensure the context cache and its triggers exist.
    progress when waiting for approval. Existing runs are not backfilled with
    invented stage usage or verdicts; prior counters and decisions retain their
    meaning. The v41 upgrade leaves `pi.sqlite.v41.bak`.
-7. **v43 — nested workflow ownership and queued selection.** Preserve legacy
+
+#### Nested workflows and context storage
+
+1. **v43 — nested workflow ownership and queued selection.** Preserve legacy
    parked Goal/Plan pairs without granting automatic resume. Add the fields in
    §§4.6b and 4.6d. Input v42 gets a `pi.sqlite.v42.bak` backup. Older Hosts
    refuse v43; use a compatible pre-upgrade profile for rollback.
-8. **v44 — unified context and workflow storage.** Preserve the official v39
+2. **v44 — unified context and workflow storage.** Preserve the official v39
    cache and add missing workflow structures; upgrade composed databases through
    v43 without resetting run ownership, budgets, or queued selections.
 

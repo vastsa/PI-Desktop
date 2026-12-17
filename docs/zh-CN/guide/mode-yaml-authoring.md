@@ -53,7 +53,7 @@ stages:
 | 旧 `on.enter`、`on.compaction` 或预览版 `context` | 改用 `inputs` 显式读原请求、目标、交接或产物。不等价于“每次压缩后注入”。 |
 | 旧 `requiredHeadings`、旧产物路径 | 改成 `headings`，优先让编译器分配路径。需要审批就改用 `snapshot`；已有普通文件不会自动变成已审批版本。 |
 
-清单 `version`、执行快照版本和 SQLite **Schema 44** 是三件事。换配方不是数据库迁移。测试升级前备份完整配置档；旧 Host 不会自动降级打开新版数据库。详见[数据库迁移与回退](../../spec/03-runtime/04-data-storage.md#schema-v37-to-v42-history)。
+清单 `version`、执行快照版本和 SQLite **Schema 44** 是三件事。换配方不是数据库迁移。测试升级前备份完整配置档；旧 Host 不会自动降级打开新版数据库。详见[数据库迁移与回退](../../spec/03-runtime/04-data-storage.md#schema-migration-history)。
 
 ## 3. 字段速查
 
