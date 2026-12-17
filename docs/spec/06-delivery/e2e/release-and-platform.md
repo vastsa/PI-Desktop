@@ -63,6 +63,9 @@
   run or a changed base cannot overwrite it.
   Check the four parallel reports and AI summary, simulate one failed review
   and missing usage, and verify a single comment with a measured subtotal.
+  The folded usage section credits pi-agent-action and shows USD estimates
+  from the configured rates; missing usage or an unknown price leaves the
+  amount empty and marks the total partial.
   #2953 produces no capture jobs, UI section or demo usage. For Code font,
   open the linked offline comparison and verify Settings → Appearance on both
   sides, not the workspace. Only the new side shows the extra picker. Compare
