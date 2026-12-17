@@ -513,6 +513,16 @@ shared capability contract:
   newer `updatedAt`; other empty rows keep their ordinary updated-time
   position. Repeated clicks therefore keep one empty slot per target group; an
   empty slot remains persisted until the user deletes or archives it.
+- An unsent New Task follows a project switch: while the active session is an
+  empty conversation with nothing sent (no durable or live messages, no running
+  turn, no submitted draft, not archived, not an isolated worktree, not remote
+  or native), switching projects moves that same session into the opened
+  project — or out to Temporary — instead of creating or selecting another
+  slot. Every switch path (sidebar project row, empty-home switcher, project
+  row `+`, topbar move menu, Temporary) keeps that one session and the
+  composer draft keyed by its id, however many switches happen. Once a message
+  is sent, the conversation belongs to the project it was written in and the
+  next switch resolves the target group's slot as above.
 - The conversation topbar's project crumb (or a "Temporary chat" crumb for a
   temporary session) opens a menu that moves an idle local conversation into
   another open project or out of any project. Running, remote, native, and

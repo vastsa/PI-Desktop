@@ -437,7 +437,13 @@ no eligible rows the sidebar does not request the collaboration list.
   path to that same store transaction; sidebar and project-index handlers do
   not perform a second project navigation before session creation or selection.
   Global New Task actions pass no path, so they clear the visible workspace and
-  resolve only the temporary group.
+  resolve only the temporary group. While the active New Task is still an
+  unsent draft, either switch carries that one session into the opened group
+  (`session.moveProject`) and keeps it visible, so the session id — and the
+  composer draft keyed by it — survives any run of project switches; session
+  selection and forking opt out because they replace the visible conversation.
+  Once the first message is sent the conversation belongs to its project and
+  the target group's empty slot is resolved as before.
 - Run state, permission grants, and streamed events are keyed by session id.
   A project/tab switch does not abort a background turn or copy its events into
   the visible transcript. Background message and tool events update that
