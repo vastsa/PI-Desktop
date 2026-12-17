@@ -114,6 +114,23 @@ pub(super) fn take_gate_results<T: serde::de::DeserializeOwned>(
 /// Resolve the owning session's local tool root using the active transaction.
 /// Never fall back from an isolated worktree to its main checkout.
 pub(super) fn working_workspace(conn: &Connection, session_id: &str) -> Result<std::path::PathBuf> {
+    workspace_path(conn, session_id, false)
+}
+
+/// Deletion freezes the registered path even when offline or already trashed.
+/// The discard worker independently verifies the live filesystem before use.
+pub(super) fn deletion_workspace(
+    conn: &Connection,
+    session_id: &str,
+) -> Result<std::path::PathBuf> {
+    workspace_path(conn, session_id, true)
+}
+
+fn workspace_path(
+    conn: &Connection,
+    session_id: &str,
+    deleting: bool,
+) -> Result<std::path::PathBuf> {
     use std::path::Path;
 
     type WorkspaceRow = (
@@ -126,17 +143,19 @@ pub(super) fn working_workspace(conn: &Connection, session_id: &str) -> Result<s
         "SELECT p.path, w.path, w.prefix, w.status
            FROM sessions s LEFT JOIN projects p ON p.id=s.project_id
            LEFT JOIN worktrees w ON w.session_id=s.id AND w.delegation_id IS NULL
-          WHERE s.id=?1 AND s.deleted_at IS NULL",
-        [session_id],
+          WHERE s.id=?1 AND (?2 OR s.deleted_at IS NULL)",
+        params![session_id, deleting],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     if let (Some(root), Some(prefix), Some(status)) = (worktree, prefix, status) {
         let root = Path::new(&root);
-        if matches!(status.as_str(), "creating" | "missing")
+        if !root.is_absolute()
             || Path::new(&prefix)
                 .components()
                 .any(|part| !matches!(part, std::path::Component::Normal(_)))
-            || !crate::session_worktrees::remove::is_real_dir_chain(root, &prefix)
+            || (!deleting
+                && (matches!(status.as_str(), "creating" | "missing")
+                    || !crate::session_worktrees::remove::is_real_dir_chain(root, &prefix)))
         {
             return Err(mode_error("MODE_ARTIFACT_WORKSPACE_UNAVAILABLE"));
         }

@@ -37,7 +37,7 @@ export function modeEntryDiagnostic(
   if (!catalog) return { errors: [], warnings: [] };
   if (entry.source !== "user" && !entry.customized && !entry.override) return { errors: [], warnings: [] };
   const diagnostic = catalog.diagnostics.find(
-    (item) => item.modeId === entry.id && (!entry.filePath || !item.filePath || item.filePath === entry.filePath),
+    (item) => item.modeId === entry.id && !item.errors.includes("MODE_PREFERENCE_INVALID") && (!entry.filePath || !item.filePath || item.filePath === entry.filePath),
   );
   return { errors: diagnostic?.errors ?? [], warnings: diagnostic?.warnings ?? [] };
 }

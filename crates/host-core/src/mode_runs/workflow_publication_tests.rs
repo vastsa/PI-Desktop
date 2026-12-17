@@ -99,6 +99,35 @@ fn interrupt(fx: &Fixture, run: &ModeRun, point: &str) {
 }
 
 #[test]
+fn missing_output_directory_explains_recovery_and_preserves_retry() {
+    let fx = fixture();
+    let draft = start(&fx, &approval_recipe());
+    interrupt(&fx, &draft, "before_commit");
+    let plan_dir = fx.workspace.join(format!("artifacts/{}/plan", draft.id));
+    let moved = fx.workspace.join("moved-plan");
+    fs::rename(&plan_dir, &moved).unwrap();
+    let fx = fx.restart();
+    let error = super::super::publication::recover_run(&fx.db, &draft.id)
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("MODE_ARTIFACT_WRITE:"), "{error}");
+    assert!(
+        error.contains("Restore the original output directory"),
+        "{error}"
+    );
+    assert!(
+        error.contains("artifacts/") && error.contains("/plan"),
+        "{error}"
+    );
+    assert!(!error.contains(&fx.workspace.display().to_string()));
+    assert!(!plan_dir.exists());
+    assert!(moved.join("1.md").exists());
+    fs::rename(moved, &plan_dir).unwrap();
+    super::super::publication::recover_run(&fx.db, &draft.id).unwrap();
+    assert!(!plan_dir.join("1.md").exists());
+}
+
+#[test]
 fn interrupted_stage_restores_prior_bytes_and_frees_revision_for_retry() {
     let fx = fixture();
     let draft = start(&fx, &approval_recipe());
@@ -227,4 +256,163 @@ fn interrupted_partial_batch_restores_only_the_published_output() {
         .workspace
         .join(format!("artifacts/{}/plan/1.md", run.id))
         .exists());
+}
+
+const PUBLICATION: &str = "modeOutputPublication.v1";
+const DISCARD: &str = "modeOutputDiscard.v1";
+
+fn pending(fx: &Fixture) -> i64 {
+    fx.db
+        .conn()
+        .query_row("SELECT count(*) FROM kv WHERE ns=?1", [DISCARD], |r| {
+            r.get(0)
+        })
+        .unwrap()
+}
+
+fn interrupted_note(fx: &Fixture, point: &str) -> (ModeRun, std::path::PathBuf) {
+    let run = start(fx, &approval_recipe());
+    let note = fx.workspace.join(&run.artifact_paths["note"]);
+    fs::create_dir_all(note.parent().unwrap()).unwrap();
+    fs::write(&note, "Original").unwrap();
+    interrupt(fx, &run, point);
+    assert_eq!(leftovers(&note).len(), 2);
+    (run, note)
+}
+
+#[test]
+fn deletion_discards_both_private_names_without_restoring_public_outputs() {
+    for point in ["committed", "before_commit", "partial"] {
+        let fx = fixture();
+        let (run, note) = interrupted_note(&fx, point);
+        let plan = fx.workspace.join(format!("artifacts/{}/plan/1.md", run.id));
+        if point == "before_commit" {
+            fs::remove_file(&note).unwrap();
+        }
+        if point == "partial" {
+            fs::remove_file(&note).unwrap();
+            fs::write(&note, "replacement").unwrap();
+        } else if point == "committed" {
+            fs::write(&note, "in-place edit").unwrap();
+        }
+        let visible = (fs::read(&note).ok(), fs::read(&plan).ok());
+        assert!(crate::sessions::delete_session(&fx.db, &run.session_id).unwrap());
+        assert!(leftovers(&note).is_empty() && leftovers(&plan).is_empty());
+        assert!(fx.db.kv_get(PUBLICATION, &run.id).unwrap().is_none());
+        assert_eq!(pending(&fx), 0);
+        let _fx = fx.restart();
+        assert_eq!((fs::read(&note).ok(), fs::read(&plan).ok()), visible);
+    }
+}
+
+#[test]
+fn deletion_retries_only_original_directories_after_restart() {
+    let fx = fixture();
+    let (run, note) = interrupted_note(&fx, "before_commit");
+    let offline = fx.workspace.with_file_name("offline");
+    fs::rename(&fx.workspace, &offline).unwrap();
+    let fx = fx.restart();
+    assert!(crate::sessions::delete_session(&fx.db, &run.session_id).unwrap());
+    assert!(fx.db.kv_get(PUBLICATION, &run.id).unwrap().is_none());
+    fs::create_dir_all(note.parent().unwrap()).unwrap();
+    let fx = fx.restart();
+    assert!(pending(&fx) > 0);
+    fs::rename(&fx.workspace, fx.workspace.with_file_name("another")).unwrap();
+    fs::rename(offline, &fx.workspace).unwrap();
+    let fx = fx.restart().restart();
+    assert!(leftovers(&note).is_empty());
+    assert_eq!(fs::read_to_string(note).unwrap(), "uncommitted");
+    assert_eq!(pending(&fx), 0);
+}
+
+#[test]
+fn deletion_rollback_preserves_recovery_and_other_sessions() {
+    let fx = fixture();
+    let (run, note) = interrupted_note(&fx, "before_commit");
+    let other = start(&fx, &approval_recipe());
+    assert!(crate::sessions::delete_session(&fx.db, &other.session_id).unwrap());
+    fx.db.conn().execute_batch("CREATE TEMP TRIGGER fail_delete AFTER DELETE ON sessions BEGIN SELECT RAISE(ABORT,'blocked'); END;").unwrap();
+    assert!(crate::sessions::delete_session(&fx.db, &run.session_id).is_err());
+    assert!(fx.db.kv_get(PUBLICATION, &run.id).unwrap().is_some());
+    assert_eq!(pending(&fx), 0);
+    assert_eq!(leftovers(&note).len(), 2);
+    let _fx = fx.restart();
+    assert_eq!(fs::read_to_string(note).unwrap(), "Original");
+}
+
+#[test]
+fn deletion_preserves_private_replacements_unregistered_names_and_redirected_targets() {
+    let fx = fixture();
+    let (run, note) = interrupted_note(&fx, "before_commit");
+    let unrelated = note.with_file_name(".workflow-00000000-0000-4000-8000-000000000001.tmp");
+    fs::write(&unrelated, "uncommitted").unwrap();
+    for path in leftovers(&note).into_iter().filter(|p| *p != unrelated) {
+        let bytes = fs::read(&path).unwrap();
+        fs::rename(
+            &path,
+            path.with_extension(format!(
+                "old-{}",
+                path.extension().unwrap().to_string_lossy()
+            )),
+        )
+        .unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let plan = fx.workspace.join(format!("artifacts/{}/plan/1.md", run.id));
+    let redirected = fx.workspace.join("elsewhere");
+    fs::rename(plan.parent().unwrap(), &redirected).unwrap();
+    let mut intent = fx.db.kv_get(PUBLICATION, &run.id).unwrap().unwrap();
+    intent["files"][1]["target"] = json!(fs::canonicalize(&redirected).unwrap().join("1.md"));
+    fx.db.kv_set(PUBLICATION, &run.id, &intent).unwrap();
+    assert!(crate::sessions::delete_session(&fx.db, &run.session_id).unwrap());
+    let _fx = fx.restart();
+    assert_eq!(leftovers(&note).len(), 5);
+    assert_eq!(leftovers(&redirected.join("1.md")).len(), 1);
+}
+
+#[test]
+fn deletion_retries_one_parent_without_revisiting_cleaned_names() {
+    let fx = fixture();
+    let (run, note) = interrupted_note(&fx, "before_commit");
+    let plan = fx.workspace.join(format!("artifacts/{}/plan/1.md", run.id));
+    let moved = fx.workspace.join("moved-plan");
+    fs::rename(plan.parent().unwrap(), &moved).unwrap();
+    let tmp = leftovers(&note)
+        .into_iter()
+        .find(|p| p.extension().unwrap() == "tmp")
+        .unwrap();
+    assert!(crate::sessions::delete_session(&fx.db, &run.session_id).unwrap());
+    assert_eq!(pending(&fx), 1);
+    assert!(leftovers(&note).is_empty());
+    assert!(!plan.parent().unwrap().exists());
+    fs::hard_link(&note, &tmp).unwrap();
+    fs::rename(moved, plan.parent().unwrap()).unwrap();
+    let fx = fx.restart();
+    assert_eq!(pending(&fx), 0);
+    assert!(tmp.exists());
+    assert!(leftovers(&plan).is_empty());
+    assert_eq!(fs::read_to_string(plan).unwrap(), "# Plan\nDraft");
+}
+
+#[test]
+fn deletion_supports_legacy_live_intents_but_never_adopts_orphans() {
+    let fx = fixture();
+    let (run, note) = interrupted_note(&fx, "before_commit");
+    let mut intent = fx.db.kv_get(PUBLICATION, &run.id).unwrap().unwrap();
+    intent.as_object_mut().unwrap().remove("root_id");
+    for file in intent["files"].as_array_mut().unwrap() {
+        for field in ["parent_id", "original_id", "staged_id"] {
+            file.as_object_mut().unwrap().remove(field);
+        }
+    }
+    fx.db.kv_set(PUBLICATION, &run.id, &intent).unwrap();
+    fx.db.kv_set(PUBLICATION, "historical", &intent).unwrap();
+    assert!(crate::sessions::delete_session(&fx.db, &run.session_id).unwrap());
+    assert!(leftovers(&note).is_empty());
+    let fx = fx.restart();
+    assert_eq!(
+        fx.db.kv_get(PUBLICATION, "historical").unwrap(),
+        Some(intent)
+    );
+    assert_eq!(pending(&fx), 0);
 }

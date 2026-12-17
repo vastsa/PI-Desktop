@@ -52,6 +52,7 @@ pub use policy::{
 };
 pub use return_mode::settle_return;
 pub(crate) use workflow::defer_interlude;
+pub(crate) use workflow::publication::SessionDeletion;
 pub use workflow::review_artifact;
 
 /// Mode ids are `^[a-z][a-z0-9-]{0,39}$`, shared with `MODE_ID_RE` in

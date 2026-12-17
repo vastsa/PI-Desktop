@@ -285,6 +285,11 @@ window.modeSwitchProbe = async () => {
     click(await waitFor(() => modeSwitch(id), "Switch missing: " + id));
     await waitFor(() => checked(modeSwitch(id)) === String(value), "Switch did not persist: " + id);
   };
+  const goal = await waitFor(() => modeSwitch("goal"), "Missing Goal switch");
+  const warning = () => goal.closest('[role="listitem"]').textContent.includes(t("modes.errors.preferenceInvalid"));
+  if (checked(goal) !== "false" || !warning()) throw new Error("Unreadable preference looks disabled");
+  await toggle("goal", true);
+  await waitFor(() => !warning(), "Repair did not clear preference warning");
   await toggle("plan", false);
   await toggle("sisyphus", false);
   let blockedCommand = false;
@@ -1128,6 +1133,7 @@ for (const [probe, title] of [
       "catalog-empty/mode.yaml": "name: catalog-empty\npermission: agent\nstages: {}\n",
       "catalog-two/mode.yaml": "version: 1\nid: catalog-two\nui: {icon: clipboard, overlays: []}\nentry: draft\nstages:\n  draft:\n    permission: inspect\n    prompt: Review the request.\n    next: {onPass: {stage: work, approval: none}}\n  work:\n    permission: work\n    prompt: Finish the request.\n",
     }, modes);
+    if (probe === "switch") await writeFixture({ ".availability/mode-goal.json": "tru" }, modes);
     if (probe === "override") await writeFixture({
       "goal/mode.md": OVERRIDE_GOAL, "plan/mode.md": INVALID_PLAN, "agent/mode.yaml": VERSIONED_AGENT,
     }, modes);

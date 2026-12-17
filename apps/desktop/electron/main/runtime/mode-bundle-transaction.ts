@@ -89,7 +89,7 @@ async function checkDirectory(path: string, expected: Identity): Promise<void> {
   if (!info || !sameEntry(info, expected)) throw invalid(`${basename(path)}: directory changed during bundle transaction`);
 }
 
-async function syncDirectory(path: string): Promise<void> {
+export async function syncDirectory(path: string): Promise<void> {
   // Node cannot open a directory handle for fsync on Windows. Atomic namespace
   // operations still survive process termination; power-loss durability is FS-specific.
   if (process.platform === "win32") return;

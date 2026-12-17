@@ -18,11 +18,17 @@ use super::{
 use crate::db::{now_ms, Database};
 use crate::mode_runs::artifacts;
 
+#[path = "workflow_discard.rs"]
+mod discard;
+pub(crate) use discard::SessionDeletion;
+
 const NS: &str = "modeOutputPublication.v1";
 
 #[derive(Serialize, Deserialize)]
 struct Intent {
     root: PathBuf,
+    #[serde(default)]
+    root_id: Option<String>,
     files: Vec<Entry>,
     committed: bool,
 }
@@ -35,6 +41,12 @@ struct Entry {
     target: PathBuf,
     before: Option<String>,
     after: String,
+    #[serde(default)]
+    parent_id: Option<String>,
+    #[serde(default)]
+    original_id: Option<String>,
+    #[serde(default)]
+    staged_id: Option<String>,
 }
 
 fn write_error(error: impl std::fmt::Display) -> anyhow::Error {
@@ -47,21 +59,22 @@ fn conflict() -> anyhow::Error {
     )
 }
 
+fn digest(mut file: &File) -> Result<String> {
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 16384];
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buffer).map_err(write_error)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok(hex::encode(hash.finalize()))
+}
+
 fn fingerprint(path: &Path) -> Result<Option<String>> {
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => {
-            let mut hash = Sha256::new();
-            let mut file = File::open(path).map_err(write_error)?;
-            let mut buffer = [0; 16384];
-            loop {
-                let n = std::io::Read::read(&mut file, &mut buffer).map_err(write_error)?;
-                if n == 0 {
-                    break;
-                }
-                hash.update(&buffer[..n]);
-            }
-            Ok(Some(hex::encode(hash.finalize())))
-        }
+        Ok(meta) if meta.is_file() => digest(&File::open(path).map_err(write_error)?).map(Some),
         Ok(_) => Err(mode_error("MODE_ARTIFACT_PATH")),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(write_error(e)),
@@ -103,16 +116,30 @@ impl Entry {
             parent.starts_with(root) && fs::canonicalize(parent)? == parent,
             conflict()
         );
+        if let Some(id) = &self.parent_id {
+            ensure!(discard::directory_id(parent)? == *id, conflict());
+        }
         Ok(())
     }
 
-    fn publish(&self, root: &Path, text: &str) -> Result<()> {
+    fn stage(&mut self, root: &Path, text: &str) -> Result<()> {
         self.verify_parent(root)?;
         let staged = self.sibling("tmp");
         let mut file = File::create_new(&staged).map_err(write_error)?;
         file.write_all(text.as_bytes()).map_err(write_error)?;
         file.sync_all().map_err(write_error)?;
-        drop(file);
+        self.staged_id = Some(discard::identity(&file).map_err(write_error)?);
+        Ok(())
+    }
+
+    fn publish(&self, root: &Path) -> Result<()> {
+        self.verify_parent(root)?;
+        let staged = self.sibling("tmp");
+        ensure!(
+            Some(discard::identity(&File::open(&staged)?)?) == self.staged_id
+                && fingerprint(&staged)?.as_ref() == Some(&self.after),
+            conflict()
+        );
         ensure!(fingerprint(&self.target)? == self.before, conflict());
         if self.before.is_some() {
             let backup = self.sibling("bak");
@@ -280,12 +307,27 @@ impl<'a> Batch<'a> {
                 id: id.clone(),
                 revision,
                 nonce: Uuid::new_v4(),
+                parent_id: Some(
+                    discard::directory_id(target.parent().ok_or_else(conflict)?)
+                        .map_err(write_error)?,
+                ),
+                original_id: before
+                    .as_ref()
+                    .map(|_| discard::identity(&File::open(&target)?))
+                    .transpose()
+                    .map_err(write_error)?,
+                staged_id: None,
                 target,
                 before,
                 after: hex::encode(Sha256::digest(text.as_bytes())),
             });
         }
         let intent = Intent {
+            root_id: if files.is_empty() {
+                None
+            } else {
+                Some(discard::directory_id(&root).map_err(write_error)?)
+            },
             root,
             files,
             committed: false,
@@ -300,12 +342,38 @@ impl<'a> Batch<'a> {
             )?;
             Some(guard)
         };
-        Ok(Self {
+        let mut batch = Self {
             db,
             run_id: run.id.clone(),
             intent,
             _durable: durable,
-        })
+        };
+        if !batch.intent.files.is_empty() {
+            // Journal names before creation, then persist their file identities
+            // before the stage transaction can move an original or publish.
+            let tx = Transaction::new_unchecked(db.conn(), TransactionBehavior::Immediate)?;
+            let initial = serde_json::to_string(&batch.intent)?;
+            ensure!(
+                tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM kv WHERE ns=?1 AND key=?2 AND value_json=?3)",
+                    params![NS, run.id, initial],
+                    |row| row.get::<_, bool>(0)
+                )?,
+                conflict()
+            );
+            for file in &mut batch.intent.files {
+                file.stage(
+                    &batch.intent.root,
+                    outputs.get(&file.id).ok_or_else(conflict)?,
+                )?;
+            }
+            tx.execute(
+                "UPDATE kv SET value_json=?3 WHERE ns=?1 AND key=?2",
+                params![NS, run.id, serde_json::to_string(&batch.intent)?],
+            )?;
+            tx.commit()?;
+        }
+        Ok(batch)
     }
 
     pub(super) fn check_revision(&self, id: &str, actual: i64) -> Result<()> {
@@ -334,10 +402,8 @@ impl<'a> Batch<'a> {
         )?;
         ensure!(changed == 1, conflict());
         for file in &self.intent.files {
-            file.publish(
-                &self.intent.root,
-                outputs.get(&file.id).ok_or_else(conflict)?,
-            )?;
+            ensure!(outputs.contains_key(&file.id), conflict());
+            file.publish(&self.intent.root)?;
         }
         Ok(())
     }
@@ -368,13 +434,20 @@ pub(in crate::mode_runs) fn recover_run(db: &Database, id: &str) -> Result<()> {
     for file in intent.files.iter().rev() {
         let path = relative(&run, &snapshot.definition, &file.id, file.revision)?;
         ensure!(snapshot::valid_artifact_path(&path), conflict());
-        file.verify_parent(&root)?;
-        let expected = root.join(path);
+        let expected = root.join(&path);
+        let directory_error = || {
+            let directory = path.rsplit_once('/').map_or(".", |(dir, _)| dir);
+            write_error(format!(
+                "Cannot verify workflow output directory '{directory}'. Restore the original output directory and its contents, then retry. Keep any backups."
+            ))
+        };
+        file.verify_parent(&root).map_err(|_| directory_error())?;
         ensure!(
-            fs::canonicalize(expected.parent().ok_or_else(conflict)?)?
+            fs::canonicalize(expected.parent().ok_or_else(conflict)?)
+                .map_err(|_| directory_error())?
                 .join(expected.file_name().ok_or_else(conflict)?)
                 == file.target,
-            conflict()
+            directory_error()
         );
         file.reconcile(intent.committed)?;
     }
@@ -384,9 +457,10 @@ pub(in crate::mode_runs) fn recover_run(db: &Database, id: &str) -> Result<()> {
 }
 
 pub(in crate::mode_runs) fn recover_all(db: &Database) -> Result<()> {
+    discard::retry_all(db)?;
     let ids = db
         .conn()
-        .prepare("SELECT key FROM kv WHERE ns=?1")?
+        .prepare("SELECT key FROM kv JOIN mode_runs ON mode_runs.id=kv.key WHERE ns=?1")?
         .query_map([NS], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for id in ids {

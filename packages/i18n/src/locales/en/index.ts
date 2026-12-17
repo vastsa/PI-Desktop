@@ -1088,6 +1088,7 @@ deleteRunningSessionBlocked: "Stop the running session before deleting it.",
       "roundCurrentLimited": "Round {{current}} / {{max}}",
     },
     errors: {
+      preferenceInvalid: "Cannot read mode switch setting",
       runActive: "A mode run is active in this chat. Stop it before switching to another staged mode.",
       notFound: "This mode is not available. Check it in Settings → Modes.",
       definitionInvalid: "The mode definition has errors:",

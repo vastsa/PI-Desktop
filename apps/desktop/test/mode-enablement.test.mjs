@@ -56,8 +56,12 @@ test("unreadable preference fails closed for its id, even with an older cached c
   await set("agent", true);
   await writeFile(join(dir, ".availability", "mode-agent.json"), "{}");
   await assert.rejects(catalog.snapshotFor("agent"), { errorCode: "MODE_PREFERENCE_INVALID" });
-  assert.deepEqual(pickerModeCycle(await catalog.catalog()), ["plan", "goal", "review"]);
+  const broken = await catalog.catalog();
+  assert.deepEqual(pickerModeCycle(broken), ["plan", "goal", "review"]);
+  assert.ok(broken.diagnostics.some(d => d.modeId === "agent" && d.errors.includes("MODE_PREFERENCE_INVALID")));
+  await assert.rejects(catalog.assertAvailability("agent"), { errorCode: "MODE_PREFERENCE_INVALID" });
   await set("agent", true);
+  assert.equal((await catalog.catalog()).diagnostics.some(d => d.modeId === "agent"), false);
   assert.equal(await catalog.snapshotFor("agent"), undefined);
 });
 

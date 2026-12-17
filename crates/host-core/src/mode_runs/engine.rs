@@ -681,7 +681,9 @@ pub(crate) fn control_in(conn: &Connection, params: ControlParams) -> Result<Con
     ) {
         return super::handoff::yield_run(conn, run, &snapshot, params.action);
     }
-    if composed && run.active_turn_id.is_some() && super::handoff::draining(conn, &run.id)? {
+    let draining =
+        composed && run.active_turn_id.is_some() && super::handoff::draining(conn, &run.id)?;
+    if draining && !(params.action == ControlAction::Stop && run.state == RunState::Paused) {
         return Err(mode_error("MODE_TURN_ACTIVE"));
     }
     let replacing = params.action == ControlAction::Replace;
@@ -751,10 +753,12 @@ pub(crate) fn control_in(conn: &Connection, params: ControlParams) -> Result<Con
             _ => return Ok(unchanged(run)),
         },
         ControlAction::Stop | ControlAction::Remove | ControlAction::Replace => {
-            if matches!(
-                run.nested_kind,
-                Some(NestedKind::Staged | NestedKind::Single)
-            ) {
+            if draining
+                || matches!(
+                    run.nested_kind,
+                    Some(NestedKind::Staged | NestedKind::Single)
+                )
+            {
                 // The closed run retains its own final usage claim, not execution.
                 close_run(&mut run, RunState::Stopped);
                 run.pending_gate = None;

@@ -76,6 +76,26 @@ fn pair(fx: &Fixture, action: ControlAction) -> (ModeRun, ModeRun) {
 }
 
 #[test]
+fn exhausted_interrupt_stops_but_preserves_the_exact_turn_for_final_accounting() {
+    let fx = fixture();
+    let sid = session(&fx, "agent");
+    let goal = start_goal(&fx, &sid, true);
+    let paused = command(&fx, &goal, ControlAction::Interrupt).run;
+    let stopped = command(&fx, &paused, ControlAction::Stop).run;
+    assert_eq!(stopped.state, RunState::Stopped);
+    assert_eq!(stopped.active_turn_id.as_deref(), Some("goal-turn"));
+    assert!(open_run(&fx.db, &sid).unwrap().is_none());
+    let end = settle(&fx, &stopped, "goal-turn", TurnOutcome::Aborted);
+    assert!(!end.continue_run);
+    assert_eq!(end.run.state, RunState::Stopped);
+    assert!(end.run.active_turn_id.is_none());
+    assert_eq!(end.run.tokens_used, 100);
+    assert!(!settle(&fx, &stopped, "goal-turn", TurnOutcome::Aborted).changed);
+    configure(&fx.db, &sid, "plan", None).unwrap();
+    assert!(start_plan(&fx, &sid, "next-queued-turn").is_ok());
+}
+
+#[test]
 fn a_terminal_goal_does_not_qualify_for_the_stage_transition_handoff() {
     let fx = fixture();
     let sid = session(&fx, "agent");

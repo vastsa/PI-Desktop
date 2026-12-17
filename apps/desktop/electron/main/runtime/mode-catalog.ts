@@ -202,6 +202,7 @@ export function createModeCatalogService(options: {
       return {
         ...entry,
         enabled: !entry.reserved && isModeId(entry.id) && await switches.enabled(entry.id).catch((error: unknown) => {
+          diagnostics.push({ modeId: entry.id, errors: ["MODE_PREFERENCE_INVALID"], warnings: [] });
           options.logger?.app("settings", "warn", "mode availability unreadable", { data: String(error) });
           return false;
         }),

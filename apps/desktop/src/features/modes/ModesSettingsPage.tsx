@@ -556,6 +556,10 @@ export function ModesSettingsPage() {
                         )}
                         {override && <ModeOverrideCompareButton entry={override} disabled={controlsDisabled}
                           onClick={() => setCompareId(entry.id)} />}
+                        {!entry.reserved && catalog?.diagnostics.some((item) =>
+                          item.modeId === entry.id && item.errors.includes("MODE_PREFERENCE_INVALID")) && (
+                          <Badge tone="error">{t("modes.errors.preferenceInvalid")}</Badge>
+                        )}
                         {!entry.reserved && <ModeEnabledToggle entry={entry} disabled={controlsDisabled} />}
                       </div>
                     );

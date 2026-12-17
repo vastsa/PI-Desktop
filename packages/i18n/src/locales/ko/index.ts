@@ -1078,6 +1078,7 @@ export const ko = {
       "roundCurrentLimited": "{{current}} / {{max}} 라운드",
     },
     errors: {
+      preferenceInvalid: "모드 활성화 설정을 읽을 수 없습니다",
       runActive: "이 대화에서 모드 실행이 진행 중입니다. 다른 단계형 모드로 전환하기 전에 중지하세요.",
       notFound: "이 모드를 사용할 수 없습니다. 설정 → 모드에서 확인하세요.",
       definitionInvalid: "모드 정의에 오류가 있습니다:",

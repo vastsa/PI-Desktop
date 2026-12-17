@@ -1220,6 +1220,14 @@ The workflow owns three cascading child tables:
 - `mode_workflow_handoffs` keys declared handoff text by `(run_id, turn_id)`
   and stores its positive `round` and `content` (1–8,192 UTF-8 bytes).
 
+The private `modeOutputPublication.v1` journal in `kv` is keyed by run ID.
+New records include optional filesystem identities in addition to paths,
+nonces and digests. Permanent deletion atomically replaces outstanding
+publication intents with `modeOutputDiscard.v1` cleanup records for registered
+private files only. After commit and on startup the Host verifies ownership
+before unlinking temporary and backup names. Cleanup never restores public
+outputs or scans a workspace. It does not store artifact bodies.
+
 ### 4.6e session_goal_state — legacy session-level Goal checkpoints
 
 `session_goal_state` is separate from both composed workflow state and the

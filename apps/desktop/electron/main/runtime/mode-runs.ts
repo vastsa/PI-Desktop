@@ -26,6 +26,7 @@ import type {
   ModeTurnOrigin,
   ModeUpdateRequest,
 } from "@pi-desktop/shared";
+import { completeModeInterrupt, createInterruptDrain, type TurnClaim } from "./mode-interrupt-recovery";
 import { createContinuationScheduler, ownsContinuation } from "./mode-continuation-retry";
 import { hasModeStageTransition } from "@pi-desktop/shared";
 import type { ModeCatalogService } from "./mode-catalog";
@@ -125,8 +126,9 @@ export function createModeRunCoordinator(deps: {
   wakeQueue?: (sessionId: string) => void;
   onContinuationExhausted?: (run: ModeRun) => void;
   /** Interrupts the session's active turn (run Stop). */
-  abortTurn: (sessionId: string, turnId: string) => Promise<void>;
-  waitForTurnSettlement: (sessionId: string, turnId: string) => Promise<void>;
+  abortTurn: (sessionId: string, turnId: string) => Promise<boolean | void>;
+  interruptedTurnIdle: (sessionId: string, turnId: string) => Promise<boolean>;
+  waitForTurnSettlement: (sessionId: string, turnId: string, signal?: AbortSignal) => Promise<void>;
   /**
    * Tells the runtime running `turnId` that its run changed under it: `closeout`
    * after Pause (wrap up within a few model requests), `release` after Remove
@@ -137,7 +139,8 @@ export function createModeRunCoordinator(deps: {
   isQuitting: () => boolean;
 }) {
   /** Durable turn id → the run it holds a claim on. */
-  const turnRuns = new Map<string, { sessionId: string; runId: string }>();
+  const turnRuns = new Map<string, TurnClaim>();
+  const drain = createInterruptDrain(deps);
   const scheduler = createContinuationScheduler({
     getHost: deps.getHost, isQuitting: deps.isQuitting,
     warn: (sessionId, data) => deps.logger.app("session", "warn", "mode continuation was not started", { sessionId, data }),
@@ -239,7 +242,7 @@ export function createModeRunCoordinator(deps: {
     },
     async queuedTurnDisposition(sessionId: string, ordinaryDesktopInput: boolean, queuedStaged?: boolean): Promise<"dispatch" | "hold" | "interlude"> {
       const { run } = await this.get(sessionId);
-      if (transitionsInFlight.has(sessionId) || scheduler.retrying(sessionId)) return "hold";
+      if (transitionsInFlight.has(sessionId) || scheduler.retrying(sessionId) || drain.pending(sessionId)) return "hold";
       const boundary = stageBoundary(sessionId, run);
       if (run?.workflowDecision || run?.activeTurnId) return "hold";
       if (returning.has(sessionId)) {
@@ -481,7 +484,7 @@ export function createModeRunCoordinator(deps: {
         return;
       }
       turnRuns.delete(turnId);
-      await transition(sessionId, "host", () => host().call<ModeSettleResult>("modes.settleTurn", {
+      const settle = () => host().call<ModeSettleResult>("modes.settleTurn", {
         sessionId,
         runId: entry.runId,
         turnId,
@@ -489,7 +492,10 @@ export function createModeRunCoordinator(deps: {
         outcome: end.reason,
         ...(end.reason === "error" && end.errorCode ? { error: end.errorCode } : {}),
         ...(end.reason === "completed" && end.workflowHandoff ? { handoff: end.workflowHandoff } : {}),
-      }));
+      });
+      entry.retrySettlement = settle;
+      await transition(sessionId, "host", settle);
+      entry.retrySettlement = undefined;
     },
 
     async get(sessionId: string): Promise<ModeRunResult> {
@@ -501,15 +507,24 @@ export function createModeRunCoordinator(deps: {
     },
 
     async control(request: ModeControlRequest): Promise<ModeSettleResult> {
-      const active = [...turnRuns.entries()].find(([, entry]) => entry.sessionId === request.sessionId && entry.runId === request.runId);
-      const result = await host().call<ModeControlResult>("modes.control", request);
+      // Capture the displaced Plan too: its finalizer can run before the control response.
+      const claims = new Map([...turnRuns].filter(([, entry]) => entry.sessionId === request.sessionId));
+      const active = [...claims].find(([, entry]) => entry.runId === request.runId);
+      const caller = host();
+      const result = await caller.call<ModeControlResult>("modes.control", request);
       if (result.run?.state !== "running" && result.run?.id === request.runId) scheduler.cancel(request.sessionId, request.runId);
-      if (request.action === "pauseAfterTurn" || request.action === "interrupt" || result.interruptTurnId) {
-        const turnId = result.interruptTurnId ?? result.run?.activeTurnId;
-        if (turnId) {
-          if (result.interruptTurnId) await deps.abortTurn(request.sessionId, turnId);
-          await deps.waitForTurnSettlement(request.sessionId, turnId);
+      if (result.interruptTurnId && result.run) {
+        const { run, interruptTurnId } = result;
+        const settled = await transition(request.sessionId, "approval", () =>
+          completeModeInterrupt(deps, caller, result, run, interruptTurnId, claims.get(interruptTurnId)));
+        if (!settled.continue && !deps.isQuitting() && deps.getHost() === caller) {
+          if (settled.run?.state === "stopped" && settled.run.id === run.id) drain.watch(request.sessionId, interruptTurnId);
+          else deps.wakeQueue?.(request.sessionId);
         }
+        return settled;
+      }
+      if ((request.action === "pauseAfterTurn" || request.action === "interrupt") && result.run?.activeTurnId) {
+        await deps.waitForTurnSettlement(request.sessionId, result.run.activeTurnId);
       }
       const warn = (message: string) => (error: unknown) => {
         deps.logger.app("session", "warn", message, { sessionId: request.sessionId, data: String(error) });

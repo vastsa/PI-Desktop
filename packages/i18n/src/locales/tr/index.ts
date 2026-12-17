@@ -1079,6 +1079,7 @@ export const tr = {
       "roundCurrentLimited": "{{current}} / {{max}}. tur",
     },
     errors: {
+      preferenceInvalid: "Mod ayarı okunamıyor",
       runActive: "Bu sohbette etkin bir mod çalışması var. Başka bir aşamalı moda geçmeden önce durdurun.",
       notFound: "Bu mod kullanılamıyor. Ayarlar → Modlar bölümünden kontrol edin.",
       definitionInvalid: "Mod tanımında hatalar var:",

@@ -166,6 +166,7 @@ export function modeRunRounds(run: Pick<ModeRun, "roundsCompleted" | "maxTurns">
 }
 
 const MODE_ERROR_KEYS: Record<string, string> = {
+  MODE_PREFERENCE_INVALID: "modes.errors.preferenceInvalid",
   MODE_RUN_ACTIVE: "modes.errors.runActive",
   MODE_NOT_FOUND: "modes.errors.notFound",
   MODE_DEFINITION_INVALID: "modes.errors.definitionInvalid",

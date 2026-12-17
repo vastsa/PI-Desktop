@@ -1072,6 +1072,7 @@ export const fr = {
       "roundCurrentLimited": "Tour {{current}} / {{max}}",
     },
     "errors": {
+      preferenceInvalid: "État du mode illisible",
       "runActive": "Une exécution de mode est active dans cette conversation. Arrêtez-la avant de passer à un autre mode par étapes.",
       "notFound": "Ce mode n'est pas disponible. Vérifiez-le dans Paramètres → Modes.",
       "definitionInvalid": "La définition du mode contient des erreurs :",

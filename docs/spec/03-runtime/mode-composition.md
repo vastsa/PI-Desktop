@@ -37,6 +37,15 @@ approval. On exhaustion, stop the exact run by revision, notify the user and
 wake the session queue. A stopped child does not auto-resume its parent.
 This does not retry errors in an executing turn or change provider retries.
 
+An explicit handoff with an interrupt target is different: keep queued input
+held until the exact displaced turn settles. After an ambiguous abort, check
+runtime ownership and repair failed accounting with the original turn ID and
+usage. Retry after 1, 3 and 5 seconds, with a 30-second overall deadline.
+On exhaustion, stop only the unchanged target by revision, without a recovery
+prompt. Wake the queue through normal admission; live work still holds it.
+A late settlement may account usage once, never restart the stopped task.
+Waiting voluntarily for a turn to finish has no such interruption deadline.
+
 A local session admits up to ten waiting messages across all modes. Normal
 queue entries remember their selected mode ID and whether a route targets a
 stage (including a self-transition). Selecting another mode cannot retarget
@@ -86,6 +95,8 @@ into the shipped recipe. The original files remain available for switching back.
 The choice survives restart, is independent of enablement, and applies to new
 work. Existing claimed workflows retain their snapshots and pending approvals.
 Changing reviewed files requires a fresh confirmation.
+
+An unreadable enablement preference blocks new use of that mode. Settings distinguishes the read error from an intentional opt-out and allows an explicit switch change to repair it.
 
 For example, a saved Goal with `maxTurns: 2` still starts with two rounds:
 
@@ -235,6 +246,15 @@ Use `inputs: [request, objective, history, 'approved:plan', 'artifact:notes']` o
 Stage `objective` can bind the original request, a working artifact, an approved snapshot, or `{text: ...}`. Bind at initial entry or on a change of stage, not on a self-transition or resume. No declaration inherits the current objective. The original request stays immutable.
 
 For composed file outputs the Host records a private publication intent before changing files. The commit marker shares the stage transaction. At startup and before reuse, undo uncommitted outputs and retain committed outputs. Only recover recorded destinations in the original workspace, checked against the frozen definition. Do not scan for orphan backups. If ownership is uncertain or the workspace is unavailable, keep the intent for retry and block the affected run rather than overwrite edits or fail startup. Publication requires same-directory hard links; unsupported volumes fail the submission. This is process-crash recovery, not isolation from concurrent readers or a guarantee against storage failure.
+
+If the output directory cannot be verified during recovery, identify the workspace-relative directory and ask the user to restore it before retrying.
+
+Permanent session deletion discards pending publication rather than rolling
+back user-visible files. After the deletion commits, silently remove the
+registered private temporary and backup names, including an original backup.
+Do not change the public output, scan the directory, or remove replacements.
+Retry verified private cleanup at startup if the workspace was offline. A
+failed deletion retains the original recovery intent.
 
 Global and stage budgets apply together. Omitted composition limits are unlimited. Revisiting a stage retains its cumulative usage. Tokens belong to the stage that executed the turn, even when a later stage is already selected. A technical failure or blocked report is not an automatic retry.
 Run controls edit the global budget. A submitted immutable artifact still restricts user changes to scope; a declared stage transition can bind the approved objective.

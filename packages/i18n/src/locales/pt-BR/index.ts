@@ -1070,6 +1070,7 @@ export const ptBR = {
       "roundCurrentLimited": "Rodada {{current}} / {{max}}",
     },
     errors: {
+      preferenceInvalid: "Não foi possível ler a ativação do modo",
       runActive: "Há uma execução de modo ativa nesta conversa. Pare-a antes de mudar para outro modo em etapas.",
       notFound: "Este modo não está disponível. Verifique em Configurações → Modos.",
       definitionInvalid: "A definição do modo tem erros:",

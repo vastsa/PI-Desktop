@@ -1,7 +1,7 @@
 /** Disk ownership and link checks for the mode catalog (issue #2544). */
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
-import { mkdir, open, opendir, rename, rmdir, unlink } from "node:fs/promises";
+import { link, mkdir, open, opendir, rename, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   MODE_BUNDLE_FILE,
@@ -29,7 +29,7 @@ import {
   isInsideDirectory, readModeBytes, referencePath, resolveBundleReference,
   sameEntry, sameVersion, statIfPresent, type ModeBundleError,
 } from "./mode-bundle-files";
-import { ModeBundleRecoveryError, transactModeBundle, withRecoveredMode, type BundleChange } from "./mode-bundle-transaction";
+import { ModeBundleRecoveryError, syncDirectory, transactModeBundle, withRecoveredMode, type BundleChange } from "./mode-bundle-transaction";
 
 export { inspectModeDirectory, isInsideDirectory, resolveBundleReference, type ModeBundleError } from "./mode-bundle-files";
 
@@ -253,38 +253,65 @@ async function assertUnchanged(target: FileTarget): Promise<void> {
   if (current || target.before) throw invalid(`${target.reference}: changed since it was checked`);
 }
 
-/** Replace only a checked file. Open new files exclusively so a late arrival cannot be clobbered. */
+async function syncPublishedDirectory(parent: string): Promise<void> {
+  try {
+    await syncDirectory(parent);
+  } catch (error) {
+    // Publication already succeeded. Keep the file in the copy rollback list.
+    console.warn("Could not sync mode directory after publication", code(error));
+  }
+}
+
+/** Stage both paths; link publishes a new name without replacing a late arrival. */
 async function writeModeFile(target: FileTarget, content: string | Buffer, mode = 0o666): Promise<FileTarget> {
   await assertUnchanged(target);
   const parent = dirname(target.path);
   await mkdir(parent, { recursive: true });
   const parentInfo = await inspectModeDirectory(parent);
   if (!parentInfo) throw invalid(`${target.reference}: parent directory disappeared`);
-  const stagedPath = target.before ? join(parent, `.${randomUUID()}.tmp`) : target.path;
+  const stagedPath = join(parent, `.${randomUUID()}.tmp`);
   const handle = await open(stagedPath, "wx", (target.before?.mode ?? mode) & 0o777);
   let written: Stats | undefined;
+  let renamed = false;
+  let staged: Stats | undefined;
   try {
     try {
       written = await handle.stat();
       const currentParent = await inspectModeDirectory(parent);
       if (!currentParent || !sameEntry(parentInfo, currentParent)) throw invalid(`${target.reference}: parent directory changed`);
       await handle.writeFile(content);
+      await handle.sync();
       written = await handle.stat();
     } finally {
       await handle.close();
     }
+    const currentParent = await inspectModeDirectory(parent);
+    if (!currentParent || !sameEntry(parentInfo, currentParent)) throw invalid(`${target.reference}: parent directory changed`);
+    staged = await inspectModeFile(stagedPath);
+    if (!staged || !sameEntry(staged, written) || staged.size !== written.size) throw invalid(`${target.reference}: staged file changed`);
+    await assertUnchanged(target);
     if (target.before) {
-      await assertUnchanged(target);
       await rename(stagedPath, target.path);
+      renamed = true;
+    } else {
+      await link(stagedPath, target.path);
     }
-    return { ...target, before: written };
-  } catch (error) {
-    if (written && await inspectModeDirectory(parent)) {
-      const current = await statIfPresent(stagedPath);
-      if (current && sameEntry(current, written)) await unlink(stagedPath);
+  } finally {
+    if (!renamed && written) {
+      const currentParent = await inspectModeDirectory(parent);
+      if (currentParent && sameEntry(parentInfo, currentParent)) {
+        const current = await statIfPresent(stagedPath);
+        if (current && sameEntry(current, written)) await unlink(stagedPath);
+      }
     }
-    throw error;
   }
+  // Linking and unlinking change ctime. Rollback needs the published version.
+  const published = await inspectModeFile(target.path);
+  if (!published || !sameEntry(published, staged) || published.size !== staged.size || published.mtimeMs !== staged.mtimeMs) {
+    throw invalid(`${target.reference}: published file changed`);
+  }
+  await syncPublishedDirectory(parent);
+  return { ...target, before: published };
 }
 
 /** Catalog-owned metadata, subject to the same path/link checks as documents. */

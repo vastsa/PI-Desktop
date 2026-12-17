@@ -1073,6 +1073,7 @@ deleteRunningSessionBlocked: "請先停止執行中的會話，再刪除它。",
       "roundCurrentLimited": "第 {{current}} 輪 / 共 {{max}} 輪",
     },
     errors: {
+      preferenceInvalid: "無法讀取模式開關設定",
       runActive: "此對話中有進行中的模式執行。切換到其他分階段模式前，請先停止它。",
       notFound: "此模式無法使用。請在「設定 → 模式」中檢查。",
       definitionInvalid: "模式定義有錯誤：",

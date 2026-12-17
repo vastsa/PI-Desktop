@@ -1072,6 +1072,7 @@ export const de = {
       "roundCurrentLimited": "Runde {{current}} / {{max}}",
     },
     "errors": {
+      preferenceInvalid: "Modusschalter nicht lesbar",
       "runActive": "In diesem Chat läuft ein Modus. Stoppe ihn, bevor du zu einem anderen Modus mit Phasen wechselst.",
       "notFound": "Dieser Modus ist nicht verfügbar. Prüfe ihn unter Einstellungen → Modi.",
       "definitionInvalid": "Die Modusdefinition enthält Fehler:",

@@ -17,7 +17,7 @@ export type ModeServices = {
 
 export function createModeServices(deps: {
   getHost: () => HostProcess | null;
-  waitForTurnSettlement: (sessionId: string, turnId: string) => Promise<void>;
+  waitForTurnSettlement: (sessionId: string, turnId: string, signal?: AbortSignal) => Promise<void>;
   getAgentHostBridge: () => AgentHostBridge | null;
   getSidecar: () => { call<T = unknown>(method: string, params?: unknown): Promise<T> } | null;
   sendToRenderer: (channel: string, payload: unknown) => void;
@@ -52,7 +52,19 @@ export function createModeServices(deps: {
       const bridge = deps.getAgentHostBridge();
       if (!bridge) throw new Error("agent host unavailable");
       // Mode claims, like collaboration receipts, hold durable IDs, not queue IDs.
-      await bridge.interruptSessionMessage(sessionId, turnId);
+      if (await bridge.interruptSessionMessage(sessionId, turnId)) return true;
+      // Main may have finalized in a failed abort's finally block. The sidecar
+      // independently checks this exact turn ID before cancelling anything.
+      const sidecar = deps.getSidecar();
+      if (!sidecar) return false;
+      const reply = await sidecar.call<{ ok: boolean }>("agent.abort", { sessionId, turnId });
+      return reply.ok && sidecar === deps.getSidecar();
+    },
+    interruptedTurnIdle: async (sessionId) => {
+      const sidecar = deps.getSidecar();
+      if (!sidecar) return false;
+      const { status } = await sidecar.call<{ status: { isRunning: boolean } }>("agent.getStatus", { sessionId });
+      return sidecar === deps.getSidecar() && status.isRunning === false;
     },
     notifyTurn: async (sessionId, turnId, notice) => {
       const sidecar = deps.getSidecar();

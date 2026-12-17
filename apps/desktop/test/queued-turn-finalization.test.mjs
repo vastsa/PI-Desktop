@@ -20,7 +20,7 @@ const { createSessionCoordination } = await import(
 const { createAgentHostBridge } = await import(
   "../electron/main/agent-host-bridge.ts"
 );
-const { isQueuedPlanInterlude } = await import("../electron/main/runtime/mode-runs.ts");
+const { createModeRunCoordinator, isQueuedPlanInterlude, queuedModeSelection } = await import("../electron/main/runtime/mode-runs.ts");
 const { IPC } = await import("@pi-desktop/shared");
 
 function deferred() {
@@ -529,6 +529,47 @@ test("a turn whose session moved on releases its waiters and its cancellation lo
   );
 });
 
+for (const failure of ["declined", "threw"]) {
+  test(`Send now (${failure}) preserves queue order and dispatches each captured mode once`, async () => {
+    const f = fixture();
+    const { queue } = f.bridge;
+    const inputs = ["first", "middle", "last"].map((content) => ({
+      sessionId: SESSION, content, queuedModeId: `custom-${content}`, queuedStaged: false,
+    }));
+    const ids = [];
+    for (const input of inputs) ids.push((await queue.push(input)).id);
+    const before = structuredClone(queue.list(SESSION));
+    const persisted = structuredClone([...f.persistedQueue.values()]);
+    const attempts = [];
+    const delivery = queue.deliverNow(SESSION, ids[1], async (entry) => {
+      attempts.push([entry.id, entry.queuedModeId]);
+      if (failure === "threw") throw new Error("Immediate delivery failed");
+      return { accepted: false, turnId: FIRST_TURN };
+    });
+    if (failure === "threw") await assert.rejects(delivery, /Immediate delivery failed/);
+    else assert.equal((await delivery).accepted, false);
+
+    assert.deepEqual(attempts, [[ids[1], inputs[1].queuedModeId]]);
+    assert.deepEqual(queue.list(SESSION), before);
+    assert.deepEqual([...f.persistedQueue.values()], persisted);
+    assert.deepEqual(f.prompts, []);
+
+    // Settle the original turn and all three follow-ups, including the last
+    // one so an accidental duplicate would also get a chance to dispatch.
+    for (let i = 0; i <= inputs.length; i++) {
+      const pending = f.finish();
+      await setImmediate();
+      f.writes[i].resolve({ ok: true });
+      await pending;
+      await setImmediate();
+      assert.deepEqual(f.prompts.map(({ content }) => content), inputs.slice(0, i + 1).map(({ content }) => content));
+      assert.deepEqual(queue.list(SESSION).map(({ id }) => id), ids.slice(i + 1));
+      assert.deepEqual([...f.persistedQueue.keys()], ids.slice(i + 1));
+    }
+    assert.deepEqual(f.prompts.map(queuedModeSelection), inputs.map(({ queuedModeId, queuedStaged }) => ({ queuedModeId, queuedStaged })));
+  });
+}
+
 test("a promoted queue resumes even when no terminal event reaches Agent Host", async () => {
   const f = fixture();
   await f.bridge.queue.push({ sessionId: SESSION, content: "promoted follow-up" });
@@ -567,6 +608,46 @@ test("a stalled turn that main finalized never blocks the queue after a restart 
   // own turn map, and Agent Host must not keep a settled turn active.
   assert.equal(f.coordination.isActiveTurn(SESSION, FIRST_TURN), false);
   assert.deepEqual(f.prompts.map((prompt) => prompt.content), ["waiting follow-up"]);
+});
+
+test("an exhausted Plan interrupt stops the parked Goal, then admits exactly the queue head after release", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture({ queuedTurnDisposition: (...args) => runs.queuedTurnDisposition(...args) });
+  const goal = { id: "parked", sessionId: SESSION, modeId: "goal", revision: 8, state: "running", composition: {} };
+  let open = goal;
+  const host = { async call(method, params) {
+    if (method === "modes.get") return { run: open };
+    assert.equal(method, "modes.control");
+    if (params.action === "resume") return { run: goal, interruptTurnId: FIRST_TURN, continue: true };
+    assert.deepEqual(params, { sessionId: SESSION, runId: goal.id, action: "stop", expectedRevision: 8 });
+    open = null;
+    return { run: { ...goal, state: "stopped" }, continue: false };
+  } };
+  const runs = createModeRunCoordinator({
+    getHost: () => host, isQuitting: () => false, logger: { app() {} },
+    waitForTurnSettlement: f.coordination.waitForTurnSettlement,
+    interruptedTurnIdle: async () => true,
+    wakeQueue: id => f.bridge.agentHost.kick(id, true),
+    abortTurn: async () => true,
+    startContinuation: async () => assert.fail("stopped Goal must not resume"),
+  });
+  const first = await f.bridge.queue.push({ sessionId: SESSION, content: "queued first" });
+  const second = await f.bridge.queue.push({ sessionId: SESSION, content: "queued second" });
+  const pending = runs.control({ sessionId: SESSION, runId: goal.id, expectedRevision: 7, action: "resume" });
+  await setImmediate();
+  assert.equal(f.coordination.turnSettlements.size, 1);
+  t.mock.timers.tick(30000);
+  assert.equal((await pending).run.state, "stopped");
+  assert.equal(f.coordination.turnSettlements.size, 0);
+  assert.deepEqual(f.prompts, []);
+  assert.deepEqual([...f.persistedQueue.keys()], [first.id, second.id]);
+  const ending = f.finish("aborted", { deliverTerminal: false });
+  await setImmediate();
+  f.writes[0].resolve({ ok: true });
+  await ending;
+  await setImmediate();
+  assert.deepEqual(f.prompts.map(item => item.content), ["queued first"]);
+  assert.deepEqual([...f.persistedQueue.keys()], [second.id]);
 });
 
 test("queued Goal waits for mode settlement and retains its explicit startup identity", async () => {

@@ -1071,6 +1071,7 @@ export const es = {
       "roundCurrentLimited": "Ronda {{current}} / {{max}}",
     },
     "errors": {
+      preferenceInvalid: "No se puede leer el estado del modo",
       "runActive": "Hay una ejecución de modo activa en este chat. Detenla antes de cambiar a otro modo por etapas.",
       "notFound": "Este modo no está disponible. Revísalo en Configuración → Modos.",
       "definitionInvalid": "La definición del modo tiene errores:",

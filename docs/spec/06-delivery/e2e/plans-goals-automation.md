@@ -29,6 +29,8 @@
   1. Exit after publishing only the working file, then repeat with revision 1 also published. Reopen before retrying and check that prior bytes or absence are restored and revision 1 can be submitted again.
   2. Exit after commit but before cleanup. Edit the working file, reopen twice and check that the new revision and user edits survive.
   3. Take the workspace offline, run another workflow and restore access. Separately edit or replace an uncommitted file and verify that recovery preserves it and its backup.
+  4. Move the output directory after interruption. Check the recovery hint, restore the directory and retry without losing the original intent.
+  5. Permanently delete a session after an interrupted publication. Check that only its registered temporary and backup files disappear, without a prompt. Repeat offline and reopen after reconnecting. Check that user edits, unrelated files and other sessions survive, and a failed delete leaves recovery intact.
 
 ## E2E-MODE-composed-handoff
 
@@ -47,6 +49,7 @@
 5. While Goal runs, enqueue staged `aaa`, then attempt another staged send. Expect a notice, unchanged draft and one staged entry. Change the picker before dispatch. Verify that the original Goal yields to `aaa` after settlement. Repeat with a custom parent and a self-transition.
 6. During `aaa`, reject another staged send, but allow a single-stage recipe between its turns. Check separate claims and counters, then automatic return to the same Goal only on normal completion. Stop or fail the child and verify there is no automatic return. Restart with pending work: retain IDs, input and order without replay.
 7. Queue ten mixed entries in session A. Refuse entry eleven without losing the draft. Session B remains independent. Removing the queued staged entry releases its reservation.
+8. Lose the abort acknowledgement during explicit resume. Verify one continuation after confirmed settlement. Fail or hang interruption instead: verify bounded retries, a silent stop by revision and one queue-head dispatch after old ownership ends. A late reply cannot resume or stop newer work.
 
 ## E2E-MODE-composed-plan-queue
 
@@ -806,7 +809,7 @@ with `PI_SCRATCH_DIR` set to an isolated test directory. No model API is called.
    result and observe finished, no open run, and session mode Agent.
 
 In Settings → Modes, check that builtin and custom enable switches sit to the
-right of their row content. Toggle a custom mode without opening its editor.
+right of their row content. A truncated switch file must show a read error and block selection until explicitly repaired. Toggle a custom mode without opening its editor.
 Verify that the Staged badge appears for builtin Plan and a two-stage custom
 mode, not for builtin Agent or Goal, a single-stage mode, or a definition with
 an empty or absent `stages` field. The `mode-definitions-user-path` Electron

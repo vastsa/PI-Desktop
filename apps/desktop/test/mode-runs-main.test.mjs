@@ -719,12 +719,15 @@ test("resuming the parked Goal waits beyond abort acknowledgement for the displa
   const settled = Promise.withResolvers();
   const calls = [];
   const goal = run({ id: "kept-goal", modeId: "goal", roundsCompleted: 7 });
-  const coordinator = createModeRunCoordinator({ getHost: () => ({ call: async (method, request) => {
+  const host = { call: async (method, request) => {
+    if (method === "modes.get") return { run: goal };
     assert.equal(method, "modes.control");
     assert.equal(request.runId, goal.id);
     return { run: goal, continue: true, interruptTurnId: "durable-plan" };
-  } }), isQuitting: () => false, abortTurn: async (...args) => calls.push(["abort", ...args]),
-  waitForTurnSettlement: async (...args) => { calls.push(["settle", ...args]); await settled.promise; },
+  } };
+  const coordinator = createModeRunCoordinator({ getHost: () => host, isQuitting: () => false,
+  abortTurn: async (...args) => calls.push(["abort", ...args]),
+  waitForTurnSettlement: async (id, turn) => { calls.push(["settle", id, turn]); await settled.promise; },
   startContinuation: async (...args) => calls.push(["continue", ...args]) });
   const resuming = coordinator.control({ sessionId: "s1", runId: goal.id, expectedRevision: 9, action: "resume" });
   await tick();
