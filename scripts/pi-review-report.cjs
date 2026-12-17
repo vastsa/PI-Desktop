@@ -1,6 +1,6 @@
 const { readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
-const { profile, select } = require("./pi-models.cjs");
+const { profile, pricing, select } = require("./pi-models.cjs");
 const { authorLanguage, replyLanguage } = require("./pi-reply-language.cjs");
 
 const storyGuidance = `By default, immediately after the opening answer, tell one short usage story in the visible reply, before technical details. In 2-3 plain sentences, show who wants what, what they do, what they see and why it matters. Describe the action in familiar words; keep jargon, code identifiers and call traces out of the story.
@@ -32,6 +32,21 @@ function usage(raw) {
   if (!value.totalTokens) return null;
   return Object.fromEntries([...counters, "missing"].map((key) => [key, value[key]]));
 }
+
+// USD estimate for reported tokens. Returns null when usage or a used rate is unknown.
+function estimatedCost(counts, price) {
+  if (!counts || !price) return null;
+  let total = 0;
+  for (const [key, rate] of [["input", price.input], ["cacheRead", price.cache_read],
+    ["cacheWrite", price.cache_write], ["output", price.output]]) {
+    if (!counts[key]) continue;
+    if (typeof rate !== "number") return null;
+    total += counts[key] * rate;
+  }
+  return total / 1_000_000;
+}
+
+const dollars = (amount) => "$" + amount.toFixed(4);
 
 async function result(stage, env) {
   const unavailable = {stage, text: null, usage: usage(env.USAGE), completed: false};
@@ -129,24 +144,35 @@ const reasons = {
 function tokenTable(items, chinese = false) {
   const totals = counters.map(() => 0);
   let partial = false;
-  const rows = [chinese ? "| 阶段 | 模型 · 推理强度 | 输入 | 缓存读取 | 缓存写入 | 输出 | 合计 |" :
-    "| Stage | Model · thinking | Input | Cache read | Cache write | Output | Total |",
-    "|---|---|---:|---:|---:|---:|---:|"];
+  let cost = 0;
+  let priced = false;
+  let unpriced = false;
+  const rows = [chinese ? "| 阶段 | 模型 · 推理强度 | 输入 | 缓存读取 | 缓存写入 | 输出 | 合计 | 估算 (USD) |" :
+    "| Stage | Model · thinking | Input | Cache read | Cache write | Output | Total | Est. (USD) |",
+    "|---|---|---:|---:|---:|---:|---:|---:|"];
   for (const item of items) {
     const { model, thinking } = profile(item.stage);
     const counts = item.usage;
     const missing = !counts || counts.missing > 0;
     partial ||= missing;
+    const amount = estimatedCost(counts, pricing(model));
+    if (typeof amount === "number") {
+      cost += amount;
+      priced = true;
+    } else if (counts) unpriced = true;
     const cells = counters.map((key, index) => {
       if (!counts) return "—";
       totals[index] += counts[key];
       return counts[key];
     });
-    rows.push(`| ${chinese ? stageNames[item.stage] : item.stage}${missing ? "*" : ""} | ${model} · ${thinking} | ${cells.join(" | ")} |`);
+    const money = typeof amount === "number" ? dollars(amount) : "—";
+    rows.push(`| ${chinese ? stageNames[item.stage] : item.stage}${missing ? "*" : ""} | ${model} · ${thinking} | ${cells.join(" | ")} | ${money} |`);
   }
   const label = chinese ? (partial ? "已知小计" : "合计") : (partial ? "Known subtotal" : "Total");
-  rows.push(`| **${label}** | | ${items.some((item) => item.usage) ? totals.join(" | ") : "— | — | — | — | —"} |`);
+  const total = priced ? `**${dollars(cost)}**${partial || unpriced ? "*" : ""}` : "**—**";
+  rows.push(`| **${label}** | | ${items.some((item) => item.usage) ? totals.join(" | ") : "— | — | — | — | —"} | ${total} |`);
   if (partial) rows.push("", chinese ? "* 部分用量不可用，仅统计已上报的用量。" : "* Some usage was unavailable. Totals include only reported tokens.");
+  if (unpriced) rows.push("", chinese ? "* 部分阶段缺少模型单价，金额仅含已计价部分。" : "* Some stages had no model price; amounts include priced stages only.");
   const activity = items.filter(item => Number.isSafeInteger(item.turns) && Number.isSafeInteger(item.calls));
   if (activity.length) rows.push("", (chinese ? "轮次 / 工具调用：" : "Turns / tool calls: ") +
     activity.map(item => `${chinese ? stageNames[item.stage] : item.stage} ${item.turns}/${item.calls}`).join(" · "));
@@ -187,7 +213,8 @@ async function formatReview(env, {marker, sha, captures, url, chinese}) {
     const names = incomplete.map(name => "    " + name.replace(/[\r\n]/g, " ").replaceAll("@", "@\u200b"));
     sections.push(`<details><summary>${title}</summary>\n\n${names.join("\n")}\n\n</details>`);
   }
-  sections.push(`<details><summary>${chinese ? "本次审阅用量" : "Token usage · this review"}</summary>\n\n${tokenTable([...items, summary], chinese)}\n\n</details>`,
+  const source = "[pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action/)";
+  sections.push(`<details><summary>${chinese ? "本次审阅用量" : "Token usage · this review"}</summary>\n\n${tokenTable([...items, summary], chinese)}\n\n${chinese ? `由 ${source} 执行。` : `Run by ${source}.`}\n\n</details>`,
     `[${chinese ? "工作流运行记录" : "Workflow run"}](${url})`);
   return {body: sections.join("\n\n"), failed: failed.length > 0};
 }
@@ -210,4 +237,4 @@ function commentParts(body, marker) {
   });
 }
 
-module.exports = { categories, prepareStage, saveStage, prepareSummary, formatReview, commentParts, promptFor, result, tokenTable, storyGuidance };
+module.exports = { categories, prepareStage, saveStage, prepareSummary, formatReview, commentParts, promptFor, result, tokenTable, estimatedCost, storyGuidance };

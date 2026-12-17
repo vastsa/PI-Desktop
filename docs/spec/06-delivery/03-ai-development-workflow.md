@@ -669,6 +669,8 @@ at the `v1` tag for mentions and review. Triage pins the action and its
 configuration checker to the same revision; update both together.
 Change provider, model and thinking level independently for
 each stage in `.github/pi-models.json`. The endpoint and API style are shared.
+`pricing` lists USD per million tokens per model id from public models.dev
+list prices; it feeds the usage estimate only.
 The checkout that supplies the model configuration is always trusted.
 
 | Stage | Default model | Thinking |
@@ -785,7 +787,12 @@ The checkout that supplies the model configuration is always trusted.
 - The report shows measured per-stage token usage and totals for this review,
   including synthesis. UI comparisons do not use a model. Cache reads and writes are shown
   separately and already included in total tokens. Missing usage produces a
-  known subtotal. Checkpoint only aggregate turns, calls, budget status and
+  known subtotal. Estimated USD follows the trusted `pricing` rates per million
+  tokens; cache writes without a separate catalog price use the input rate.
+  An unpriced stage shows no amount and the total includes priced stages only.
+  The folded usage section credits
+  [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action/) and states
+  no separate price disclaimer. Checkpoint only aggregate turns, calls, budget status and
   measured usage, never intermediate prose or raw events. Prefer the action's
   final usage over the checkpoint; a recovered subtotal is marked incomplete.
   Separate mentions and triage have their own run accounting.
