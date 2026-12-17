@@ -27,6 +27,7 @@ const [
   hostRpc,
   hostPermissions,
   hostSessions,
+  historyMutations,
   hostTranscripts,
   transcript,
   inspector,
@@ -51,6 +52,7 @@ const [
   read("../../../crates/host-core/src/rpc/mod.rs"),
   read("../../../crates/host-core/src/permissions.rs"),
   read("../../../crates/host-core/src/sessions.rs"),
+  read("../../../crates/host-core/src/sessions/history_mutations.rs"),
   read("../../../crates/host-core/src/transcripts.rs"),
   readTranscriptSource(),
   read("../src/components/ContextUsageInspector.tsx"),
@@ -192,10 +194,8 @@ test("every checkpoint is durable, not just the newest one", () => {
   assert.doesNotMatch(hostTranscripts, /pub fn read_latest_compaction\(/);
   assert.match(hostSessions, /pub compactions: Vec<CompactionRecord>/);
   assert.match(hostSessions, /compaction: compactions\.last\(\)\.cloned\(\)/);
-  assert.match(
-    hostSessions,
-    /\.filter\(\|record\| compaction_valid_for_records\(record, &records\)\)/,
-  );
+  assert.match(hostSessions, /history_mutations::replace_canonical_history\(/);
+  assert.match(historyMutations, /\.filter\(\|record\| compaction_valid_for_records\(record, records\)\)/);
   assert.match(
     hostSessions,
     /\.filter_map\(\|record\| clone_compaction_for_fork\(record, &message_ids, &tool_call_ids\)\)/,

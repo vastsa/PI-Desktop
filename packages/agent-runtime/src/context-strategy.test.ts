@@ -373,17 +373,47 @@ it.each([true, false])("sends manual state only with the checkpoint (append fail
   expect(run.writes).not.toContainEqual(expect.objectContaining({ method: "contextStrategy.write" }));
 });
 
-it("reports an empty new_context plan as a compaction failure and lets the next prompt recover", async () => {
+it("keeps new_context pending across failed plans until a valid projection succeeds", async () => {
   const run = await fixture({ tool: "new_context", source: `
-    pi.registerContextStrategy({id:"notes", project() { return {operations:[]}; }});` });
+    let attempts = 0;
+    pi.registerContextStrategy({id:"notes", project(request) {
+      if (request.reason !== "requested") return {operations:[]};
+      if (++attempts === 1) throw Error("temporary failure");
+      if (attempts === 2) return {operations:[]};
+      const ids = request.entries.filter(entry => entry.removable).map(entry => entry.id);
+      return {operations:[{kind:"summarize",ids,text:"request recovered"}]};
+    }});` });
   const runtime = await run.start(selected);
   await runtime.prompt("Request new context").catch((error: unknown) => expect(error).toBeInstanceOf(Error));
   expect(run.requests).toHaveLength(1);
   expect(JSON.stringify(run.events)).toContain("CONTEXT_COMPACTION_FAILED");
   expect(run.checkpoint).toBeUndefined();
+  await runtime.prompt("Retry").catch((error: unknown) => expect(error).toBeInstanceOf(Error));
+  expect(run.requests).toHaveLength(1);
+  await runtime.prompt("Retry again");
+  expect(run.requests).toHaveLength(2);
+  expect(run.requests[1]).toContain("request recovered");
+  expect(run.requests[1]).not.toContain("first request");
+  await runtime.prompt("Next instruction");
+  expect(run.requests).toHaveLength(3);
+  expect(run.requests[2]).not.toContain("request recovered");
+});
+
+it("a successful manual checkpoint satisfies a previously failed explicit projection", async () => {
+  const run = await fixture({ tool: "new_context", source: `
+    pi.registerContextStrategy({id:"notes", project(request) {
+      if (request.reason !== "manual") return {operations:[]};
+      const ids = request.entries.filter(entry => entry.removable).map(entry => entry.id);
+      return {operations:[{kind:"summarize",ids,text:"manual recovery"}]};
+    }});` });
+  const runtime = await run.start(selected);
+  await runtime.prompt("Request new context").catch((error: unknown) => expect(error).toBeInstanceOf(Error));
+  expect(run.requests).toHaveLength(1);
+  expect(JSON.stringify(run.events)).toContain("CONTEXT_COMPACTION_FAILED");
+  await runtime.compactManually();
   await runtime.prompt("Next instruction");
   expect(run.requests).toHaveLength(2);
-  expect(run.requests[1]).toContain("Next instruction");
+  expect(run.requests[1]).toContain("manual recovery");
 });
 
 it("routes explicit extension compaction and manual compaction to the selected strategy", async () => {

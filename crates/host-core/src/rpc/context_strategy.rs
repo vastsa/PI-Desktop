@@ -281,6 +281,64 @@ mod tests {
     }
 
     #[test]
+    fn deleted_history_cannot_reappear_in_state_after_a_failed_index_rewrite() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open_in_dir(root.path()).unwrap();
+        let session = sessions::create_session(&db, None, None, None, None, None).unwrap();
+        let id = session.id.as_str();
+        let append = |key: &str| {
+            let message = serde_json::from_value(json!({
+                "id":key,"role":"user","content":key,"createdAt":"2026-12-01T00:00:00Z"
+            }))
+            .unwrap();
+            sessions::append_message(&db, id, &message, None).unwrap();
+        };
+        let read = |db: &Database| {
+            cache(
+                db,
+                id,
+                "demo",
+                "notes",
+                "contextStrategy.read",
+                &Value::Null,
+            )
+            .unwrap()
+        };
+        append("remove");
+        let mut snapshot = read(&db);
+        snapshot["values"] = json!({"note":"from removed history"});
+        cache(&db, id, "demo", "notes", "contextStrategy.write", &snapshot).unwrap();
+        append("keep");
+        let saved = read(&db);
+        assert_eq!(saved["values"], snapshot["values"]);
+        db.conn()
+            .execute_batch(
+                "CREATE TRIGGER fail_cleanup BEFORE DELETE ON context_strategy_cache
+                 BEGIN SELECT RAISE(ABORT, 'failed cache cleanup'); END;",
+            )
+            .unwrap();
+        assert!(sessions::delete_message(&db, id, "remove").is_err());
+        let unchanged = crate::transcripts::read_transcript(root.path(), id).unwrap();
+        assert_eq!(unchanged.len(), 2);
+        assert_eq!(read(&db), saved);
+        db.conn()
+            .execute_batch(
+                "DROP TRIGGER fail_cleanup;
+                 CREATE TRIGGER fail_index BEFORE DELETE ON messages
+                 BEGIN SELECT RAISE(ABORT, 'failed index rewrite'); END;",
+            )
+            .unwrap();
+        assert!(sessions::delete_message(&db, id, "remove").is_err());
+        drop(db);
+        let db = Database::open_in_dir(root.path()).unwrap();
+        let remaining = crate::transcripts::read_transcript(root.path(), id).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, "keep");
+        assert_eq!(read(&db)["values"], json!({}));
+        assert!(cache(&db, id, "demo", "notes", "contextStrategy.write", &saved).is_err());
+    }
+
+    #[test]
     fn context_strategy_cache_survives_upgrade_and_restart_but_not_history_edits_or_uninstall() {
         let root = tempfile::tempdir().unwrap();
         let db = Database::open_in_dir(root.path()).unwrap();

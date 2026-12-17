@@ -2405,11 +2405,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         });
         checkTurn();
         const requested = !this.coordinator.usesCheckpoints && this.pendingModelCompaction;
-        if (requested) this.pendingModelCompaction = false;
         const projected = await this.coordinator.project({
           messages, reason: requested ? "requested" : "request",
         });
         checkTurn();
+        if (requested) this.pendingModelCompaction = false;
         return this.modelRequestMessages(this.dropDuplicateToolCalls(projected.messages));
       },
       prepareRequest: ({ context }) => this.prepareToolDeclarations(context),
@@ -8140,6 +8140,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
 
     this.activeCompaction = checkpoint;
+    if (strategyState) this.pendingModelCompaction = false;
     const boundary = this.fullEntries.findIndex(entry => entry.id === checkpoint.throughMessageId);
     if (boundary >= 0) this.fullEntries = this.fullEntries.slice(Math.max(0, boundary - 1)).map((entry, seq) => ({ ...entry, seq }));
     const keptIds = new Set(this.fullEntries.map(entry => entry.id));
@@ -9962,6 +9963,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.archiveLoad = undefined;
     this.acceptingSteering = false;
     this.runCancelled = true;
+    this.pendingModelCompaction = false;
     this.steeringWaitAbort?.abort();
     this.resolvePendingAskTools();
     this.abortRunningDelegations();

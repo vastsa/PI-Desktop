@@ -896,6 +896,12 @@ invalidates the session's cache. Session deletion cascades. A fork has its own
 empty namespace. Disabling a plugin preserves the cache; uninstall clears it
 before removing the registry entry, so a failed cleanup blocks uninstall.
 
+Canonical history replacements (including deletion, truncation and revision
+switches) and unindexed replay repairs commit cache eviction before modifying
+the transcript. Eviction failure prevents the rewrite. Index triggers remain
+a backstop, not the sole guard: a crash or failed index transaction after the
+file replacement must not resurrect state derived from removed content.
+
 Manual compression sends staged state separately from the checkpoint. The
 host validates ownership and revision under the session write lock, then holds
 the SQLite write uncommitted until the transcript append has synced. An append

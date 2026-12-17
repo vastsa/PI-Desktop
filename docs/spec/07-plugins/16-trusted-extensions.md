@@ -373,7 +373,10 @@ per entry. Unmentioned entries stay in order. `omit` and `summarize` consume
 ordered, non-overlapping contiguous removable units; tool exchanges are atomic.
 The host protects system entries, incomplete transactions and the active task.
 Summaries are quoted text, up to 256 KiB in aggregate. An explicit request
-cannot return an empty plan. Manual compaction requires one summary covering
+cannot return an empty plan. If projection fails, the next attempt on that
+runtime still receives `requested`, not `request`. A valid projection, a
+successful manual checkpoint, Stop or runtime disposal clears this pending
+intent. It is not a persisted policy. Manual compaction requires one summary covering
 the entire compactable range and cannot discard an unrepresented entry.
 
 `context.estimate(text)` is advisory. `context.history.read(beforeItemId?)`
