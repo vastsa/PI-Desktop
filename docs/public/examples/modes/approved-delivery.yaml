@@ -34,7 +34,7 @@ stages:
     inputs: [request, objective, {approved: plan}, history]
     prompt: [execute-plan]
     guidance: {firstStageTurn: first-work, hasHistory: review-progress, lastTurn: final-round}
-    output: [reply, 'artifact:evidence', history]
+    output: [reply, {artifact: evidence}, history]
     gates:
       - id: evidence
         check: {name: 'check:evidence', artifact: evidence}

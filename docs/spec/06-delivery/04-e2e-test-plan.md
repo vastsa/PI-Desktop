@@ -228,6 +228,13 @@ identify the platform validation still needed.
 
 | Acceptance | Scenarios |
 |---|---|
+| C / F / Quality — Goal acceptance criteria | [E2E-MODE-goal-acceptance](e2e/plans-goals-automation.md#e2e-mode-goal-acceptance) |
+| D / F / Quality — Interrupted output publication | [E2E-MODE-output-recovery](e2e/plans-goals-automation.md#e2e-mode-output-recovery) |
+| C / F / Quality — Independent Goal and Plan runs | [E2E-MODE-composed-handoff](e2e/plans-goals-automation.md#e2e-mode-composed-handoff) |
+| C / E / F / Quality — Plan decisions and queued input | [E2E-MODE-composed-plan-queue](e2e/plans-goals-automation.md#e2e-mode-composed-plan-queue) |
+| C / E / F / Quality — Default recipes and named prompts | [E2E-MODE-default-recipes-and-prompt-declarations](e2e/plans-goals-automation.md#e2e-mode-default-recipes-and-prompt-declarations) |
+| C / E / F / Quality — Legacy and shipped mode sources | [E2E-MODE-builtin-source-selection](e2e/plans-goals-automation.md#e2e-mode-builtin-source-selection) |
+| C / E / F / Quality — Composed workflow execution | [E2E-MODE-COMPOSITION](e2e/plans-goals-automation.md#e2e-mode-composition) |
 | C / Quality — Malformed Markdown in delegated replies and checkpoints | [E2E-1177](e2e/conversation.md#e2e-1177-malformed-markdown-stays-local) |
 | E / Quality — Computer use input budget, cursor feedback and bounded Windows holds | [E2E-COMPUTER-USE-desktop-grant-is-automatic-and-stoppable](e2e/tools-and-workspace.md#e2e-computer-use-desktop-grant-is-automatic-and-stoppable) |
 | Security / Quality — GitHub mention changes and automatic PR review | [E2E-1176](e2e/release-and-platform.md#e2e-1176-github-mention-changes-and-automatic-pr-review) |
@@ -331,6 +338,13 @@ identify the platform validation still needed.
 
 | Milestone | Scenarios |
 |---|---|
+| M6+ (Goal acceptance criteria) | [E2E-MODE-goal-acceptance](e2e/plans-goals-automation.md#e2e-mode-goal-acceptance) |
+| M6+ (Interrupted output publication) | [E2E-MODE-output-recovery](e2e/plans-goals-automation.md#e2e-mode-output-recovery) |
+| M6+ (Independent Goal and Plan runs) | [E2E-MODE-composed-handoff](e2e/plans-goals-automation.md#e2e-mode-composed-handoff) |
+| M6+ (Plan decisions and queued input) | [E2E-MODE-composed-plan-queue](e2e/plans-goals-automation.md#e2e-mode-composed-plan-queue) |
+| M6+ (Default recipes and named prompts) | [E2E-MODE-default-recipes-and-prompt-declarations](e2e/plans-goals-automation.md#e2e-mode-default-recipes-and-prompt-declarations) |
+| M6+ (Legacy and shipped mode sources) | [E2E-MODE-builtin-source-selection](e2e/plans-goals-automation.md#e2e-mode-builtin-source-selection) |
+| M6+ (Composed workflow execution) | [E2E-MODE-COMPOSITION](e2e/plans-goals-automation.md#e2e-mode-composition) |
 | Post-MVP experimental interaction maintenance | E2E-LIVE-VOICE-four-stage-ui |
 | M1 | E2E-001, E2E-002, E2E-003, E2E-028, E2E-029 |
 | M2 | E2E-004, E2E-005, E2E-006, E2E-007, E2E-008, E2E-008d, E2E-008e, E2E-009, E2E-010, E2E-011, E2E-011a, E2E-011b, E2E-011d, E2E-011e, E2E-011g, E2E-020, E2E-021, E2E-021a, E2E-027, E2E-031, E2E-042, E2E-087, E2E-088, E2E-088b, E2E-089, E2E-090, E2E-COMPOSER-narrow-controls, E2E-144, E2E-005J, E2E-201, E2E-202, E2E-207, E2E-206 |

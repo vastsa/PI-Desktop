@@ -5,15 +5,40 @@
 
 ## E2E-MODE-goal-acceptance
 
+- **Preconditions**: Use a new composed Goal and a populated schema-39 upgrade fixture.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Data storage](../../03-runtime/04-data-storage.md).
+- **Acceptance criterion**: C / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — Host state and migration tests; check the Details layout in Desktop.
+- **Expected**: Only the initial live claim may initialize criteria. User edits survive reopening and upgrades do not reopen initialization.
+- **Steps**: Run `cargo test -p host-core --locked goal_acceptance`, then check editing and upgrade behavior in Desktop.
+
 1. Open a composed Goal. Edit opens only the editor; Details opens a read-only panel with literal criteria and both budget limits on one row.
 2. Verify that the first live claim can initialize criteria once. Edit and save acceptance text, reopen Details, and read back the new text. Verify that a duplicate or later initialization cannot overwrite it.
 3. Upgrade a populated schema-39 database. Existing objectives remain intact and are not granted a new model initialization window.
 
 ## E2E-MODE-output-recovery
 
-Run `cargo test -p host-core --locked publication_tests` with an isolated workspace. Exit the child after writing a working file and revision 1 but before committing. Reopen the Host: restore the previous working bytes or absence, remove the uncommitted revision, and resubmit as revision 1. Interrupt after publication commit: retain the new revision and later user edits, and clean only private files. Verify that an offline workspace can retry and that an edited or replaced uncommitted file is not overwritten.
+- **Preconditions**: Use an isolated writable workspace with hard links and a fresh Host database.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Data storage](../../03-runtime/04-data-storage.md).
+- **Acceptance criterion**: D / F / Quality
+- **Milestone**: M6+
+- **Status**: Automated — Rust Host subprocess and restart tests; not a power-loss simulation.
+- **Expected**: Rollback frees revision 1 for retry. A committed revision survives cleanup; ambiguous edits and offline workspaces retain recovery state.
+- **Steps**: Run `cargo test -p host-core --locked publication_tests`. The suite exercises these cases:
+  1. Exit after publishing only the working file, then repeat with revision 1 also published. Reopen before retrying and check that prior bytes or absence are restored and revision 1 can be submitted again.
+  2. Exit after commit but before cleanup. Edit the working file, reopen twice and check that the new revision and user edits survive.
+  3. Take the workspace offline, run another workflow and restore access. Separately edit or replace an uncommitted file and verify that recovery preserves it and its backup.
 
 ## E2E-MODE-composed-handoff
+
+- **Preconditions**: Prepare a paused Goal in a schema-37 fixture, a current Goal and a manual-start Plan recipe.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Data storage](../../03-runtime/04-data-storage.md).
+- **Acceptance criterion**: C / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — Host handoff and migration tests plus the Electron queue suite; inspect the picker and overlay layout manually.
+- **Expected**: Runs retain separate identities and budgets. Only one turn can execute, and approval does not replace a required Start.
+- **Steps**: Run `cargo test -p host-core --locked handoff_tests` and `node scripts/e2e-composed-plan-queue.mjs`, then check the following transitions.
 
 1. Open an existing schema-37 database with a paused Goal. Upgrade with a backup and verify that its ID, objective, completed rounds and token count survive reopening.
 2. With Goal running, open the picker. Verify one ordinary Plan entry and no timed handoff actions. Selecting Plan must leave the active Goal turn and revision unchanged. Explicitly pause Goal before starting an independent Plan. Show both progress panels only if their respective recipes enable them.
@@ -21,6 +46,14 @@ Run `cargo test -p host-core --locked publication_tests` with an isolated worksp
 4. For a custom Plan recipe with `approval: manual`, approve the last budgeted draft. Increasing the run budget must not start work or change the approved revision; a separate Start is still required. Abandoning implementation must preserve the transcript.
 
 ## E2E-MODE-composed-plan-queue
+
+- **Preconditions**: Build Desktop, Host and Sidecar. Use isolated sessions, a loopback provider and a Plan with a manual-start variant.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Host RPC](../../03-runtime/06-host-rpc-protocol.md).
+- **Acceptance criterion**: C / E / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — Electron queue suite, renderer interaction tests and Sidecar lifecycle tests cover separate boundaries.
+- **Expected**: A queued reply cannot bypass approval or Start, spend workflow budget or run twice. A failed reset blocks only the affected session.
+- **Steps**: Exercise each queue boundary in a separate run. Use the Electron command below for end-to-end dispatch.
 
 - Ask a clarifying question in a live Plan draft. Verify that the answer
   stays in the original turn and only submission creates an approval card.
@@ -51,6 +84,14 @@ Run `cargo test -p host-core --locked publication_tests` with an isolated worksp
 - Queue during Plan draft. Before approval (and before a required Start), verify the queue is unchanged and the destination has not claimed a turn. Then verify the independent reply has no workflow tools or budget use. Approval continues to the exact approved implementation; rejection returns to draft with feedback and requires approval of the new revision. Test a stale Start revision and a decision with an empty queue.
 
 ## E2E-MODE-default-recipes-and-prompt-declarations
+
+- **Preconditions**: Use the shipped recipes, a fresh editable Plan starter and the Delivery fixture in an isolated profile.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Host RPC](../../03-runtime/06-host-rpc-protocol.md).
+- **Acceptance criterion**: C / E / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — Settings renderer tests and loopback Sidecar tests; verify focus and modal dismissal in Desktop.
+- **Expected**: Only the approved revision reaches implementation. Evidence checks reject incomplete structure, and unassigned prompt fields survive a save without changing stage bindings.
+- **Steps**: Test revision binding and evidence checks before editing a fresh starter in Settings.
 
 - With the shipped Plan or a fresh Plan starter, reject revision 1 and approve
   revision 2. A stale approval fails, and approval of revision 2 schedules work
@@ -915,6 +956,14 @@ invalid identity metadata and absent-plugin fallback.
 
 ## E2E-MODE-builtin-source-selection
 
+- **Preconditions**: Prepare isolated profiles with and without a legacy two-round Goal override and a built Desktop, Host and Sidecar.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Host RPC](../../03-runtime/06-host-rpc-protocol.md).
+- **Acceptance criterion**: C / E / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — Host, IPC, renderer and runtime tests; compare the two Desktop layouts manually.
+- **Expected**: One definition is active per ID. Switching affects new runs only, preserves legacy bytes and never authorizes stale tools.
+- **Steps**: Switch from the legacy definition to the shipped recipe and back. Verify the following boundaries separately.
+
 - **Host and coordinator**: run `node scripts/e2e-builtin-overrides.mjs` with an
   isolated scratch root and candidate Host. Check one catalog entry, a two-round
   legacy Goal, a fresh 20-round shipped Goal, then the restored two-round limit.
@@ -969,6 +1018,12 @@ editing a shipped composed recipe in Desktop.
   automated.
 
 ## E2E-MODE-COMPOSITION
+
+- **Preconditions**: Build JavaScript packages and the candidate Host. Use a test-only agents directory and separate scratch data for each run.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Host RPC](../../03-runtime/06-host-rpc-protocol.md).
+- **Acceptance criterion**: C / E / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — catalog and Host, loopback Sidecar, renderer and Electron suites below; verify visual authoring behavior separately.
 
 - **Command**: Build the JavaScript dependencies and current Host. Set
   `PI_SCRATCH_DIR`, `PI_DESKTOP_HOST_BIN` and a test-only `PI_DESKTOP_AGENTS_DIR`,

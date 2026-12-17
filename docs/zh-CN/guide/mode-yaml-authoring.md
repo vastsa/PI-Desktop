@@ -97,7 +97,14 @@ stages:
 
 路径可省略，由编译器生成。例如 working 默认 `artifacts/{runId}/notes.md`，snapshot 默认 `artifacts/{runId}/plan/{revision}.md`。自定用工作区相对路径；必须有一个独立 `{runId}` 目录段，快照还必须有独立 `{revision}` 段（可带扩展名）。不得有绝对路径、Windows 保留名、同一路径或目录前缀冲突。多个产物可同时声明；在 `CompleteStage` 的 `artifacts` 按 ID 分别提交完整内容，不把 `summary` 当产物，也不要把内部 `summary` / `feedback` 当 YAML 输出字段。
 
-`headings` 声明所需的 Markdown 标题，`require: notes` 查产物及标题；`check:nonempty` 查非空；`check:evidence` 查结构与证据行。写法如 `{check: {name: 'check:evidence', artifact: evidence}}`。已有名称 `artifact:nonempty` / `artifact:evidence` 可读，新写推荐 `check:*`。验收建议用同级标题 `Objective`、`Acceptance criteria`、`Evidence`，验收逐条列项、证据逐条给具体观察，不用“已完成”等占位符。**结构检查通过不代表任务真实完成**；必要时实际运行测试或核查输出。
+`headings` 声明所需的 Markdown 标题，`require: notes` 查产物及标题；`check:nonempty` 查非空；`check:evidence` 查结构与证据行。例如，下列阶段片段先声明输出产物，再对它做检查。`name` 是检查器名称，`artifact` 是本模式已声明的产物 ID。
+
+```yaml
+output: [reply, {artifact: evidence}, history]
+gates: [{check: {name: 'check:evidence', artifact: evidence}}]
+```
+
+验收建议用同级标题 `Objective`、`Acceptance criteria`、`Evidence`，验收逐条列项、证据逐条给具体观察，不用“已完成”等占位符。**结构检查通过不代表任务真实完成**；必要时实际运行测试或核查输出。
 
 最小证据正文示例（内容换成你真正核对的结果）：
 

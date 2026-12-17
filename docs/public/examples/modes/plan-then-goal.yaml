@@ -31,7 +31,7 @@ stages:
     inputs: [request, objective, 'approved:plan', history]
     prompt: [execute-plan]
     guidance: {hasHistory: review-progress, lastTurn: final-round}
-    output: [reply, 'artifact:evidence', history]
+    output: [reply, {artifact: evidence}, history]
     gates:
       - check: {name: 'check:evidence', artifact: evidence}
     next:

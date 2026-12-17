@@ -15,7 +15,7 @@ stages:
     inputs: [objective, history]
     prompt: [verify]
     guidance: {firstTurn: first, hasHistory: review, lastTurn: final}
-    output: [reply, 'artifact:evidence', history]
+    output: [reply, {artifact: evidence}, history]
     gates: [{check: {name: 'check:evidence', artifact: evidence}}]
     next: {onPass: finish, onUnmet: verify, onInterrupt: pause}
 prompts:

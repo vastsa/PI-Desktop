@@ -184,10 +184,11 @@ Workspace artifact paths are relative and contain a `{runId}` directory. Snapsho
 paths also contain a `{revision}` segment. Gates run in the declared order.
 The registered `check:nonempty` check verifies that the artifact contains text.
 Use `gates: [{check: {name: 'check:evidence', artifact: evidence}}]` to check
-Use `gates: [{check: {name: 'artifact:evidence', artifact: evidence}}]` to check
 all declared headings and require at least one nonempty Markdown list item under
 `Acceptance criteria`, with at least as many non-placeholder lines under `Evidence`
-as there are criteria. Checks test structure, not whether claims are true. Existing authored names `artifact:nonempty` and `artifact:evidence` remain readable aliases.
+as there are criteria. Here `name` selects the checker and `artifact` names the
+output to inspect. Checks test structure, not whether claims are true.
+
 A composed inspect stage can use Read, Glob, Grep and CompleteStage. A live
 ordered inspect stage with an approval gate can also ask a clarifying question
 using `asktool` and receive the answer in the same turn. This interaction does

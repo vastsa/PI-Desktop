@@ -426,10 +426,12 @@ to later refresh and inference; the vendor picker does not collect them.
   for the next pi turn; omitting/null
   `thinkingLevel` preserves the current value; optional boolean `fastMode`
   (ADR 0334) follows the same rule, and a non-boolean is `INVALID_PARAMS`;
-  invalid modes or levels return
-  `INVALID_PARAMS`; mode is `plan | goal | agent` and changing any session
-  configuration is allowed only while idle and without a pending/queued/running
-  Plan or Goal record. An internal model-only caller may pass
+  invalid mode IDs or levels return `INVALID_PARAMS`. Builtin modes and valid
+  custom mode IDs are supported; custom IDs require `modeSnapshot` (see
+  [Mode run RPC](#user-defined-mode-run-rpc)). The legacy Plan/Goal guard rejects mode,
+  model, provider, thinking, or permission changes while a turn is running or
+  a legacy approval is pending or has queued/running execution. An internal
+  model-only caller may pass
   `expectedAgentModel: { projectPath, providerId, modelId }` (all three keys
   required, with `null` for unset values). The Host checks that the session is
   a local, non-scheduled Agent session matching these values under the same
@@ -653,16 +655,19 @@ deletes per 60 seconds. P2/P3 methods are not present in protocol v11.
 
 ### Plan and Goal state and approvals
 
-Both contract kinds share these methods; the optional `kind`
-(`plan | goal`, default `plan` so a pre-D198 sidecar still works) selects which
-contract is being negotiated.
+These are the legacy proposal methods (see [Mode run RPC](#user-defined-mode-run-rpc) for
+composed workflows). The optional `kind` discriminator still defaults to
+`plan`, so older sidecars can enter legacy Plan. New Goal proposals are
+disabled: `plans.enter` and `plans.submit` with `kind: "goal"` return
+1015 / `PLAN_GOAL_ACTIVATION_DISABLED`. Existing legacy Goal approvals remain
+readable and resolvable.
 
-- `plans.enter` — accepts only the active Agent turn's `sessionId`, `turnId`,
-  and `toolCallId` plus the `kind`; host-core performs the mode transition to
-  that kind's mode with a compare-and-swap update and emits `plans.changed`
-  carrying the `kind`. An unrecognized `kind` fails with `INVALID_PARAMS`
-- `plans.submit` — writes the host-owned artifact under the kind's directory and
-  creates a pending proposal whose `kind` is persisted on the row
+- `plans.enter` — accepts the active Agent turn's `sessionId`, `turnId`,
+  `toolCallId`, and optional `kind`; host-core performs the legacy Plan mode
+  transition with a compare-and-swap update and emits `plans.changed`.
+  An unrecognized `kind` fails with `INVALID_PARAMS`.
+- `plans.submit` — writes the host-owned Plan artifact and creates a pending
+  proposal whose `kind` is persisted on the row.
 - `plans.pending` — returns only pending approval rows, the session planning
   state, and the `kind` of the contract being negotiated (the pending row's kind,
   falling back to the session's own contract mode); renderer reload does not
@@ -1121,9 +1126,11 @@ type ToolsExecuteResult = {
 
 ### 5.1 Plan and Goal submission and approval contracts
 
-`SubmitPlan` and `SubmitGoal` are handled as host transitions before generic
-tool execution. The host preserves the exact Markdown bytes in a new unique
-artifact under the kind's directory before publishing the proposal.
+This section covers the legacy proposal pipeline, not composed artifact
+approval. `SubmitPlan` is handled as a Host transition before generic tool
+execution; the Host preserves the exact Markdown bytes in a new unique
+artifact before publishing the proposal. `SubmitGoal` no longer creates new
+proposals; the shared shapes below still apply to existing Goal records.
 
 ```ts
 // Identical shape for both kinds; the tool name selects the kind.
@@ -1692,37 +1699,223 @@ The supervisor gives an observed exit precedence over a pending stop and preserv
 
 ## User-defined mode run RPC
 
-ADR `mode-definitions` adds the following Host methods. Parameters use camelCase.
+PR #2732 extends the staged-run contract from ADR `mode-definitions` to
+composed workflows. Parameters use camelCase; `?` marks an optional field.
+
+### Composed workflow and scheduling methods
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `modes.get` | `sessionId` | `{ run }`, null when no open run exists |
-| `modes.start` | `sessionId, input, turnId` | `{ claimed, run, enteredStage, definition }` |
-| `modes.startGoal` | `sessionId, input, turnId, modeSnapshot` | claim result for an explicit builtin Goal, independent of the input mode; the Host validates the Goal snapshot and rejects a second open run |
-| `modes.resetGoalInput` | `sessionId` | `{ ok: true }`; compare-and-reset only a Goal input preference to Agent, preserving the run, permission/model fields and any newer non-Goal mode |
-| `modes.claimTurn` | `sessionId, runId, expectedRevision, turnId, origin` | claim result; origins: user, approval, host |
-| `modes.completeStage` | `sessionId, runId, turnId, summary, artifacts?, input?, report?` | failed, run, awaiting_approval, advanced, goto, blocked or finished outcome; `MODE_INPUT_CHANGED` when `input` (the input the turn was claimed with) differs from the run's current input |
-| `modes.gateResult` | `sessionId, runId, turnId, gateIndex, toolCallId` | next stage outcome |
-| `modes.settleTurn` | `sessionId, runId, turnId, tokens, outcome, error?` | `{ run, continue }` |
-| `modes.control` | `sessionId, runId, expectedRevision, action` | `{ run, continue }`; pause, resume, stop or remove. Stop and remove both end the run; Electron main interrupts the active turn only for stop |
-| `modes.update` | `sessionId, runId, expectedRevision, input?, budget?` | `{ run, continue: false }`; edits an open run's input and `{ maxTurns, maxTokens }` budget (both fields required, `null` is unlimited), effective from the next claim |
-| `modes.resolve` | `sessionId, runId, expectedRevision, action` | `{ run, continue }`; approve or reject |
-| `modes.settleReturn` | `sessionId, runId, mode?, modeSnapshot?` | `{ pending, applied }`; after a run closed, reports the custom `returnTo` the session waits on (`pending`). Called again with that `mode`, it stores `modeSnapshot` for it, or moves the session to `agent` when the snapshot is absent because the mode no longer exists |
+| `modes.listOpen` | `sessionId` | `{ runs: ModeRun[] }`, foreground first, then any parked Goal; empty if none. Open states are `running`, `waiting`, `paused`, and `budget_exhausted`. |
+| `modes.enterPlan` | `sessionId, runId, turnId, objective, modeSnapshot` | Claim result for the new builtin Plan draft. `runId` identifies the live builtin composed Agent run being replaced, not the returned Plan run. |
+| `modes.due` | `{}` (no fields read) | `{ runs: [{ sessionId, runId, expectedRevision }] }`; up to 50 due candidates, ordered by deadline then run ID. This read grants no claim. |
+| `modes.claimDue` | `sessionId, runId, expectedRevision, turnId, origin` | Claim result; a new deferred claim requires `origin: "host"`. A refused claim returns `claimed: false`. |
+| `modes.deferInterlude` | `sessionId, runId, stageId, expectedRevision` | `{ run, continue: false }`; preserves the already-authorized destination after a queued reply aborts or fails, but requires an explicit `start`. |
+| `modes.interruptStage` | `sessionId, runId, stageId, expectedRevision, turnId?` | `{ run, continue: false, changed, interruptTurnId? }`; applies the frozen stage's Composer Stop policy. |
+| `modes.initializeGoalAcceptance` | `sessionId, runId, turnId, acceptance` | `{ run }`; one-time acceptance initialization by the initial live claim of a composed objective. |
+| `modes.reviewArtifact` | `sessionId, runId, artifactRevision` | `{ artifact: { artifactId, revision, content } }`; the exact pending immutable submission, never the current workspace file. |
 
-`session.configure` accepts an optional validated `modeSnapshot`. Custom mode
-ids require a snapshot. Agent and Plan retain their builtin policies. Host
-notifications use `modes.changed { sessionId, run }`. Renderer catalog editing
-uses the `pi-desktop/modes/*` IPC channels and never writes SQLite directly.
+`enterPlan` trims `objective` and requires 1–100,000 UTF-8 bytes after trimming.
+The Host validates a builtin composed Plan snapshot with a read-only objective
+entry, verifies the exact running Agent claim and durable session turn, and
+rejects competing runs or blocking legacy approvals. It atomically selects Plan,
+retires the Agent claim, and grants the same turn a new Plan claim. The original
+request is preserved separately from the new objective. A late `settleTurn`
+naming the retired Agent run is routed to Plan only for that exact transferred
+turn while Plan still owns the accounting claim.
 
-`tools.execute` accepts `modeGate { runId, gateIndex }` only for the exact
-pending Bash gate command. The Host records the exit code; a model-supplied
-verdict cannot pass a command gate. Stage completion may write only declared
-artifacts within the workspace. Staged runs reject remote workspaces.
+`due` lists paused runs whose deadlines have arrived, without an active claim,
+spent run budget, competing foreground run, running session turn, or blocking
+legacy approval. `claimDue` rechecks eligibility, including stage budget and
+revision, and requires Main's reserved running turn with no other running turn.
+Admission consumes the deadline and records the claim in one transaction; a
+refusal does not consume it. Repeating an already-held running claim can return
+`claimed: true` without a new claim. Composed objective appointments come from
+`goals.checkpoint`, which returns `{ run }` for them; legacy Goals still use
+`{ goal, run }` and `goals.due`. Startup recovery clears open-run appointments
+and stale claims without replaying turns or discarding durable user decisions.
 
-Of the mode RPCs, only `modes.completeStage` and `modes.gateResult` traverse the
-model-directed sidecar proxy. Start, settlement, controls and budget/input edits
-remain host/user operations. Both completion methods retain Host ownership and
-live-claim checks; a report never authorizes a paused or stopped claim.
+`deferInterlude` requires the exact revision of an unclaimed running composed
+stage just entered, no pending decision, and no competing run or running turn.
+It returns `MODE_REVISION_CONFLICT` for a stale revision and
+`MODE_CLAIM_MISMATCH` for an ineligible boundary. Success records
+`waiting/approval`, an unbound `{ kind: "start" }` decision and
+`lastError: "MODE_INTERLUDE_INTERRUPTED"`. Start does not rerun the prior gates.
+
+`interruptStage` requires the exact open stage and either its current `turnId`,
+the most recently settled `turnId` when no claim remains, or no `turnId` when
+there is no claim. At the just-settled boundary only, the immediately preceding
+revision is also accepted. A closed run, mismatched stage/turn, stale revision,
+or competing owner is rejected. The frozen `onInterrupt` policy is `pause` or
+`stop`; both clear a deferred appointment when applied. Stop closes the run but can
+retain the interrupted claim only for accounting. No policy, an outstanding
+decision, or a recorded blocker leaves the run unchanged. An already-paused run
+without an appointment can also return `changed: false` with `interruptTurnId`.
+Main's `agent.abort` path uses this RPC before aborting only the captured turn;
+a queued interlude has its own turn and is not a claim on the destination stage.
+An absent `onInterrupt` preserves ordinary cancellation behavior.
+
+`initializeGoalAcceptance` accepts nonblank trimmed text up to 8,000 UTF-8 bytes
+with no NUL. A stale, advanced, draining, or non-objective claim is rejected;
+`MODE_GOAL_ACCEPTANCE_LOCKED` means the initialization slot is no longer held
+by that turn. A human edit through `modes.update`, including an explicit clear,
+revokes the slot. The run projects the text as `details.acceptance` or offers
+`details.mayInitializeAcceptance: true` while initialization is available.
+
+### Existing methods
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `modes.get` | `sessionId` | `{ run: ModeRun \| null, hasStageTransition?: true }`; returns the first open run, or `null`. The flag is emitted only for a frozen composed definition with a branch to a declared stage (including itself), and omitted otherwise. It does not describe a pending transition. |
+| `modes.start` | `sessionId, input, turnId, modeSnapshot?` | Claim result. Without a snapshot, uses the session's configured staged snapshot. If supplied, it must be a valid builtin composed Agent or Plan snapshot matching the selected mode; it does not change the stored input preference. |
+| `modes.startGoal` | `sessionId, input, turnId, modeSnapshot` | Claim result for explicit Goal input independent of the selected mode. Requires a valid staged Goal snapshot and refuses a competing open run. |
+| `modes.resetGoalInput` | `sessionId` | `{ ok: true }`; compare-and-reset only a Goal input preference to Agent, preserving the run, permission/model fields, and any newer non-Goal preference. |
+| `modes.claimTurn` | `sessionId, runId, expectedRevision, turnId, origin` | Claim result; origins are `user`, `approval`, `host`. An ineligible or stale claim normally returns `claimed: false`, not a revision error. A pending composed decision cannot be bypassed by user input. |
+| `modes.completeStage` | `sessionId, runId, turnId, summary?, artifacts?, input?, goalAcceptanceRevision?, report?` | Stage outcome. `summary` defaults to empty; `artifacts` maps declared artifact IDs to text. Composed stages and all report-bearing calls require the exact claim `input`. |
+| `modes.gateResult` | `sessionId, runId, turnId, gateIndex, toolCallId` | Stage outcome determined by the recorded Host tool execution, not a caller verdict. |
+| `modes.settleTurn` | `sessionId, runId, turnId, tokens?, outcome, error?, handoff?` | Continuation result; `outcome` is `completed`, `error`, or `aborted`, and `tokens` defaults to zero. Settlement is idempotent for remembered turns; a composed run ignores settlement from a turn that does not own its claim. |
+| `modes.control` | `sessionId, runId, expectedRevision, action` | Continuation result; actions are `pause`, `pauseAfterTurn`, `interrupt`, `resume`, `stop`, `remove`, and Host-only `replace`. |
+| `modes.update` | `sessionId, runId, expectedRevision, input?, budget?, acceptance?` | `{ run, continue: false }`; edits an open run. Both `maxTurns` and `maxTokens` are required when supplying `budget`; each can be `null` for unlimited. Raising a limit does not resume the run. |
+| `modes.resolve` | `sessionId, runId, expectedRevision, action, artifactRevision?, feedback?` | Continuation result; actions are `approve`, `reject`, or `start`. The run revision and any required artifact revision are separate checks. |
+| `modes.settleReturn` | `sessionId, runId, mode?, modeSnapshot?` | `{ pending, applied }` (mode IDs or `null`). After the run closes and no run remains open, reports the snapshot-requiring `returnTo` the session is still waiting on. A repeat naming that `mode` installs the validated snapshot, or falls back to Agent if the snapshot is absent. It never overwrites a newer selection. |
+
+A claim result has `{ claimed, run, enteredStage, definition?, workflowInputs?,
+goalAcceptance?, goalAcceptanceRevision? }`. `definition` is the frozen snapshot
+of a successful claim, not the editable catalog. `enteredStage` reports entry
+on its first claim. A refused claim contains the run, `claimed: false`, and
+`enteredStage: false`, without defining new claim inputs. Composed
+`workflowInputs` carry only the stage's inputs and are not in run notifications.
+`modes.start` without a staged session snapshot returns `MODE_NOT_STAGED`;
+`modes.startGoal` without `modeSnapshot` returns `MODE_SNAPSHOT_REQUIRED`.
+Legacy Goal claims can carry a session Goal acceptance revision; completion
+compares it against the current one (`MODE_GOAL_CONTRACT_CHANGED`). Composed
+objectives use run-owned acceptance instead. An edited input cannot be completed
+under the old claim (`MODE_INPUT_CHANGED`); a changed composed objective is
+rejected with `MODE_OBJECTIVE_LOCKED` while a decision is pending, after a
+submission, or when the workflow has no editable objective. `acceptance` edits
+apply only to composed objectives, are trimmed and limited to 8,000 UTF-8 bytes
+with no NUL, and may be cleared with an empty string. Input edits require
+nonblank text up to 100,000 UTF-8 bytes. At the Host, non-null budget limits
+are 1–10,000 turns and at most 9,007,199,254,740,991 tokens, with minimum token
+limits of 1 for composed runs, 0 for legacy Goal, and 1,000 otherwise.
+A completed claim's nonblank `handoff` can enter workflow history only when
+the stage opts in and did not already advance; it is data, not authority to
+continue.
+
+A stage outcome always includes `run` and `status`: `failed` adds `gateIndex`,
+`message`, `retriesLeft`; `run` adds `gateIndex`, `command`, `timeoutMinutes`;
+`advanced` adds `nextStageId`; `goto` adds `nextStageId` and `message`; `blocked`
+adds `message`; `awaiting_approval` and `finished` can add `unmetReason`.
+A continuation result is `{ run, continue, stageTransition?: true,
+interruptTurnId? }`. `stageTransition` is emitted only when `continue` is true
+and a composed stage has been entered for the next claim. It is not the same as
+`modes.get.hasStageTransition`. Main uses it to coordinate a queued reply at
+the boundary before requesting a fresh workflow claim. Continuation never runs
+merely because a caller learned the run or stage ID.
+
+### Control and approval
+
+- `pause` takes effect immediately without aborting the turn; Main asks a live
+  turn to wrap up. For builtin composed Goal/Plan, `pauseAfterTurn` instead
+  lets an active claim finish, then pauses without continuing if still open
+  and not blocked or awaiting a decision. `interrupt` pauses immediately and
+  returns the active turn as `interruptTurnId` when present. With no claim,
+  both actions pause immediately. They refuse a pending decision
+  (`MODE_CLAIM_REJECTED`) and reject other run kinds (`MODE_INVALID_ARGUMENT`).
+  While the active claim drains, other controls return `MODE_TURN_ACTIVE`.
+  Main waits for the captured turn to settle, aborting it only if the Host
+  named it for interruption. These actions are distinct from `interruptStage`.
+- A builtin staged Plan may start over a settled, paused builtin staged Goal
+  without a pending decision; the Goal remains listed but parked. Resuming
+  that Goal can atomically retire the foreground Plan and return its exact
+  `interruptTurnId`. A blocking decision or unrelated live turn cannot be
+  displaced, and no new Goal claim can start while Plan's accounting drains.
+- `stop` and `remove` both close the run. Main aborts the tracked turn for
+  `stop`; for `remove` it lets that turn finish in the return mode. `replace`
+  requires an active claim and no pending decision, closes without applying
+  the return mode, and returns the affected turn ID. Renderer IPC does not
+  accept `replace`.
+- For a composed run, `approve` and `reject` require the current pending
+  artifact's `artifactRevision`. The run exposes `workflowDecision` as
+  `{ kind: "approval", artifactId, artifactRevision, expiresAtMs }`.
+  `reviewArtifact` reads only that pending version of the session-owned open
+  run. Without a pending artifact approval it returns
+  `MODE_NOT_AWAITING_APPROVAL`; a mismatched revision gives
+  `MODE_ARTIFACT_REVISION_CONFLICT`. Review does not approve or extend expiry.
+  Resolution requires the foreground run and no active claim or live session
+  turn. An expired decision is recorded as expired even if the action was
+  `approve`, and the run waits for a new submission.
+- Approval follows the frozen route. If the route requires a manual Start,
+  approval records a `{ kind: "start", artifactId?, artifactRevision? }`
+  decision without granting continuation. To resolve it, `start` requires the
+  exact still-current approved revision when artifact-bound, and omits
+  `artifactRevision` for an unbound Start (such as a deferred interlude).
+  A stale, missing required, or unexpected revision is
+  `MODE_ARTIFACT_REVISION_CONFLICT`. Budgets and required inputs are checked
+  before Start. Neither approval nor Start changes tool permission mode.
+- `feedback` is optional on composed versioned `reject` only, at most 4,096
+  UTF-8 bytes before trimming. Blank feedback is treated as absent. For a
+  rejection routed to revision work, the rejected artifact and feedback are
+  available to that stage's next claim as `workflowInputs.revisionContext`,
+  not as approval or permission. Legacy `ask` gates still accept unversioned
+  `approve` / `reject` without feedback; they do not accept `start`.
+
+### Authority, errors, and compatibility
+
+Only `modes.enterPlan`, `modes.completeStage`, `modes.gateResult`, and
+`modes.initializeGoalAcceptance` are allowlisted on the sidecar proxy.
+The runtime supplies claim IDs for `EnterPlanMode`; the model supplies only the
+objective. The embedding proxy checks the enabled Plan engine and replaces
+any supplied `modeSnapshot` with the trusted builtin recipe for composed entry.
+An engine mismatch is `MODE_ENTRY_ENGINE_MISMATCH`, not a fallback to
+`plans.enter`. Legacy Plan entry keeps its `plans.*` endpoints and stored
+approvals. Composed review and controls are Main-side operations, not proxy
+methods. The renderer uses the `pi-desktop/modes/run/` IPC prefix with `get`,
+`list-open`, `control`, `update`, `resolve`, and `review-artifact`. Catalog edits
+stay in Main and never write SQLite directly. These IPC handlers require
+nonblank IDs of at most 200 JavaScript code units and positive safe-integer
+revisions where applicable. An update must provide at least one edit, and IPC
+rejects feedback without `artifactRevision`, using `INVALID_ARGUMENT` for
+invalid shape. Host validation still decides whether a mutation may proceed.
+
+Host authorization comes from the frozen stage and its live claim, not the
+renderer preference or an RPC's success alone. Composed inspect stages admit
+only `Read`, `Glob`, and `Grep` through Host tool execution; Agent stages remain
+subject to session permission. Host-origin turns other than builtin Goal cap
+`auto` at `accept-edits`. Denied composed tools may report `MODE_CLAIM_MISMATCH`
+or `MODE_INSPECT_READ_ONLY`. Stage completion can publish only allowed
+declared outputs. `tools.execute` with `modeGate { runId, gateIndex }` must be
+local foreground `Bash` with the exact pending command; a mismatch is
+`MODE_GATE_MISMATCH`. `modes.gateResult` requires the matching tool receipt
+(`MODE_GATE_RESULT_MISSING` if absent); the Host records the exit code.
+
+Start, Plan entry, completion, gate result, and artifact review require a local
+workspace. Deferred interlude and stage interrupt reject remote sessions too.
+The explicit remote/no-workspace rejection uses `MODE_REMOTE_UNSUPPORTED`.
+Host parameter decoding failures are 1002 / `INVALID_PARAMS`. `enterPlan`,
+`deferInterlude`, `interruptStage`, and `initializeGoalAcceptance` reject
+unknown request fields. Engine errors preserve `error.data.errorCode` as
+`MODE_*`: 1007 for `*_NOT_FOUND` (a missing or foreign run is
+`MODE_RUN_NOT_FOUND`), otherwise 1002. Use the string code to distinguish
+`MODE_REVISION_CONFLICT`, `MODE_CLAIM_MISMATCH`, `MODE_RUN_CLOSED`,
+`MODE_RUN_ACTIVE`, `MODE_TURN_ACTIVE`, and `MODE_NOT_AWAITING_APPROVAL`
+from malformed arguments. Non-mode engine errors map to 1000 / `INTERNAL`.
+The Host publishes `modes.changed { sessionId, run }` for committed run
+changes, without claim-only data. Reads, refused claims, and no-op interrupts
+emit none. `resetGoalInput` and `settleReturn` change only session selection
+and do not publish a run change.
+
+`session.configure` takes optional `modeSnapshot`; it is required for custom
+modes and validated when supplied for Goal or a custom mode. Agent and Plan
+ignore it there; a composed builtin Agent/Plan run receives it at `modes.start`
+or Plan entry instead. Changing the input preference does not rewrite frozen
+decisions or snapshots. Legacy uncomposed snapshots retain their claim, gate,
+and round-accounting semantics. Composed runs use Host-owned logical workflow
+rounds and expose `currentRound` (nullable between rounds) and, when tracked,
+`stageUsage`. Definitions frozen before ordered rules retain their old routing
+semantics. These wire additions do not change protocol version 11.
+
+### Stage completion reports
 
 Optional `report` is `{ status: "completed" | "blocked", outcomes:
 [{ criterion, outcome: "met" | "unmet" | "unverified", evidence }],
@@ -1737,8 +1930,9 @@ unfinished/unverified work, persists `completionReport`, sets `waiting/blocked`
 and returns a blocked outcome without evaluating success gates. Settlement does
 not continue it. The report validates model evidence structure, not its truth.
 Legacy calls without a report and saved definition snapshots remain valid.
-A call with a report must include the claim's frozen `input`; a missing or
-changed input is rejected with `MODE_INPUT_CHANGED` before artifact writes.
+All composed completions and any call with a report must include the claim's
+frozen `input`; a missing or changed input is rejected with `MODE_INPUT_CHANGED`
+before artifact writes.
 
 An unavailable completion RPC, broken transport or malformed Host outcome ends
 the run turn with `MODE_COMPLETE_STAGE_FAILED`, not a normal completed turn.

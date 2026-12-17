@@ -109,7 +109,13 @@ approved snapshot, not a workspace copy or the last draft.
 - Gates run in order. `require` checks existence and headings; registered
   `check:nonempty` and `check:evidence` check content or structure. These
   checks do not establish that a claim is true. Put `approve` last and target
-  an output snapshot.
+  an output snapshot. In this stage fragment, `name` selects the checker and
+  `artifact` identifies the declared output it checks:
+
+  ```yaml
+  output: [reply, {artifact: evidence}, history]
+  gates: [{check: {name: 'check:evidence', artifact: evidence}}]
+  ```
 - A matching gate `id` branch applies first. Without one, check further gates
   even after a failure. `all` means all pass or all fail respectively, not
   any; mixed outcomes with no matching branch end without another stage.
