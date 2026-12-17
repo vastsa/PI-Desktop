@@ -464,6 +464,22 @@ it.each([
   expect(JSON.stringify(run.events)).not.toContain("private failure");
 });
 
+it("reports a safe, actionable error for a failing strategy on prompt and manual compression", async () => {
+  const run = await fixture({
+    source: 'pi.registerContextStrategy({id:"notes", project() { throw Error("private strategy failure"); }});',
+  });
+  const runtime = await run.start(selected);
+  await runtime.prompt("Do not dispatch").catch((error: unknown) => expect(error).toBeInstanceOf(Error));
+  expect(JSON.stringify(run.events)).toContain("CONTEXT_COMPACTION_FAILED");
+  expect(JSON.stringify(run.events)).toContain("Conversation settings");
+  await expect(runtime.compactManually()).rejects.toMatchObject({
+    errorCode: "CONTEXT_COMPACTION_FAILED", message: expect.stringContaining("Conversation settings"),
+  });
+  expect(JSON.stringify(run.events)).not.toContain("private strategy failure");
+  expect(run.requests).toHaveLength(0);
+  expect(run.checkpoint).toBeUndefined();
+});
+
 it("counts repeated references, rejects cycles and cannot split a tool transaction", () => {
   const block = { content: "x".repeat(5000) };
   expect(() => validateReplacement({ messages: [block] }, 1800)).not.toThrow();

@@ -745,8 +745,10 @@ an empty range, or one past that request bound, still gives up on the summary
 (ADR 0282). After bounded attempts, a failed automatic compaction ends the
 turn with a local `CONTEXT_COMPACTION_FAILED` error. No next provider request
 starts. The user row and error remain visible, and the most recent valid
-checkpoint stays in effect. A rejected plugin plan is a local validation failure,
-not a transport retry. Plugin strategies do not invoke native overflow recovery.
+checkpoint stays in effect. A rejected plugin projection is a local,
+non-retryable `CONTEXT_COMPACTION_FAILED` on both ordinary and manual requests.
+The message directs the user to Conversation settings, never exposing plugin
+exceptions. Plugin strategies do not invoke native overflow recovery.
 
 For the native strategies, provider-reported context overflow is the last recovery layer: omit the failed
 assistant from model context, compact once, and retry once. A second overflow

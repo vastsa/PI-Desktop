@@ -1,5 +1,5 @@
 import { appendLocalFileReferenceContext } from "@pi-desktop/shared";
-import { ContextCoordinator } from "./context-coordinator.js";
+import { ContextCoordinator, STRATEGY_FAILURE_MESSAGE } from "./context-coordinator.js";
 import { extensionIdentity } from "./extensions/identity.js";
 import type { StagedStrategyState } from "./context-strategy-state.js";
 import { validateReplacement } from "./context-plan.js";
@@ -8324,7 +8324,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         });
         return { ok: true, entries, budget, preparation: preparation.value, checkpoint, strategyState: projection.strategyState };
       } catch {
-        return { ok: false, entries, budget, message: "Context strategy could not compact the history" };
+        return { ok: false, entries, budget, message: STRATEGY_FAILURE_MESSAGE };
       }
     }
     if (this.compactionStrategy === "fresh_window") {

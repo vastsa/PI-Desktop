@@ -376,8 +376,10 @@ Summaries are quoted text, up to 256 KiB in aggregate. An explicit request
 cannot return an empty plan. If projection fails, the next attempt on that
 runtime still receives `requested`, not `request`. A valid projection, a
 successful manual checkpoint, Stop or runtime disposal clears this pending
-intent. It is not a persisted policy. Manual compaction requires one summary covering
-the entire compactable range and cannot discard an unrepresented entry.
+intent. It is not a persisted policy. Manual compaction requires one summary
+covering the entire compactable range. If an incomplete tool exchange prevents
+coverage, the operation stops without installing a checkpoint: protecting the
+exchange takes precedence over replacing the range.
 
 `context.estimate(text)` is advisory. `context.history.read(beforeItemId?)`
 returns at most 32 text-only items per page (8,192 Unicode scalar values each), up to

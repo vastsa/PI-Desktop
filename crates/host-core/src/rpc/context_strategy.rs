@@ -182,12 +182,13 @@ fn cache(
     let layout = layout::session_layout(db.data_dir(), session).map_err(failed)?;
     let generation = layout.compaction_offsets.len();
     let prefix = format!("{generation}:");
-    let (revision, data) = db.conn().query_row(
+    let current = db.conn().query_row(
         "SELECT revision, payload FROM context_strategy_cache WHERE session_id=?1 AND plugin_id=?2 AND strategy_id=?3 AND api_version=1",
         params![session, plugin, strategy], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))
     ).optional().map_err(failed)?
-        .filter(|(revision, _)| revision.starts_with(&prefix))
-        .unwrap_or_else(|| (prefix, "{}".to_owned()));
+        .filter(|(revision, _)| revision.starts_with(&prefix));
+    let has_state = current.is_some();
+    let (revision, data) = current.unwrap_or_else(|| (prefix, "{}".to_owned()));
     if operation == CacheOp::Read {
         let history = layout.verified_window_revision().map_err(failed)?;
         let values: Value = serde_json::from_str(&data).map_err(failed)?;
@@ -199,13 +200,15 @@ fn cache(
     if params["revision"] != revision {
         return Err(invalid());
     }
-    if operation == CacheOp::Validate {
+    let read_only_checkpoint = operation == CacheOp::Checkpoint && params.get("values").is_none();
+    if operation == CacheOp::Validate || (read_only_checkpoint && !has_state) {
         return Ok(json!({"ok":true}));
     }
     let target = generation + usize::from(operation == CacheOp::Checkpoint);
     let next = format!("{target}:{}", uuid::Uuid::new_v4());
-    if operation == CacheOp::Checkpoint && params.get("values").is_none() {
-        db.conn()
+    if read_only_checkpoint {
+        let updated = db
+            .conn()
             .execute(
                 "UPDATE context_strategy_cache SET revision=?5
                  WHERE session_id=?1 AND plugin_id=?2 AND strategy_id=?3
@@ -213,6 +216,9 @@ fn cache(
                 params![session, plugin, strategy, revision, next],
             )
             .map_err(failed)?;
+        if updated != 1 {
+            return Err(invalid());
+        }
         return Ok(json!({"ok":true}));
     }
     let values = params["values"].as_object().ok_or_else(invalid)?;
@@ -311,6 +317,14 @@ mod tests {
         assert!(append_compaction(&state, &read_only).is_err());
         assert_eq!(read(&state), saved);
         read_only["compaction"]["summary"] = json!("next summary");
+        state.db.conn().execute_batch("CREATE TRIGGER ignore_revision BEFORE UPDATE ON context_strategy_cache BEGIN SELECT RAISE(IGNORE); END;").unwrap();
+        assert!(append_compaction(&state, &read_only).is_err());
+        assert_eq!(read(&state), saved);
+        state
+            .db
+            .conn()
+            .execute_batch("DROP TRIGGER ignore_revision")
+            .unwrap();
         append_compaction(&state, &read_only).unwrap();
         let refreshed = read(&state);
         assert_eq!(refreshed["values"], saved["values"]);
@@ -342,6 +356,12 @@ mod tests {
         assert!(uninstall_plugin(&mut state, "demo.notes").unwrap());
         assert!(!uninstall_plugin(&mut state, "demo.notes").unwrap());
         state.plugins.load_dev(plugin.to_str().unwrap()).unwrap();
+        assert_eq!(read(&state)["values"], json!({}));
+        let empty = read(&state);
+        read_only["strategyState"]["history"] = empty["history"].clone();
+        read_only["strategyState"]["revision"] = empty["revision"].clone();
+        read_only["compaction"]["id"] = json!("no-stored-state");
+        append_compaction(&state, &read_only).unwrap();
         assert_eq!(read(&state)["values"], json!({}));
     }
 

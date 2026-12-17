@@ -14,6 +14,12 @@ import type { RuntimeHost } from "./host-client.js";
 import { userMessageTextForCheckpoint } from "./checkpoint-users.js";
 import { CODEX_USER_TAIL_SHAPE } from "./compaction-tail.js";
 
+export const STRATEGY_FAILURE_MESSAGE = "The selected context strategy failed or is unavailable. Check Conversation settings.";
+
+function strategyFailure() {
+  return new Error(`CONTEXT_COMPACTION_FAILED: ${STRATEGY_FAILURE_MESSAGE}`);
+}
+
 type Input = { messages: AgentMessage[]; reason: ContextStrategyRequest["reason"] };
 type Projection = { messages: AgentMessage[]; summary?: string; strategyState?: StagedStrategyState };
 type BudgetFor = (messages: AgentMessage[], basis: "history" | "projection") => ContextBudget;
@@ -152,7 +158,7 @@ export class ContextCoordinator {
 
   private async projectExtension({ messages, reason }: Input, signal?: AbortSignal) {
     const registration = this.active;
-    if (!registration) throw new Error("CONTEXT_COMPACTION_FAILED: selected strategy unavailable; check Conversation settings");
+    if (!registration) throw strategyFailure();
     const { definition, pluginId, strategyId } = registration;
     const budget = this.budgetFor(messages, "history");
     const stop = AbortSignal.any([this.lifetime.signal, this.lifecycle.signal, ...(signal ? [signal] : [])]);
@@ -188,10 +194,9 @@ export class ContextCoordinator {
         operation.throwIfAborted();
         return result;
       }, stop, TRUSTED_EXTENSION_HANDLER_TIMEOUT_MS);
-    } catch (cause) {
+    } catch {
       stop.throwIfAborted();
-      if (reason === "requested") throw new Error("CONTEXT_COMPACTION_FAILED: the selected strategy could not prepare the requested context");
-      throw new LocalRequestError("context-validation", { cause });
+      throw strategyFailure();
     }
   }
 }
