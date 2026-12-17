@@ -26,6 +26,7 @@ import { useReferencedImageDataUrl } from "../../../lib/use-referenced-image-dat
 import { useTranscriptImageEntry } from "./transcript-image-gallery";
 import { useVerifiedChatText } from "../../../hooks/use-verified-chat-text";
 import { isHtmlFilePath } from "../../../lib/chat-links";
+import { chatNodeKind, chatNodeMonogram, type ChatNodeKind } from "../../../lib/chat-node-kind";
 import type { SourcePositionProps } from "../../../lib/markdown-source";
 import type { ToolAction } from "../../../lib/tool-display";
 import {
@@ -429,28 +430,8 @@ export function ToolActionIcon({ action }: { action: ToolAction }) {
 /** Actions whose path/url argument makes sense to preview in the panel. */
 export const PREVIEWABLE_ACTIONS = new Set<ToolAction>(["read", "write", "edit", "fetch"]);
 
-/** The file family a leaf name reads as; pairs the chip with its type hue. */
-export type FileChipKind = "image" | "code" | "archive" | "sheet" | "audio" | "video" | "file";
-
-export function fileChipKind(name: string, kind?: "image" | "file"): FileChipKind {
-  if (kind === "image" || /\.(avif|bmp|gif|heic|jpe?g|png|tiff?|webp)$/i.test(name)) {
-    return "image";
-  }
-  if (
-    /\.(cjs|css|go|html?|java|js|json|jsx|kt|mjs|php|py|rb|rs|sh|sql|svelte|swift|toml|ts|tsx|vue|ya?ml)$/i.test(
-      name,
-    )
-  ) {
-    return "code";
-  }
-  if (/\.(7z|bz2|gz|jar|rar|tar|zip)$/i.test(name)) return "archive";
-  if (/\.(csv|ods|xls|xlsx)$/i.test(name)) return "sheet";
-  if (/\.(flac|m4a|mp3|ogg|wav)$/i.test(name)) return "audio";
-  if (/\.(avi|mkv|m4v|mov|mp4|webm)$/i.test(name)) return "video";
-  return "file";
-}
-
-function fileChipGlyph(kind: FileChipKind) {
+/** The glyph a file family falls back to when it has no extension monogram. */
+function fileChipGlyph(kind: ChatNodeKind) {
   switch (kind) {
     case "image":
       return IconImage;
@@ -467,10 +448,6 @@ function fileChipGlyph(kind: FileChipKind) {
     default:
       return IconFileText;
   }
-}
-
-export function fileChipIcon(name: string, kind?: "image" | "file") {
-  return fileChipGlyph(fileChipKind(name, kind));
 }
 
 /** Compact leaf-name chip matching the composer file node (D320). */
@@ -498,7 +475,8 @@ export function FileRefChip({
   column?: number;
 } & SourcePositionProps) {
   const { t } = useTranslation();
-  const family = fileChipKind(name, kind);
+  const family = chatNodeKind({ kind, name, mimeType });
+  const monogram = chatNodeMonogram(family, name);
   const Icon = fileChipGlyph(family);
   const { fileMenu, openFileMenu, closeFileMenu } = useChatFileMenu();
   const html = isHtmlFilePath(path) || isHtmlFilePath(name);
@@ -514,8 +492,12 @@ export function FileRefChip({
         onClick={() => onOpen(path, undefined, mimeType, { line, column })}
         onContextMenu={(event) => openFileMenu(event, { path })}
       >
-        <span className="composer-chip-icon" aria-hidden>
-          <Icon size={13} />
+        <span
+          className="composer-chip-icon"
+          data-mono={monogram ? "" : undefined}
+          aria-hidden
+        >
+          {monogram ?? <Icon size={13} />}
         </span>
         <span className="composer-chip-name">{name}</span>
       </button>

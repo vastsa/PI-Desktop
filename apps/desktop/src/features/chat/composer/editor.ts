@@ -4,19 +4,13 @@ import {
   formatFileInsert,
 } from "@pi-desktop/shared";
 import type { ComposerPluginPart } from "../../../lib/composer-smart-stop";
+import { chatNodeKind, chatNodeMonogram, type ChatNodeKind } from "../../../lib/chat-node-kind";
 import type { ComposerFileReference } from "./model";
 import { fileLineLabel, type FileLineRange } from "@pi-desktop/shared";
 
 export { type ComposerFileReference } from "./model";
 
 let composerFileReferenceSequence = 0;
-
-const CODE_FILE_PATTERN =
-  /\.(cjs|css|go|java|js|json|jsx|kt|mjs|php|py|rb|rs|sh|sql|svelte|swift|toml|ts|tsx|vue|ya?ml)$/i;
-const ARCHIVE_FILE_PATTERN = /\.(7z|bz2|gz|jar|rar|tar|zip)$/i;
-const SHEET_FILE_PATTERN = /\.(csv|ods|xls|xlsx)$/i;
-const AUDIO_FILE_PATTERN = /\.(flac|m4a|mp3|ogg|wav|webm)$/i;
-const VIDEO_FILE_PATTERN = /\.(avi|mkv|m4v|mov|mp4|webm)$/i;
 
 /** Paste/scratch files keep absolute paths; `@` entries are workspace-relative. */
 export function isPersistedScratchReference(path: string): boolean {
@@ -346,50 +340,21 @@ const CHIP_ICON_SVG: Record<string, string> = {
 };
 
 /** The node family a chip belongs to; the stylesheet maps each to one hue. */
-export type ChipKind =
-  | "dir"
-  | "image"
-  | "code"
-  | "archive"
-  | "sheet"
-  | "audio"
-  | "video"
-  | "file"
-  | "session"
-  | "plugin"
-  | "agent"
-  | "skill"
-  | "fold";
-
-/** Families the name and MIME type decide on their own. */
-function fileChipKind(
-  name: string,
-  mime: string,
-  kind: ComposerFileReference["kind"],
-): ChipKind {
-  if (kind === "image" || mime.startsWith("image/")) return "image";
-  if (CODE_FILE_PATTERN.test(name) || /javascript|typescript|json|python/i.test(mime)) {
-    return "code";
-  }
-  if (ARCHIVE_FILE_PATTERN.test(name) || /zip|compressed|tar$/i.test(mime)) return "archive";
-  if (SHEET_FILE_PATTERN.test(name) || /csv|spreadsheet/i.test(mime)) return "sheet";
-  if (AUDIO_FILE_PATTERN.test(name) || mime.startsWith("audio/")) return "audio";
-  if (VIDEO_FILE_PATTERN.test(name) || mime.startsWith("video/")) return "video";
-  return "file";
-}
+export type ChipKind = ChatNodeKind;
 
 /**
  * The node family a reference belongs to. Position does not change it: a
  * positioned code file (`editor.ts (320:470)`) is still a code file, so the
  * chip's hue and badge describe what the node is rather than how it opens.
+ * Classification is shared with the transcript chips (lib/chat-node-kind).
  */
 export function chipKind(reference: ComposerFileReference): ChipKind {
-  if (reference.plugin?.kind === "mark") return "plugin";
-  if (reference.plugin?.kind === "fold") return "fold";
-  if (reference.kind === "session") return "session";
-  if (reference.kind === "agent" || reference.kind === "skill") return reference.kind;
-  if (reference.kind === "directory") return "dir";
-  return fileChipKind(reference.name, reference.mimeType ?? "", reference.kind);
+  return chatNodeKind({
+    kind: reference.kind,
+    name: reference.name,
+    mimeType: reference.mimeType,
+    plugin: reference.plugin,
+  });
 }
 
 /**
@@ -401,18 +366,9 @@ function chipIconKey(reference: ComposerFileReference): string {
   return reference.lineRange && kind === "image" ? "file" : kind;
 }
 
-/**
- * The extension monogram a file chip wears instead of a glyph: `TS`, `MD`,
- * `ZIP`. Only files carry one — a skill, an agent, a session or a plugin mark
- * is named by identity, not by extension. Three letters of a one-to-four-letter
- * extension read as the file type (`.xlsx` -> `XLS`); a longer extension would
- * lose too much in the badge, so the family glyph stays.
- */
+/** The extension monogram a file chip wears instead of a glyph (`TS`, `MD`, `ZIP`). */
 export function chipMonogram(reference: ComposerFileReference): string | null {
-  const kind = chipKind(reference);
-  if (kind !== "code" && kind !== "archive" && kind !== "sheet" && kind !== "file") return null;
-  const extension = /\.([A-Za-z0-9]{1,4})$/.exec(reference.name)?.[1];
-  return extension ? extension.slice(0, 3).toUpperCase() : null;
+  return chatNodeMonogram(chipKind(reference), reference.name);
 }
 
 function chipSvg(key: string, size = 13): string {

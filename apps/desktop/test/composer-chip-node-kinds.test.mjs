@@ -12,11 +12,13 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { chipKind, chipMonogram, paintEditorValue } = await import(
   "../src/features/chat/composer/editor.ts"
 );
+const { chatNodeKind, chatNodeMonogram } = await import("../src/lib/chat-node-kind.ts");
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
-const [tokens, composerStyles, shared] = await Promise.all([
+const [tokens, composerStyles, messagesStyles, shared] = await Promise.all([
   read("../src/styles/tokens.css"),
   read("../src/styles/composer.css"),
+  read("../src/styles/messages.css"),
   read("../src/features/chat/transcript/shared.tsx"),
 ]);
 
@@ -74,6 +76,39 @@ test("file chips wear their extension, entities keep the family glyph", () => {
   assert.equal(chipMonogram(reference({ name: "explorer", kind: "agent" })), null);
   assert.equal(chipMonogram(reference({ name: "shot.png", kind: "image" })), null);
   assert.equal(chipMonogram(reference({ name: "voice.mp3" })), null);
+});
+
+test("composer and transcript classify one reference the same way", () => {
+  const samples = [
+    reference(),
+    // The two surfaces used to disagree on these two extensions.
+    reference({ name: "report.html", path: "/repo/report.html" }),
+    reference({ name: "clip.webm" }),
+    reference({ name: "README.md", path: "/repo/README.md" }),
+    reference({ name: "notes.unknown", mimeType: "text/javascript" }),
+    reference({ name: "shot.png", kind: "image" }),
+    reference({ name: "assets.zip" }),
+    reference({ name: "q3-report.xlsx" }),
+  ];
+  for (const sample of samples) {
+    const draft = chipKind(sample);
+    // The transcript only knows the leaf name, the MIME type and image/file.
+    const sent = chatNodeKind({
+      kind: sample.kind === "image" ? "image" : "file",
+      name: sample.name,
+      mimeType: sample.mimeType,
+    });
+    assert.equal(sent, draft, `${sample.name} classified differently after send`);
+    assert.equal(
+      chatNodeMonogram(sent, sample.name),
+      chipMonogram(sample),
+      `${sample.name} badged differently after send`,
+    );
+  }
+  assert.equal(chipKind(reference({ name: "report.html" })), "code");
+  assert.equal(chipKind(reference({ name: "clip.webm" })), "video");
+  // MIME alone decides when the extension says nothing.
+  assert.equal(chipKind(reference({ name: "notes.unknown", mimeType: "text/javascript" })), "code");
 });
 
 function fakeElement(tagName) {
@@ -266,8 +301,20 @@ test("the badge, the range suffix and reduced motion are part of the tag", () =>
   );
 });
 
-test("sent-message chips classify by the same families", () => {
-  assert.match(shared, /export function fileChipKind\(name: string, kind\?: "image" \| "file"\)/);
+test("sent-message chips classify and badge through the shared rules", () => {
+  assert.match(
+    shared,
+    /import \{ chatNodeKind, chatNodeMonogram, type ChatNodeKind \} from "\.\.\/\.\.\/\.\.\/lib\/chat-node-kind";/,
+  );
+  assert.match(shared, /const family = chatNodeKind\(\{ kind, name, mimeType \}\);/);
+  assert.match(shared, /const monogram = chatNodeMonogram\(family, name\);/);
   assert.match(shared, /data-kind=\{family\}/);
+  assert.match(shared, /data-mono=\{monogram \? "" : undefined\}/);
+  assert.match(shared, /\{monogram \?\? <Icon size=\{13\} \/>\}/);
   assert.match(shared, /data-kind="session"/);
+  // The message-scale monogram rule now has a renderer behind it.
+  assert.match(
+    messagesStyles,
+    /\.message-row \.composer-chip-icon\[data-mono\] \{[^}]*font-size: var\(--text-3xs\);/,
+  );
 });
