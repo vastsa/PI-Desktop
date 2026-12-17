@@ -3893,7 +3893,9 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Specs linked**: `07-plugins/16-trusted-extensions.md` §5.1,
   `03-runtime/02-agent-runtime.md` §5.1 and `04-ux/06-settings-ia.md`.
 - **Status**: Switching and projection automated by `pnpm test:e2e:trusted-extensions`;
-  failure, cancellation and restart covered by `context-strategy.test.ts`.
+  failure and cancellation covered by `packages/agent-runtime/src/context-strategy.test.ts`;
+  restart, rollback, read-only checkpoints and upgrade covered by
+  `crates/host-core/src/rpc/context_strategy.rs`.
 
 ## E2E-HOOKS-cancel-and-dispose
 

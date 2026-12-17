@@ -897,6 +897,9 @@ state. Deleting messages, changing a user message's text or changing roles
 invalidates the session's cache. Session deletion cascades. A fork has its own
 empty namespace. Disabling a plugin preserves the cache; uninstall clears it
 before removing the registry entry, so a failed cleanup blocks uninstall.
+Bundled plugins are rejected before eviction. Once removal starts, a later
+registry save failure does not restore derived state: the registry may already
+have changed, and a reinstall must not inherit the previous plugin's notes.
 
 Canonical history replacements (including deletion, truncation and revision
 switches) and unindexed replay repairs commit cache eviction before modifying
@@ -909,10 +912,12 @@ host validates ownership and revision under the session write lock, then holds
 the SQLite write uncommitted until the transcript append has synced. An append
 failure rolls back the cache. Each opaque revision includes the number of
 checkpoint records in the append-only layout. A staged checkpoint write targets
-the next generation. A crash after sync but before SQLite commit can leave the
+the next generation. A read-only manual plan advances only its own matching
+revision in the same transaction, without replacing the payload or reviving
+an expired row. A crash after sync but before SQLite commit can leave the
 previous row on disk, but reads treat mismatched generations as empty and
-reject stale writes, even after restart. A checkpoint without a matching state
-write also invalidates older cache entries. Only the transcript is authoritative.
+reject stale writes, even after restart. Other strategies' older cache entries
+expire at the boundary. Only the transcript is authoritative.
 
 ### 4.6 turns — one row per agent run
 

@@ -74,17 +74,21 @@ pub(super) fn append_compaction(state: &AppState, params: &Value) -> Result<Valu
             .ok_or_else(|| rpc_err(1002, "compaction required", "INVALID_PARAMS"))?,
     )
     .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
-    let mut transaction = None;
-    if let Some(staged) = params.get("strategyState") {
-        let operation = if staged.get("values").is_some() {
-            transaction = Some(state.db.conn().unchecked_transaction().map_err(failed)?);
-            CacheOp::Checkpoint
-        } else {
-            CacheOp::Validate
-        };
+    let transaction = if let Some(staged) = params.get("strategyState") {
+        let transaction = state.db.conn().unchecked_transaction().map_err(failed)?;
         let (plugin, strategy) = authorize(state, session, staged)?;
-        cache(&state.db, session, plugin, strategy, operation, staged)?;
-    }
+        cache(
+            &state.db,
+            session,
+            plugin,
+            strategy,
+            CacheOp::Checkpoint,
+            staged,
+        )?;
+        Some(transaction)
+    } else {
+        None
+    };
     sessions::append_compaction(&state.db, session, &compaction).map_err(failed)?;
     if let Some(transaction) = transaction {
         transaction.commit().map_err(failed)?;
@@ -198,6 +202,19 @@ fn cache(
     if operation == CacheOp::Validate {
         return Ok(json!({"ok":true}));
     }
+    let target = generation + usize::from(operation == CacheOp::Checkpoint);
+    let next = format!("{target}:{}", uuid::Uuid::new_v4());
+    if operation == CacheOp::Checkpoint && params.get("values").is_none() {
+        db.conn()
+            .execute(
+                "UPDATE context_strategy_cache SET revision=?5
+                 WHERE session_id=?1 AND plugin_id=?2 AND strategy_id=?3
+                 AND api_version=1 AND revision=?4",
+                params![session, plugin, strategy, revision, next],
+            )
+            .map_err(failed)?;
+        return Ok(json!({"ok":true}));
+    }
     let values = params["values"].as_object().ok_or_else(invalid)?;
     let payload = serde_json::to_string(values).map_err(failed)?;
     if values.len() > 128
@@ -208,8 +225,6 @@ fn cache(
     {
         return Err(invalid());
     }
-    let target = generation + usize::from(operation == CacheOp::Checkpoint);
-    let next = format!("{target}:{}", uuid::Uuid::new_v4());
     db.conn().execute("INSERT OR REPLACE INTO context_strategy_cache(session_id,plugin_id,strategy_id,api_version,revision,payload) VALUES (?1,?2,?3,1,?4,?5)",
         params![session,plugin,strategy,next,payload]).map_err(failed)?;
     Ok(json!({"ok":true}))
@@ -284,6 +299,23 @@ mod tests {
         append_compaction(&state, &request).unwrap();
         assert_eq!(read(&state)["values"], snapshot["values"]);
         assert!(append_compaction(&state, &request).is_err());
+        let saved = read(&state);
+        let mut read_only = json!({
+            "sessionId":session.id,"strategyState":{
+                "pluginId":"demo.notes","strategyId":"notes",
+                "history":saved["history"],"revision":saved["revision"]
+            },"compaction":request["compaction"]
+        });
+        read_only["compaction"]["id"] = json!("read-only");
+        read_only["compaction"]["summary"] = json!("");
+        assert!(append_compaction(&state, &read_only).is_err());
+        assert_eq!(read(&state), saved);
+        read_only["compaction"]["summary"] = json!("next summary");
+        append_compaction(&state, &read_only).unwrap();
+        let refreshed = read(&state);
+        assert_eq!(refreshed["values"], saved["values"]);
+        assert_ne!(refreshed["revision"], saved["revision"]);
+        assert!(append_compaction(&state, &read_only).is_err());
         let sessions::ForkSessionResult::Created(fork) =
             sessions::fork_session_through(&state.db, &session.id, None, None).unwrap()
         else {
@@ -295,6 +327,10 @@ mod tests {
             handle(&state, "contextStrategy.read", &fork_owner).unwrap()["values"],
             json!({})
         );
+        state.plugins.bundled_ids.insert("demo.notes".into());
+        assert!(uninstall_plugin(&mut state, "demo.notes").is_err());
+        assert_eq!(read(&state), refreshed);
+        state.plugins.bundled_ids.remove("demo.notes");
         state.db.conn().execute_batch("CREATE TRIGGER block_cleanup BEFORE DELETE ON context_strategy_cache BEGIN SELECT RAISE(ABORT, 'blocked'); END;").unwrap();
         assert!(uninstall_plugin(&mut state, "demo.notes").is_err());
         assert_eq!(read(&state)["values"], snapshot["values"]);

@@ -386,11 +386,12 @@ snapshot (128 keys, 128 bytes per key, 256 KiB serialized; `undefined` deletes).
 The host checks selection, authorization and revisions again after projection,
 including for read-only plans. Only a validated, budgeted plan can commit staged
 state. For `/compact`, the host commits it only after the checkpoint append
-succeeds; state is never part of the transcript. A new checkpoint invalidates
-any cache not published with it. Plugins must tolerate an empty cache. A
+succeeds; state is never part of the transcript. A read-only manual plan keeps
+the selected strategy's current cache. A new checkpoint invalidates other
+strategies' caches. Plugins must tolerate an empty cache after recovery. A
 validated write already submitted to the host can finish after Stop; this
-cache is not a provider delivery receipt. The runtime owns all identities, roles, checkpoint
-anchors and persistence. Missing, revoked, invalid or failing strategies stop
+cache is not a provider delivery receipt. The runtime owns all identities,
+roles, checkpoint anchors and persistence. Missing, revoked, invalid or failing strategies stop
 the request instead of invoking a native policy or sending the original input.
 
 ## 6. Event mapping
