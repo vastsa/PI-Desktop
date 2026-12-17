@@ -30,7 +30,7 @@
 .chat-file-chip {
   border: 0;
   padding-right: 6px;
-  font: inherit;
+  font-family: inherit;
   text-align: start;
   cursor: pointer;
   appearance: none;
