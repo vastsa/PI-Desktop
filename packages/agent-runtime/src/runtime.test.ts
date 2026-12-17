@@ -5561,7 +5561,7 @@ describe("DesktopAgentRuntime plan transitions", () => {
     },
   );
 
-  it.each([true, false])("enters a composed Plan within the same turn when available: %s", async (enabled) => {
+  async function planEntryFixture(enabled: boolean) {
     const { composedBuiltin } = await import("./builtin-composed-modes.js");
     const plan = composedBuiltin("plan").definition;
     const host = { call: vi.fn(async (method: string, _params: unknown) => {
@@ -5575,6 +5575,47 @@ describe("DesktopAgentRuntime plan transitions", () => {
       };
       return {};
     }) };
+    return { host, composedBuiltin };
+  }
+
+  it.each([
+    ["write first", true],
+    ["entry first", true],
+    ["legacy entry", false],
+    ["multiple transitions", false],
+  ] as const)("guards mixed Plan batches: %s", async (scenario, enters) => {
+    const { host, composedBuiltin } = await planEntryFixture(true);
+    const runtime = createRuntime({ host });
+    const legacy = scenario === "legacy entry";
+    const definition = legacy ? builtinModeDefinition("agent") : composedBuiltin("agent").definition;
+    if (!definition) throw new Error("Missing Agent definition");
+    runtime.setMode("agent", definition);
+    const enter = { type: "toolCall", id: "enter", name: "EnterPlanMode", arguments: { objective: "Draft the migration" } };
+    const write = { type: "toolCall", id: "write", name: "Write", arguments: { path: "a.txt", content: "unexpected" } };
+    const batch = scenario === "write first" ? [write, enter] : [enter, write];
+    if (scenario === "multiple transitions") batch.push({ ...enter, id: "second", arguments: { objective: "Another plan" } });
+    const requests: AgentMessage[][] = [];
+    Object.assign(runtime, { models: { streamSimple: scriptedStream([batch], requests) } });
+    try {
+      await runtime.prompt(legacy ? "Original request" : { text: "Original request", modeTurn: {
+        runId: "agent-run", stageId: "work", origin: "user", enteredStage: true, input: "Original request", artifactPaths: {},
+      } }, "user", "chat-turn");
+      const results = requests[1]?.filter(message => message.role === "toolResult");
+      expect(results).toMatchObject(batch.map(call => enters && call === enter
+        ? { toolCallId: call.id, isError: false }
+        : { toolCallId: call.id, isError: true, content: [{ text: expect.stringContaining("must be the only tool call") }] },
+      ));
+      expect(host.call.mock.calls.map(([method]) => method).filter(method =>
+        ["tools.execute", "plans.enter", "modes.enterPlan"].includes(method),
+      )).toEqual(enters ? ["modes.enterPlan"] : []);
+      expect(runtime.getMode()).toBe(enters ? "plan" : "agent");
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it.each([true, false])("enters a composed Plan within the same turn when available: %s", async (enabled) => {
+    const { host, composedBuiltin } = await planEntryFixture(enabled);
     const runtime = createRuntime({ host });
     runtime.setMode("agent", composedBuiltin("agent").definition);
     const { agent } = runtime as unknown as { agent: Agent };

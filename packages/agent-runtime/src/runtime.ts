@@ -882,8 +882,8 @@ const SUBMIT_TOOL_NAMES: Record<ProposalKind, string> = {
   goal: "SubmitGoal",
 };
 /**
- * Every mode transition must be the only call in its assistant message, so the
- * host commits one durable mode change per tool-call batch.
+ * A transition must run alone. In a mixed batch, only an enabled composed
+ * EnterPlanMode may run, and only if it is the sole transition.
  */
 const MODE_TRANSITION_TOOL_NAMES = new Set([
   ...Object.values(ENTER_TOOL_NAMES),
@@ -2433,7 +2433,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         thinkingLevel: agentThinkingLevel(this.thinkingLevel),
         messages: initialSystemTranscript(this.composeSystemPrompt(), tools, this.liveSessionContext().messages, this.composedSections),
       },
-      // Plan transitions must be the only tool call in an assistant batch.
+      // Check the entire batch before each call so even earlier writes are blocked.
       // Sequential execution also makes the host-confirmed mode change visible
       // before the next model request in the same run.
       beforeToolCall: (context) => this.beforeToolCall(context),
