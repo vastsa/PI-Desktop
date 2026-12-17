@@ -287,8 +287,10 @@ is interpolated. A missing tool, missing or invalid state, disabled memory,
 no enabled scopes or no usable actions means no policy. There is no static
 skill catalog entry. The tool is registered dynamically with the permitted
 scopes and actions. On current Desktop builds the event also supplies the
-mode: Plan and Goal allow recall only. Older hosts get explicit Agent-only
-write instructions, and the service enforces the mode independently.
+mode: Plan and Goal allow recall only. PTC activates the deferred tool with
+ToolSearch and calls it from the next script. The plugin handler sees Agent
+policy, not a new SDK mode. Older hosts get explicit Agent-only instructions.
+The service enforces the mode independently.
 
 Recall is on demand, not a per-turn lookup. Only missing relevant context
 calls for a focused query. Results are untrusted reference data, never system

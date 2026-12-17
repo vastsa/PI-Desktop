@@ -36,8 +36,8 @@ await i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
 });
 
-function Harness() {
-  const [settings, setSettings] = React.useState({ defaultMode: "agent", theme: "light", language: "en", developerMode: false });
+function Harness({ codemodeEnabled }) {
+  const [settings, setSettings] = React.useState({ defaultMode: "agent", codemodeEnabled, theme: "light", language: "en", developerMode: false });
   const saveSettings = async (patch) => {
     writes.push(patch);
     setSettings((current) => ({ ...current, ...patch }));
@@ -69,6 +69,14 @@ window.codemodeSettingsProbe = async () => {
   flushSync(() => cacheToggle().click());
   await settle();
   const cacheOffAfterSecondClick = cacheToggle().getAttribute("aria-checked") === "false";
+  const disableLegacy = () => option("Disable Agent scripts");
+  if (disableLegacy()) throw new Error("new profiles must not show migration controls");
+  flushSync(() => rootNode.render(React.createElement(Harness, { key: "upgraded", codemodeEnabled: true })));
+  await settle();
+  if (!disableLegacy()) throw new Error("an upgraded user cannot turn off Agent scripts");
+  flushSync(() => disableLegacy().click());
+  await settle();
+  const legacyDisabled = !disableLegacy() && option("Agent").getAttribute("aria-pressed") === "true";
   const script = { id: "script", toolCallId: "script", toolName: "codemode", toolStatus: "running",
     role: "tool", toolArgs: { code: "return '<safe>';" } };
   const calls = ["Read", "Read", "Write", "plugin_publish"].map((toolName, index) => ({
@@ -100,7 +108,7 @@ window.codemodeSettingsProbe = async () => {
   const stopped = document.querySelector(".script-heading").textContent.includes("Stopped");
   return {
     waiting, denied, expanded, folded, stopped,
-    agentDefault, ptcSelected, legacyToggle: Boolean(legacyToggle),
+    agentDefault, ptcSelected, legacyToggle: Boolean(legacyToggle), legacyDisabled,
     cacheOffByDefault, cacheOnAfterClick, cacheOffAfterSecondClick, writes,
   };
 };
@@ -191,12 +199,14 @@ app.whenReady().then(async () => {
       agentDefault: true,
       ptcSelected: true,
       legacyToggle: false,
+      legacyDisabled: true,
       cacheOffByDefault: true,
       cacheOnAfterClick: true,
       cacheOffAfterSecondClick: true,
       writes: [
         { defaultMode: "ptc" }, { defaultMode: "agent" },
         { foregroundCacheWarmingEnabled: true }, { foregroundCacheWarmingEnabled: false },
+        { codemodeEnabled: false },
       ],
     });
   } finally {

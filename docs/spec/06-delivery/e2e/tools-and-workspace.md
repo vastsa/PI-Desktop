@@ -3012,6 +3012,8 @@ session data is used.
   are not replayed; the packaged worker and WASM run outside node_modules and a
   missing asset fails the script. The old switch is absent. Selecting PTC
   enables scripts independently of `codemodeEnabled` and does not rewrite it.
+  With an existing `true` flag, disable Agent scripts once under Execution:
+  the action disappears, the default stays unchanged and only PTC keeps scripts.
 - Specs: `03-runtime/03-tools-and-permissions.md` §2.2, `04-ux/06-settings-ia.md`.
 - Acceptance: C / E / Security / Quality. Milestone: M6+. Status: automated.
 
@@ -3033,4 +3035,10 @@ session data is used.
   arguments, a denied action, file counts, keyboard-expandable source, output
   and child records. Repeat with a replaced registration or different project:
   the old approval must not dispatch to the new implementation.
+- Upgrade: set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
+  `node scripts/e2e-legacy-goal-migration.mjs` in the isolated scratch root.
+  A custom `ptc` session without a snapshot becomes Plan. A matched snapshot
+  survives model configuration. The old default and script preference survive,
+  a new PTC session reopens in PTC, and the older Host refuses a copy of v39
+  without changing its records. Inspect the separate v38 backup as read-only.
 - Performance: [paired local baseline](../../../project/ptc-baseline.md).

@@ -1448,7 +1448,7 @@ external paths. A `project` definition's declared scope is dropped at parse
 time with a warning, so opening an untrusted repository cannot escalate its
 own delegates past the session mode. Two gates stay above any explicit scope,
 exactly as they stay above the session mode: the contract modes' hard deny
-(delegation only exists in Agent mode) and the external-path gate. An explicit
+(delegation requires Agent-level permission) and the external-path gate. An explicit
 `accept-edits` still means "Write/Edit inside the workspace resolve without a
 prompt; external paths and other tools keep their normal approval behavior";
 an explicit scope remains an intentional override.
@@ -1770,11 +1770,12 @@ execution activation rules:
 
 - Agent: `Read`, `Glob`, `Grep`, `Bash`, `Edit`, and `Write`
 - PTC: `codemode` and applicable control functions only. See [the routing matrix](03-tools-and-permissions.md) §2.3.
-- Agent: `Skill` whenever the skill catalog is non-empty (D404, ADR 0230) — the
+- Agent and PTC: `Skill` whenever the skill catalog is non-empty (D404, ADR 0230) — the
   `# Skills` section and a user-typed `/skill:<skill-id>` both ask the model to call
   it, and a tool that is missing from the schema cannot be called at all
-- Agent: `TaskWait`, `TaskList` and `TaskStop` for session jobs, plus `Task`
-  when the subagent catalog is non-empty (§5f)
+- Agent and PTC: `TaskWait`, `TaskList` and `TaskStop` for session jobs, plus
+  `Task` and `TaskSend` when the subagent catalog is non-empty (§5f). In PTC
+  these are direct controls; a delegate does not inherit PTC routing.
 - Plan: `Read`, `Glob`, `Grep`, `BrowserPreview`, and `Bash`
 - all modes: `ToolSearch` when at least one deferred capability exists
 
@@ -2180,7 +2181,7 @@ future adoption conditions.
 ### Session job controls
 
 Agent and PTC offer TaskWait, TaskList and TaskStop even without configured
-subagents. Task itself still requires a subagent catalog. Contract-level modes
+subagents. Task and TaskSend require a subagent catalog. Contract-level modes
 and stages retain these declarations for conversation compatibility but reject
 their execution. The shipped Goal `work` stage uses Agent policy.
 

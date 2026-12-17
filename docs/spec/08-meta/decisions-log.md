@@ -1330,7 +1330,7 @@ See ADR 0064.
 
 - A session delegates one self-contained piece of work to a subagent and receives a single written report: four inline builtins (`explorer`, `code-reviewer`, `test-runner`, `fixer`) plus enabled global documents under `~/.agents/subagents/*.md`, re-read on every launch, capped at 16, with malformed documents degraded to launch diagnostics.
 - A definition declares its own `tools` from a fixed list and is read-only when it declares none; a delegate never inherits mutation rights, cannot reach plugin, skill, mode, or meta tools, has no `Task` tool of its own, and may pin `model: <provider>/<model>` resolved once per launch, with an unresolvable pin failing the call instead of falling back.
-- `Task` is offered in Agent mode only: an all-`Task` batch runs concurrently, capped at 4 slots with each delegate at its own `maxTurns` (default 24, maximum 80), and same-path `Write`/`Edit` calls serialize through a `PathMutex`.
+- `Task` was originally offered in Agent mode only (amended by D693): an all-`Task` batch runs concurrently, capped at 4 slots with each delegate at its own `maxTurns` (default 24, maximum 80), and same-path `Write`/`Edit` calls serialize through a `PathMutex`.
 - The parent gains only the bounded 12k-character report, while delegate rows persist with `parentToolCallId` / `agentName`, nest one level inside their `Task` row, stay out of the turn stream and minimap, and share one per-session permission queue.
 See ADR 0062.
 
@@ -5536,5 +5536,9 @@ See ADR 0344.
   provider receives `codemode` and explicit controls, and each nested SDK call
   retains the Agent policy and Host approval checks. Plan alone accepts new
   proposals; users start staged Goal runs by selecting Goal and sending input.
+- Amend D201: Agent and PTC offer `Task` and `TaskSend` with a subagent catalog.
+  `@agent` delegates directly in both, unless a root file or folder shadows
+  the name. Delegates retain their own tools, never the parent's PTC routing.
+  `TaskWait`, `TaskList` and `TaskStop` remain available for other jobs.
 - See [ADR: PTC](../../adr/ptc-mode.md), [mode definitions](../../adr/mode-definitions.md)
   and the [component spec](../04-ux/08-component-spec.md).

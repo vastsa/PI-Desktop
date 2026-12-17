@@ -210,7 +210,9 @@ an attachment before opening or persisting a turn. See
 
 PTC always declares `codemode`. Agent still honors the strictly boolean
 `AppSettings.codemodeEnabled` (off when absent); there is no longer a settings
-switch for this legacy preference. When enabled it is declared with the first request. Its `code` runs
+switch for this legacy preference. Upgraded users with the flag set to `true`
+can disable it once without changing the chosen mode. When enabled it is
+declared with the first request. Its `code` runs
 as the body of an async function in a QuickJS-WASI worker with no Node,
 filesystem, network, timer, or module access.
 
@@ -1038,8 +1040,9 @@ Host rejects a gate call whose command, run, gate index or claim does not match.
 
 ### 10.2 Delegation and subagent tool scope (D201, ADR 0062)
 
-`Task` requires an agent-level turn and at least one subagent definition.
-PTC keeps it as a direct control. Delegates use their own tool policy and do
+`Task` and `TaskSend` require an agent-level turn and at least one subagent
+definition. `TaskWait`, `TaskList` and `TaskStop` also manage jobs without
+a catalog. PTC keeps all five as direct controls. Delegates use their own tool policy and do
 not inherit the parent's script routing. Contract turns cannot delegate.
 
 A definition declares the tools its delegate may call. By default those names
@@ -1053,7 +1056,7 @@ A document may opt into the parent session's live tool catalog with
 `tools: inherit` or `tools: [inherit, Bash]` (ADR 0246 / D415). At `Task` spawn
 the runtime unions `toolCatalog` keys (including deferred plugin/MCP tools)
 with any assignable extras, then drops `Task` / `TaskWait` / `TaskList` /
-`TaskStop`, `EnterPlanMode`, `asktool`, `new_context`, `codemode`, and
+`TaskStop` / `TaskSend`, `EnterPlanMode`, `asktool`, `new_context`, `codemode`, and
 `ToolSearch`. Builtins do not opt in. `inherit` is visible in the Markdown and
 in Settings; host-core keeps the token so an inherit-only document still
 loads. Plugin tools, `Skill`, and MCP tools are therefore available to a

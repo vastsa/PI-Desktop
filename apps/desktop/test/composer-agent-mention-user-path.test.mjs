@@ -38,9 +38,11 @@ api.composerCommands = async () => ({ commands: [
   { name: "compact", title: "Compact", kind: "builtin" },
 ] });
 let catalogReads = 0;
+let catalogMode;
 api.fsIndex = async () => ({ entries: [{ path: "README.md", kind: "file" }, { path: "fixer", kind: "file" }], truncated: false });
-api.subagentCatalog = async () => {
+api.subagentCatalog = async ({ mode }) => {
   catalogReads += 1;
+  catalogMode = mode;
   return {
     subagents: [
       { name: "explorer", description: "Fast codebase search" },
@@ -58,7 +60,7 @@ useAppStore.setState({ activeSessionId: "s1", workspace: { path: "/repo", name: 
 const noop = () => {};
 let draft;
 let sent;
-function Fixture({ agentsEnabled }) {
+function Fixture({ agentsEnabled, agentMode = "agent" }) {
   draft = useComposerDraft({
     variant: "docked", activeSessionId: "s1", workspacePath: "/repo",
     sessions: [{ id: "s1" }], composerPrefill: null, clearComposerPrefill: noop,
@@ -66,7 +68,7 @@ function Fixture({ agentsEnabled }) {
   });
   const completions = useComposerCompletions({
     value: draft.value, cursor: draft.cursor, composing: draft.composing, enabled: true,
-    agentsEnabled,
+    agentsEnabled, agentMode,
     referenceSessionId: "s1", fileReferencesRef: draft.fileReferencesRef,
     applyEditorDraft: draft.applyEditorDraft, handleInput: draft.handleInput,
     invalidateComposerTransforms: noop,
@@ -138,6 +140,10 @@ window.agentMentionProbe = async () => {
   check(JSON.stringify(headings()) === JSON.stringify(["Agents", "Files"]), "Agents and Files headings");
   check(!options().includes("@fixer"), "a root file named fixer must hide that agent");
   check(options().indexOf("@explorer") < options().indexOf("README.md"), "agents list above files");
+
+  flushSync(() => rootNode.render(<Fixture agentsEnabled agentMode="ptc" />));
+  await until(() => catalogMode === "ptc" && options().includes("@explorer"), "PTC did not load the agent catalog");
+  check(!options().includes("@fixer"), "a root file must still shadow its agent in PTC");
 
   // Mid-sentence accept → one atomic chip that serializes to a resolvable token.
   await type("look @expl");

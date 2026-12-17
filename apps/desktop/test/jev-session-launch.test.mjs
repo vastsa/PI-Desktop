@@ -153,6 +153,8 @@ test("session launch resolves Jev credentials only for opted-in Agent mode", asy
     assert.equal("codemodeEnabled" in disabledAgent.sidecarParams, false);
     const codemodeAgent = await launch("agent", false, { codemodeEnabled: true });
     assert.equal(codemodeAgent.sidecarParams.codemodeEnabled, true);
+    const optedOut = await launch("agent", false, { codemodeEnabled: false });
+    assert.equal("codemodeEnabled" in optedOut.sidecarParams, false);
     const codemodePlan = await launch("plan", false, { codemodeEnabled: true });
     assert.equal("codemodeEnabled" in codemodePlan.sidecarParams, false);
 

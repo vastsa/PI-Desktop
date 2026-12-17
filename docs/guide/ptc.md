@@ -9,8 +9,11 @@ description: Use scripts for multi-step tasks while keeping normal approvals and
 
 Choose **PTC** in the Composer or enter `/ptc-mode` before a prompt. To start
 new sessions in PTC, change **Settings → Behavior → Session defaults**.
-Existing defaults stay as they are. The former Codemode switch is no longer
-shown. Use `/agent-mode` to return to direct tool calls.
+Existing defaults stay as they are. Use `/agent-mode` to return to direct tool
+calls. If you previously enabled Codemode, Agent can still run scripts too.
+Choose **Settings → Behavior → Execution → Disable Agent scripts** to turn that
+off. This one-way action disappears after use and does not change PTC or your
+default mode. New profiles have no Codemode switch.
 
 Try: “Find the five most frequent errors in the project logs. Return counts,
 one representative line per error, and the names of any files you skipped.”
@@ -28,3 +31,27 @@ Plugins keep using `pi.agent.registerTool`. Enable the plugin or MCP server for
 the current project as usual. The model uses ToolSearch to activate its tools
 before the next script. Skill instructions go directly to the model. User
 questions, planning, delegation and device approvals stay outside scripts.
+For example, `@explorer` delegates directly. The delegate uses its own tools,
+not PTC. A file or folder named `explorer` in the project root takes precedence.
+With memory writes enabled, the official Enhancements plugin can save a fact
+through a PTC script. Plan and Goal still allow recall only.
+
+The LAN WebUI shows PTC history read-only. Send messages, approve tool calls
+and change the model on the desktop. Pairing a phone does not grant these rights.
+
+## Upgrading and going back
+
+Before upgrading, quit Desktop and back up the entire data directory. If you
+defined a custom mode named `ptc`, give it a different ID and folder to keep it
+separate from the new builtin. An existing session with its matching snapshot
+keeps its saved policy. A session without a matching snapshot or run opens in
+Plan instead of gaining write access. To use builtin PTC, switch away from the
+old mode, then explicitly select PTC.
+
+The upgrade to database version 39 creates a verified `pi.sqlite.v38.bak`
+before migrating version 38. This database copy is not a full profile backup.
+Older builds refuse the newer database, even if you change the default back
+to Agent. To go back, quit Desktop, preserve the upgraded directory, and use
+the older app with a **separate copy of the complete pre-upgrade backup**.
+Later changes remain in the upgraded directory and require the newer app.
+Do not edit SQLite, lower its version or overwrite the upgraded profile.

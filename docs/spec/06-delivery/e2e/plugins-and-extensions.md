@@ -1063,14 +1063,17 @@ window; opening a normal panel afterward must still work.
 
 ## E2E-102k: `@agent` mention delegates to a named subagent
 
-- **Preconditions**: An Agent session in a project with the builtin
+- **Preconditions**: Agent and PTC sessions in a project with the builtin
   `explorer` subagent enabled and no workspace-root entry named `explorer`.
 - **Steps**: Type `look @expl`, accept the `@explorer` row from the **Agents**
-  group, finish the sentence and send. Repeat in Plan mode. Add a root file
-  named `explorer` and type `@` again.
+  group, finish the sentence and send in both Agent and PTC. Repeat in Plan
+  mode. Add a root file named `explorer` and type `@` again in both modes.
 - **Expected**: The chip is atomic; the user row shows the typed text with
   `@explorer` chipped; the model is instructed to call `Task` with
-  `explorer` and a Task card appears. Plan mode lists no Agents group and sends
+  `explorer` and a Task card appears. The PTC parent can call `Task` directly
+  but not `Read`. The explorer gets its own direct `Read`, `Glob`, `Grep` and
+  `Bash` tools. Neither it nor an opt-in `inherit` worker receives `codemode`.
+  Plan mode lists no Agents group and sends
   the text literally. A same-named root file hides the agent row. Stop before
   any reply restores the typed text, not the model instruction.
 - **Spec**: `04-ux/08-component-spec.md` §11.8, ADR 0346
@@ -1082,7 +1085,8 @@ window; opening a normal panel afterward must still work.
   precedence and Skill composition in `composer-agent-mention.test.mjs`;
   transcript chips in `session-message-presentation.test.mjs`; persistence in
   `host-core` `agent_mentions_round_trip_through_record_meta`; Stop restoration
-  in `composer-smart-stop.test.mjs`. The live Task card against a real
+  in `composer-smart-stop.test.mjs`. `node scripts/e2e-subagent-models.mjs`
+  checks parent and child declarations against a local provider. The live Task card against a real
   provider is Draft (requires a configured model).
 
 ## E2E-CAPABILITY-move-across-levels: MCP servers and skills move between the global and project `.agents` levels
@@ -4041,7 +4045,10 @@ registry-only installation and credential isolation.
   Accept fills only the draft and creates no user message.
 - **Additional checks**: With memory off there is no memory tool or policy.
   Enable writes in Agent, save and delete a fact, and verify Plan and Goal
-  cannot write. Reach the capacity threshold, compact and reload: the reduced
+  cannot write. Repeat with `--enhancements --ptc`: the provider gets write
+  guidance but not the memory tool declaration. ToolSearch activates the tool
+  and the next script saves exactly one user fact through the plugin.
+  Reach the capacity threshold, compact and reload: the reduced
   level and pending write survive together. A rejected summary must leave
   the original file unchanged. Prompt enhancement preserves the user's goal,
   scope, negations and approval boundaries; a custom template still wins.

@@ -830,6 +830,8 @@ fixtures; do not use a user's running instance.
   configured model on the phone, and send. Fail the first start of a draft
   with a file, then retry. Retry during a running or queued turn and
   after a competing Desktop model change.
+  Open a PTC session on the phone. Repeat a model choice and a pending
+  approval from a stale browser after Desktop changes the mode to PTC.
   From idle, send two different prompts simultaneously from Desktop and the
   phone, first without queuing and then with explicit queue admission.
 - **Expected:** The initial double-tap/send yields one session and one user
@@ -847,6 +849,9 @@ fixtures; do not use a user's running instance.
   The selected model is used for the next turn and is visible on Desktop
   without changing its active conversation or default model. Draft text
   survives the switch. Running work and a newer model choice are not overwritten.
+  PTC history stays readable with a Desktop-only notice and no composer or
+  model picker. Send, model change and stale approval are rejected; the mode
+  remains PTC. See `lan-webui-tool-approvals.test.mjs` and the phone journey.
   A sent message shows immediately and is replaced, not duplicated, by the
   Host record; a failed send returns its text to the draft. Recent rows name
   their project, and running sessions stay listed. No conversation exists until

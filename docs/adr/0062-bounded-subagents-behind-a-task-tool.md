@@ -46,12 +46,14 @@ display name. An unresolvable pin is left out of the binding map and the `Task`
 call fails with a tool error naming it, so a cheap definition never silently
 spends the expensive model.
 
-### 4. Delegation is one Agent-mode tool, and parallel by construction
+### 4. Delegation is a direct control, and parallel by construction
 
 `Task` takes `agent`, `task`, and an optional `description`, carries its
-delegate catalog in the tool description, and executes only in Agent mode, where
-Plan and Goal keep their Task-family schemas declared but deny execution before
-a delegate exists (D198). Concurrency comes from pi's execution modes, so only
+delegate catalog in the tool description, and requires Agent-level permission.
+Agent and [PTC](ptc-mode.md) both offer it when there is a catalog. PTC does
+not pass its script routing down to the delegate. Contract stages can retain
+Task-family declarations but deny execution before a delegate exists (D198).
+Concurrency comes from pi's execution modes, so only
 an all-`Task` batch fans out, bounded by `MAX_SUBAGENT_CONCURRENCY`, with a
 sidecar `PathMutex` serializing same-path mutations and the parent's bounded
 retry policy applied to every delegate.

@@ -4049,7 +4049,7 @@ Anatomy:
   may be incomplete — the bare `@`, until the first search for the token
   answers, and when a search is itself capped or unavailable, as in remote
   sessions; without a workspace the menu shows an "open a project" empty state.
-- `@agent` mentions (ADR 0346): in Agent mode the `@` menu lists an
+- `@agent` mentions (ADR 0346): in Agent and PTC the `@` menu lists an
   **Agents** group above the files — the catalog `Task` is built from, each
   row `@name` + description with the bot glyph — and the file rows gain a
   **Files** heading only beside it. Plan and Goal omit the group. An agent
@@ -4057,7 +4057,7 @@ Anatomy:
   belongs to the file. Accepting an agent inserts an atomic inline chip that
   serializes to `@name`, with a separating space before and after when a
   neighbor is not whitespace. At send, main rewrites a draft whose `@name`
-  tokens name catalog subagents (Agent mode, no same-named root entry) into an
+  tokens name catalog subagents (Agent or PTC, no same-named root entry) into an
   explicit `Task` instruction followed by the unchanged draft; the typed text
   persists as `command` with `agentMentions` offsets, and the transcript chips
   each mention. Skill and agent mentions combine; a leading template or app

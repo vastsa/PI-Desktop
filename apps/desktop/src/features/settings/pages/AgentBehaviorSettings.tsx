@@ -9,7 +9,7 @@
  */
 import type { AppSettings, GlobalPermissionMode } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
-import { SegmentedControl, SettingsToggle } from "../../../components/ui";
+import { Button, SegmentedControl, SettingsToggle } from "../../../components/ui";
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
 import { resolveSessionAutoArchiveDays, SESSION_AUTO_ARCHIVE_DAYS } from "../../../lib/session-auto-archive";
 import { ComputerUseSettings } from "../computer-use/ComputerUseSettings";
@@ -87,6 +87,13 @@ export function AgentBehaviorSettings({
       </SettingsCard>
 
       <SettingsCard title={t("settings.execution")}>
+        {settings.codemodeEnabled === true && (
+          <SettingsRow title={t("settings.legacyAgentScripts")} description={t("settings.legacyAgentScriptsDesc")}>
+            <Button variant="secondary" onClick={() => void saveSettings({ codemodeEnabled: false })}>
+              {t("settings.disableAgentScripts")}
+            </Button>
+          </SettingsRow>
+        )}
         <SettingsRow
           title={t("settings.foregroundCacheWarming")}
           description={t("settings.foregroundCacheWarmingDesc")}

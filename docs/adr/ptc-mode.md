@@ -39,9 +39,18 @@ Only script output returns to the model. Child events stay available for
 review, search, approval and audit. A stopped or failed script cannot roll
 back an earlier write. Delegates and collaboration workers keep their own
 tool selection. The old boolean remains validated and readable by Agent;
-selecting PTC does not write it. No database layout or version change is needed.
+selecting PTC does not write it. Only a user with that preference enabled sees
+a one-way opt-out. The LAN WebUI still admits only ordinary local Agent turns;
+its additive `readOnlyReason: "ptc"` explains why a PTC conversation is read-only.
 
 The `ptc` directory now follows builtin override rules. A conflicting user
 document is not deleted: rename the custom mode to retain separate behavior.
-An older client that does not know this builtin cannot be relied upon to
-enforce its routing; switch sessions and the default to Agent before downgrade.
+Previously that id could mean a custom restricted mode. Merely adding it to the
+builtin fallback would silently elevate sessions missing a matching snapshot.
+Schema 39 therefore distinguishes existing rows once, using a backed-up data
+migration rather than changing the table layout or trusting a client flag.
+Preserve matching snapshots, including the snapshot of an open run when its
+session lost that reference. Move unresolved rows to Plan. Do not erase the
+saved policy on same-mode configuration or grant builtin-only controls to a
+legacy custom mode. New builtin sessions use no snapshot. Older Hosts refuse
+v39; use a separate pre-upgrade profile for rollback, not a mode change.

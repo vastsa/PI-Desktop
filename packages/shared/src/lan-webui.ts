@@ -21,6 +21,7 @@ export interface LanSession {
   revision: string;
   /** Visible, but not writable from the browser (e.g. Plan/Goal sessions). */
   readOnly: boolean;
+  readOnlyReason?: "ptc";
   status: LanSessionStatus;
   updatedAt: string;
   /**
