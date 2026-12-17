@@ -1907,12 +1907,13 @@ window; opening a normal panel afterward must still work.
   - Step 14 fails as having no recorded history, and that same id is not listed
     among the reusable ids in the error or in any later prompt: the chain leaves
     the reusable list.
-  - Step 15 resumes on the account the chain recorded. The shared vendor key is
-    never resolved by alias: the recorded binding comes from the current turn's
-    launch catalog by provider id, so the resume does not fail and does not move
-    to the other account. The same setup refuses the resume once the recorded
-    account leaves the catalog, with the recorded model reported as no longer
-    authorized or available.
+  - Step 15 resumes on the account the chain recorded. For a shared vendor key
+    in the launch catalog, neither the new Task nor the resume resolves it by
+    alias: both take the binding from the current turn's launch catalog by
+    provider id, so the resume does not fail and does not move to the other
+    account. The same setup refuses the resume once the recorded account leaves
+    the catalog, with the recorded model reported as no longer authorized or
+    available.
   - Throughout, the transcript shows the chain as one continuous multi-turn
     conversation under its newest Task card, with no "resumed" marker, and the
     resumed run's counters start at 0 so its turn, tool, and usage numbers

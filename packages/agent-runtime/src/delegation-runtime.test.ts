@@ -356,9 +356,10 @@ describe("Task delegation on the real child loop", () => {
       expect(result.details).toHaveProperty("error", expect.stringContaining(decision === "declined" ? "did not authorize" : "no longer authorized"));
       expect(f.requests).toHaveLength(0);
     }
-    // An approved change reconfirms the host's current grant for the exact
-    // binding after the dialog; a declined change never reaches that check.
-    expect(trace).toEqual(decision === "declined" ? ["model", "ask"] : ["model", "ask", "model", "role"]);
+    // The override comes from the launch catalog without a host lookup; an
+    // approved change then reconfirms the host's current grant for the exact
+    // binding after the dialog, and a declined change never reaches that check.
+    expect(trace).toEqual(decision === "declined" ? ["ask"] : ["ask", "model", "role"]);
   });
 
   it.each(["approved", "revoked"])("reconfirms an approved role model grant against the host by exact provider id: %s", async (outcome) => {
@@ -370,20 +371,22 @@ describe("Task delegation on the real child loop", () => {
       if (method === "provider.resolveSubagentModel") {
         const key = (params as { key: string }).key;
         keys.push(key);
-        if (key === "custom/m1") return custom;
-        // The grant is valid while the dialog is open and revoked before the
-        // user approves the one-shot change.
-        return outcome === "approved" && key === "uuid-custom/m1" ? custom : null;
+        // The recorded grant is valid in the launch catalog while the dialog
+        // is open and revoked before the user approves the one-shot change.
+        if (key !== "uuid-custom/m1") return null;
+        return outcome === "approved" ? custom : null;
       }
       if (method === "delegation.validateRole") return { allowed: true };
       return undefined;
     }, {
-      subagents: [privateRole], subagentProviders: { "fixture/primary": f.provider("primary") },
+      subagents: [privateRole],
+      subagentProviders: { "fixture/primary": f.provider("primary"), "custom/m1": custom },
+      subagentModelKeys: ["custom/m1"],
       onEvent: ({ event }) => { if (event.type === "asktool_request") asked.resolve(event.request); },
     });
     const pending = tool(runtime, "Task").execute("task", { agent: "fixer", task: "Review.", model: "custom/m1" });
     const request = await asked.promise;
-    expect(keys).toEqual(["custom/m1"]);
+    expect(keys).toEqual([]);
     runtime.resolveAskTool({ sessionId: request.sessionId, requestId: request.requestId, answers: [["Allow this delegation"]] });
     const result = await pending;
     if (outcome === "approved") {
@@ -393,9 +396,9 @@ describe("Task delegation on the real child loop", () => {
       expect(result.details).toHaveProperty("error", expect.stringContaining("no longer available for delegation"));
       expect(f.requests).toHaveLength(0);
     }
-    // The post-approval confirmation asks for the recorded binding itself, not
-    // the alias key that may match several accounts.
-    expect(keys).toEqual(["custom/m1", "uuid-custom/m1"]);
+    // The post-approval confirmation asks the host for the recorded binding
+    // itself, not the alias key that may match several accounts.
+    expect(keys).toEqual(["uuid-custom/m1"]);
   });
 
   it("does not launch after cancellation while the final catalog validation is outstanding", async () => {

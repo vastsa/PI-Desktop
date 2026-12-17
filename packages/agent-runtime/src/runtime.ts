@@ -5381,7 +5381,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           if (!restored) modelChangedFrom = resumedChain.latestModelId;
           if (provider) selected = this.legacyDelegationModelSelection(provider, definition);
         } else if (override && !this.isSessionModelOverride(override)) {
-          provider = await awaitAuthorization(this.delegationOverrideProvider(override, !!definition.modeOwner, signal)).catch(() => undefined);
+          // Prefer this turn's launch catalog, which binds the key by exact
+          // provider id; an alias lookup through the host is ambiguous when
+          // several accounts share a vendor key (#2926). A key outside the
+          // catalog, and a private role's approved change, still get the live
+          // host check.
+          provider = await awaitAuthorization(this.delegationOverrideProvider(override, false, signal)).catch(() => undefined);
           if (cancelled()) return fail(parentEnded);
           if (provider) selected = delegationModelSelection("override", override, provider);
         } else {

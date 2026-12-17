@@ -1111,11 +1111,13 @@ Execution requires an agent-level mode or stage:
   Explicit global inclusion adds only active, project-authorized definitions;
   private names win. A role pin is not a dispatcher permission: switching away
   from a private role's primary pin requires explicit approval for that task,
-  in addition to model availability. The approval covers only the exact
-  resolved binding: for a `Task.model` override, the runtime reconfirms the
-  host's current grant for the recorded `providerId/modelId` after the dialog
-  closes, not the turn's launch snapshot or the key's vendor alias, so an
-  opt-in revoked while the dialog was open starts no work. Resuming keeps the
+  in addition to model availability. A `Task.model` key in the launch catalog
+  resolves to that catalog's exact provider binding, not a host lookup by
+  vendor alias, for private and global roles alike. The approval covers only
+  the exact resolved binding: for a `Task.model` override, the runtime
+  reconfirms the host's current grant for the recorded `providerId/modelId`
+  after the dialog closes, not the turn's launch snapshot, so an opt-in
+  revoked while the dialog was open starts no work. Resuming keeps the
   recorded binding resolved from the launch catalog without asking again.
   Neither the bundle nor a task can change the parent session model.
   `Task.thinkingLevel` accepts the canonical levels and `omit`. Resolution is
