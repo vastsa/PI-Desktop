@@ -1197,6 +1197,29 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `session-create.test.mjs`, `session-project-scope.test.mjs`); full UI
   scenario Draft
 
+## E2E-011h: An unsent New Task follows a project switch
+
+- **Preconditions**: Two projects are open plus the Temporary group; the active
+  New Task has not sent a message yet.
+- **Steps**: 1) Start a New Task in the first project and type text into the
+  composer without sending. 2) Switch projects from the sidebar project row,
+  then from the empty-home switcher, then leave for Temporary, then return to
+  the first project. 3) Send the message. 4) After the reply, switch projects
+  again.
+- **Expected**: Every switch in step 2 keeps the same session id visible with
+  its draft text intact while the session row regroups into the opened project
+  (or Temporary), and no second empty row is created. Sending posts that one
+  session in the project it was last moved to. In step 4 the sent conversation
+  stays in its project and the target group's empty slot is resolved as usual.
+  Session selection and forking never move an unsent draft.
+- **Specs linked**: `04-ux/01-ui-ia.md` (§5), `04-ux/09-interaction-patterns.md`
+  (§7.2), ADR 0113, ADR 0351
+- **Acceptance**: C (session lifecycle), F (persistence)
+- **Milestone**: M2
+- **Status**: Source-level regression covered
+  (`unsent-draft-project-switch.test.mjs`, `session-project-scope.test.mjs`);
+  full UI scenario Draft
+
 ## E2E-011f2: A conversation leaves or joins a project from its crumb
 
 - **Preconditions**: Two projects are open; one idle conversation with
