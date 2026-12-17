@@ -169,3 +169,23 @@ test("an unmounted row stops receiving reading syncs", () => {
   assert.equal(positionReads, 0);
   assert.equal(stub.__dispatches(), 0);
 });
+
+test("unmounting one row drops its sync while the remaining rows keep sharing events", () => {
+  const remaining = mountRow();
+  const leaving = mountRow();
+  stub.__unmountLast();
+
+  // Focus into the body of the row that left: the hub still serves the row
+  // that remains, but the row that left must not be synced anymore.
+  activeElement = leaving.inner;
+  positionReads = 0;
+  fire("focusin");
+  assert.equal(positionReads, 1);
+  assert.equal(stub.__dispatches(), 0);
+
+  // The remaining row still takes the hold it should.
+  activeElement = remaining.inner;
+  fire("focusin");
+  assert.equal(stub.__dispatches(), 1);
+  assert.equal(remaining.render().reading, true);
+});

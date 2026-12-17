@@ -34,19 +34,63 @@ function Row({ id, automaticOpen }) {
   </div>;
 }
 
+function Pane({ id, visible, rows, automaticOpen }) {
+  return <div className="session-pane" data-pane={id} data-visible={visible ? "true" : "false"}
+    aria-hidden={visible ? undefined : true} inert={visible ? undefined : true}
+    style={visible ? undefined : { position: "absolute", inset: 0, visibility: "hidden", contentVisibility: "hidden", pointerEvents: "none" }}>
+    {Array.from({ length: rows }, (_, index) => <Row key={index} id={id + "-" + index} automaticOpen={automaticOpen} />)}
+  </div>;
+}
+
 const view = createRoot(document.getElementById("root"));
 let generation = 0;
-const render = (automaticOpen) => flushSync(() => view.render(
+const renderTree = (children) => flushSync(() => view.render(
   <TranscriptDisclosureProvider key={generation}>
     <input className="outside" />
-    <Row id="row" automaticOpen={automaticOpen} />
+    {children}
   </TranscriptDisclosureProvider>));
+const render = (automaticOpen) => renderTree(<Row id="row" automaticOpen={automaticOpen} />);
+const renderPanes = (panes) => renderTree(panes.map((pane) => <Pane key={pane.id} {...pane} />));
 const remount = (automaticOpen) => { generation++; render(automaticOpen); };
 const frame = () => new Promise(requestAnimationFrame);
 const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 0)); await frame(); await frame(); };
 const $ = (selector) => document.querySelector(selector);
 function check(condition, message) { if (!condition) throw new Error(message); }
 const isOpen = () => !$(".body").hidden && $(".title").getAttribute("aria-expanded") === "true";
+
+const typeOutside = (count) => {
+  const input = $(".outside");
+  input.focus();
+  for (let index = 0; index < count; index++) {
+    input.value = "draft " + index;
+    document.dispatchEvent(new Event("selectionchange"));
+  }
+};
+
+/*
+ * Reading updates React queued but never rendered. An eager bailout still
+ * queues the update on the hook until the component renders again - in a
+ * hidden pane or a settled turn, that can be hours (#2988). Counts pending
+ * hook updates by walking each row's fiber up to its function component.
+ */
+function queuedUpdates() {
+  let rows = 0;
+  let total = 0;
+  for (const row of document.querySelectorAll(".row")) {
+    const key = Object.keys(row).find((name) => name.startsWith("__reactFiber$"));
+    let fiber = key ? row[key] : undefined;
+    while (fiber && typeof fiber.type !== "function") fiber = fiber.return;
+    if (!fiber) throw new Error("A row has no React fiber to inspect");
+    rows++;
+    for (let hook = fiber.memoizedState; hook; hook = hook.next) {
+      const pending = hook.queue?.pending;
+      if (!pending) continue;
+      let update = pending.next;
+      do { total++; update = update.next; } while (update !== pending.next);
+    }
+  }
+  return { rows, total };
+}
 
 window.readingHoldProbe = async () => {
   // Focus inside the body keeps a completed row open until the reader leaves.
@@ -68,11 +112,7 @@ window.readingHoldProbe = async () => {
 
   // A burst of unrelated selection events must not desynchronize the hold.
   remount(true); await settle();
-  $(".outside").focus();
-  for (let index = 0; index < 300; index++) {
-    $(".outside").value = "draft " + index;
-    document.dispatchEvent(new Event("selectionchange"));
-  }
+  typeOutside(300);
   await settle();
   $(".inner").focus(); await settle();
   render(false); await settle();
@@ -86,6 +126,55 @@ window.readingHoldProbe = async () => {
   flushSync(() => $(".title").click()); await settle();
   check(!isOpen(), "Toggle could not close a body the reader was inside");
   check(document.activeElement === $(".title"), "Closing the focused body lost keyboard focus");
+
+  // A visible pane and a hidden retained pane of settled rows: typing must not
+  // queue a reading update on any of them.
+  generation++;
+  renderPanes([
+    { id: "a", visible: true, rows: 200, automaticOpen: false },
+    { id: "b", visible: false, rows: 200, automaticOpen: false },
+  ]);
+  await settle();
+  const idle = queuedUpdates();
+  check(idle.rows === 400, "Expected all 400 rows to be inspected, saw " + idle.rows);
+  check(idle.total === 0, "Idle rows held " + idle.total + " queued reading updates");
+  typeOutside(300);
+  await settle();
+  const typed = queuedUpdates();
+  check(typed.total === 0, "Typing queued " + typed.total + " reading updates on idle rows");
+
+  // Swapping the retained panes keeps the hidden pane's rows mounted, and the
+  // visible pane's events queue nothing for the hidden pane.
+  const retained = $('[data-pane="b"] .row');
+  renderPanes([
+    { id: "a", visible: false, rows: 200, automaticOpen: false },
+    { id: "b", visible: true, rows: 200, automaticOpen: false },
+  ]);
+  await settle();
+  check($('[data-pane="b"] .row') === retained, "Switching panes remounted the retained rows");
+  typeOutside(300);
+  await settle();
+  const swapped = queuedUpdates();
+  check(swapped.total === 0, "Switching panes queued " + swapped.total + " reading updates");
+
+  // The pane that just became visible still holds a row the reader enters.
+  renderPanes([
+    { id: "a", visible: false, rows: 200, automaticOpen: false },
+    { id: "b", visible: true, rows: 200, automaticOpen: true },
+  ]);
+  await settle();
+  const heldBody = $('[data-pane="b"] .row .body');
+  heldBody.querySelector(".inner").focus(); await settle();
+  renderPanes([
+    { id: "a", visible: false, rows: 200, automaticOpen: false },
+    { id: "b", visible: true, rows: 200, automaticOpen: false },
+  ]);
+  await settle();
+  check(!heldBody.hidden, "Completion hid the body the reader was in after a pane switch");
+  $(".outside").focus(); await settle();
+  check(heldBody.hidden, "Leaving the body did not release the hold after a pane switch");
+  check(queuedUpdates().total === 0, "The held row left queued reading updates");
+
   flushSync(() => view.unmount());
   return { passed: true };
 };

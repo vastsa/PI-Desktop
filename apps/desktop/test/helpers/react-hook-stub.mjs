@@ -15,7 +15,8 @@ let cellIndex = 0;
 let pendingEffects = [];
 let renderRequested = false;
 let dispatches = 0;
-// Earlier mounts stay alive - their setters still work - until `__unmount`.
+// Earlier mounts stay alive - their setters still work - until `__unmount`, or
+// until `__unmountLast` retires just the most recent one.
 let retired = [];
 
 /** Reset every cell and start a fresh mount. */
@@ -42,6 +43,21 @@ export function __unmount() {
   retired = [];
   cells = [];
   pendingEffects = [];
+}
+
+/**
+ * Unmount only the most recent mount: run its effect cleanups and make the
+ * mount before it the active one again, so a test can retire a single row
+ * among several.
+ */
+export function __unmountLast() {
+  for (const cell of cells) {
+    if (typeof cell?.cleanup === "function") cell.cleanup();
+  }
+  cells = retired.pop() ?? [];
+  cellIndex = 0;
+  pendingEffects = [];
+  renderRequested = false;
 }
 
 /** Re-run the hook against the surviving cells; runs scheduled effect bodies. */
