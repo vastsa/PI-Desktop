@@ -3406,8 +3406,8 @@ reasoning-level control.
   in-flight turn actually projects `planning`.
 - The permission chip remains visible in Agent, PTC, Plan, and Goal for a stable
   toolbar rhythm. Agent, PTC, and Plan expose the effective selectable permission;
-  Goal displays the localized Auto label as a disabled, non-opening chip while
-  the approval card remains the separate place for choosing execution policy.
+  Goal displays the localized Auto label as a disabled, non-opening chip.
+  The label does not override the Host's stage and session policy.
   The permission menu stays 120px wide; its Chinese Composer short label for
   Accept edits is `允许编辑` / `允許編輯` so the option remains single-line
   beside its selection indicator.
@@ -3817,10 +3817,10 @@ reasoning-level control.
   and Left returns to the root.
 - The permission chip remains visible beside the mode selector. Agent, PTC, and Plan
   show the effective Ask / Accept edits / Auto posture. Goal keeps the same
-  geometry but is fixed to the localized Auto label and cannot open a menu;
-  its approval card remains the separate place for choosing execution policy.
+  geometry but is fixed to the localized Auto label and cannot open a menu.
+  New Goal input starts a staged run rather than opening a proposal card.
   The control does not imply that Write/Edit/plugin tools are available.
-- Goal shares the Plan approval surface (D198). The bar reads its copy from the
+- Legacy Goal approvals share the Plan surface (D198). The bar reads its copy from the
   proposal's `kind`, so a goal contract shows the matching approval label and
   artifact opener while the layout and Session-default permission split-button stay
   identical. The bar sits in the transparent composer dock, so it paints

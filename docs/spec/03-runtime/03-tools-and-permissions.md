@@ -912,12 +912,11 @@ Rules:
   auto-allows and input follows the grant's `confirm-each` (the only policy
   under `ask`) or `autonomous-in-scope` policy. Plan and Goal deny the tool
   outright ([computer-use](computer-use.md)).
-- UI: Settings → segmented global default; composer shows a per-session chip in
-  Agent, PTC, Plan, and Goal whose menu offers the three effective modes without a
-  separate global-default/inherit entry. The chip and selected menu item
-  display the effective mode; choosing an item stores that explicit session
-  override. Existing inherited sessions continue to resolve through the
-  global setting until the user chooses a mode.
+- UI: Settings → Behavior → Session defaults sets the global policy. In Agent,
+  PTC and Plan the Composer chip offers the three effective modes without an
+  inherit entry. Choosing one stores an explicit session override. Inherited
+  sessions resolve through the global setting until then. Goal shows a
+  disabled Auto label, not a policy override; see §10 for claimed turns.
 - Enforcement lives in host-core only; the sidecar/model is never told the
   mode and cannot influence it.
 

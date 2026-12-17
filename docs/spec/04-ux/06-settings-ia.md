@@ -757,12 +757,15 @@ a usage tab.
     keys are written to the host secret store; subscription/OAuth logins are
     not imported. Re-importing an equivalent provider is skipped.
 
-The permission-mode selector remains available in the composer while the
-session is in Agent, PTC, Plan, or Goal. In Plan and Goal it controls Bash
-confirmation only: Ask and Accept edits prompt, while Auto may run a mutating
-Bash command without confirmation. The Session defaults card must describe that
-both contract modes are intent boundaries, not strict read-only security
-profiles.
+The Composer offers the effective permission choice in Agent, PTC and Plan.
+PTC checks each script call separately. In Plan, Ask and Accept edits prompt
+for Bash, while Auto may run a mutating command without confirmation. Session
+defaults must not describe Plan as a read-only security profile.
+
+Goal shows a disabled Auto chip, not a permission menu. Sending starts a
+staged run, not a proposal. The Host applies the stage policy and the
+session's effective permission; the chip does not grant Auto. Only Plan
+accepts new proposals. Stored Goal approvals are legacy records.
 
 ### Jev classifier
 
