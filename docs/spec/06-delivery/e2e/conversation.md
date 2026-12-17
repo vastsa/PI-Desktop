@@ -1577,7 +1577,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   [E2E-1178: routing and approval](tools-and-workspace.md#e2e-1178-ptc-routing-approval-and-partial-execution)
 - **Acceptance**: C, E
 - **Milestone**: M2
-- **Status**: Draft
+- **Status**: Partially automated. `pnpm test:e2e:ptc` covers Host refusal,
+  Stop and the idle switch. Run `node --test apps/desktop/test/composer-mode-menu.test.mjs apps/desktop/test/slash-command-source.test.mjs apps/desktop/test/session-draft-materialization.test.mjs`
+  for the menu contract, draft retry, palette and deferred configuration.
+  The complete picker, proposal and Goal journey still needs a desktop UI pass.
 
 ## E2E-088a: Composer configuration controls survive project/session initialization
 

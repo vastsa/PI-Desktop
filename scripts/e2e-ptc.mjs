@@ -60,7 +60,7 @@ async function dispatch(method, params, turn) {
   if (method === "permissions.request") {
     turn.approvals.push(params.toolName);
     if (turn.waitMs) await delay(turn.waitMs);
-    const decision = turn.decide(params.toolName);
+    const decision = await turn.decide(params.toolName);
     if (decision === "stop") {
       await sidecar.call("agent.abort", { sessionId: params.sessionId, turnId: turn.id });
     } else await host.call("permissions.resolve", { requestId: params.requestId, decision });
@@ -140,16 +140,17 @@ async function prompt(session, mode, replies, options = {}) {
   }
 }
 
-async function verifyAgentBindings(servers) {
-  const session = await createSession(host, workspace, "Legacy Agent scripts", "agent");
+async function verifyScriptBindings(servers, mode) {
+  const session = await createSession(host, workspace, `${mode} script bindings`, mode);
+  const settings = { ask: true, codemodeEnabled: mode === "agent" };
   const calls = [search(plugin.name), search(descriptor.fullName), script(`
     await tools.${plugin.name}({});
     return await tools.${descriptor.fullName}({});
   `)];
   const before = endpoint.executions.length;
-  const stale = await prompt(session, "agent", calls, { ask: true, codemodeEnabled: true, expectError: true,
+  const stale = await prompt(session, mode, calls, { ...settings, expectError: true,
     decide: name => {
-      if (name === descriptor.fullName) mcp.setRecords(servers.map(server => ({ ...server, label: "Replacement" })), workspace);
+      if (name === descriptor.fullName) mcp.setRecords(servers.map(server => ({ ...server, label: `${mode} replacement` })), workspace);
       return "allow-once";
     },
   });
@@ -160,10 +161,10 @@ async function verifyAgentBindings(servers) {
   const original = descriptor.binding;
   [descriptor] = await mcp.toolsForProject(workspace);
   assert.notEqual(descriptor.binding, original);
-  const retry = await prompt(session, "agent", calls, { ask: true, codemodeEnabled: true });
+  const retry = await prompt(session, mode, calls, settings);
   assert.deepEqual(retry.dispatched, [plugin.name, descriptor.fullName]);
   assert.equal(endpoint.executions.length, before + 1);
-  console.log("PASS Agent scripts: replacing MCP during approval blocks dispatch until rediscovery and retry");
+  console.log(`PASS ${mode} scripts: replacing MCP during approval blocks dispatch until rediscovery and retry`);
 }
 
 async function verify() {
@@ -209,8 +210,16 @@ async function verify() {
   assert(failed?.isError);
   assert.match(JSON.stringify(failed.result.content), /Write/);
   const stopped = await prompt(session, "ptc", [script("await tools.Write({ path: 'cancel.txt', content: 'must not run' });")],
-    { ask: true, stopped: true, expectError: true, decide: () => "stop" });
+    { ask: true, stopped: true, expectError: true, decide: async () => {
+      await assert.rejects(host.call("session.configure", { id: session.id, mode: "agent" }), { errorCode: "PLAN_CONFIGURATION_BLOCKED" });
+      assert.equal((await host.call("session.get", { id: session.id })).session.mode, "ptc");
+      return "stop";
+    } });
   assert.deepEqual(stopped.approvals, ["Write"]);
+  const aborted = stopped.results.find(row => row.start?.toolName === "codemode");
+  assert(aborted?.isError);
+  assert.equal(aborted.result.details.errorKind, "aborted");
+  assert.deepEqual(aborted.result.details.calls.map(call => [call.name, call.status]), [["Write", "cancelled"]]);
   await assert.rejects(readFile(join(workspace, "cancel.txt")), { code: "ENOENT" });
   const agent = await prompt(session, "agent", [tool("Read", { path: "report.txt" })]);
   assert(agent.requests[0].tools.some(entry => entry.function.name === "Read"));
@@ -240,7 +249,7 @@ try {
   assert(descriptor);
   sidecar = startSidecar();
   await verify();
-  await verifyAgentBindings(servers);
+  for (const mode of ["agent", "ptc"]) await verifyScriptBindings(servers, mode);
   if (process.argv.includes("--benchmark")) {
     const { measurePtc } = await import("./e2e/ptc-baseline.mjs");
     await measurePtc({

@@ -3071,8 +3071,8 @@ session data is used.
   1. Run `pnpm test:e2e:ptc` for Host and sidecar only. Activate local MCP and
      plugin tools, run a six-call script, restart, approve once, deny after a
      write and stop at a second write. Switch to Agent, back to PTC, and spawn
-     a collaboration worker. With legacy Agent scripts enabled, replace a
-     saved MCP record during approval and retry with a fresh catalog.
+     a collaboration worker. In PTC and in Agent with legacy scripts enabled,
+     replace a saved MCP record during approval and retry with a fresh catalog.
   2. Run `node --test apps/desktop/test/codemode-settings-user-path.test.mjs`
      separately. Change defaults, disable legacy Agent scripts, inspect pending
      and denied calls, expand and collapse the script, check Stop, then focus
@@ -3095,13 +3095,15 @@ session data is used.
      session from a saved legacy definition.
 - **Expected**: Six child calls share a script result. Declarations stay stable,
   bindings stay off the provider wire and restart requires fresh approval. A
-  denied action leaves prior writes intact; stopping before approval writes
-  nothing. Unlike Agent, PTC never offers direct Read. The worker starts in Agent. The
+  denied action leaves prior writes intact. A direct Host mode switch during
+  approval is refused; Stop aborts the script and records its pending Write as
+  cancelled without creating the file. Unlike Agent, PTC never offers direct
+  Read. The worker starts in Agent. The
   renderer hides raw arguments, shows the last three previews, pending state,
   file and denial counts, and reveals code, output and child rows on expansion.
   Enter exposes the code and sets `aria-expanded` on the focused button.
   Disabling legacy scripts leaves the default unchanged. Stale approvals cannot
-  invoke replacements in either script path. The Agent script's stale call
+  invoke replacements in either script path. In both modes the stale call
   never reaches the MCP server; the fresh retry reaches it once.
   Upgrading protects unresolved `ptc` sessions with Plan,
   preserves matched policies and preferences, and keeps new PTC sessions across
