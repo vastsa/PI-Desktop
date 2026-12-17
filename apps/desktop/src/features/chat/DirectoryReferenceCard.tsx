@@ -29,7 +29,7 @@ export function DirectoryReferenceCard({
     </>
   );
   return (
-    <span className="directory-reference-card" title={path}>
+    <span className="directory-reference-card" data-kind="dir" title={path}>
       {sessionId ? (
         <Button
           type="button"

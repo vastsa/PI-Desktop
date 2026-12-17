@@ -399,11 +399,12 @@ All font sizes come from the `--text-*` ramp defined in the `@theme` block of `s
 
 | Token | Size | Usage |
 |---|---|---|
-| `--text-3xs` | 10.5px | Smallest chrome (kbd hints) |
+| `--text-4xs` | 8.5px | Below the ramp's floor: the **draft** node tag's extension monogram badge only (`#2978`); sent-message monograms use `--text-3xs` |
+| `--text-3xs` | 10.5px | Smallest chrome (kbd hints); the node tag's `(start:end)` range suffix |
 | `--text-xs` (alias `--text-2xs`) | 11px | Timestamps, badges, tool status |
 | `--text-xs-plus` | 11.5px | Muted metadata, menu subtitles |
-| `--text-sm` | 12px | Secondary labels, tool rows, sidebar section labels |
-| `--text-sm-plus` | 12.5px | Chips, working indicator, code text |
+| `--text-sm` | 12px | Secondary labels, tool rows, sidebar section labels, draft node tag labels |
+| `--text-sm-plus` | 12.5px | Toolbar chips, working indicator, code text |
 | `--text-md` | 13px | Sidebar session/project titles, empty-state copy, compact chrome |
 | `--text-md-plus` | 13.5px | Composer labels, list rows |
 | `--text-base` | 14px | Body text, chat messages, input, primary sidebar chrome |
@@ -618,6 +619,7 @@ floating layers where an edge is an elevation cue rather than a partition.
 | Tool output | `--ds-tool-row-bg` (light 2% `#1a1c1f`, dark `--ds-tile`) | Tool result and error output blocks in the transcript |
 | Disabled send chip | `--ds-send-disabled-bg`, `--ds-send-disabled-fg` (light `#8e8e90` / `#ffffff`; dark 18% text mix / 70% `--gray-900`) | The composer's disabled send button |
 | Composer placeholder | `--ds-placeholder-ink` (light `#4a4c4f`, dark 42% white) | Input and placeholder ink in both composer states |
+| Draft node hues | `--ds-chip-hue-code` `.doc` `.dir` `.media` `.skill` `.agent` `.session` `.archive` `.sheet` `.plugin` (dark `#38bdf8` / `#94a3b8` / `#f5b642` / `#f472b6` / `#a78bfa` / `#fb923c` / `#34d399` / `#d4a373` / `#4ade80` / `#e2e8f0`; light `#0369a1` / `#475569` / `#b45309` / `#be185d` / `#6d28d9` / `#c2410c` / `#047857` / `#92400e` / `#15803d` / `#334155`) | The outline tag of a draft or sent node (§8.1, `#2978`): its 5% fill, 42% ring, badge ink and hover ink. One hue per node type, never per state |
 
 Main and settings navigation share the same material, not just matching colors.
 The legacy `--ds-settings-rail-bg` remains readable with the shared built-in
@@ -965,15 +967,43 @@ model):
 ## 8.1 Composer transient file references
 
 The passive project / Local / branch rail remains removed under D095. When the
-draft references files, a transient wrapping row appears inside the composer
-above the textarea. Each quiet text chip uses the inset surface, a subtle
-border, a file glyph, an ellipsized leaf name, and a focus-visible remove
-action. No references means no reserved row or extra composer height. The
-canonical path is tooltip/accessibility metadata and never textarea body copy,
-including after unanswered smart-stop restoration. Dispatch and persisted user
-messages still carry the canonical path required by D124. After send, the
-transcript paints those same references as composer-matching leaf-name chips
-rather than full-path text (D320).
+draft references files, each reference is an atomic inline **outline tag**
+painted inside the editable draft at its sentinel position (issue #2978): 21px
+tall with 6px corners, a 5% fill and an inset 1px ring at 42% of the node's
+type hue, a hue-coloured badge of at least 16px (it widens for a three-letter
+monogram), a 12px medium label and a focus-visible
+remove button. Hover raises the ring to 74% of the same hue and the label to
+primary ink; keyboard focus — or a focused remove button — draws a 2px ring at
+55%; the remove button's hover/focus fill is 18% of the hue with the hue as
+ink. Hover and focus never change the hue: it names the node's kind, not its
+state, and every kind resolves through the `--ds-chip-hue-*` token pair in
+§6.4 (code, document, folder, media, skill, subagent, session, archive, sheet,
+plugin; image, audio and video share the media hue and unknown documents share
+the document hue, and the plugin mark no longer rides the accent tint). A file
+wears its extension as its badge (`TS`, `MD`, `ZIP`: the first three letters of
+a one-to-four-letter extension, otherwise the family glyph), while identity
+nodes keep their glyph. The monogram is painted from the badge's `data-mono`
+attribute as generated content, never written as a text node, so selecting or
+copying across chips yields the reference text without the badge. In the
+draft, a positioned reference keeps its
+`(start:end)` suffix as a quieter mono run; a sent chip stays the leaf name and
+does not paint a range suffix. `prefers-reduced-motion: reduce` drops the transitions.
+The canonical path is tooltip/accessibility metadata and never textarea body
+copy, including after unanswered smart-stop restoration. Dispatch and persisted
+user messages still carry the canonical path required by D124. After send, the
+transcript paints those same references as composer-matching chips — the same
+type hue and extension badge, sized to the message's own type scale — rather
+than full-path text (D320), and a referenced conversation chip carries the
+session hue. The transcript classifies a sent reference from its leaf extension
+(images included) and, when the reference travels as an attachment, from that
+attachment's `kind` and `mimeType`. A bare `@path` reference carries no MIME
+type in the sent message: an extension-less name whose family was known only
+from a MIME type (in the draft, or on an attachment) falls back to the document
+family after send. A folder reference is not a text chip: it keeps the two-line
+`DirectoryReferenceCard` above the draft and above the sent message text, marked
+`data-kind="dir"` and painted with the same outline states in the folder hue —
+its folder icon takes `--ds-chip-hue-dir`, and hover, keyboard focus and the
+remove button mirror `.composer-chip`.
 
 Large text pastes use a second presentation: text-only input at or below the
 configured `largePasteThreshold` remains native editor content, while input
