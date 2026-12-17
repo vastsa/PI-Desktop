@@ -188,6 +188,26 @@ describe("codemode through the session runtime", () => {
     ]);
   });
 
+  it("keeps automatic background continuation out of PTC when reusing an opted-in Agent", async () => {
+    const modes = ["agent", "ptc", "agent"] as const;
+    const model = await fixtureModel(modes.flatMap((mode, index) => [
+      { call: { id: `inspect-${index}`, name: "codemode", args: { code: 'return await api("Bash");' } } },
+      { text: `Checked ${mode}` },
+    ]));
+    const { runtime } = runtimeFixture(model.provider, { codemodeEnabled: true });
+    runtime.setBackgroundJobContinuationEnabled(true);
+    for (const [index, mode] of modes.entries()) {
+      runtime.setMode(mode);
+      await runtime.prompt("Check the Bash signature", `check-${index}`, `turn-${index}`);
+      const request = model.requests.at(-1);
+      const output = request?.input.filter(item => item.type === "function_call_output").at(-1)?.output;
+      expect(request?.tools?.map(tool => tool.name)).toContain("TaskWait");
+      expect(output).toContain("runInBackground?: boolean");
+      if (mode === "agent") expect(output).toContain("notifyOnExit?: boolean");
+      else expect(output).not.toContain("notifyOnExit?: boolean");
+    }
+  });
+
   it("does not turn the PTC sidecar flag into an Agent opt-in", async () => {
     const model = await fixtureModel([{ text: "Back" }]);
     const fixture = runtimeFixture(model.provider, { mode: "ptc", codemodeEnabled: true });

@@ -3091,14 +3091,17 @@ session data is used.
      to inspect a reserved folder, edit and reset a new override, claim a
      legacy stage, and compare launch credentials across the four builtins.
   6. Run `pnpm --filter @pi-desktop/agent-runtime exec vitest run src/codemode/runtime-codemode.test.ts src/extensions/runtime-lifecycle.test.ts`
-     to change modes while a script awaits the Host and start an extension
+     to change modes while a script awaits the Host, inspect `api("Bash")` with
+     continuation enabled across Agent → PTC → Agent, and start an extension
      session from a saved legacy definition.
 - **Expected**: Six child calls share a script result. Declarations stay stable,
   bindings stay off the provider wire and restart requires fresh approval. A
   denied action leaves prior writes intact. A direct Host mode switch during
   approval is refused; Stop aborts the script and records its pending Write as
   cancelled without creating the file. Unlike Agent, PTC never offers direct
-  Read. The worker starts in Agent. The
+  Read. Both modes support `runInBackground`, but only the opted-in local
+  Agent offers `notifyOnExit`, including after switching back from PTC.
+  The worker starts in Agent. The
   renderer hides raw arguments, shows the last three previews, pending state,
   file and denial counts, and reveals code, output and child rows on expansion.
   Enter exposes the code and sets `aria-expanded` on the focused button.

@@ -2243,7 +2243,11 @@ When enabled, local parent Agent Bash exposes optional `notifyOnExit` alongside
 `runInBackground`. The assistant may register follow-up for finite tests/builds;
 this is not another human approval. Existing session tool permissions still apply.
 Servers/watchers keep ordinary background behavior unless a continuation is explicitly
-registered. Remote, native-pi, delegated and contract-mode execution are out of scope.
+registered. In PTC, a script can start a background job and the model can then
+call TaskWait directly. The `api("Bash")` signature omits `notifyOnExit`:
+a new automatic turn requires a local parent Agent
+session, not just Agent-level permissions. Remote, native-pi, delegated and
+contract-mode execution are out of scope.
 
 Host retains the original result while pending (at most 64 intents per Host). Both
 process exit/output drain and successful completion of the originating turn are

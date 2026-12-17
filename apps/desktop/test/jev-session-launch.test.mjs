@@ -156,15 +156,17 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
       assert.deepEqual(keyReads, []);
     }
 
-    const ptc = await launch("ptc", false, { codemodeEnabled: false, computerUse: { enabled: true } });
+    const ptc = await launch("ptc", false, { codemodeEnabled: false, computerUse: { enabled: true }, backgroundJobContinuationEnabled: true });
     assert.equal("jevApiKey" in ptc.sidecarParams, false);
     assert.deepEqual(keyReads, []);
     assert.equal(ptc.sidecarParams.mode, "ptc");
     assert.equal(ptc.sidecarParams.codemodeEnabled, true);
     assert.equal(ptc.sidecarParams.computerUseEnabled, true);
+    assert.equal(ptc.sidecarParams.backgroundJobContinuationEnabled, false);
     assert.equal("codemodeEnabled" in disabledAgent.sidecarParams, false);
-    const codemodeAgent = await launch("agent", false, { codemodeEnabled: true });
+    const codemodeAgent = await launch("agent", false, { codemodeEnabled: true, backgroundJobContinuationEnabled: true });
     assert.equal(codemodeAgent.sidecarParams.codemodeEnabled, true);
+    assert.equal(codemodeAgent.sidecarParams.backgroundJobContinuationEnabled, true);
     const bindings = result => result.sidecarParams.pluginTools.map(tool => tool.ptcBinding);
     const original = bindings(ptc);
     assert.ok(original[0]);
