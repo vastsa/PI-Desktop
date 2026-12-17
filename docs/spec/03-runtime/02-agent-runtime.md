@@ -538,11 +538,19 @@ inline at turn boundaries, and the model can request it through `new_context`.
 Automatic compaction starts at 90% of the derived `hardLimit`; there is no
 background pre-computation.
 
+Every context decision before a provider request goes through one
+`ContextPipeline` (`packages/agent-runtime/src/context/`): it estimates the
+request with the calibrated `RequestBudgetEstimator`, asks the active
+`ContextStrategy` whether to keep the context or write a checkpoint, and
+enforces `hardLimit`. The native strategy implements the threshold,
+`new_context`, and overflow rules described here; the runtime still writes the
+checkpoint and maps each outcome to its error.
+
 pi 0.84.4+ invokes `prepareNextTurn` only when the loop will start another
 assistant turn in the same run — including between a completed tool batch and
 the follow-up model request. A new user prompt is checked before its first
-provider request through `automaticCompactionNeeded` in `prompt()`, including
-the pending user message.
+provider request through `ContextPipeline.beforePrompt` in `prompt()`,
+including the pending user message.
 
 For every pi loop turn:
 

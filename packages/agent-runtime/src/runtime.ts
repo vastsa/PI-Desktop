@@ -227,8 +227,6 @@ import {
   type RuntimeProviderConfig,
 } from "./provider-binding.js";
 import {
-  contextBudgetFor,
-  automaticCompactionThresholdFor,
   contextBudgetLimitsFor,
   retainedUserMessageBudget,
   type ContextBudget,
@@ -349,10 +347,9 @@ import {
   withStreamIdleTimeout,
 } from "./provider-retry.js";
 
-import {
-  ContextEstimateCalibration,
-  type ContextCalibration,
-} from "./context-calibration.js";
+import { ContextPipeline } from "./context/pipeline.js";
+import { RequestBudgetEstimator } from "./context/request-budget.js";
+import { NativeContextStrategy } from "./context/strategy.js";
 
 import { rebuildNodeNetworkTransport } from "./node-proxy.js";
 import {
@@ -2001,13 +1998,8 @@ export class DesktopAgentRuntime {
    */
   private providerRequestBytes?: number;
   private providerRequestMessages?: number;
-  /**
-   * The estimate that describes the provider attempt in flight, parked by
-   * `streamFn` and consumed when that attempt settles with a usage report.
-   * Without the pair there is nothing to measure the estimator against.
-   */
-  private inFlightContextEstimate?: ContextCalibration;
-  private readonly contextCalibration = new ContextEstimateCalibration();
+  /** The one request-size estimator, calibrated by provider usage reports. */
+  private readonly requestBudget = new RequestBudgetEstimator();
   /**
    * Transport cause of the last provider attempt that rejected before any
    * response arrived, captured where the original Error still exists. pi-ai
@@ -2092,7 +2084,8 @@ export class DesktopAgentRuntime {
   private composedSections: Record<string, string> = {};
   private activeCompaction?: ContextCompactionRecord;
   private readonly restoredCheckpointAnchor?: { checkpointId: string; entryId: string };
-  private compactionEnabled: boolean;
+  /** Every context decision before a provider request goes through here. */
+  private readonly contextPipeline: ContextPipeline;
   private readonly compactionStrategy: CompactionStrategy;
   private pendingUserMessageId?: string;
   private acceptingSteering = false;
@@ -2100,7 +2093,6 @@ export class DesktopAgentRuntime {
   private steeringWaitAbort?: AbortController;
   private pendingSteering = new Map<AgentMessage, { id: string; toolNames: string[]; delegationPrompt?: DelegationUserPrompt }>();
   private pendingOverflow = false;
-  private overflowRecoveryAttempted = false;
   private overflowRecoveryInProgress = false;
   private suppressOverflowRunEnd = false;
   private turnHadError = false;
@@ -2114,8 +2106,6 @@ export class DesktopAgentRuntime {
   private compactionAborted = false;
   /** Why the latest checkpoint attempt failed, for the turn error it causes. */
   private lastCompactionFailure?: string;
-  /** Set by the `new_context` tool, consumed at the next turn boundary. */
-  private pendingModelCompaction = false;
   /** One-shot request to finish the current turn at the next boundary. */
   private gracefulStopRequested = false;
   /** Codex's `claim_*` flags: one of each reminder per context window. */
@@ -2186,7 +2176,15 @@ export class DesktopAgentRuntime {
     this.projectInstructions = opts.projectInstructions;
     this.projectInstructionUpdates.reset(opts.projectInstructions);
     this.projectMemory = opts.projectMemory?.trim() || undefined;
-    this.compactionEnabled = compactionEnabled(opts.compactionSettings);
+    this.contextPipeline = new ContextPipeline(
+      {
+        budget: (messages) => this.contextBudget(messages),
+        compact: (reason, willRetry, retentionMode) =>
+          this.runCompaction(reason, willRetry, retentionMode),
+        compactionAborted: () => this.compactionAborted,
+      },
+      new NativeContextStrategy(compactionEnabled(opts.compactionSettings)),
+    );
     this.compactionStrategy = resolveCompactionStrategy(opts.compactionStrategy);
 
     this.rebuildToolCatalog();
@@ -2285,10 +2283,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // same shape).
         // The target model travels with the estimate: hosted search only
         // costs what this model's adapter will actually replay.
-        this.inFlightContextEstimate = estimateContextTokens(
-          context.messages ?? [],
-          m,
-        );
+        this.requestBudget.park(estimateContextTokens(context.messages ?? [], m));
         // A new model request starts a new transport streak: the evidence that
         // justified a rebuild does not carry into the next request (issue #234).
         this.providerFetchFailure = undefined;
@@ -3232,11 +3227,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           tokens: budget.tokens,
           contextWindow: budget.hardLimit,
           percent: budget.hardLimit > 0 ? Math.round((budget.tokens / budget.hardLimit) * 100) : null,
-          autoCompactAt: runtime.compactionEnabled ? automaticCompactionThresholdFor(budget) : null,
+          autoCompactAt: runtime.contextPipeline.autoCompactAt(budget),
         };
       },
       compact: () => {
-        runtime.pendingModelCompaction = true;
+        runtime.contextPipeline.requestModelCompaction();
       },
       getSystemPrompt: () => runtime.agent.state.systemPrompt,
       getActiveTools: () => runtime.activeTools().map((tool) => tool.name),
@@ -4482,7 +4477,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       }),
     ];
     for (const tool of subagentTools) this.builtinTools.add(tool);
-    const contextTools = this.compactionEnabled
+    const contextTools = this.contextPipeline.compactionEnabled
       ? [this.buildContextCompactionTool()]
       : [];
     // Trusted extension tools are non-core: the per-mode allowlist and
@@ -7120,7 +7115,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       description: CONTEXT_COMPACTION_TOOL_DESCRIPTION,
       parameters: Type.Object({}),
       execute: async () => {
-        this.pendingModelCompaction = true;
+        this.contextPipeline.requestModelCompaction();
         return {
           content: [
             {
@@ -7330,7 +7325,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    */
   private resetRunRecoveryState(): void {
     this.pendingOverflow = false;
-    this.overflowRecoveryAttempted = false;
+    this.contextPipeline.resetRun();
     this.overflowRecoveryInProgress = false;
     this.suppressOverflowRunEnd = false;
     this.pendingProviderRetry = undefined;
@@ -7484,19 +7479,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       if (this.pendingOverflow) {
         this.pendingOverflow = false;
         this.suppressOverflowRunEnd = false;
-        this.overflowRecoveryAttempted = true;
         this.overflowRecoveryInProgress = true;
         try {
           const messages = removeTrailingAssistantMessages(this.agent.state.messages);
           this.setAgentMessages(messages);
-          const compacted = await this.runCompaction(
-            "overflow",
-            true,
-            "active_turn",
-          );
-          if (!compacted) {
+          const recovery = await this.contextPipeline.recoverOverflow();
+          if (recovery !== "recovered") {
             this.terminateParentTurn();
-            if (this.compactionAborted) {
+            if (recovery === "aborted") {
               // The user stopped the turn while the checkpoint was being written.
               // That is an aborted turn, not a compaction failure: close it the
               // way a stopped stream closes, with no error row.
@@ -7574,100 +7564,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   setCompactionSettings(settings?: ContextCompactionSettings): void {
-    this.compactionEnabled = compactionEnabled(settings);
-    this.pendingModelCompaction = false;
+    this.contextPipeline.setCompactionEnabled(compactionEnabled(settings));
     this.rebuildToolCatalog();
     this.setAgentTools(this.activeTools());
   }
 
   private contextBudget(messages: AgentMessage[]): ContextBudget {
-    const budget = contextBudgetFor(this.model, messages);
-    // Calibration learns from message usage; the output-cap estimator adds the
-    // active system prompt and tool schemas that the provider also receives.
-    // Taking the larger full-request estimate avoids double-counting overhead
-    // once unanchored calibration has learned it, while keeping that overhead as
-    // a hard floor before the first usable sample.
-    const calibratedMessageTokens = this.contextCalibration.correct(
-      estimateContextTokens(messages, this.model),
-    );
-    const requestTokens = estimateOutputCapInputTokens(
-      {
-        messages: messages.filter(
-          (message): message is Extract<AgentMessage, { content: unknown }> =>
-            message.role !== "system" && "content" in message,
-        ),
-        ...(typeof this.agent.state.systemPrompt === "string"
-          ? { systemPrompt: this.agent.state.systemPrompt }
-          : {}),
-        tools: this.declaredTools(),
-      },
-      this.model,
-    );
-    return {
-      ...budget,
-      tokens: Math.max(calibratedMessageTokens, requestTokens),
-    };
-  }
-
-  /**
-   * Fold one provider report into the estimate calibration.
-   *
-   * Only a completed, non-aborted response is a measurement: a failed stream
-   * never carried the request, and counting one would teach the estimator from
-   * a request the provider rejected. The pair is recorded against the estimate
-   * parked by `streamFn`, which describes the same context.
-   *
-   * The measured value is the request side only (`input + cacheRead +
-   * cacheWrite`): the response's own output is not in the projection the parked
-   * estimate described, and it becomes part of the *next* request's anchor.
-   */
-  private recordContextCalibration(
-    usage: MessageUsage | undefined,
-    unusable: boolean,
-  ): void {
-    const estimate = this.inFlightContextEstimate;
-    this.inFlightContextEstimate = undefined;
-    if (!estimate || unusable || !usage) return;
-    const realRequestTokens =
-      usage.inputTokens +
-      (usage.cacheReadTokens ?? 0) +
-      (usage.cacheWriteTokens ?? 0);
-    if (realRequestTokens <= 0) return;
-    const anchored =
-      estimate.lastUsageIndex !== null && estimate.usageTokens > 0;
-    if (anchored) {
-      this.contextCalibration.recordAnchored(
-        estimate.usageTokens,
-        estimate.trailingTokens,
-        realRequestTokens,
-      );
-    } else {
-      this.contextCalibration.recordUnanchored(
-        Math.max(0, Math.round(estimate.tokens)),
-        realRequestTokens,
-      );
-    }
-  }
-
-  private automaticCompactionNeeded(
-    additionalMessages: AgentMessage[] = [],
-  ): boolean {
-    const context = this.liveSessionContext();
-    const messages = [...context.messages, ...additionalMessages];
-    const budget = this.contextBudget(messages);
-    return (
-      this.compactionEnabled &&
-      budget.tokens >= automaticCompactionThresholdFor(budget)
-    );
-  }
-
-  private automaticCompactionWouldExceedHardLimit(
-    additionalMessages: AgentMessage[] = [],
-  ): boolean {
-    const context = this.liveSessionContext();
-    const messages = [...context.messages, ...additionalMessages];
-    const budget = this.contextBudget(messages);
-    return budget.tokens >= budget.hardLimit;
+    return this.requestBudget.estimate(messages, {
+      model: this.model,
+      systemPrompt: this.agent.state.systemPrompt,
+      tools: this.declaredTools(),
+    });
   }
 
   private retainedUserMessageBudget(budget: ContextBudget): number {
@@ -7693,7 +7600,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     retentionMode: CompactionRetentionMode = "completed_turn",
   ) {
     const prepared = prepareCompaction(withPiFileOpToolNames(entries), {
-      enabled: this.compactionEnabled,
+      enabled: this.contextPipeline.compactionEnabled,
       reserveTokens: budget.requestHeadroom,
       keepRecentTokens: budget.keepRecentTokens,
     } satisfies CompactionSettings);
@@ -7818,70 +7725,49 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * `shouldStopAfterTurn` and queued-message checks decide the loop will start
    * another assistant turn, including between a tool batch and the follow-up
    * model request. A new user prompt compacts separately in `prompt()` via
-   * `automaticCompactionNeeded`, because that first turn does not go through
-   * this hook.
+   * `contextPipeline.beforePrompt`, because that first turn does not go
+   * through this hook.
    */
   private async prepareNextTurn(
     turn: PrepareNextTurnContext,
     _signal?: AbortSignal,
   ): Promise<AgentLoopTurnUpdate> {
-    let context = this.rebuiltAgentContext();
-    const budget = this.contextBudget(context.messages);
-    const hardLimitReached = budget.tokens >= budget.hardLimit;
-    if (!this.compactionEnabled) {
-      this.pendingModelCompaction = false;
-      if (hardLimitReached) {
-        throw new Error(
-          "CONTEXT_TOO_LARGE: context exceeds the safe model budget while automatic compaction is disabled",
-        );
-      }
-      return { context };
-    }
-
-    const automaticThresholdReached =
-      budget.tokens >= automaticCompactionThresholdFor(budget);
-    // Compact deterministically before the request approaches the hard limit.
-    // `new_context` remains an optional earlier model request.
-    const modelRequested = this.pendingModelCompaction;
-    this.pendingModelCompaction = false;
-    if (!automaticThresholdReached && !modelRequested) {
-      return { context: this.withContextBudgetReminder(context, budget) };
-    }
-
     const retentionMode: CompactionRetentionMode =
       (turn.toolResults?.length ?? 0) > 0 ||
       turn.message?.stopReason === "toolUse"
         ? "active_turn"
         : "completed_turn";
-    const compacted = await this.runCompaction(
-      "threshold",
-      false,
+    const outcome = await this.contextPipeline.beforeNextTurn(
+      () => this.rebuiltAgentContext(),
       retentionMode,
     );
-    if (!compacted) {
-      if (!hardLimitReached) return { context };
-      // A user Stop that lands during the checkpoint aborts the compaction;
-      // pi's loop is already aborting, so surface it as the abort it is.
-      if (this.compactionAborted) {
+    switch (outcome.kind) {
+      case "ready":
+        return {
+          context: outcome.reminderBudget
+            ? this.withContextBudgetReminder(outcome.context, outcome.reminderBudget)
+            : outcome.context,
+        };
+      case "aborted":
+        // pi's loop is already aborting; surface the abort it is.
         throw new Error("Turn aborted while compacting context");
+      case "checkpoint_failed": {
+        // Continuing would immediately issue the provider request that this
+        // guard exists to prevent. The Agent wrapper converts this failure to
+        // the normal error/agent_end event sequence. The checkpoint's own cause
+        // rides along so the turn error says why (#2494).
+        const cause = this.lastCompactionFailure;
+        throw new Error(
+          `CONTEXT_COMPACTION_FAILED: unable to create a checkpoint before the next model request${cause ? `: ${cause}` : ""}`,
+        );
       }
-      // Continuing would immediately issue the provider request that this
-      // guard exists to prevent. The Agent wrapper converts this failure to
-      // the normal error/agent_end event sequence. The checkpoint's own cause
-      // rides along so the turn error says why (#2494).
-      const cause = this.lastCompactionFailure;
-      throw new Error(
-        `CONTEXT_COMPACTION_FAILED: unable to create a checkpoint before the next model request${cause ? `: ${cause}` : ""}`,
-      );
+      case "over_limit":
+        throw new Error(
+          outcome.afterCheckpoint
+            ? "CONTEXT_COMPACTION_FAILED: checkpoint remained above the safe model context budget"
+            : "CONTEXT_TOO_LARGE: context exceeds the safe model budget while automatic compaction is disabled",
+        );
     }
-    context = this.rebuiltAgentContext();
-    const postCompactionBudget = this.contextBudget(context.messages);
-    if (postCompactionBudget.tokens >= postCompactionBudget.hardLimit) {
-      throw new Error(
-        "CONTEXT_COMPACTION_FAILED: checkpoint remained above the safe model context budget",
-      );
-    }
-    return { context };
   }
 
   /** A replaceable reminder section expires when compaction opens a new window. */
@@ -9194,7 +9080,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           // describes the same context, and only a settled, non-aborted
           // response actually carried the request. Consumed either way, so a
           // failed attempt cannot pair with a later usage report.
-          this.recordContextCalibration(usage, failed || aborted);
+          this.requestBudget.record(usage, failed || aborted);
           const hostedSearch = hostedSearchFromMessage({
             content: event.message.content,
             citations: event.message.hostedSearchCitations,
@@ -9327,9 +9213,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             break;
           }
           const canRecoverOverflow =
-            this.compactionEnabled &&
-            overflow &&
-            !this.overflowRecoveryAttempted;
+            overflow && this.contextPipeline.canRecoverOverflow();
           if (canRecoverOverflow) {
             // Keep the failed response inside the same visible assistant bubble
             // while compaction prepares the retry. A provider overflow is an
@@ -9810,36 +9694,30 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.appendLiveEntry(internalId, internalMessage);
     this.setAgentActivity({ phase: "starting", since: Date.now() });
     this.setAgentMessages(this.liveSessionContext().messages);
-    if (this.automaticCompactionNeeded()) {
-      const compacted = await this.runCompaction(
-        "threshold",
-        false,
-        "active_turn",
-      );
-      if (!compacted) {
-        if (this.compactionAborted) {
-          this.terminateParentTurn();
-          this.finalizeCurrentAssistant("aborted");
-          return { turnId: this.turnId };
-        }
-        if (this.automaticCompactionWouldExceedHardLimit()) {
-          this.failCurrentPreflight({
-            code: "CONTEXT_COMPACTION_FAILED",
-            message:
-              "Automatic context compaction failed before approved plan execution",
-            retriable: false,
-          });
-          return { turnId: this.turnId };
-        }
-      }
+    const preflight = await this.contextPipeline.beforeApprovedPlan(
+      () => this.liveSessionContext().messages,
+    );
+    if (preflight.kind === "aborted") {
+      this.terminateParentTurn();
+      this.finalizeCurrentAssistant("aborted");
+      return { turnId: this.turnId };
     }
-    if (this.automaticCompactionWouldExceedHardLimit()) {
-      this.failCurrentPreflight({
-        code: "CONTEXT_TOO_LARGE",
-        message:
-          "The approved plan still exceeds the safe model context budget after compaction",
-        retriable: false,
-      });
+    if (preflight.kind !== "ready") {
+      this.failCurrentPreflight(
+        preflight.kind === "checkpoint_failed"
+          ? {
+              code: "CONTEXT_COMPACTION_FAILED",
+              message:
+                "Automatic context compaction failed before approved plan execution",
+              retriable: false,
+            }
+          : {
+              code: "CONTEXT_TOO_LARGE",
+              message:
+                "The approved plan still exceeds the safe model context budget after compaction",
+              retriable: false,
+            },
+      );
       return { turnId: this.turnId };
     }
     await this.agent.continue();
@@ -10015,46 +9893,34 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         timestamp: Date.now(),
       };
       const incomingMessages = completion ? completionEntries.map(entry => entry.message) : [incomingUserMessage];
-      if (this.automaticCompactionNeeded(incomingMessages)) {
-        const compacted = await this.runCompaction("threshold", false);
-        if (!compacted) {
-          if (this.compactionAborted) {
-            // Stop landed during the pre-flight checkpoint. Keep the user's
-            // message in context and end the turn as aborted, the same way a
-            // stop during the provider request ends it (the catch below).
-            if (!completion) this.keepPreflightUserMessage(incomingUserMessage);
-            throw turnAbortedError("Turn aborted while compacting context");
-          }
-          // A soft-trigger summary failure is recoverable while the hard
-          // provider budget still has room; retain the hard guard below.
-          if (this.automaticCompactionWouldExceedHardLimit(incomingMessages)) {
-            this.failBeforeProviderRequest(completion ? undefined : incomingUserMessage, {
-              code: "CONTEXT_COMPACTION_FAILED",
-              message: "Automatic context compaction failed before the model request",
-              retriable: false,
-            });
-            return { turnId: this.turnId };
-          }
-        } else if (this.automaticCompactionWouldExceedHardLimit(incomingMessages)) {
-          this.failBeforeProviderRequest(completion ? undefined : incomingUserMessage, {
-            code: "CONTEXT_TOO_LARGE",
-            message:
-              "The pending prompt still exceeds the safe model context budget after compaction",
-            retriable: false,
-          });
-          return { turnId: this.turnId };
-        }
+      const preflight = await this.contextPipeline.beforePrompt(() => [
+        ...this.liveSessionContext().messages,
+        ...incomingMessages,
+      ]);
+      if (preflight.kind === "aborted") {
+        // Stop landed during the pre-flight checkpoint. Keep the user's
+        // message in context and end the turn as aborted, the same way a
+        // stop during the provider request ends it (the catch below).
+        if (!completion) this.keepPreflightUserMessage(incomingUserMessage);
+        throw turnAbortedError("Turn aborted while compacting context");
       }
-      if (
-        !this.compactionEnabled &&
-        this.automaticCompactionWouldExceedHardLimit(incomingMessages)
-      ) {
-        this.failBeforeProviderRequest(completion ? undefined : incomingUserMessage, {
-          code: "CONTEXT_TOO_LARGE",
-          message:
-            "The pending prompt exceeds the safe model context budget while automatic compaction is disabled",
-          retriable: false,
-        });
+      if (preflight.kind !== "ready") {
+        this.failBeforeProviderRequest(
+          completion ? undefined : incomingUserMessage,
+          preflight.kind === "checkpoint_failed"
+            ? {
+                code: "CONTEXT_COMPACTION_FAILED",
+                message: "Automatic context compaction failed before the model request",
+                retriable: false,
+              }
+            : {
+                code: "CONTEXT_TOO_LARGE",
+                message: preflight.afterCheckpoint
+                  ? "The pending prompt still exceeds the safe model context budget after compaction"
+                  : "The pending prompt exceeds the safe model context budget while automatic compaction is disabled",
+                retriable: false,
+              },
+        );
         return { turnId: this.turnId };
       }
       await this.extensionBeforeAgentStart(modelInput);
