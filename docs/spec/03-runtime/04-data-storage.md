@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v36)
+# 04. Data Storage (Schema v39)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
@@ -446,8 +446,10 @@ Rules:
   longer exists is dropped, per record, on read and on fork.
   `throughMessageId` is the durable transcript boundary;
   `firstKeptMessageId` and `retainedTail` reproduce the summary + applicable
-  context after restart. `retainedTail` holds at most the latest user message
-  for an active turn; a completed-turn checkpoint has an empty tail. The
+  context after restart. By default `retainedTail` holds at most the latest user
+  message for an active turn; a completed-turn checkpoint has an empty tail.
+  `details.retainedTailShape = "codex-users-v1"` instead preserves an ordered,
+  bounded list of text-only user messages before the summary in either mode. The
   `details.retainedTailMode` value (`active_turn` or `completed_turn`) preserves
   that boundary, while legacy records are normalized to their latest user
   message. When the bound model requires DeepSeek-style reasoning replay,
@@ -457,10 +459,8 @@ Rules:
   completed turns are harvested: an `error`, `aborted`, or `deferred` assistant
   is left out, as it is from the rebuilt context. If the active message crossed the retention limit it is stored in
   marked, truncated form; the original message lines stay complete and
-  authoritative for UI/diagnostics. An automatic compaction failure may store
-  `details.fallback = "retained_tail"` and a short recovery summary instead of
-  an LLM-generated summary; the complete transcript remains authoritative and
-  the fallback tail is only a model-context recovery view. `details` also
+  authoritative for UI/diagnostics. Existing `details.fallback = "retained_tail"`
+  records remain readable. Failed compactions append no checkpoint. `details` also
   carries the checkpoint generation and the compaction family, both opaque to
   the host.
 - Writers append with flush + fsync (message durability ≈ WAL
@@ -880,6 +880,18 @@ CREATE INDEX idx_session_import_origins_plugin
   old absolute data prefix, JSON escaping, or canonical alias spelling.
   Relocating the data directory before forking must retain those child copies.
   Cleanup and copying refuse redirected visualization base/session directories.
+
+### 4.5a Derived context strategy cache (schema v39)
+
+The global choice lives only in the `app` settings blob. The v38 → v39
+migration backs up the database and transactionally creates the empty
+`context_strategy_cache` table and invalidation triggers without modifying
+transcripts. Its key is `(session_id, plugin_id, strategy_id, api_version)`;
+`revision` is an opaque compare-and-swap token and `payload` is a bounded
+JSON string map. A write must also match the captured transcript layout
+revision. Deleting messages, changing a user message's text or changing roles
+invalidates the session's cache. Session deletion cascades. A fork has its own
+empty namespace. Disabling a plugin preserves the cache; uninstall removes it.
 
 ### 4.6 turns — one row per agent run
 

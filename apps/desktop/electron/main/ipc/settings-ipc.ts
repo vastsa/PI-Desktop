@@ -15,7 +15,7 @@ const CACHE_WARMING_SETTINGS = [
   "codemodeEnabled", "computerUse", "inlineVisualizations",
   "backgroundJobContinuationEnabled", "defaultCommandShell", "jevEnabled",
   "defaultProviderId", "defaultModelId", "defaultMode", "language",
-  "imageGeneration", "imageGenerationModels",
+  "imageGeneration", "imageGenerationModels", "contextStrategy",
 ] as const satisfies readonly (keyof AppSettings)[];
 
 function cacheWarmingSettingsChanged(patch: unknown, before: AppSettings, after: AppSettings): boolean {

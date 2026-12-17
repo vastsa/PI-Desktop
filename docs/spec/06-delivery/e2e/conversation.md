@@ -3806,9 +3806,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   3. Trigger compaction during task D after tool results cross the 90% trigger
      while remaining below the hard limit; capture the follow-up provider
      request and confirm it uses the checkpoint.
-  4. Force summary plus retained-tail recovery to fail once below `hardLimit`
-     and once at/above it; the soft failure may proceed unchanged, while the
-     hard-boundary failure must not send the provider request.
+  4. Force summary generation to fail once below `hardLimit` and once at/above
+     it. Neither may append a recovery checkpoint or dispatch the next request.
   5. Start an approved plan execution with the estimate at 91% of `hardLimit`;
      capture the first request and confirm preflight compaction runs before
      `continue()` while retaining the internal approved-plan instruction.
@@ -3820,8 +3819,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    `floor(hardLimit * 0.9)` for prompt, approved-plan, and in-run turn
    preflights; the estimate includes serialized messages, the active system
    prompt, and tool schemas. A request is never issued at or above `hardLimit`.
-   A failed soft-trigger summary may proceed only while below the hard budget,
-   and hard-limit failure remains fail-closed. A completed-turn checkpoint has
+   Failed summaries stop the turn at both thresholds. With pi-desktop
+   compression, a completed-turn checkpoint has
    an empty retained tail; the next request contains its summary plus task C
    and no bare A/B prompts. An approved-plan checkpoint uses active-turn
    retention so the instruction survives before `continue()`. An active
@@ -3830,10 +3829,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    `retainedTailMode`, and legacy multi-user tails normalize to the latest user
    message. During recoverable overflow compaction, the existing assistant
    bubble stays streaming without an error card; a successful retry completes
-   that same bubble once. A failed retry surfaces its terminal error. If
-   automatic summary generation fails at the hard boundary, the
-   fallback retains a bounded recent user tail. The visible transcript remains
-   complete and checkpoint rows remain.
+   that same bubble once. A failed retry surfaces its terminal error. With
+   Codex style, recent user text precedes the summary in chronological order
+   after restart. Neither policy rewrites the visible transcript.
 - **Specs linked**: `03-runtime/02-agent-runtime.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/16-tool-result-limits.md`,
   `08-meta/decisions-log.md` (D623), ADR 0064, ADR 0136

@@ -266,10 +266,11 @@ never in Electron main, the renderer, or a plugin host process.
 
 ### 4.4 Load failures
 
-A load error never fails the session. The extension is marked `error` with
+A load error normally does not fail the session. The extension is marked `error` with
 the message and stack in diagnostics, the remaining extensions load, and the
 turn proceeds. The composer shows a one-line notice when an enabled
-extension failed to load for the active session.
+extension failed to load for the active session. An explicitly selected context
+strategy is required: failure to register or activate it blocks dispatch (§5.1).
 
 ## 5. API support matrix (v1)
 
@@ -315,6 +316,71 @@ the declaration so `getFlag` works but exposes no CLI or UI in v1;
 `dispose`. `getContextUsage()` returns `{ tokens, contextWindow, percent, autoCompactAt }`,
 where `contextWindow` is the session's hard input budget and `autoCompactAt` is
 the active automatic compaction threshold (`null` when automatic compaction is disabled).
+
+### 5.1 Context strategy API v1
+
+Only trusted plugin entries can contribute strategies. A manifest fragment:
+
+```json
+{
+  "permissions": ["agent.extension"],
+  "contributes": {
+    "agentExtensions": ["agent.ts"],
+    "contextStrategies": [{ "id": "notes", "name": "Notes", "apiVersion": 1 }]
+  }
+}
+```
+
+Register synchronously or during the awaited factory call. The runtime binds
+the real plugin identity; the plugin supplies only its local id. IDs start with
+an ASCII letter and use at most 64 ASCII letters, digits, underscores or hyphens.
+Up to eight unique declarations are allowed. Exactly one loaded entry must
+register the chosen strategy. The global key is `plugin:<pluginId>/<id>`.
+
+```ts
+import type { ContextStrategyAPI } from "@pi-desktop/plugin-sdk";
+
+export default function register(api: ContextStrategyAPI) {
+  api.registerContextStrategy({
+    id: "notes",
+    async project(request, context) {
+      const ids = request.entries.filter(entry => entry.removable).map(entry => entry.id);
+      if (request.reason === "request" && request.budget.tokens < request.budget.compactAt) {
+        return { operations: [] };
+      }
+      const text = await context.state.get("verified-notes");
+      if (!text || !ids.length) throw new Error("No notes for this range");
+      return { operations: [{ kind: "summarize", ids, text }] };
+    },
+  });
+}
+```
+
+The example assumes notes have already been computed for a contiguous range.
+The host cannot check their factual accuracy. `activate(scope)` can stage tools,
+notification listeners and one `setPrompt` hint (8 KiB, request-only user text,
+never a system instruction). Only the selected strategy activates. Its lifetime
+signal is aborted at retirement; `deactivate()` releases strategy-owned work.
+Each projection has a separate cancellation signal and a 30-second wait limit.
+
+`project` receives `request`, `requested` (`new_context` or `ctx.compact()`),
+or `manual` (`/compact`) as the reason, a budget and ordered entries with
+request-local identifiers. Visible text is capped at 32,768 UTF-16 code units
+per entry. Unmentioned entries stay in order. `omit` and `summarize` consume
+ordered, non-overlapping contiguous removable units; tool exchanges are atomic.
+The host protects system entries, incomplete transactions and the active task.
+Summaries are quoted text, up to 256 KiB in aggregate. An explicit request
+cannot return an empty plan. Manual compaction requires one summary covering
+the entire compactable range and cannot discard an unrepresented entry.
+
+`context.estimate(text)` is advisory. `context.history.read(beforeItemId?)`
+returns at most 32 text-only items per page (8,192 characters each), up to
+eight pages per projection. `context.state.get/set` operates on a private
+snapshot (128 keys, 128 bytes per key, 256 KiB serialized; `undefined` deletes).
+Only a validated, budgeted plan can commit staged state. This cache is not a
+provider delivery receipt. The runtime owns all identities, roles, checkpoint
+anchors and persistence. Missing, revoked, invalid or failing strategies stop
+the request instead of invoking a native policy or sending the original input.
 
 ## 6. Event mapping
 
@@ -488,13 +554,15 @@ Rules:
 
 ## 10. Protocol and IPC additions
 
-No host-core RPC method, protocol version, or SQLite schema changes in v1.
+The strategy extension adds host-only RPCs and schema 39, not a renderer IPC
+or a change to the top-level protocol version.
 
 ### 10.1 Sidecar → main (host.proxy allowlist)
 
 | Method | Purpose |
 |---|---|
 | `extensions.commands.publish` | Replace the session's registered command list |
+| `contextStrategy.read`, `contextStrategy.write`, `contextStrategy.history` | Host-owned revisioned state and bounded history; require the currently selected, declared, enabled, authorized and in-scope plugin |
 | `extensions.ui.request` | One interactive or status call from §9 |
 | `extensions.diagnostics.publish` | Replace the session's diagnostics list |
 | `extensions.model.configure` | Validate and persist a plugin-owned provider/model binding through `session.configure`, then broadcast `session:modelChanged` |

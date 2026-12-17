@@ -1,6 +1,7 @@
 use super::*;
 mod composer_transforms;
 mod context_cards;
+mod context_strategies;
 mod contribution_ids;
 mod global_shortcuts;
 mod launcher_triggers;
@@ -155,6 +156,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
         }
     }
 
+    context_strategies::validate(map)?;
     if let Some(extensions) = map.get("agentExtensions") {
         let entries = array_of(extensions, "contributes.agentExtensions")?;
         if entries.len() > 8 {

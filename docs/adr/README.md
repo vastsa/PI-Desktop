@@ -452,3 +452,4 @@ git history.
 | project-instruction-updates | [Deliver mid-session project instructions with tool results](project-instruction-updates.md) | Accepted (#2795; amends 0037) |
 | task-thinking-override | [Per-delegation thinking override on Task](task-thinking-override.md) | Accepted |
 | ci-review-git-objects | [Read pinned Git objects during automated PR inspection](ci-review-git-objects.md) | Accepted |
+| global-context-strategies | [One global context strategy, host-owned correctness](global-context-strategies.md) | Implemented candidate |

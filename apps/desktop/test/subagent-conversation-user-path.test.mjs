@@ -209,6 +209,12 @@ window.probe = async () => {
 
   // Single rows: every delegation is one card in the transcript, the delegate's
   // own rows open in the Work panel, and nothing is pinned above the composer.
+  const strategy = () => q('[aria-haspopup="listbox"][aria-label="Compression strategy"]');
+  check(strategy().textContent.includes("pi-desktop compression"), "existing profiles should use pi-desktop");
+  click(strategy());
+  click([...document.querySelectorAll('[role="option"]')].find((option) => option.textContent.includes("Codex-style")));
+  await until(() => strategy().textContent.includes("Codex-style"), "Codex-style compression did not become active");
+  check(useAppStore.getState().settings.contextStrategy === "codex", "compression must be saved globally");
   const styleSelect = q('[aria-haspopup="listbox"][aria-label="Subagent style"]');
   click(styleSelect);
   const styleOptions = [...document.querySelectorAll('[role="option"]')];

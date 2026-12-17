@@ -9,6 +9,8 @@ export type TrustedExtensionSource = "user" | "project" | "manual" | "plugin";
 
 /** One loadable entry, keyed by the realpath of its entry file. */
 export type TrustedExtensionSpec = {
+  pluginId?: string;
+  contextStrategies?: ContextStrategyDescriptor[];
   /** Realpath of the entry file. Stable identity for enablement and diagnostics. */
   id: string;
   /** Absolute entry file path as the loader should import it. */
@@ -19,6 +21,15 @@ export type TrustedExtensionSpec = {
   /** Directory the entry was discovered from (the extensions root). */
   root: string;
 };
+
+export type ContextStrategyDescriptor = { id: string; name: string; description?: string; apiVersion: 1 };
+
+export function pluginStrategyKey(pluginId: string, id: string): string {
+  return `plugin:${pluginId}/${id}`;
+}
+
+export const DEFAULT_CONTEXT_STRATEGY = "pi-desktop";
+export const CODEX_CONTEXT_STRATEGY = "codex";
 
 export type TrustedExtensionDiagnosticKind =
   | "load_error"

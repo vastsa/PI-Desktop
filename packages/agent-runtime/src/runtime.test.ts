@@ -188,6 +188,7 @@ function createRuntime(
     compaction: ContextCompactionRecord;
     compactionSettings: ContextCompactionSettings;
     compactionStrategy: CompactionStrategy;
+    contextStrategy: string;
     projectPath: string;
     remoteWorkspace: { hostKey: string; path: string };
     workspaceRoot: string;
@@ -227,6 +228,7 @@ function createRuntime(
     compaction: overrides.compaction,
     compactionSettings: overrides.compactionSettings,
     compactionStrategy: overrides.compactionStrategy,
+    contextStrategy: overrides.contextStrategy,
     projectPath: overrides.projectPath,
     remoteWorkspace: overrides.remoteWorkspace,
     workspaceRoot: overrides.workspaceRoot,
@@ -8746,7 +8748,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     await runtime.dispose();
   });
 
-  it("does not fail the turn when a model-requested compaction fails", async () => {
+  it("stops before sending when a model-requested compaction fails", async () => {
     const runtime = createRuntime();
     (runtime as any).pendingModelCompaction = true;
     vi.spyOn(runtime as any, "contextBudget").mockReturnValue({
@@ -8757,11 +8759,9 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
     vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(false);
 
-    // Nothing is over the boundary, so a failed courtesy compaction is not a
-    // reason to refuse the request the way the hard-limit guard is.
     await expect(
       (runtime as any).prepareNextTurn(nextTurn),
-    ).resolves.toBeDefined();
+    ).rejects.toThrow("CONTEXT_COMPACTION_FAILED");
     await runtime.dispose();
   });
 
@@ -9581,7 +9581,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     await runtime.dispose();
   });
 
-  it("persists a retained-tail fallback when automatic summary generation fails", async () => {
+  it("stops automatic compaction without replacing the history when summary generation fails", async () => {
     const onEvent = vi.fn();
     const host = { call: vi.fn().mockResolvedValue(undefined) };
     const runtime = createRuntime({
@@ -9613,42 +9613,16 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
 
     await expect((runtime as any).runCompaction("threshold", false)).resolves.toBe(
-      true,
+      false,
     );
-
-    const checkpoint = host.call.mock.calls[0]?.[0] === "session.appendCompaction"
-      ? (host.call.mock.calls[0]?.[1] as any).compaction
-      : undefined;
-    expect(checkpoint).toEqual(
-      expect.objectContaining({
-        throughMessageId: "recent-user",
-        details: expect.objectContaining({
-          fallback: "retained_tail",
-          failureCode: "CONTEXT_COMPACTION_FAILED",
-          retainedTailMode: "completed_turn",
-        }),
-      }),
+    expect(host.call).not.toHaveBeenCalledWith("session.appendCompaction", expect.anything());
+    expect(onEvent.mock.calls.map(([envelope]) => envelope.event)).toContainEqual(
+      expect.objectContaining({ type: "compaction_end", ok: false }),
     );
-    expect((runtime as any).fullEntries).toHaveLength(2);
-    expect((runtime as any).agent.state.messages.filter((message: any) => message.role !== "system")[0]).toEqual(
-      expect.objectContaining({ role: "compactionSummary" }),
-    );
-    expect(onEvent.mock.calls.map(([envelope]) => (envelope as any).event)).toContainEqual(
-      expect.objectContaining({
-        type: "compaction_end",
-        ok: true,
-        fallback: "retained_tail",
-      }),
-    );
-    expect(
-      onEvent.mock.calls.some(
-        ([envelope]) => (envelope as any).event.type === "error",
-      ),
-    ).toBe(false);
     await runtime.dispose();
   });
 
-  it("shrinks a terminal checkpoint tail when a new prompt leaves no history to summarize", async () => {
+  it("does not replace a terminal checkpoint when there is no history to summarize", async () => {
     const host = { call: vi.fn().mockResolvedValue(undefined) };
     const runtime = createRuntime({
       host,
@@ -9685,19 +9659,10 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     );
 
     await expect((runtime as any).runCompaction("threshold", false)).resolves.toBe(
-      true,
+      false,
     );
-
     expect(generateCompaction).not.toHaveBeenCalled();
-    expect(host.call).toHaveBeenCalledWith(
-      "session.appendCompaction",
-      expect.objectContaining({
-        compaction: expect.objectContaining({
-          details: expect.objectContaining({ fallback: "retained_tail" }),
-          summary: expect.stringContaining("The previous task summary."),
-        }),
-      }),
-    );
+    expect(host.call).not.toHaveBeenCalledWith("session.appendCompaction", expect.anything());
     await runtime.dispose();
   });
 
@@ -9759,10 +9724,6 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
   });
 
   it("keeps the carried summary when a fallback checkpoint is the terminal entry", async () => {
-    // The rebuild path (`fallbackPreparation`) carries the terminal summary
-    // into a smaller-tail checkpoint. When that terminal entry is itself a
-    // fallback, the notice must be stripped without losing the summary it
-    // carries, or the older context disappears for good (#224).
     const host = { call: vi.fn().mockResolvedValue(undefined) };
     const runtime = createRuntime({
       host,
@@ -9801,28 +9762,14 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const generateCompaction = vi.spyOn(runtime as any, "generateCompaction");
 
     await expect((runtime as any).runCompaction("threshold", false)).resolves.toBe(
-      true,
+      false,
     );
-
     expect(generateCompaction).not.toHaveBeenCalled();
-    expect(host.call).toHaveBeenCalledWith(
-      "session.appendCompaction",
-      expect.objectContaining({
-        compaction: expect.objectContaining({
-          details: expect.objectContaining({ fallback: "retained_tail" }),
-          summary: expect.stringContaining("The earlier task summary."),
-        }),
-      }),
-    );
+    expect(host.call).not.toHaveBeenCalledWith("session.appendCompaction", expect.anything());
     await runtime.dispose();
   });
 
-  it("shrinks the retained-tail fallback until it fits a calibrated budget (#2494)", async () => {
-    // A provider tokenizer that counts more tokens than the local estimate
-    // (CJK text, for one) teaches the calibration a ratio above 1. The
-    // fallback tail used to be sized by the raw estimate while the install
-    // check used the calibrated one, so every summary failure past the hard
-    // limit ended the turn with CONTEXT_COMPACTION_FAILED, on every retry.
+  it("stops a calibrated tool loop when the summary provider fails", async () => {
     const onEvent = vi.fn();
     const host = {
       call: vi.fn(async (method: string) => {
@@ -9886,10 +9833,10 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
 
       const events = onEvent.mock.calls.map(([envelope]) => (envelope as any).event);
       expect(events).toContainEqual(
-        expect.objectContaining({ type: "compaction_end", ok: true, fallback: "retained_tail" }),
+        expect.objectContaining({ type: "compaction_end", ok: false }),
       );
-      expect(events.filter((event) => event.type === "error")).toEqual([]);
-      expect(requests).toBe(13);
+      expect(events.some((event) => event.type === "error")).toBe(true);
+      expect(requests).toBeLessThan(13);
     } finally {
       await runtime.dispose();
     }
@@ -14183,7 +14130,7 @@ describe("context estimate calibration", () => {
 });
 });
 
-describe("compaction fallback retention (#827)", () => {
+describe("compaction failure and legacy checkpoint compatibility (#827)", () => {
   function messageEntry(
     id: string,
     parentId: string | null,
@@ -14261,7 +14208,7 @@ describe("compaction fallback retention (#827)", () => {
     );
   }
 
-  it("keeps the real recent window when an automatic summary fails", async () => {
+  it("does not checkpoint an active tool exchange on summary failure", async () => {
     const host = { call: vi.fn().mockResolvedValue(undefined) };
     const runtime = createRuntime({ host });
     (runtime as any).fullEntries = [
@@ -14280,76 +14227,25 @@ describe("compaction fallback retention (#827)", () => {
 
     await expect(
       (runtime as any).runCompaction("threshold", false, "active_turn"),
-    ).resolves.toBe(true);
-
-    const checkpoint = appendedCheckpoint(host);
-    expect(checkpoint.details).toMatchObject({
-      fallback: "retained_tail",
-      failureCode: "CONTEXT_COMPACTION_FAILED",
-      failureReason: "summary_provider",
-      retainedTailMode: "active_turn",
-      retainedTailShape: "recent_window",
-      retainedTailCount: 5,
-    });
-    // The whole window survives, not the one latest user line: the earlier
-    // decision, the tool output, and the in-flight request all outlive the
-    // failed summary.
-    expect(checkpoint.retainedTail.map((message: any) => message.role)).toEqual([
-      "user",
-      "assistant",
-      "assistant",
-      "toolResult",
-      "user",
-    ]);
-    expect(checkpoint.summary).toContain(COMPACTION_FALLBACK_MARKER);
-    // A failed summary must not tell the model that one leftover user line is
-    // the source of truth for the whole continuation.
-    expect(checkpoint.summary).not.toContain("source of truth");
-
-    const replayed = replayedMessages(runtime);
-    expect(replayed.map((message: any) => message.role)).toEqual([
-      "compactionSummary",
-      "user",
-      "assistant",
-      "assistant",
-      "toolResult",
-      "user",
-    ]);
-    expect(
-      replayed
-        .filter((message: any) => message.role === "toolResult")
-        .map((message: any) => message.content[0].text),
-    ).toEqual(["CREATE TABLE projects (id TEXT)"]);
+    ).resolves.toBe(false);
+    expect(appendedCheckpoint(host)).toBeUndefined();
     await runtime.dispose();
   });
 
   it("restores the same window for a completed turn without inventing a request", async () => {
-    const host = { call: vi.fn().mockResolvedValue(undefined) };
-    const runtime = createRuntime({ host });
-    (runtime as any).fullEntries = [
-      messageEntry("user-1", null, userNote("start the migration", 1), 0),
-      messageEntry("assistant-1", "user-1", assistantNote("I mapped the schema.", 2), 1),
-      messageEntry("assistant-2", "assistant-1", toolStep(["tool-1"], 3), 2),
-      messageEntry(
-        "tool-1",
-        "assistant-2",
-        toolOutput("tool-1", "CREATE TABLE projects (id TEXT)", 4),
-        3,
-      ),
-      messageEntry(
-        "assistant-3",
-        "tool-1",
-        assistantNote("The migration is complete: 3 files changed.", 5),
-        4,
-      ),
-    ];
-    failingSummary(runtime);
-
-    await expect((runtime as any).runCompaction("threshold", false)).resolves.toBe(
-      true,
-    );
-
-    const checkpoint = appendedCheckpoint(host);
+    const runtime = createRuntime({
+      history: [{ id: "old", role: "user", status: "complete", content: "old", createdAt: "2026-08-01T00:00:00Z" }],
+      compaction: {
+        id: "legacy", throughMessageId: "old", createdAt: "2026-08-01T00:00:01Z", tokensBefore: 500,
+        summary: COMPACTION_FALLBACK_MARKER,
+        details: { fallback: "retained_tail", retainedTailMode: "completed_turn", retainedTailShape: "recent_window" },
+        retainedTail: [
+          userNote("start the migration", 1), assistantNote("I mapped the schema.", 2),
+          toolStep(["tool-1"], 3), toolOutput("tool-1", "CREATE TABLE projects (id TEXT)", 4),
+          assistantNote("The migration is complete: 3 files changed.", 5),
+        ],
+      },
+    });
     const replayed = replayedMessages(runtime);
     expect(replayed.map((message: any) => message.role)).toEqual([
       "compactionSummary",
@@ -14463,35 +14359,6 @@ describe("compaction fallback retention (#827)", () => {
     await runtime.dispose();
   });
 
-  it("records why a fallback had to run", async () => {
-    const host = { call: vi.fn().mockResolvedValue(undefined) };
-    const runtime = createRuntime({ host });
-    (runtime as any).fullEntries = [
-      messageEntry("user-1", null, userNote("continue the migration", 1), 0),
-    ];
-
-    await expect(
-      (runtime as any).recoverCompactionFailure(
-        (runtime as any).entriesWithCompaction(),
-        (runtime as any).contextBudget(
-          (runtime as any).liveSessionContext().messages,
-        ),
-        "threshold",
-        false,
-        undefined,
-        "Compaction summary input exceeds the safe model budget",
-        "active_turn",
-        "summary_budget",
-      ),
-    ).resolves.toBe(true);
-
-    expect(appendedCheckpoint(host).details).toMatchObject({
-      failureReason: "summary_budget",
-      retainedTailMode: "active_turn",
-      retainedTailShape: "recent_window",
-    });
-    await runtime.dispose();
-  });
 });
 
 describe("DesktopAgentRuntime loop context ownership (D620)", () => {
@@ -14771,7 +14638,7 @@ describe("DesktopAgentRuntime early context compaction", () => {
   });
 });
 
-  it("continues a soft-trigger preflight when compaction fails below the hard limit", async () => {
+  it("stops a soft-trigger preflight when compaction fails below the hard limit", async () => {
     const history: UiMessage[] = [
       {
         id: "old-user",
@@ -14801,7 +14668,7 @@ describe("DesktopAgentRuntime early context compaction", () => {
 
     await runtime.prompt("next user request");
 
-    expect(prompt).toHaveBeenCalledOnce();
+    expect(prompt).not.toHaveBeenCalled();
     await runtime.dispose();
   });
 

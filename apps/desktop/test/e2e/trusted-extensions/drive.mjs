@@ -160,6 +160,39 @@ check("other plugins keep no owned provider rows", (providerList.providers ?? []
 const ui = await connectUiRenderer(Number(process.env.E2E_CDP_PORT));
 await ui.click('button[data-nav="settings"]');
 await ui.until(() => Boolean(document.querySelector(".settings-shell-full")), null, "Settings page");
+async function selectStrategy(label, key) {
+  if (!await ui.run(() => Boolean(document.querySelector(".settings-shell-full")))) {
+    await ui.click('button[data-nav="settings"]');
+    await ui.until(() => Boolean(document.querySelector(".settings-shell-full")), null, "reopen Settings");
+  }
+  await ui.run(() => [...document.querySelectorAll(".settings-nav-item")]
+    .find((entry) => entry.textContent?.includes("Conversation"))?.click());
+  await ui.click('[aria-label="Compression strategy"][aria-haspopup="listbox"]');
+  await ui.click(`.settings-menu-select-menu [role="option"]:has([title^="${label}"])`);
+  await ui.until(async (value) => {
+    const result = await window.piDesktop.invoke(window.piDesktop.channels.invoke.settingsGet);
+    return result.ok && result.data?.contextStrategy === value;
+  }, key, "persist " + label);
+}
+check("inactive strategy has no lifecycle effects", !readFileSync(join(root, "hooks.log"), "utf8").includes("strategy active"));
+await selectStrategy("Fixture notes", "plugin:e2e.fx/notes");
+for (const count of [1, 2]) {
+  const content = "context projection " + count;
+  const prompt = await tool("pi_agent_prompt", { sessionId, content });
+  await waitForTurn(sessionId, prompt.turnId);
+  await waitForReply(sessionId, content);
+  const wire = JSON.stringify(readRequests().at(-1).payload.messages);
+  check("selected strategy builds context with durable state " + count,
+    wire.includes("FIXTURE-NOTES-" + count) && wire.includes(content) && !wire.includes("please add 20 and 22"));
+}
+await selectStrategy("Codex-style compression", "codex");
+const restoredPrompt = await tool("pi_agent_prompt", { sessionId, content: "check native context" });
+await waitForTurn(sessionId, restoredPrompt.turnId);
+await waitForReply(sessionId, "check native context");
+const nativeWire = JSON.stringify(readRequests().at(-1).payload.messages);
+check("global switch retires plugin and restores unmodified history", nativeWire.includes("please add 20 and 22") &&
+  !nativeWire.includes("FIXTURE-NOTES-") && readFileSync(join(root, "hooks.log"), "utf8").includes("strategy retired"));
+await selectStrategy("pi-desktop compression", "pi-desktop");
 const openedModels = await ui.run((label) => {
   const button = [...document.querySelectorAll(".settings-nav-item")].find((entry) => entry.textContent?.includes(label));
   button?.click();

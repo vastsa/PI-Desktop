@@ -365,10 +365,9 @@ application-window behavior rather than agent behavior.
 
 ### Conversation (`chat` tab)
 
-How a transcript is presented and how the composer takes input. Two cards:
-**Display** then **Input & links**. Nothing on this page changes what the model
-does or what it is allowed to do, and the Display card's caption says so once
-so no row repeats it.
+Three cards: **Display**, **Context management**, then **Input & links**.
+Display preferences affect presentation only. Context management changes the
+model's input, not its permissions.
 
 - **Display** card, in rendered order: the **Show thinking** toggle with its
   **Auto-fold finished thinking** sub-row, the **Transcript display** segmented
@@ -385,6 +384,14 @@ so no row repeats it.
   settings. Neither style adds a bar above the composer. Both preserve lifecycle
   rows and the delegate's Work panel record; clicking a single row opens that
   record, and its Stop action is available while the delegate is stoppable.
+- **Context management** has one searchable global **Compression strategy**
+  picker. It lists pi-desktop compression (default), Codex-style compression
+  and available trusted plugin strategies with their owner names. A missing
+  saved choice remains visible as unavailable; it is never reset on refresh.
+  There is no session or project override and protection cannot be disabled.
+  Manual `/compact` remains available from the command palette for an idle
+  session; the transcript shows where each compaction happened and the context
+  usage inspector shows whether a checkpoint is installed.
 - **Input & links** card: the **Enter-to-send** control, the large text paste
   threshold, and the **Link open destination**. The threshold controls when a
   text-only paste becomes a temporary session-scratch file; it defaults to 600
@@ -498,14 +505,7 @@ Card order is **Session defaults → Sessions → Execution → Computer use**.
   the default, fallback, and no-effective-shell cases. A Bash turn verifies its
   pinned ID/dialect before execution. The row renders the same menu select as
   the permission mode beside it and the Appearance pickers.
-- Context management has **no card and no controls** (D200 / ADR 0061, kept by
-  D203 / ADR 0064). Automatic protection is always on and its budgets and
-  retention limits are derived from the active model's window, so there is
-  nothing a user could tune from here — the reference implementation does not
-  expose these values either. Settings search indexes no compaction keys.
-  Manual `/compact` remains available from the command palette for an idle
-  session; the transcript shows where each compaction happened and the context
-  usage inspector shows whether a checkpoint is installed.
+
 Speech bindings (`AppSettings.speech`) are **not a Settings surface** (ADR
 0291). The host keeps the speech capability and the `speech/*` IPC for plugins
 and for bindings that are already stored, but nothing here picks a
@@ -1186,9 +1186,9 @@ system while preserving their different data ownership:
 17. Developer tools remain unavailable by default; enabling developer mode
     unlocks the localized Settings action and platform shortcuts, persists
     across restart, and disabling it closes an open console
-18. Context management exposes no settings at all; protection is always on and
-    its budgets scale with the active model's context window, so no persisted
-    value can leave a small-window model uncompactable or the guard disabled
+18. Context management changes only `AppSettings.contextStrategy`. Both native
+    policies work without plugins. An unavailable selection blocks the request;
+    changing the global selection takes effect on the next runtime acquisition.
 19. The default operating-mode selector contains Agent, Plan, and Goal; legacy
     Chat values migrate to Plan and do not reappear as a selectable option
 20. Command shell selection persists a platform-valid catalog ID, exposes
