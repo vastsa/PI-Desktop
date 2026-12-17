@@ -9,7 +9,10 @@ import type {
   ReviewContextResult,
 } from "@pi-desktop/shared";
 import { api } from "../lib/api";
-import { numberedReviewHunks, reviewFilePathLabel } from "../lib/review-history";
+import { numberedReviewHunks } from "../lib/review-history";
+import { useOpenPreviewTarget } from "../hooks/use-preview-target";
+import { useSlotSessionId } from "../plugins/renderer-slots/use-slots";
+import { isOutsideReviewPath, reviewChangeAbsolutePath } from "../lib/review-path";
 import { reviewChangeFromMessage } from "../lib/workspace-review";
 import { useAppStore } from "../stores/app-store";
 import { useCopy } from "./Markdown";
@@ -157,12 +160,33 @@ export const ReviewChangeCard = memo(function ReviewChangeCard({
     if (openRequest !== undefined) setOpen(true);
   }, [openRequest]);
 
+  const localToolsAllowed = useChatSessionCapability("canUseLocalTools");
+  const openTarget = useOpenPreviewTarget();
+  const slotSessionId = useSlotSessionId();
+  const activeSessionId = useAppStore((state) => state.activeSessionId);
   if (!change) return null;
 
+  const absolutePath = reviewChangeAbsolutePath(change);
+  const outside = isOutsideReviewPath(change);
+  const openRecordedFile = (event: { stopPropagation(): void }) => {
+    event.stopPropagation();
+    if (!localToolsAllowed) return;
+    if (outside) {
+      // Recorded outside the workspace: the host opens the recorded file with
+      // the system default application; no internal file view (ADR 0341).
+      const sessionId = slotSessionId || activeSessionId;
+      if (!sessionId) return;
+      void api
+        .workspaceReviewOpenFile({ sessionId, snapshotId: change.snapshotId, action: "external" })
+        .catch(() => useAppStore.getState().showToast(t("panel.review.openError"), { variant: "error" }));
+      return;
+    }
+    openTarget({ kind: "file", path: absolutePath });
+  };
   const statusLabel = t(`panel.review.status.${change.status}`);
   const baseLabel = t(open ? "chat.reviewChangeHide" : "chat.reviewChangeShow", {
     status: statusLabel,
-    path: change.path,
+    path: absolutePath,
     additions: change.additions,
     deletions: change.deletions,
   });
@@ -204,8 +228,20 @@ export const ReviewChangeCard = memo(function ReviewChangeCard({
         >
           {STATUS_MARKS[change.status]}
         </span>
-        <span className="review-change-card-path" data-outside-path={reviewFilePathLabel(change.path) !== change.path || undefined} title={change.path}>
-          {reviewFilePathLabel(change.path)}
+        <span
+          className="review-change-card-path"
+          data-outside-path={outside || undefined}
+          role="link"
+          tabIndex={localToolsAllowed ? 0 : undefined}
+          title={absolutePath}
+          onClick={openRecordedFile}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            openRecordedFile(event);
+          }}
+        >
+          {absolutePath}
         </span>
         <span
           className="review-change-card-counts diff-counts"
