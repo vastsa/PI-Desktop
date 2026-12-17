@@ -377,6 +377,45 @@ fn composed_agent_cannot_enter_legacy_plan_mid_claim() {
 }
 
 #[test]
+fn composed_plan_entry_rejects_a_closed_turn_before_agent_accounting_finishes() {
+    let fx = fixture();
+    let sid = session(&fx, "agent");
+    let turn = sessions::begin_turn(&fx.db, &sid, None, None).unwrap();
+    let params = |input: &str| super::StartParams {
+        session_id: sid.clone(),
+        turn_id: turn.clone(),
+        input: input.into(),
+    };
+    let agent = super::start_builtin(
+        &fx.db,
+        &fx.workspace,
+        params("Original request"),
+        &builtin_recipe("agent"),
+    )
+    .unwrap()
+    .run;
+    let mut plan = builtin_recipe("plan");
+    plan["composition"]["objective"] = json!(true);
+    plan["stages"][1]["composition"]["inputs"] = json!(["objective"]);
+    sessions::end_turn(&fx.db, &turn, "completed", None, None, false).unwrap();
+    let error = super::enter_plan(
+        &fx.db,
+        &fx.workspace,
+        params("Draft only"),
+        &agent.id,
+        &plan,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.to_string(), "MODE_CLAIM_MISMATCH");
+    assert_eq!(super::list_open(&fx.db, &sid).unwrap(), vec![agent]);
+    assert_eq!(
+        sessions::session_mode(&fx.db, &sid).unwrap().as_deref(),
+        Some("agent")
+    );
+}
+
+#[test]
 fn composed_plan_entry_transfers_only_the_live_claim_and_preserves_the_request() {
     let fx = fixture();
     let sid = session(&fx, "agent");
@@ -406,6 +445,18 @@ fn composed_plan_entry_transfers_only_the_live_claim_and_preserves_the_request()
             definition,
         )
     };
+    let mut custom = plan.clone();
+    custom["source"] = json!("user");
+    let mut incomplete = plan.clone();
+    incomplete.as_object_mut().unwrap().remove("composition");
+    for invalid in [&custom, &incomplete] {
+        let error = enter(&turn, "Draft only", invalid).err().unwrap();
+        assert!(
+            error.to_string().starts_with("MODE_SNAPSHOT_INVALID"),
+            "{error}"
+        );
+        assert_eq!(super::open_run(&fx.db, &sid).unwrap(), Some(agent.clone()));
+    }
     let mut writable = plan.clone();
     writable["stages"][1]["permission"] = json!("agent");
     assert!(enter(&turn, "Draft only", &writable).is_err());

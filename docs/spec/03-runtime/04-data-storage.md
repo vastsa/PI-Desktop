@@ -497,7 +497,7 @@ PRAGMA trusted_schema = ON;       -- required by the FTS triggers (§4.8); the D
 PRAGMA auto_vacuum = INCREMENTAL; -- set at creation, before any table
 ```
 
-- `PRAGMA user_version` is the schema authority; the current target is `43`.
+- `PRAGMA user_version` is the schema authority; the current target is `44`.
   The v1 `meta` table is gone.
 - host-core is the **single writer**; statements use `prepare_cached`; every
   multi-row write runs in one transaction.

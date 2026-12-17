@@ -2125,12 +2125,14 @@
   label (English "Agent" / zh-CN "智能体") plus its caret; the adjacent Thinking
   and permission controls, send button, and composer shell do not move or
   resize.
-- In Goal, expect the permission chip to remain visible with the same geometry,
-  show Full auto / 全自动, and stay disabled without opening a permission menu.
-  The Plan/Goal approval card remains the separate execution-policy control.
-- **Specs linked**: `04-ux/08-component-spec.md` §11.3
+- In Goal, keep the permission chip visible at the same size. Show the effective
+  session permission (resolve inherit through global settings), not forced Auto.
+  Open the menu and select Auto. Only this session changes; stage restrictions,
+  turn ceilings and the separate Plan/Goal approval decision still apply.
+  Blocked controls must open neither menu.
+- **Specs linked**: [Permission UX](../../04-ux/03-permission-ux.md), `04-ux/08-component-spec.md` §11.3
 - **Milestone**: M5
-- **Status**: Partially automated (renderer style/source contract)
+- **Status**: Partially automated (`apps/desktop/test/e2e/composer-mode-menu.test.mjs`); verify geometry manually.
 
 ## US-UI-74 macOS native sidebar vibrancy
 - Open the desktop app on macOS in both light and dark appearances with the

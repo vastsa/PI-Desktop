@@ -170,6 +170,8 @@ The minimum selection is:
   on a runner with Electron and a display (Xvfb on Linux).
 - Settings/composer/plugin search theme surfaces: `pnpm build:js` followed by
   `pnpm test:e2e:theme-surfaces`.
+- [Composer mode and permission menus (US-UI-73)](e2e/ui-shell.md#us-ui-73-composer-mode-selector-has-stable-width):
+  `node --test apps/desktop/test/e2e/composer-mode-menu.test.mjs`.
 - Composer clipboard representation and text insertion: `pnpm test:e2e:composer-paste`.
 - Composer slash-menu name/description layout: `pnpm build:js` followed by
   `pnpm test:e2e:composer-autocomplete`.

@@ -132,6 +132,24 @@ it.each([
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it("rejects a stale composed tool call when Plan is disabled after advertisement", async () => {
+  let enabled = true;
+  const invoke = vi.fn(async () => ({ claimed: true }));
+  const sidecar = proxy(invoke, {
+    resolvePlanEntryDefinition: async () => composedPlan(),
+    assertModeEnabled: async id => {
+      if (id === "plan" && !enabled) throw Object.assign(new Error("Plan is disabled"), { errorCode: "MODE_DISABLED" });
+    },
+  });
+  const availability = { method: "plans.entryAvailable", params: { sessionId, engine: "composed" } };
+  await expect(sidecar.call("probe", availability)).resolves.toEqual({ enabled: true });
+  enabled = false;
+  await expect(sidecar.call("probe", { method: "modes.enterPlan", params: composedClaim }))
+    .rejects.toMatchObject({ errorCode: "MODE_DISABLED" });
+  await expect(sidecar.call("probe", availability)).resolves.toEqual({ enabled: false });
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 it.each(["disabled", "invalid", "custom"] as const)("does not forward a previously available entry after Plan becomes %s", async (state) => {
   let plan: ModeDefinition | undefined = legacyPlan();
   let enabled = true;
