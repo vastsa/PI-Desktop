@@ -46,7 +46,12 @@ directory listings or file previews indefinitely (Refs #1731).
 
 Native folder paste adds compact cards in a wrapping row above the editable
 text. Each card shows a folder icon, ellipsized name, localized Folder type,
-full-path tooltip and accessible remove button. Short names use their natural
+full-path tooltip and accessible remove button. Since D693 (#2978) the card
+wears the same outline as the composer nodes in the folder hue:
+`data-kind="dir"`, a 5% fill and 42% inset ring of `--ds-chip-hue-dir`, the
+folder icon in that hue, hover at 74%, keyboard focus at 55% and the remove
+button's 18% fill; the two-line layout, reveal action and remove behavior are
+unchanged. Short names use their natural
 width. In mixed pastes, folders keep their selection order in the row and
 regular files remain inline at the caret. A folder-only paste preserves the
 selected text. The source draft/session owns pending results and newer edits
@@ -2126,8 +2131,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   preserved hard newlines (`white-space: pre-wrap`);
   only trailing/leading composer trim is applied, never internal newline
   collapse. Serialized `@path` file references render as compact leaf-name
-  chips matching the composer node (icon + ellipsized name; canonical path in
-  the tooltip and accessible name). An image the draft named inline (`inlinePath`
+  chips matching the composer node (a badge carrying the file's extension
+  monogram, or its family glyph, plus an ellipsized name, all in the node's
+  fixed type hue — classification reads the leaf extension, image extensions
+  included, plus an attachment's `kind`/`mimeType` when the reference travels
+  as one; see `07-ui-design-system.md` §8.1; canonical path in the tooltip and
+  accessible name). An image the draft named inline (`inlinePath`
   on the attachment) renders as the same compact image chip at that position in
   the body, so a sent message keeps the order the Composer showed. An image
   attachment without a recorded position continues the message text instead of
@@ -2136,10 +2145,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
   (`fs/readImageDataUrl`) in a read-only preview card above it (below it when
   the chip sits at the top), and an unresolved load leaves the chip alone. A
   referenced
-  conversation (`kind: "session"`) renders as a chat-icon chip labeled with the
-  shared reference label and the referenced title; the tooltip and accessible
-  name come from the catalog, and activating it opens that conversation
-  (§20B). Bare path tokens in message text recognize Unicode letters and
+  conversation (`kind: "session"`) renders as a chat-icon chip in the session
+  hue, labeled with the shared reference label and the referenced title; the
+  tooltip and accessible name come from the catalog, and activating it opens
+  that conversation (§20B). Bare path tokens in message text recognize Unicode letters and
   digits. In user-message prose,
   these are candidates only: show a chip after the existing `fs/resolveRef`
   lookup confirms a real file. Pending, missing, or failed lookups preserve
