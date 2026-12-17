@@ -2430,9 +2430,11 @@ approval only for the matching request; the existing permission card owns it.
 Keep counts for distinct confirmed file writes, failures and denials visible
 after folding. A stop is not rollback: flag unsettled calls for verification.
 
-Expand to show escaped source, normal child tool or Review cards and script
-output. Search opens the parent for a matched child. Preserve image placement,
-per-call audit records, usage and navigation when grouping or streaming updates.
+Enter on the focused disclosure button toggles it. Keep `aria-expanded` in
+sync with the visible content. Expand to show escaped source, normal child
+tool or Review cards and script output. Search opens the parent for a matched
+child. Preserve image placement, per-call audit records, usage and navigation
+when grouping or streaming updates.
 
 ### 8.4 States
 

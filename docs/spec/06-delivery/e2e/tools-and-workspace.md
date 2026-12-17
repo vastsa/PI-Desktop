@@ -3062,6 +3062,9 @@ session data is used.
   Computer. The older Host refuses a v39 copy without changing records; the
   separate v38 backup remains readable.
 - **Specs linked**: [Tools and permissions, §2.3 PTC routing](../../03-runtime/03-tools-and-permissions.md),
+  [Component spec, §8.3a Tool scripts](../../04-ux/08-component-spec.md),
+  [Permission UX, §2 Mode matrix](../../04-ux/03-permission-ux.md),
+  [runtime](../../03-runtime/02-agent-runtime.md),
   [storage](../../03-runtime/04-data-storage.md), [settings](../../04-ux/06-settings-ia.md).
 - **Acceptance criterion**: C / E / F / G / Security.
 - **Milestone**: M6+.
