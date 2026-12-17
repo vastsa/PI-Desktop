@@ -188,20 +188,29 @@ test("the host-core notification carries every field the receiver reads", () => 
   );
 });
 
-test("PTC rechecks the generation and project after approval without changing plugin policy", async () => {
+for (const mode of ["ptc", "agent"]) test(`${mode} scripts reject replaced plugins after approval and can retry`, async () => {
   assert.ok(FIELDS.includes("ptcBinding"));
   const modes = [];
   const registration = { fullName: TOOL_NAME, pluginId: "demo", execute: async (_args, ctx) => { modes.push(ctx.mode); } };
   const binding = toolBinding(registration, null, TOOL_NAME);
+  const replacement = { ...registration };
   for (const [current, ptcBinding, ok] of [
-    [registration, binding, true], [{ ...registration }, binding, false], [registration, undefined, false],
+    [registration, binding, true], [replacement, binding, false],
+    [replacement, toolBinding(replacement, null, TOOL_NAME), true],
     [registration, toolBinding(registration, "/other", TOOL_NAME), false],
   ]) {
     const harness = fixture({ activeTurn: TURN_ID, registrations: [current] });
-    const [resolution] = await dispatch(harness, { ...fullPayload(), mode: "ptc", ptcBinding });
+    const [resolution] = await dispatch(harness, { ...fullPayload(), mode, ptcBinding });
     assert.equal(resolution.params.ok, ok);
   }
-  assert.deepEqual(modes, ["agent"]);
+  assert.deepEqual(modes, ["agent", "agent"]);
+  const [inactive] = await dispatch(fixture(), { ...fullPayload(), mode, toolName: "mcp_notes_echo", ptcBinding: "bound" });
+  assert.equal(inactive.params.errorCode, "TOOL_NOT_FOUND");
+});
+
+test("PTC cannot fall back to an unbound plugin call", async () => {
+  const [resolution] = await dispatch(fixture({ activeTurn: TURN_ID }), { ...fullPayload(), mode: "ptc" });
+  assert.equal(resolution.params.errorCode, "TOOL_NOT_FOUND");
 });
 
 test("the live turn's payload runs the plugin tool and is answered", async () => {

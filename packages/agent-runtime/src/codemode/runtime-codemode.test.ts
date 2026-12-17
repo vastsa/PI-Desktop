@@ -67,6 +67,7 @@ function runtimeFixture(
     history?: UiMessage[];
     deny?: (toolName: string) => boolean;
     holdUntilAbort?: string;
+    unbound?: boolean;
   },
 ) {
   const aborts: string[] = [];
@@ -77,7 +78,10 @@ function runtimeFixture(
   const executed: Array<{ toolName: string; toolCallId: string; yieldAfterInitialWait?: boolean; fileBatchTicket?: string }> = [];
   const runtime = new DesktopAgentRuntime({
     sessionId: "codemode-fixture", mode: options.mode ?? "agent", provider, thinkingLevel: "off", history: options.history ?? [],
-    pluginTools: [...pluginTools, { ...pluginTools[0], name: "mcp_notes_find", mcpServerId: "notes" }],
+    pluginTools: [
+      { ...pluginTools[0], ptcBinding: options.unbound ? undefined : "plugin-generation" },
+      { ...pluginTools[0], name: "mcp_notes_find", mcpServerId: "notes", ptcBinding: options.unbound ? undefined : "mcp-generation" },
+    ],
     codemodeEnabled: options.codemodeEnabled,
     jevApiKey: options.jevApiKey,
     ...(options.withControls ? { pluginSkills: [{ id: "demo/notes", name: "Notes" }], computerUseEnabled: true } : {}),
@@ -124,6 +128,38 @@ return { lines: text.split("\\n").length, blocked, listed, summary: summary.text
 `;
 
 describe("codemode through the session runtime", () => {
+  it.each(["agent", "ptc"] as const)("%s scripts pin plugin and MCP registrations without exposing them", async mode => {
+    const model = await fixtureModel([
+      { call: { id: "find-plugin", name: "ToolSearch", args: { query: "plugin_alpha" } } },
+      { call: { id: "find-mcp", name: "ToolSearch", args: { query: "mcp_notes_find" } } },
+      { call: { id: "script", name: "codemode", args: { code: "await tools.plugin_alpha({}); return await tools.mcp_notes_find({});" } } },
+      { text: "Done" },
+    ]);
+    const fixture = runtimeFixture(model.provider, { codemodeEnabled: true, mode });
+    await fixture.runtime.prompt("Use both", "use", "turn-use");
+    expect(fixture.executed).toMatchObject([
+      { toolName: "plugin_alpha", ptcBinding: "plugin-generation" },
+      { toolName: "mcp_notes_find", ptcBinding: "mcp-generation" },
+    ]);
+    expect(JSON.stringify([model.requests, fixture.events])).not.toMatch(/(?:plugin|mcp)-generation/);
+  });
+
+  it.each([true, false])("keeps direct Agent calls independent of script bindings (unbound: %s)", async unbound => {
+    const model = await fixtureModel([
+      { call: { id: "find", name: "ToolSearch", args: { query: "plugin_alpha" } } },
+      { call: { id: "nested", name: "codemode", args: { code: "return await tools.plugin_alpha({});" } } },
+      { call: { id: "direct", name: "plugin_alpha", args: {} } },
+      { text: "Done" },
+    ]);
+    const fixture = runtimeFixture(model.provider, { codemodeEnabled: true, unbound });
+    await fixture.runtime.prompt("Check binding", "bind", "turn-bind");
+    expect(fixture.executed).toHaveLength(unbound ? 1 : 2);
+    expect(fixture.executed.at(-1)).toMatchObject({ toolName: "plugin_alpha", toolCallId: expect.stringMatching(/^direct/) });
+    expect(fixture.executed.at(-1)).not.toHaveProperty("ptcBinding");
+    if (unbound) expect(JSON.stringify(model.requests[2].input)).toContain("missing its script binding");
+    else expect(fixture.executed[0]).toMatchObject({ ptcBinding: "plugin-generation" });
+  });
+
   it("does not carry an Agent activation into the PTC SDK or change declarations on activation", async () => {
     const code = "return await tools.plugin_alpha({});";
     const model = await fixtureModel([

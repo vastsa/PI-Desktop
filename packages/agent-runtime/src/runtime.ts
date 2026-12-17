@@ -34,7 +34,7 @@ import { imageGenerationDescription, imageGenerationParameters } from "./image-g
 import { todoWriteDescription, todoWriteParameters } from "./todo-tool.js";
 import { createJevClassifierTool } from "./jev-classifier-tool.js";
 import { CODEMODE_TOOL_NAME } from "./codemode/limits.js";
-import { createSessionCodemodeTool } from "./codemode/session.js";
+import { createSessionCodemodeTool, type ActiveSessionToolCall } from "./codemode/session.js";
 import { scheduledToolParameters, scheduledToolDescriptions } from "./scheduled-tools.js";
 import { withPiFileOpToolNames } from "./pi-file-ops.js";
 import { remoteMutationIdentity } from "./remote-workspace.js";
@@ -1938,10 +1938,7 @@ export class DesktopAgentRuntime {
   private progressTurnRerunInProgress = false;
   private suppressProgressTurnRunEnd = false;
   private bashYieldCalls = new Set<string>();
-  private activeToolCalls = new Map<
-    string,
-    { toolName: string; args: unknown; startedAt: number }
-  >();
+  private activeToolCalls = new Map<string, ActiveSessionToolCall>();
   private pendingAskTools = new Map<
     string,
     {
@@ -3692,13 +3689,19 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       PluginCheck: { directory: Type.String() },
       PluginPack: { directory: Type.String() },
     };
-    const exec = (toolName: string): AgentTool => {
+    const exec = (target: string | PluginToolDef): AgentTool => {
+      const plugin = typeof target === "string" ? undefined : target;
+      const toolName = typeof target === "string" ? target : target.name;
       const run: AgentTool["execute"] = async (
         toolCallId,
         params,
         signal,
         onUpdate,
       ) => {
+        const scripted = this.activeToolCalls.get(toolCallId)?.scripted;
+        if (scripted && plugin && !plugin.ptcBinding) {
+          throw new Error(`Tool ${toolName} is missing its script binding. Refresh the tool catalog.`);
+        }
         const mutationPath = PATH_MUTATING_TOOLS.has(toolName) && isRecord(params) && typeof params.path === "string"
           ? this.remoteWorkspace
             ? remoteMutationIdentity(this.remoteWorkspace, params.path)
@@ -3873,8 +3876,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               toolCallId,
               toolName,
               args: params,
-              ...(this.mode === "ptc" && (toolName.startsWith("plugin_") || toolName.startsWith("mcp_"))
-                ? { ptcBinding: this.pluginTools.find(tool => tool.name === toolName)?.ptcBinding } : {}),
+              ...(plugin?.ptcBinding && (scripted || this.mode === "ptc") ? { ptcBinding: plugin.ptcBinding } : {}),
               ...(this.fileLineReadCalls.has(toolCallId) ? { workspaceOnly: true } : {}),
               ...(this.batchPlanner.ticket(toolCallId) ? { fileBatchTicket: this.batchPlanner.ticket(toolCallId) } : {}),
               mode: this.mode,
@@ -3895,22 +3897,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                       : {}),
                   }
                 : {}),
-              ...(toolName.startsWith("plugin_")
-                ? (() => {
-                    const def = this.pluginTools.find(
-                      (tool) => tool.name === toolName,
-                    );
-                    return {
-                      declaredRisk: def?.risk,
-                      // Plan-safe action list lets host-core admit the
-                      // plugin tool in Plan/Goal modes (ADR 0211).
-                      ...(Array.isArray(def?.planSafeActions) &&
-                      def!.planSafeActions.length > 0
-                        ? { planSafeActions: [...def!.planSafeActions] }
-                        : {}),
-                    };
-                  })()
-                : {}),
+              ...(toolName.startsWith("plugin_") ? {
+                declaredRisk: plugin?.risk,
+                ...(Array.isArray(plugin?.planSafeActions) && plugin.planSafeActions.length > 0
+                  ? { planSafeActions: [...plugin.planSafeActions] } : {}),
+              } : {}),
               ...(delegate && delegate.permission !== DEFAULT_SUBAGENT_PERMISSION ? { permissionScope: delegate.permission } : {}),
               ...(delegate?.worktreeKey ? { delegationId: delegate.worktreeKey } : {}),
               ...scopedWriteMetadata(toolName, delegate?.writeScope),
@@ -4321,7 +4312,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         parameters: (def.parameters ??
           Type.Object({})) as AgentTool["parameters"],
         executionMode: "sequential" as const,
-        execute: exec(def.name).execute,
+        execute: exec(def).execute,
       };
     });
     // Only offered when a plugin actually taught a skill; Electron main serves

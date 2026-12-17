@@ -795,6 +795,7 @@ export function createSessionLaunchRuntime({
             : [],
         ),
     );
+    const codemodeEnabled = mode === "ptc" || (acceptsCodemodePreference(mode) && settings.codemodeEnabled === true);
     let jevApiKey: string | undefined;
     if (isAgentLikeMode(mode) && settings.jevEnabled === true) {
       try {
@@ -833,9 +834,7 @@ export function createSessionLaunchRuntime({
         ...(isAgentLikeMode(mode) && settings.computerUse?.enabled === true
           ? { computerUseEnabled: true }
           : {}),
-        ...(mode === "ptc" || (acceptsCodemodePreference(mode) && settings.codemodeEnabled === true)
-          ? { codemodeEnabled: true }
-          : {}),
+        ...(codemodeEnabled ? { codemodeEnabled } : {}),
         commandShell,
         scratchDir: join(dataDir, "scratch", sessionId),
         // Remote-host tools write on that host; Main can only serve local files.
@@ -870,7 +869,7 @@ export function createSessionLaunchRuntime({
         },
         pluginTools: runtimeToolDefinitions(
           plugins.getTools().filter(tool => pluginActiveInProject(tool.pluginId, projectPath)),
-          userMcpTools, projectPath, mode === "ptc",
+          userMcpTools, projectPath, codemodeEnabled,
         ),
         // Plugin skills (D174): only the catalog crosses to the sidecar; the
         // document body is fetched on demand through the local `Skill` tool.

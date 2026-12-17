@@ -261,7 +261,10 @@ The model cannot invoke a hidden task function even by guessing its name. A
 script cannot activate new tools. ToolSearch adds a bounded signature to its
 result; the next script takes the current active snapshot. Recheck the original
 registration immediately before dispatch, including after hooks and permission
-waits. The internal `ptcBinding` travels with `tools.execute` and `plugins.execute`,
+waits. Both PTC and opt-in Agent-level scripts require the binding for plugin
+and MCP calls. A missing binding blocks the nested call in the runtime;
+ordinary direct Agent calls retain their existing dispatch path.
+The internal `ptcBinding` travels with `tools.execute` and `plugins.execute`,
 not in tool arguments, schemas or script metadata. A changed project, removed
 registration or replaced MCP configuration invalidates the old binding. Keep
 `pi.agent.registerTool`, the plan-safe gate, the plugin's Agent policy view,

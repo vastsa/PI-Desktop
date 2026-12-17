@@ -1051,8 +1051,9 @@ Authoritative mode and workspace resolution are session-scoped:
 
 1. Host loads `sessionId` and resolves its persisted `project_id`/path.
 2. Host resolves policy from the session, its run and saved snapshot. A
-   conflicting request `mode` never authorizes a call. For PTC plugin and MCP
-   tools, forward the opaque `ptcBinding` for Main's registration recheck.
+   conflicting request `mode` never authorizes a call. For scripted plugin
+   and MCP calls, including opt-in Agent scripts, forward the opaque
+   `ptcBinding` for Main's registration recheck regardless of policy mode.
 3. That path becomes the tool sandbox root for permission preview, execution,
    artifact paths, and audit context. A tool's explicit `path` may name an
    outside location only after the host applies the outside-path permission

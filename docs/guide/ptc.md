@@ -34,7 +34,10 @@ retrying it. For a single small read, Agent usually avoids the startup cost.
 
 Plugins keep using `pi.agent.registerTool`. Enable the plugin or MCP server for
 the current project as usual. The model uses ToolSearch to activate its tools
-before the next script. Skill instructions go directly to the model. User
+before the next script. If a plugin tool or saved MCP server changes during
+approval, the script cannot use the replacement. Check completed actions
+before retrying in a new turn. This also applies to legacy Agent scripts.
+Skill instructions go directly to the model. User
 questions, planning, delegation and device approvals stay outside scripts.
 For example, `@explorer` delegates directly. The delegate uses its own tools,
 not PTC. A file or folder named `explorer` in the project root takes precedence.

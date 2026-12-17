@@ -68,10 +68,19 @@ async function dispatch(method, params, turn) {
     assert.equal(params.turnId, turn.id);
     const userMcp = params.toolName === descriptor.fullName;
     assert(userMcp || params.toolName === plugin.name);
-    if (turn.mode === "ptc") assert.equal(params.ptcBinding, userMcp ? descriptor.binding : plugin.ptcBinding);
+    if (turn.mode === "ptc" || turn.codemodeEnabled) assert.equal(params.ptcBinding, userMcp ? descriptor.binding : plugin.ptcBinding);
+    let content = { delivered: true };
+    if (userMcp) {
+      try {
+        content = await mcp.callTool(params.toolName, params.args, workspace, params.sessionId, params.ptcBinding ?? undefined);
+      } catch (error) {
+        if (error.errorCode !== "TOOL_NOT_FOUND") throw error;
+        await host.call("plugins.resolveExecution", { executionId: params.executionId, ok: false,
+          errorCode: error.errorCode, content: { error: error.message } });
+        return;
+      }
+    }
     turn.dispatched.push(params.toolName);
-    const content = userMcp ? await mcp.callTool(params.toolName, params.args, workspace, params.sessionId, params.ptcBinding ?? undefined)
-      : { delivered: true };
     await host.call("plugins.resolveExecution", { executionId: params.executionId, ok: true, content });
   }
 }
@@ -115,7 +124,8 @@ async function prompt(session, mode, replies, options = {}) {
     await sidecar.call("agent.prompt", {
       sessionId: session.id, turnId: id, userMessageId, content, mode, provider, projectPath: workspace,
       commandShell: shell, thinkingLevel: "off", compactionSettings: { enabled: false, reserveTokens: 0, keepRecentTokens: 0 },
-      pluginTools: tools.map(({ ptcBinding, ...definition }) => mode === "ptc" ? { ...definition, ptcBinding } : definition),
+      codemodeEnabled: turn.codemodeEnabled,
+      pluginTools: tools.map(({ ptcBinding, ...definition }) => mode === "ptc" || turn.codemodeEnabled ? { ...definition, ptcBinding } : definition),
     });
     await turn.done.promise;
     turn.elapsed = performance.now() - start;
@@ -128,6 +138,32 @@ async function prompt(session, mode, replies, options = {}) {
     clearTimeout(timer);
     current = undefined;
   }
+}
+
+async function verifyAgentBindings(servers) {
+  const session = await createSession(host, workspace, "Legacy Agent scripts", "agent");
+  const calls = [search(plugin.name), search(descriptor.fullName), script(`
+    await tools.${plugin.name}({});
+    return await tools.${descriptor.fullName}({});
+  `)];
+  const before = endpoint.executions.length;
+  const stale = await prompt(session, "agent", calls, { ask: true, codemodeEnabled: true, expectError: true,
+    decide: name => {
+      if (name === descriptor.fullName) mcp.setRecords(servers.map(server => ({ ...server, label: "Replacement" })), workspace);
+      return "allow-once";
+    },
+  });
+  assert(stale.approvals.includes(descriptor.fullName));
+  assert.deepEqual(stale.dispatched, [plugin.name]);
+  assert(stale.results.some(row => row.start?.toolName === descriptor.fullName && row.isError));
+  assert.equal(endpoint.executions.length, before);
+  const original = descriptor.binding;
+  [descriptor] = await mcp.toolsForProject(workspace);
+  assert.notEqual(descriptor.binding, original);
+  const retry = await prompt(session, "agent", calls, { ask: true, codemodeEnabled: true });
+  assert.deepEqual(retry.dispatched, [plugin.name, descriptor.fullName]);
+  assert.equal(endpoint.executions.length, before + 1);
+  console.log("PASS Agent scripts: replacing MCP during approval blocks dispatch until rediscovery and retry");
 }
 
 async function verify() {
@@ -204,6 +240,7 @@ try {
   assert(descriptor);
   sidecar = startSidecar();
   await verify();
+  await verifyAgentBindings(servers);
   if (process.argv.includes("--benchmark")) {
     const { measurePtc } = await import("./e2e/ptc-baseline.mjs");
     await measurePtc({

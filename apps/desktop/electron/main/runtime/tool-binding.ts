@@ -14,12 +14,12 @@ export function toolBinding(registration: object, project: string | null | undef
 }
 
 export function runtimeToolDefinitions(
-  registrations: RegisteredPluginTool[], servers: UserMcpToolDescriptor[], project: string | null | undefined, ptc: boolean,
+  registrations: RegisteredPluginTool[], servers: UserMcpToolDescriptor[], project: string | null | undefined, scriptsEnabled: boolean,
 ) {
   return [
     ...registrations.map(tool => ({
       name: tool.fullName,
-      ...(ptc ? { ptcBinding: toolBinding(tool, project, tool.fullName) } : {}),
+      ...(scriptsEnabled ? { ptcBinding: toolBinding(tool, project, tool.fullName) } : {}),
       description: tool.description,
       parameters: tool.schema ?? { type: "object", properties: {} },
       ...(tool.risk === "low" || tool.risk === "medium" || tool.risk === "high" ? { risk: tool.risk } : {}),
@@ -28,7 +28,7 @@ export function runtimeToolDefinitions(
     ...servers.map(tool => ({
       name: tool.fullName,
       mcpServerId: tool.serverId,
-      ...(ptc ? { ptcBinding: tool.binding } : {}),
+      ...(scriptsEnabled ? { ptcBinding: tool.binding } : {}),
       description: tool.description,
       parameters: tool.schema ?? { type: "object", properties: {} },
     })),

@@ -36,7 +36,10 @@ authority beside Desktop's runtime and Host.
    currently active tools (core plus ToolSearch-activated, allowed in the mode)
    are present in the sandbox. Activation, `Skill`, `asktool`, mode and stage control,
    `new_context`, delegation lifecycle, and `codemode` itself are never callable.
-   QuickJS isolation does not grant permission to anything.
+   For both PTC and opt-in scripts, plugin and MCP calls must carry the
+   registration binding outside the sandbox. A missing binding or a tool
+   replaced during approval must fail, not dispatch by name. QuickJS isolation
+   does not grant permission to anything.
 4. Tools that are not parallel-safe run one at a time in call order across all
    scripts of a session; Read, Glob and Grep may overlap and still pass Host
    admission. Each nested call is its own one-call batch and releases its Host

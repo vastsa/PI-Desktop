@@ -27,7 +27,9 @@ from legacy Agent scripts too. A new task capability is script-only by default.
 ToolSearch changes the next SDK snapshot, not the provider's schema. Each
 script binds active tool objects once. A stale entry fails instead of resolving
 to a replacement by name. Electron also binds plugin registrations and saved
-MCP server records to their project across the Host permission wait. The opaque
+MCP server records to their project across the Host permission wait. This
+applies to nested calls in legacy Agent-level scripts too: a mode label alone
+cannot distinguish a direct Agent call from a scripted one. The opaque
 binding is a revocation check, never a capability or a script argument. Plugin
 handlers continue to see the Agent policy; registration APIs do not change.
 

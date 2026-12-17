@@ -182,7 +182,7 @@ export function createHostRuntime({
            */
           turnId?: string;
           toolCallId?: string;
-          ptcBinding?: string;
+          ptcBinding?: string | null;
           toolName: string;
           args: unknown;
           mode?: string;
@@ -192,8 +192,9 @@ export function createHostRuntime({
           : null;
         const tool = plugins.getTools().find((t) => t.fullName === q.toolName);
         let payload: Record<string, unknown>;
-        if (q.mode === "ptc" && (!q.ptcBinding || !isTurnDispatchable(q.sessionId ?? "", q.turnId))) {
-          payload = { executionId: q.executionId, ok: false, errorCode: "TOOL_NOT_FOUND", content: { error: "Inactive PTC tool binding" } };
+        const bound = q.mode === "ptc" || q.ptcBinding != null;
+        if (bound && (!q.ptcBinding || !isTurnDispatchable(q.sessionId ?? "", q.turnId))) {
+          payload = { executionId: q.executionId, ok: false, errorCode: "TOOL_NOT_FOUND", content: { error: "Inactive script tool binding" } };
         } else if (q.toolName.startsWith("mcp_")) {
           try {
             const result = await userMcp.callTool(q.toolName, q.args, projectPath, q.sessionId, q.ptcBinding ?? undefined);
@@ -291,10 +292,10 @@ export function createHostRuntime({
                   error: `turn ${q.turnId ?? "(none)"} is no longer dispatchable`,
                 },
               };
-            } else if (sessionMode === "ptc" && (!q.ptcBinding || !q.sessionId ||
+            } else if ((bound || sessionMode === "ptc") && (!q.ptcBinding || !q.sessionId ||
               (sessionProjects.get(q.sessionId) ?? null) !== projectPath ||
               !plugins.getTools().includes(tool) || !pluginActiveInProject(tool.pluginId, projectPath))) {
-              payload = { executionId: q.executionId, ok: false, errorCode: "TOOL_NOT_FOUND", content: { error: "PTC tool changed" } };
+              payload = { executionId: q.executionId, ok: false, errorCode: "TOOL_NOT_FOUND", content: { error: "Script tool changed" } };
             } else {
               const result = await tool.execute(q.args, {
                 sessionId: q.sessionId,

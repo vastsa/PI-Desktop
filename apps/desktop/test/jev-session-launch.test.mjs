@@ -67,6 +67,8 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
         throw new Error("Unexpected fixture Host method: " + method);
       },
     };
+    const registrations = [{ fullName: "plugin_demo_echo", pluginId: "demo", description: "Echo" }];
+    const serverTool = { fullName: "mcp_notes_find", serverId: "notes", binding: "notes-generation" };
     const dependencies = {
       runtimeState: {
         host,
@@ -74,9 +76,9 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
         agentHostBridge: null,
       },
       logger: { app(...args) { logs.push(args); } },
-      userMcp: { setRecords() {}, async toolsForProject() { return []; } },
+      userMcp: { setRecords() {}, async toolsForProject() { return [serverTool]; } },
       plugins: {
-        getTools: () => [],
+        getTools: () => registrations,
         getSkills: () => [],
         listLoaded: () => [],
         getAgentExtensions: () => [],
@@ -163,8 +165,17 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
     assert.equal("codemodeEnabled" in disabledAgent.sidecarParams, false);
     const codemodeAgent = await launch("agent", false, { codemodeEnabled: true });
     assert.equal(codemodeAgent.sidecarParams.codemodeEnabled, true);
+    const bindings = result => result.sidecarParams.pluginTools.map(tool => tool.ptcBinding);
+    const original = bindings(ptc);
+    assert.ok(original[0]);
+    assert.equal(original[1], serverTool.binding);
+    assert.deepEqual(bindings(codemodeAgent), original);
+    registrations[0] = { ...registrations[0] };
+    const replaced = bindings(await launch("agent", false, { codemodeEnabled: true }));
+    assert.notEqual(replaced[0], original[0]);
     const optedOut = await launch("agent", false, { codemodeEnabled: false });
     assert.equal("codemodeEnabled" in optedOut.sidecarParams, false);
+    assert.deepEqual(bindings(optedOut), [undefined, undefined]);
     for (const mode of ["plan", "goal"]) {
       const restricted = await launch(mode, false, { codemodeEnabled: true });
       assert.equal("codemodeEnabled" in restricted.sidecarParams, false);
@@ -172,6 +183,7 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
     for (const enabled of [false, true]) {
       const custom = await launch("custom", true, { codemodeEnabled: enabled, computerUse: { enabled: true } });
       assert.equal(custom.sidecarParams.codemodeEnabled, enabled || undefined);
+      assert.deepEqual(bindings(custom), enabled ? replaced : [undefined, undefined]);
       assert.equal("computerUseEnabled" in custom.sidecarParams, false);
       assert.equal("jevApiKey" in custom.sidecarParams, false);
     }

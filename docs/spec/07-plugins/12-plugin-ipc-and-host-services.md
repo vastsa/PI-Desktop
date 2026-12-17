@@ -393,8 +393,10 @@ permission gate and result envelope stay in host-core:
    `{ executionId, sessionId, toolCallId, toolName, args, turnId, mode, ptcBinding? }`. `turnId` is
    the runtime turn identity, forwarded unchanged so the plugin tool context can
    be matched against the `session:turnEnded` event.
-3. In PTC, Main checks the turn, project and registration binding again after
-   approval; plugin handlers receive Agent policy, not the binding. Contract
+3. For PTC and bound Agent script calls, Main checks the turn, project and
+   registration binding again after approval. A replaced registration fails
+   without invoking the new handler. Plugin handlers receive Agent policy,
+   not the binding. Contract
    calls without `planSafeActions` fail at the host policy gate.
    Admitted calls carry mode and the allowed actions; the desktop plugin runner
    rejects missing or unlisted `args.action` before plugin code. Agent calls

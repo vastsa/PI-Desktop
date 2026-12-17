@@ -3071,7 +3071,8 @@ session data is used.
   1. Run `pnpm test:e2e:ptc` for Host and sidecar only. Activate local MCP and
      plugin tools, run a six-call script, restart, approve once, deny after a
      write and stop at a second write. Switch to Agent, back to PTC, and spawn
-     a collaboration worker.
+     a collaboration worker. With legacy Agent scripts enabled, replace a
+     saved MCP record during approval and retry with a fresh catalog.
   2. Run `node --test apps/desktop/test/codemode-settings-user-path.test.mjs`
      separately. Change defaults, disable legacy Agent scripts, inspect pending
      and denied calls, expand and collapse the script, check Stop, then focus
@@ -3098,7 +3099,9 @@ session data is used.
   file and denial counts, and reveals code, output and child rows on expansion.
   Enter exposes the code and sets `aria-expanded` on the focused button.
   Disabling legacy scripts leaves the default unchanged. Stale approvals cannot
-  invoke replacements. Upgrading protects unresolved `ptc` sessions with Plan,
+  invoke replacements in either script path. The Agent script's stale call
+  never reaches the MCP server; the fresh retry reaches it once.
+  Upgrading protects unresolved `ptc` sessions with Plan,
   preserves matched policies and preferences, and keeps new PTC sessions across
   restart. Previously unsupported `ptc` defaults and schedules stay Agent,
   including JSON tasks imported after migration. The original JSON file is
