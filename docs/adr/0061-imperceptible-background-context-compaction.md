@@ -1,6 +1,9 @@
 # ADR 0061: Imperceptible background context compaction
 
 - Status: Accepted (clauses 2, 4, 6, 7, 8 amended by ADR 0064)
+- Amended by: [Global context strategies](global-context-strategies.md). The
+  settings removal and fallback clauses below are historical. The selector
+  does not expose the budget controls or restore background compaction.
 - Date: 2026-08-06
 - Related: ADR 0030, ADR 0047, ADR 0049, ADR 0064, D158, D200
 

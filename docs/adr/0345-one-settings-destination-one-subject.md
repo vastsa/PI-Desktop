@@ -37,7 +37,7 @@ two:
 | Destination | Subject | Cards |
 |---|---|---|
 | Appearance | How the product looks | Interface · Sidebar · Sidebar modules · Startup |
-| Conversation | How a transcript reads and the composer takes input | Display · Input & links |
+| Conversation | How conversation history is shown, compressed and entered | Display · [Context management](global-context-strategies.md) · Input & links |
 | Behavior | What a run starts with and may do | Session defaults · Execution · Computer use |
 | System | This installation | Network · Storage · Power · Close behavior (Windows/Linux) |
 

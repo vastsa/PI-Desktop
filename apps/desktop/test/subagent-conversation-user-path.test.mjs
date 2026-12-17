@@ -95,7 +95,7 @@ function Harness() {
 
 window.probe = async () => {
   const i18n = createInstance();
-  await i18n.init({ lng: "en", resources: { en: { translation: en } } });
+  await i18n.init({ lng: "en", interpolation: { escapeValue: false }, resources: { en: { translation: en } } });
   flushSync(() => createRoot(document.getElementById("root")).render(
     <I18nextProvider i18n={i18n}><Harness /></I18nextProvider>,
   ));
@@ -209,6 +209,16 @@ window.probe = async () => {
 
   // Single rows: every delegation is one card in the transcript, the delegate's
   // own rows open in the Work panel, and nothing is pinned above the composer.
+  const strategy = () => q('[aria-haspopup="listbox"][aria-label="Compression strategy"]');
+  check(strategy().textContent.includes("pi-desktop compression"), "existing profiles should use pi-desktop");
+  useAppStore.setState({ settings: { ...useAppStore.getState().settings, contextStrategy: "plugin:missing/notes" } });
+  await until(() => strategy().textContent.includes("Unavailable: plugin:missing/notes"), "missing strategy is not identified");
+  click(strategy());
+  check([...document.querySelectorAll('[role="option"]')].find((option) => option.textContent.includes("plugin:missing/notes"))?.disabled,
+    "the missing strategy itself must not be selectable");
+  click([...document.querySelectorAll('[role="option"]')].find((option) => option.textContent.includes("Codex-style")));
+  await until(() => strategy().textContent.includes("Codex-style"), "Codex-style compression did not become active");
+  check(useAppStore.getState().settings.contextStrategy === "codex", "compression must be saved globally");
   const styleSelect = q('[aria-haspopup="listbox"][aria-label="Subagent style"]');
   click(styleSelect);
   const styleOptions = [...document.querySelectorAll('[role="option"]')];

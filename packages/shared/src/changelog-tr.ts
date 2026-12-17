@@ -6,6 +6,7 @@ export const trEntries: ChangelogEntry[] = [
     date: "2026-12-03",
     highlights: [
       "Zamanlanmış görevleri genel ayardan kapattıysanız güncellemeden sonra etkin görevler yeniden çalışır. Kenar çubuğunda gizlemek görevleri durdurmaz. Durdurmak istediğiniz görevleri tek tek duraklatın.",
+      "Tüm sohbetler için pi-desktop, Codex tarzı sıkıştırma veya güvenilir bir eklentinin stratejisini seçin.",
       "Önbellek, çıktı ve model çağrılarını görmek için yanıtın kullanım bilgisinin üzerine gelin. Bağlam panelinde son istek, tur ve oturum arasında geçiş yapabilirsiniz.",
       "Ayarlar → Davranış bölümünden 7, 14 veya 30 gün boyunca etkin olmayan oturumları otomatik olarak arşivleyebilirsiniz. Çok sayıda oturum olduğunda kenar çubuğu daha akıcı güncellenir.",
       "Pencere donarsa uyarıda veya sistem tepsisi menüsünde “Arayüzü yeniden yükle” seçeneğini kullanabilirsiniz. Çalışan görevler kesintiye uğramaz.",

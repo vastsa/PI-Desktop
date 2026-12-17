@@ -3,6 +3,7 @@ mod background_jobs;
 mod browser_keychain_rpc;
 mod computer_rpc;
 mod config_sync_rpc;
+mod context_strategy;
 mod file_batches;
 mod gen_ui;
 mod goals_rpc;
@@ -71,7 +72,7 @@ use crate::scratch;
 use crate::sessions::{self, UiMessage};
 use crate::state::{AppState, HOST_VERSION, PROTOCOL_VERSION};
 use crate::tools::{self, ToolsExecuteParams};
-use crate::transcripts::{self, CompactionRecord};
+use crate::transcripts;
 use crate::turn_permissions;
 use crate::turn_queue;
 use crate::visualizations;
@@ -1075,6 +1076,7 @@ fn effective_command_shell_id(settings: Option<&Value>) -> Option<String> {
 }
 
 fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
+    context_strategy::validate_setting(value)?;
     let Some(object) = value.as_object() else {
         return Ok(());
     };
@@ -1228,33 +1230,18 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
             }
         }
     }
-    if let Some(infinite_retry) = object.get("infiniteProviderRetry") {
-        if !infinite_retry.is_boolean() {
+    for key in [
+        "infiniteProviderRetry",
+        "keepAwakeWhileRunning",
+        "foregroundCacheWarmingEnabled",
+    ] {
+        if object.get(key).is_some_and(|value| !value.is_boolean()) {
             return Err(rpc_err(
                 1002,
-                "infiniteProviderRetry must be a boolean",
+                format!("{key} must be a boolean"),
                 "INVALID_PARAMS",
             ));
         }
-    }
-    if let Some(keep_awake) = object.get("keepAwakeWhileRunning") {
-        if !keep_awake.is_boolean() {
-            return Err(rpc_err(
-                1002,
-                "keepAwakeWhileRunning must be a boolean",
-                "INVALID_PARAMS",
-            ));
-        }
-    }
-    if object
-        .get("foregroundCacheWarmingEnabled")
-        .is_some_and(|value| !value.is_boolean())
-    {
-        return Err(rpc_err(
-            1002,
-            "foregroundCacheWarmingEnabled must be a boolean",
-            "INVALID_PARAMS",
-        ));
     }
     if let Some(threshold_value) = object.get("largePasteThreshold") {
         let Some(threshold) = threshold_value.as_i64() else {
@@ -2900,6 +2887,13 @@ async fn handle_request(
             )?;
             Ok(json!({ "session": session }))
         }
+        "contextStrategy.read"
+        | "contextStrategy.validate"
+        | "contextStrategy.write"
+        | "contextStrategy.history" => {
+            let st = state.lock().await;
+            context_strategy::handle(&st, method, &params)
+        }
         "session.restoreContext" => {
             let st = state.lock().await;
             session_restore::restore_context(&st.db, &params)
@@ -3031,21 +3025,8 @@ async fn handle_request(
             Ok(json!({ "ok": true, "count": recovered.len() }))
         }
         "session.appendCompaction" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let compaction: CompactionRecord = serde_json::from_value(
-                params
-                    .get("compaction")
-                    .cloned()
-                    .ok_or_else(|| rpc_err(1002, "compaction required", "INVALID_PARAMS"))?,
-            )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
             let st = state.lock().await;
-            sessions::append_compaction(&st.db, session_id, &compaction)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "ok": true }))
+            context_strategy::append_compaction(&st, &params)
         }
         "session.replaceMessages" => {
             let session_id = params
@@ -5261,10 +5242,7 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
             let mut st = state.lock().await;
-            let ok = st
-                .plugins
-                .uninstall(id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let ok = context_strategy::uninstall_plugin(&mut st, id)?;
             if ok {
                 if let Err(error) = crate::plugins::remove_plugin_providers(&st.db, &st.secrets, id)
                 {

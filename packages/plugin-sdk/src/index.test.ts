@@ -847,6 +847,19 @@ describe("validateManifest fs scope", () => {
 describe("contributes.agentExtensions", () => {
   const base = { schemaVersion: 1, id: "demo.ax", name: "AX", version: "0.1.0", main: "main.js" };
 
+  it("accepts only versioned, unique context strategies owned by a trusted extension", () => {
+    const strategy = { id: "notes", name: "Notes", apiVersion: 1 };
+    const check = (contextStrategies: unknown, agentExtensions = ["agent.ts"]) => validateManifest({
+      ...base, permissions: ["agent.extension"], contributes: { contextStrategies, agentExtensions },
+    }).ok;
+    expect(check([strategy])).toBe(true);
+    expect(check([strategy], [])).toBe(false);
+    expect(check([strategy, strategy])).toBe(false);
+    for (const patch of [{ apiVersion: 2 }, { id: "x/y" }, { name: " " }, { description: 42 }]) {
+      expect(check([{ ...strategy, ...patch }])).toBe(false);
+    }
+  });
+
   it("accepts relative .ts/.js entries when agent.extension is declared", () => {
     const result = validateManifest({
       ...base,

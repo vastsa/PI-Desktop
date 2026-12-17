@@ -134,6 +134,8 @@ export function registerPluginIpc({
         const loaded = plugin?.id ? plugins.getLoaded(plugin.id) : undefined;
         const withComposerTransforms = plugin?.id ? {
           ...withRenderer,
+          contextStrategies: extensionIds.length && plugin.enabled && loaded?.ready && !loaded.disposing
+            ? loaded.manifest.contributes?.contextStrategies : undefined,
           uiSlots: plugin.enabled && plugin.status === "ready" && loaded?.ready && !loaded.disposing
             ? loaded.manifest.contributes?.uiSlots : undefined,
           composerTransforms: plugins.getComposerTransforms(plugin.id),
