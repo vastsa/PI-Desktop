@@ -218,8 +218,9 @@ test("painted chips carry their kind, extension badge and range suffix", () => {
   assert.equal(codeChip.dataset.kind, "code");
   const codeIcon = codeChip.children[0];
   assert.equal(codeIcon.className, "composer-chip-icon");
-  assert.equal(codeIcon.dataset.mono, "");
-  assert.equal(codeIcon.textContent, "TS");
+  assert.equal(codeIcon.dataset.mono, "TS");
+  // The badge is painted from the attribute, never a text node a copy would carry.
+  assert.equal(codeIcon.textContent, "");
   // The badge repeats the chip's aria-label, so assistive technology skips it.
   assert.equal(codeIcon.attrs["aria-hidden"], "true");
   const codeName = codeChip.children[1];
@@ -326,6 +327,10 @@ test("the badge, the range suffix and reduced motion are part of the tag", () =>
   );
   assert.match(
     composerStyles,
+    /\.composer-chip-icon\[data-mono\]::before \{\n  content: attr\(data-mono\);/,
+  );
+  assert.match(
+    composerStyles,
     /\.composer-chip-extra \{[^}]*color: var\(--ds-text-muted\);[^}]*font-family: var\(--font-mono\);/,
   );
   assert.match(
@@ -342,8 +347,8 @@ test("sent-message chips classify and badge through the shared rules", () => {
   assert.match(shared, /const family = chatNodeKind\(\{ kind, name, mimeType \}\);/);
   assert.match(shared, /const monogram = chatNodeMonogram\(family, name\);/);
   assert.match(shared, /data-kind=\{family\}/);
-  assert.match(shared, /data-mono=\{monogram \? "" : undefined\}/);
-  assert.match(shared, /\{monogram \?\? <Icon size=\{13\} \/>\}/);
+  assert.match(shared, /data-mono=\{monogram \?\? undefined\}/);
+  assert.match(shared, /\{monogram \? null : <Icon size=\{13\} \/>\}/);
   assert.match(shared, /data-kind="session"/);
   // The message-scale monogram rule now has a renderer behind it.
   assert.match(

@@ -448,9 +448,10 @@ function buildChipElement(
   icon.setAttribute("aria-hidden", "true");
   const monogram = chipMonogram(reference);
   if (monogram) {
-    // A file wears its extension instead of a glyph: `TS`, `MD`, `ZIP`.
-    icon.dataset.mono = "";
-    icon.textContent = monogram;
+    // A file wears its extension instead of a glyph: `TS`, `MD`, `ZIP`. The
+    // badge is painted from the attribute (`[data-mono]::before`), never a text
+    // node, so selecting and copying across chips never picks it up.
+    icon.dataset.mono = monogram;
   } else {
     icon.innerHTML = chipSvg(chipIconKey(reference), 13);
   }

@@ -494,10 +494,10 @@ export function FileRefChip({
       >
         <span
           className="composer-chip-icon"
-          data-mono={monogram ? "" : undefined}
+          data-mono={monogram ?? undefined}
           aria-hidden
         >
-          {monogram ?? <Icon size={13} />}
+          {monogram ? null : <Icon size={13} />}
         </span>
         <span className="composer-chip-name">{name}</span>
       </button>

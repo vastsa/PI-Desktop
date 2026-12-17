@@ -405,9 +405,10 @@ test("a sent file reference renders its type hue and extension badge", () => {
   assert.match(html, /<button[^>]*data-kind="code"[^>]*>/, "the code file keeps its family");
   assert.match(
     html,
-    /<span class="composer-chip-icon" data-mono="" aria-hidden="true">TS<\/span>/,
+    /<span class="composer-chip-icon" data-mono="TS" aria-hidden="true"><\/span>/,
     "the sent file wears the same extension monogram as the draft",
   );
+  assert.doesNotMatch(html, />TS</, "the monogram is painted from data-mono, not a text node");
   assert.match(html, /<span class="composer-chip-name">editor\.ts<\/span>/);
   assert.match(
     html,

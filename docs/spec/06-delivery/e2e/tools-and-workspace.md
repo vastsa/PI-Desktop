@@ -2245,7 +2245,10 @@ are withdrawn with ADR 0165.
     positioned reference shows its file name followed by the `(start:end)`
     suffix as a quieter mono run; a sent chip is the leaf name only (its
     tooltip and accessible name keep the canonical path), with no range suffix
-    painted in the bubble.
+    painted in the bubble. Selecting across draft nodes, or across a sent
+    message, and copying yields the reference text (the leaf name, plus the
+    draft range suffix where shown) without the monogram badge, which is
+    painted from `data-mono` rather than a text node.
   - Each sent reference renders as a compact leaf-name chip, not as a full
     `@path`. The tooltip and accessible name keep the canonical path. Quoted
     and scratch-absolute paths are included.

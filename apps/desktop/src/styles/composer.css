@@ -535,8 +535,9 @@
 }
 
 /* The badge carries the hue: a family glyph at 13px, or the extension monogram
-   a file wears in its place. The monogram may grow past the 16px box so a
-   three-letter extension (ZIP / XLS / TSX) never drops below the mono floor. */
+   a file wears in its place, painted from `data-mono`. The monogram may grow
+   past the 16px box so a three-letter extension (ZIP / XLS / TSX) never drops
+   below the mono floor. */
 .composer-chip-icon {
   display: inline-flex;
   width: 16px;
@@ -558,6 +559,12 @@
   line-height: var(--leading-none);
   letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
+}
+
+/* The monogram is painted from its attribute rather than written as a text
+   node: a text node would travel with a selection or a copy (`TSeditor.ts`). */
+.composer-chip-icon[data-mono]::before {
+  content: attr(data-mono);
 }
 
 .composer-chip-name {
