@@ -162,6 +162,11 @@ export function createModeCatalogService(options: {
     if (rescan) cache = null;
     const { catalog } = await current();
     if (isBuiltinId(id)) {
+      const conflict = catalog.modes.find(entry => entry.reserved && entry.filePath && dirname(entry.filePath) === join(dir, id));
+      if (conflict) {
+        const diagnostic = catalog.diagnostics.find(item => item.filePath === conflict.filePath);
+        throw modeError("MODE_DEFINITION_INVALID", diagnostic?.errors[0] ?? `Reserved mode directory: ${id}`);
+      }
       // A builtin's override always lives in the folder named after it.
       const builtin = catalog.modes.find((entry) => entry.id === id && entry.source === "builtin");
       return { modeDir: join(dir, id), known: builtin?.customized === true };

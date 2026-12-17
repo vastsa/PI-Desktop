@@ -88,7 +88,11 @@ export class RuntimeModeState {
   }
 
   offersAgentModeOnlyTools(): boolean {
-    return offersAgentModeOnlyTools(this.currentModeId);
+    return !this.currentDefinition?.legacyPtc && offersAgentModeOnlyTools(this.currentModeId);
+  }
+
+  usesPtc(): boolean {
+    return this.currentModeId === "ptc" && !this.currentDefinition?.legacyPtc;
   }
 
   /**

@@ -42,11 +42,19 @@ and change the model on the desktop. Pairing a phone does not grant these rights
 ## Upgrading and going back
 
 Before upgrading, quit Desktop and back up the entire data directory. If you
-defined a custom mode named `ptc`, give it a different ID and folder to keep it
-separate from the new builtin. An existing session with its matching snapshot
-keeps its saved policy. A session without a matching snapshot or run opens in
+defined a custom mode named `ptc`, **Settings → Modes** lists the old document
+as reserved. The app leaves it on disk and will not edit or reset it. Rename
+`~/.pi/modes/ptc/` to a free name such as `my-ptc/`, change `name: ptc` to
+`name: my-ptc` in `mode.yaml` or the `mode.md` frontmatter, update references
+to your mode, then reopen Settings. For a new builtin prompt override use the
+PTC editor template and keep its `builtinOverride: ptc` line.
+
+An existing session with its matching snapshot keeps its saved policy and
+instructions. A session without a matching snapshot or run opens in
 Plan instead of gaining write access. To use builtin PTC, switch away from the
-old mode, then explicitly select PTC.
+old mode, then explicitly select PTC. An old scheduled task whose configuration
+contained the previously unsupported `ptc` value continues to use Agent. Select
+PTC explicitly to change how that task runs.
 
 The upgrade to database version 39 creates a verified `pi.sqlite.v38.bak`
 before migrating version 38. This database copy is not a full profile backup.

@@ -300,6 +300,10 @@ test("Settings → Modes starts documents with valid ids and an exact name", () 
     "---\nname: copy\nlabel: X\n---\nbody",
   );
   assert.equal(settingsModel.duplicateModeSource("just a prompt", "copy"), "---\nname: copy\n---\njust a prompt");
+  assert.equal(
+    settingsModel.duplicateModeSource("---\nname: ptc\nbuiltinOverride: ptc\n---\nbuiltinOverride: ptc", "copy"),
+    "---\nname: copy\n---\nbuiltinOverride: ptc",
+  );
 
   assert.deepEqual(
     settingsModel.settingsModeEntries(CATALOG).map((item) => `${item.source}:${item.id}`),

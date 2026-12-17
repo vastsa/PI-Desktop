@@ -150,9 +150,19 @@ export function createModeRunCoordinator(deps: {
     }): Promise<PreparedModeTurn | undefined> {
       const sessionMode = goalPromptMode(input.sessionMode, input.startGoal);
       const newGoal = input.origin === "user" && (input.startGoal === true || (input.startGoal === undefined && sessionMode === "goal"));
-      if (isPlainMode(sessionMode) && input.origin === "user" && !newGoal) return undefined;
+      if (sessionMode !== "ptc" && isPlainMode(sessionMode) && input.origin === "user" && !newGoal) return undefined;
       const hostCaller = host();
-      const { run } = await hostCaller.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
+      const { run, ptcSnapshot } = await hostCaller.call<ModeRunResult>("modes.get", {
+        sessionId: input.sessionId, ...(sessionMode === "ptc" ? { includePtcSnapshot: true } : {}),
+      });
+      const legacyPtc = sessionMode === "ptc" && (ptcSnapshot !== undefined || run?.modeId === "ptc");
+      if (sessionMode === "ptc" && !legacyPtc && input.origin === "user") return undefined;
+      if (ptcSnapshot && (ptcSnapshot.id !== "ptc" || ptcSnapshot.source !== "user" || !Array.isArray(ptcSnapshot.stages))) {
+        throw Object.assign(new Error("Invalid saved PTC mode"), { errorCode: "MODE_SNAPSHOT_INVALID" });
+      }
+      if (legacyPtc && ptcSnapshot && run?.modeId !== "ptc" && input.origin === "user" && !ptcSnapshot.stages.length) {
+        return { definition: { ...ptcSnapshot, legacyPtc: true } };
+      }
       let selected: ModeDefinition | undefined;
       let claim: ModeClaimResult;
       if (newGoal) {
@@ -164,8 +174,8 @@ export function createModeRunCoordinator(deps: {
           sessionId: input.sessionId, input: input.content, turnId: input.turnId, modeSnapshot: selected,
         });
       } else if (!run) {
-        if (isPlainMode(sessionMode)) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
-        selected = await this.definitionForPrompt(sessionMode);
+        if (isPlainMode(sessionMode) && !legacyPtc) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
+        selected = ptcSnapshot ?? await this.definitionForPrompt(sessionMode);
         if (!selected || selected.stages.length === 0) {
           if (input.origin !== "user") throw Object.assign(new Error("mode run is not staged"), { errorCode: "MODE_NOT_STAGED" });
           return selected ? { definition: selected } : undefined;
@@ -189,7 +199,7 @@ export function createModeRunCoordinator(deps: {
         });
       }
       if (!claim.claimed || !claim.run) {
-        if (input.origin !== "user") throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
+        if (legacyPtc || input.origin !== "user") throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
         return undefined;
       }
       turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id });
@@ -201,7 +211,7 @@ export function createModeRunCoordinator(deps: {
       return {
         // The run executes the snapshot it started with; editing the file
         // during a run never changes it.
-        definition,
+        definition: legacyPtc ? { ...definition, legacyPtc: true } : definition,
         modeTurn: {
           runId: claim.run.id,
           stageId: claim.run.stageId,

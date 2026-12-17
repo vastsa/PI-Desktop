@@ -115,6 +115,23 @@ fn resolve(
     })
 }
 
+pub fn ptc_session_snapshot(db: &Database, session_id: &str) -> Result<Option<serde_json::Value>> {
+    let Some((mode, hash)) = session_row(db.conn(), session_id)? else {
+        return Err(super::mode_error("MODE_SESSION_NOT_FOUND"));
+    };
+    if mode != "ptc" {
+        return Err(super::mode_error("MODE_SESSION_CHANGED"));
+    }
+    let Some(hash) = hash else {
+        return Ok(None);
+    };
+    let saved = snapshot::require(db.conn(), &hash)?;
+    if saved.definition.id != mode {
+        return Err(super::mode_error("MODE_SNAPSHOT_INVALID"));
+    }
+    Ok(Some(saved.value))
+}
+
 pub fn allows_builtin_agent_tools(db: &Database, session_id: &str) -> Result<bool> {
     let Some((mode, hash)) = repository::session_mode_row(db.conn(), session_id)? else {
         return Ok(false);

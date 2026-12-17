@@ -1,5 +1,5 @@
 import { activationInstructions, optionalToolsPrompt, ptcControls } from "./codemode/tool-surface.js";
-import { appendLocalFileReferenceContext, isAgentLikeMode } from "@pi-desktop/shared";
+import { appendLocalFileReferenceContext } from "@pi-desktop/shared";
 import { buildJobTools } from "./background-job-tools.js";
 import {
   BASH_PATCH_FAILURE_KEY, MutationRecoveryGuard, mutationFailureKey, isPatchCommand,
@@ -2731,7 +2731,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private composeSystemPrompt(): string {
     const projectPrompt = projectInstructionsPrompt(this.projectInstructions);
     const memoryPrompt = projectMemoryPrompt(this.projectMemory);
-    const optional = optionalToolsPrompt(this.toolCatalog, this.deferredToolNames, this.mode === "ptc");
+    const optional = optionalToolsPrompt(this.toolCatalog, this.deferredToolNames, this.modeState.usesPtc());
     this.composedSections = {
       runtime: this.baseSystemPrompt,
       ...(this.trackToolActivation && this.declarationPolicy ? {
@@ -2930,7 +2930,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         reason: `${context.toolCall.name} is no longer available. Goal mode is selected by the user and runs as a staged mode; continue in the current mode.`,
       };
     }
-    if (enterKind && !isAgentLikeMode(this.mode)) {
+    if (enterKind && !this.modeState.offersAgentModeOnlyTools()) {
       return {
         block: true,
         reason: `${context.toolCall.name} is available only in Agent or PTC mode.`,
@@ -3765,7 +3765,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               `Optional command timeout in seconds from 1 to ${MAX_COMMAND_TIMEOUT_SECONDS}; defaults to 60 seconds.`,
           }),
         ),
-        ...(this.backgroundJobContinuationEnabled && isAgentLikeMode(this.mode) && !this.remoteWorkspace ? {
+        ...(this.backgroundJobContinuationEnabled && this.modeState.offersAgentModeOnlyTools() && !this.remoteWorkspace ? {
           notifyOnExit: Type.Optional(Type.Boolean({ description: "With runInBackground, arrange automatic delivery to this conversation after a finite test/build completes, even after the current turn ends. No extra approval; existing permissions still apply. Do not use for servers/watchers. TaskWait may still collect the result first." })),
         } : {}),
         runInBackground: Type.Optional(
@@ -4378,11 +4378,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const builtins = tools.map(exec);
     for (const tool of builtins) this.builtinTools.add(tool);
     const jevTools: AgentTool[] =
-      agentLevel && this.jevApiKey
+      agentLevel && this.jevApiKey && !this.modeState.definition?.legacyPtc
         ? [createJevClassifierTool(this.jevApiKey)]
         : [];
     const codemodeTools: AgentTool[] =
-      agentLevel && (this.mode === "ptc" || this.codemodeEnabled) ? [this.buildCodemodeTool()] : [];
+      agentLevel && (this.modeState.usesPtc() || (this.mode !== "ptc" && this.codemodeEnabled)) ? [this.buildCodemodeTool()] : [];
 
     // Plugins contribute Agent tools by default. Plan/Goal modes only
     // expose plugins that declare plan-safe actions (ADR 0211); the
@@ -4436,7 +4436,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         ]
       : [];
     const modeTools = [
-      ...(isAgentLikeMode(this.mode) ? [this.buildEnterModeTool("plan")] : []),
+      ...(this.modeState.offersAgentModeOnlyTools() ? [this.buildEnterModeTool("plan")] : []),
       ...(this.mode === "plan" ? [this.buildSubmitTool("plan")] : []),
       ...(this.modeState.modeTurn ? [this.buildCompleteStageTool()] : []),
       // Only the builtin Goal may park its own run: the checkpoint pauses the
@@ -4487,7 +4487,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // Trusted extension tools are non-core: the per-mode allowlist and
     // ToolSearch deferral treat them like plugin tools (spec 16 §7).
     const extensionTools = this.extensionRunner?.getAgentTools() ?? [];
-    this.directTools = this.mode === "ptc"
+    this.directTools = this.modeState.usesPtc()
       ? ptcControls(builtins, [...codemodeTools, askTool, ...skillTools, ...modeTools, ...subagentTools, ...contextTools], TOOL_SEARCH_NAME)
       : undefined;
     const ordinary = (tool: AgentTool) => !this.directTools?.has(tool.name);
@@ -4546,7 +4546,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private rebuildToolCatalog(): void {
     const catalog = new Map<string, AgentTool>();
-    const ptc = this.mode === "ptc";
+    const ptc = this.modeState.usesPtc();
     for (const tool of this.buildToolDefinitions()) {
       if (!this.isToolAllowedInMode(tool.name) && !retainModeToolDeclaration(tool.name)) continue;
       // The execution mode is decided here, in one place, so no tool can grow
@@ -4564,7 +4564,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           ...tool,
           executionMode: builtin ? toolExecutionMode(tool.name, this.batchPlanner.supported) : "sequential",
         }),
-        () => ptc === (this.mode === "ptc") && this.isToolAllowedInMode(tool.name) ? undefined : modeToolDenial(tool.name, this.mode),
+        () => ptc === this.modeState.usesPtc() && this.isToolAllowedInMode(tool.name) ? undefined : modeToolDenial(tool.name, this.mode),
       );
       // Batch ordering wraps the mode guard: a call the guard rejects must
       // still release the calls ordered behind it in its batch.

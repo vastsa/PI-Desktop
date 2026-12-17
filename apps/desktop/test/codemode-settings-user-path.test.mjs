@@ -163,6 +163,16 @@ app.whenReady().then(async () => {
   try {
     await win.loadFile(path.join(__dirname, "index.html"));
     const result = await win.webContents.executeJavaScript("window.codemodeSettingsProbe()");
+    await win.webContents.executeJavaScript("document.querySelector('.script-heading').focus()");
+    win.webContents.debugger.attach();
+    try {
+      const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+      await win.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...enter, type: "keyDown", text: String.fromCharCode(13) });
+      await win.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...enter, type: "keyUp" });
+      result.keyboardExpanded = await win.webContents.executeJavaScript(
+        "document.activeElement.getAttribute('aria-expanded') === 'true' && document.querySelector('.script-activity code')?.textContent.includes('<safe>')",
+      );
+    } finally { win.webContents.debugger.detach(); }
     console.log("CODEMODE_SETTINGS_PROBE " + JSON.stringify(result));
     app.exit(0);
   } catch (error) { console.error(error?.stack ?? error); app.exit(1); }
@@ -196,6 +206,7 @@ app.whenReady().then(async () => {
     assert(line, output.slice(-6000));
     assert.deepEqual(JSON.parse(line.slice("CODEMODE_SETTINGS_PROBE ".length)), {
       waiting: true, denied: true, expanded: true, folded: true, stopped: true,
+      keyboardExpanded: true,
       agentDefault: true,
       ptcSelected: true,
       legacyToggle: false,

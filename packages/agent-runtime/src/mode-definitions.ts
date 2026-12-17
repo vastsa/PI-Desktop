@@ -107,6 +107,7 @@ ${AGENT_MODE_SYSTEM_PROMPT}
 `,
   ptc: `---
 name: ptc
+builtinOverride: ptc
 label: PTC
 description: Run task tools through sandboxed JavaScript with Agent permissions
 permission: agent
@@ -266,6 +267,15 @@ export function modeDocumentPath(document: UserModeDocument): string {
   return document.bundle?.filePath ?? document.filePath;
 }
 
+function isExplicitPtcOverride(document: UserModeDocument): boolean {
+  const split = document.bundle ? undefined : splitModeDocument(document.source);
+  const header = document.bundle ? document.bundle.source : split?.ok ? split.frontmatter : undefined;
+  if (!header) return false;
+  const parsed = parseStrictModeYaml(header);
+  return parsed.ok && typeof parsed.value === "object" && parsed.value !== null &&
+    "builtinOverride" in parsed.value && parsed.value.builtinOverride === "ptc";
+}
+
 /**
  * What an override must keep from its builtin. Agent and Plan stay simple
  * modes at their permission level, and Goal stays a staged mode that returns
@@ -334,6 +344,16 @@ export function loadModeDefinitions(options: { userDocuments: readonly UserModeD
   for (const document of options.userDocuments) {
     const { dirName } = document;
     const filePath = modeDocumentPath(document);
+    if (dirName === "ptc" && !isExplicitPtcOverride(document)) {
+      userCatalog.push(unavailableEntry(dirName, filePath, { reserved: true }));
+      diagnostics.push({
+        modeId: dirName,
+        filePath,
+        errors: ['The "ptc" id is now reserved. Rename the folder and its name field to keep the custom mode.'],
+        warnings: [],
+      });
+      continue;
+    }
     if (isBuiltinModeId(dirName)) {
       applyBuiltinOverride(builtins.get(dirName), document, diagnostics);
       continue;

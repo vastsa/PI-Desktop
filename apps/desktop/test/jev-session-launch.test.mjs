@@ -9,7 +9,7 @@ import { repositoryRoot } from "../../../scripts/e2e/boot.mjs";
 const root = repositoryRoot();
 const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
 
-test("session launch resolves Jev credentials only for opted-in Agent mode", async () => {
+test("session launch resolves Jev credentials only for opted-in Agent and PTC modes", async () => {
   const temp = await mkdtemp(join(root, "apps/desktop/.jev-launch-test-"));
   const priorHome = process.env.HOME;
   process.env.HOME = temp;
@@ -132,21 +132,31 @@ test("session launch resolves Jev credentials only for opted-in Agent mode", asy
     disabledSkills = [];
     keyReads.length = 0;
 
-    const enabledAgent = await launch("agent", true);
-    assert.equal(enabledAgent.sidecarParams.jevApiKey, "jev-launch-fixture-key");
-    assert.equal(enabledAgent.sidecarParams.provider.apiKey, "");
-    assert.deepEqual(keyReads, [{ secretRef: "secret:app:typesafe-jev" }]);
+    for (const mode of ["agent", "ptc"]) {
+      keyReads.length = 0;
+      const { sidecarParams } = await launch(mode, true, { computerUse: { enabled: true } });
+      assert.equal(sidecarParams.mode, mode);
+      assert.equal(sidecarParams.jevApiKey, "jev-launch-fixture-key");
+      assert.equal(sidecarParams.provider.apiKey, "");
+      assert.equal(sidecarParams.computerUseEnabled, true);
+      assert.deepEqual(keyReads, [{ secretRef: "secret:app:typesafe-jev" }]);
+    }
 
     keyReads.length = 0;
     const disabledAgent = await launch("agent", false);
     assert.equal("jevApiKey" in disabledAgent.sidecarParams, false);
     assert.deepEqual(keyReads, []);
 
-    const plan = await launch("plan", true);
-    assert.equal("jevApiKey" in plan.sidecarParams, false);
-    assert.deepEqual(keyReads, []);
+    for (const mode of ["plan", "goal"]) {
+      const { sidecarParams } = await launch(mode, true, { computerUse: { enabled: true } });
+      assert.equal("jevApiKey" in sidecarParams, false);
+      assert.equal("computerUseEnabled" in sidecarParams, false);
+      assert.deepEqual(keyReads, []);
+    }
 
     const ptc = await launch("ptc", false, { codemodeEnabled: false, computerUse: { enabled: true } });
+    assert.equal("jevApiKey" in ptc.sidecarParams, false);
+    assert.deepEqual(keyReads, []);
     assert.equal(ptc.sidecarParams.mode, "ptc");
     assert.equal(ptc.sidecarParams.codemodeEnabled, true);
     assert.equal(ptc.sidecarParams.computerUseEnabled, true);

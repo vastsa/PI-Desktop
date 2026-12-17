@@ -146,6 +146,31 @@ describe("loadModeDefinitions", () => {
     ]);
   });
 
+  it.each([
+    ["agent", "permission: agent"],
+    ["contract", "permission: contract"],
+    ["staged", "stages:\n  review:\n    permission: contract"],
+  ])("keeps an old %s ptc document separate until it is renamed", (_kind, fields) => {
+    const source = `---\nname: ptc\n${fields}\n---\nOld instructions.\nbuiltinOverride: ptc`;
+    const result = loadModeDefinitions({ userDocuments: [userDocument("ptc", source)] });
+    expect(result.definitions.find(mode => mode.id === "ptc")).toEqual(builtinModeDefinition("ptc"));
+    expect(result.catalog.find(mode => mode.id === "ptc" && mode.source === "builtin")?.customized).toBeUndefined();
+    expect(result.catalog.find(mode => mode.reserved)).toMatchObject({ id: "ptc", source: "user", available: false });
+    expect(result.diagnostics[0]?.errors[0]).toMatch(/rename.*folder.*name/i);
+    const renamed = loadModeDefinitions({ userDocuments: [userDocument("old-ptc", source.replace("name: ptc", "name: old-ptc"))] });
+    expect(renamed.diagnostics).toEqual([]);
+    expect(renamed.definitions.find(mode => mode.id === "old-ptc")?.prompt).toContain("Old instructions.");
+  });
+
+  it("only accepts an explicit PTC override that keeps the builtin shape", () => {
+    const source = builtinModeSource("ptc")!;
+    expect(source).toContain("builtinOverride: ptc");
+    const invalid = source.replace("permission: agent", "permission: contract");
+    const result = loadModeDefinitions({ userDocuments: [userDocument("ptc", invalid)] });
+    expect(result.diagnostics[0]?.errors[0]).toMatch(/permission/);
+    expect(result.definitions.find(mode => mode.id === "ptc")).toEqual(builtinModeDefinition("ptc"));
+  });
+
   it("lets a document in a builtin's folder override it, keeping its shape", () => {
     const goal = builtinModeSource("goal")!.replace("maxTurns: 20", "maxTurns: 50");
     const result = loadModeDefinitions({

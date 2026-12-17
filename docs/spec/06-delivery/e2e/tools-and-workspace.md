@@ -3018,28 +3018,44 @@ session data is used.
 - Specs: `03-runtime/03-tools-and-permissions.md` §2.2, `04-ux/06-settings-ia.md`.
 - Acceptance: C / E / Security / Quality. Milestone: M6+. Status: automated.
 
-## E2E-PTC: mandatory task routing, approval and partial execution
+## E2E-1178: PTC routing, approval and partial execution
 
-- Entry: `pnpm test:e2e:ptc` after building Host and JS. Use an isolated
-  workspace, production sidecar, loopback provider and MCP, and a synthetic
-  plugin receiver. The renderer fixture is `codemode-settings-user-path.test.mjs`.
-- Activate an MCP tool and plugin, then read, write, edit, run a harmless
-  shell command and call both through one script. Check the provider schema
-  before and after activation and confirm six child calls, not six model results.
-  Restart the sidecar. Reuse activation with the same catalog but require a
-  fresh one-time approval; neither registration binding appears on the wire.
-- Refuse a plugin call after an approved write; verify the file and failure
-  record. Stop during another write's approval and confirm no file. Switch to
-  Agent, check direct Read, return to PTC and check the persisted mode and
-  declaration order. Spawn a collaboration worker and verify it starts in Agent.
-- Check a running child awaiting approval, the three latest previews, hidden
-  arguments, a denied action, file counts, keyboard-expandable source, output
-  and child records. Repeat with a replaced registration or different project:
-  the old approval must not dispatch to the new implementation.
-- Upgrade: set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
-  `node scripts/e2e-legacy-goal-migration.mjs` in the isolated scratch root.
-  A custom `ptc` session without a snapshot becomes Plan. A matched snapshot
-  survives model configuration. The old default and script preference survive,
-  a new PTC session reopens in PTC, and the older Host refuses a copy of v39
-  without changing its records. Inspect the separate v38 backup as read-only.
-- Performance: [paired local baseline](../../../project/ptc-baseline.md).
+- **Preconditions**: Build Host and JS, set `PI_SCRATCH_DIR` to an isolated
+  directory and use a display for Electron. No user profile or paid provider.
+- **Steps** (independent commands from the repository root):
+  1. Run `pnpm test:e2e:ptc` for Host and sidecar only. Activate local MCP and
+     plugin tools, run a six-call script, restart, approve once, deny after a
+     write and stop at a second write. Switch to Agent, back to PTC, and spawn
+     a collaboration worker.
+  2. Run `node --test apps/desktop/test/codemode-settings-user-path.test.mjs`
+     separately. Change defaults, disable legacy Agent scripts, inspect pending
+     and denied calls, expand and collapse the script, check Stop, then focus
+     the disclosure and expand it with Enter.
+  3. Run `node --test apps/desktop/test/plugin-execute-notification.test.mjs`
+     with a replaced registration or a different project after approval.
+  4. Set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
+     `node scripts/e2e-legacy-goal-migration.mjs` for upgrade and downgrade.
+  5. Run `node --test apps/desktop/test/mode-runs-main.test.mjs apps/desktop/test/jev-session-launch.test.mjs`
+     to inspect a reserved folder, edit and reset a new override, claim a
+     legacy stage, and compare launch credentials across the four builtins.
+- **Expected**: Six child calls share a script result. Declarations stay stable,
+  bindings stay off the provider wire and restart requires fresh approval. A
+  denied action leaves prior writes intact; stopping before approval writes
+  nothing. Only Agent offers direct Read. The worker starts in Agent. The
+  renderer hides raw arguments, shows the last three previews, pending state,
+  file and denial counts, and reveals code, output and child rows on expansion.
+  Enter exposes the code and sets `aria-expanded` on the focused button.
+  Disabling legacy scripts leaves the default unchanged. Stale approvals cannot
+  invoke replacements. Upgrading protects unresolved `ptc` sessions with Plan,
+  preserves matched policies and preferences, and keeps new PTC sessions across
+  restart. Previously unsupported `ptc` schedules stay Agent; new PTC schedules
+  stay PTC. A reserved file cannot be overwritten or reset, and old staged turns
+  claim their snapshot. Only opted-in Agent and PTC launches receive Jev and
+  Computer. The older Host refuses a v39 copy without changing records; the
+  separate v38 backup remains readable.
+- **Specs linked**: [Tool routing](../../03-runtime/03-tools-and-permissions.md#_2-3-ptc-routing-adr-ptc-mode),
+  [storage](../../03-runtime/04-data-storage.md), [settings](../../04-ux/06-settings-ia.md).
+- **Acceptance criterion**: C / E / F / G / Security.
+- **Milestone**: M6+.
+- **Status**: Automated with the five commands above. Performance is separate:
+  [paired local baseline](../../../project/ptc-baseline.md).

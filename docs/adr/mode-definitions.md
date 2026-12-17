@@ -43,7 +43,10 @@ place and Restore default deletes the file. An override must keep the shape the
 builtin's id-keyed behavior relies on (Agent and [PTC](ptc-mode.md) stay simple
 at `agent`, Plan stays simple at `contract`, Goal stays staged and returns to
 `agent`); an invalid one is reported and
-the shipped definition stays in effect. Any other document that claims a builtin id
+the shipped definition stays in effect. Since `ptc` used to be available to
+custom modes, a PTC override must also declare `builtinOverride: ptc` in the
+entry document. Without it the file is reserved, not edited or reset as an
+override. Any other document that claims a builtin id
 is reported and not loaded. Discovery is global only, and settings re-read the
 directory on each catalog load. A simple mode is a prompt and a
 permission level, without stages or a run:

@@ -623,6 +623,11 @@ fn legacy_ptc_sessions_do_not_gain_builtin_permissions_on_upgrade() {
     assert_eq!(mode_row(&db, "unresolved"), ("plan".into(), None));
     assert_eq!(mode_row(&db, "mismatch"), ("plan".into(), None));
     assert_eq!(mode_row(&db, "staged"), ("ptc".into(), Some(staged.hash)));
+    assert_eq!(
+        ptc_session_snapshot(&db, "custom").unwrap(),
+        Some(old.value)
+    );
+    assert!(ptc_session_snapshot(&db, "unresolved").is_err());
     configure(&db, "custom", "ptc", None).unwrap();
     assert_eq!(
         authorization(&db, "custom").unwrap().unwrap().plugin_mode(),
@@ -647,6 +652,9 @@ fn legacy_ptc_sessions_do_not_gain_builtin_permissions_on_upgrade() {
     let reopened = Database::open(&path).unwrap();
     assert_eq!(mode_row(&reopened, "unresolved"), ("ptc".into(), None));
     assert!(allows_builtin_agent_tools(&reopened, "unresolved").unwrap());
+    assert!(ptc_session_snapshot(&reopened, "unresolved")
+        .unwrap()
+        .is_none());
     assert_eq!(
         tool_policy(&reopened, "unresolved").unwrap(),
         Some(ToolPolicy::Agent)
@@ -664,6 +672,7 @@ fn legacy_ptc_sessions_do_not_gain_builtin_permissions_on_upgrade() {
         Some(ToolPolicy::Contract)
     );
     assert!(configure(&reopened, "custom", "ptc", None).is_err());
+    assert!(ptc_session_snapshot(&reopened, "custom").is_err());
 }
 
 #[test]

@@ -43,8 +43,12 @@ selecting PTC does not write it. Only a user with that preference enabled sees
 a one-way opt-out. The LAN WebUI still admits only ordinary local Agent turns;
 its additive `readOnlyReason: "ptc"` explains why a PTC conversation is read-only.
 
-The `ptc` directory now follows builtin override rules. A conflicting user
-document is not deleted: rename the custom mode to retain separate behavior.
+The `ptc` directory used to accept arbitrary user modes. Shape alone cannot
+distinguish a simple Agent-level document from an intentional override. Require
+`builtinOverride: ptc` in the frontmatter or manifest for this newly reserved
+directory. The shipped editor template includes it. Report an unmarked file as
+reserved and block edits and reset until the user renames it. Never rewrite a
+user's folder, references, or instructions during discovery.
 Previously that id could mean a custom restricted mode. Merely adding it to the
 builtin fallback would silently elevate sessions missing a matching snapshot.
 Schema 39 therefore distinguishes existing rows once, using a backed-up data
@@ -52,5 +56,10 @@ migration rather than changing the table layout or trusting a client flag.
 Preserve matching snapshots, including the snapshot of an open run when its
 session lost that reference. Move unresolved rows to Plan. Do not erase the
 saved policy on same-mode configuration or grant builtin-only controls to a
-legacy custom mode. New builtin sessions use no snapshot. Older Hosts refuse
+legacy custom mode. On prompt dispatch Main asks for the old snapshot alongside
+the run, rather than inferring identity from a mutable file or renderer flag.
+A saved custom mode keeps its own prompt and tools; its staged turns must claim
+the run before dispatch. New builtin sessions use no snapshot. Old scheduled
+tasks are different: an unsupported `ptc` value meant Agent, so preserve that
+effective mode instead of opting an unattended task into scripts. Older Hosts refuse
 v39; use a separate pre-upgrade profile for rollback, not a mode change.

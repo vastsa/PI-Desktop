@@ -844,6 +844,21 @@ permission and no stages. It does not relax self-return validation for Plan, a
 custom mode, or any staged workflow. Restoring the builtin removes the override
 from the next prompt; a failed definition never becomes a model request.
 
+PTC requires `builtinOverride: ptc` in the top-level `mode.yaml` map or the
+`mode.md` frontmatter of its own folder. An unmarked document there is a
+reserved user entry with rename guidance, not an override. Block file access
+through the builtin editor until the conflict is resolved. Duplication removes
+the override marker. A valid override retains the routing prompt exactly once
+when the user appends instructions to the shipped template.
+
+For a pre-upgrade `ptc` session, Main requests the saved definition alongside
+the open run. A matching snapshot or run, not the current catalog, identifies a
+legacy user mode. Pass `legacyPtc: true` only on that turn's user definition;
+this dispatch marker is not a YAML key or a database migration field. Preserve
+direct task calls under its original policy, with no builtin-only controls,
+Jev, or PTC routing prompt. Claim staged turns against the Host revision;
+never run a refused claim as the builtin. A new PTC session has no snapshot.
+
 The live planning state is derived and projected as:
 
 ```ts

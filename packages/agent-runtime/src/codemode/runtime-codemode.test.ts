@@ -2,6 +2,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentEventEnvelope, UiMessage } from "@pi-desktop/shared";
 import { DesktopAgentRuntime, type PluginToolDef } from "../runtime.js";
+import { builtinModeDefinition } from "../mode-definitions.js";
 import type { RuntimeProviderConfig } from "../provider-binding.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -61,6 +62,7 @@ function runtimeFixture(
     codemodeEnabled: boolean;
     mode?: "ptc" | "agent";
     withControls?: boolean;
+    jevApiKey?: string;
     fileBatches?: boolean;
     history?: UiMessage[];
     deny?: (toolName: string) => boolean;
@@ -78,6 +80,7 @@ function runtimeFixture(
     sessionId: "codemode-fixture", mode: options.mode ?? "agent", provider, thinkingLevel: "off", history: options.history ?? [],
     pluginTools: [...pluginTools, { ...pluginTools[0], name: "mcp_notes_find", mcpServerId: "notes" }],
     codemodeEnabled: options.codemodeEnabled,
+    jevApiKey: options.jevApiKey,
     ...(options.withControls ? { pluginSkills: [{ id: "demo/notes", name: "Notes" }], computerUseEnabled: true } : {}),
     compactionSettings: { enabled: false, reserveTokens: 0, keepRecentTokens: 0 },
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
@@ -219,6 +222,38 @@ describe("codemode through the session runtime", () => {
       expect(model.requests[0].tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(["Computer", "ScheduledTaskList", "Skill"]));
       for (const request of model.requests) expect(request.tools?.map(tool => tool.name)).not.toContain("mcp_notes_find");
     }
+  });
+
+  it.each(["contract", "agent"] as const)("does not route a legacy %s snapshot through builtin PTC", async permission => {
+    const model = await fixtureModel([{ text: "Old" }, { text: "New" }]);
+    const fixture = runtimeFixture(model.provider, { mode: "ptc", codemodeEnabled: true, withControls: true, jevApiKey: "test-only" });
+    fixture.runtime.setMode("ptc", {
+      ...builtinModeDefinition("plan")!, id: "ptc", source: "user", permission, prompt: "Original rules.", legacyPtc: true,
+    });
+    await fixture.runtime.prompt("Use my old mode", "old", "turn-old");
+    const original = model.requests[0].tools?.map(tool => tool.name);
+    expect(original).toContain("Read");
+    for (const name of ["Computer", "ScheduledTaskList", "EnterPlanMode", "codemode"]) expect(original).not.toContain(name);
+    expect(JSON.stringify(model.requests[0])).not.toContain("JevClassify");
+    fixture.runtime.setMode("ptc");
+    await fixture.runtime.prompt("Use builtin PTC", "new", "turn-new");
+    const builtin = model.requests[1].tools?.map(tool => tool.name);
+    expect(builtin).toEqual(expect.arrayContaining(["Computer", "ScheduledTaskList", "EnterPlanMode", "codemode"]));
+    expect(builtin).not.toContain("Read");
+  });
+
+  it("keeps Jev credentials off the provider wire while offering classification inside PTC", async () => {
+    const model = await fixtureModel([
+      { call: { id: "search-jev", name: "ToolSearch", args: { query: "JevClassify" } } },
+      { call: { id: "check-jev", name: "codemode", args: { code: "return 'classifier:' + typeof models.classify;" } } },
+      { text: "Done" },
+    ]);
+    const jevApiKey = "fixture-jev-not-for-the-model";
+    const fixture = runtimeFixture(model.provider, { mode: "ptc", codemodeEnabled: false, jevApiKey });
+    await fixture.runtime.prompt("Check the classifier", "jev", "turn-jev");
+    expect(JSON.stringify(model.requests[2].input)).toContain("classifier:function");
+    for (const request of model.requests) expect(request.tools?.map(tool => tool.name)).not.toContain("JevClassify");
+    expect(JSON.stringify(model.requests)).not.toContain(jevApiKey);
   });
 
   it("exposes explicit MCP selection to a PTC script without declaring the selected tool", async () => {

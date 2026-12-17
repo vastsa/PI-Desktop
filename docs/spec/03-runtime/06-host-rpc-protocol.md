@@ -1694,7 +1694,7 @@ ADR `mode-definitions` adds the following Host methods. Parameters use camelCase
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `modes.get` | `sessionId` | `{ run }`, null when no open run exists |
+| `modes.get` | `sessionId, includePtcSnapshot?: boolean` | `{ run, ptcSnapshot? }`; `run` is null when no open run exists. Only a PTC prompt lookup opts into the saved pre-upgrade definition. |
 | `modes.start` | `sessionId, input, turnId` | `{ claimed, run, enteredStage, definition }` |
 | `modes.startGoal` | `sessionId, input, turnId, modeSnapshot` | claim result for an explicit builtin Goal, independent of the input mode; the Host validates the Goal snapshot and rejects a second open run |
 | `modes.resetGoalInput` | `sessionId` | `{ ok: true }`; compare-and-reset only a Goal input preference to Agent, preserving the run, permission/model fields and any newer non-Goal mode |
@@ -1706,6 +1706,11 @@ ADR `mode-definitions` adds the following Host methods. Parameters use camelCase
 | `modes.update` | `sessionId, runId, expectedRevision, input?, budget?` | `{ run, continue: false }`; edits an open run's input and `{ maxTurns, maxTokens }` budget (both fields required, `null` is unlimited), effective from the next claim |
 | `modes.resolve` | `sessionId, runId, expectedRevision, action` | `{ run, continue }`; approve or reject |
 | `modes.settleReturn` | `sessionId, runId, mode?, modeSnapshot?` | `{ pending, applied }`; after a run closed, reports the custom `returnTo` the session waits on (`pending`). Called again with that `mode`, it stores `modeSnapshot` for it, or moves the session to `agent` when the snapshot is absent because the mode no longer exists |
+
+With `includePtcSnapshot: true`, read the session and run under the same Host
+lock. Reject missing sessions, a switch away from `ptc` (`MODE_SESSION_CHANGED`),
+or a dangling or mismatched snapshot. Omit `ptcSnapshot` for a builtin without
+a saved definition. Normal run readers and notifications never receive it.
 
 `session.configure` accepts an optional validated `modeSnapshot`. Custom mode
 ids require a snapshot. Agent and Plan retain their builtin policies. Host

@@ -1897,8 +1897,11 @@ limit, may exceed the targets. No cache eviction changes durable history.
 - **Schema v39** reserves `ptc` for programmatic tool calling. After a verified
   `pi.sqlite.v38.bak`, restore a missing session snapshot reference from an open
   `ptc` run where possible. Preserve matching `ptc` snapshots and their policy.
-  In the same transaction, change other pre-existing `ptc` rows to `plan` and
-  clear their unusable references. Leave defaults, other modes, transcripts
+  In the same transaction, change other pre-existing `ptc` sessions to `plan` and
+  clear their unusable references. In `scheduled_tasks.config_json`, replace an
+  effective top-level `ptc` with its old fallback `agent` (`mode` takes precedence
+  over `operatingMode`). Do not rewrite malformed configurations, nested fields
+  or unrelated tasks. Leave defaults, other modes, transcripts
   and timestamps intact. On failure retain v38. Do not repeat this step on
   reopen: new builtin PTC rows deliberately have no snapshot. Older binaries
   reject v39; [rollback requires an earlier profile](../../guide/ptc.md#upgrading-and-going-back).

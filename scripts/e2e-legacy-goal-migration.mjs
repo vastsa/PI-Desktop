@@ -44,23 +44,37 @@ if (legacyBinary) {
     await legacy.start();
     await legacy.call("settings.set", { defaultMode: "agent", codemodeEnabled: true });
     const old = (await legacy.call("session.create", { mode: "ptc" })).session;
-    const custom = (await legacy.call("session.create", { mode: "ptc", modeSnapshot: {
-      version: 1, id: "ptc", permission: "contract",
-    } })).session;
+    const saved = { ...modeSnapshot, id: "ptc", permission: "contract", stages: [], prompt: "Review only." };
+    const custom = (await legacy.call("session.create", { mode: "ptc", modeSnapshot: saved })).session;
     assert.equal(old.mode, "ptc");
+    const { task } = await legacy.call("scheduled.create", { title: "Legacy", prompt: "Fixture", cadence: "manual" });
+    const taskMode = async (host, id) => (await host.call("scheduled.list")).tasks.find(item => item.id === id)?.mode;
+    await legacy.stop();
+    const imported = new DatabaseSync(file);
+    try {
+      imported.prepare("UPDATE scheduled_tasks SET config_json = ? WHERE id = ?").run('{"mode":"ptc"}', task.id);
+    } finally { imported.close(); }
+    await legacy.start();
+    assert.equal(await taskMode(legacy, task.id), "agent");
     await legacy.stop();
     await current.start();
+    assert.equal(await taskMode(current, task.id), "agent");
+    const added = await current.call("scheduled.create", { title: "New", prompt: "Fixture", cadence: "manual", mode: "ptc" });
     const modeOf = async (id) => (await current.call("session.get", { id })).session.mode;
     assert.equal(await modeOf(old.id), "plan");
     const settings = await current.call("settings.get");
     assert.equal(settings.defaultMode, "agent");
     assert.equal(settings.codemodeEnabled, true);
     await current.call("session.configure", { id: custom.id, mode: "ptc", modelId: "fixture" });
+    assert.equal((await current.call("modes.get", { sessionId: custom.id })).ptcSnapshot, undefined);
+    assert.deepEqual((await current.call("modes.get", { sessionId: custom.id, includePtcSnapshot: true })).ptcSnapshot, saved);
     const fresh = (await current.call("session.create", { mode: "ptc" })).session;
+    assert.equal((await current.call("modes.get", { sessionId: fresh.id, includePtcSnapshot: true })).ptcSnapshot, undefined);
     await current.call("settings.set", { defaultMode: "ptc", codemodeEnabled: false });
     await current.stop();
     await current.start();
     assert.equal(await modeOf(fresh.id), "ptc");
+    assert.equal(await taskMode(current, added.task.id), "ptc");
     assert.equal(await modeOf(custom.id), "ptc");
     assert.equal((await current.call("settings.get")).defaultMode, "ptc");
     assert.equal((await current.call("settings.get")).codemodeEnabled, false);
@@ -84,6 +98,8 @@ if (legacyBinary) {
         assert.equal(row.get(old.id).mode, version === 38 ? "ptc" : "plan");
         assert.ok(row.get(custom.id).mode_snapshot_hash);
         assert.equal(row.get(fresh.id)?.mode, version === 38 ? undefined : "ptc");
+        const config = check.prepare("SELECT config_json FROM scheduled_tasks WHERE id=?").get(task.id);
+        assert.equal(JSON.parse(config.config_json).mode, version === 38 ? "ptc" : "agent");
       } finally { check.close(); }
     }
     console.log("PASS legacy PTC policy, preferences, restart, v38 backup and downgrade refusal on a copy.");

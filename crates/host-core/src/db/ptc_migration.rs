@@ -1,4 +1,35 @@
 use super::{create_migration_backup, Connection, Context, Path, Result};
+use serde_json::Value;
+
+fn preserve_scheduled_modes(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    let mut updates = Vec::new();
+    let mut query = tx.prepare("SELECT id, config_json FROM scheduled_tasks")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let Ok(raw) = row.get_ref(1)?.as_str() else {
+            continue;
+        };
+        let Ok(Value::Object(mut config)) = serde_json::from_str(raw) else {
+            continue;
+        };
+        let field = if config.contains_key("mode") {
+            "mode"
+        } else {
+            "operatingMode"
+        };
+        if config.get(field).and_then(Value::as_str) == Some("ptc") {
+            config.insert(field.into(), Value::String("agent".into()));
+            updates.push((row.get::<_, String>(0)?, Value::Object(config).to_string()));
+        }
+    }
+    for (id, config) in updates {
+        tx.execute(
+            "UPDATE scheduled_tasks SET config_json=?1 WHERE id=?2",
+            [config, id],
+        )?;
+    }
+    Ok(())
+}
 
 pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
     let backup = create_migration_backup(conn, path, 38)?;
@@ -18,6 +49,7 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
          )",
         [],
     )?;
+    preserve_scheduled_modes(&tx)?;
     tx.pragma_update(None, "user_version", 39)?;
     tx.commit().with_context(|| {
         format!(
@@ -30,6 +62,53 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::db::{Connection, Database};
+    use crate::scheduled::get_task;
+
+    #[test]
+    fn old_schedules_keep_their_effective_mode_but_new_ptc_tasks_survive_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pi.sqlite");
+        let db = Database::open(&path).unwrap();
+        let insert = |db: &Database, id: &str, raw: &str| {
+            db.conn()
+                .execute(
+                    "INSERT INTO scheduled_tasks(id,title,prompt,config_json,created_at,updated_at)
+                     VALUES (?1,'fixture','test',?2,1,2)",
+                    [id, raw],
+                )
+                .unwrap();
+        };
+        let config = |db: &Database, id: &str| -> String {
+            db.conn()
+                .query_row(
+                    "SELECT config_json FROM scheduled_tasks WHERE id=?1 AND updated_at=2",
+                    [id],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        insert(&db, "old", r#"{"mode":"ptc","extra":{"mode":"ptc"}}"#);
+        insert(&db, "alias", r#"{"operatingMode":"ptc"}"#);
+        let other = r#"{ "mode": "plan", "operatingMode": "ptc" }"#;
+        insert(&db, "other", other);
+        insert(&db, "malformed", "{bad");
+        db.conn().pragma_update(None, "user_version", 38).unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        for (id, mode) in [("old", "agent"), ("alias", "agent"), ("other", "plan")] {
+            assert_eq!(get_task(&db, id).unwrap().unwrap().mode, mode);
+        }
+        assert_eq!(config(&db, "malformed"), "{bad");
+        assert_eq!(config(&db, "other"), other);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&config(&db, "old")).unwrap(),
+            serde_json::json!({"mode":"agent","extra":{"mode":"ptc"}})
+        );
+        insert(&db, "new", r#"{"mode":"ptc"}"#);
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(get_task(&db, "new").unwrap().unwrap().mode, "ptc");
+    }
 
     #[test]
     fn failed_ptc_update_preserves_original_rows_and_schema() {

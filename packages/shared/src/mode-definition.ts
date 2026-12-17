@@ -140,6 +140,7 @@ export type ModeDefinition = {
   /** Markdown body: the shared system prompt. */
   prompt: string;
   source: ModeSource;
+  legacyPtc?: true;
   artifacts: ModeArtifact[];
   budget: ModeBudget;
   /** Mode the session switches to after a run ends. */

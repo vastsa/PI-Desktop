@@ -35,8 +35,8 @@ pub use model::{
     SessionParams, StartParams,
 };
 pub use policy::{
-    allows_builtin_agent_tools, authorization, tool_policy, tool_policy_conn, Authorization,
-    ToolPolicy,
+    allows_builtin_agent_tools, authorization, ptc_session_snapshot, tool_policy, tool_policy_conn,
+    Authorization, ToolPolicy,
 };
 pub use return_mode::settle_return;
 
