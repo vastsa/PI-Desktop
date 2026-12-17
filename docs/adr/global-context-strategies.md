@@ -1,7 +1,7 @@
 # ADR: One global context strategy, host-owned correctness
 
 - Status: Implemented candidate
-- Amends: ADR 0049, 0061, 0064, 0282 and 0302 for selection and failure handling
+- Amends: ADR 0030, 0049, 0061, 0064, 0282 and 0302 for selection and failure handling
 
 ## Context
 

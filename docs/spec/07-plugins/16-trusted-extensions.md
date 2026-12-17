@@ -361,7 +361,7 @@ export default function register(api: ContextStrategyAPI) {
 
 The example assumes notes have already been computed for a contiguous range.
 The host cannot check their factual accuracy. `activate(scope)` can stage tools,
-notification listeners and one `setPrompt` hint (8 KiB, request-only user text,
+notification listeners and one `setPrompt` hint (8 KiB of UTF-8, request-only user text,
 never a system instruction). Only the selected strategy activates. Its lifetime
 signal is aborted at retirement; `deactivate()` releases strategy-owned work.
 Each projection has a separate cancellation signal and a 30-second wait limit.
@@ -377,7 +377,7 @@ cannot return an empty plan. Manual compaction requires one summary covering
 the entire compactable range and cannot discard an unrepresented entry.
 
 `context.estimate(text)` is advisory. `context.history.read(beforeItemId?)`
-returns at most 32 text-only items per page (8,192 characters each), up to
+returns at most 32 text-only items per page (8,192 Unicode scalar values each), up to
 eight pages per projection. `context.state.get/set` operates on a private
 snapshot (128 keys, 128 bytes per key, 256 KiB serialized; `undefined` deletes).
 The host checks selection, authorization and revisions again after projection,

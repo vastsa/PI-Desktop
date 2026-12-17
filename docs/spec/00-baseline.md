@@ -70,7 +70,9 @@
 > carry no naked historical user messages. The model-facing `new_context` tool
 > and two budget reminders are
 > back, each compaction adds a transcript row and one warning, and a
-> no-summary rollover family exists behind an internal switch.
+> no-summary rollover family exists behind an internal switch. The later
+> [global strategy decision](../adr/global-context-strategies.md) supersedes
+> the lack of a selector and the creation of recovery checkpoints on failure.
 > `0.4.12` standardizes home and thread-docked composer prompt rows without a
 > leading brand mark through D160 / ADR 0031 while preserving shell branding
 > elsewhere.
@@ -200,13 +202,12 @@
     `project.set`; group sessions and context default to the primary root,
     while explicit absolute paths under registered group roots use host
     canonical containment**
-43. Context management: **pi-native checkpoint summaries in Codex's shape —
-     inline compaction at the deterministic pre-request hard guard, the summary
-     plus only the latest active user message while a turn continues (and no
-     naked historical user messages after a completed turn), durable host
-     checkpoints, and one overflow retry. The model can request a new window through
-     `new_context`; every compaction adds a transcript row and one warning.
-     No user-facing settings**
+43. Context management: **one global strategy in Settings → Conversation.
+    The internal pi-desktop default retains only the active user request with
+    the summary; Codex-style retains budgeted recent user text before it.
+    Trusted strategies propose request projections. The host protects tool
+    exchanges and active work, validates budgets and persists checkpoints.
+    Failure stops the request; historical recovery windows remain readable.**
 44. Plan tools and policy: **Read / Glob / Grep / BrowserPreview / Bash plus
     `EnterPlanMode` and `SubmitPlan`; Write/Edit/plugin and
     unknown tools are denied. Bash follows `ask`, `accept-edits`, or `auto`, so

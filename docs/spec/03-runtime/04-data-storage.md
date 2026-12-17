@@ -889,7 +889,9 @@ migration backs up the database and transactionally creates the empty
 transcripts. Its key is `(session_id, plugin_id, strategy_id, api_version)`;
 `revision` is an opaque compare-and-swap token and `payload` is a bounded
 JSON string map. A write must also match the captured transcript layout
-revision. Deleting messages, changing a user message's text or changing roles
+lineage. Appending to the same transcript preserves the captured prefix;
+rewriting it invalidates pending writes. Index rebuilds may evict derived
+state. Deleting messages, changing a user message's text or changing roles
 invalidates the session's cache. Session deletion cascades. A fork has its own
 empty namespace. Disabling a plugin preserves the cache; uninstall clears it
 before removing the registry entry, so a failed cleanup blocks uninstall.
