@@ -47,6 +47,15 @@ type AssistantTurnProps = {
   runtimeActivity?: AgentActivity;
 };
 
+function modelMessagesEqual(
+  previous: AssistantTurnEntry["modelMessages"],
+  next: AssistantTurnEntry["modelMessages"],
+): boolean {
+  if (previous === next) return true;
+  if (!previous || !next || previous.length !== next.length) return false;
+  return previous.every((message, index) => message === next[index]);
+}
+
 function assistantTurnPropsEqual(
   previous: AssistantTurnProps,
   next: AssistantTurnProps,
@@ -56,7 +65,8 @@ function assistantTurnPropsEqual(
   if (
     previous.entry.id !== next.entry.id ||
     previous.entry.anchorId !== next.entry.anchorId ||
-    previous.entry.parts.length !== next.entry.parts.length
+    previous.entry.parts.length !== next.entry.parts.length ||
+    !modelMessagesEqual(previous.entry.modelMessages, next.entry.modelMessages)
   ) {
     return false;
   }
@@ -279,6 +289,7 @@ export const AssistantTurn = memo(function AssistantTurn({
   const toolsRef = useRef(summary.tools);
   const tools = reuseReferences(toolsRef.current, summary.tools);
   toolsRef.current = tools;
+  if (entry.parts.length === 0 && (isActive || !metaMessage)) return null;
   return (
     <div
       className={`message-row assistant assistant-turn${streaming ? " streaming" : ""}`}

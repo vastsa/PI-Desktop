@@ -2607,13 +2607,15 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   inspector open; switch sessions; repeat on a subscription (OAuth) account.
 - **Expected**: Model badge appears under completed assistant answers when a
   model id exists, followed immediately by the turn usage capsule whenever
-  that turn has usage. A completed turn with only activity rows and no prose
-  still shows the meta row: its model badge and usage capsule follow those rows. The
-  shows the meta row: its model badge and usage capsule follow those rows. The
+  that turn has usage. A completed turn with only activity rows or only
+  filtered-out assistant replies carrying usage or timing and no prose still
+  shows the meta row: its model badge and usage capsule follow any rendered
+  rows. The
   capsule's speed is summed output tokens over summed
   response duration, and its total sums input/output/cache read/cache write
-  across the visual turn's assistant messages, including the reasoning-only
-  intermediate replies that render as activity rows (each message counted
+  across the visual turn's assistant messages, including reasoning-only
+  intermediate replies rendered as activity rows and filtered-out assistant
+  replies carrying usage or timing (each message counted
   once), counting reasoning inside output and excluding subagent spend. Its
   popover stays open while the pointer is over it, closes on pointer leave
   after a grace delay unless the trigger retains keyboard focus, on Escape,
