@@ -3109,10 +3109,14 @@ session data is used.
      continuation setting enabled and a PTC session claiming Agent in the call.
      Run `pnpm --filter @pi-desktop/plugin-sdk typecheck` to verify the plugin
      policy type against the dispatch checks in step 3.
+  10. Run `node --test apps/desktop/test/assistant-turns.test.mjs` with the
+      out-of-order, duplicate parent ID, missing parent and cross-turn cases.
 - **Expected**: The due task starts in PTC with Ask, exposes `codemode` but not
   direct `Read`, and reads the fixture through a nested call. Run now honors
   explicit PTC too. Only the last run's matching built-in session is reused;
-  a mismatch starts a new conversation without changing history.
+  a mismatch starts a new conversation without changing history. Deleting
+  that session clears the last run's reference. Never skip that run to
+  resume an older conversation, even if the older mode matches again.
   Six child calls share a script result. Declarations stay stable,
   bindings stay off the provider wire and restart requires fresh approval. A
   denied action leaves prior writes intact. A direct Host mode switch during
@@ -3127,6 +3131,8 @@ session data is used.
   The worker starts in Agent. The renderer hides raw arguments, shows the last
   three previews, pending state,
   file and denial counts, and reveals code, output and child rows on expansion.
+  Out-of-order children join a unique parent within the turn. Unmatched and
+  ambiguous rows stay visible rather than hiding or misattributing operations.
   Enter exposes the code and sets `aria-expanded` on the focused button.
   Disabling legacy scripts leaves the default unchanged. Stale approvals cannot
   invoke replacements in either script path. In both modes the stale call

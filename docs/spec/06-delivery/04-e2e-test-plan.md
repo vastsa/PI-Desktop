@@ -228,7 +228,8 @@ identify the platform validation still needed.
 
 The tables map scenarios to acceptance areas and milestones, not automation
 results. [E2E-088](e2e/conversation.md#e2e-088-composer-agent-ptc-plan-goal-chip-updates-the-session)
-is partially automated; its scenario lists the remaining desktop checks.
+and [E2E-117](e2e/plans-goals-automation.md#e2e-117-agent-ptc-plan-goal-ux-and-locales-contain-no-chat-controls)
+are partially automated; each lists the remaining desktop checks.
 
 | Acceptance | Scenarios |
 |---|---|

@@ -1190,9 +1190,10 @@ window; opening a normal panel afterward must still work.
      the launcher and confirm the two plugins appear in reverse opening order.
      Restart the application and confirm the same most-recently-used order
      survives the restart.
-  4. Start an Agent answer. While it streams, type the next draft and change
-     Thinking, permission mode, and Agent/PTC/Plan/Goal. Confirm every selection is
-     editable, Stop remains present, and Send cannot dispatch.
+  4. Start an Agent answer. While it streams, type the next draft, change
+     Thinking and permission mode, and stage Goal, Agent, then Plan. Try PTC from
+     the command palette. Confirm Plan remains staged, the draft is intact,
+     Stop remains present, and Send cannot start a concurrent turn.
   5. Stop after partial output. Confirm the partial answer remains, the queued
      configuration becomes durable only after termination, and the next turn
      uses the final selection rather than any intermediate selection.
@@ -1208,7 +1209,9 @@ window; opening a normal panel afterward must still work.
     relevance first. Escape and focus loss hide it without closing the main
     application.
   - No running turn observes the staged mode/model/thinking/permission change,
-    and a second prompt cannot be sent concurrently.
+    and a second prompt cannot be sent concurrently. Switching into or out of
+    PTC requires an idle session. The rejected command neither writes PTC to
+    the session nor replaces the staged choice (E2E-088).
   - Changing Thinking during a stream keeps the selected model's enabled levels
     visible. The submenu never collapses to Off-only, including for unpinned
     sessions that inherit the app default model.

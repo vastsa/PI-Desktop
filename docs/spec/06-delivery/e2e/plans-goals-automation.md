@@ -393,12 +393,15 @@ being fetched on every subsequent poll.
   `04-ux/02-i18n-english-first.md`, ADR 0053, ADR 0054
 - **Acceptance**: C (conversation), Quality
 - **Milestone**: M6
-- **Status**: Automated (passed 2026-08-04): raw-CDP
-  `test:e2e:plan-ui` uses an env-gated Electron Main probe against the existing
-  Host, asserts stable Electron/Host PIDs, covers pending restore, live terminal
-  controls, rejected and approved/completed terminal-card absence after
-  renderer reload, EN/zh-CN, and 1280×800 / 900×700 rendering. E2E-108/E2E-109
-  cover Host restart interruption, stale-action rejection, and no replay.
+- **Status**: Partially automated. The 2026-08-04 `test:e2e:plan-ui` pass
+  covered the Plan approval lifecycle, renderer reload with stable Electron
+  and Host PIDs, EN/zh-CN labels and 1280×800 / 900×700 rendering, not PTC. E2E-108
+  and E2E-109 cover Host restart, stale actions and replay prevention.
+  `builtin-commands.test.mjs` checks the registry and aliases in source;
+  `mode-definitions-user-path.test.mjs` checks the four English picker labels.
+  **Desktop check:** In both English and zh-CN, verify the PTC chip, Commands
+  section and slash menu together. Exercise the mode aliases in step 4 alone
+  and with a prompt, including draft recovery after a failed send.
 
 ## E2E-146a: Approved Plan or legacy Goal progress text continues once
 
