@@ -85,10 +85,11 @@ test("trusted completion persists a tool result, not a user message, and passes 
   assert.equal(f.messages[0].role, "tool"); assert.equal(f.prompts[0].userMessageId, undefined);
   assert.equal(f.prompts[0].backgroundCompletion.toolCallId, "background-completion-j");
 });
-for (const option of [{ enabled: false }, { mode: "plan" }, { failClaim: true }]) {
+for (const option of [{ enabled: false }, { mode: "plan" }, { mode: "ptc" }, { failClaim: true }]) {
   test(`revocation prevents dispatch: ${JSON.stringify(option)}`, async () => {
-    const f = await promptFixture(option); await assert.rejects(f.prompt());
-    assert.equal(f.prompts.length, 0); assert.equal(f.messages.length, 0);
+    const fixture = await promptFixture(option);
+    await assert.rejects(fixture.prompt(), option.failClaim ? /revoked before dispatch/ : { errorCode: "PERMISSION_DENIED" });
+    assert.equal(fixture.prompts.length, 0); assert.equal(fixture.messages.length, 0);
   });
 }
 

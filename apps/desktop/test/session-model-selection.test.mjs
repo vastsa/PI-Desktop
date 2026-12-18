@@ -104,6 +104,23 @@ test("an applied event arriving before acknowledgement keeps its monotonic statu
   assert.equal(f.get().agentStatuses.session.modelSwitch, applied);
 });
 
+test("a failed runtime preparation wins over a delayed queued ACK until the turn ends", async t => {
+  const f = fixture();
+  const failed = { ...selection, state: "failed", error: "CONTEXT_TOO_LARGE" };
+  t.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
+  t.mock.method(api, "listSessions", async () => ({ sessions: f.get().sessions }));
+  t.mock.method(api, "configureSessionModel", async () => {
+    f.events.handleAgentEvent({ sessionId: "session", turnId: "turn", ts: 1, event: { type: "status",
+      status: { ...f.get().agentStatuses.session, modelSwitch: failed } } });
+    return response;
+  });
+  await f.slice.configureActiveSession(config, "session");
+  assert.deepEqual(f.get().agentStatuses.session.modelSwitch, failed);
+  assert.equal(f.get().sessions[0].modelId, "B");
+  f.finish();
+  assert.equal(f.get().agentStatuses.session?.modelSwitch, undefined);
+});
+
 test("pre-save failure preserves selection and the previous pending entry", async t => {
   const f = fixture();
   const pending = { mode: "agent", providerId: "accepted", modelId: "accepted" };

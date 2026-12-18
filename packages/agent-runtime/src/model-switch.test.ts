@@ -47,6 +47,23 @@ describe("request model lifecycle", () => {
     expect(lifecycle.begin(() => binding("A")).provider.id).toBe("A");
   });
 
+  it("reports only the matching queued failure and never overrides a dispatch or newer choice", () => {
+    const lifecycle = new ModelSwitchLifecycle();
+    lifecycle.stage("turn", 1, binding("B"));
+    const first = lifecycle.begin(() => binding("A"));
+    lifecycle.stage("turn", 2, binding("C"));
+    expect(lifecycle.failed(first, "old")).toBeUndefined();
+    const next = lifecycle.preview(() => binding("A"));
+    expect(lifecycle.failed(next, "local")).toMatchObject({ modelId: "C", state: "failed", error: "local" });
+    expect(lifecycle.dispatched(next)).toBeUndefined();
+    lifecycle.settle("turn");
+    lifecycle.stage("next", 2, binding("D"));
+    expect(lifecycle.failed(next, "late")).toBeUndefined();
+    const current = lifecycle.begin(() => binding("A"));
+    expect(lifecycle.dispatched(current)?.state).toBe("applied");
+    expect(lifecycle.failed(current, "retry")).toBeUndefined();
+  });
+
   it("copies the provider and header map before later configuration edits", () => {
     const provider = { ...binding("A").provider, headers: { "x-model": "A" } };
     const snapshot = requestModelBinding(provider, "off", false);

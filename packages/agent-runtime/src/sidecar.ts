@@ -37,6 +37,7 @@ import {
   parseModeTurnNotice,
 } from "./modes/mode-params.js";
 import {
+  acceptsCodemodePreference,
   isCommandShellOption,
   normalizeNetworkProxy,
   OAUTH_AUTH_KIND,
@@ -135,9 +136,7 @@ type RuntimeParams = {
   fastMode?: boolean;
   /** Opt-in TypeSafe classifier credential resolved by Electron main. */
   jevApiKey?: string;
-  /** Set by main only for Agent sessions with computer use switched on. */
   computerUseEnabled?: boolean;
-  /** Set by main only for Agent sessions with codemode switched on. */
   codemodeEnabled?: boolean;
   provider: RuntimeProviderConfig;
   commandShell: CommandShellOption;
@@ -272,7 +271,7 @@ async function runtimeFor(
     subagentModelKeys,
     jevApiKey: params.jevApiKey,
     computerUseEnabled: params.computerUseEnabled === true,
-    codemodeEnabled: params.codemodeEnabled === true,
+    codemodeEnabled: mode === "ptc" ? !modeDefinition?.legacyPtc : acceptsCodemodePreference(mode) && params.codemodeEnabled === true,
     projectInstructions: params.projectInstructions,
     customSystemPrompt: params.customSystemPrompt,
     projectMemory: params.projectMemory,

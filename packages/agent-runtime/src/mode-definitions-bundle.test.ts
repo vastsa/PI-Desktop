@@ -327,6 +327,11 @@ describe("loadModeDefinitions with bundles", () => {
 });
 
 describe("renameModeBundle", () => {
+  it("does not copy builtin override intent to a new mode", () => {
+    expect(renameModeBundle("builtinOverride: ptc\nname: ptc\npromptFile: prompt.md\n", "copy"))
+      .toBe("name: copy\npromptFile: prompt.md\n");
+  });
+
   it("retargets the top-level name and leaves everything else alone", () => {
     const renamed = renameModeBundle(BUNDLE_SOURCE, "sisyphus-copy");
 

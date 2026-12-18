@@ -26,6 +26,8 @@ const provider = (modelId: string): RuntimeProviderConfig => ({
   headers: { "x-target": modelId },
 });
 function fixture(options: {
+  mode?: "agent" | "ptc";
+  appendSystem?: () => void;
   first?: (body: Record<string, unknown>) => Promise<Response>;
   next?: (body: Record<string, unknown>, signal?: AbortSignal | null) => Response | Promise<Response>;
   result?: string;
@@ -59,7 +61,7 @@ function fixture(options: {
     return sse(String(body.model), requests.length === (options.toolRequest ?? 1));
   });
   const runtime = new DesktopAgentRuntime({
-    sessionId: "switch-session", mode: "agent", provider: options.initial ?? provider("A"), history: options.history, subagents: options.subagents, pluginTools: options.pluginTools, thinkingLevel: "off",
+    sessionId: "switch-session", mode: options.mode ?? "agent", provider: options.initial ?? provider("A"), history: options.history, subagents: options.subagents, pluginTools: options.pluginTools, thinkingLevel: "off",
     ...options.restored,
     ...(options.settleWorktree ? { workspaceRoot: tmpdir() } : {}),
     trustedExtensions: options.trustedExtensions, readPluginModelContext: options.readPluginModelContext,
@@ -69,7 +71,10 @@ function fixture(options: {
       if (method === "tools.fileBatchCapabilities") {
         return { version: 1, supported: false } as T;
       }
-      if (method === "session.appendMessage") return undefined as T;
+      if (method === "session.appendMessage") {
+        if ((params as { message?: UiMessage }).message?.modelSystem) options.appendSystem?.();
+        return undefined as T;
+      }
       if (method === "backgroundJobs.capabilities") return { version: 1, supported: false } as T;
       if (method === "session.get" && options.readArchive) return options.readArchive(params) as T;
       if (method === "worktree.delegate.create") return {} as T;
@@ -120,6 +125,26 @@ describe("active task model selection", () => {
       expect(f.events.filter(({ event }) => event.type === "message_end").every(event => event.turnId === "durable-turn")).toBe(true);
       expect(f.events.some(({ event }) => event.type === "status" && event.status.modelSwitch?.state === "applied")).toBe(true);
     } finally { f.release.resolve(); await f.runtime.dispose(); }
+  });
+  it("reports a rejected PTC activation snapshot before dispatch without exposing the Host error", async () => {
+    const entered = barrier(); const release = barrier();
+    let rejectSnapshot = false;
+    const f = fixture({ mode: "ptc", first: async () => {
+      entered.resolve(); await release.promise;
+      return sse("A", { name: "ToolSearch", args: { query: "Read" } });
+    }, appendSystem: () => { if (rejectSnapshot) throw new Error("private storage path"); } });
+    try {
+      const running = f.prompt();
+      expect(await Promise.race([entered.promise.then(() => true), running.then(() => false)])).toBe(true);
+      f.select("B"); rejectSnapshot = true; release.resolve(); await running;
+      expect(f.requests.map(request => request.body.model)).toEqual(["A"]);
+      const events = f.events.map(({ event }) => event);
+      expect(events).toContainEqual(expect.objectContaining({ type: "error", error: expect.objectContaining({
+        code: "INTERNAL", details: expect.objectContaining({ phase: "request-preparation" }),
+      }) }));
+      expect(events.flatMap(event => event.type === "status" && event.status.isRunning && event.status.modelSwitch
+        ? [event.status.modelSwitch] : [])).toContainEqual(expect.objectContaining({ modelId: "B", state: "failed", error: "INTERNAL" }));
+    } finally { release.resolve(); await f.runtime.dispose(); }
   });
   it("uses latest accepted B to C selection without dispatching B", async () => {
     const f = fixture();
@@ -202,6 +227,8 @@ describe("active task model selection", () => {
       f.release.resolve(); await running;
       expect(f.requests.map(request => request.body.model)).toEqual(["A"]);
       expect(f.events.some(({ event }) => event.type === "error" && /CONTEXT_TOO_LARGE|context exceeds/.test(event.error.message))).toBe(true);
+      expect(f.events.some(({ event }) => event.type === "status" && event.status.isRunning && event.status.modelSwitch?.state === "failed" &&
+        event.status.modelSwitch.modelId === "B" && event.status.modelSwitch.error === "CONTEXT_TOO_LARGE")).toBe(true);
     } finally { f.release.resolve(); await f.runtime.dispose(); }
   });
   const small = (model: string) => ({ ...provider(model), modelConfig: {
@@ -297,6 +324,9 @@ describe("active task model selection", () => {
       }
       release.resolve(); await running; await stop;
       expect(f.requests.map(request => request.body.model)).toEqual(["A", "B"]);
+      const failures = f.events.flatMap(({ event }) => event.type === "status" && event.status.isRunning && event.status.modelSwitch?.state === "failed"
+        ? [event.status.modelSwitch.modelId] : []);
+      expect([...new Set(failures)]).toEqual(outcome === "Stop" ? [] : [outcome === "persist failure" ? "B" : "C"]);
       expect(f.tools()).toBe(1);
       const errors = f.events.flatMap(({ event }) => event.type === "error" ? [event.error] : []);
       if (outcome === "Stop") {
@@ -540,6 +570,8 @@ it.each([false, true])("checks the final B budget with host plugin contributions
     expect(f.requests.map(({ body }) => body.model)).toEqual(oversize ? ["A"] : ["A", "B"]);
     const events = f.events.map(({ event }) => event);
     expect(events.some(event => event.type === "status" && event.status.modelSwitch?.state === "applied")).toBe(!oversize);
+    expect(events.some(event => event.type === "status" && event.status.isRunning && event.status.modelSwitch?.state === "failed" &&
+      event.status.modelSwitch.modelId === "B")).toBe(oversize);
     expect(f.checkpoints).toHaveLength(0);
     expect(f.tools()).toBe(1);
     if (oversize) expect(events).toContainEqual(expect.objectContaining({ type: "error", error: expect.objectContaining({

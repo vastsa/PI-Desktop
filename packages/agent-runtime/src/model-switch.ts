@@ -78,10 +78,18 @@ export class ModelSwitchLifecycle {
   }
 
   dispatched(binding: RequestModelBinding): ModelSwitchStatus | undefined {
+    return this.transition(binding, { state: "applied" });
+  }
+
+  failed(binding: RequestModelBinding, error: string): ModelSwitchStatus | undefined {
+    return this.transition(binding, { state: "failed", error });
+  }
+
+  private transition(binding: RequestModelBinding, outcome: { state: "applied" } | { state: "failed"; error: string }): ModelSwitchStatus | undefined {
     const selection = binding.selection;
     if (!selection || this.latest?.version !== selection.version ||
         this.latest.turnId !== selection.turnId || this.latest.state !== "queued") return;
-    this.latest = { ...selection, state: "applied" };
+    this.latest = { ...selection, ...outcome };
     return this.latest;
   }
 

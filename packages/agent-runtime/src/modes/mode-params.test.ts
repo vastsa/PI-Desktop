@@ -89,6 +89,14 @@ describe("sidecar mode parameters", () => {
       .toContain("expected a mode definition object");
   });
 
+  it("limits legacy PTC dispatch to an explicitly identified user snapshot", () => {
+    const saved = { ...plan(), id: "ptc", source: "user", legacyPtc: true };
+    expect(parseModeDefinitionParam(saved, "ptc")).toEqual(saved);
+    for (const invalid of [{ ...saved, source: "builtin" }, { ...saved, legacyPtc: "true" }, { ...plan(), legacyPtc: true }]) {
+      expect(rejection(() => parseModeDefinitionParam(invalid, invalid.id)).message).toContain("legacyPtc");
+    }
+  });
+
   it("accepts an exact run turn for a declared stage", () => {
     const launch = parseModeLaunchParams({ mode: "goal", modeDefinition: goal() });
     expect(parseModePromptTurn(TURN, launch)).toEqual(TURN);

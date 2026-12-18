@@ -3,10 +3,26 @@ import { getCurrentTools, getToolStateChanges, toToolDeclaration } from "@earend
 import { automaticCompactionThresholdFor, type ContextBudget } from "./context-budget.js";
 import { syncToolActivation } from "./fixed-tool-declarations.js";
 
+/** Reorder detection for PTC direct declarations must match every preview. */
+function modelToolStateChanges(
+  previous: ReturnType<typeof getCurrentTools>,
+  declarations: ReturnType<typeof toToolDeclaration>[],
+  reorder = false,
+) {
+  return reorder && previous.some((tool, index) => tool.name !== declarations[index]?.name)
+    ? { toolsRemoved: previous.map((tool) => ({ name: tool.name })), toolsAdded: declarations }
+    : getToolStateChanges(previous, declarations);
+}
+
 /** A provisional view neither activates tools nor records a request. */
-export function withModelToolDeclarations(context: AgentContext, tools: AgentTool[], activation?: string): AgentContext {
+export function withModelToolDeclarations(
+  context: AgentContext,
+  tools: AgentTool[],
+  activation?: string,
+  reorder = false,
+): AgentContext {
   let messages = context.messages;
-  const changes = getToolStateChanges(getCurrentTools(messages), tools.map(toToolDeclaration));
+  const changes = modelToolStateChanges(getCurrentTools(messages), tools.map(toToolDeclaration), reorder);
   if (changes.toolsAdded.length || changes.toolsRemoved.length) {
     messages = [...messages, { role: "system", content: "", ...changes, timestamp: Date.now() }];
   }

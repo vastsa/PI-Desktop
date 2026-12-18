@@ -36,6 +36,23 @@ function assertProjection(messages, compactions) {
   return actual;
 }
 
+test("a script child's streaming result updates the parent without mutating the prior projection", () => {
+  const parent = message("script", "tool", "", { toolName: "codemode", toolCallId: "script", turnId: "turn" });
+  const child = message("call", "tool", "", {
+    toolName: "Write", toolCallId: "script/1", nestedParentToolCallId: "script", toolStatus: "running", turnId: "turn",
+  });
+  let rows = [parent, child];
+  const before = assertProjection(rows);
+  const completed = { ...child, toolStatus: "success", content: "Written" };
+  rows = upsertLiveSessionMessage(rows, completed);
+  const after = assertProjection(rows);
+  assert.equal(before.entries[0].parts[0].items[0].nested[0].toolStatus, "running");
+  assert.equal(after.entries[0].parts[0].items[0].nested[0].toolStatus, "success");
+  assert.equal(after.visible.length, 1);
+  rows = upsertLiveSessionMessage(rows, { ...completed, nestedParentToolCallId: "other" });
+  assert.equal(assertProjection(rows).visible.length, 2);
+});
+
 test("appending tool calls does not reread completed parent or delegate text", () => {
   let reads = 0;
   let messages = [message("user", "user", "Continue"), message("task", "tool", "running", {

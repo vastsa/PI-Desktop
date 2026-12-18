@@ -170,10 +170,10 @@ destination, chat as the home surface, tools and permissions inline.
   (D111/D204/D206), bottom-docked in a transcript, with no project / Local / branch
   rail (D095).
   Its left-of-input operating-mode chip is the sole active-session control for
-  **Agent**, **Plan**, and **Goal**. Plan shows the same Agent's planning state;
-  Goal shows the same approval boundary for an outcome contract. Both keep the
-  permission-mode chip and expose their host-written immutable `.pi/plan/*.md`
-  or `.pi/goal/*.md` artifact opener after submission. The conversation top bar
+  **Agent**, **PTC**, **Plan**, and **Goal**, plus available user modes.
+  PTC runs ordinary tasks through scripts. Plan shows a proposal and artifact
+  for approval. Goal starts a staged objective, not a Plan approval. All four
+  keep the permission-mode chip. The conversation top bar
   retains only the task title and window actions; the Composer owns model and
   reasoning selection as well as mode control.
 - **Backend status capsule**: appears under the titlebar while the backend
@@ -390,11 +390,12 @@ tasks and tasks saved without a project: Run now, renaming, and cadence changes
 preserve that binding, including after restart. Only legacy tasks without a saved
 binding capture the current project on their first explicit configuration. Legacy automatic
 runs without a saved permission mode use Ask and may wait for input in their conversation.
-New tasks default to Agent. A migrated Plan or Goal task is allowed to remain
+New tasks default to Agent. An explicitly configured PTC task uses scripts
+under the same per-call policy. A migrated Plan or Goal task is allowed to remain
 stored, but an unattended run is explicitly rejected before provider, artifact,
 or queue work with `PLAN_REQUIRES_INTERACTIVE_SESSION`; it cannot display or
 auto-approve a contract.
-The user must explicitly switch it to Agent before enabling unattended
+The user must explicitly switch it to Agent or PTC before enabling unattended
 execution.
 
 Agent tools can change a Manual task to Hourly by supplying only its id and

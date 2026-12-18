@@ -459,7 +459,7 @@ Conversation defaults and lifecycle, and what the agent may do while it runs.
 Card order is **Session defaults → Sessions → Execution → Computer use**.
 
 - **Session defaults** card: the host-backed default operating mode (Agent /
-  Plan / Goal), the global permission mode (ask / accept-edits / auto) that
+  PTC / Plan / Goal), the global permission mode (ask / accept-edits / auto) that
   governs how autonomously the agent acts, and the command shell selection.
   These are one card because they are the same decision asked three ways: what
   a run begins with. The permission control is a menu select on the shared
@@ -484,11 +484,13 @@ Card order is **Session defaults → Sessions → Execution → Computer use**.
     no origin badge is shown. Restoring an automatic archive protects it until
     its activity advances beyond the restored timestamp or the user archives
     it manually. This exemption survives reloads and renames.
-- **Execution** card: the background-job continuation switch, the
-  **Codemode scripts** switch and the infinite provider retry switch. The Codemode switch persists as optional
-  `AppSettings.codemodeEnabled`, off when absent; it offers the Agent-mode
-  `codemode` tool and states that every nested call still uses the permission
-  mode and approvals (ADR codemode-sandbox-boundary). The retry switch is off by default and explains
+- **Execution** card: the foreground cache warming, background-job
+  continuation and infinite provider retry switches. Select
+  PTC as a mode instead of toggling Codemode. The optional legacy boolean
+  `AppSettings.codemodeEnabled` remains valid for Agent and Agent-level user
+  modes and stages; never opt the user into PTC. Only a strict `true` shows **Disable Agent scripts** with
+  an explanation. It saves only `codemodeEnabled: false` and disappears;
+  there is no enable switch. The retry switch is off by default and explains
   that network/transient provider failures keep retrying until success; Stop
   still cancels the turn and the setting may continue API usage while enabled.
 - **Computer use** card: last on the page. It omits card/row explanatory copy
@@ -755,12 +757,15 @@ a usage tab.
     keys are written to the host secret store; subscription/OAuth logins are
     not imported. Re-importing an equivalent provider is skipped.
 
-The permission-mode selector remains available in the composer while the
-session is in Agent, Plan, or Goal. In Plan and Goal it controls Bash
-confirmation only: Ask and Accept edits prompt, while Auto may run a mutating
-Bash command without confirmation. The Session defaults card must describe that
-both contract modes are intent boundaries, not strict read-only security
-profiles.
+The Composer offers the effective permission choice in Agent, PTC and Plan.
+PTC checks each script call separately. In Plan, Ask and Accept edits prompt
+for Bash, while Auto may run a mutating command without confirmation. Session
+defaults must not describe Plan as a read-only security profile.
+
+Goal shows a disabled Auto chip, not a permission menu. Sending starts a
+staged run, not a proposal. The Host applies the stage policy and the
+session's effective permission; the chip does not grant Auto. Only Plan
+accepts new proposals. Stored Goal approvals are legacy records.
 
 ### Jev classifier
 
@@ -1189,7 +1194,7 @@ system while preserving their different data ownership:
 18. Context management changes only `AppSettings.contextStrategy`. Both native
     policies work without plugins. An unavailable selection blocks the request;
     changing the global selection takes effect on the next runtime acquisition.
-19. The default operating-mode selector contains Agent, Plan, and Goal; legacy
+19. The default operating-mode selector contains Agent, PTC, Plan, and Goal; legacy
     Chat values migrate to Plan and do not reappear as a selectable option
 20. Command shell selection persists a platform-valid catalog ID, exposes
     status only when it adds information (default, unavailable, fallback, or no

@@ -473,9 +473,9 @@ no empty assistant message.
 Decision D193 and D446 (ADR 0239 amendment); see E2E-146 and
 E2E-SESSION-completion-notice-allows-silence.
 
-### 5e.1. Progress-only recovery for approved Plan/Goal execution
+### 5e.1. Progress-only recovery for approved Plan and legacy Goal execution
 
-An approved Plan or Goal can still stop after a visible progress update when
+An approved Plan or legacy Goal can still stop after a visible progress update when
 the model puts its narration in a text-only assistant message and emits the
 tool call in a later message. Ordinary Agent prompts do not use this recovery.
 The runtime only arms it for a successful, non-aborted message with no tool
@@ -792,7 +792,7 @@ its own (ADR 0299).
 ## 5b. Operating mode and planning state
 
 - Default product mode: **Agent**
-- The product selector is **Agent | Plan | Goal**; the internal conversation page
+- The product selector is **Agent | PTC | Plan | Goal**; the internal conversation page
   may still use `page = "chat"`
 - Mode is session-scoped and persisted with session metadata
 - Thinking level is session-scoped and persisted with session metadata
@@ -821,10 +821,42 @@ permission and no stages. It does not relax self-return validation for Plan, a
 custom mode, or any staged workflow. Restoring the builtin removes the override
 from the next prompt; a failed definition never becomes a model request.
 
+PTC requires `builtinOverride: ptc` in the top-level `mode.yaml` map or the
+`mode.md` frontmatter of its own folder. An unmarked document there is a
+reserved user entry with rename guidance, not an override. Block file access
+through the builtin editor until the conflict is resolved. Duplication removes
+the override marker. A valid override retains the routing prompt exactly once
+when the user appends instructions to the shipped template.
+
+For a pre-upgrade `ptc` session, Main requests the saved definition alongside
+the open run. A matching snapshot or run, not the current catalog, identifies a
+legacy user mode. Pass `legacyPtc: true` only on that turn's user definition;
+this dispatch marker is not a YAML key or a database migration field. Preserve
+direct task calls under its original policy, with no builtin-only controls,
+Jev, or PTC routing prompt. Pre-PTC Desktop forwarded `codemodeEnabled` only
+for Agent. Do not give a saved custom `ptc` the new script tool for either
+preference value. Claim staged turns against the Host revision;
+never run a refused claim as the builtin. A new PTC session has no snapshot.
+Resolve this identity before reading Jev credentials or constructing launch
+parameters. Withhold Jev, Computer and script enablement from legacy sessions,
+but keep registration bindings on their direct plugin and MCP calls.
+At launch, role validation, menu lookup and skill load, only a unique, valid,
+unmarked YAML definition matching the saved definition can supply its bundle.
+Apply the union of saved and current disabled skill ids. Never substitute
+global roles for an unavailable bundle or accept a builtin override in its
+place. A historical Markdown definition without a bundle keeps its existing
+global role policy and owns no private skills.
+
+An extension calling `newSession` from a legacy `ptc` definition gets Plan,
+not an unsnapshotted session with the same id. For staged user documents,
+`returnTo: ptc` warns and resolves to Plan; `returnTo: builtin:ptc` compiles
+to the ordinary `ptc` id. Removal releases the live turn to the target from
+the claimed Host snapshot, never the source mode's current file.
+
 The live planning state is derived and projected as:
 
 ```ts
-type OperatingMode = "agent" | "plan" | "goal";
+type OperatingMode = "agent" | "ptc" | "plan" | "goal";
 type ProposalKind = "plan" | "goal";
 type PlanningState =
   | "inactive"
@@ -833,15 +865,12 @@ type PlanningState =
 type PlanExecutionState = "queued" | "running" | "completed" | "interrupted";
 ```
 
-Plan and Goal are the two **contract modes** (D198). They share one durable
-approval table, one projected `PlanningState`, one approval surface, and one
-execution queue; a `kind` discriminator (`plan` | `goal`) on the proposal selects
-the prompt, the artifact directory, and the user-facing copy. `Agent` is the only
-mode with no kind, and is the only mode that executes freely. Because the
-projection is shared, `planning` and `awaiting_approval` are always read together
-with the kind to know which durable mode a session is in.
+Only Plan negotiates new proposals. The `goal` proposal kind is retained for
+legacy records. New Goal sessions run a user-selected staged definition.
+Agent and PTC have no proposal kind and share the Agent permission policy.
+An inactive planning projection does not identify the session's durable mode.
 
-`Agent / inactive` enters `Plan / planning` either when the user selects Plan
+`Agent / inactive` or `PTC / inactive` enters `Plan / planning` either when the user selects Plan
 while idle or when the Agent calls `EnterPlanMode`. In Plan, the Agent can
 inspect, use context controls, run Bash through the selected permission mode,
 and call `SubmitPlan(title, markdown, question)`. Host-core preserves the
@@ -850,7 +879,7 @@ submitted Markdown bytes in a new immutable
 structured title/question in `plan_approvals`, and moves the live state to
 `awaiting_approval`.
 
-Plan/Goal requests retain Write/Edit and TaskWait/TaskList/TaskStop declarations,
+Contract requests retain Write/Edit and TaskWait/TaskList/TaskStop declarations,
 plus Task when subagents are configured. They are marked
 unavailable in the active mode. The execution allowlist remains unchanged:
 prohibited calls are blocked before extension call hooks and handlers, and a
@@ -860,7 +889,7 @@ no editing, delegation, fake user message or transcript deletion occurs.
 Other deferred/plugin tools keep their existing visibility rules. See
 [the declaration/permission decision](../../adr/plan-tool-declarations-and-execution-denials.md).
 
-Plan/Goal entry remains available without a project workspace. A submission
+Plan entry remains available without a project workspace. A submission
 requires a persisted session workspace for its approval artifact.
 `PLAN_WORKSPACE_REQUIRED` from submission is a recoverable tool error: it
 explains how to bind a workspace and directs the agent to present the proposal
@@ -900,24 +929,8 @@ session has one active turn, one pending approval, and one queued/running
 execution; a second prompt or execution is rejected, while staged
 configuration is submitted only after the session is idle.
 
-`Agent / inactive` enters `Goal / planning` the same two ways, by user selection
-while idle or by the Agent calling `EnterGoalMode`. Goal has the identical tool
-surface as Plan, except that its submit tool is
-`SubmitGoal(title, markdown, question)` and its artifact is written to
-`.pi/goal/<unique-name>.md`. The submitted Markdown is a **goal contract** — the
-outcome to reach, the acceptance criteria that prove it was reached, and the
-boundaries that must not be crossed — not a list of implementation steps. A
-submit tool is rejected with `PLAN_KIND_MISMATCH` when the session's active kind
-is the other one, and with `PLAN_NOT_ACTIVE` when no contract is active.
-
-Goal approval commits exactly what Plan approval commits: `mode = agent`, the
-explicit permission mode, an execution ID, and `execution_state = queued` on the
-same row. The queued execution instruction differs by kind. An approved plan is
-replayed as steps to follow; an approved goal instructs the Agent to choose its
-own approach, verify every acceptance criterion by running the checks the
-contract names, keep working while a criterion is unmet and an untried approach
-remains, stop early only when a boundary blocks it, and close with a
-criterion-by-criterion report of what was met and the evidence observed.
+Neither Agent nor PTC offers `EnterGoalMode` or `SubmitGoal`. See the
+[session state machine](10-session-state-machine.md) for staged Goal runs.
 
 ## 5c. Thinking capability and stream contract
 
@@ -1444,7 +1457,7 @@ external paths. A `project` definition's declared scope is dropped at parse
 time with a warning, so opening an untrusted repository cannot escalate its
 own delegates past the session mode. Two gates stay above any explicit scope,
 exactly as they stay above the session mode: the contract modes' hard deny
-(delegation only exists in Agent mode) and the external-path gate. An explicit
+(delegation requires Agent-level permission) and the external-path gate. An explicit
 `accept-edits` still means "Write/Edit inside the workspace resolve without a
 prompt; external paths and other tools keep their normal approval behavior";
 an explicit scope remains an intentional override.
@@ -1625,7 +1638,7 @@ gains no affinity header or body key.
 
 ```text
 [base product prompt in English]
-+ [operating-state prompt: agent/plan/goal]
++ [operating-state prompt: agent/ptc/plan/goal]
 + [workspace info]
 + [tool instructions]
 + [project instruction chain, when present]
@@ -1764,29 +1777,34 @@ declares the mode's core set plus activated deferred tools. The verified Flash
 binding uses the fixed-declaration policy below, while preserving the same
 execution activation rules:
 
-- Agent: `Read`, `Bash`, `Edit`, and `Write` (matching pi's coding-agent core)
-- Agent: `Skill` whenever the skill catalog is non-empty (D404, ADR 0230) — the
+- Agent: `Read`, `Glob`, `Grep`, `Bash`, `Edit`, and `Write`
+- PTC: `codemode` and applicable control functions only. See [the routing matrix](03-tools-and-permissions.md) §2.3.
+- Agent and PTC: `Skill` whenever the skill catalog is non-empty (D404, ADR 0230) — the
   `# Skills` section and a user-typed `/skill:<skill-id>` both ask the model to call
   it, and a tool that is missing from the schema cannot be called at all
-- Agent: `TaskWait`, `TaskList` and `TaskStop` for session jobs, plus `Task`
-  when the subagent catalog is non-empty (§5f)
+- Agent and PTC: `TaskWait`, `TaskList` and `TaskStop` for session jobs, plus
+  `Task` and `TaskSend` when the subagent catalog is non-empty (§5f). In PTC
+  these are direct controls; a delegate does not inherit PTC routing.
 - Plan: `Read`, `Glob`, `Grep`, `BrowserPreview`, and `Bash`
-- both modes: `ToolSearch` when at least one deferred capability exists
+- all modes: `ToolSearch` when at least one deferred capability exists
 
-In Agent mode, `Glob` and `Grep` join `BrowserPreview`, plugin tools,
-and plugin-development helpers in the deferred set. Both contract modes keep
-their read/inspection core available, while the kind's submit tool
-(`SubmitPlan` or `SubmitGoal`) is exposed only during the planning state, and
-only for the active kind. Deferred tools are registered but their names and
-compact
+In Agent mode, `BrowserPreview`, plugin tools and plugin-development helpers
+are deferred. In PTC, filter declarations before applying provider count and
+context budgets. Preserve the complete schema fingerprint for activation
+replay, including hidden tools. Without matching evidence, do not infer PTC
+activation from another mode's declarations. ToolSearch changes the activation
+section and result, not the tool array. Keep nested results out of model replay.
+No prompt transformation guarantees a provider cache hit. Contract stages keep
+their inspection core. Only Plan offers `SubmitPlan`; a claimed staged run
+offers `CompleteStage` instead. Deferred tools are registered but their names and compact
 one-line descriptions appear in an `# On-demand tools` catalog; parameter
 schemas do not. The catalog is bounded so a plugin with many tools cannot
 recreate the original prompt bloat.
 The model calls `ToolSearch` with an exact name or a short capability query.
 The sidecar activates up to four matches, records their names in the canonical
-`details.addedToolNames` field, and rebuilds the next-turn context with those
-schemas. Providers with native deferred-tool search receive the definitions at
-that load point; other providers receive the active definitions normally.
+`details.addedToolNames` field, and updates the next script's SDK in PTC.
+Outside PTC, providers with native deferred-tool search receive the definitions
+at that load point; other providers receive the active definitions normally.
 
 Deferred activation is sticky for the live runtime. At restoration, recorded
 system messages (including a compaction checkpoint) define the active baseline
@@ -1863,22 +1881,14 @@ must not describe Plan as a strict read-only security boundary.
 
 ### 7.2a Goal prompt requirements
 
-The Goal prompt tells the same Agent to negotiate a goal contract before any
-autonomous work. It asks for what to achieve rather than how: the outcome, the
-acceptance criteria, and the boundaries. It must not enumerate implementation
-steps, because the Agent decides those itself after approval. Every acceptance
-criterion must be objectively checkable by the Agent after execution — a command
-that must pass, or an observable behavior. The Agent inspects the workspace and
-asks about anything ambiguous first, then calls `SubmitGoal` immediately exactly
-once in the current turn with one complete Markdown snapshot.
-
-The one-submit rule, the historical-checkpoint rule, the revise-after-close rule,
-the no-chat-confirmation rule, and the host-writes-the-artifact rule are the same
-as Plan's, with `SubmitGoal` and `.pi/goal/*.md` in place of their Plan
-equivalents. The prompt additionally states that once approved, the contract is
-the standard the Agent works against: it pursues the goal autonomously, chooses
-its own approach, and stops only when every acceptance criterion is verified or a
-boundary blocks it.
+The shipped Goal prompt follows the user-selected staged run. Without a run
+section, answer directly rather than reporting progress. During the `work`
+stage, pursue the objective in the run input, clarify genuine ambiguities and
+record the objective, checkable acceptance criteria and evidence in the
+declared `.pi/goals/<run-id>.md` artifact. Use `CompleteStage` to report
+completion or a blocker. The Host enforces the run budget, checks the artifact
+and decides whether to continue. A report is not independent verification.
+Legacy proposal history does not instruct the model to submit a new Goal.
 
 ### 7.2b Subagent prompt composition (D201, ADR 0062)
 
@@ -2179,9 +2189,10 @@ future adoption conditions.
 
 ### Session job controls
 
-Agent-mode TaskWait, TaskList and TaskStop are available even without configured
-subagents. Task itself still requires a subagent catalog. Plan/Goal retain the
-declarations for conversation compatibility and reject their execution.
+Agent and PTC offer TaskWait, TaskList and TaskStop even without configured
+subagents. Task and TaskSend require a subagent catalog. Contract-level modes
+and stages retain these declarations for conversation compatibility but reject
+their execution. The shipped Goal `work` stage uses Agent policy.
 
 Bash background startup and Task startup return an additive `job: {kind, id}`
 reference, where kind is `bash` or `delegation`; their original identifiers
@@ -2242,7 +2253,11 @@ When enabled, local parent Agent Bash exposes optional `notifyOnExit` alongside
 `runInBackground`. The assistant may register follow-up for finite tests/builds;
 this is not another human approval. Existing session tool permissions still apply.
 Servers/watchers keep ordinary background behavior unless a continuation is explicitly
-registered. Remote, native-pi, delegated and contract-mode execution are out of scope.
+registered. In PTC, a script can start a background job and the model can then
+call TaskWait directly. The `api("Bash")` signature omits `notifyOnExit`:
+a new automatic turn requires a local parent Agent
+session, not just Agent-level permissions. Remote, native-pi, delegated and
+contract-mode execution are out of scope.
 
 Host retains the original result while pending (at most 64 intents per Host). Both
 process exit/output drain and successful completion of the originating turn are

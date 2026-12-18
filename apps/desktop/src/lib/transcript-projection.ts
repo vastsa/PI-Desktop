@@ -27,6 +27,7 @@ type Location = {
   part?: number;
   item?: number;
   delegateItem?: number;
+  scriptCall?: number;
 };
 
 type MessageShape = {
@@ -72,6 +73,8 @@ function canReplace(previous: UiMessage, next: UiMessage): boolean {
   if (
     previous.id !== next.id || previous.role !== next.role ||
     previous.parentToolCallId !== next.parentToolCallId ||
+    previous.nestedParentToolCallId !== next.nestedParentToolCallId || previous.turnId !== next.turnId ||
+    previous.steering !== next.steering ||
     previous.agentName !== next.agentName || previous.createdAt !== next.createdAt ||
     previous.toolCallId !== next.toolCallId || previous.toolName !== next.toolName ||
     previous.hostedSearch !== next.hostedSearch || Boolean(previous.modelSystem) !== Boolean(next.modelSystem)
@@ -107,9 +110,9 @@ function indexProjection(projection: TranscriptProjection) {
       part.items.forEach((item, itemIndex) => {
         const location = { entry: entryIndex, part: partIndex, item: itemIndex };
         add(item.message, location);
-        if (item.kind === "tool") item.delegate?.items.forEach((child, delegateItem) => {
-          add(child.message, { ...location, delegateItem });
-        });
+        if (item.kind !== "tool") return;
+        item.delegate?.items.forEach((child, delegateItem) => add(child.message, { ...location, delegateItem }));
+        item.nested?.forEach((child, scriptCall) => add(child, { ...location, scriptCall }));
       });
     });
   });
@@ -168,7 +171,10 @@ function replaceMessages(state: ProjectionState, changes: UiMessage[]): Transcri
         items.set(originalItem, item);
         part.items[location.item] = item;
       }
-      if (location.delegateItem !== undefined) {
+      if (location.scriptCall !== undefined && item.kind === "tool" && item.nested && originalItem.kind === "tool") {
+        if (item.nested === originalItem.nested) item.nested = item.nested.slice();
+        item.nested[location.scriptCall] = message;
+      } else if (location.delegateItem !== undefined) {
         if (item.kind === "tool" && item.delegate) {
           item.delegate.items[location.delegateItem] = {
             ...item.delegate.items[location.delegateItem], message,

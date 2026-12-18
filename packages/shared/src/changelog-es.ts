@@ -7,6 +7,7 @@ export const esEntries: ChangelogEntry[] = [
     highlights: [
       "Si desactivaste las tareas programadas de forma global, las que sigan activas se reanudarán tras la actualización. Ocultarlas en la barra lateral no las detiene. Pausa cada tarea que quieras detener.",
       "Elige la compresión de pi-desktop, el estilo Codex o una estrategia de un complemento de confianza para todas las conversaciones.",
+      "Elige PTC en el cuadro de texto o escribe /ptc-mode para agrupar llamadas a herramientas en un script aislado. Cada llamada respeta tus permisos.",
       "Pasa el cursor sobre el uso de una respuesta para ver la caché, la salida y las llamadas al modelo. El panel de contexto permite comparar solicitud, turno y sesión.",
       "En Ajustes → Comportamiento puedes archivar automáticamente las sesiones tras 7, 14 o 30 días de inactividad. La barra lateral se actualiza con más fluidez cuando hay muchas sesiones.",
       "Si la ventana se bloquea, elige «Recargar interfaz» en el aviso o en la bandeja del sistema sin interrumpir las tareas en curso.",

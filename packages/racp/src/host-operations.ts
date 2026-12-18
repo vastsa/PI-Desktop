@@ -1,5 +1,6 @@
 import type { Principal, SessionSummary } from "@pi-desktop/agent-host";
 import type {
+  BuiltinMode,
   FsEntry,
   FsReadResult,
   RacpProjectSummary,
@@ -18,7 +19,7 @@ import type {
 export type SessionCreateInput = {
   title?: string;
   projectId?: string;
-  mode?: "agent" | "plan" | "goal";
+  mode?: BuiltinMode;
   providerId?: string;
   modelId?: string;
   thinkingLevel?: string;
@@ -26,7 +27,7 @@ export type SessionCreateInput = {
 };
 
 export type SessionConfigureInput = {
-  mode?: "agent" | "plan" | "goal";
+  mode?: BuiltinMode;
   providerId?: string;
   modelId?: string;
   thinkingLevel?: string;

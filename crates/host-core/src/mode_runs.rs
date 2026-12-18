@@ -34,7 +34,11 @@ pub use model::{
     CompleteStageParams, ControlAction, ControlParams, GateResultParams, ModeRun, RunState,
     SessionParams, StartParams,
 };
-pub use policy::{authorization, tool_policy, tool_policy_conn, Authorization, ToolPolicy};
+pub use policy::{
+    allows_builtin_agent_tools, authorization, ptc_session_snapshot, tool_policy, tool_policy_conn,
+    Authorization, ToolPolicy,
+};
+pub(crate) use return_mode::migrate_ptc_returns;
 pub use return_mode::settle_return;
 
 /// Mode ids are `^[a-z][a-z0-9-]{0,39}$`, shared with `MODE_ID_RE` in

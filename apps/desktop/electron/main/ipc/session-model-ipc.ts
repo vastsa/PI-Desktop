@@ -78,9 +78,9 @@ export function registerSessionModelIpc(deps: SessionModelIpcDependencies): void
         if (!sidecar || deps.getSidecar() !== sidecar || deps.getHost() !== host) {
           modelSwitch = { ...queued, state: "failed", error: "Runtime connection changed after saving model selection" };
         } else {
-          const addedAuth = sidecar.addVendorAuthBinding(id, target.provider.id, { turnId, version });
           // No await between the final ownership check and synchronous RPC dispatch.
           if (deps.isTurnDispatchable(id, turnId)) {
+            const rollback = sidecar.stageVendorAuthBinding(id, target.provider.id, { turnId, version });
             try {
               const acknowledgement = await sidecar.call<unknown>("agent.configureModel", {
                 sessionId: id, turnId, version, provider: target.binding,
@@ -91,13 +91,15 @@ export function registerSessionModelIpc(deps: SessionModelIpcDependencies): void
               };
             } catch (error) {
               modelSwitch = { ...queued, state: unknownDelivery(error) ? "unknown" : "failed", error: errorText(error) };
-              if (modelSwitch.state === "unknown" && deps.getSidecar() === sidecar) {
+              // A failed status queried after a timeout can describe an accepted request.
+              // Only a definite RPC rejection rolls back the staged grant.
+              if (modelSwitch.state === "failed") rollback();
+              else if (deps.getSidecar() === sidecar) {
                 const response = await sidecar.call<{ status: AgentStatus }>("agent.getStatus", { sessionId: id }, 5000).catch(() => undefined);
                 const status = response?.status;
                 if (deps.getSidecar() === sidecar && deps.getHost() === host && deps.isTurnDispatchable(id, turnId) &&
                     status?.sessionId === id && status.currentTurnId === turnId && matchesSelection(status.modelSwitch, queued)) modelSwitch = status.modelSwitch;
               }
-              if (addedAuth && modelSwitch.state === "failed") sidecar.removeVendorAuthBinding(id, target.provider.id);
             }
           }
           if (deps.getSidecar() !== sidecar || deps.getHost() !== host || !deps.isTurnDispatchable(id, turnId)) modelSwitch = undefined;

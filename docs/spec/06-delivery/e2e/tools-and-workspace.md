@@ -1891,7 +1891,7 @@ journeys cover successful reads, saves and directory browsing.
 
 ## E2E-123: asktool renders rich options, reminds the user, and returns answers
 
-- **Preconditions**: Agent, Plan, or Goal mode; a configured provider; a
+- **Preconditions**: Agent, PTC, Plan, or Goal mode; a configured provider; a
   session with an active transcript.
 - **Steps**: 1) Ask the agent to call `asktool` with a single-select question,
   a multi-select question, and question/option text with Markdown emphasis,
@@ -3039,22 +3039,150 @@ session data is used.
 - Preconditions: deterministic localhost Responses fixture and a fake Host; no
   external model account. The packaged probe runs from a temporary directory
   with no reachable node_modules.
-- Steps: with the setting off, confirm `codemode` is not declared. Turn it on;
+- Steps: in Agent with the legacy value absent, confirm `codemode` is not declared. Seed the value as true;
   run a script that uses `api()` to inspect a callable file tool and an
   unavailable control tool, then reads a file. Run a script that calls a
   never-activated on-demand tool, lists models and requests a sub-model
   completion. Activate a plugin tool with
   ToolSearch and call it from a script while Host denies Bash. Stop a script
-  whose nested Bash call is held by Host. Replay a transcript that contains a
-  nested row. Toggle the Settings switch.
+  whose nested Bash call is held by Host. In both Agent and PTC, copy a file
+  with Host file batches enabled. In a separate script, await Bash
+  and read its output file in the same script. Then issue a final direct Bash
+  call in Agent. Replay a transcript that contains a
+  nested row. Select PTC in Session defaults and return to Agent.
 - Expected: nested Host calls carry `<callId>/<n>` and `nestedParentToolCallId`
-  only. `api()` shows the callable tool's signature and excludes the
+  only. Each batched Read and Write carries its own Host admission ticket.
+  `api()` shows the callable tool's signature and excludes the
   unavailable tool. The inactive tool is absent from the sandbox. Host denial rejects inside
-  the script; Stop sends `tools.abort` for the nested call; only the script
+  the script; Stop sends `tools.abort` for the nested call; only the direct
+  Agent Bash call requests `yieldAfterInitialWait` from Host; only the script
   result reaches the next request; model metadata carries no credential or
   header; each physical request emits distinct identified usage; nested rows
   are not replayed; the packaged worker and WASM run outside node_modules and a
-  missing asset fails the script; the switch is off by default and persists
-  `codemodeEnabled`, and Electron main forwards it only in Agent mode.
+  missing asset fails the script. The old switch is absent. Selecting PTC
+  enables scripts independently of `codemodeEnabled` and does not rewrite it.
+  With an existing `true` flag, disable Agent scripts once under Execution:
+  the action disappears, the default stays unchanged and only PTC keeps scripts.
 - Specs: `03-runtime/03-tools-and-permissions.md` §2.2, `04-ux/06-settings-ia.md`.
 - Acceptance: C / E / Security / Quality. Milestone: M6+. Status: automated.
+
+## E2E-1178: PTC routing, approval and partial execution
+
+- **Preconditions**: Build Host and JS, set `PI_SCRATCH_DIR` to an isolated
+  directory and use a display for Electron. No user profile or paid provider.
+- **Steps** (independent commands from the repository root):
+  1. Run `pnpm test:e2e:ptc` with the Host, Main's scheduled dispatcher and
+     sidecar. Make an hourly PTC task due and dispatch it automatically. Use
+     its saved session without reconfiguration. Activate local MCP and plugin
+     tools in an interactive session, run a six-call script, restart, approve once, deny after a
+     write and stop at a second write. Switch to Agent, back to PTC, and spawn
+     a collaboration worker. In PTC and in Agent with legacy scripts enabled,
+     replace a saved MCP record during approval and retry with a fresh catalog.
+  2. Run `node --test apps/desktop/test/codemode-settings-user-path.test.mjs`
+     separately. Change defaults, disable legacy Agent scripts, inspect pending
+     calls, expand the script while waiting, approve, deny and stop in separate
+     states, then focus the disclosure and expand it with Enter.
+  3. Run `node --test apps/desktop/test/plugin-execute-notification.test.mjs apps/desktop/test/plugin-tool-invocations.test.mjs`
+     with a replaced registration, a different project, and plugin and MCP
+     notifications arriving after turn ownership changed. Stop while each
+     bound call is pending, then deliver a success or a cancellation error.
+  4. Set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
+     `node scripts/e2e-legacy-goal-migration.mjs` for upgrade and downgrade.
+     Repeat with a v39 Host and check preservation of a context cache row.
+     Include a damaged return snapshot alongside a healthy workflow. Restart
+     and repeat the upgrade from an isolated copy of the v39 database backup.
+     Send two prompts to a saved custom `ptc` session after restart. Select
+     Agent, then explicitly select PTC, sending a prompt after each switch.
+     Resume both a staged `ptc` and a workflow returning to `ptc` through
+     Main, the new Host and a real offline sidecar after restart. Exercise
+     both legacy script preference values, discover and directly invoke a
+     plugin in the old Agent-level stage, approve it once and inspect the
+     `plugins.execute` notification. Import `scheduled-tasks.json`.
+  5. Run `node --test apps/desktop/test/mode-runs-main.test.mjs apps/desktop/test/jev-session-launch.test.mjs`
+     to inspect a reserved folder, edit and reset a new override, claim a
+     legacy stage, and compare launch credentials across the four builtins.
+  6. Run `pnpm --filter @pi-desktop/agent-runtime exec vitest run src/codemode/runtime-codemode.test.ts src/extensions/runtime-lifecycle.test.ts`
+     to change modes while a script awaits the Host, inspect `api("Bash")` with
+     continuation enabled across Agent → PTC → Agent, try a fallback Write
+     after a plugin call loses its turn, and start an extension session from
+     a saved legacy definition.
+  7. Run `node --test apps/desktop/test/background-continuations.test.mjs` to
+     attempt delivery of an Agent job after the session switches to PTC.
+  8. Run `cargo test -p host-core --locked scheduled_rpc::` to exercise Run now,
+     due work, reuse, mode changes, legacy snapshots and deleted conversations.
+  9. Run `cargo test -p host-core --locked turn_permission_tests` with the
+     continuation setting enabled and a PTC session claiming Agent in the call.
+     Run `pnpm --filter @pi-desktop/plugin-sdk typecheck` to verify the plugin
+     policy type against the dispatch checks in step 3.
+  10. Run `node --test apps/desktop/test/assistant-turns.test.mjs` with the
+      out-of-order, duplicate parent ID, missing parent and cross-turn cases.
+- **Expected**: The due task starts in PTC with Ask, exposes `codemode` but not
+  direct `Read`, and reads the fixture through a nested call. Run now honors
+  explicit PTC too. Only the last run's matching built-in session is reused;
+  a mismatch starts a new conversation without changing history. Deleting
+  that session clears the last run's reference. Never skip that run to
+  resume an older conversation, even if the older mode matches again.
+  Six child calls share a script result. Declarations stay stable,
+  bindings stay off the provider wire and restart requires fresh approval. A
+  denied action leaves prior writes intact. A direct Host mode switch during
+  approval is refused; Stop aborts the script and records its pending Write as
+  cancelled without creating the file. In both Agent scripts and PTC, deny
+  counts as a denial and Stop requires outcome verification even if the child
+  has no final event. Neither increments the failure count. Unlike Agent, PTC never offers direct
+  Read. Both modes support `runInBackground`, but only the opted-in local
+  Agent offers `notifyOnExit`, including after switching back from PTC.
+  Main refuses a pending automatic turn in PTC without appending a tool result.
+  Host also denies `notifyOnExit` in PTC regardless of the caller's mode hint.
+  Bound Agent and PTC calls both deliver `agent` policy to the plugin, not the
+  script binding or a fourth plugin policy.
+  The worker starts in Agent. The renderer hides raw arguments, shows the last
+  three previews, pending state,
+  file and denial counts, and reveals code, output and child rows on expansion.
+  Out-of-order children join a unique parent within the turn. Unmatched and
+  ambiguous rows stay visible rather than hiding or misattributing operations.
+  Enter exposes the code and sets `aria-expanded` on the focused button.
+  Disabling legacy scripts leaves the default unchanged. Stop reaches the
+  plugin child's abort signal without stopping a sibling session. Bound plugin and MCP calls already in
+  flight settle once with `TOOL_TURN_CANCELLED` if Stop wins the race.
+  Stop or move the session to another project during MCP authentication:
+  the server receives no tool execution after authentication resumes.
+  Stale approvals cannot invoke replacements in either script path. In both
+  modes the stale call never reaches the MCP server; the fresh retry reaches it once.
+  A late bound call resolves once with `TOOL_TURN_CANCELLED`, not
+  `TOOL_NOT_FOUND`. A catch block cannot run the fallback Write or start a
+  model follow-up after cancellation. The next user turn still works.
+  Upgrading protects unresolved `ptc` sessions with Plan,
+  preserves matched policies and preferences, and keeps new PTC sessions across
+  restart. Previously unsupported `ptc` defaults and schedules stay Agent,
+  including JSON tasks imported after migration. The original JSON file is
+  backed up unchanged. New PTC selections stay PTC. An old custom `ptc` keeps
+  its direct tools without acquiring `codemode` from either preference value.
+  Upgrade an unmarked YAML `ptc` with a private reader and skill. After
+  restart, only the saved session offers that reader and can load the skill
+  from `/`; a fresh PTC session in the same workspace cannot reuse the menu.
+  Check that launch never reads Jev or enables Computer for the saved mode.
+  Disable the skill, move the folder or replace it with an explicit override:
+  reject stale lookups and never substitute global roles for the lost bundle.
+  Both prompts retain the saved mode. After switching away, only an explicit
+  PTC selection enables the script-only surface with Agent scripts disabled.
+  The direct plugin call retains its registration binding and turn identity
+  through approval. The model receives the result but not the binding.
+  A reserved file cannot be overwritten or reset. Old
+  staged turns claim their snapshot; ambiguous returns and new sessions from a
+  legacy extension context use Plan. The old script cannot make another model
+  request or write after a runtime mode change, even after switching back.
+  Only opted-in Agent and PTC launches receive Jev and
+  Computer. Each older Host refuses a v40 copy without changing records.
+  The v39 backup and, when starting from v38, the v38 backup remain readable.
+  The damaged run stops with `MODE_SNAPSHOT_INVALID` and its session opens in
+  Plan. Its original snapshot remains intact. The healthy workflow survives
+  both upgrades and the restore probe leaves the backup byte-for-byte intact.
+- **Specs linked**: [Tools and permissions, §2.3 PTC routing](../../03-runtime/03-tools-and-permissions.md),
+  [Component spec, §8.3a Tool scripts](../../04-ux/08-component-spec.md),
+  [Permission UX, §2 Mode matrix](../../04-ux/03-permission-ux.md),
+  [runtime](../../03-runtime/02-agent-runtime.md),
+  [storage](../../03-runtime/04-data-storage.md), [settings](../../04-ux/06-settings-ia.md).
+- **Acceptance criterion**: C / E / F / G / Security.
+- **Milestone**: M6+.
+- **Status**: Automated by the commands in Steps. Performance is separate:
+  [paired local baseline](../../../project/ptc-baseline.md).

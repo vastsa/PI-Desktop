@@ -1124,14 +1124,21 @@ of their own targets.
 - The context usage inspector keeps one muted line for the newest checkpoint,
   shown while its panel is open — the count and summary cost sit below the
   compact model/tool usage summaries without adding explanatory copy.
-- The open context usage inspector shows elapsed session wall time plus three
+- The open context usage inspector shows elapsed session wall time plus four
   cumulative timing rows: request-to-first-response wait, streamed model
-  response time (thinking and answer), and top-level tool execution time.
-  Each row shows its share of the elapsed session span. Nested delegate timing
-  is excluded, and overlapping top-level tool calls count once. Long transcripts
-  load earlier timing metadata in bounded pages only while the inspector is open.
-  Older messages use their existing response duration for the model row; their
-  request-wait time is unavailable.
+  response time (thinking and answer), top-level tool execution time, and the
+  remaining "other" session time (waiting for input, idle, or untimed work).
+  The rows partition the elapsed session span: their shares are apportioned by
+  largest remainder so they add up to 100%, and the session-total row shows
+  `100%` beside its duration once earlier history has finished loading and the
+  rows close the split. The other-time row is rendered only for that closed
+  split; while history is loading, or when the span has no timing signal at
+  all (zero elapsed time, or no timed wait, response, or tool row), it is
+  omitted and the total keeps no `100%`.
+  Nested delegate timing is excluded, and overlapping top-level tool calls
+  count once. Long transcripts load earlier timing metadata in bounded pages
+  only while the inspector is open. Older messages use their existing response
+  duration for the model row; their request-wait time is unavailable.
 
 ## 4. Long content collapse / expand
 
@@ -1248,9 +1255,13 @@ Agent calls a permission-gated tool (including Plan/Goal Bash under Ask or Accep
 
 ## 5A. Plan and Goal workflow
 
-1. The user selects Plan or Goal while the session is idle, or the same Agent
-   calls `EnterPlanMode` / `EnterGoalMode`; the host persists/validates the
-   matching contract mode and the renderer projects `planning`.
+Selecting Goal and sending an objective starts a staged run. Input returns to
+Agent while the Host retains the Goal claim, stage policy and evidence gates.
+The UI shows run controls, not a proposal card. Stored legacy Goal approvals
+remain distinguishable from new runs. The following workflow is for Plan:
+
+1. The user selects Plan while idle, or the same agent calls `EnterPlanMode`
+   from Agent or PTC. The Host validates the transition to `planning`.
 2. The Agent investigates with the selected contract tool set. Read/Glob/Grep and
    BrowserPreview are allowed; Bash follows the visible permission mode. A
    contract-mode Bash command may mutate under Auto, so the mode chip remains visible.
@@ -1258,22 +1269,22 @@ Agent calls a permission-gated tool (including Plan/Goal Bash under Ask or Accep
    Planning row occupies the same reserved tail slot as Working until completion
    or pending user interaction. A known runtime phase takes precedence; tool
    and answer output do not hide the running status.
-3. The Agent calls `SubmitPlan` or `SubmitGoal` alone in its tool batch.
+3. The Agent calls `SubmitPlan` alone in its tool batch.
    Host-core preserves the exact Markdown bytes in a new immutable
-   `.pi/plan/*.md` or `.pi/goal/*.md` artifact, records its path/hash/size and structured
+   `.pi/plan/*.md` artifact, records its path/hash/size and structured
    title/question, and the renderer displays the shared contract approval card with
    only the title and artifact opener; the question remains host-side contract data.
    The opener hands that path to the bundled file view when it is launchable and to
    the host file tab otherwise, so the artifact opens beside the conversation in the
    same view the user's other project files use (D452).
-4. Approve requires Ask / Accept edits / Auto selection. The renderer remembers
-   the last selected mode on this device and uses it as the next approval's
-   default. Host-core commits the approval, `mode = agent`, permission mode,
+4. Approve requires Ask / Accept edits / Auto selection. The default follows
+   the [owning session's effective permission](../../adr/plan-approval-session-permission.md).
+   Host-core commits the approval, `mode = agent`, permission mode,
    and `queued` state atomically; the same Agent continues on a fresh turn with
    Agent tools.
 5. Reject stops the pending run and keeps the durable session in its contract
    mode. The live state returns to editable planning; revisions are new-turn
-   `SubmitPlan`/`SubmitGoal` calls with a new complete Markdown snapshot and new artifact. Earlier snapshots
+   `SubmitPlan` calls with a new complete Markdown snapshot and new artifact. Earlier snapshots
    remain immutable; there is no request-changes action.
 6. Expiry, abort, persistence failure, renderer/host/sidecar crash, or stale
    response renders a failed-closed state. A host restart interrupts pending,
@@ -1298,7 +1309,7 @@ queued, and running outcomes may remain visible across session switches. A
 renderer reload rehydrates only a pending row; terminal cards are dropped and
 are not restored. Host restart interrupts prior work without replay or stale
 action, and the UI is not required to present the interrupted terminal
-snapshot. The Composer-left Agent/Plan/Goal chip is the only active-session mode
+snapshot. The Composer-left Agent/PTC/Plan/Goal chip is the only active-session mode
 control.
 
 During project or session initialization, the home composer can render before

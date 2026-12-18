@@ -405,7 +405,7 @@ export const MessageRow = memo(function MessageRow({
                       <MentionInvocationText
                         message={message}
                         renderRange={renderRange}
-                        skillTitle={id => cachedSkillTitle(localWorkspaceRoot ?? "", session?.mode ?? "agent", id) || id}
+                        skillTitle={id => cachedSkillTitle(localWorkspaceRoot ?? "", session?.mode ?? "agent", id, session?.id) || id}
                       />
                     ) : editableUserMessage && message.command ? (
                       <>

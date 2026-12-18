@@ -14,8 +14,11 @@
   and its real result. Wait for completion and read durable session messages.
 - **Expected**: Exactly A then B, one tool execution, one durable turn, applied
   status before completion, actual A/B message identities and 101/11 versus
-  202/22 usage. Saved B persists; completion sends no extra request. Terminate
-  and verify the owned process tree before deleting the successful profile.
+  202/22 usage. Saved B persists; completion sends no extra request. When
+  Electron is still running at teardown, Windows terminates the owned tree
+  and verifies that all captured PIDs have exited before deleting the successful
+  profile. POSIX signals the process group and waits for Electron to exit;
+  it does not independently verify descendant exit.
 - **Specs linked**: [Session model binding](../../03-runtime/13-model-catalog-and-selection.md#4-session-model-binding),
   [Agent runtime](../../03-runtime/02-agent-runtime.md),
   [Composer controls](../../04-ux/08-component-spec.md), and the
@@ -32,8 +35,11 @@
   tuple, lost ACK without replay, failed save, applied-before-ACK, navigation
   and old-turn ACK after finalization/new launch. Runtime tests also cover a
   summary on B that persists with B's attribution while C receives the next
-  request and the steering accepted during preparation, plus local failure and
-  Stop before adapter dispatch. The runtime fixtures restore an excluded
+  request and the steering accepted during preparation. Local budget, checkpoint
+  and plugin validation failures report `failed` before dispatch; Stop does not.
+  A late queued ACK cannot overwrite failure. Reverse-auth tests verify that a
+  rejected choice restores the previous release target without revoking active
+  child or replacement-turn grants. The runtime fixtures restore an excluded
   checkpoint anchor across pages before switching and verify that lazy archive
   loading after compaction preserves the active child binding and chain.
 

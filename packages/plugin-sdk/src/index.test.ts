@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   pluginMcpToolKey,
   pluginSkillId,
@@ -15,9 +15,14 @@ import {
   PLUGIN_VIEW_ICONS,
   type PluginProviderContrib,
   type PluginManifest,
+  type PluginToolExecContext,
 } from "./index.js";
 
 const base = { schemaVersion: 1, id: "demo.x", name: "X", version: "0.1.0", main: "main.js" };
+
+it("keeps the plugin policy contract independent of the PTC execution path", () => {
+  expectTypeOf<PluginToolExecContext["mode"]>().toEqualTypeOf<"agent" | "plan" | "goal" | undefined>();
+});
 
 describe("validateManifest", () => {
   it("accepts only an explicit data-free collaboration sidebar opt-in", () => {

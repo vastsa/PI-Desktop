@@ -58,6 +58,33 @@ it("retains in-flight and delegate OAuth grants until the matching runtime relea
   expect(await f.allowed("delegate")).toBe(true);
 });
 
+it.each(["B", "C"])("restores the prior release target after the runtime rejects %s", async provider => {
+  const f = fixture();
+  f.sidecar.setVendorAuthBindings("session", [{ providerId: "A" }]);
+  f.sidecar.addVendorAuthBinding("session", "B", { turnId: "turn", version: 1 });
+  const reject = f.sidecar.stageVendorAuthBinding("session", provider, { turnId: "turn", version: 2 });
+  reject();
+  expect(await f.allowed("B")).toBe(true);
+  expect(await f.allowed("C")).toBe(false);
+  await f.retain(["A"], "turn", 1);
+  expect(await f.allowed("B")).toBe(false);
+  expect(await f.allowed("A")).toBe(true);
+});
+
+it("does not roll back grants retained by a settled child or a replacement launch", async () => {
+  const f = fixture();
+  const reject = f.sidecar.stageVendorAuthBinding("session", "B", { turnId: "turn", version: 1 });
+  await f.sidecar.call("bindings", { sessionId: "session", turnId: "turn", settled: true, childrenPending: true, providerIds: ["B"] });
+  reject();
+  expect(await f.allowed("B")).toBe(true);
+  await f.sidecar.call("bindings", { sessionId: "session", turnId: "turn", settled: true, providerIds: [] });
+  expect(await f.allowed("B")).toBe(false);
+  const late = f.sidecar.stageVendorAuthBinding("session", "C", { turnId: "turn", version: 2 });
+  f.sidecar.setVendorAuthBindings("session", [{ providerId: "C" }]);
+  late();
+  expect(await f.allowed("C")).toBe(true);
+});
+
 it("runtime notifications cannot grant providers or release a newer turn's grants", async () => {
   const f = fixture();
   f.sidecar.setVendorAuthBindings("session", [{ providerId: "A" }]);

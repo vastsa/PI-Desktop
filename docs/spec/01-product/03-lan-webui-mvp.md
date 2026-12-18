@@ -103,8 +103,11 @@ Only existing locally owned, local-workspace projects and ordinary local Agent
 sessions are writable in P0. Local-Agent projects backed by an SSH workspace,
 legacy remote-Agent sessions, and sessions outside a registered project or
 the Temporary scope are **not exposed**. In a local project, existing special
-sessions (e.g. Plan/Goal) may show safe history and “Continue on Desktop”, but
+sessions (e.g. PTC/Plan/Goal) may show safe history and “Continue on Desktop”, but
 no unsupported mutation. Never convert them to Agent or change their workspace.
+PTC uses `readOnly: true` and the optional `readOnlyReason: "ptc"` hint. Explain
+that sending, approving tools and selecting a model require Desktop. A stale
+Agent client cannot use a saved revision or approval to bypass that boundary.
 Desktop-only deletion or a change of project membership must
 invalidate stale rows and deep links; do not redirect to a different session.
 

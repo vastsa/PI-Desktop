@@ -76,9 +76,10 @@ function harness(options = {}) {
         pendingToolConfirmations: 0, modelSwitch: options.status ?? switchStatus("applied") } };
     }
     assert.fail(`Unexpected sidecar RPC ${method}`);
-  }, addVendorAuthBinding(_session, provider) {
-    const added = !grants.has(provider); grants.add(provider); return added;
-  }, removeVendorAuthBinding(_session, provider) { grants.delete(provider); } };
+  }, stageVendorAuthBinding(_session, provider) {
+    const added = !grants.has(provider); grants.add(provider);
+    return () => { if (added) grants.delete(provider); };
+  } };
   connectedSidecar = sidecar;
   const modelsDevCatalog = new ModelsDevCatalog({
     catalogPath: fileURLToPath(new URL("../resources/models.dev/api.json", import.meta.url)), providers: [],
@@ -147,6 +148,18 @@ test("known rejection keeps saved B and reports failed delivery while releasing 
   assert.deepEqual(f.deliveries.map(call => call.method), ["agent.configureModel", "agent.invalidateCacheWarming"]);
 });
 
+test("a runtime preparation failure after a lost ACK is not an RPC rejection", async () => {
+  const f = harness({ status: switchStatus("failed"), deliver: () => { throw new Error("sidecar RPC timeout: agent.configureModel"); } });
+  assert.equal((await f.pick()).modelSwitch.state, "failed");
+  assert.equal(f.grants.has("target"), true);
+});
+
+test("settlement while awaiting the ACK discards UI status without revoking an active binding", async () => {
+  const f = harness({ deliver: () => { f.activeTurns.clear(); return switchStatus("queued"); } });
+  assert.equal((await f.pick()).modelSwitch, undefined);
+  assert.equal(f.grants.has("target"), true);
+});
+
 test("unresolved timeout remains unknown and retains the possible target grant", async () => {
   for (const options of [{ statusError: new Error("agent sidecar exited") },
     { status: { ...switchStatus("applied"), turnId: "older-turn" } }]) {
@@ -165,6 +178,7 @@ test("idle or finalized turns save selection without issuing another model reque
     const result = await f.pick();
     assert.equal(result.session.modelId, "B");
     assert.equal(result.modelSwitch, undefined);
+    assert.deepEqual([...f.grants], ["original"]);
     assert.deepEqual(f.deliveries.map(call => call.method), ["agent.invalidateCacheWarming"]);
   }
 });

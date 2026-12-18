@@ -37,7 +37,7 @@ export function processContainsMessage(
       if (item.message.id === messageId) return true;
       return (
         item.kind === "tool" &&
-        Boolean(item.delegate?.items.some((row) => row.message.id === messageId))
+        Boolean(item.nested?.some(row => row.id === messageId) || item.delegate?.items.some((row) => row.message.id === messageId))
       );
     });
   });

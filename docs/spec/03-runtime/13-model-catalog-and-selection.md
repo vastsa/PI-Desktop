@@ -271,7 +271,10 @@ version and selection. Lost ACKs are queried without replay. Pre-save failure
 preserves the previous preference; post-save delivery failure preserves the new
 preference and reports its current-turn delivery error. Finalization clears only
 matching transient state; the next launch reads the durable preference.
-Ordinary activity updates preserve the same turn's delivery status.
+Ordinary activity updates preserve the same turn's delivery status. A local
+preparation failure before dispatch changes only the matching queued selection
+(to `failed` with an error code). Stop, stale results and transport retries
+cannot fail a newer choice or demote an applied one.
 
 Before Pi delivers steering, preparation previews the upcoming binding and can
 compact for its context budget. The summary keeps that binding for auth, usage
@@ -284,8 +287,10 @@ again on each attempt before the adapter opens. Oversized context fails locally.
 If compaction fails during preparation, the turn ends locally with
 `CONTEXT_COMPACTION_FAILED` before Pi polls for steering. No next model request
 is sent, even when the context is below the hard limit. Stop during preparation
-aborts the request. Extension header edits stay with the
-provider binding that produced them. Settlement releases unused staged OAuth
+aborts the request. Extension header edits stay with the provider binding that
+produced them. A definite RPC rejection rolls back only its own provisional
+grant and restores the previous release target. A lost acknowledgement or a
+local failure after acceptance does not prove rejection. Settlement releases unused staged OAuth
 grants while preserving the current binding and any live request, summary, or
 child grants.
 The stored thinking preference survives restart. An explicit switch to a

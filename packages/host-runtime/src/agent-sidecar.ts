@@ -381,7 +381,7 @@ export class AgentSidecar {
     bindings: ReadonlyArray<{ providerId: string }>,
   ): void {
     const id = sessionId.trim();
-    this.modelBindingTargets.delete(sessionId);
+    this.modelBindingTargets.delete(id);
     if (!id) return;
     const providerIds = new Set<string>();
     for (const binding of bindings) {
@@ -399,6 +399,20 @@ export class AgentSidecar {
     bindings.add(providerId);
     this.vendorAuthBindings.set(sessionId, bindings);
     return added;
+  }
+
+  stageVendorAuthBinding(sessionId: string, providerId: string, target: { turnId: string; version: number }): () => void {
+    // A rejected selection must not fence ordinary releases for its predecessor.
+    const previous = this.modelBindingTargets.get(sessionId);
+    const staged = { ...target };
+    const added = this.addVendorAuthBinding(sessionId, providerId, staged);
+    return () => {
+      const current = this.modelBindingTargets.get(sessionId);
+      if (current !== staged || current.settled) return;
+      if (previous) this.modelBindingTargets.set(sessionId, previous);
+      else this.modelBindingTargets.delete(sessionId);
+      if (added) this.removeVendorAuthBinding(sessionId, providerId);
+    };
   }
 
   removeVendorAuthBinding(sessionId: string, providerId: string): void {
@@ -727,6 +741,7 @@ export class AgentSidecar {
   async dispose(): Promise<void> {
     this.disposed = true;
     this.projectInstructionRoots.clear();
+    this.modelBindingTargets.clear();
     this.vendorAuthBindings.clear();
     this.closeTransport(new Error("agent sidecar disposed"));
     this.exitHandlers.clear();
