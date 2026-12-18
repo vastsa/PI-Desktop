@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  apportionPercentages,
   calculateSessionTimingBreakdown,
   calculateSessionTiming,
   loadEarlierModelResponseDuration,
@@ -235,13 +236,19 @@ test("timing shares always cover the whole session and add up to 100", () => {
     ],
   });
   assert.equal(overlapping.otherMs, 0);
-  assert.equal(
-    overlapping.networkRequestPercent + overlapping.modelResponsePercent + overlapping.otherPercent,
-    100,
+  assert.deepEqual(
+    [
+      overlapping.networkRequestPercent,
+      overlapping.modelResponsePercent,
+      overlapping.toolCallPercent,
+      overlapping.otherPercent,
+    ],
+    [50, 50, 0, 0],
   );
 
-  // A session without any measured activity reports the whole span as other
-  // time (plus the zero-length tool row), so its shares still cover 100%.
+  // A session without any measured activity has no timing signal: the zero
+  // placeholder tool row keeps a zero share, but no other-time row and no
+  // closed 100% split may be invented for it.
   const empty = calculateSessionTimingBreakdown({
     elapsedMs: 5_000,
     now: start + 5_000,
@@ -250,9 +257,41 @@ test("timing shares always cover the whole session and add up to 100", () => {
   assert.deepEqual(empty, {
     toolCallMs: 0,
     toolCallPercent: 0,
-    otherMs: 5_000,
-    otherPercent: 100,
   });
+  for (const message of [
+    { role: "user", createdAt: at(0) },
+    { role: "assistant", createdAt: at(0) },
+  ]) {
+    const legacy = calculateSessionTimingBreakdown({
+      elapsedMs: 5_000,
+      now: start + 5_000,
+      messages: [message],
+    });
+    assert.deepEqual(legacy, { toolCallMs: 0, toolCallPercent: 0 });
+  }
+});
+
+test("percent apportionment closes at 100 or reports no split", () => {
+  // Largest remainder: tenths of a percent decide the extra points, ties by
+  // row order; the shares always add up to 100.
+  assert.deepEqual(apportionPercentages([1_000, 2_000, 3_000, 4_000], 10_000), [10, 20, 30, 40]);
+  assert.deepEqual(apportionPercentages([22.5, 45, 0, 32.5], 100), [23, 45, 0, 32]);
+  assert.deepEqual(apportionPercentages([1, 1, 1], 3), [34, 33, 33]);
+  // Overlapping or over-budget timers scale down to the elapsed window first.
+  assert.deepEqual(apportionPercentages([3_000, 3_000, 0], 5_000), [50, 50, 0]);
+  assert.deepEqual(apportionPercentages([30, 0, 0], 10), [100, 0, 0]);
+  // No elapsed span or no closing weights: no closed split is reported.
+  assert.equal(apportionPercentages([1_000], 0), undefined);
+  assert.equal(apportionPercentages([1_000], -5), undefined);
+  assert.equal(apportionPercentages([], 1_000), undefined);
+  assert.equal(apportionPercentages([0, 0, 0], 1_000), undefined);
+  assert.equal(apportionPercentages([10], 1_000), undefined);
+  assert.equal(apportionPercentages([1, 1, 1], 1_000), undefined);
+  assert.equal(apportionPercentages([100, 100], 1_000), undefined);
+  assert.equal(apportionPercentages([100], Infinity), undefined);
+  assert.equal(apportionPercentages([100], NaN), undefined);
+  assert.deepEqual(apportionPercentages([NaN, 1_000], 1_000), [0, 100]);
+  assert.deepEqual(apportionPercentages([-5, 600, 400], 1_000), [0, 60, 40]);
 });
 
 test("earlier timing pages include request, response, and tool metadata", async () => {

@@ -414,7 +414,7 @@ export function ContextUsageInspector({
               {toolCallValue}
             </span>
           </div>
-          {timingBreakdown?.otherMs !== undefined ? (
+          {timingCovered && timingBreakdown?.otherMs !== undefined ? (
             <div className="context-inspector-summary-row">
               <strong title={t("chat.usageOtherTimeHelp")}>
                 {t("chat.usageOtherTime")}

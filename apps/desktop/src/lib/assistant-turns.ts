@@ -532,7 +532,8 @@ export function assistantTurnModelMessages(entry: AssistantTurnEntry): UiMessage
   const messages: UiMessage[] = [];
   const seen = new Set<string>();
   const add = (message: UiMessage) => {
-    if (message.role !== "assistant" || seen.has(message.id)) return;
+    if (message.role !== "assistant" || message.parentToolCallId || message.nestedParentToolCallId) return;
+    if (seen.has(message.id)) return;
     seen.add(message.id);
     messages.push(message);
   };

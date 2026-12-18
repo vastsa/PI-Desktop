@@ -1,5 +1,10 @@
 import { summarizeMessageUsage, type MessageUsage, type UiMessage } from "@pi-desktop/shared";
-import type { AssistantActivityItem, AssistantTurnEntry, AssistantTurnPart } from "./assistant-turns";
+import {
+  assistantTurnModelMessages,
+  type AssistantActivityItem,
+  type AssistantTurnEntry,
+  type AssistantTurnPart,
+} from "./assistant-turns";
 import { projectAssistantCommentary } from "./assistant-commentary";
 
 const contentFacts = new WeakMap<UiMessage, { trimmedContent: string; hasContent: boolean }>();
@@ -51,16 +56,12 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
     responseOutputEstimated: false, hasError: false, streaming: false,
     hasContent: false, process: [], responses: [],
   };
-  // Usage and timing belong to every assistant reply the turn issued, not
-  // only the ones that render a message part: a provider ends the reply before
-  // each tool call, so the reasoning-only steps live in activity items. Reading
-  // only `result.messages` dropped their model calls from the turn totals.
-  const usageMessages: UiMessage[] = [];
-  const noted = new Set<string>();
+  // Usage and timing belong to every non-nested assistant reply the turn
+  // issued, not only the ones that render a message part: a provider ends the
+  // reply before each tool call, so the reasoning-only steps live in activity
+  // items. `assistantTurnModelMessages` is the single rule for that set;
+  // reading only `result.messages` dropped their model calls from the totals.
   const noteAssistantMetrics = (message: UiMessage) => {
-    if (message.role !== "assistant" || noted.has(message.id)) return;
-    noted.add(message.id);
-    usageMessages.push(message);
     // Activity items carry the same per-message state as message parts: a
     // reasoning-only reply can be streaming or errored on its own.
     result.hasError ||= Boolean(message.error);
@@ -91,7 +92,6 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
       result.process.push(part);
       for (const item of part.items) {
         result.activityItems.push(item);
-        if (item.kind !== "tool") noteAssistantMetrics(item.message);
         if (item.kind !== "tool") continue;
         result.toolItems.push(item);
         result.tools.push(item.message);
@@ -121,9 +121,10 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
       result.actionMessage = reply.message;
       result.hasContent = true;
     }
-    noteAssistantMetrics(message);
   }
-  result.usage = summarizeMessageUsage(usageMessages);
+  const modelMessages = assistantTurnModelMessages(entry);
+  for (const message of modelMessages) noteAssistantMetrics(message);
+  result.usage = summarizeMessageUsage(modelMessages);
   summaries.set(entry.parts, result);
   return result;
 }

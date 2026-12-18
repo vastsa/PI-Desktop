@@ -204,13 +204,16 @@ function unionDurationMs(intervals: readonly { start: number; end: number }[]): 
 /**
  * Whole percents over `elapsedMs` that add up to 100 (largest remainder).
  * Timers that overlap or exceed the elapsed window are scaled to it first, so
- * the shares never claim more than the whole.
+ * the shares never claim more than the whole. Returns `undefined` when the
+ * durations cannot close the split — weights that leave time unaccounted for,
+ * or more rows than the remainder can distribute — so a partial split is
+ * never reported as a closed one.
  */
 export function apportionPercentages(
   durations: readonly number[],
   elapsedMs: number,
 ): number[] | undefined {
-  if (!(elapsedMs > 0) || durations.length === 0) return undefined;
+  if (!Number.isFinite(elapsedMs) || !(elapsedMs > 0) || durations.length === 0) return undefined;
   const weights = durations.map((value) => Number.isFinite(value) && value > 0 ? value : 0);
   const measured = weights.reduce((sum, value) => sum + value, 0);
   const scale = measured > elapsedMs ? elapsedMs / measured : 1;
@@ -225,7 +228,7 @@ export function apportionPercentages(
     percents[index] += 1;
     remaining -= 1;
   }
-  return percents;
+  return remaining === 0 ? percents : undefined;
 }
 
 export function calculateSessionTimingBreakdown({
@@ -262,15 +265,26 @@ export function calculateSessionTimingBreakdown({
   if (totals.hasModelResponse) measured.push({ key: "model", ms: totals.modelResponseMs });
   if (toolCallMs !== undefined) measured.push({ key: "tool", ms: toolCallMs });
   const coveredMs = measured.reduce((sum, part) => sum + part.ms, 0);
+  // A real timing signal is measured activity. The placeholder zero-length tool
+  // row of a session with no timed work is not one: without any signal there is
+  // no basis for an "other time" share or a closed 100% split.
+  const hasTimingSignal = hasNetworkRequest || totals.hasModelResponse || totals.toolTimingCount > 0;
   // The untimed remainder closes the split: every dimension plus it covers the
   // whole session elapsed time, so the shares add up to 100%.
-  const otherMs = measured.length > 0 && elapsedMs > 0
+  const otherMs = hasTimingSignal && elapsedMs > 0
     ? Math.max(0, elapsedMs - coveredMs)
     : undefined;
   const parts = otherMs === undefined
     ? measured
     : [...measured, { key: "other" as const, ms: otherMs }];
-  const percents = apportionPercentages(parts.map((part) => part.ms), elapsedMs);
+  // Without a closed split the measured rows carry no positive time (a signal
+  // would have opened one), so they keep a zero share instead of borrowing the
+  // whole; with no elapsed span there is no share at all.
+  const percents = elapsedMs <= 0
+    ? undefined
+    : otherMs === undefined
+      ? parts.map(() => 0)
+      : apportionPercentages(parts.map((part) => part.ms), elapsedMs);
   const percentOf = (key: (typeof parts)[number]["key"]) => {
     const index = parts.findIndex((part) => part.key === key);
     return index < 0 ? undefined : percents?.[index];

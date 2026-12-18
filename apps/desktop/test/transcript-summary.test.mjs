@@ -287,6 +287,60 @@ test("a replaced copy of the same message id is counted once", () => {
   assert.equal(assistantTurnUsage(turn).outputTokens, 5);
 });
 
+test("delegate and nested usage stays out of the parent turn totals", () => {
+  const parentUsage = { operationId: "op-parent", aggregation: "operation", inputTokens: 2, outputTokens: 3, totalTokens: 5 };
+  const childUsage = { operationId: "op-child", aggregation: "operation", inputTokens: 90, outputTokens: 80, totalTokens: 170 };
+  const nestedUsage = { operationId: "op-nested", aggregation: "operation", inputTokens: 40, outputTokens: 30, totalTokens: 70 };
+  const turn = {
+    kind: "assistant-turn",
+    id: "turn",
+    parts: [
+      {
+        kind: "activity",
+        items: [{
+          kind: "tool",
+          message: message("task", "", { role: "tool", toolName: "Task", toolCallId: "t1" }),
+          delegate: {
+            items: [{
+              kind: "answer",
+              message: message("child", "delegated", { usage: childUsage, responseDurationMs: 2_000, responseOutputTokens: 80 }),
+            }],
+          },
+        }],
+      },
+      {
+        kind: "activity",
+        items: [{ kind: "thinking", message: message("step", "", { thinking: "Reason", usage: parentUsage, responseDurationMs: 500, responseOutputTokens: 3 }) }],
+      },
+      {
+        kind: "activity",
+        items: [{
+          kind: "thinking",
+          message: message("nested-think", "", {
+            thinking: "Nested", nestedParentToolCallId: "delegate", usage: nestedUsage, responseDurationMs: 700, responseOutputTokens: 30,
+          }),
+        }],
+      },
+      {
+        kind: "activity",
+        items: [{
+          kind: "tool",
+          message: message("script", "", { role: "tool", toolName: "codemode", toolCallId: "t2" }),
+          nested: [message("nested-reply", "", { usage: nestedUsage })],
+        }],
+      },
+    ],
+  };
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 3);
+  assert.equal(summary.usage?.inputTokens, 2);
+  assert.equal(summary.responseOutputTokens, 3);
+  assert.equal(summary.responseDurationMs, 500);
+  assert.equal(assistantTurnUsage(turn)?.outputTokens, 3);
+  assert.equal(assistantTurnResponseDuration(turn), 500);
+  assert.equal(assistantTurnResponseOutputTokens(turn), 3);
+});
+
 test("cached turn aggregates and process topology match legacy helpers", () => {
   const fixtures = [
     [],

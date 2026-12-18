@@ -2392,7 +2392,11 @@ Single message render — either user (plaintext) or assistant (markdown streami
   streamed model response time (thinking plus answer), top-level tool execution
   time, and the remaining "other" session time, each with its share of the
   session span. The shares are apportioned by largest remainder so the rows add
-  up to 100%, and the session-total row shows `100%` beside its duration.
+  up to 100%, and the session-total row shows `100%` beside its duration once
+  earlier history has loaded and the rows close the split. The other-time row
+  exists only for that closed split: while history is loading, or when the
+  span carries no timing signal (zero elapsed time, or no timed provider wait,
+  model response, or tool row), it is omitted and the total keeps no `100%`.
   Network/provider wait and streamed response are separate; parallel top-level
   tools count overlapping time once, and nested delegate timing is excluded. Older messages retain the
   existing response duration for the model row but cannot contribute request

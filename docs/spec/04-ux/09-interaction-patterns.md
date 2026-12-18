@@ -1130,7 +1130,11 @@ of their own targets.
   remaining "other" session time (waiting for input, idle, or untimed work).
   The rows partition the elapsed session span: their shares are apportioned by
   largest remainder so they add up to 100%, and the session-total row shows
-  `100%` beside its duration once the span is settled and the rows close it.
+  `100%` beside its duration once earlier history has finished loading and the
+  rows close the split. The other-time row is rendered only for that closed
+  split; while history is loading, or when the span has no timing signal at
+  all (zero elapsed time, or no timed wait, response, or tool row), it is
+  omitted and the total keeps no `100%`.
   Nested delegate timing is excluded, and overlapping top-level tool calls
   count once. Long transcripts load earlier timing metadata in bounded pages
   only while the inspector is open. Older messages use their existing response

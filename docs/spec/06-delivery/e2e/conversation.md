@@ -2585,8 +2585,13 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   overlapping top-level tool calls are counted once, nested delegate timings
   are excluded, and switch between request, turn and session. Check the
   aggregate tool summary. There is no doubled heading rule or inner section
-  hairline. With multiple history pages, check the localized loading state,
-  then verify that replayed operations count once across page boundaries.
+  hairline. With multiple history pages, check the localized loading state and
+  confirm the other-time row is absent and the session total shows no `100%`
+  while a page is pending; after the last page resolves, confirm four timing
+  rows whose shares add up to 100% and a total ending in `· 100%`, then verify
+  that replayed operations count once across page boundaries. On a session
+  with no timing signal (zero elapsed time, or no timed wait, response, or
+  tool row), confirm no other-time row and no `100%` total appear.
   Switch sessions during a pending read and verify the old response neither
   starts another read nor changes the new totals. 5) Scroll the transcript and resize the window while the
   panel is open. Toggle and resize the sidebar and work panel while the panel
@@ -2601,7 +2606,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   the inspector and the capsule popover; send another prompt with the
   inspector open; switch sessions; repeat on a subscription (OAuth) account.
 - **Expected**: Model badge appears under completed assistant answers when a
-  turn has usage. A completed turn with only activity rows and no prose still
+  model id exists, followed immediately by the turn usage capsule whenever
+  that turn has usage. A completed turn with only activity rows and no prose
+  still shows the meta row: its model badge and usage capsule follow those rows. The
   shows the meta row: its model badge and usage capsule follow those rows. The
   capsule's speed is summed output tokens over summed
   response duration, and its total sums input/output/cache read/cache write
@@ -2632,7 +2639,12 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   running). Network request wait ends at the first model response event; model
   response includes streamed thinking and answer, and tool time excludes nested
   delegates and unions overlapping top-level calls. Each cumulative timing
-  percentage is relative to that wall-time span. Earlier transcript pages load
+  percentage is relative to that wall-time span; the shares are apportioned by
+  largest remainder so they add up to 100%, and the session total carries
+  `100%` only once earlier history has loaded and the rows close the split.
+  While a page is pending, or when the span has no timing signal (zero elapsed
+  time, or no timed wait, response, or tool row), neither an other-time row
+  nor a `100%` total is rendered. Earlier transcript pages load
   only while the inspector is open. Provider
   values remain exact, tool values remain visibly approximate through the `~`
   aggregate total, and no per-tool list or source badge is rendered.
@@ -2654,8 +2666,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Acceptance**: C (chat stream), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`transcript-style.test.mjs`,
-  `context-usage.test.mjs`, `latest-turn-context.test.mjs`, runtime
-  usage mapping); full scenario Draft
+  `context-usage.test.mjs`, `latest-turn-context.test.mjs`,
+  `transcript-summary.test.mjs`, `session-timing.test.mjs`, runtime usage
+  mapping, `usage-cost-user-path.test.mjs`); full scenario Draft
 
 ## E2E-061a: Regenerate replaces the current turn in place
 

@@ -67,6 +67,12 @@ const settle = async () => {
 };
 const cells = () => Object.fromEntries([...document.querySelectorAll(".context-inspector-cost > div")]
   .map((row) => [row.querySelector("span").textContent, row.querySelector("strong").textContent]));
+const timingRows = () => {
+  const summary = document.querySelector(".context-inspector-summary");
+  if (!summary) return {};
+  return Object.fromEntries([...summary.querySelectorAll(".context-inspector-summary-row")]
+    .map((row) => [row.querySelector("strong").textContent, row.querySelector(".context-inspector-summary-values").textContent]));
+};
 function check(condition, message) {
   if (!condition) throw new Error(message + " cells=" + JSON.stringify(cells()) + " calls=" + calls.length);
 }
@@ -244,6 +250,41 @@ window.usageCostProbe = async () => {
   await until(() => document.querySelector(".turn-usage-cost strong")?.textContent === "≈$0.042", "popover cost row");
   const note = document.querySelector(".turn-usage-cost-help")?.textContent;
   check(note === "Estimated from the model's list prices.", "popover explanation: " + note);
+
+  // A settled session with a real elapsed span closes its timing split: four
+  // rows whose shares add up to 100% and a 100% total. While earlier history is
+  // pending, neither the other-time row nor the 100% total is shown.
+  const nowMs = Date.parse(now);
+  const at = (offset) => new Date(nowMs - 10_000 + offset).toISOString();
+  useAppStore.setState({
+    sessions: [...useAppStore.getState().sessions, { id: "s3", title: "s3", createdAt: at(0), updatedAt: at(10_000) }],
+    activeSessionId: "s3",
+    messages: [
+      { role: "assistant", createdAt: at(0), providerWaitMs: 1_000, modelStreamDurationMs: 2_000, status: "complete", usage: first },
+      { role: "tool", createdAt: at(3_000), toolCompletedAt: at(6_000), toolDurationMs: 3_000 },
+    ],
+    sessionHistory: {},
+  });
+  flushSync(() => rootNode.render(inspector(first)));
+  document.querySelector(".context-inspector-trigger").click();
+  await until(() => timingRows()["Other time"] !== undefined,
+    "other time row missing for a timed session: " + JSON.stringify(timingRows()));
+  const settledRows = timingRows();
+  check(settledRows["Total session time"] === "10s · 100%", "session total did not close at 100%: " + settledRows["Total session time"]);
+  check(settledRows["Network request"] === "1s · 10%", "network share: " + settledRows["Network request"]);
+  check(settledRows["Model response time"] === "2s · 20%", "model share: " + settledRows["Model response time"]);
+  check(settledRows["Tool call time"] === "3s · 30%", "tool share: " + settledRows["Tool call time"]);
+  check(settledRows["Other time"] === "4s · 40%", "other share: " + settledRows["Other time"]);
+  const shares = ["Network request", "Model response time", "Tool call time", "Other time"]
+    .map((label) => Number.parseInt(settledRows[label].split(" · ").at(-1), 10));
+  check(shares.reduce((sum, value) => sum + value, 0) === 100, "timing shares do not add up to 100: " + shares.join(","));
+
+  flushSync(() => useAppStore.setState({ sessionHistory: { s3: { messageStart: 500, hasMoreBefore: true } } }));
+  await until(() => pages.at(-1)?.sessionId === "s3", "s3 history was not requested");
+  const loadingRows = timingRows();
+  check(loadingRows["Total session time"] === "10s", "loading session total claimed a closed share: " + loadingRows["Total session time"]);
+  check(loadingRows["Network request"] === loading, "loading timing row is missing the loading label");
+  check(!("Other time" in loadingRows), "other time rendered while history was loading: " + JSON.stringify(loadingRows));
 
   flushSync(() => rootNode.unmount());
   return { passed: true };
