@@ -65,7 +65,8 @@ function assistantTurnPropsEqual(
     const nextPart = next.entry.parts[index];
     if (part === nextPart) return true;
     if (part.kind !== nextPart.kind) return false;
-    if (part.kind === "message" && nextPart.kind === "message") {
+    if ((part.kind === "message" && nextPart.kind === "message") ||
+      (part.kind === "metrics" && nextPart.kind === "metrics")) {
       return part.message === nextPart.message;
     }
     if (part.kind === "activity" && nextPart.kind === "activity") {

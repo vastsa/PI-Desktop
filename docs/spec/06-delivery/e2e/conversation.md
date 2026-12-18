@@ -2613,8 +2613,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   capsule's speed is summed output tokens over summed
   response duration, and its total sums input/output/cache read/cache write
   across the visual turn's assistant messages, including the reasoning-only
-  intermediate replies that render as activity rows (each message counted
-  once), counting reasoning inside output and excluding subagent spend. Its
+  intermediate replies that render as activity rows and the transcript-invisible
+  replies that still carry usage or timing (each message counted once),
+  counting reasoning inside output and excluding subagent spend. Its
   popover stays open while the pointer is over it, closes on pointer leave
   after a grace delay unless the trigger retains keyboard focus, on Escape,
   or on an outside press; it portals to the body, clamps to

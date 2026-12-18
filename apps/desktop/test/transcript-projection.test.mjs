@@ -8,6 +8,7 @@ const { getTranscriptProjection } = await import("../src/lib/transcript-projecti
 const { upsertLiveSessionMessage } = await import("../src/lib/session-transcript.ts");
 const { latestTurnContextInspector } = await import("../src/lib/latest-turn-context.ts");
 const { buildConversationMinimapMarkers } = await import("../src/lib/conversation-minimap.ts");
+const { getAssistantTurnSummary } = await import("../src/lib/transcript-summary.ts");
 
 const usage = { inputTokens: 20, outputTokens: 5, totalTokens: 25 };
 const message = (id, role, content, extra = {}) => ({
@@ -35,6 +36,35 @@ function assertProjection(messages, compactions) {
   assert.deepEqual(actual.history, expected.entries.slice(0, -1));
   return actual;
 }
+
+test("a hidden metrics carrier updates through the incremental projection", () => {
+  const hidden = (usage) => message("hidden", "assistant", "", {
+    thinking: "[reasoning not retained for this turn]",
+    usage, status: "complete", responseDurationMs: 600, responseOutputTokens: usage.outputTokens, turnId: "turn",
+  });
+  const first = { operationId: "op-carrier", aggregation: "operation", inputTokens: 3, outputTokens: 6, totalTokens: 9 };
+  const rows = [
+    message("user", "user", "Run", { turnId: "turn" }),
+    hidden(first),
+    message("call", "tool", "", { toolName: "Read", toolCallId: "c1", turnId: "turn" }),
+    message("answer", "assistant", "Done", { turnId: "turn" }),
+  ];
+  const before = assertProjection(rows);
+  const turnBefore = before.entries.find((entry) => entry.kind === "assistant-turn");
+  assert.equal(getAssistantTurnSummary(turnBefore).usage?.outputTokens, 6);
+  assert.deepEqual(before.visible.map((row) => row.id), ["user", "call", "answer"]);
+
+  // The invisible row settles with a larger output count; the incremental
+  // projection must patch its carrier part instead of dropping the update.
+  const second = { ...first, outputTokens: 11, totalTokens: 14 };
+  const next = upsertLiveSessionMessage(rows, hidden(second));
+  const after = assertProjection(next);
+  const turnAfter = after.entries.find((entry) => entry.kind === "assistant-turn");
+  assert.equal(getAssistantTurnSummary(turnAfter).usage?.outputTokens, 11);
+  assert.equal(getAssistantTurnSummary(turnAfter).responseOutputTokens, 11);
+  assert.equal(getAssistantTurnSummary(turnAfter).responseDurationMs, 600);
+  assert.deepEqual(after.visible.map((row) => row.id), ["user", "call", "answer"]);
+});
 
 test("a script child's streaming result updates the parent without mutating the prior projection", () => {
   const parent = message("script", "tool", "", { toolName: "codemode", toolCallId: "script", turnId: "turn" });

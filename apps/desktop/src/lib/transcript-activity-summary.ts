@@ -104,7 +104,7 @@ export function cachedVisibleProcessSteps(parts: readonly AssistantTurnPart[], h
   for (const part of parts) {
     if (part.kind === "message") {
       if (messageContentFacts(part.message).hasContent) count += 1;
-    } else {
+    } else if (part.kind === "activity") {
       for (const item of part.items) {
         if (item.kind !== "thinking" || !hideThinking || item === liveThinking) count += 1;
       }

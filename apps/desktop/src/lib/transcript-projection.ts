@@ -2,6 +2,7 @@ import type { UiMessage } from "@pi-desktop/shared";
 import type { TranscriptCompactionMark } from "./transcript-compaction";
 import {
   buildTranscriptEntries,
+  isMetricOnlyAssistant,
   messageThinking,
   reuseTranscriptEntries,
   type AssistantActivityItem,
@@ -35,6 +36,8 @@ type MessageShape = {
   thinking: boolean;
   content: boolean;
   answer: boolean;
+  /** Invisible assistant row that feeds turn totals as a metrics carrier. */
+  metrics: boolean;
 };
 
 type ProjectionState = {
@@ -64,6 +67,7 @@ function shape(message: UiMessage): MessageShape {
     answer: message.parentToolCallId
       ? content || Boolean(message.error)
       : content || !thinking || Boolean(message.error),
+    metrics: !message.parentToolCallId && !message.nestedParentToolCallId && isMetricOnlyAssistant(message),
   };
   shapes.set(message, value);
   return value;
@@ -89,7 +93,8 @@ function canReplace(previous: UiMessage, next: UiMessage): boolean {
   const before = shape(previous);
   const after = shape(next);
   return before.visible === after.visible && before.thinking === after.thinking &&
-    before.content === after.content && before.answer === after.answer;
+    before.content === after.content && before.answer === after.answer &&
+    before.metrics === after.metrics;
 }
 
 function indexProjection(projection: TranscriptProjection) {
@@ -103,7 +108,7 @@ function indexProjection(projection: TranscriptProjection) {
     if (entry.kind === "message") add(entry.message, { entry: entryIndex });
     if (entry.kind !== "assistant-turn") return;
     entry.parts.forEach((part, partIndex) => {
-      if (part.kind === "message") {
+      if (part.kind === "message" || part.kind === "metrics") {
         add(part.message, { entry: entryIndex, part: partIndex });
         return;
       }
@@ -150,7 +155,7 @@ function replaceMessages(state: ProjectionState, changes: UiMessage[]): Transcri
         entries[location.entry] = turn;
       }
       const originalPart = original.parts[location.part];
-      if (originalPart.kind === "message") {
+      if (originalPart.kind === "message" || originalPart.kind === "metrics") {
         turn.parts[location.part] = { ...originalPart, message };
         continue;
       }

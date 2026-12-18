@@ -85,7 +85,11 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
     }
     if (message.usage) result.latestUsageMessage = message;
   };
-  const last = entry.parts.at(-1);
+  // A trailing metrics carrier is not a reply row: the answer is the last
+  // visible part, and the loop below skips carriers entirely.
+  let lastIndex = entry.parts.length - 1;
+  while (lastIndex >= 0 && entry.parts[lastIndex].kind === "metrics") lastIndex -= 1;
+  const last = lastIndex >= 0 ? entry.parts[lastIndex] : undefined;
   const answer = last?.kind === "message" && messageContentFacts(last.message).hasContent ? last : undefined;
   for (const part of entry.parts) {
     if (part.kind === "activity") {
@@ -103,6 +107,7 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
       }
       continue;
     }
+    if (part.kind === "metrics") continue;
     const message = part.message;
     result.messages.push(message);
     const projection = projectAssistantCommentary(message);

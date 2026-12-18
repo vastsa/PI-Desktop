@@ -341,6 +341,73 @@ test("delegate and nested usage stays out of the parent turn totals", () => {
   assert.equal(assistantTurnResponseOutputTokens(turn), 3);
 });
 
+test("hidden assistant rows with usage still feed the turn totals", () => {
+  const call = (id, output) => ({
+    operationId: id, aggregation: "operation", inputTokens: 10, outputTokens: output, totalTokens: 10 + output,
+    modelCall: { durationMs: 400, firstTokenMs: 90, stopReason: "toolUse" },
+  });
+  const { entries, visible } = buildTranscriptEntries([
+    message("user", "Run", { role: "user" }),
+    // Invisible: only the replay placeholder as thinking, empty prose, no error.
+    message("hidden", "", {
+      thinking: "[reasoning not retained for this turn]",
+      usage: call("op-hidden", 40), status: "complete", responseDurationMs: 900, responseOutputTokens: 40,
+    }),
+    message("call", "", { role: "tool", toolName: "Read", toolCallId: "c1" }),
+    message("answer", "Done", { usage: call("op-answer", 5), status: "complete", responseDurationMs: 300, responseOutputTokens: 5 }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  // Rendering is unchanged: the hidden row stays out of the visible rows, the
+  // rendered message list, and the process parts.
+  assert.deepEqual(visible.map((row) => row.id), ["user", "call", "answer"]);
+  assert.deepEqual(summary.messages.map((row) => row.id), ["answer"]);
+  assert.deepEqual(summary.process.flatMap((part) => part.kind === "activity" ? part.items.map((item) => item.message.id) : [part.message.id]), ["call"]);
+  assert.equal(summary.actionMessage?.id, "answer");
+  // The model call is still accounted for, once.
+  assert.equal(summary.usage?.outputTokens, 45);
+  assert.equal(summary.usage?.inputTokens, 20);
+  assert.equal(summary.responseOutputTokens, 45);
+  assert.equal(summary.responseDurationMs, 1_200);
+  const calls = summarizeModelCalls(summary.usage);
+  assert.equal(calls?.count, 2);
+  assert.equal(calls?.complete, true);
+  assert.equal(assistantTurnUsage(turn)?.outputTokens, 45);
+  assert.equal(assistantTurnResponseDuration(turn), 1_200);
+  assert.equal(assistantTurnResponseOutputTokens(turn), 45);
+  // The answer stays the answer even when the turn ends on a carrier part.
+  assert.equal(summary.responses.map((part) => part.message.id).at(-1), "answer");
+});
+
+test("a hidden metric row between tool rows does not split their activity group", () => {
+  const usage = { operationId: "op-hidden", aggregation: "operation", inputTokens: 4, outputTokens: 6, totalTokens: 10 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Go", { role: "user" }),
+    message("t1", "", { role: "tool", toolName: "Read", toolCallId: "c1" }),
+    message("hidden", "", { usage, status: "complete", responseDurationMs: 200, responseOutputTokens: 6 }),
+    message("t2", "", { role: "tool", toolName: "Grep", toolCallId: "c2" }),
+    message("answer", "Done"),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const activities = turn.parts.filter((part) => part.kind === "activity");
+  assert.equal(activities.length, 1, "the hidden row is not a boundary between activity rows");
+  assert.deepEqual(activities[0].items.map((item) => item.message.id), ["t1", "t2"]);
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 6);
+  assert.equal(summary.responseOutputTokens, 6);
+  assert.equal(summary.process.length, 1, "no hidden carrier leaks into the rendered process");
+});
+
+test("a turn with only hidden metric rows creates no transcript row", () => {
+  const usage = { operationId: "op-hidden", aggregation: "operation", inputTokens: 2, outputTokens: 3, totalTokens: 5 };
+  const { entries, visible } = buildTranscriptEntries([
+    message("user", "Ask", { role: "user" }),
+    message("hidden", "", { usage, status: "complete", responseDurationMs: 150, responseOutputTokens: 3 }),
+  ]);
+  assert.deepEqual(entries.map((entry) => entry.kind), ["message"]);
+  assert.deepEqual(visible.map((row) => row.id), ["user"]);
+});
+
 test("cached turn aggregates and process topology match legacy helpers", () => {
   const fixtures = [
     [],

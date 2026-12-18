@@ -55,7 +55,13 @@ export type AssistantTurnPart =
       kind: "activity";
       items: AssistantActivityItem[];
       endedAt?: string;
-    };
+    }
+  /**
+   * A transcript-invisible assistant reply that still issued a model call.
+   * Its usage and timing belong to the turn totals, but nothing renders: the
+   * entry builders never see it as a message or an activity item (#2999).
+   */
+  | { kind: "metrics"; message: UiMessage };
 
 export type AssistantTurnEntry = {
   kind: "assistant-turn";
@@ -85,6 +91,20 @@ function isVisibleMessage(message: UiMessage): boolean {
     !message.hostedSearch &&
     !message.error
   );
+}
+
+/**
+ * Whether an assistant row the transcript hides still carries turn metrics
+ * (a provider that ends a reply on a tool call can leave an empty reply with
+ * only usage or timing). Such rows feed the turn totals without rendering.
+ */
+export function isMetricOnlyAssistant(message: UiMessage): boolean {
+  if (message.role !== "assistant" || isVisibleMessage(message)) return false;
+  const duration = message.responseDurationMs;
+  const output = message.responseOutputTokens;
+  return Boolean(message.usage) ||
+    (typeof duration === "number" && Number.isFinite(duration) && duration > 0) ||
+    (typeof output === "number" && Number.isFinite(output) && output > 0);
 }
 
 /** A `Task` start call belongs on the delegation card; parent thinking, workspace
@@ -215,7 +235,11 @@ function appendAssistantTurnMessage(
   nested?: UiMessage[],
 ) {
   const pushActivity = (item: AssistantActivityItem) => {
-    const last = current.parts[current.parts.length - 1];
+    // Metrics carriers never render and never split an activity group: the
+    // previous visible part still decides whether the item merges with it.
+    let lastIndex = current.parts.length - 1;
+    while (lastIndex >= 0 && current.parts[lastIndex].kind === "metrics") lastIndex -= 1;
+    const last = lastIndex >= 0 ? current.parts[lastIndex] : undefined;
     const standalone = isStandaloneRunActivity(item);
     const lastStandalone =
       last?.kind === "activity" &&
@@ -264,9 +288,13 @@ function appendAssistantTurnMessage(
 function finishAssistantTurn(entry: AssistantTurnEntry) {
   for (let index = 0; index < entry.parts.length; index += 1) {
     const part = entry.parts[index];
-    const next = entry.parts[index + 1];
+    if (part.kind !== "activity") continue;
+    // A metrics carrier between the activity and the answer does not hide the
+    // reply that timestamps the activity group.
+    let nextIndex = index + 1;
+    while (entry.parts[nextIndex]?.kind === "metrics") nextIndex += 1;
+    const next = entry.parts[nextIndex];
     if (
-      part.kind === "activity" &&
       next?.kind === "message" &&
       !part.items.some((item) => item.message.id === next.message.id)
     ) {
@@ -311,6 +339,19 @@ export function buildTranscriptEntries(
   const visible = messages.filter(
     (message) => !message.parentToolCallId && !scripts.attached.has(message) && isVisibleMessage(message),
   );
+  // Transcript-invisible assistant rows that still carry usage or timing join
+  // their turn as non-rendering metrics parts (#2999): the model call happened
+  // and its tokens and seconds belong to the turn totals even though nothing
+  // of that reply is shown. The visible stream keeps its exact old membership.
+  const visibleSet = new Set(visible);
+  const metricRows = new Set(
+    messages.filter(
+      (message) => !visibleSet.has(message) && !message.parentToolCallId &&
+        !message.nestedParentToolCallId && !scripts.attached.has(message) &&
+        isMetricOnlyAssistant(message),
+    ),
+  );
+  const stream = messages.filter((message) => visibleSet.has(message) || metricRows.has(message));
   const anchored = new Map<string, TranscriptCompactionMark[]>();
   for (const mark of compactions) {
     const marks = anchored.get(mark.throughMessageId);
@@ -319,6 +360,9 @@ export function buildTranscriptEntries(
   }
   const entries: TranscriptEntry[] = [];
   let turn: AssistantTurnEntry | undefined;
+  // Metric rows that arrived before the turn's first visible row wait here so
+  // they still land inside the turn that opens next.
+  let pendingMetrics: UiMessage[] = [];
 
   const ensureTurn = (message: UiMessage) => {
     if (turn) return turn;
@@ -328,12 +372,15 @@ export function buildTranscriptEntries(
       parts: [],
     };
     entries.push(turn);
+    for (const pending of pendingMetrics) turn.parts.push({ kind: "metrics", message: pending });
+    pendingMetrics = [];
     return turn;
   };
 
   const appendMessage = (message: UiMessage) => {
     if (message.role === "user" || message.role === "system") {
       turn = undefined;
+      pendingMetrics = [];
       entries.push({ kind: "message", message });
       return;
     }
@@ -344,11 +391,19 @@ export function buildTranscriptEntries(
   };
 
   let previousRootTurnId: string | undefined;
-  for (const message of visible) {
+  for (const message of stream) {
     const rootTurnId = typeof message.turnId === "string" ? message.turnId.trim() : undefined;
     if (rootTurnId) {
-      if (previousRootTurnId && rootTurnId !== previousRootTurnId) turn = undefined;
+      if (previousRootTurnId && rootTurnId !== previousRootTurnId) {
+        turn = undefined;
+        pendingMetrics = [];
+      }
       previousRootTurnId = rootTurnId;
+    }
+    if (metricRows.has(message)) {
+      if (turn) turn.parts.push({ kind: "metrics", message });
+      else pendingMetrics.push(message);
+      continue;
     }
     appendMessage(message);
     const marks = anchored.get(message.id);
@@ -356,6 +411,7 @@ export function buildTranscriptEntries(
     // The row is a divider, so whatever turn it lands inside ends there and the
     // next assistant fragment opens a new one.
     turn = undefined;
+    pendingMetrics = [];
     for (const mark of marks) entries.push({ kind: "compaction", mark });
   }
 
@@ -440,6 +496,9 @@ function reuseTurnPart(
 ): AssistantTurnPart {
   if (!previous || previous.kind !== next.kind) return next;
   if (previous.kind === "message" && next.kind === "message") {
+    return previous.message === next.message ? previous : next;
+  }
+  if (previous.kind === "metrics" && next.kind === "metrics") {
     return previous.message === next.message ? previous : next;
   }
   if (previous.kind === "activity" && next.kind === "activity") {
@@ -538,7 +597,7 @@ export function assistantTurnModelMessages(entry: AssistantTurnEntry): UiMessage
     messages.push(message);
   };
   for (const part of entry.parts) {
-    if (part.kind === "message") {
+    if (part.kind === "message" || part.kind === "metrics") {
       add(part.message);
       continue;
     }

@@ -2337,8 +2337,9 @@ Single message render — either user (plaintext) or assistant (markdown streami
   cache-share bar. Split output only when reasoning is known. Preserve reported
   zeroes. The total is `input + output + cacheRead + cacheWrite` summed
   across the visual turn's assistant messages, including the reasoning-only
-  intermediate replies that render as activity rows rather than prose
-  (each message counted once); `output` already carries the
+  intermediate replies that render as activity rows rather than prose and the
+  transcript-invisible replies that still carry usage or timing (each message
+  counted once, exactly like a rendered reply); `output` already carries the
   reasoning tokens, so `reasoningTokens` is never added again, and subagent
   spend is not included (D103). The model-call row is a click toggled
   disclosure: hover never expands it, and activation opens or closes it

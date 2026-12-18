@@ -50,7 +50,7 @@ const SmoothMessageBubble = memo(function SmoothMessageBubble({ message, streami
 });
 
 function partKey(part: AssistantTurnPart) {
-  if (part.kind === "message") return part.message.id;
+  if (part.kind === "message" || part.kind === "metrics") return part.message.id;
   const first = part.items[0];
   return `activity-${first.message.id}-${first.kind}${first.kind === "hostedSearch" ? `-${first.round.id}` : ""}`;
 }
