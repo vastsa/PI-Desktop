@@ -42,11 +42,19 @@ function Pane({ id, visible, rows, automaticOpen }) {
   </div>;
 }
 
+let outsideRenders = 0;
+/** A controlled input, so every simulated keystroke commits through React like the composer. */
+function Outside() {
+  const [value, setValue] = React.useState("");
+  outsideRenders++;
+  return <input className="outside" value={value} onChange={(event) => setValue(event.target.value)} />;
+}
+
 const view = createRoot(document.getElementById("root"));
 let generation = 0;
 const renderTree = (children) => flushSync(() => view.render(
   <TranscriptDisclosureProvider key={generation}>
-    <input className="outside" />
+    <Outside />
     {children}
   </TranscriptDisclosureProvider>));
 const render = (automaticOpen) => renderTree(<Row id="row" automaticOpen={automaticOpen} />);
@@ -58,13 +66,17 @@ const $ = (selector) => document.querySelector(selector);
 function check(condition, message) { if (!condition) throw new Error(message); }
 const isOpen = () => !$(".body").hidden && $(".title").getAttribute("aria-expanded") === "true";
 
+const setNativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
 const typeOutside = (count) => {
   const input = $(".outside");
   input.focus();
+  const before = outsideRenders;
   for (let index = 0; index < count; index++) {
-    input.value = "draft " + index;
+    setNativeValue.call(input, "draft " + index);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     document.dispatchEvent(new Event("selectionchange"));
   }
+  check(outsideRenders > before, "Typing did not commit through React");
 };
 
 /*
