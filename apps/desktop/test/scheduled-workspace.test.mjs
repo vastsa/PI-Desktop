@@ -524,6 +524,11 @@ test("empty-state templates prefill the create form without saving", async () =>
     assert.match(cards, /Use →/);
     assert.match(cards, /<section class="scheduled-templates" aria-labelledby="scheduled-templates-title">/);
     assert.match(cards, /<h3[^>]*id="scheduled-templates-title"[^>]*>Start from a template<\/h3>/);
+    assert.equal((cards.match(/<button type="button" class="scheduled-template-card"/g) ?? []).length, 3,
+      "every card is a plain type=button, not a form submit");
+    assert.match(cards, /Lists this repository/, "the worktree description comes from the catalog");
+    assert.match(cards, /Collects this week/, "the weekly report description comes from the catalog");
+    assert.match(cards, /Summarizes new issues/, "the GitHub description comes from the catalog");
 
     const draft = templates.scheduledTemplateDraft(t, worktree);
     assert.equal(draft.title, "Clean up worktrees weekly");
@@ -533,6 +538,10 @@ test("empty-state templates prefill the create form without saving", async () =>
     assert.equal("permissionMode" in draft, false, "a template never decides permission");
     assert.equal("modelId" in draft, false, "a template never decides the model");
     assert.equal("sessionMode" in draft, false, "a template never decides the conversation mode");
+    const draftCopy = templates.scheduledTemplateDraft(t, worktree);
+    draftCopy.schedule.weekdays.push(0);
+    assert.notEqual(draftCopy.schedule, worktree.schedule, "the draft does not alias the template schedule");
+    assert.deepEqual(worktree.schedule.weekdays, [6], "mutating a draft never corrupts the template table");
 
     const editor = await render(server, "/src/features/scheduled/ScheduledEditor.tsx", "ScheduledEditor", {
       initial: draft,
@@ -601,4 +610,26 @@ test("every session list the user can enter drops a run's transcript", async () 
     );
     assert.match(tray, /trayVisibleSessions\(listed\.sessions\)/);
   });
+});
+
+test("template cards keep the responsive grid, clamp, and reduced-motion contract", async () => {
+  const css = await readFile(
+    new URL("../src/features/scheduled/scheduled-workspace.css", import.meta.url),
+    "utf8",
+  );
+  const rule = (selector) => {
+    const start = css.indexOf(`${selector} {`);
+    assert.notEqual(start, -1, `${selector} rule is missing`);
+    return css.slice(start, css.indexOf("}", start));
+  };
+  assert.match(rule(".scheduled-templates-grid"), /grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(rule(".scheduled-templates-grid"), /align-items:\s*stretch/);
+  assert.match(rule(".scheduled-template-card"), /height:\s*100%/);
+  assert.match(rule(".scheduled-template-card"), /cursor:\s*pointer/);
+  assert.match(rule(".scheduled-template-desc"), /-webkit-line-clamp:\s*3/);
+  assert.match(rule(".scheduled-template-card:focus-visible"), /outline:\s*2px solid var\(--ds-focus\)/);
+  const narrow = css.slice(css.indexOf("@media (max-width: 720px)"));
+  assert.match(narrow.slice(0, narrow.indexOf("\n}")), /\.scheduled-templates-grid\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\)/);
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.match(reduced, /\.scheduled-template-card,\s*\.scheduled-task,/);
 });

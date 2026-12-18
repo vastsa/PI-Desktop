@@ -570,7 +570,7 @@
   height: 28px;
   width: 28px;
   border-radius: var(--radius-full);
-  background: var(--ds-tile-hover);
+  background: color-mix(in oklab, var(--ds-text-primary) 8%, transparent);
   color: var(--ds-text-secondary);
 }
 

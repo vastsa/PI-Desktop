@@ -58,7 +58,12 @@ export function scheduledTemplateDraft(t: TFunction, template: ScheduledTemplate
     title: t(template.titleKey),
     prompt: t(template.promptKey),
     cadence: template.cadence,
-    schedule: template.schedule,
+    // Copy the schedule so the form state never aliases the read-only
+    // template table with its `weekdays` array.
+    schedule: {
+      ...template.schedule,
+      ...(template.schedule.weekdays ? { weekdays: [...template.schedule.weekdays] } : {}),
+    },
   };
 }
 

@@ -4945,7 +4945,7 @@ Empty state with no tasks (loaded, no editor open, no error shown):
 | No transcript | The run content card states the run stored no transcript |
 | Read failure | The card reports the failure instead of showing an empty pane |
 | Empty task list | Loaded, zero tasks, no error, no editor open: the empty panel plus a "Start from a template" heading and three template cards in a three-column grid (one column below 720px) |
-| Error with empty list | The error panel shows; template cards are not rendered |
+| Error with empty list | Any displayed page error (task list, latest-run, or history reads alike) shows the error panel; template cards are not rendered, so the empty state never stacks over an error |
 | Template opened | The create form opens prefilled with the template's title, instruction, cadence and schedule; project, permission, model and conversation mode keep their defaults; nothing is saved until Save task |
 
 ### 20A.4 Interaction

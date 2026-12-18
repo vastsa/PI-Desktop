@@ -38,6 +38,10 @@ export function ScheduledPage() {
     workspace;
   const pageError = error || workspace.latestRunsError || workspace.runsError || (editor ? workspace.projectsError : "");
   const openEditor = (task: ScheduledTask | "new") => {
+    // Re-clicking Create while a new-task draft (blank or template) is already
+    // open was a no-op before templates existed; keep it from remounting the
+    // form and discarding what the reader already typed or prefilled.
+    if (task === "new" && editor === "new") return;
     setTemplate(null);
     setEditor(task);
     void workspace.loadProjects();
