@@ -3102,6 +3102,10 @@ session data is used.
      attempt delivery of an Agent job after the session switches to PTC.
   8. Run `cargo test -p host-core --locked scheduled_rpc::` to exercise Run now,
      due work, reuse, mode changes, legacy snapshots and deleted conversations.
+  9. Run `cargo test -p host-core --locked turn_permission_tests` with the
+     continuation setting enabled and a PTC session claiming Agent in the call.
+     Run `pnpm --filter @pi-desktop/plugin-sdk typecheck` to verify the plugin
+     policy type against the dispatch checks in step 3.
 - **Expected**: The due task starts in PTC with Ask, exposes `codemode` but not
   direct `Read`, and reads the fixture through a nested call. Run now honors
   explicit PTC too. Only the last run's matching built-in session is reused;
@@ -3114,6 +3118,9 @@ session data is used.
   Read. Both modes support `runInBackground`, but only the opted-in local
   Agent offers `notifyOnExit`, including after switching back from PTC.
   Main refuses a pending automatic turn in PTC without appending a tool result.
+  Host also denies `notifyOnExit` in PTC regardless of the caller's mode hint.
+  Bound Agent and PTC calls both deliver `agent` policy to the plugin, not the
+  script binding or a fourth plugin policy.
   The worker starts in Agent. The renderer hides raw arguments, shows the last
   three previews, pending state,
   file and denial counts, and reveals code, output and child rows on expansion.

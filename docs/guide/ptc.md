@@ -56,12 +56,23 @@ and change the model on the desktop. Pairing a phone does not grant these rights
 ## Upgrading and going back
 
 Before upgrading, quit Desktop and back up the entire data directory. If you
-defined a custom mode named `ptc`, **Settings → Modes** lists the old document
-as reserved. The app leaves it on disk and will not edit or reset it. Rename
-`~/.pi/modes/ptc/` to a free name such as `my-ptc/`, change `name: ptc` to
-`name: my-ptc` in `mode.yaml` or the `mode.md` frontmatter, update references
-to your mode, then reopen Settings. For a new builtin prompt override use the
-PTC editor template and keep its `builtinOverride: ptc` line.
+defined a custom mode named `ptc`, **also back up its folder separately**.
+The database backup does not archive mode files. After upgrade, **Settings →
+Modes** marks the old definition as reserved and shows the modes directory.
+Desktop will not rename, overwrite or reset it. To edit the custom mode again:
+
+1. Quit Desktop. Copy the entire `ptc/` folder, including prompts, skills and
+   templates, to a safe location outside the modes directory. Keep this copy
+   unchanged. Do not delete the original to clear the warning.
+2. In the modes directory (normally `~/.pi/modes/`), rename `ptc/` to an unused
+   name such as `my-ptc/`. Change `name: ptc` to `name: my-ptc` in `mode.yaml`
+   or the `mode.md` frontmatter. Update references to the old name.
+3. Reopen **Settings → Modes**. Check that `my-ptc` is available and still has
+   your instructions and permissions. Use it for new custom-mode sessions.
+   Renaming the folder does not redirect existing sessions.
+
+For a new builtin prompt override use the PTC editor template and keep its
+`builtinOverride: ptc` line. Do not add that marker to a legacy custom mode.
 
 An existing session with its matching snapshot keeps its saved policy and
 instructions. The old Codemode preference applied only to Agent, so a saved

@@ -226,6 +226,10 @@ identify the platform validation still needed.
 
 ## 8. Traceability Matrix
 
+The tables map scenarios to acceptance areas and milestones, not automation
+results. [E2E-088](e2e/conversation.md#e2e-088-composer-agent-ptc-plan-goal-chip-updates-the-session)
+is partially automated; its scenario lists the remaining desktop checks.
+
 | Acceptance | Scenarios |
 |---|---|
 | C / Quality — Malformed Markdown in delegated replies and checkpoints | [E2E-1177](e2e/conversation.md#e2e-1177-malformed-markdown-stays-local) |
