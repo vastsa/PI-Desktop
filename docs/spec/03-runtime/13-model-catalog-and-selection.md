@@ -281,8 +281,10 @@ main binding, projects checkpoint-generated reasoning for that model, finalizes
 declarations after delivered steering, and checks the selected model's hard
 budget with the request-only reminder. Late plugin contributions are checked
 again on each attempt before the adapter opens. Oversized context fails locally.
-A failed courtesy compaction can proceed while the final context fits. Stop
-during preparation aborts the request. Extension header edits stay with the
+If compaction fails during preparation, the turn ends locally with
+`CONTEXT_COMPACTION_FAILED` before Pi polls for steering. No next model request
+is sent, even when the context is below the hard limit. Stop during preparation
+aborts the request. Extension header edits stay with the
 provider binding that produced them. Settlement releases unused staged OAuth
 grants while preserving the current binding and any live request, summary, or
 child grants.
