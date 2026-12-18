@@ -220,3 +220,71 @@ test("latest turn inspector keeps last-request usage beside the turn sum", () =>
   assert.equal(inspector?.turnUsage.cacheReadTokens, 51_500);
   assert.equal(inspector?.turnUsage.inputTokens, 57_300);
 });
+
+test("latest turn inspector includes filtered placeholder-thinking replies in turn totals (#2999)", () => {
+  const placeholder = "[reasoning not retained for this turn]";
+  const mixed = latestTurnContextInspector(
+    [
+      message("u1", "user", "investigate"),
+      message("h1", "assistant", "", {
+        thinking: placeholder,
+        providerId: "provider",
+        modelId: "catalog-model",
+        status: "complete",
+        responseDurationMs: 1_200,
+        usage: { operationId: "op-1", aggregation: "operation", inputTokens: 100, outputTokens: 300, totalTokens: 400 },
+      }),
+      message("read", "tool", "ok", { toolName: "Read", toolCallId: "read-1" }),
+      message("a1", "assistant", "done", {
+        providerId: "provider",
+        modelId: "catalog-model",
+        status: "complete",
+        responseDurationMs: 800,
+        usage: { operationId: "op-2", aggregation: "operation", inputTokens: 200, outputTokens: 50, totalTokens: 250 },
+      }),
+    ],
+    providerModels,
+    providers,
+  );
+  assert.equal(mixed?.usage.totalTokens, 250);
+  assert.equal(mixed?.turnUsage.totalTokens, 650);
+  assert.equal(mixed?.turnUsage.outputTokens, 350);
+  assert.equal(mixed?.responseDurationMs, 2_000);
+
+  // Hidden-only turn with multiple placeholder-thinking replies aggregates all of them.
+  const hiddenOnly = latestTurnContextInspector(
+    [
+      message("u1", "user", "first"),
+      message("old", "assistant", "earlier", {
+        providerId: "provider",
+        modelId: "catalog-model",
+        status: "complete",
+        responseDurationMs: 100,
+        usage: { operationId: "op-old", aggregation: "operation", inputTokens: 5, outputTokens: 5, totalTokens: 10 },
+      }),
+      message("u2", "user", "second"),
+      message("h1", "assistant", "", {
+        thinking: placeholder,
+        providerId: "provider",
+        modelId: "catalog-model",
+        status: "complete",
+        responseDurationMs: 700,
+        usage: { operationId: "op-h1", aggregation: "operation", inputTokens: 50, outputTokens: 120, totalTokens: 170 },
+      }),
+      message("h2", "assistant", "", {
+        thinking: placeholder,
+        providerId: "provider",
+        modelId: "catalog-model",
+        status: "complete",
+        responseDurationMs: 300,
+        usage: { operationId: "op-h2", aggregation: "operation", inputTokens: 60, outputTokens: 80, totalTokens: 140 },
+      }),
+    ],
+    providerModels,
+    providers,
+  );
+  assert.equal(hiddenOnly?.usage.totalTokens, 140);
+  assert.equal(hiddenOnly?.turnUsage.totalTokens, 310);
+  assert.equal(hiddenOnly?.turnUsage.outputTokens, 200);
+  assert.equal(hiddenOnly?.responseDurationMs, 1_000);
+});

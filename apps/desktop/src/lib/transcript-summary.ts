@@ -41,15 +41,22 @@ export type AssistantTurnSummary = {
 };
 
 const summaries = new WeakMap<readonly AssistantTurnPart[], AssistantTurnSummary>();
+const summariesWithModelMessages = new WeakMap<
+  readonly AssistantTurnPart[],
+  WeakMap<readonly UiMessage[], AssistantTurnSummary>
+>();
 
 /**
  * Share content facts between the transcript and composer without joining the
  * reply on a stream tick. A changed turn still scans references/metadata, not
- * old text. Key by the immutable parts snapshot, not a mutable "latest turn",
- * so deferred and retained panes can safely request older snapshots.
+ * old text. Key by the immutable parts (and hidden model-message) snapshot,
+ * not a mutable "latest turn", so deferred and retained panes can safely
+ * request older snapshots.
  */
 export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTurnSummary {
-  const cached = summaries.get(entry.parts);
+  const cached = entry.modelMessages
+    ? summariesWithModelMessages.get(entry.parts)?.get(entry.modelMessages)
+    : summaries.get(entry.parts);
   if (cached) return cached;
   const result: AssistantTurnSummary = {
     messages: [], tools: [], activityItems: [], toolItems: [], generatedImages: [],
@@ -125,7 +132,16 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
   const modelMessages = assistantTurnModelMessages(entry);
   for (const message of modelMessages) noteAssistantMetrics(message);
   result.usage = summarizeMessageUsage(modelMessages);
-  summaries.set(entry.parts, result);
+  if (entry.modelMessages) {
+    let byModelMessages = summariesWithModelMessages.get(entry.parts);
+    if (!byModelMessages) {
+      byModelMessages = new WeakMap();
+      summariesWithModelMessages.set(entry.parts, byModelMessages);
+    }
+    byModelMessages.set(entry.modelMessages, result);
+  } else {
+    summaries.set(entry.parts, result);
+  }
   return result;
 }
 

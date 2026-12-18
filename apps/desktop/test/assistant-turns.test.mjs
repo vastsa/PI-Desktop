@@ -626,3 +626,40 @@ test("legacy messages and delegates do not create extra root conversation bounda
   ]);
   assert.equal(entries.filter((entry) => entry.kind === "assistant-turn").length, 2);
 });
+
+test("reuseTranscriptEntries, rootTurnId, and compaction handle hidden metrics rows (#2999)", () => {
+  const placeholder = "[reasoning not retained for this turn]";
+  const u1 = { operationId: "op-1", aggregation: "operation", inputTokens: 10, outputTokens: 20, totalTokens: 30 };
+  const u2 = { operationId: "op-2", aggregation: "operation", inputTokens: 10, outputTokens: 40, totalTokens: 50 };
+  const h1 = message("h1", "assistant", "", { thinking: placeholder, turnId: "root-1", usage: u1, status: "complete" });
+  const a1 = message("a1", "assistant", "Done 1", { turnId: "root-1", status: "complete" });
+  const h2 = message("h2", "assistant", "", { thinking: placeholder, turnId: "root-2", usage: u2, status: "complete" });
+  const a2 = message("a2", "assistant", "Done 2", { turnId: "root-2", status: "complete" });
+
+  const first = buildTranscriptEntries([h1, a1, h2, a2]).entries;
+  assert.equal(first.length, 2);
+  assert.equal(assistantTurnUsage(first[0])?.outputTokens, 20);
+  assert.equal(assistantTurnUsage(first[1])?.outputTokens, 40);
+
+  // Unchanged hidden rows reuse exact entry identity.
+  const same = reuseTranscriptEntries(first, buildTranscriptEntries([h1, a1, h2, a2]).entries);
+  assert.equal(same, first);
+
+  // Updating a hidden row invalidates only its turn entry.
+  const h1Updated = { ...h1, usage: { ...u1, outputTokens: 25, totalTokens: 35 } };
+  const updated = reuseTranscriptEntries(first, buildTranscriptEntries([h1Updated, a1, h2, a2]).entries);
+  assert.notEqual(updated[0], first[0]);
+  assert.equal(updated[1], first[1]);
+  assert.equal(assistantTurnUsage(updated[0])?.outputTokens, 25);
+
+  // Compaction anchored on a hidden metrics row divides the turn cleanly.
+  const compacted = buildTranscriptEntries(
+    [h1, a2],
+    [mark("cp-hidden", "h1")],
+  ).entries;
+  assert.deepEqual(
+    compacted.map((entry) => entry.kind),
+    ["assistant-turn", "compaction", "assistant-turn"],
+  );
+  assert.equal(assistantTurnUsage(compacted[0])?.outputTokens, 20);
+});

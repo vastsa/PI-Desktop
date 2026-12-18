@@ -2326,8 +2326,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
   (D157).
 - Assistant meta: optional model badge under the answer, followed immediately
   by the turn usage capsule whenever that completed visual turn has usage. A
-  completed turn with only activity rows (reasoning or hosted search) and no
-  prose still shows the meta row, using the turn's latest model and usage. The
+  completed turn with only activity rows (reasoning or hosted search) or only
+  filtered-out assistant replies that recorded usage or timing (such as a
+  replay placeholder with empty text) and no prose still shows the meta row,
+  using the turn's latest model and usage. The
   capsule always shows the turn's average generation speed and compact total
   tokens. Hover for 100 ms or focus to inspect the exact total. A 160 ms
   entrance rises from the capsule, with its lower edge anchored 8 px above
@@ -2336,9 +2338,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Group read, uncached and written tokens under input. Use all three for the
   cache-share bar. Split output only when reasoning is known. Preserve reported
   zeroes. The total is `input + output + cacheRead + cacheWrite` summed
-  across the visual turn's assistant messages, including the reasoning-only
-  intermediate replies that render as activity rows rather than prose
-  (each message counted once); `output` already carries the
+  across the visual turn's assistant messages, including reasoning-only
+  intermediate replies rendered as activity rows and filtered-out assistant
+  replies carrying usage or timing (each message counted once); `output`
+  already carries the
   reasoning tokens, so `reasoningTokens` is never added again, and subagent
   spend is not included (D103). The model-call row is a click toggled
   disclosure: hover never expands it, and activation opens or closes it
