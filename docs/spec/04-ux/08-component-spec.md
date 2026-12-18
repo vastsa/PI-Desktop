@@ -3712,11 +3712,12 @@ reasoning-level control.
   label and error tooltip while preserving the saved preference. Applied state
   removes the indicator. Late ACKs cannot restore a finalized or different turn.
   Model changes remove stale deferred model fields so policy flushes cannot
-  overwrite the accepted selection. Capability
-  the selected model's catalog/binding levels whenever the session snapshot has
-  no usable thinking menu (`supportsReasoning: false`, a missing level list, or
-  an empty list), so changing a level during a turn cannot collapse the submenu
-  to Off-only. An active pending Plan or Goal approval still disables these
+  overwrite the accepted selection. An optimistic selection must not reuse
+  capabilities from the previous model. If the session snapshot has no usable
+  thinking menu (`supportsReasoning: false` or a missing or empty level list),
+  the Composer falls back to the thinking levels in the selected model's
+  catalog entry or binding. Changing a level during a turn must not collapse
+  the submenu to Off-only. An active pending Plan or Goal approval still disables these
   controls. Approval actions are the exception while awaiting approval. The
   Composer-left Agent/Plan/Goal chip is the sole mode
   control and opens the mode menu on click. The Composer-right

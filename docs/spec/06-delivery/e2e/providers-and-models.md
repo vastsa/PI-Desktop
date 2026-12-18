@@ -2,19 +2,27 @@
 
 ## E2E-MODEL-active-request-switch
 
-- **Preconditions:** Built Desktop with Pi 1.8.0 and a native Host supporting
-  paginated context restore, an isolated temporary home, data directory and
-  Chromium profile, an empty MCP/agent catalog, and a local HTTP simulated
-  provider. No installed user app or real provider credentials.
-- **Steps:** Submit through the real Composer. A returns a Bash tool call that
+- **Preconditions**: Build Desktop with the Pi dependencies pinned in
+  `pnpm-lock.yaml` and a native Host that supports paginated context restore.
+  Use an isolated temporary home, data directory and Chromium profile, an
+  empty MCP/agent catalog, and a simulated provider on localhost. Do not use
+  the installed app or real provider credentials.
+- **Steps**: Submit through the real Composer. A returns a Bash tool call that
   blocks at the fixture's loopback HTTP barrier. While that tool is running,
   open the actual model menu, select the provider section and B, and observe
   Queued. Release the tool; B must receive the original prompt, A's tool call,
   and its real result. Wait for completion and read durable session messages.
-- **Expected:** Exactly A then B, one tool execution, one durable turn, applied
+- **Expected**: Exactly A then B, one tool execution, one durable turn, applied
   status before completion, actual A/B message identities and 101/11 versus
   202/22 usage. Saved B persists; completion sends no extra request. Terminate
   and verify the owned process tree before deleting the successful profile.
+- **Specs linked**: [Session model binding](../../03-runtime/13-model-catalog-and-selection.md#4-session-model-binding),
+  [Agent runtime](../../03-runtime/02-agent-runtime.md),
+  [Composer controls](../../04-ux/08-component-spec.md), and the
+  [request-boundary switching ADR](../../../adr/desktop-request-boundary-model-switching.md).
+- **Acceptance criterion**: B (model configuration), C (sessions and streaming chat)
+- **Milestone**: M6+
+- **Status**: Automated
 - **Command:** `PI_DESKTOP_HOST_BIN=<built-host> node scripts/e2e-model-hot-switch.mjs`.
   `PI_SCRATCH_DIR` isolates temporary state; optional
   `PI_MODEL_SWITCH_EVIDENCE_DIR` retains the receipt and Desktop log.
