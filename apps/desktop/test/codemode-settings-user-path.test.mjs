@@ -83,7 +83,8 @@ window.codemodeSettingsProbe = async () => {
     toolName, id: "nested-" + index, toolCallId: "nested-" + index, role: "tool", nestedParentToolCallId: "script",
     toolArgs: { path: index + ".md", token: "hidden-argument" }, toolStatus: index === 3 ? "running" : "success",
   }));
-  useAppStore.setState({ activeSessionId: "probe", pendingPermissions: { probe: [{ nestedParentToolCallId: "script" }] } });
+  const pending = { probe: [{ nestedParentToolCallId: "script" }] };
+  useAppStore.setState({ activeSessionId: "probe", pendingPermissions: pending });
   const render = () => flushSync(() => rootNode.render(React.createElement(ScriptActivityRow, {
     message: script, calls, onUserInteraction() {},
   })));
@@ -92,22 +93,37 @@ window.codemodeSettingsProbe = async () => {
   const waiting = preview.includes("Awaiting approval") && preview.includes("Files changed: 1") &&
     !preview.includes("0.md") && !preview.includes("hidden-argument") && !preview.includes("<safe>") &&
     document.querySelectorAll(".script-preview").length === 3;
+  const toggle = () => flushSync(() => document.querySelector(".script-heading").click());
+  const heading = () => document.querySelector(".script-heading").textContent;
+  toggle();
+  const inspecting = heading().includes("Awaiting approval") && document.querySelectorAll("[data-message-id]").length === 5;
+  flushSync(() => useAppStore.setState({ pendingPermissions: {} }));
+  const approved = heading().includes("Running") && !heading().includes("Awaiting approval");
+  toggle();
+  flushSync(() => useAppStore.setState({ pendingPermissions: pending }));
   calls[3] = { ...calls[3], toolStatus: "error", toolResult: { details: { denied: true } } };
   script.toolStatus = "error";
   script.toolResult = { content: [{ type: "text", text: "partial result" }] };
   render();
   const denied = document.body.textContent.includes("Denied: 1") && !document.body.textContent.includes("Awaiting approval");
-  const toggle = () => flushSync(() => document.querySelector(".script-heading").click());
   toggle();
   const expanded = document.body.textContent.includes("<safe>") && !document.querySelector("safe") &&
     document.body.textContent.includes("partial result") && document.querySelectorAll("[data-message-id]").length === 5;
   toggle();
   const folded = !document.body.textContent.includes("partial result") && document.body.textContent.includes("Files changed: 1");
+  calls[3] = { ...calls[3], toolStatus: "running", toolResult: undefined };
+  script.toolStatus = "running";
+  script.toolResult = undefined;
+  render();
+  const pendingStop = heading().includes("Awaiting approval");
+  calls[3] = { ...calls[3], toolStatus: "error", toolResult: { details: { errorKind: "aborted" } } };
+  script.toolStatus = "error";
   script.toolResult = { details: { errorKind: "aborted" } };
   render();
-  const stopped = document.querySelector(".script-heading").textContent.includes("Stopped");
+  const stopped = pendingStop && heading().includes("Stopped") && heading().includes("Verify the outcome") &&
+    !heading().includes("Awaiting approval") && !heading().includes("Denied:");
   return {
-    waiting, denied, expanded, folded, stopped,
+    waiting, inspecting, approved, denied, expanded, folded, stopped,
     agentDefault, ptcSelected, legacyToggle: Boolean(legacyToggle), legacyDisabled,
     cacheOffByDefault, cacheOnAfterClick, cacheOffAfterSecondClick, writes,
   };
@@ -205,7 +221,7 @@ app.whenReady().then(async () => {
     const line = output.split(/\r?\n/).find((item) => item.startsWith("CODEMODE_SETTINGS_PROBE "));
     assert(line, output.slice(-6000));
     assert.deepEqual(JSON.parse(line.slice("CODEMODE_SETTINGS_PROBE ".length)), {
-      waiting: true, denied: true, expanded: true, folded: true, stopped: true,
+      waiting: true, inspecting: true, approved: true, denied: true, expanded: true, folded: true, stopped: true,
       keyboardExpanded: true,
       agentDefault: true,
       ptcSelected: true,

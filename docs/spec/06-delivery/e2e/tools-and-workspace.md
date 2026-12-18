@@ -3080,16 +3080,19 @@ session data is used.
      replace a saved MCP record during approval and retry with a fresh catalog.
   2. Run `node --test apps/desktop/test/codemode-settings-user-path.test.mjs`
      separately. Change defaults, disable legacy Agent scripts, inspect pending
-     and denied calls, expand and collapse the script, check Stop, then focus
-     the disclosure and expand it with Enter.
-  3. Run `node --test apps/desktop/test/plugin-execute-notification.test.mjs`
+     calls, expand the script while waiting, approve, deny and stop in separate
+     states, then focus the disclosure and expand it with Enter.
+  3. Run `node --test apps/desktop/test/plugin-execute-notification.test.mjs apps/desktop/test/plugin-tool-invocations.test.mjs`
      with a replaced registration, a different project, and plugin and MCP
-     notifications arriving after turn ownership changed.
+     notifications arriving after turn ownership changed. Stop while each
+     bound call is pending, then deliver a success or a cancellation error.
   4. Set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
      `node scripts/e2e-legacy-goal-migration.mjs` for upgrade and downgrade.
      Repeat with a v39 Host and check preservation of a context cache row.
      Include a damaged return snapshot alongside a healthy workflow. Restart
      and repeat the upgrade from an isolated copy of the v39 database backup.
+     Send two prompts to a saved custom `ptc` session after restart. Select
+     Agent, then explicitly select PTC, sending a prompt after each switch.
      Resume both a staged `ptc` and a workflow returning to `ptc` through
      Main, the new Host and a real offline sidecar after restart. Exercise
      both legacy script preference values, discover and directly invoke a
@@ -3136,9 +3139,11 @@ session data is used.
   Out-of-order children join a unique parent within the turn. Unmatched and
   ambiguous rows stay visible rather than hiding or misattributing operations.
   Enter exposes the code and sets `aria-expanded` on the focused button.
-  Disabling legacy scripts leaves the default unchanged. Stale approvals cannot
-  invoke replacements in either script path. In both modes the stale call
-  never reaches the MCP server; the fresh retry reaches it once.
+  Disabling legacy scripts leaves the default unchanged. Stop reaches the
+  plugin child's abort signal without stopping a sibling session. Bound plugin and MCP calls already in
+  flight settle once with `TOOL_TURN_CANCELLED` if Stop wins the race.
+  Stale approvals cannot invoke replacements in either script path. In both
+  modes the stale call never reaches the MCP server; the fresh retry reaches it once.
   A late bound call resolves once with `TOOL_TURN_CANCELLED`, not
   `TOOL_NOT_FOUND`. A catch block cannot run the fallback Write or start a
   model follow-up after cancellation. The next user turn still works.
@@ -3148,6 +3153,8 @@ session data is used.
   including JSON tasks imported after migration. The original JSON file is
   backed up unchanged. New PTC selections stay PTC. An old custom `ptc` keeps
   its direct tools without acquiring `codemode` from either preference value.
+  Both prompts retain the saved mode. After switching away, only an explicit
+  PTC selection enables the script-only surface with Agent scripts disabled.
   The direct plugin call retains its registration binding and turn identity
   through approval. The model receives the result but not the binding.
   A reserved file cannot be overwritten or reset. Old

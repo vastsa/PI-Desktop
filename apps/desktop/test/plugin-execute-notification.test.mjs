@@ -81,7 +81,7 @@ const TOOL_NAME = VALUE_BY_FIELD.toolName;
  * decide that question itself. `activeTurn` seeds the session's live turn;
  * leaving it out models a session whose turn has already ended.
  */
-function fixture({ activeTurn, registrations } = {}) {
+function fixture({ activeTurn, registrations, callMcp } = {}) {
   const calls = [];
   const invocations = [];
   const mcpInvocations = [];
@@ -129,7 +129,7 @@ function fixture({ activeTurn, registrations } = {}) {
       ],
       drainToasts: () => [],
     },
-    userMcp: { callTool: async (name) => { mcpInvocations.push(name); return null; } },
+    userMcp: { callTool: callMcp ?? (async (name) => { mcpInvocations.push(name); return null; }) },
     pluginActiveInProject: () => true,
     sendToRenderer() {},
     emitAgentEvent() {},
@@ -151,6 +151,7 @@ function fixture({ activeTurn, registrations } = {}) {
     calls,
     invocations,
     mcpInvocations,
+    stop: () => coordination.lockAbortReason(SESSION_ID, TURN_ID),
     notify: (method, params) => notification(method, params),
   };
 }
@@ -219,6 +220,27 @@ for (const mode of ["ptc", "agent"]) test(`${mode} scripts preserve cancellation
     assert.equal(resolved[0].params.content.error, `turn ${TURN_ID} is no longer dispatchable`);
     assert.deepEqual(harness.invocations, []);
     assert.deepEqual(harness.mcpInvocations, []);
+  }
+});
+
+for (const mode of ["ptc", "agent"]) test(`${mode} scripts discard plugin and MCP replies that race Stop`, async () => {
+  for (const toolName of [TOOL_NAME, "mcp_notes_echo"]) {
+    for (const outcome of ["success", "abort"]) {
+      const started = Promise.withResolvers();
+      const pending = Promise.withResolvers();
+      const execute = () => { started.resolve(); return pending.promise; };
+      const registration = { fullName: TOOL_NAME, pluginId: "demo", execute };
+      const harness = fixture({ activeTurn: TURN_ID, registrations: [registration], callMcp: execute });
+      const payload = { ...fullPayload(), mode, toolName, ptcBinding: toolBinding(registration, null, toolName) };
+      harness.notify("plugins.execute", payload);
+      await started.promise;
+      harness.stop();
+      assert.ok(!harness.calls.some(call => call.method === "plugins.resolveExecution"));
+      if (outcome === "success") pending.resolve({ delivered: true });
+      else pending.reject(Object.assign(new Error("cancelled"), { code: "PLUGIN_TOOL_ABORTED" }));
+      await setImmediate();
+      assertRefused(harness.calls.filter(call => call.method === "plugins.resolveExecution"), payload.executionId);
+    }
   }
 });
 

@@ -272,8 +272,10 @@ and the host's actual permission, scope and audit checks. No blanket approval.
 
 For a missing or stale registration Main returns `TOOL_NOT_FOUND`. If a bound
 plugin or MCP request arrives after its turn loses ownership, Main returns
-`TOOL_TURN_CANCELLED` on the original execution id without dispatch. The runtime
-stops the matching turn even if the script catches the error, marks the child
+`TOOL_TURN_CANCELLED` on the original execution id without dispatch. If the
+turn loses ownership during execution, wait for the handler to settle and
+return the same cancellation instead of forwarding its late result or error.
+The runtime stops the matching turn even if the script catches the error, marks the child
 cancelled and leaves a later turn alone. This applies to both script modes.
 
 Changing the runtime mode or its definition cancels an active script and its

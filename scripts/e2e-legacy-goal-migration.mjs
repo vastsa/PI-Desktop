@@ -62,7 +62,7 @@ async function approveLegacyPlugin(host, child, sessionId, turnId, tool) {
   await host.call("plugins.resolveExecution", { executionId: execution.executionId, ok: true, content: { delivered: true } });
 }
 
-async function resumeLegacyRuns(host, scenario, workspace, runs) {
+async function resumeLegacyRuns(host, scenario, workspace, runs, legacySessionId) {
   register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
   const { createModeRunCoordinator } = await import("../apps/desktop/electron/main/runtime/mode-runs.ts");
   const { toSidecarModeDefinition } = await import("../apps/desktop/electron/main/runtime/mode-sidecar-definition.ts");
@@ -122,6 +122,30 @@ async function resumeLegacyRuns(host, scenario, workspace, runs) {
       await endTurn(host, turnId);
       await coordinator.settleTurn(sessionId, turnId, { reason: "completed" });
     }
+    for (const selection of [null, null, "agent", "ptc"]) {
+      const sessionId = legacySessionId;
+      if (selection) await host.call("session.configure", { id: sessionId, mode: selection });
+      const { session } = await host.call("session.get", { id: sessionId });
+      assert.equal(session.mode, selection ?? "ptc");
+      const turnId = await beginTurn(host, sessionId);
+      const content = "Check the current mode";
+      const prepared = await coordinator.prepareTurn({ sessionId, turnId, sessionMode: session.mode, content, origin: "user" });
+      const modeDefinition = prepared && toSidecarModeDefinition(prepared.definition);
+      assert.equal(modeDefinition?.legacyPtc, selection ? undefined : true);
+      const userMessageId = `user-${turnId}`;
+      await host.call("session.appendMessage", { sessionId, turnId,
+        message: { id: userMessageId, role: "user", content, createdAt: new Date().toISOString() } });
+      const before = provider.requests.length;
+      await child.call("agent.prompt", { sessionId, turnId, userMessageId, content, mode: session.mode, modeDefinition,
+        provider: providerConfig(provider.baseUrl), projectPath: workspace, commandShell: shell, thinkingLevel: "off", codemodeEnabled: false });
+      await child.waitFor(() => child.events.some(row => row.turnId === turnId && row.event.type === "agent_end"), "legacy mode switch");
+      provider.check();
+      assert.equal(provider.requests.length, before + 1);
+      const tools = provider.requests.at(-1).tools.map(tool => tool.name);
+      assert.equal(tools.includes("codemode"), selection === "ptc");
+      assert.equal(tools.includes("Read"), selection !== "ptc");
+      await endTurn(host, turnId);
+    }
   } finally {
     await child?.stop();
     await provider.close();
@@ -147,6 +171,7 @@ if (legacyBinary) {
     const old = (await legacy.call("session.create", { mode: "ptc" })).session;
     const saved = { ...modeSnapshot, id: "ptc", permission: "contract", stages: [], prompt: "Review only." };
     const custom = (await legacy.call("session.create", { mode: "ptc", modeSnapshot: saved })).session;
+    const switching = (await legacy.call("session.create", { projectPath: workspace, mode: "ptc", modeSnapshot: saved })).session;
     const staged = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, id: "ptc" });
     const stagedOptOut = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, id: "ptc" });
     const returning = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, returnTo: "ptc" });
@@ -198,7 +223,7 @@ if (legacyBinary) {
       { original: staged, codemodeEnabled: true },
       { original: stagedOptOut, codemodeEnabled: false },
       { original: returning, codemodeEnabled: true },
-    ]);
+    ], switching.id);
     const { createScheduledRuntime } = await import("../apps/desktop/electron/main/runtime/scheduled.ts");
     const importer = createScheduledRuntime({
       dataDir: data, getHost: () => current,

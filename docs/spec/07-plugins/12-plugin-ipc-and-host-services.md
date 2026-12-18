@@ -395,7 +395,11 @@ permission gate and result envelope stay in host-core:
    be matched against the `session:turnEnded` event.
 3. For PTC and bound Agent script calls, Main checks the turn, project and
    registration binding again after approval. A replaced registration fails
-   without invoking the new handler. Plugin handlers receive Agent policy,
+   without invoking the new handler. Stop cancels session tool invocations;
+   the plugin process exposes cancellation through the handler's `ctx.signal`.
+   Main checks turn ownership again when a bound plugin or MCP call settles.
+   A late reply becomes `TOOL_TURN_CANCELLED`, not a result for the script.
+   This cannot undo a side effect already performed. Plugin handlers receive Agent policy,
    not the binding. Contract
    calls without `planSafeActions` fail at the host policy gate.
    Admitted calls carry mode and the allowed actions; the desktop plugin runner

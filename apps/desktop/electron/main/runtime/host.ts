@@ -324,6 +324,9 @@ export function createHostRuntime({
             };
           }
         }
+        if (bound && !isTurnDispatchable(q.sessionId ?? "", q.turnId)) {
+          payload = cancelledTurn();
+        }
         logger.app("plugin", "info", "plugin tool executed", {
           toolCallId: q.toolCallId,
           pluginId: tool?.pluginId,
