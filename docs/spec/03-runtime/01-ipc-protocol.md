@@ -25,6 +25,16 @@ or recursive snapshots. History retains their absolute paths without reading
 contents or granting access. Other clipboard text is never read by this channel.
 
 
+### Private renderer health port
+
+After each main-window load, Main transfers a fresh `MessagePort` to the
+isolated preload via `pi-desktop/window/event/renderer-health`. The port is
+not exposed through `window.piDesktop` or forwarded to page scripts. Main
+sends a numeric probe ID; preload returns `{id, phase}` with `alive` and then
+`frame` at the next animation frame, or `hidden` while occluded. Main ignores
+malformed and stale responses. A reply cannot request a reload. No public
+invoke, plugin capability, or Host RPC is added.
+
 ## 1. Goal
 
 Define a stable contract between the renderer and main.
@@ -829,10 +839,10 @@ labels it as a failed summary, never as a summary of N tokens). The record itsel
 far larger than an event should be — and is instead read from
 `SessionDetail.compactions` on session open or fork.
 
-Automatic summary failures may still produce a successful lifecycle event with
-`fallback: "retained_tail"`; this means a durable, aggressively bounded tail
-checkpoint was installed and the run may continue with reduced historical
-context. Manual compaction never silently falls back.
+`fallback: "retained_tail"` is retained for older events and persisted marks.
+New automatic and manual checkpoint failures produce `compaction_end` with
+`ok: false`, no new mark and no continuation on reduced or unchanged history.
+An ordinary plugin projection is request-only and emits no checkpoint mark.
 
 Provider `error` events may include bounded diagnostic fields in
 `AppError.details`: `phase` (`request` or `stream`), `providerStatus`,
@@ -1309,7 +1319,10 @@ streamed stdout/stderr events. A v7 or older host, and any incompatible v8
 peer, must fail the handshake so a desktop cannot display Plan while silently
 losing the artifact, queue, shell, or policy boundary.
 `pi-desktop/agent/compact` and `session.appendCompaction` remain part of the v9
-contract. The Goal contract is additive inside v9 (**D198**): `kind` is optional
+contract. A manual plugin checkpoint can include a separate `strategyState`
+argument (`pluginId`, `strategyId`, `history`, `revision`, optional `values`).
+The outer `sessionId` owns both operations. Absence of `values` means validate
+only. Native checkpoints omit the argument. The Goal contract is additive inside v9 (**D198**): `kind` is optional
 on the wire and absent means `plan`, so a peer that predates Goal keeps working
 and simply never negotiates one.
 
@@ -1321,6 +1334,12 @@ of silently discarding these fields.
 same normalized `AppError` carried by the lifecycle `error` event to the
 assistant message before `message_end`. Error messages persist with the
 transcript but are excluded from restored model context.
+
+An atomic `MessageUsage` may carry `modelCall: { durationMs: number;
+firstTokenMs?: number; stopReason?: "stop" | "length" | "toolUse" | "error" |
+"aborted" | "deferred" }`. Milliseconds are nonnegative, measured from dispatch.
+Aggregates keep observations on `operations[]`, not on a synthetic combined call.
+Missing observations are not zeroes. This is additive, with no new RPC or event.
 
 The context inspector consumes additive usage and timing signals. `MessageUsage`
 is the provider-reported assistant usage and `responseDurationMs` is the
@@ -1975,11 +1994,18 @@ overrides. These records are independent from plugin `ActivationScope`.
 ## 13. Command Palette API
 
 - `commandPalette/search(query)`
-- `commandPalette/execute(commandId)`
+- `commandPalette/execute(commandId, owner?)`
 
 Command sources:
 - Built-in commands
 - Plugin contributes.commands
+
+Ordinary palette calls omit `owner`. Plugin commands still require an active
+plugin in the current project. A host-rendered slot passes `{ pluginId, slotId }`
+as an additional ownership check, not a permission grant. Main rejects malformed
+owners, built-in or extension targets, stale plugin instances, and commands
+not owned by the active plugin and declared by that slot. The slot passes no
+message, session, draft or DOM data. See the [plugin IPC contract](../07-plugins/12-plugin-ipc-and-host-services.md#plugin-domain).
 
 ## 13a. Work Panel APIs
 

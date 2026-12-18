@@ -10,6 +10,9 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const transcript = await import("../src/lib/session-transcript.ts");
 const safety = await import("../src/lib/remote-session-safety.ts");
 const recentSettings = await import("../src/lib/sidebar-recent-sessions-settings.ts");
+const retiredSettings = await import("../src/lib/retired-settings.ts");
+const transcriptDisplayMode = await import("../src/lib/transcript-display-mode.ts");
+const archiveSettings = await import("../src/lib/session-auto-archive.ts");
 const permissions = await import("../src/lib/pending-permissions.ts");
 const smartStop = await import("../src/lib/composer-smart-stop.ts");
 function load(relative, imports, globals = {}) {
@@ -168,8 +171,10 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
     : { ok: true, deleted: true, deletedCount: 2, retracted: true, removedCount: 1 });
   let bridge;
   const shared = { ErrorCodes, IPC, IPC_WHITELIST };
+  const rendererHealth = load("../electron/shared/renderer-health.ts", {});
   load("../electron/preload/index.ts", {
-    electron: { contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } }, webUtils: {}, ipcRenderer: { invoke: async (channel, input) => {
+    "../shared/renderer-health": rendererHealth,
+    electron: { contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } }, webUtils: {}, ipcRenderer: { on(channel) { assert.equal(channel, rendererHealth.RENDERER_HEALTH_PORT); }, invoke: async (channel, input) => {
       wire.push(JSON.stringify({ channel, input }));
       const key = Object.keys(IPC.invoke).find((key) => IPC.invoke[key] === channel);
       assert.ok(["sessionDeleteMessage", "sessionRetractPendingPrompt", "sessionActivateRevision"].includes(key));
@@ -180,7 +185,11 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
   });
   const { api } = load("../src/lib/api.ts", {
     "@pi-desktop/shared": shared, "./plan-history": {}, "./remote-session-safety": safety,
+    "./composer-suggestion-message": load("../src/lib/composer-suggestion-message.ts", {}),
     "./sidebar-recent-sessions-settings.ts": recentSettings,
+    "./retired-settings.ts": retiredSettings,
+    "./transcript-display-mode.ts": transcriptDisplayMode,
+    "./session-auto-archive.ts": archiveSettings,
     "./remote-ipc-safety": { guardRemoteInvocation() {} },
     "./plugin-view-api": load("../src/lib/plugin-view-api.ts", { "@pi-desktop/shared": shared }),
   }, { window: { piDesktop: bridge } });

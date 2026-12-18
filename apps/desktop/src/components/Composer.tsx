@@ -1,4 +1,4 @@
-import { isRemoteSession, sessionAllows } from "../lib/remote-session-safety";
+import { isRemoteSession, sessionAllows, usesRemoteWorkspace } from "../lib/remote-session-safety";
 import { inheritedSessionModelBinding } from "../lib/session-model";
 import {
   useEffect,
@@ -38,7 +38,8 @@ import { AskToolCard } from "./AskToolCard";
 import { PlanApprovalBar } from "./PlanApprovalBar";
 import { TaskDock } from "./TaskDock";
 import { ModeRunStatusBar } from "../features/modes/ModeRunStatusBar";
-import { GoalBar } from "../features/goals/GoalBar";
+import { useSessionModeRun } from "../features/modes/use-session-mode-run";
+import { GoalBar, useSessionGoal } from "../features/goals/GoalBar";
 import {
   COMPOSER_MAX_VISIBLE_ROWS,
   COMPOSER_MIN_HEIGHT_PX,
@@ -105,6 +106,8 @@ export function Composer({
   );
   const sessions = useAppStore((s) => s.sessions);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
+  const durableGoal = useSessionGoal(activeSessionId);
+  const activeModeRun = useSessionModeRun(activeSessionId);
   const activeSessionSummary = sessions.find(
     (session) => session.id === activeSessionId,
   );
@@ -125,6 +128,7 @@ export function Composer({
     nativeSession && activeSessionSummary.capabilities?.canPrompt !== true;
   const nativeInputBlocked = nativeReadOnly || !promptAllowed || ((nativeSession || remoteSession) && isRunning);
   const localWorkspacePath = useAppStore((s) => s.workspace?.path ?? "");
+  const workspaceRemote = useAppStore((s) => Boolean(s.workspace?.remote));
   const workspacePath = remoteSession ? "" : localWorkspacePath;
   const providers = useAppStore((s) => s.providers);
   const providerModels = useAppStore((s) => s.providerModels);
@@ -234,6 +238,7 @@ export function Composer({
     activeSessionId,
     draftKey,
     largePasteThreshold,
+    largePasteAsFile: !usesRemoteWorkspace(activeSessionSummary, activeSessionId, workspaceRemote),
     t,
     draft: {
       ref,
@@ -249,6 +254,7 @@ export function Composer({
     dropTargetActive,
     droppedDirectories,
     pickAndAttach,
+    copySelection,
     pasteClipboardFiles,
     onComposerDragEnter,
     onComposerDragOver,
@@ -276,9 +282,13 @@ export function Composer({
   };
   const waitingForFirstResponse =
     isRunning && agentStatus?.activity?.phase === "waiting-model";
+  // A plugin suggestion takes the place of ordinary guidance (ADR 0333).
+  const pluginSuggestion = useComposerSuggestion();
+  const suggestion = approvalPending ? null : pluginSuggestion;
   const composerPlaceholder = useComposerPlaceholder({
     activeSessionId,
     running: isRunning,
+    allowIdleRotation: value.length === 0 && !composing && !revisionPlan && !suggestion,
     messages: liveMessages,
     waitingForFirstResponse,
   });
@@ -568,9 +578,6 @@ export function Composer({
 
   // Plugin draft and attachment actions reach this composer while it takes input.
   usePluginComposerBridge({ ...draft, inputBlocked: inputBlocked || approvalPending, enabled: localToolsAllowed });
-  // A plugin may have offered one line for this empty draft; it shows in the
-  // placeholder layer and `Tab` takes it (ADR 0333).
-  const suggestion = useComposerSuggestion();
 
   // Keep the transcript's bottom reserve in sync with the composer's real
   // height (it grows with multi-line input) so the last message sits just
@@ -609,8 +616,8 @@ export function Composer({
         {activeSessionId && localToolsAllowed ? <TaskDock sessionId={activeSessionId} /> : null}
         {/* The durable goal sits above the run that carries it: the goal is the
             longer-lived thing, the run reports on this execution of it. */}
-        {activeSessionId ? <GoalBar sessionId={activeSessionId} /> : null}
-        {activeSessionId ? <ModeRunStatusBar sessionId={activeSessionId} /> : null}
+        {activeSessionId ? <GoalBar sessionId={activeSessionId} currentRun={activeModeRun} /> : null}
+        {activeSessionId && (!durableGoal || activeModeRun?.modeId !== "goal") ? <ModeRunStatusBar sessionId={activeSessionId} /> : null}
         {planCheckpoint?.status === "pending" ? (
           <PlanApprovalBar proposal={planCheckpoint} />
         ) : null}
@@ -667,7 +674,8 @@ export function Composer({
             enterToSend={enterToSend}
             runActive={runActive}
             composerAc={completions.ac}
-            suggestion={approvalPending ? null : suggestion}
+            suggestion={suggestion}
+            onCopy={copySelection}
             onPaste={pasteClipboardFiles}
             onAcceptCompletion={completions.acceptCompletion}
             onSubmit={(steering) => void submitFromComposer(steering)}

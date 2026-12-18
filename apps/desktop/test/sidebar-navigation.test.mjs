@@ -8,6 +8,7 @@ const sidebarSource = await readFile(
   new URL("../src/components/Sidebar.tsx", import.meta.url),
   "utf8",
 );
+const rowSource = await readFile(new URL("../src/components/SidebarSessionRow.tsx", import.meta.url), "utf8");
 // The Recent sessions section is its own component; read both as one surface.
 const recentSessionsSectionSource = await readFile(
   new URL("../src/components/SidebarRecentSessionsSection.tsx", import.meta.url),
@@ -55,7 +56,7 @@ test("home sidebar exposes only the supported destination entries", async () => 
   );
   assert.match(primary, /t\("nav\.pluginMarket"\)/);
   assert.match(primary, /usePluginBrowseState\.getState\(\)\.setTab\("market"\)/);
-  assert.match(primary, /settings\?\.scheduledTasksEnabled !== false/);
+  assert.match(primary, /sidebarModuleVisible\(modules, "scheduled"\)/);
   assert.doesNotMatch(sidebarSource + navigationSource, /data-nav="projects"/);
   assert.doesNotMatch(sidebarSource + navigationSource, /t\("nav\.scheduled"\)/);
 });
@@ -172,16 +173,10 @@ test("Recent project labels keep their width ahead of long session titles", () =
   const recentRows = sidebarSource.match(
     /renderSessionRows\(visibleRecentSessions, \{[^}]*\}\)/,
   )?.[0] ?? "";
-  const rowClass = sidebarSource.match(
-    /className=\{`thread-item \$\{active[\s\S]*?\n        data-sidebar-session-row/,
-  )?.[0] ?? "";
-  const projectLabel = sidebarSource.match(
-    /<span\s+className="thread-item-project"\s+title=\{options\?\.recent && normalizedProjectPath \? owningProject : undefined\}/,
-  )?.[0] ?? "";
-
   assert.match(recentRows, /recent:\s*true/);
-  assert.match(rowClass, /options\?\.recent && normalizedProjectPath/);
-  assert.match(projectLabel, /title=\{options\?\.recent && normalizedProjectPath \? owningProject : undefined\}/);
+  assert.match(sidebarSource, /recentProject=\{Boolean\(options\.recent && normalizedProjectPath\)\}/);
+  assert.match(rowSource, /recentProject \? "recent-project-session"/);
+  assert.match(rowSource, /className="thread-item-project" title=\{recentProject \? owningProject : undefined\}/);
   assert.match(
     globalStyles,
     /\.thread-item\.recent-project-session \.thread-item-project\s*\{[^}]*flex:\s*0 0 auto;/,
@@ -375,11 +370,7 @@ test("sidebar row menus omit project reassignment and switching actions", () => 
 });
 
 test("session title buttons use hover cards without native title tooltips", () => {
-  const sessionMainStart = sidebarSource.indexOf('className="thread-item-main"');
-  const sessionMainEnd = sidebarSource.indexOf(">\n          {sessionPinned", sessionMainStart);
-  const sessionMain = sessionMainStart >= 0 && sessionMainEnd >= 0
-    ? sidebarSource.slice(sessionMainStart, sessionMainEnd)
-    : "";
+  const sessionMain = rowSource.match(/className="thread-item-main"[\s\S]*?\n\s*>/)?.[0] ?? "";
 
   assert.match(sessionMain, /showSessionHoverCard\(/);
   assert.doesNotMatch(sessionMain, /\btitle=\{/);
@@ -443,7 +434,7 @@ test("hidden row actions stay out of the row's click path", () => {
   // The row itself stays clickable where the hidden control used to swallow
   // the click, and spelled-out controls never double-fire the row.
   assert.match(sidebarSource, /if \(target\?\.closest\("button, \[data-action\]"\)\) return;/);
-  assert.match(sidebarSource, /className=\{`thread-item[\s\S]*?onClick=\{\(event\) => \{/);
+  assert.match(rowSource, /onClick=\{event => \{[\s\S]*?target\.closest\("button, \[data-action\]"\)/);
 });
 
 test("a blurred window releases latched row hover and actions", () => {

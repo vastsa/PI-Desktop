@@ -33,7 +33,7 @@ destination, chat as the home surface, tools and permissions inline.
   **Sessions** section with new-session and sort actions, retained open-project
   groups under a following **Projects** section with a persistent new-project
   action. Above the lists, three labelled primary rows: **New task**,
-  **Scheduled** (hidden while scheduled tasks are disabled) and **Plugin
+  **Scheduled** (unless hidden in Sidebar modules) and **Plugin
   market** (opens the Extensions page on its Market tab; activating it again
   while Extensions is active performs one Back step). The footer holds only a
   labelled **Settings** entry (opens the Settings dialog) on the left and the
@@ -247,27 +247,11 @@ destination, chat as the home surface, tools and permissions inline.
 - **Running activity**: a project group whose sessions have live work marks
   that fact on its *header*, because a collapsed group folds its body to a
   zero-height `inert` region and would otherwise hide every row-level status
-  dot exactly when the answer is most useful. Two independent affordances
-  share one amber `--ds-warning` vocabulary (a pending permission keeps the
-  purple `--ds-purple` used by the conversation row):
-  - a **count badge** after the project name, showing running and
-    permission-waiting counts as separate capsules so the two figures are
-    never read as one number;
-  - an **activity rail**: a 2px track down the group's left edge with a
-    travelling pulse, spanning the opened conversation list and shrinking to
-    the header while the group is collapsed. It also carries the counts while
-    the badge is switched off; with both affordances on the badge owns the
-    figures and the rail stays a pure track, so one count is never printed
-    twice for the same group.
-  Remote host groups carry the same pair. Settings → Appearance → Sidebar owns
-  one master switch (`AppSettings.sidebarRunningIndicators`) gating two
-  sub-switches (`sidebarRunningBadge`, `sidebarRunningRail`). When unset, the
-  master and Count badge resolve on while Activity rail resolves off; explicit
-  saved values remain authoritative. The master gates both affordances, and
-  turning it off leaves the saved sub-switch choices intact. No settings
-  migration is required.
-  Motion is decoration only: `prefers-reduced-motion` keeps both static
-  shapes legible with the animation removed.
+  dot. Both local and remote headers show running and permission-waiting
+  counts separately. The master switch (`sidebarRunningIndicators`) gates
+  the indicator; `sidebarRunningBadge` chooses a count badge or compact
+  figures instead. Both default on. Neither presentation draws a track down
+  the project group. Reduced motion keeps the counts static.
 - **Project actions**: open folder reveals the primary project directory; Edit
   project changes the host-owned logical group name and adjusts eligible
   non-primary roots (keeping renderer metadata in sync); pin/unpin changes
@@ -337,10 +321,9 @@ invalidates pending editor options, the next normal page poll replaces that
 read without closing the editor or waiting for the old request to settle.
 A replacement failure exposes the existing Retry action.
 
-Settings → Behavior → Execution → Scheduled tasks controls this feature, on by default
-(`scheduledTasksEnabled` absent or true). Off hides the sidebar Scheduled row and search page
-entries and prevents new runs without deleting tasks or run history. The
-settings switch remains searchable so the feature can be re-enabled.
+Settings → Appearance → Sidebar modules → Scheduled controls the sidebar
+and search page entries. Hiding them does not pause tasks, change run history
+or disable Agent tools. Pause individual tasks to stop automatic runs.
 
 A task column beside the selected task's page, with an explicit create/edit form, a cadence dropdown, time,
 next occurrence, saved project, per-task permission/model selection, a per-task conversation mode (a new conversation per run, or one conversation every run continues), pause/resume and delete confirmation. Hourly
@@ -530,6 +513,16 @@ shared capability contract:
   newer `updatedAt`; other empty rows keep their ordinary updated-time
   position. Repeated clicks therefore keep one empty slot per target group; an
   empty slot remains persisted until the user deletes or archives it.
+- An unsent New Task follows a project switch: while the active session is an
+  empty conversation with nothing sent (no durable or live messages, no running
+  turn, no submitted draft, not archived, not an isolated worktree, not remote
+  or native), switching projects moves that same session into the opened
+  project — or out to Temporary — instead of creating or selecting another
+  slot. Every switch path (sidebar project row, empty-home switcher, project
+  row `+`, topbar move menu, Temporary) keeps that one session and the
+  composer draft keyed by its id, however many switches happen. Once a message
+  is sent, the conversation belongs to the project it was written in and the
+  next switch resolves the target group's slot as above.
 - The conversation topbar's project crumb (or a "Temporary chat" crumb for a
   temporary session) opens a menu that moves an idle local conversation into
   another open project or out of any project. Running, remote, native, and

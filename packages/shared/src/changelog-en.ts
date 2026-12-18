@@ -5,6 +5,12 @@ export const enEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "If you turned off scheduled tasks globally, enabled tasks resume after the update. Hiding them in the sidebar does not stop them. Pause each task you want to stop.",
+      "Choose pi-desktop or Codex-style compression for all conversations, or select a strategy from a trusted plugin.",
+      "Hover over a reply’s usage to see cache, output and model call details. The context panel now compares the last request, this turn and the full session.",
+      "In Settings → Behavior, choose whether to archive inactive sessions after 7, 14, or 30 days. Large sidebars also update more efficiently.",
+      "If the window freezes, choose Reload interface in the prompt or tray menu to keep running tasks going without restarting the app.",
+      "Local Review highlights code syntax in recorded diffs and follows the light or dark theme.",
       "Computer use now works on Windows through UI Automation, falling back to real mouse and keyboard input when a control offers no accessibility action.",
       "Click an image in a conversation to view it in a lightbox over the chat: step through that message's images, zoom with pinch or the zoom controls, and drag or scroll to pan.",
       "Agents can show screenshots and saved images inline in the conversation instead of only linking to the file.",
@@ -19,6 +25,7 @@ export const enEntries: ChangelogEntry[] = [
       "The Pi runtime is updated to 1.10.0: more temporary provider errors are retried automatically, and OpenRouter image models use the endpoint each one is served on.",
       "Choose GPT-6.3 Astra on OpenAI API and ChatGPT accounts that offer it.",
       "Codemode scripts can use api() to look up the tools and arguments available in the current session.",
+      "Plugins can show simple chat controls without loading custom UI code, and load richer components only when needed.",
     ],
   },
   {

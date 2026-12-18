@@ -41,8 +41,9 @@ export type ComposerInputProps = {
    * when nothing else claims those keys.
    */
   suggestion?: ComposerSuggestionView | null;
+  onCopy: (event: ClipboardEvent<HTMLDivElement>) => void;
   onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
-  onAcceptCompletion: (index: number) => void;
+  onAcceptCompletion: (index: number, browse?: boolean) => void;
   onSubmit: (steering?: boolean) => void;
   onInsertNewline: () => void;
   onInput: (source: string, caret: number, composing: boolean) => void;
@@ -78,6 +79,7 @@ export function ComposerInput({
   runActive,
   composerAc,
   suggestion = null,
+  onCopy,
   onPaste,
   onAcceptCompletion,
   onSubmit,
@@ -136,6 +138,7 @@ export function ComposerInput({
           autoCorrect="off"
           autoCapitalize="off"
           translate="no"
+          onCopy={onCopy}
           onPaste={onPaste}
           onInput={(event) => {
             const element = event.currentTarget;
@@ -185,7 +188,7 @@ export function ComposerInput({
               }
               if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
                 event.preventDefault();
-                onAcceptCompletion(composerAc.highlight);
+                onAcceptCompletion(composerAc.highlight, event.key === "Tab");
                 return;
               }
             }
@@ -241,7 +244,9 @@ export function ComposerInput({
             <span className="composer-placeholder composer-placeholder-suggestion">
               <span className="composer-suggestion-text" aria-hidden="true">{suggestion.text}</span>
               <span className="composer-suggestion-hint" aria-hidden="true">{suggestion.hint}</span>
-              {navigation ? (
+              {navigation?.inlineButtons === false ? (
+                <span className="composer-suggestion-position" aria-hidden="true">{navigation.position}</span>
+              ) : navigation ? (
                 <span
                   className="composer-suggestion-navigation"
                   onKeyDown={(event) => {

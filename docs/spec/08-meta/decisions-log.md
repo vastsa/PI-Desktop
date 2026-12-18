@@ -376,7 +376,7 @@ Gold source: local Codex electron captures; latest row wins where rows conflict.
 | D369 | Effective subagent thinking metadata | *(amended by D395)* **Subagent results and lifecycle snapshots carry the effective `modelId` and `thinkingLevel`, and delegation surfaces show the raw canonical non-`off` level.** | Cards need the level actually sent. See ADR 0202, ADR 0221. |
 
 | D395 | Canonical thinking-level values in the UI | **Amend D369 / ADR 0202: composer, model configuration, and delegation surfaces render canonical thinking-level values directly instead of translating them, and the locale entries are removed.** | Levels are protocol values, not locale strings. See ADR 0221, ADR 0202. |
-| D445 | Compaction summary retries and is right-sized before retained-tail recovery | **Amend ADR 0049 / D203: the summary request retries a bounded policy, is sized by the serialized prompt, and tries one reduced input before falling back.** | Six of ten checkpoints were a 112-token notice. See ADR 0282, ADR 0049. |
+| D445 | Compaction summary retries and sizing | **The summary uses bounded retries and serialized prompt sizing. The subsequent fallback is superseded by [global context strategies](../../adr/global-context-strategies.md).** | Six of ten checkpoints were a 112-token notice. See ADR 0282, ADR 0049. |
 
 ## N. Notification decisions
 
@@ -467,6 +467,8 @@ section mirrors only marketplace/catalog items still blocking nothing.
 | D684 | One settings destination owns one subject | **Amend D143 / D166 / D678: the Settings rail is fifteen single-subject destinations in four clusters, retiring `general` and `ai` into Appearance, Conversation, Behavior, and System.** | Two destinations had become mixed landing places. See ADR 0345. |
 | D685 | Composer model picker: text rail and segmented reasoning | **Amend D458: the reasoning control in the combined Composer model menu is a segmented track with a raised pill under the selected level, placed in the menu footer, instead of a rail with track dots. The native range input, its column geometry, latest-wins commits and keyboard ownership are unchanged. The model list uses a text-only source rail with one sliding marker; Escape clears a typed search before closing the menu. Renderer only. See `04-ux/08-component-spec.md` and E2E-050.** | The dot rail and colored source tiles read heavy next to compact model rows; a segmented pill and a text rail match the rest of the menu chrome. |
 | D690 | Differing spellings of one tool argument are rejected | **Amend D273: when a `Read`/`Write`/`Edit`/`BrowserPreview`/`Glob`/`Grep` call names one argument under several accepted spellings with different values, the runtime fails it with `INVALID_ARGUMENT` before execution and quotes every value; identical values still fold to one. The canonical name no longer silently wins. Runtime only: no IPC, storage, host-protocol, or schema change.** | Issue #2552: calls stored `path` with conversational junk (`Wizard.tsx here?`, `Wizard.tsx:{`) beside a clean `file_path`. Canonical-wins ran the junk path every time, and host-core never saw the clean value. Picking either spelling is a guess; naming both lets the next call send one. |
+| D692 | Preview program for test builds | **Amend D120 / D628: Settings → Info offers a preview program instead of a channel selector. Joining is a consent gate — test builds arrive first, they share local data with the release version, and a migrated data set cannot be rolled back — and it persists a per-install `updateChannel` of `beta`; leaving restores `stable` and stops future test builds. `stable` keeps `allowPrerelease = false` and GitHub's latest published release; `beta` sets `allowPrerelease = true` with an explicit `beta` provider channel. Both force `allowDowngrade = false`, because electron-updater's channel setter enables downgrades and Host data does not migrate backwards. Issue #2846.** | Preview users could only reach test builds by downloading from GitHub Releases, and an earlier decision froze one hard-coded stable rule. A bare channel dropdown buried the shared-data risk in a selection instead of naming it. |
+| D693 | Draft nodes read by type, not by icon alone | **The composer's and the transcript's node tag is an outline tag: 21px tall, 6px corners, a 5% fill and an inset 1px ring at 42% of the node's kind hue, a hue-coloured badge of at least 16px (it widens for a three-letter monogram), a 12px medium label and a 15px remove button. Hover raises the ring to 74% and the label to primary ink; keyboard focus (not a pointer click), and a keyboard-focused remove button, draw a 2px ring at 55% of the same hue; the remove button's hover/focus fill is 18% of the hue. Ten paired `--ds-chip-hue-*` tokens (code, document, folder, media, skill, subagent, session, archive, sheet, plugin) carry dark `#38bdf8` / `#94a3b8` / `#f5b642` / `#f472b6` / `#a78bfa` / `#fb923c` / `#34d399` / `#d4a373` / `#4ade80` / `#e2e8f0` and light `#0369a1` / `#475569` / `#b45309` / `#be185d` / `#6d28d9` / `#c2410c` / `#047857` / `#92400e` / `#15803d` / `#334155`; images, audio and video share the media hue, unknown documents share the document hue, and the plugin mark no longer rides the accent tint. A file wears its extension monogram (`TS`, `MD`, `ZIP`: first three letters of a one-to-four-letter extension, else its family glyph), painted from `data-mono` as generated content rather than a text node so copy never carries the badge, and identity nodes keep their glyph; in the draft, a positioned reference keeps its `(start:end)` suffix as a dimmer mono run, while a sent chip is the leaf name only. Renderer only: no IPC, host-protocol, persistence or plugin contract change. The composer and the transcript share one classifier and monogram helper (`lib/chat-node-kind`), so a reference keeps its family, hue and badge before and after send wherever the sent message can classify it (leaf extension, image extensions included, or an attachment's kind/MIME); a bare `@path` sent without a MIME type falls back to the document family when no extension can classify the name. A folder reference keeps its two-line `DirectoryReferenceCard` above the draft and the message text, marked `data-kind="dir"` and painted with the same outline states in the folder hue. Issue #2978. See E2E-180.** | A draft mixing a range reference, a skill, a subagent, a screenshot, a folder and a session read as one neutral tile, so only tiny 13px glyphs told the types apart; a fixed hue per kind lets the type be read before the label is. |
 
 ## R. Decision rules going forward
 
@@ -1129,7 +1131,15 @@ See ADR 0048.
 - Mutation recovery is finite: one unique local `Edit`, else a `Write` rewrite, then one fresh read or regeneration after a mismatch, with a second same-path `Edit` failure or a failed shell patch emitting the terminating hint.
 See ADR 0050.
 
-## 2026-08-04 — Recover automatic compaction failures with a retained tail
+## 2026-12-17 — One global context strategy and terminal compression failures
+
+The [global context strategy decision](../../adr/global-context-strategies.md)
+amends D158, D200, D203, D445, D617 and D623. A single Conversation setting
+selects the strategy. The host validates plans and owns checkpoint writes.
+The historical fallback rules below are for replay only: new failures stop
+the request without substituting a strategy or creating a recovery checkpoint.
+
+## 2026-08-04 — Recover automatic compaction failures with a retained tail (superseded)
 
 - Automatic threshold and provider-overflow compaction failures now attempt a deterministic, aggressively bounded retained-tail checkpoint before the turn ends, keeping the previous summary when available and the visible transcript untouched, with host persistence and the hard-budget recheck still mandatory.
 - The summary input is preflighted against the model window so an obviously oversized request goes straight to the bounded path instead of a provider rejection or timeout.
@@ -2988,6 +2998,7 @@ See ADR 0206, E2E-096 / E2E-149.
 
 - Two counted failures ended a prompt while the model was still applying a distinct recovery hint.
 - Decision D379 amends D186 and ADR 0087 / ADR 0207: three counted failures per prompt, then `terminate: true` with `MUTATION_RETRY_BUDGET_EXHAUSTED`, which also covers shell patch commands.
+- Per-batch correction (issue #2961): one assistant message counts once per failure key (one strike or one grace), reaching the limit marks every call of that batch `terminate: true`, and a landed write on the exhausted key clears the pending termination. See ADR 0207.
 
 See ADR 0207, E2E-140 / E2E-141.
 
@@ -4318,7 +4329,7 @@ See ADR 0233.
   shutdown, the confirmation dialog, and the close behavior stay the ones the app
   already has. See `03-runtime/07-process-model.md` §3 and E2E-076.
 
-## 2026-09-22 — A failed compaction keeps the recent window (D617, issue #827)
+## 2026-09-22 — A failed compaction keeps the recent window (D617, issue #827; fallback superseded)
 
 - D617 keeps the real recent window when an automatic compaction's summary
   fails: the newest contiguous messages, every role, bounded by the keep-recent
@@ -5487,3 +5498,86 @@ See ADR 0344.
   removed. The seen record keeps the old `pi.desktop.announcement` key, so a
   release already announced is not repeated as cards. See
   `docs/spec/04-ux/05-onboarding.md` §4–§5.
+
+## 2026-12-10 — Preview program for test builds (D692)
+
+- Settings → Info → Updates gains a *preview program* row beside *Update
+  behavior*. Installs that never joined keep the previous behavior exactly.
+  *Join the preview program* and *Leave the preview program* each open a consent
+  dialog first: joining states that test builds arrive first, that they share
+  the same local data as the release version, and that once a test build has
+  upgraded or migrated that data the installation cannot go back to an older
+  version; leaving states that only release versions follow from then on and
+  that an installed test build stays until the next release ships. Joining can
+  be reversed and repeated at any time.
+- The row is a state, not a dropdown: joined installs show a joined badge and
+  the leave action, so the current program is readable without opening a menu.
+- The persisted `updateChannel` stays the single source of truth: the release
+  channel still discovers GitHub's latest published release, so a prerelease
+  install graduates to the next release. The preview channel allows
+  prereleases and therefore offers the newest published release — the test
+  build a user wants, and the release that supersedes it.
+- *Stable* still discovers GitHub's latest published release, so a prerelease
+  install graduates to the next stable. *Beta* allows prereleases and therefore
+  offers the newest published release — the beta a user wants, and the stable
+  that supersedes it.
+- Both channels force `allowDowngrade = false`. electron-updater's `channel`
+  setter turns downgrades on by itself, and switching back to *Stable* from a
+  newer beta must wait for the next stable release rather than replace the
+  installation: Host data does not migrate backwards.
+- Switching the channel reconfigures the provider, drops a notice the previous
+  channel produced, and asks the new channel for its own answer. A download that
+  is already running or already staged keeps its state (#2725). A check that was
+  in flight during the switch settles first, and the download it started is
+  cancelled before the new check runs.
+- The discovery cost of *Beta* is one 404 per check: the release ships
+  `latest*.yml` for stable and prerelease tags alike, so the `beta` channel file
+  is absent and the GitHub provider falls back to the platform's `latest*.yml`.
+- See `docs/spec/04-ux/09-interaction-patterns.md` §1.9, ADR 0022, and
+  E2E-067D.
+
+## 2026-12-17 — Draft nodes read by type (D693)
+
+- Each file, folder, image, skill, subagent, session, archive, sheet or plugin
+  mark in the composer draft — and the same reference once sent — is an outline
+  tag: 21px tall, 6px corners, a 5% fill with an inset 1px ring at 42% of the
+  node's kind hue, a hue-coloured badge of at least 16px (it widens for a
+  three-letter monogram), a 12px medium label, and a remove button whose
+  hover/focus fill is 18% of the hue with the hue as ink. Hover raises the
+  ring to 74% and the label to primary ink; keyboard focus — not a pointer
+  click — and a keyboard-focused remove button draw a 2px ring at 55% of the
+  same hue. Hover and focus never change the hue: it names the node's kind,
+  never its state.
+- Ten paired `--ds-chip-hue-*` tokens carry the design table's values: code
+  `#38bdf8`/`#0369a1`, document `#94a3b8`/`#475569`, folder `#f5b642`/`#b45309`,
+  media `#f472b6`/`#be185d`, skill `#a78bfa`/`#6d28d9`, subagent
+  `#fb923c`/`#c2410c`, session `#34d399`/`#047857`, archive
+  `#d4a373`/`#92400e`, sheet `#4ade80`/`#15803d`, plugin
+  `#e2e8f0`/`#334155`. Images, audio and video share the media hue, unknown
+  documents share the document hue, and the plugin mark drops the accent tint
+  it carried before.
+- A file's badge is its extension monogram (`TS`, `MD`, `ZIP`: the first three
+  letters of a one-to-four-letter extension, otherwise its family glyph),
+  painted from the badge's `data-mono` attribute as generated content so a
+  selection or copy never carries it as `TSeditor.ts`, and identity nodes keep
+  their glyph. In the draft, a positioned reference keeps
+  its `(start:end)` suffix as a dimmer mono run instead of folding the range
+  into the label's single weight; a sent chip is the leaf name only. A new
+  `--text-4xs` (8.5px) step exists only for the draft's
+  monogram; the monogram box may grow past 16px so three letters never
+  shrink below it, and sent-message chips re-scale it to `--text-3xs`.
+- A folder reference is not a text chip: it keeps its two-line
+  `DirectoryReferenceCard` above the draft and the message text, marked
+  `data-kind="dir"`, and wears the same outline states in the folder hue, with
+  its folder icon in that hue and unchanged reveal and remove behavior.
+- The transcript classifies and badges sent file and session chips through the
+  same shared classifier and monogram (`lib/chat-node-kind`), so a sent
+  reference keeps its draft family, hue and badge wherever the message can
+  classify it: by leaf extension (image extensions included) or by an
+  attachment's `kind`/`mimeType`. A bare `@path` reference carries no MIME type
+  after send, so an extension-less name whose family only a MIME type told
+  falls back to the document family.
+  `prefers-reduced-motion: reduce` drops the chip's transitions. Renderer
+  only: no IPC, host-protocol, persistence or plugin contract change. See
+  `04-ux/07-ui-design-system.md` §5.2/§6.4/§8.1,
+  `04-ux/08-component-spec.md`, and E2E-180.

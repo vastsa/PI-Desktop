@@ -262,6 +262,7 @@ export function createCompleteStageTool(deps: CompleteStageToolDeps): AgentTool 
           // The Host refuses the report when the user edited the objective
           // after this turn was claimed (MODE_INPUT_CHANGED).
           input: modeTurn.input,
+          ...(modeTurn.goalAcceptanceRevision !== undefined ? { goalAcceptanceRevision: modeTurn.goalAcceptanceRevision } : {}),
         }));
       } catch (error) {
         if (signal?.aborted) throw abortedError();

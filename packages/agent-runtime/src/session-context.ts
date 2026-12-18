@@ -16,6 +16,7 @@ import { recoverMalformedToolCalls } from "./tool-call-recovery.js";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { checkpointFallback } from "@pi-desktop/shared";
+import { CODEX_USER_TAIL_SHAPE } from "./compaction-tail.js";
 import {
   createBranchSummaryMessage,
   createCompactionSummaryMessage,
@@ -70,7 +71,11 @@ function projectCheckpoint(
 ): { summary: CompactionSummary; reasoning: AgentMessage[]; resume: boolean } {
   const reasoning = identity?.requiresCompletionsReasoningReplay === false
     ? [] : retainedReasoningToMessages(retained, entry.timestamp, identity);
-  const resume = retainedUser !== undefined && reasoning.length === 0;
+  const details = entry.details;
+  const codexActive = details && typeof details === "object" && "retainedTailShape" in details &&
+    details.retainedTailShape === CODEX_USER_TAIL_SHAPE && "retainedTailMode" in details &&
+    details.retainedTailMode === "active_turn" && checkpointFallback(details) === undefined && entry.summary.trim().length > 0;
+  const resume = (retainedUser !== undefined || Boolean(codexActive)) && reasoning.length === 0;
   const summary = createCompactionSummaryMessage(entry.summary, entry.tokensBefore, entry.timestamp, resume);
   checkpointProjections.set(summary, { entry, retained, reasoning, identity, retainedUser, resume });
   return { summary, reasoning, resume };
@@ -121,13 +126,16 @@ export function sessionEntryToContextMessages(
 
       const tail = entry.retainedTail.filter((message) => isContextMessage(message) &&
         !(message.role === "system" && system.length > 0));
+      const codex = details && typeof details === "object" && "retainedTailShape" in details &&
+        details.retainedTailShape === CODEX_USER_TAIL_SHAPE && checkpointFallback(details) === undefined;
       const retainedUser = details && typeof details === "object" &&
         "retainedTailMode" in details && details.retainedTailMode === "active_turn" &&
         checkpointFallback(details) === undefined && entry.summary.trim().length > 0 &&
-        tail.length === 1 && tail[0]?.role === "user" ? tail[0] : undefined;
+        !codex && tail.length === 1 && tail[0]?.role === "user" ? tail[0] : undefined;
       const { summary, reasoning, resume } = projectCheckpoint(
         entry, retainedReasoningFromDetails(details), retainedUser, identity,
       );
+      if (codex) return [...system, ...tail, summary, ...reasoning];
       return resume
         ? [...system, ...tail, summary]
         : [...system, summary, ...reasoning, ...tail];

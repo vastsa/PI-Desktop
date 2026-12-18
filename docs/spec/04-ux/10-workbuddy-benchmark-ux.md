@@ -109,9 +109,9 @@ compact Codex-style context inspector lives in the composer toolbar next to
 the model picker and always mirrors the newest assistant turn that reported
 usage, remaining the last-request occupancy authority. The
 trigger shows remaining context percentage in a small ring; clicking it
-toggles a light summary panel with remaining/window counts and two unboxed
-turn/speed values. Provider input/output/cache/reasoning usage stays
-available as one inline exact-usage row, while tool usage is reduced to one
+toggles a summary panel with capacity, turn usage, speed and available cost.
+Last request, turn and session scopes reuse the capsule's token, cache and
+model-call breakdown without changing occupancy. Tool usage is reduced to one
 aggregate row with tool types, calls, and estimated tokens. Per-tool rows,
 share bars, badges, and explanatory estimate copy are omitted from the default
 view. Generation rate is a completed-turn snapshot rather than a live
@@ -120,7 +120,7 @@ metadata used by the agent sidecar, with provider metadata and the default
 window only as fallbacks for unknown models. Tool estimates remain separate
 from exact provider totals because providers do not expose per-tool context
 allocation.
-Currency pricing remains deferred. Regenerate is available as a quiet action
+Regenerate is available as a quiet action
 chip next to Copy and rewrites the current turn in place (D105); when multiple
 variants exist, a ChatGPT-style `current / total` pager on the root user turn
 restores archived branches (D109). Completed assistant rows also expose Fork

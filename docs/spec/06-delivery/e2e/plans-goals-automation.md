@@ -63,14 +63,13 @@ being fetched on every subsequent poll.
 
 - **Preconditions:** Candidate Desktop, Host and reused local dependencies;
   isolated profile/data/project and the local scheduled-model fixture.
-- **Steps:** With a saved task, open Settings → Behavior, observe the default-on
-  Scheduled tasks switch, turn it off, return to the app and search.
-  Reload the renderer, verify the saved off state, re-enable and run the task.
-- **Expected:** The footer and page-search entry disappear while off; the
-  settings row remains searchable. New runs are rejected, task configuration
-  and history survive, reload preserves the choice and re-enabling restores
-  the same task and normal execution. Host tests also cover due admission,
-  stale tools, restart and completion of an already-admitted run while off.
+- **Steps:** With a saved task, hide Scheduled under Appearance → Sidebar
+  modules, search, reload, restore the entry and run the same task.
+- **Expected:** Only the sidebar and page search entries disappear; the module
+  switch remains searchable. The hidden state survives reload. Tasks and run
+  history are unchanged. Even with a legacy global opt-out, the Host still
+  admits due tasks, exposes tools and permits manual runs subject to normal
+  policy. Paused tasks remain paused. Retired writes fail atomically.
 - **Coverage:** `node scripts/e2e-scheduled.mjs --settings-switch-only`,
   `apps/desktop/test/scheduled-settings.test.mjs`, Host scheduled settings tests.
 - **Specs:** `04-ux/06-settings-ia.md`, `04-ux/01-ui-ia.md` §3.3.
@@ -698,6 +697,9 @@ compaction injection.
   before queue release, and a distinct new run starts with the second input.
   Stop it, and verify no further continuation. Restored transcript assistant
   rows retain distinct turn ids and contain only the two actual user inputs.
+  Each Goal claim atomically freezes durable acceptance criteria and its dedicated acceptance revision;
+  a stale completion is refused. Completed rounds continue only under Host permission and
+  remaining budget; blockers, aborts, errors, pause and exhaustion wait.
 - `scripts/e2e-goal-layout.mjs` renders the production run status bar with
   the built stylesheet in isolated Electron. Check English/Chinese layouts at
   320, 480, 720 and 1120 pixels, long objectives/day durations, metadata order,

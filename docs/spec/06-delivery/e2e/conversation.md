@@ -1,5 +1,24 @@
 # E2E Scenarios: Conversation and Sessions
 
+## E2E-1177: Malformed Markdown stays local
+
+- **Preconditions**: A session contains a completed Task and a stored checkpoint.
+- **Steps**: Open the delegate from the session context card. Its reply contains
+  `<summary>` and `<changes>` lines, a backtick-wrapped command with `<input.json>`
+  and `<output-directory>`, then a checked task. Replace the reply with deeply
+  nested raw HTML that exceeds the parser stack, then with valid bold Markdown.
+  Open the checkpoint containing `<video.mp4>`, `<audio#file>`, `<img.jpg>` and
+  `<source.wav>` followed by text.
+- **Expected**: The command retains its arguments and only the real task has a
+  disabled checkbox. A failed reply shows the full source as text and a localized
+  notice without losing the task prompt or panel. Rich formatting returns on the
+  next source change. The checkpoint keeps the following text with no active media.
+- **Specs linked**: `04-ux/08-component-spec.md` §8.7, `05-security/01-security.md`.
+- **Acceptance criterion**: C / Quality. **Milestone**: M6+.
+- **Status**: Automated in `apps/desktop/test/session-context-user-path.test.mjs`
+  and `apps/desktop/test/compaction-summary-user-path.test.mjs`. Parser coverage:
+  `apps/desktop/test/markdown-void-elements.test.mjs`.
+
 ## E2E-SUBAGENT-styles
 
 Start two delegates in a local session with the default **Topology** style.
@@ -138,6 +157,16 @@ Render two queued prompts, hold a production refresh, deliver a queueChanged eve
 ## E2E-TRANSCRIPT-window-cache-edit-race
 
 Hold a bounded production session read, publish an idle edit cache with a different history window, then return the older window. Navigate/render from cache and observe the edited content. Also cover unchanged hydration and running live-tail merge. `session-window-cache-race.test.mjs` exercises the runtime API; `e2e-session-window-cache-race.mjs` renders the recovered snapshot through production MessageRow in real Electron. The API is controlled and no provider executes.
+
+## E2E-TRANSCRIPT-idle-task-persistence
+
+Under idle cache pressure, return a persisted Task with outer tool success and
+a nested running delegation while the Renderer already has the terminal result
+under the same ID. Keep the live result on cache trim and history reload.
+Reject missing, clipped, or different results. After the complete matching
+terminal result is visible from the Host, reclaim the snapshot and reload the
+same result. `session-cache-budget.test.mjs` exercises the cache and hydration
+guards with controlled reads for completion, failure, and abort.
 
 ## E2E-TRANSCRIPT-full-read-cache-race
 
@@ -372,6 +401,21 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   the production `ChatTranscript` in a real Chromium page with a synthetic
   session, clicks an outline dash while follow is pinned, and asserts the
   scroller's distance from the bottom once the exchange has settled.
+
+## E2E-CONVERSATION-release-followed-history
+
+- **Preconditions:** The synthetic Chromium transcript has 150 completed
+  question/answer pairs loaded in a single pane.
+- **Steps:** Scroll upward until all 300 messages are mounted. Return to the
+  bottom with a draft, plugin slot or media in an older row, then with a
+  selection spanning the window boundary. Keep a card inside the trailing
+  window, and click the jump-to-latest button. Expand again and scroll back
+  to the bottom manually.
+- **Expected:** Keep selected and edited history and retain the expanded rows
+  during native motion. Once follow settles without a protected older row,
+  mount 60 history entries and the same tail. Keep the card and the complete
+  300-message data set. Earlier rows can be mounted again.
+- **Automation:** `pnpm test:e2e:transcript-minimap-jump` in Electron.
 
 ## E2E-IMAGES-provider-save-feedback
 
@@ -826,6 +870,14 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Hover/focus Temporary, switch to it again to exercise the warm cache, then
   repeat with reduced motion enabled. 6) Observe chat content and workspace
   chrome.
+- **Preview pressure (#2902)**: Visit a session, leave it, then hover for at
+  least 280 ms over each of 20 other sessions without opening them. The
+  visited snapshot survives. Open a destination both during and after its
+  preview. A completed preview may paint its last 30 messages immediately.
+  Both paths load the regular 100-message page with correct history offsets.
+  Late replies cannot undo an edit or restore a deleted session. Store coverage
+  in `session-select-stale-read.test.mjs` and Host read coverage in
+  `scripts/e2e-regenerate-root.mjs` supplement the manual sidebar journey.
 - **Expected**: The sidebar contains no Recents aggregate; retained projects
   have scoped groups and path-less sessions remain under Temporary; each
   transcript loads correctly; selecting Temporary clears project context and
@@ -914,6 +966,19 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Milestone**: M5
 - **Status**: Source-level and isolated Host RPC cache regressions covered;
   full large-fixture Electron journey Draft
+
+## E2E-SESSION-idle-transcript-budget
+
+- Open six local sessions with 100 distinct 32 KiB replies each. Revisit a
+  retained pane and then the first session. Check that the three retained
+  panes switch immediately and the evicted page reloads with its latest reply.
+- Delay persistence of a completed reply while idle pages exceed the byte
+  budget. The unflushed reply must survive. Let the Host catch up and apply
+  pressure after the retry interval. Reopening a session during the check
+  must cancel its eviction.
+- `apps/desktop/test/session-cache-budget.test.mjs` covers renderer integration.
+  The full application journey with a delayed outbox remains Draft.
+- See `03-runtime/04-data-storage.md` §6 and ADR 0137.
 
 ## E2E-TRANSCRIPT-invalid-utf8-window-remains-readable
 
@@ -1131,6 +1196,29 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (`app-store-sidebar.test.mjs`, `composer-send-state.test.mjs`,
   `session-create.test.mjs`, `session-project-scope.test.mjs`); full UI
   scenario Draft
+
+## E2E-011h: An unsent New Task follows a project switch
+
+- **Preconditions**: Two projects are open plus the Temporary group; the active
+  New Task has not sent a message yet.
+- **Steps**: 1) Start a New Task in the first project and type text into the
+  composer without sending. 2) Switch projects from the sidebar project row,
+  then from the empty-home switcher, then leave for Temporary, then return to
+  the first project. 3) Send the message. 4) After the reply, switch projects
+  again.
+- **Expected**: Every switch in step 2 keeps the same session id visible with
+  its draft text intact while the session row regroups into the opened project
+  (or Temporary), and no second empty row is created. Sending posts that one
+  session in the project it was last moved to. In step 4 the sent conversation
+  stays in its project and the target group's empty slot is resolved as usual.
+  Session selection and forking never move an unsent draft.
+- **Specs linked**: `04-ux/01-ui-ia.md` (§5), `04-ux/09-interaction-patterns.md`
+  (§7.2), ADR 0113, ADR 0351
+- **Acceptance**: C (session lifecycle), F (persistence)
+- **Milestone**: M2
+- **Status**: Source-level regression covered
+  (`unsent-draft-project-switch.test.mjs`, `session-project-scope.test.mjs`);
+  full UI scenario Draft
 
 ## E2E-011f2: A conversation leaves or joins a project from its crumb
 
@@ -1509,22 +1597,19 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Preconditions**: English and zh-CN locales are available; a provider is
   configured; at least one Skill is active; both an empty home and two
   conversations can be opened.
-- **Steps**: 1) On empty home, record the welcome placeholder and wait longer
-  than 4 seconds to confirm it is unchanged. 2) Open conversation A, record
-  its guidance, type and clear text, focus and blur the textarea, and wait;
-  confirm the copy is unchanged. 3) Switch to conversation B and then back to
-  A, recording each guidance change. 4) Switch between home and a conversation
-  and inspect the command/file and keyboard hints. 5) Type `/` and inspect the
+- **Steps**: 1) On empty home, record the guidance for three four-second
+  intervals. 2) Open conversation A, move focus between the editor and another
+  control, then type and clear text. 3) Switch to conversation B and back to
+  A. 4) Switch between home and a conversation and inspect the launcher and
+  command/file hints. 5) Type `/` and inspect the
   slash menu. Include Skills with long English/CJK descriptions, short/no
   descriptions, a separate title/argument hint, and an exceptionally long slash
   name; also inspect a long filename in `@` mode. Repeat at 800px and 1680px
   viewport widths with 320px and 640px composer widths. 6) Switch to zh-CN and
   repeat the context-switch checks.
-- **Expected**: The initially rendered context starts with its welcome copy and stays stable until
-  the page/session context changes. Each context switch advances to the next
-  localized command/file or keyboard hint with an opacity fade; no timer-driven
-  changes occur. The keyboard hint includes Shift+Enter and a submit hint, while the
-  command/file hint includes `/` and `@`. The slash menu still contains `/new`,
+- **Expected**: Empty home and idle conversations cycle through the launcher
+  shortcut, launcher purpose and `/` and `@` guidance. Moving focus inside the
+  window leaves the cadence intact. The slash menu still contains `/new`,
   `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
   Skills group at the bottom. Select a Skill mid-sentence and type its arguments;
   verify the editor has one atomic Skill node, deletion removes the whole node,
@@ -1533,8 +1618,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   original ID before answering. Verify builtin, plugin, and user Skill prefixes,
   multiple inline references, and a prompt template sharing the unprefixed
   Skill name; inactive and unknown Skills must not resolve. zh-CN shows the
-  matching localized copy, including
-  `Shift+Enter for newline · Use Send to submit`.
+  matching localized copy.
   Long descriptions use only the space remaining after command names and
   hints, so short names stay fully visible. Descriptions and oversized names
   ellipsize within the row without horizontal overflow; file names retain the
@@ -1837,10 +1921,10 @@ tree left on disk and verify that the Host resumes its cleanup.
 - **Preconditions**: App running with developer mode enabled, at least one configured provider, one retained project, and one archived project.
 - **Steps**:
   1. Open Settings and inspect the complete settings rail.
-  2. Open General and change the theme in its Appearance card using the
-     searchable theme picker.
-  3. Open AI and inspect the Permissions and Defaults cards, including the
-     Command shell row; confirm Context management has no settings card.
+  2. Open Appearance and change the theme using the searchable theme picker.
+  3. Inspect Behavior → Session defaults, including Command shell. In
+     Conversation → Context management, confirm there is one global
+     Compression strategy selector and no session override.
   4. Open Shortcuts and inspect the Keyboard shortcuts card.
   5. Open Instructions and save global instructions.
   6. Open Models and inspect the provider studio and inline import action.
@@ -1856,7 +1940,7 @@ tree left on disk and verify that the Host resumes its cleanup.
   14. Restore the archived project, then activate it.
   15. Archive one project session, open it from Projects, and return to Projects.
   16. Return to the app shell and open Plugins.
-- **Expected**: The rail contains exactly Appearance, Conversation, Shortcuts, Voice, Behavior, Models, Instructions, Skills, MCP, Subagents, Projects, System, Cloud sync, Remote Hosts, and Info in that order, each with its semantic Lucide icon (Palette / MessageSquare / Keyboard / Mic / Sliders / Bot / FileText / BookOpen / Server / Sparkles / Archive / Monitor / CloudDownload / Globe / Info), and no two destinations share a glyph. The flat directory is visually grouped under four muted, non-interactive headings — Preferences / 偏好 for Appearance, Conversation, Shortcuts, and Voice; Agent / 智能体 for Behavior, Models, Instructions, Skills, MCP, and Subagents; Workspace / 工作区 for Projects; System / 系统 for System, Cloud sync, Remote Hosts, and Info — with whitespace and no divider lines between groups; searching keeps the destination results flat and hides empty groups together with their headings. The selected row carries an accent-tinted pill and an accent glyph, and the content pane opens with that same glyph at page scale beside the title. There is no General and no AI destination (D684): theme and type are Appearance, the transcript and composer rows are Conversation, network/storage/power are System, and the permission mode, default mode and Command shell row are Behavior → Session defaults; an available selected shell is represented by the selector without a duplicate Configured status, while default, fallback, and no-effective-shell states remain explicit; Context management has no settings card; Keyboard shortcuts and global instructions have their own destinations; Developer lives under Info; Projects shows active, closed, and archived durable rows without a visibility toggle, grouping them under the always-visible Pinned / All projects / Archived strips (D168/D267/D455) with per-section counts in a one-column workbench. The destination renders no hero block and no page-level counter run: the intro is one quiet description line, and each group strip's count agrees with its rendered rows; a click selects a row without leaving Settings; sorting by Name reorders rows inside every section without hiding any; search matches project fields and session titles and reports a match count, a session-title result selects its owning project, lists sessions in the inspector by latest activity with relative update times, and reveals history in batches of eight; clearing the search restores the complete index. The inspector menu closes on Escape and on an outside press. Bootstrap completion and background refreshes do not return Settings or Extensions to the chat home; the destination changes only after an explicit navigation action. Restore keeps the archive open and activation returns to chat with the restored project retained in the sidebar. Opening an archived session succeeds before clearing its archived state, returns to chat with that session selected, and makes it visible in the project sidebar; returning to Project archive no longer shows that session as archived. The home sidebar and global page results have no standalone Projects destination; Settings search finds Projects; Plugins remains an independent app-shell destination.
+- **Expected**: The rail contains exactly Appearance, Conversation, Shortcuts, Voice, Behavior, Models, Instructions, Skills, MCP, Subagents, Projects, System, Cloud sync, Remote Hosts, and Info in that order, each with its semantic Lucide icon (Palette / MessageSquare / Keyboard / Mic / Sliders / Bot / FileText / BookOpen / Server / Sparkles / Archive / Monitor / CloudDownload / Globe / Info), and no two destinations share a glyph. The flat directory is visually grouped under four muted, non-interactive headings — Preferences / 偏好 for Appearance, Conversation, Shortcuts, and Voice; Agent / 智能体 for Behavior, Models, Instructions, Skills, MCP, and Subagents; Workspace / 工作区 for Projects; System / 系统 for System, Cloud sync, Remote Hosts, and Info — with whitespace and no divider lines between groups; searching keeps the destination results flat and hides empty groups together with their headings. The selected row carries an accent-tinted pill and an accent glyph, and the content pane opens with that same glyph at page scale beside the title. There is no General and no AI destination (D684): theme and type are Appearance, the transcript and composer rows are Conversation, network/storage/power are System, and the permission mode, default mode and Command shell row are Behavior → Session defaults; an available selected shell is represented by the selector without a duplicate Configured status, while default, fallback, and no-effective-shell states remain explicit; Conversation → Context management offers a single global Compression strategy selector; Keyboard shortcuts and global instructions have their own destinations; Developer lives under Info; Projects shows active, closed, and archived durable rows without a visibility toggle, grouping them under the always-visible Pinned / All projects / Archived strips (D168/D267/D455) with per-section counts in a one-column workbench. The destination renders no hero block and no page-level counter run: the intro is one quiet description line, and each group strip's count agrees with its rendered rows; a click selects a row without leaving Settings; sorting by Name reorders rows inside every section without hiding any; search matches project fields and session titles and reports a match count, a session-title result selects its owning project, lists sessions in the inspector by latest activity with relative update times, and reveals history in batches of eight; clearing the search restores the complete index. The inspector menu closes on Escape and on an outside press. Bootstrap completion and background refreshes do not return Settings or Extensions to the chat home; the destination changes only after an explicit navigation action. Restore keeps the archive open and activation returns to chat with the restored project retained in the sidebar. Opening an archived session succeeds before clearing its archived state, returns to chat with that session selected, and makes it visible in the project sidebar; returning to Project archive no longer shows that session as archived. The home sidebar and global page results have no standalone Projects destination; Settings search finds Projects; Plugins remains an independent app-shell destination.
   Cloud sync and Remote Hosts appear in packaged Settings with Experimental
   badges on their navigation rows and page titles; see `04-ux/06-settings-ia.md`.
 - **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/01-ui-ia.md`, `03-runtime/11-provider-model-system.md`
@@ -2091,14 +2175,16 @@ this does not claim an installed full-app settings journey.
 - **Steps**: 1) Inspect the expanded and collapsed sidebar. 2) Inspect the
   empty-home hero and docked composer. 3) Observe the eight-frame mascot GIF
   looping in place, move the pointer over it, and confirm its cadence and
-  geometry do not change. Enable reduced motion and confirm the still first
-  frame is shown. 4) Focus the footer Settings and Plugins icons, then each
+  geometry do not change. Switch to another app with the hero still visible,
+  then hide and restore the window. Repeat with reduced motion enabled.
+  4) Focus the footer Settings and Plugins icons, then each
   project/Temporary session create control. 5) Open Settings and the composer
   input.
 - **Expected**: Visible shell identity reads `PI-Desktop`; the empty-home hero
   renders the theme-matching 100px `HomeMascotLogo` GIF with a short idle hold
-  and a looping wave. Pointer hover does not alter the cadence or geometry,
-  and reduced motion shows the matching still first frame.
+  and a looping wave. Hover preserves cadence and geometry. The theme's still
+  first frame replaces the GIF on blur or hide. The wave returns only with
+  visibility and window focus, and only when reduced motion is off.
   The expanded/collapsed
   sidebar renders the derived `src/assets/brand/logo-*.png` asset through `BrandLogo`
   and the docked composer prompt row has no leading
@@ -2305,55 +2391,15 @@ this does not claim an installed full-app settings journey.
   `chat-context-menu-items.test.mjs`, `chat-context-menu-surface.test.mjs`);
   full UI scenario Draft
 
-## E2E-CHAT-radial-background-menu: Radial menu on the empty transcript background
+## E2E-CHAT-background-menu: Conversation menu on the empty transcript background
 
-- **Preconditions**: Settings → Appearance → Radial context menu is available. A
-  session has a completed user prompt, a completed assistant answer, and enough
-  history to scroll.
-- **Steps**: 1) With the switch off, right-click empty space below the last
-  turn and confirm the vertical conversation menu. 2) Turn the switch on and
-  right-click the same space; inspect the four sectors and their at-rest
-  icon-and-label stacks. 3) Move the pointer through each sector and click
-  Copy conversation; reopen, press the right button over a sector and release
-  it there, and confirm the action runs. 4) Set Up to Copy last
-  answer and Right to Leave empty, then reopen the ring. 5) Click the hub
-  without moving, then reopen and press Escape; repeat with an outside click,
-  a scroll, and a window resize; reopen and right-press on a sector, then
-  release over the hub and confirm nothing runs. 6) Reopen with Shift+F10, walk
-  the sectors with the arrow keys, and run one with Enter. 7) Restart the app,
-  confirm the switch and the four directions persist, then write an unknown
-  action for one direction into the settings file and confirm that direction
-  resolves to its default.
-- **Expected**: With the switch off the vertical menu opens unchanged. With it
-  on, a four-sector ring centred on the pointer replaces it and stays fully
-  inside the window near an edge. Every sector shows its action's icon and
-  label before any hover; the sector under the pointer highlights as a filled
-  sector, with no focus rectangle over it. Clicking runs that action, closes
-  the ring, and shows the usual toast where the action copies. A right-press
-  started while the ring is open runs the sector it is released on; releasing
-  over the hub dismisses without running, and the release trailing the
-  right-click that opened the ring runs nothing. A **Leave empty** direction renders a disabled sector and
-  runs nothing; Copy last answer is disabled until an answer exists.
-  Open browser reveals the work panel on a blank browser tab, the work panel
-  direction toggles — it reads Open work panel while the panel is collapsed and
-  Close work panel while it is open, and the second click closes it — and Open
-  project folder opens the session's project in the OS file manager and is
-  disabled for a session without one. A click on
-  the hub, an outside press, Escape, Tab, scroll, and resize all dismiss the
-  ring without running anything. Arrow keys move the highlight and Enter runs
-  the highlighted action. The switch and the four directions survive a restart,
-  and an unknown stored action falls back to that direction's default. Message
-  rows, links, file references, the sidebar, and the work panel keep their
-  vertical menus.
-- **Specs linked**: `04-ux/09-interaction-patterns.md` §1.11,
-  `04-ux/06-settings-ia.md`
-- **Acceptance**: C (chat stream), Quality
-- **Milestone**: M5
-- **Status**: Chromium component check (`node scripts/e2e-radial-menu.mjs`:
-  at-rest sector labels, pointer highlight, click/hub/disabled/Escape paths,
-  the right-press marking release paths, arrow-key focus, and viewport
-  clamping) plus unit coverage (`radial-menu.test.mjs`,
-  `settings-roundtrip.test.mjs`); full desktop journey Draft
+- **Steps:** Right-click the empty transcript, a message, a link and a file
+  reference, including after loading settings from a version with a custom menu.
+- **Expected:** The background opens the vertical menu with copy conversation,
+  select text, scroll to top and return to latest. Other targets retain their
+  own menus. No alternate menu or menu settings are offered.
+- **Coverage:** `pnpm test:e2e:transcript`, `chat-context-menu-items.test.mjs`,
+  `chat-context-menu-surface.test.mjs` and `scheduled-settings.test.mjs`.
 
 ## E2E-CHAT-delete-turn-preserves-other-live-outputs
 
@@ -2485,21 +2531,26 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Steps**: 1) Open the session. 2) Confirm the completed turn shows a model
   badge and no context inspector under the answer. Confirm the turn usage
   capsule follows the badge with its average speed and compact total, then
-  hover or keyboard-focus it and inspect the cache-read/input/output exact
-  counts, the turn total, and cache write only when non-zero. Move the pointer
-  into the popover and confirm it stays open, then dismiss it with Escape and
+  pass over it briefly (no panel), then hover for 100 ms or keyboard-focus it.
+  Inspect exact input, cache and output including reported zeroes. Cross the
+  gap, hover the call row for 130 ms and check the bottom edge stays anchored
+  during expansion. Check observed time, speed, first token and stop reasons
+  before and after reload. Check narrow panes, reduced motion and missing data.
+  On touch, tap the capsule and then the call row to inspect the same details.
+  Leave for less than 140 ms and return, then dismiss it with Escape and
   with an outside pointer press. 3) Hover the composer
   toolbar inspector trigger, confirm the panel stays closed, then click it.
   4) Inspect the remaining-token-plus-percentage heading, used/window counts,
-  unboxed turn/speed values, total session duration, and three timing rows for
+  turn/speed values, total session duration, and three timing rows for
   network/provider wait, streamed model response (including thinking and
   answer), and tool execution, each with its share of session duration. Confirm
   overlapping top-level tool calls are counted once, nested delegate timings
-  are excluded, and one inline provider-usage summary plus one aggregate
-  tool-usage summary remain. There is no doubled heading rule or inner section
-  hairline. For a transcript with more than one loaded page, wait for earlier
-  timing metadata to finish loading and confirm the cumulative values include
-  it. 5) Scroll the transcript and resize the window while the
+  are excluded, and switch between request, turn and session. Check the
+  aggregate tool summary. There is no doubled heading rule or inner section
+  hairline. With multiple history pages, check the localized loading state,
+  then verify that replayed operations count once across page boundaries.
+  Switch sessions during a pending read and verify the old response neither
+  starts another read nor changes the new totals. 5) Scroll the transcript and resize the window while the
   panel is open. Toggle and resize the sidebar and work panel while the panel
   remains open. 6) Move the pointer away from the panel, then dismiss it by
   clicking the trigger again, clicking outside it, and pressing Escape from
@@ -2543,12 +2594,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   percentage is relative to that wall-time span. Earlier transcript pages load
   only while the inspector is open. Provider
   values remain exact, tool values remain visibly approximate through the `~`
-  aggregate total, and no per-tool list, source badge, progress bar, or
-  explanatory estimate paragraph is rendered. Occupancy, turn total, and
-  provider cache/input/output/reasoning/hit-rate are the last usage-bearing
-  assistant message, not the summed tool-loop, so cache read stays on the
-  same scale as the context window; this last-request value remains distinct
-  from the capsule's visual-turn aggregate. The cache hit rate is omitted
+  aggregate total, and no per-tool list or source badge is rendered.
+  Capacity always uses the latest request or newer compaction. The turn
+  matches the capsule. The session includes earlier pages without duplicating
+  operations or nested calls. Changing scopes never changes capacity. The cache hit rate is omitted
   when cache-read metadata is absent rather than inferred. A published 1m-class
   limit (for example `gpt-5.6-luna` at 1,050,000 tokens) is shown instead of
   128k, the same effective window is used by the agent runtime, and a non-default
@@ -2888,15 +2937,21 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Preconditions**: PI-Desktop is open on chat (empty home or a transcript)
   at a viewport wider than 760px. Reduced motion off.
 - **Steps**: 1) Confirm no divider is visible at rest. 2) Hover the left
-  content edge and confirm a short faint capsule, then the right edge. 3) Drag
-  the right handle outward and confirm both edges move, the composer matches,
-  and both capsules lengthen slightly while dragging. 4) Open the work panel or
-  expand the sidebar until the pane is narrower than the new preference; the band
-  compresses without a horizontal scroll. 5) Close the panel / collapse the
-  sidebar and confirm the preference returns. 6) Double-click a handle to
-  restore 760px. 7) Repeat with Arrow keys on a focused handle.
-- **Expected**: Default 760px. Drag floor 560px (or the pane if smaller).
-  User bubbles stay compact. Handles stay keyboard-accessible
+  content edge: confirm a dashed column track appears along the band edge with
+  a small three-dot grip capsule at its midpoint, then hover the right edge and
+  confirm the same treatment (distinct from the short seam capsule of the
+  sidebar / work-panel handles). 3) Drag the right handle outward and confirm
+  both edges move, the composer matches, the grip and track take the accent,
+  and a width hint pill appears on the dragged side only. 4) Open the work panel
+  or expand the sidebar until the pane is narrower than the new preference; the
+  band compresses without a horizontal scroll and the handles stay at least
+  24px inside the pane, never overlapping the seam handles. 5) Close the panel /
+  collapse the sidebar and confirm the preference returns. 6) Double-click a
+  handle to restore 760px. 7) Repeat with Arrow keys on a focused handle.
+- **Expected**: Default 760px. Drag floor 560px (or the pane minus the gutter if
+  smaller). The band is `min(pane - 2 × 24px gutter, preferred)`. Message
+  handles never share a hit zone with the sidebar / work-panel handles at any
+  pane width. User bubbles stay compact. Handles stay keyboard-accessible
   (`role="separator"`). Preference persists as `chatContentMaxWidth`.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/08-component-spec.md`,
   ADR 0277, D439
@@ -3774,9 +3829,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   3. Trigger compaction during task D after tool results cross the 90% trigger
      while remaining below the hard limit; capture the follow-up provider
      request and confirm it uses the checkpoint.
-  4. Force summary plus retained-tail recovery to fail once below `hardLimit`
-     and once at/above it; the soft failure may proceed unchanged, while the
-     hard-boundary failure must not send the provider request.
+  4. Force summary generation to fail once below `hardLimit` and once at/above
+     it. Neither may append a recovery checkpoint or dispatch the next request.
   5. Start an approved plan execution with the estimate at 91% of `hardLimit`;
      capture the first request and confirm preflight compaction runs before
      `continue()` while retaining the internal approved-plan instruction.
@@ -3788,8 +3842,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    `floor(hardLimit * 0.9)` for prompt, approved-plan, and in-run turn
    preflights; the estimate includes serialized messages, the active system
    prompt, and tool schemas. A request is never issued at or above `hardLimit`.
-   A failed soft-trigger summary may proceed only while below the hard budget,
-   and hard-limit failure remains fail-closed. A completed-turn checkpoint has
+   Failed summaries stop the turn at both thresholds. With pi-desktop
+   compression, a completed-turn checkpoint has
    an empty retained tail; the next request contains its summary plus task C
    and no bare A/B prompts. An approved-plan checkpoint uses active-turn
    retention so the instruction survives before `continue()`. An active
@@ -3798,10 +3852,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    `retainedTailMode`, and legacy multi-user tails normalize to the latest user
    message. During recoverable overflow compaction, the existing assistant
    bubble stays streaming without an error card; a successful retry completes
-   that same bubble once. A failed retry surfaces its terminal error. If
-   automatic summary generation fails at the hard boundary, the
-   fallback retains a bounded recent user tail. The visible transcript remains
-   complete and checkpoint rows remain.
+   that same bubble once. A failed retry surfaces its terminal error. With
+   Codex style, recent user text precedes the summary in chronological order
+   after restart. Neither policy rewrites the visible transcript.
 - **Specs linked**: `03-runtime/02-agent-runtime.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/16-tool-result-limits.md`,
   `08-meta/decisions-log.md` (D623), ADR 0064, ADR 0136
@@ -4658,7 +4711,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
 - **Preconditions:** A turn with progress paragraph A, multiple searches plus
   thinking, progress paragraph B, multiple commands plus thinking, and a final
   answer; the `Show thinking` preference on and off; the `Transcript display`
-  preference at Flat, Commands first, and Fully folded; a restart with saved
+  preference at Commands first and Fully folded; a restart with saved
   settings; legacy message-level transcript search targets.
 - **Steps:** In Commands first and Fully folded, start with an expanded current
   group. Advance past a progress paragraph into another group while the turn is
@@ -4670,8 +4723,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   and finished reasoning row starts folded, and that each header names the actions
   it contains plus the call count
   (`搜索并读取文件 · 12 次操作`). Confirm tool and search payloads stay closed.
-  Turn `Auto-fold finished groups` off and confirm every settled group opens
-  whatever its size, then turn it back on; turn `Auto-fold finished thinking`
+  Turn `Auto-fold finished thinking`
   off and confirm every reasoning row opens, then turn it back on. On a second
   turn, explicitly
   open a completed group and confirm the choice survives subsequent updates; then
@@ -4681,11 +4733,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   splits a group. In Commands first, confirm `Bash`/run rows render as standalone
   rows beside the groups, that a normal assistant progress message or a command
   ends the current group, adjacent calls stay separate, and only the reasoning
-  row the turn is still streaming is expanded. In Flat, confirm no nested
-  activity group renders, that `Auto-fold finished groups` is absent from AI
-  settings, and the outer
-  disclosure lists tools, commands, thinking and progress in transcript order,
-  and tool details stay collapsed. In every mode confirm the turn renders exactly
+  row the turn is still streaming is expanded. In both modes confirm the turn renders exactly
   one outer disclosure and that closing it hides, then reopening restores, the
   rows under it. Stream one partial reasoning block, then finish it and send
   several more blocks inside the same 100 ms window. Inspect the header at the
@@ -4707,16 +4755,14 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   singleton segment, literal-final-item leaf selection, failure/denial/recovery,
   retained-pane remounts, run rows keeping their details closed until opened, and
   a legacy search reveal.
-  In AI settings, check the display selector in English and Simplified Chinese
+  In Conversation settings, check the display selector in English and Simplified Chinese
   at 800px, 1000px, and 1440px window widths with 100% and 150% font scales.
-  Select all three values and verify each remains visibly selected and saved.
+  Select both values and verify each remains visibly selected and saved.
 - **Expected:** A turn renders exactly one process disclosure containing every
   pre-answer row, leaving the final answer, assistant errors, stopped trailing
   text and pending actions outside it; when no final answer text exists, the
   process header and those error or pending-action surfaces remain. An untouched
-  process closes at completion. In Flat there are no nested activity groups, and
-  active tools, commands, thinking and progress rows follow transcript order with
-  tool details collapsed. In Commands first, `Bash`/run rows are standalone
+  process closes at completion. In Commands first, `Bash`/run rows are standalone
   beside the groups, adjacent calls stay separate, and a normal assistant
   progress message or a command ends a group, so the middle progress paragraph
   and each command start a new group. In Fully folded (the default), run rows
@@ -4729,7 +4775,7 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   live turn is still streaming starts
   expanded when `Show thinking` is on, and a group does not inherit open state
   from the reasoning inside it, so folding a group hides expanded reasoning.
-  Turning off `Auto-fold finished groups` opens every settled group; turning off
+  Turning off
   `Auto-fold finished thinking` opens every rendered reasoning row. A settled
   group's header names the actions it contains, capped at three with "and more",
   and appends the operation count as its own non-truncating token; reasoning is
@@ -4762,11 +4808,11 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   group that own the named message once per request; item-level targeting is not
   part of this change, and reasoning hidden by the preference stays hidden until
   the user turns `Show thinking` on. A saved `transcriptDisplayMode` survives
-  restart and an absent or unknown value resolves to Fully folded; saved
+  restart and a missing, retired `flat` or unknown value resolves to Fully folded; saved
   `showThinking` survives restart, and an absent value falls back to the legacy
   `thinkingDisplayMode` (`compact` hides, `detailed`/unknown/absent shows).
-  The Settings selector grows to its labels beyond the standard 240px field
-  cap. Option labels remain single-line and unclipped; the control and whole
+  Stream a reply with and without reduced motion. Only the latter releases
+  text progressively; both show the full answer on completion. Option labels remain single-line and unclipped; the control and whole
   options wrap only as needed, preserving the title/help space and preventing
   horizontal row overflow. Wide windows keep the title and control inline.
 - **Validation scope for the 2026-09-20 change:** Nested disclosure and activity
@@ -5055,8 +5101,8 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
 - Preconditions: candidate JavaScript and Rust Host built; isolated temporary
   profile/data/workspace; no provider or running user instance.
 - Command: `node scripts/e2e-review-history.mjs` with `PI_DESKTOP_HOST_BIN` pointing
-  at this candidate's Host binary. The runner writes controlled-data preview PNGs
-  under `docs/public/screenshots/review-history/`.
+  at this candidate's Host binary. Set `PI_REVIEW_SCREENSHOTS_DIR` to direct
+  controlled-data preview PNGs outside the default `docs/public/screenshots/review-history/`.
 - Actions: create modified, newer modified and no-edit rounds through real Host
   RPC; add delegated evidence; select rounds, expand a multi-operation file,
   choose Last round/History, hover the context submenu (only 1/3/5), toggle word
@@ -5066,6 +5112,17 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
   isolated profile; verify both the checked menu option and actual diff context
   retain that choice. Missing/invalid/blocked storage is unit-covered by
   `apps/desktop/test/review-preferences.test.mjs`.
+- Syntax variant: run `node scripts/e2e-review-history.mjs --syntax-only`. Expand a recorded
+  TypeScript change from Last round. Measure rendered token contrast against the
+  composited context, addition and deletion row colors in both themes (4.5:1
+  minimum). While the diff stays open, apply a same-mode plugin theme, edit
+  its palette, then restore the built-in theme. Verify the contrast threshold
+  after each change and confirm the exact diff text stays visible throughout.
+  Open Review settings and verify the checked Syntax highlighting item is
+  immediately below Word wrap. Uncheck it, verify plain text without closing the
+  diff, reopen the file and reload the renderer. Confirm it stays off, then
+  re-enable it and verify highlighting returns. Headers remain plain; capture
+  both themes.
 - With two populated sessions, visit B, then click a file in A's real transcript
   turn-summary card and return to B. The retained focus request must belong to A;
   B must immediately retain its own recorded files. Cycling Last round → History
@@ -5229,17 +5286,32 @@ Build two actual runtimes with identical configuration and different scratch dir
 
 - **Preconditions**: A provider/model is configured, the composer draft is empty, and the plugin launcher shortcut is available.
 - **Steps**: 1) With no active turn, observe the composer placeholder over several rotation intervals and confirm it cycles through the resolved plugin-launcher shortcut, the launcher's purpose, and `/`/`@` guidance with a vertical motion. 2) Enable reduced motion and confirm the wording still changes without a visible long animation. 3) Send a prompt that streams output and observe the placeholder while the draft stays empty. 4) Confirm assistant rows carrying the Host-assigned `turn_...` id show TTFT and TPS, TPS updates no more than once per second, and estimated TPS is labeled when exact output usage is unavailable. 5) Complete or stop the turn and switch to another session; confirm no stale metrics remain. 6) Type into the draft and confirm the placeholder is hidden.
-- **Expected**: The empty composer acts as a rotating functional guide while idle. While running, it immediately shows measured TTFT after the first assistant response, then shows TPS when the throttled sample is available; accessible placeholder text, locale copy, suggestion/Plan-revision precedence, and draft editing behavior are unchanged.
+- **Idle checks**: Blur the window, hide it and return. Repeat with a draft,
+  active IME composition, a suggestion and a plan revision. Keep each state
+  for longer than two intervals and inspect timer activity.
+- **Expected**: No idle hint updates run in those states. On return the
+  current four-second slot appears without replaying missed transitions.
+  While running, the composer immediately shows measured TTFT after the first
+  assistant response, then shows TPS when the throttled sample is available.
+  Accessible placeholder text, locale copy, suggestion and plan revision
+  precedence, and draft editing behavior are unchanged.
 - **Specs linked**: `docs/spec/04-ux/07-ui-design-system.md`, `docs/spec/04-ux/08-component-spec.md`
 - **Acceptance criterion**: C (composer)
 - **Milestone**: M6
-- **Status**: Documented (the Electron user-path regression test `composer-placeholder-metrics-user-path.test.mjs` verifies Host-assigned `turn_...` ids, immediate TTFT, one-second TPS sampling, and lifecycle clearing; source-contract coverage remains in `composer-placeholder-context.test.mjs`)
+- **Status**: The Electron test `composer-placeholder-metrics-user-path.test.mjs`
+  covers the idle schedule and cleanup, Host-assigned `turn_...` ids, immediate
+  TTFT, one-second TPS sampling and lifecycle clearing. Source checks remain
+  in `composer-placeholder-context.test.mjs`.
 
-## E2E-CHAT-macos-scroll-cadisplaylink-and-anchor-caching: macOS ProMotion scrolling paces on CADisplayLink without per-scroll reflows
+## E2E-CHAT-macos-scroll-anchor-caching: macOS scrolling without per-scroll reflows
 
+- **Non-text rows**: Hold a tool-only or image-only row in view and scroll
+  by one pixel in alternating directions. After initial row capture, verify
+  text anchor capture skips viewport rectangle reads. Insert prose into the
+  same row and check that scrolling can anchor it when it enters the viewport.
 - **Preconditions**: Running on macOS with an active multi-turn conversation exceeding viewport height, including collapsed activity groups (`hidden={!open}`).
-- **Steps**: 1) Scroll continuously through the transcript on a 120Hz display while inspecting Viz VSync callbacks, main-thread `Blink.ForcedStyleAndLayout.UpdateTime` events during unchanged-layout scroll frames, and GPU utilization (`IOAccelerator`). 2) Trigger a layout change above the reading viewport and verify anchor restoration still holds the visible text position.
-- **Expected**: macOS frames pace on `CADisplayLink`, steady scrolling emits zero per-frame reading-anchor `getBoundingClientRect` / `Range` reflows while layout is unchanged, sustained GPU utilization stays well below 30%, and `.tool-activity-collapse[hidden]` resolves to `display: none`.
+- **Steps**: 1) Scroll continuously through the transcript on a 120Hz display while inspecting main-thread `Blink.ForcedStyleAndLayout.UpdateTime` events during unchanged-layout scroll frames, and GPU utilization (`IOAccelerator`). 2) Trigger a layout change above the reading viewport and verify anchor restoration still holds the visible text position.
+- **Expected**: Steady scrolling emits zero per-frame reading-anchor `getBoundingClientRect` / `Range` reflows while layout is unchanged, sustained GPU utilization stays well below 30%, and `.tool-activity-collapse[hidden]` resolves to `display: none`.
 - **Specs linked**: `docs/spec/03-runtime/07-process-model.md`, `docs/spec/04-ux/09-interaction-patterns.md`
 - **Acceptance criterion**: E (conversation scrolling and performance)
 - **Status**: Documented (covered by `chromium-switches.test.mjs`, `transcript-reading-anchor.test.mjs`, and `transcript-style.test.mjs`; Electron E2E harness not run in this checkout without installed dependencies)

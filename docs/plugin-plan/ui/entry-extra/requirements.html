@@ -77,7 +77,7 @@
 
 <section>
   <h2>槽形状 <span class="tag decided">已定</span></h2>
-  <div class="callout ok"><b>布局：</b>回复正文 → 操作栏 → <strong>追加区</strong>（0..n 块，按注册顺序叠放）。</div>
+  <div class="callout ok"><b>布局：</b>回复正文 → 操作栏 → <strong>追加区</strong>（0..n 块，按 order 升序，同序按注册先后）。</div>
   <ul>
     <li><strong>additive</strong>：多个插件可同时出现，不互相抢</li>
     <li>每块是插件自己的组件，高度自管</li>
@@ -100,7 +100,8 @@
     <tbody>
       <tr><td>回复讲了一段代码，下面挂可运行面板</td><td>正文下方多一块插件面板</td></tr>
       <tr><td>回复提到指标，下面挂一张缩略图</td><td>正文下方多一块图</td></tr>
-      <tr><td>两个插件都要追加</td><td>两块按注册顺序叠放</td></tr>
+      <tr><td>两个插件都要追加</td><td>两块按 order 叠放，默认值为 0</td></tr>
+      <tr><td>只给可见代码回复加按钮</td><td>用 <code>when: { hasCode: true }</code> 与 <code>visibility: "visible"</code>；移出视口附近时卸载</td></tr>
     </tbody>
   </table>
 </section>
@@ -123,7 +124,7 @@
     <tbody>
       <tr><td>用户卡 entryExtra</td><td>没有。仅 AI 回复区有本槽</td></tr>
       <tr><td>AI 回复区追加位</td><td><strong>保留</strong>，独立文件夹</td></tr>
-      <tr><td>冲突</td><td>additive 无冲突，按注册顺序叠</td></tr>
+      <tr><td>冲突</td><td>允许多个追加组件；同一插件的有效注册 ID 不得重复</td></tr>
       <tr><td>entry 正文 / 整卡替换</td><td>不开放、不做</td></tr>
     </tbody>
   </table>

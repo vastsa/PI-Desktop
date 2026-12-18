@@ -7,10 +7,13 @@ import {
 } from "./helpers/source-contracts.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { register } from "node:module";
 import test from "node:test";
 import { loadStyles } from "./helpers/styles.mjs";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
+register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+const { retainedTailForContext } = await import("../../../packages/agent-runtime/src/checkpoint-retained-tail.ts");
 
 const [
   protocol,
@@ -24,6 +27,7 @@ const [
   hostRpc,
   hostPermissions,
   hostSessions,
+  historyMutations,
   hostTranscripts,
   transcript,
   inspector,
@@ -35,8 +39,8 @@ const [
   contextBudget,
   delegationHistory,
   compactionTail,
-  checkpointRetainedTail,
   modelRequestContext,
+  checkpointUsers,
 ] = await Promise.all([
   read("../../../packages/shared/src/protocol.ts"),
   readSharedTypesSource(),
@@ -49,6 +53,7 @@ const [
   read("../../../crates/host-core/src/rpc/mod.rs"),
   read("../../../crates/host-core/src/permissions.rs"),
   read("../../../crates/host-core/src/sessions.rs"),
+  read("../../../crates/host-core/src/sessions/history_mutations.rs"),
   read("../../../crates/host-core/src/transcripts.rs"),
   readTranscriptSource(),
   read("../src/components/ContextUsageInspector.tsx"),
@@ -60,8 +65,8 @@ const [
   read("../../../packages/agent-runtime/src/context-budget.ts"),
   read("../../../packages/agent-runtime/src/delegation-history.ts"),
   read("../../../packages/agent-runtime/src/compaction-tail.ts"),
-  read("../../../packages/agent-runtime/src/checkpoint-retained-tail.ts"),
   read("../../../packages/agent-runtime/src/model-request-context.ts"),
+  read("../../../packages/agent-runtime/src/checkpoint-users.ts"),
 ]);
 
 test("context compaction is wired through protocol v11 and the manual IPC path", () => {
@@ -103,11 +108,12 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
     modelRequestContext.indexOf("/** Await before Pi"));
   assert.match(guard, /if \(budget\.tokens < budget\.hardLimit\) return;/);
   assert.match(guard, /if \(!enabled\) \{\s*throw new Error\("CONTEXT_TOO_LARGE:/);
-  assert.match(guard, /throw new Error\(`CONTEXT_COMPACTION_FAILED: unable to create a checkpoint/);
-  assert.match(modelRequestContext, /checkModelRequestBudget\(input\.budget\(context\), input\.enabled, input\.outcome\)/);
+  assert.match(guard, /CONTEXT_COMPACTION_FAILED: checkpoint remained above/);
+  assert.match(modelRequestContext, /if \(!outcome\.ok\) \{[\s\S]*?throw new Error\(`CONTEXT_COMPACTION_FAILED: unable to create a checkpoint/);
+  assert.match(modelRequestContext, /checkModelRequestBudget\(input\.budget\(context\), input\.enabled\)/);
   assert.match(runtime, /prepareRequest: \(\{ context \}, signal\) => this\.prepareModelRequest\(context, signal\)/);
   assert.match(runtime, /budget: value => this\.contextBudget\(value\.messages, binding\.model, value\.tools\)/);
-  assert.match(runtime, /CHECKPOINT_TRUNCATION_MARKER/);
+  assert.match(checkpointUsers, /CHECKPOINT_TRUNCATION_MARKER/);
   assert.match(
     compactionTail,
     /checkpoint truncated: this message crossed the retained context budget/,
@@ -123,7 +129,7 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
     /CONTEXT_COMPACTION_FAILED[\s\S]*?finalizeCurrentAssistant\("error", error\)/,
   );
   assert.match(runtime, /runCompaction\(\s*"overflow",\s*true,\s*"active_turn",\s*this\.modelSwitch\.preview\(\(\) => this\.currentModelBinding\(\)\),?\s*\)/);
-  assert.match(runtime, /fallback: "retained_tail"/);
+  assert.doesNotMatch(runtime, /fallback: "retained_tail"/);
   // Codex's tool, verbatim and parameterless, plus its two-tier reminder.
   assert.match(runtime, /CONTEXT_COMPACTION_TOOL_NAME = "new_context"/);
   assert.match(
@@ -199,20 +205,15 @@ test("every checkpoint is durable, not just the newest one", () => {
   assert.doesNotMatch(hostTranscripts, /pub fn read_latest_compaction\(/);
   assert.match(hostSessions, /pub compactions: Vec<CompactionRecord>/);
   assert.match(hostSessions, /compaction: compactions\.last\(\)\.cloned\(\)/);
-  assert.match(
-    hostSessions,
-    /\.filter\(\|record\| compaction_valid_for_records\(record, &records\)\)/,
-  );
+  assert.match(hostSessions, /history_mutations::replace_canonical_history\(/);
+  assert.match(historyMutations, /\.filter\(\|record\| compaction_valid_for_records\(record, records\)\)/);
   assert.match(
     hostSessions,
     /\.filter_map\(\|record\| clone_compaction_for_fork\(record, &message_ids, &tool_call_ids\)\)/,
   );
 });
 
-test("a checkpoint carries only the active user message past the boundary", () => {
-  // The summary covers the whole boundary range. An in-progress turn carries
-  // only its latest user message, while a completed turn carries no naked
-  // historical user messages into the next task.
+test("a checkpoint retains the selected policy's user messages within the shared budget", () => {
   assert.match(contextBudget, /COMPACTION_RETAINED_USER_MESSAGE_MAX_TOKENS = 20_000/);
   assert.match(runtime, /type CompactionRetentionMode = "active_turn" \| "completed_turn"/);
   assert.match(runtime, /retainedTailMode: retentionMode/);
@@ -222,15 +223,15 @@ test("a checkpoint carries only the active user message past the boundary", () =
     /const messagesToSummarize = \[\s*\.\.\.preparation\.messagesToSummarize,\s*\.\.\.preparation\.turnPrefixMessages,\s*\.\.\.preparation\.retainedTail,\s*\]/,
   );
   assert.match(runtime, /turnPrefixMessages: \[\],\s*isSplitTurn: false/);
-  assert.match(runtime, /const latestUser = messagesToSummarize[\s\S]*?\.at\(-1\)/);
-  assert.match(
-    runtime,
-    /retentionMode === "active_turn" && latestUser \? \[latestUser\] : \[\]/,
-  );
+  assert.match(runtime, /this\.coordinator\.retain\(messagesToSummarize, retentionMode === "active_turn"\)/);
+  const users = ["first", "last"].map((content, timestamp) => ({ role: "user", content, timestamp }));
+  assert.deepEqual(retainedTailForContext(users, { retainedTailMode: "active_turn" }), [users[1]]);
+  assert.deepEqual(retainedTailForContext(users, { retainedTailMode: "completed_turn" }), []);
+  assert.deepEqual(retainedTailForContext(users, { retainedTailShape: "codex-users-v1" }), users);
   // Newest-first selection with the boundary message truncated, not dropped.
-  assert.match(runtime, /function selectRetainedUserMessages\(/);
-  assert.match(runtime, /truncateUserMessageForCheckpoint\(message, remaining\)/);
-  assert.match(runtime, /return selected\.reverse\(\)/);
+  assert.match(runtime, /selectRetainedUserMessages\(candidates, retainedUserTokens\)/);
+  assert.match(checkpointUsers, /truncateUserMessageForCheckpoint\(message, remaining\)/);
+  assert.match(checkpointUsers, /return selected\.reverse\(\)/);
   // Full tool-result batches are no longer retained, so nothing bounds them.
   assert.doesNotMatch(runtime, /fairToolResultTokenBudgets/);
   assert.doesNotMatch(runtime, /CHECKPOINT_TAIL_SAFETY_TOKENS/);
@@ -249,7 +250,7 @@ test("the no-summary rollover family stays an internal switch", () => {
   assert.doesNotMatch(enLocale, /compactionStrategy/);
 });
 
-test("compaction stays inline before the captured-model request, never in the background", () => {
+test("compaction runs inline and only successful checkpoints reach persistence", () => {
   // Codex has no off-critical-path compaction: the summary is paid for at the
   // turn boundary the user is already waiting on.
   assert.doesNotMatch(runtime, /maybeStartBackgroundCompaction/);
@@ -260,7 +261,7 @@ test("compaction stays inline before the captured-model request, never in the ba
   const preparation = runtime.slice(runtime.indexOf("  private async prepareUpcomingModelRequest("),
     runtime.indexOf("  private checkFirstRequestBudget("));
   assert.match(preparation, /const binding = this\.modelSwitch\.preview\(/);
-  assert.match(preparation, /this\.modelPreparation = await prepareModelRequestContext\(/);
+  assert.match(preparation, /await prepareModelRequestContext\(/);
   assert.match(preparation, /this\.contextBudget\(context\.messages, binding\.model, context\.tools\)/);
   assert.match(preparation, /const compacted = await this\.runCompaction\("threshold", false, retention, binding\)/);
   assert.match(modelRequestContext, /if \(!input\.requested && budget\.tokens < automaticCompactionThresholdFor\(budget\)\) return;/);
@@ -269,13 +270,11 @@ test("compaction stays inline before the captured-model request, never in the ba
     runtime.indexOf("  private prepareToolDeclarations("));
   assert.doesNotMatch(finalRequest, /\bawait\b|runCompaction|prepareModelRequestContext\(/);
   assert.match(finalRequest, /const prepared = validateModelRequestContext\(/);
-  // Generation stays separate from installation so a failed build can still
-  // fall through to the retained-tail recovery path.
   assert.match(
     runtime,
     /private async buildCheckpoint\(\s*signal: AbortSignal,\s*retentionMode: CompactionRetentionMode,\s*binding: RequestModelBinding = this\.currentModelBinding\(\),?\s*\)/,
   );
-  assert.match(runtime, /private async installCheckpoint\(/);
+  assert.match(runtime, /if \(!build\.ok\) \{\s*this\.emitCompactionFailure\([^;]+;\s*return false;\s*\}\s*return this\.persistCheckpoint\(/);
 });
 
 test("compaction lifecycle keeps the renderer busy until its actual terminal event", () => {
@@ -330,57 +329,32 @@ test("every compaction announces itself once, on top of the specific toasts", ()
   assert.match(enLocale, /longThreadWarning:/);
 });
 
-test("a failed compaction checkpoint still restores a non-empty context", () => {
-  // A retained-tail fallback must not persist an empty tail: with no real
-  // summary to carry the boundary, an empty tail restores as an empty context
-  // after a runtime rebuild (model switch / restart) — the session reads as if
-  // it had just started (#224). It must not persist one user line either: a
-  // failed summary is the only record of the range behind it, so the tail is the
-  // recent window itself (#827).
-  assert.match(runtime, /const retainedTail = this\.fallbackRetainedTail\(/);
-  assert.match(
-    runtime,
-    /return selectRecentTail\(\s*preparation\.messagesToSummarize,/,
-  );
-  assert.match(compactionTail, /export function selectRecentTail\(/);
-  assert.match(compactionTail, /export function replayRetainedTail\(/);
-  assert.match(
-    compactionTail,
-    /COMPACTION_RETAINED_TAIL_SHAPE = "recent_window"/,
-  );
-  // The shape marker is what keeps a rebuild from narrowing the window back to
-  // one user message, so the read gate has to test it.
-  assert.match(runtime, /import \{ retainedTailForContext \} from "\.\/checkpoint-retained-tail\.js"/);
+test("legacy fallback windows still replay in full but are no longer generated", () => {
+  const window = [
+    { role: "user", content: "first", timestamp: 1 },
+    { role: "assistant", content: [{ type: "text", text: "answer" }], stopReason: "stop", timestamp: 2 },
+    { role: "user", content: "last", timestamp: 3 },
+  ];
+  assert.deepEqual(retainedTailForContext(window, {
+    fallback: "retained_tail", retainedTailShape: "recent_window", retainedTailMode: "completed_turn",
+  }), window);
   assert.match(runtime, /retainedTailForContext\(checkpoint\.retainedTail, checkpoint\.details\)/);
-  assert.match(
-    checkpointRetainedTail,
-    /details\.retainedTailShape === COMPACTION_RETAINED_TAIL_SHAPE/,
-  );
-  // Only a range the planner cannot split falls back at all; a prompt that is
-  // merely too large is summarized in chunks (#827).
+  assert.doesNotMatch(runtime, /fallbackRetainedTail|selectRecentTail/);
   assert.match(runtime, /private planSummaryRequests\(/);
   assert.match(runtime, /private async generateChunkedCompaction\(/);
-  assert.match(
-    runtime,
-    /fallback: "retained_tail" satisfies ContextCompactionFallback,/,
-  );
 });
 
 test("a fallback notice is stripped without discarding its carried summary", () => {
   // pi copies `previousSummary` from the previous compaction entry. A fallback
   // entry stores its carried-forward summary ahead of the recovery notice, so
   // the notice must be stripped without taking the real summary with it —
-  // otherwise older task context is silently lost (#224). Both the normal and
-  // the rebuild path share one extraction helper.
+  // otherwise older task context is silently lost (#224).
   assert.match(runtime, /function stripCompactionFallbackNotice\(/);
   assert.match(
     runtime,
     /const previousSummary = stripCompactionFallbackNotice\(\s*prepared\.value\.previousSummary,\s*\)/,
   );
-  assert.match(
-    runtime,
-    /previousSummary:\s*stripCompactionFallbackNotice\(terminal\.summary\)/,
-  );
+  assert.match(runtime, /const carried = summary\.slice\(0, markerIndex\)\.trim\(\);[\s\S]*?return carried;/);
 });
 
 test("the transcript shows one row per compaction, the inspector the newest", () => {

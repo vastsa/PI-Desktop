@@ -11,6 +11,7 @@ import type { AppSettings, GlobalPermissionMode } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
 import { SegmentedControl, SettingsToggle } from "../../../components/ui";
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
+import { resolveSessionAutoArchiveDays, SESSION_AUTO_ARCHIVE_DAYS } from "../../../lib/session-auto-archive";
 import { ComputerUseSettings } from "../computer-use/ComputerUseSettings";
 import { CommandShellRow, SettingsCard, SettingsRow } from "../primitives";
 
@@ -67,6 +68,23 @@ export function AgentBehaviorSettings({
         <CommandShellRow settings={settings} saveSettings={saveSettings} />
       </SettingsCard>
 
+      <SettingsCard title={t("settings.sessions")}>
+        <SettingsRow title={t("settings.sessionAutoArchive")} description={t("settings.sessionAutoArchiveDesc")}>
+          <SettingsMenuSelect
+            label={t("settings.sessionAutoArchive")}
+            value={String(resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays) ?? "off")}
+            options={[
+              { id: "off", label: t("settings.sessionAutoArchiveOff") },
+              ...SESSION_AUTO_ARCHIVE_DAYS.map(days => ({ id: String(days), label: t("settings.sessionAutoArchiveDays", { days }) })),
+            ]}
+            onChange={(id) => {
+              const days = resolveSessionAutoArchiveDays(Number(id));
+              if (id === "off" || days) void saveSettings({ sessionAutoArchiveDays: days ?? null });
+            }}
+          />
+        </SettingsRow>
+      </SettingsCard>
+
       <SettingsCard title={t("settings.execution")}>
         <SettingsRow
           title={t("settings.foregroundCacheWarming")}
@@ -100,18 +118,6 @@ export function AgentBehaviorSettings({
             checked={settings.infiniteProviderRetry === true}
             label={t("settings.infiniteProviderRetry")}
             onChange={() => void saveSettings({ infiniteProviderRetry: settings.infiniteProviderRetry !== true })}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title={t("settings.scheduledTasks")}
-          description={t("settings.scheduledTasksDesc")}
-        >
-          <SettingsToggle
-            checked={settings.scheduledTasksEnabled !== false}
-            label={t("settings.scheduledTasks")}
-            onChange={() => void saveSettings({
-              scheduledTasksEnabled: settings.scheduledTasksEnabled === false,
-            })}
           />
         </SettingsRow>
       </SettingsCard>

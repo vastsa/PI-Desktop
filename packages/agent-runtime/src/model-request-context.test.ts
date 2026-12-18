@@ -12,7 +12,7 @@ function fixture() {
   const budget = () => ({ ...contextBudgetFor({ contextWindow: 1000, maxTokens: 100 }, []), tokens, hardLimit: 100 });
   const preparation = {
     enabled: true, requested: false, budget,
-    compact: async () => { compactions++; setTokens(95); return {}; },
+    compact: async () => { compactions++; setTokens(95); return { ok: true }; },
   };
   const validation = { context, enabled: true, budget, prepare: (value: AgentContext) => value, remind: (value: AgentContext) => value };
   return { preparation, validation, setTokens, compactions: () => compactions };
@@ -21,8 +21,8 @@ function fixture() {
 describe("final selected-model context", () => {
   it("accepts a checkpoint that fits the hard budget without repeating soft-threshold compaction", async () => {
     const f = fixture();
-    const outcome = await prepareModelRequestContext(f.preparation);
-    expect(validateModelRequestContext({ ...f.validation, outcome })).toBe(context);
+    await prepareModelRequestContext(f.preparation);
+    expect(validateModelRequestContext(f.validation)).toBe(context);
     expect(f.compactions()).toBe(1);
   });
   it("counts declarations, steering and the request-only reminder before the guard", () => {
@@ -35,26 +35,29 @@ describe("final selected-model context", () => {
   it.each(["failed", "throw", "oversized"])("compaction outcome %s is terminal and local", async kind => {
     const f = fixture();
     f.setTokens(101);
-    const outcome = await prepareModelRequestContext({ ...f.preparation, compact: async () => {
-      if (kind === "throw") throw new Error("fetch failed");
-      return kind === "failed" ? { failureMessage: "checkpoint write failed" } : {};
-    } });
-    expect(() => validateModelRequestContext({ ...f.validation, outcome })).toThrow("CONTEXT_COMPACTION_FAILED");
-    try {
-      validateModelRequestContext({ ...f.validation, outcome });
-    } catch (error) {
-      expect(classifyAgentError(error)).toMatchObject({ code: "CONTEXT_COMPACTION_FAILED", retriable: false, details: { origin: "local" } });
-    }
+    const attempt = async () => {
+      await prepareModelRequestContext({ ...f.preparation, compact: async () => {
+        if (kind === "throw") throw new Error("fetch failed");
+        return kind === "failed" ? { ok: false, message: "checkpoint write failed" } : { ok: true };
+      } });
+      return validateModelRequestContext(f.validation);
+    };
+    const result = attempt();
+    await expect(result).rejects.toThrow("CONTEXT_COMPACTION_FAILED");
+    await expect(result.catch(classifyAgentError)).resolves.toMatchObject({
+      code: "CONTEXT_COMPACTION_FAILED", retriable: false, details: { origin: "local" },
+    });
   });
-  it("preserves the below-hard-limit courtesy-compaction fallback", async () => {
+  it("stops below the hard limit before steering is polled when compaction fails", async () => {
     const f = fixture();
-    const outcome = await prepareModelRequestContext({ ...f.preparation, compact: async () => ({ failureMessage: "summary unavailable" }) });
-    expect(validateModelRequestContext({ ...f.validation, outcome })).toBe(context);
+    await expect(prepareModelRequestContext({ ...f.preparation,
+      compact: async () => ({ ok: false, message: "summary unavailable" }),
+    })).rejects.toThrow("summary unavailable");
   });
   it("preserves Stop while compaction is pending", async () => {
     const f = fixture(); const controller = new AbortController();
     const error = await prepareModelRequestContext({ ...f.preparation, signal: controller.signal,
-      compact: async () => { controller.abort(); return {}; },
+      compact: async () => { controller.abort(); return { ok: true }; },
     }).catch((value: unknown) => value);
     expect(classifyAgentError(error)).toMatchObject({ code: "TURN_ABORTED", retriable: false });
   });

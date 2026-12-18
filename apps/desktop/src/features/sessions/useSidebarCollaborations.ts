@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import type { PluginSummary, SessionCollaborationList, SessionSummary } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { createRefreshCoordinator } from "../../lib/refresh-coordinator";
 import { eligibleCollaborationSessionIds, indexSidebarCollaborations, type SidebarCollaborationIndex } from "../../lib/session-collaboration-sidebar";
 import { useAppStore } from "../../stores/app-store";
 
@@ -11,36 +12,50 @@ export function useSidebarCollaborations(
   projects: readonly { collapsedProject: boolean; candidates: SessionSummary[] }[] | null,
 ): SidebarCollaborationIndex {
   const plugins = useAppStore((s) => s.plugins);
-  const sessions = useAppStore((s) => s.sessions);
   const meta = useAppStore((s) => s.sessionMeta);
   const eligible = useMemo(() => eligibleCollaborationSessionIds(plugins, [
     recent ?? [], ...(projects ?? []).filter(page => !page.collapsedProject).map(page => page.candidates),
   ], meta), [plugins, recent, projects, meta]);
   const enabled = eligible.size > 0;
   const [snapshot, setSnapshot] = useState<{ plugins: PluginSummary[]; list: SessionCollaborationList } | null>(null);
+  const index = useMemo(() => enabled && snapshot?.plugins === plugins
+    ? indexSidebarCollaborations(snapshot.list.sessions, eligible)
+    : EMPTY, [enabled, eligible, plugins, snapshot]);
+  const workerSettled = useEffectEvent((before: Record<string, boolean>, after: Record<string, boolean>) => {
+    for (const [id, item] of index) {
+      if (item.createdBySession && before[id] && !after[id]) return true;
+    }
+    return false;
+  });
 
-  // The shell refreshes the session catalog after plugin writes and settled turns.
-  // One list read per refresh, not one read per project, row, or stream delta.
   useEffect(() => {
     if (!enabled) {
       setSnapshot(null);
       return;
     }
     let current = true;
-    void api.listSessionCollaborations().then((list) => {
-      if (current) setSnapshot({ plugins, list });
-    }).catch(() => {
+    const refresh = createRefreshCoordinator(async () => {
       if (!current) return;
-      // Optional on older hosts. Don't leave stale groups or claims of failure on screen.
-      setSnapshot(null);
-      console.warn("Sidebar collaboration list unavailable");
+      try {
+        const list = await api.listSessionCollaborations();
+        if (current) setSnapshot({ plugins, list });
+      } catch {
+        if (!current) return;
+        setSnapshot(null);
+        console.warn("Sidebar collaboration list unavailable");
+      }
     });
-    return () => { current = false; };
-  }, [enabled, plugins, sessions]);
+    const unsubscribe = api.onSessionsChanged(event => {
+      if (event.reason === "session.collaboration") void refresh();
+    });
+    const unsubscribeRunning = useAppStore.subscribe((state, previous) => {
+      if (state.runningSessions !== previous.runningSessions && workerSettled(previous.runningSessions, state.runningSessions)) {
+        void refresh();
+      }
+    });
+    void refresh();
+    return () => { current = false; unsubscribe(); unsubscribeRunning(); };
+  }, [enabled, plugins]);
 
-  // Filter in render, not only in the effect: disabled plugins, newly hidden rows
-  // and changed project scopes must never display the previous grant's projection.
-  return useMemo(() => enabled && snapshot?.plugins === plugins
-    ? indexSidebarCollaborations(snapshot.list.sessions, eligible)
-    : EMPTY, [enabled, eligible, plugins, snapshot]);
+  return index;
 }

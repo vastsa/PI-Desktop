@@ -29,7 +29,6 @@ import {
   projectIsArchived,
   projectIsCollapsed,
   projectIsPinned,
-  sessionIsArchived,
   sessionIsPinned,
   sortProjects,
   sortSessions,
@@ -42,7 +41,9 @@ import {
 } from "../../lib/sidebar-session-groups";
 import type { AppState } from "../app-state";
 import type { SessionRuntime } from "../runtime/session-runtime";
+import { carryUnsentDraftSession } from "../runtime/unsent-draft-carry";
 import type { StoreAccess } from "./types";
+import { createSessionArchiveActions } from "./session-archive";
 
 export type ProjectSliceDependencies = StoreAccess & {
   runtime: SessionRuntime;
@@ -160,6 +161,7 @@ function clearLocalSessionState(
 ): void {
   forgetTranscriptReadingState(id);
   runtime.pendingSessionConfigurations.delete(id);
+  runtime.sessionPreviews.forget(id);
   runtime.sessionTranscriptCache.delete(id);
   runtime.sessionHistoryCache.delete(id);
   runtime.liveSessionTranscripts.delete(id);
@@ -253,6 +255,7 @@ export function createProjectSlice({
   | "toggleSessionArchived"
   | "archiveSession"
   | "restoreSession"
+  | "scanSessionAutoArchive"
   | "renameSession"
   | "moveSessionProject"
   | "deleteSession"
@@ -285,18 +288,24 @@ export function createProjectSlice({
         ? withProjectDisplayName(result.workspace, get().projectMeta)
         : null;
       if (!workspace?.path) return null;
-      if (
+      const switchesVisibleProject =
         normalizeProjectPath(get().activeProjectPath) !==
-          normalizeProjectPath(workspace.path) &&
-        !preserveConversation
-      ) {
+        normalizeProjectPath(workspace.path);
+      // An unsent New Task is the same conversation in any project: carry that
+      // slot, and with it the composer draft, into the project being opened
+      // instead of dropping the active session for a different one.
+      const carried =
+        switchesVisibleProject &&
+        !preserveConversation &&
+        !workspace.remote &&
+        opts?.carryUnsentDraft !== false &&
+        (await carryUnsentDraftSession({ get, set, runtime }, workspace.path));
+      if (!runtime.navigationIntentIsCurrent(intent)) return null;
+      if (switchesVisibleProject && !preserveConversation) {
         get().resetWorkPanelContext();
       }
 
       set((state) => {
-        const switchesVisibleProject =
-          normalizeProjectPath(state.activeProjectPath) !==
-          normalizeProjectPath(workspace.path);
         const openProjectPaths = promoteProjectPath(
           state.openProjectPaths,
           workspace.path,
@@ -308,7 +317,7 @@ export function createProjectSlice({
           openProjectPaths,
           openProjects,
           page: "chat" as const,
-          ...(switchesVisibleProject && !preserveConversation
+          ...(switchesVisibleProject && !preserveConversation && !carried
             ? {
                 ...clearSessionPanes(),
                 activeSessionId: undefined,
@@ -434,11 +443,18 @@ export function createProjectSlice({
       const preserveConversation = runtime.isSessionSelectionForIntent(intent);
       await api.clearProject();
       if (!runtime.navigationIntentIsCurrent(intent)) return;
+      // Leaving a project for Temporary keeps an unsent New Task the same
+      // conversation: the slot moves out of the project with its draft.
+      const carried =
+        !preserveConversation &&
+        opts?.carryUnsentDraft !== false &&
+        (await carryUnsentDraftSession({ get, set, runtime }, null));
+      if (!runtime.navigationIntentIsCurrent(intent)) return;
       if (!preserveConversation) get().resetWorkPanelContext();
       set({
         workspace: null,
         activeProjectPath: undefined,
-        ...(preserveConversation
+        ...(preserveConversation || carried
           ? {}
           : {
               ...clearSessionPanes(),
@@ -495,49 +511,7 @@ export function createProjectSlice({
       persistCurrentSidebar(get);
     },
 
-    toggleSessionArchived: (id) => {
-      if (!id) return;
-      set((state) => {
-        const archived = !sessionIsArchived(id, state.sessionMeta);
-        const sessionMeta = {
-          ...state.sessionMeta,
-          [id]: { ...(state.sessionMeta[id] || {}), archived },
-        };
-        const sessions = state.sessions.map((session) =>
-          session.id === id ? { ...session, archived } : session,
-        );
-        return { sessionMeta, sessions };
-      });
-      persistCurrentSidebar(get);
-    },
-
-    archiveSession: (id) => {
-      if (!id) return;
-      set((state) => ({
-        sessionMeta: {
-          ...state.sessionMeta,
-          [id]: { ...(state.sessionMeta[id] || {}), archived: true },
-        },
-        sessions: state.sessions.map((session) =>
-          session.id === id ? { ...session, archived: true } : session,
-        ),
-      }));
-      persistCurrentSidebar(get);
-    },
-
-    restoreSession: (id) => {
-      if (!id) return;
-      set((state) => ({
-        sessionMeta: {
-          ...state.sessionMeta,
-          [id]: { ...(state.sessionMeta[id] || {}), archived: false },
-        },
-        sessions: state.sessions.map((session) =>
-          session.id === id ? { ...session, archived: false } : session,
-        ),
-      }));
-      persistCurrentSidebar(get);
-    },
+    ...createSessionArchiveActions({ get, set }, persistCurrentSidebar),
 
     renameSession: async (id, title) => {
       if (!id) return;

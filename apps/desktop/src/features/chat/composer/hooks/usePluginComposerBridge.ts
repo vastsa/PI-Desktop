@@ -46,6 +46,7 @@ export function usePluginComposerBridge(source: BridgeSource): void {
     };
     const handle: ComposerSuggestionHandle = {
       draftRevision: () => readComposerDraftRevision(latest.current.draftKey),
+      projectPath: () => useAppStore.getState().sessions.find((session) => session.id === latest.current.referenceSessionId)?.projectPath ?? null,
       canSuggest: () => latest.current.ref.current !== null && !latest.current.composing,
       read() {
         const { inputBlocked, draftKey, referenceSessionId, fileReferencesRef } = latest.current;
@@ -105,6 +106,8 @@ export function usePluginComposerBridge(source: BridgeSource): void {
     if (handleRef.current) composerSuggestion.publish(handleRef.current);
   }, [value, fileReferences, draftKey, referenceSessionId, inputBlocked, composing]);
   useEffect(() => {
-    if (handleRef.current) composerDraftBridge.publish(handleRef.current);
+    if (handleRef.current) composerDraftBridge.publish(handleRef.current, inputBlocked ? null : {
+      draftKey, sessionId: referenceSessionId, text: value, references: fileReferences,
+    });
   }, [value, fileReferences, draftKey, referenceSessionId, inputBlocked]);
 }

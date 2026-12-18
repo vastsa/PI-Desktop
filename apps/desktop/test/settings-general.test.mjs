@@ -144,7 +144,7 @@ test("settings destinations own one subject each", () => {
   assert.match(appearanceSource, /<FontFamilyRow\s/);
   assert.match(appearanceSource, /field="codeFontFamily"/);
   assert.match(appearanceSource, /<FontSizeRow /);
-  assert.match(appearanceSource, /<RadialMenuSettings\b/);
+  assert.doesNotMatch(appearanceSource, /<RadialMenuSettings\b/);
   assert.match(appearanceSource, /<StartupAnimationRows\b/);
   assert.doesNotMatch(appearanceSource, /<NetworkProxySection /);
   assert.doesNotMatch(appearanceSource, /<StorageSettingsSection\b/);
@@ -179,7 +179,7 @@ test("settings destinations own one subject each", () => {
   assert.match(behaviorSource, /settings\.execution/);
   assert.match(behaviorSource, /CommandShellRow/);
   assert.match(behaviorSource, /infiniteProviderRetry: settings\.infiniteProviderRetry !== true/);
-  assert.match(behaviorSource, /scheduledTasksEnabled: settings\.scheduledTasksEnabled === false/);
+  assert.doesNotMatch(behaviorSource, /scheduledTasksEnabled/);
   assert.match(behaviorSource, /<ComputerUseSettings\b/);
   assert.doesNotMatch(behaviorSource, /settings\.defaultsTitle/);
   assert.doesNotMatch(behaviorSource, /<ShowThinkingRow /);
@@ -514,7 +514,7 @@ test("settings nav keeps a flat searchable index with titled visual groups", () 
   const systemEntry = entry("system", "sync");
   assert.doesNotMatch(settingsSearchSource, /settings\.defaultsTitle/);
   assert.match(appearanceEntry, /settings\.theme/);
-  assert.match(appearanceEntry, /settings\.radialMenu/);
+  assert.doesNotMatch(appearanceEntry, /radialMenu|sidebarRunningRail|sidebarRecentSessionsFoldable/);
   assert.doesNotMatch(appearanceEntry, /settings\.proxy/);
   assert.doesNotMatch(appearanceEntry, /settings\.storage\.title/);
   assert.match(chatEntry, /settings\.transcriptDisplayMode/);

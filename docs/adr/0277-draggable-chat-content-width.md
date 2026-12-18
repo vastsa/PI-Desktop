@@ -23,9 +23,13 @@ monitor size or a one-off wider diff.
 2. Two edge handles on the centered band adjust that single width in both
    directions and keep the column centered, with a drag minimum at the smaller of
    the configured floor and the available pane.
-3. Handles are invisible at rest, become a capsule on hover or focus, lengthen
-   while dragging, and support double-click, arrow-key stepping, Home, End, and
-   Escape cancellation.
+3. Handles are invisible at rest; hover or focus shows a full-height dashed
+   column track with a small three-dot grip capsule at its midpoint, dragging
+   fills both with the accent and shows a width hint on the dragged handle
+   only, and the handles support double-click, arrow-key stepping, Home, End,
+   and Escape cancellation. The 24px gutter keeps their 16px hit zones clear
+   of the sidebar / work-panel seam handles at every pane width. (Amended
+   2026-12-16; earlier wording described one capsule that lengthened on drag.)
 4. User bubbles and other transcript rows keep their own caps and follow the band
    through `--chat-prose-max-width`, and the collapsed-sidebar ceiling is removed.
 5. The change is renderer-only: no protocol, storage schema, host, or IPC change,
@@ -37,7 +41,9 @@ monitor size or a one-off wider diff.
   sidebar.
 - A wide preference compresses when the work panel opens and returns when it
   closes.
-- Handles stay usable because the band keeps a gutter from the pane edges.
+- Handles stay usable because the band and its handles keep a 24px gutter from
+  the pane edges, so the content-width and pane-seam handle families never share
+  a hit zone.
 
 ## Alternatives
 

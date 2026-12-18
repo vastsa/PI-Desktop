@@ -163,6 +163,7 @@ export async function transcriptStatusProbe() {
       }
       host.style.width = "";
       for (const [target, label] of [
+        [host.querySelector(".thread-scroll"), "chat.conversationMenu"],
         [host.querySelector(".transcript-runtime-status"), "chat.conversationMenu"],
         [host.querySelector(".message-row.user .message-bubble"), "chat.messageMenu"],
       ] as const) {

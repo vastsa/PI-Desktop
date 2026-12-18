@@ -236,6 +236,7 @@ export type ProviderRetryController = {
   status?: () => number | undefined;
   /** Cause captured for the attempt that just failed, when the fetch rejected. */
   failure?: () => ProviderFetchFailure | undefined;
+  localFailure?: () => Error | undefined;
   onRetry?: (input: {
     error: ClassifiedAgentError;
     phase: ProviderRetryPhase;
@@ -554,6 +555,8 @@ export function createProviderRetryStream(
       let opaqueLimitRejection: ClassifiedAgentError | undefined;
 
       for await (const event of inner) {
+        const localFailure = controller.localFailure?.();
+        if (localFailure) throw localFailure;
         if (event.type === "start") sawStart = true;
         if (
           !sawStart &&

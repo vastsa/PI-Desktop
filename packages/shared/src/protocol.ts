@@ -1,8 +1,8 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 37 as const;
+export const SCHEMA_VERSION = 39 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.25.0-beta.4";
+export const APP_VERSION = "0.25.0-beta.5";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -75,6 +75,9 @@ export const IPC = {
     storageMigrate: "pi-desktop/storage/migrate",
     storageClearCache: "pi-desktop/storage/clearCache",
     storageRemoveBackup: "pi-desktop/storage/removeBackup",
+    browserCookiesStatus: "pi-desktop/browserCookies/status",
+    browserCookiesImport: "pi-desktop/browserCookies/import",
+    browserCookiesClear: "pi-desktop/browserCookies/clear",
     appGetVersion: "pi-desktop/app/getVersion",
     appOpenFeedback: "pi-desktop/app/openFeedback",
     appHealth: "pi-desktop/app/health",

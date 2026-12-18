@@ -16,6 +16,20 @@ export function sessionAllows(
   return session?.capabilities?.[capability] !== false;
 }
 
+/**
+ * A local agent bound to a remote workspace runs its file tools on the remote
+ * host, so files staged on this computer are unreadable to it. A draft with no
+ * session yet inherits the remote workspace it will materialize into.
+ */
+export function usesRemoteWorkspace(
+  session: Pick<SessionSummary, "remoteWorkspace"> | undefined,
+  activeSessionId: string | null | undefined,
+  workspaceRemote: boolean,
+): boolean {
+  if (session) return Boolean(session.remoteWorkspace);
+  return !activeSessionId && workspaceRemote;
+}
+
 /** A remote path is display data, not an Electron workspace activation target. */
 export function safeSessionSummary<T extends SessionSummary>(session: T): T {
   if (!isRemoteSession(session)) return session;

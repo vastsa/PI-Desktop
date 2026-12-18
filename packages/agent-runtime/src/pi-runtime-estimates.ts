@@ -65,6 +65,7 @@ export function estimateTokens(
 export function estimateContextTokens(
   messages: AgentMessage[],
   model?: Model<Api>,
+  basis: "history" | "projection" = "history",
 ): ContextUsageEstimate {
   const providerMessages: Message[] = [];
   const providerMessageIndices: number[] = [];
@@ -80,7 +81,7 @@ export function estimateContextTokens(
   });
   validateHostedSearchMessages(providerMessages);
   const usageInfo = getLastAssistantUsageInfo(providerMessages);
-  if (!usageInfo) {
+  if (!usageInfo || basis === "projection") {
     const tokens = messages.reduce((sum, message) => sum + estimateTokens(message, model), 0);
     return { tokens, usageTokens: 0, trailingTokens: tokens, lastUsageIndex: null };
   }

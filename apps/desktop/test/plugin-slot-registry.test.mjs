@@ -17,6 +17,60 @@ const OTHER = "demo.other";
 const component = () => null;
 const named = (name) => Object.assign(() => null, { displayName: name });
 
+test("unrelated keys and toolbar sides do not wake their subscribers", () => {
+  const registry = new SlotRegistry();
+  const events = [];
+  const stop = [
+    registry.subscribeSlot("toolCard", () => events.push("lookup"), "plugin_demo_lab_lookup"),
+    registry.subscribeSlot("toolCard", () => events.push("other"), "plugin_demo_lab_other"),
+    registry.subscribeSlot("composerControl", () => events.push("left"), "left"),
+    registry.subscribeSlot("composerControl", () => events.push("right"), "right"),
+  ];
+  registry.batch(() => {
+    registry.register(PLUGIN, { slot: "toolCard", toolName: "lookup", component }, ["lookup"]);
+    registry.register(PLUGIN, { slot: "composerControl", component, positions: ["right"] }, []);
+  });
+  assert.deepEqual(events.sort(), ["lookup", "right"]);
+  stop.forEach((unsubscribe) => unsubscribe());
+  assert.equal(registry.stats().channels, 0);
+});
+
+test("100 batched enable/disable cycles leave no registrations or unrelated notifications", () => {
+  const registry = new SlotRegistry();
+  let updates = 0;
+  const off = registry.subscribeSlot("entryExtra", () => { updates += 1; });
+  const unrelated = registry.subscribeSlot("composerControl", () => assert.fail("unrelated outlet"));
+  const empty = registry.entriesFor("composerControl");
+  for (let cycle = 0; cycle < 100; cycle++) {
+    const dispose = registry.batch(() => Array.from({ length: 14 }, (_, index) =>
+      registry.register(PLUGIN, { slot: "entryExtra", id: `item-${index}`, component }, [])));
+    assert.equal(registry.stats().registrations, 14);
+    registry.batch(() => dispose.forEach((remove) => remove()));
+    assert.equal(registry.stats().registrations, 0);
+  }
+  assert.equal(updates, 200);
+  assert.equal(registry.entriesFor("composerControl"), empty);
+  off();
+  unrelated();
+  assert.equal(registry.stats().listeners, 0);
+});
+
+test("named registrations update in place, keep ties stable and release their identity", () => {
+  const registry = new SlotRegistry();
+  const item = { slot: "entryExtra", id: "note", component };
+  const handle = registry.register(PLUGIN, item, []);
+  const original = registry.entriesFor("entryExtra")[0];
+  registry.register(OTHER, { ...item, order: -1 }, []);
+  assert.equal(registry.entriesFor("entryExtra")[0].pluginId, OTHER);
+  assert.throws(() => registry.register(PLUGIN, item, []), refusedWith("PLUGIN_SLOT_DUPLICATE"));
+  handle.update({ order: -1, when: { messageId: "one" } });
+  assert.equal(registry.entriesFor("entryExtra")[0].id, original.id);
+  assert.throws(() => handle.update({ order: Infinity }), refusedWith("PLUGIN_SLOT_INVALID_KEY"));
+  handle();
+  registry.register(PLUGIN, item, []);
+  assert.throws(() => handle.update({ order: 1 }), refusedWith("PLUGIN_UNLOADED"));
+});
+
 function refusedWith(code) {
   return (error) => {
     assert.ok(error instanceof PluginRendererError, `expected a PluginRendererError, got ${error}`);

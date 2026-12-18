@@ -104,7 +104,7 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
       retainedSessionIds: [], retainedTranscripts: {}, transcriptViews: {}, sessionHistory: {}, sessionCompactions: {},
       providers: [], providerModels: {}, pendingPlans: {}, pendingAsks: {}, pendingPermissions: {}, planningStates: {},
       runningSessions: running ? { [id]: true } : {}, isRunning: running, workspace: undefined, queuedPrompts: {}, notifications: [], page: "chat",
-      settings: { ...originalState.settings, smoothStreaming: false } });
+      settings: { ...originalState.settings } });
     await useAppStore.getState().selectSession(id);
     render();
     await until(() => Boolean(scroller()) && !host.querySelector('[data-transcript-settling="true"]') && bottom(), "cold pane follows latest");

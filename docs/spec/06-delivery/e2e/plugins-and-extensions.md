@@ -7,6 +7,72 @@ Hold the first project's plugin view request, switch projects and complete the s
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Plugins, MCP, trusted extensions, subagents, hooks, skills, and generated UI.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PLUGIN-ui-slots-demand
+
+Run `pnpm test:e2e:plugin-ui-slots` against the built desktop and host-core
+with the isolated profile and stub provider. Exercise the legacy UI Slots Lab
+first: all seven slots, folding, size limits, draft protections, crash fallback,
+permission-layer suspension and reload. Enable `examples/plugins/code-review`.
+Click **Review help** and verify the toast with no renderer stylesheet. Type
+`/review` and verify the first query shows **Review code**. Click the lazy
+button on a matching reply and verify the draft, switch sessions, return,
+then disable and check that the controls, stylesheet and components are gone.
+Supplement with registry, loader, composer and command-owner tests for stale
+callbacks, key collisions, batching, permission failures and cancellation.
+
+### Million-token histories and screenshot evidence
+
+After `pnpm build:js`, run `pnpm test:e2e:plugin-slot-history --base origin/main`.
+Use a trusted local Git ref for `--base`, or omit it for candidate-only checks.
+The benchmark extracts that revision's renderer, Plugin SDK, shared contracts
+and translations into scratch space so the baseline never imports removed
+exports from the candidate. Both sides use the same production React build
+mode, desktop CSS, external dependencies, fixture, viewport and subscription
+counters in fresh Electron windows. It compares renderer work, not two packaged apps.
+
+| Running session | Loaded messages | Body tokens (`o200k_base`) | Replies |
+| --- | ---: | ---: | --- |
+| Prose | 10,240 | 1,095,276 | No fences; activation must not load the button |
+| Parser | 12,288 | 1,337,335 | JavaScript fences |
+| Formatter | 16,384 | 1,785,327 | Python fences |
+
+The synthetic histories are loaded into the production store concurrently;
+the foreground mounts the real transcript and Composer. Host reads are local
+fixtures. Counts sum each initial message body's tokens, excluding roles,
+wrappers and later deltas. This does not test inference, compaction or a
+provider context window. CI verifies the exact JSON body arrays by SHA-256.
+To recount after a fixture change, from the repository root with Python
+`tiktoken` and the `o200k_base` vocabulary available (measured with 0.13.0):
+
+```sh
+node --input-type=module -e 'import { histories, body } from "./scripts/e2e/slot-history-data.mjs";
+for (const item of histories) console.log(JSON.stringify(Array.from({length:item.count}, (_, index) => body(item, index))))' |
+python3 -c 'import hashlib, json, sys, tiktoken
+encoding = tiktoken.get_encoding("o200k_base")
+for line in sys.stdin.buffer:
+    rows = json.loads(line)
+    print(len(rows), sum(len(encoding.encode_ordinary(row)) for row in rows), hashlib.sha256(line.rstrip()).hexdigest())'
+```
+
+- **Empty slots, both revisions:** measure live registry and demand listeners,
+  notification callbacks per unrelated tool-card registration and disposal,
+  and the median synchronous time for 100 such pairs (20 warm-up pairs, 15
+  samples, React flush included). The candidate permits at most ten listeners
+  and two notifications per pair. Mounted rows stay below 150. The timer is
+  diagnostic, not a frame-rate claim or a CI threshold.
+- **Code Review, candidate only:** load the actual example modules through the
+  renderer loader with a local module transport. Check first-query activation,
+  no component load for prose, one shared lazy load, background deltas, eight
+  foreground switches, native wheel scrolling away and jumping back, draft insertion, and
+  disable/re-enable. Check zero unchanged body reads on warmed deltas, bounded
+  mounts and scopes, balanced scope disposal, and zero listeners after unmount.
+  Switch timing includes settling and the first lazy load.
+- **Evidence:** `.cache/plugin-slot-history/` (override with `--out`) contains
+  `comparison.png`, `example.png` and `results.json` with revisions, fixture
+  hashes, environment and raw samples. On relevant PRs the trusted extensions
+  job compares the merge candidate with its base and uploads `plugin-slot-history-<sha>`
+  for 30 days. Attach evidence to the PR, not the source tree.
+
 ## E2E-PLUGIN-local-session-context-cards
 
 Load a process-only plugin with `ui.contextCards` and a localized group. Select
@@ -3810,6 +3876,27 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Expected**: Composition events neither discard the edit nor close search nor submit a retry. Ordinary Escape still cancels/closes, including search focus outside its input; ordinary Cmd/Ctrl+Enter still retries.
 - **Coverage**: `node scripts/e2e-ime-escape.mjs` exercises production components with bubbling DOM keyboard events and host-boundary fixtures. This does not verify an operating system IME candidate window.
 
+## E2E-HOOKS-context-strategy
+
+- **Preconditions**: Isolated desktop profile, local provider fixture, and an
+  enabled trusted plugin with a declared v1 strategy. Start with pi-desktop.
+- **Steps**: Send an initial task. Select the plugin in Settings → Conversation.
+  Create a new session and send two prompts there. Send two more prompts in
+  the original session, then select Codex style and send another. Switch back
+  to pi-desktop. Inspect the fixture's requests and lifecycle log.
+- **Expected**: An unselected strategy is inactive. The plugin reads bounded
+  history from the first prompt, reuses state independently in each session,
+  replaces the first task only on the wire and
+  preserves each current prompt. Switching retires its scope and restores the
+  original history without leaking any plugin projection. The choice is global.
+  Missing strategies, invalid plans and failed writes cause zero dispatches.
+- **Specs linked**: `07-plugins/16-trusted-extensions.md` §5.1,
+  `03-runtime/02-agent-runtime.md` §5.1 and `04-ux/06-settings-ia.md`.
+- **Status**: Switching and projection automated by `pnpm test:e2e:trusted-extensions`;
+  failure and cancellation covered by `packages/agent-runtime/src/context-strategy.test.ts`;
+  restart, rollback, read-only checkpoints and upgrade covered by
+  `crates/host-core/src/rpc/context_strategy.rs`.
+
 ## E2E-HOOKS-cancel-and-dispose
 
 - **Issue #816 extension:** Cancel a command while its prompt is visible and
@@ -3959,6 +4046,31 @@ registry-only installation and credential isolation.
 - **Milestone**: M6+.
 - **Status**: Plugin-process coverage in
   `apps/desktop/test/bundled-official-enhancements.test.mjs`.
+
+## E2E-PLUGIN-bundled-enhancements-memory-and-suggestions
+
+- **Preconditions**: Isolated profile and a loopback completion provider. Enable
+  memory and AI recall, seed a synthetic preference, and enable three follow-ups
+  with both controls. Keep AI writes off for the recall path.
+- **Steps**: Ask about the preference. Inspect the provider request and tool
+  response. Select the second suggestion in the left `composerControl` slot,
+  switch sessions and return, refresh, then accept.
+- **Expected**: Recall guidance, not memory bodies or save instructions, reaches
+  the system prompt. A real tool invocation returns the matching fact. One
+  completion yields three lines. The other session shows none of them; return
+  restores the selected line at no cost. Refresh replaces the group once.
+  Accept fills only the draft and creates no user message.
+- **Additional checks**: With memory off there is no memory tool or policy.
+  Enable writes in Agent, save and delete a fact, and verify Plan and Goal
+  cannot write. Reach the capacity threshold, compact and reload: the reduced
+  level and pending write survive together. A rejected summary must leave
+  the original file unchanged. Prompt enhancement preserves the user's goal,
+  scope, negations and approval boundaries; a custom template still wins.
+- **Coverage**: `node scripts/e2e-plugin-ui-slots.mjs --enhancements` (Electron
+  recall and slot journey, repeat with `--memory-off` to verify exclusion),
+  `apps/desktop/test/bundled-official-enhancements.test.mjs`
+  (process lifecycle and compaction), and upstream plugin contract tests.
+- **Specs linked**: `07-plugins/03-plugin-api.md`, `07-plugins/16-trusted-extensions.md`.
 
 ## E2E-1175: A plugin suggestion rides in the Composer placeholder and is taken with Tab
 

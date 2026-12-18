@@ -127,6 +127,20 @@ describe("createHeadlessLaunchResolver", () => {
     });
   });
 
+  it("keeps native strategies but rejects a desktop-only strategy before resolving credentials", async () => {
+    const { host, calls } = hostWith([provider], { p1: "sk-test" });
+    const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });
+    const session = { providerId: "p1", modelId: "gpt-a" };
+    await expect(resolver.resolve("s1", session, { contextStrategy: "plugin:demo/notes" })).rejects.toMatchObject({
+      errorCode: "CONTEXT_COMPACTION_FAILED", message: expect.stringContaining("headless"),
+    });
+    expect(calls.some((call) => call.method === "providers.getSecret")).toBe(false);
+    for (const contextStrategy of [undefined, "pi-desktop", "codex"]) {
+      const launch = await resolver.resolve("s1", session, { contextStrategy });
+      expect(launch.sidecarParams.contextStrategy).toBe(contextStrategy);
+    }
+  });
+
   it("refuses vendor accounts and plugin agents, which need the desktop", async () => {
     const { host } = hostWith([{ ...provider, authKind: "oauth" }]);
     const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });

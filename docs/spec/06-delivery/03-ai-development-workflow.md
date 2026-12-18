@@ -662,25 +662,180 @@ This workflow spec itself is accepted when:
 
 - [ ] All indexes updated (NAV, delivery README, spec README, docs README, BOARD).
 
-## 9. Issue Automation (`@pi`)
+## 9. Issue and PR automation (`@pi`)
 
-Two workflows in `.github/workflows` drive issue triage and answer mentions.
-Both call the public [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action)
-at the `v1` tag, so an action release reaches this repository without a commit
-here.
+The workflows use [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action)
+at the `v1` tag for mentions and review. Triage pins the action and its
+configuration checker to the same revision; update both together.
+Change provider, model and thinking level independently for
+each stage in `.github/pi-models.json`. The endpoint and API style are shared.
+`pricing` lists USD per million tokens per model id from public models.dev
+list prices; it feeds the usage estimate only.
+The checkout that supplies the model configuration is always trusted.
 
-- `pi.yml` — someone with write access comments `@pi <request>` and the agent
-  answers in the tracking comment. Analysis only: the tool set is
-  `read,grep,find,ls` and there is no turn budget, so `timeout-minutes` is the
-  only bound. A greeting returns a sentence; a task returns an investigation.
+| Stage | Default model | Thinking |
+|---|---|---|
+| Issue triage and duplicate detection, requirement refinement | HY4 Flash | high |
+| Analysis, implementation, correctness, security, data safety and summary | DeepSeek V4.1 Flash | max |
+| Documentation | HY4 Flash | max |
+
+- `pi.yml` accepts `@pi <request>` from a human with repository write access.
+  Questions and reviews receive a tracking comment. Mentions in a new issue
+  body retain read-only tools. An explicit change request in an issue comment
+  such as `@pi fix this and open a PR` authorizes a commit and a push to a
+  run-specific branch. After a successful push with a nonempty, current diff,
+  Pi opens or reuses a linked PR and returns its URL. On an open PR, a general
+  comment, inline comment or submitted review can request a commit on the
+  existing same-repository topic branch. Forks, closed PRs, default branches
+  and PR authors without write access retain read-only tools. For Pi issue
+  PRs authored by `github-actions[bot]`, the action verifies the original
+  successful workflow attempt and the initiating human's write permission.
+  Use `@pi help` to post a short command guide in the issue or PR conversation.
+  The trusted step checks the human author and write access, skips duplicate
+  replies on reruns, and uses the workflow token without invoking the model
+  action. The static guide uses the original post, not the triggering comment.
+  Chinese posts get Chinese only. Other posts get Chinese followed by a
+  Japanese or Korean guide when kana or Hangul is present, otherwise English.
+  Opening an issue can still trigger independent triage.
+  Use `@pi refine` for a proposed rewrite in a reply, preserving the issue,
+  or `@pi analyze` and `@pi review` for read-only analysis. A command followed
+  by punctuation, including `:` or `：`, retains its read-only tools and cannot
+  create a PR. Other comments use the implementation profile. Changes require
+  an explicit request.
+- Model-written public replies, including implementation updates, follow the
+  language of the original issue or PR. Use the author's main prose, then
+  the title, ignoring bilingual form text, code, logs, quotes, linked issues
+  and later comments. Chinese posts get Chinese only. For other languages,
+  put Chinese first and then the original language in two labeled sections
+  with equivalent conclusions, examples, evidence, caveats and next steps.
+  Use Chinese and English when the source language cannot be determined.
+  This affects replies only, not the language of code or commits.
+- Read-only replies lead with the answer in each language. Prompt defaults
+  target at most 400 Chinese characters or 150 English words or equivalent
+  per visible version, with revision-pinned links and optional technical detail
+  folded away. Explicit scope and example counts take precedence. Refinement
+  separates observable acceptance checks from proposed implementations;
+  analysis contrasts the working and failing paths and gives a counterexample;
+  review separates blockers, verified results, open checks and suggestions.
+- By default, `@pi analyze`, `@pi review` and automatic PR summaries follow
+  the opening answer with a short, visible usage story before technical
+  evidence. Explain the goal, action, observable result and impact in plain
+  language. Contrast reported and expected behavior for issues, or previous
+  behavior and the intended change for PRs. Internal changes can use a caller
+  or maintainer workflow. Add a second story when a supported contrast helps
+  explain another path or a boundary that must hold. Identify missing context
+  rather than inventing steps, and never present examples as verified results.
+- For `@pi review` on an open PR, the default-branch step compares the checked
+  out default revision with the current head and identifies the latest PR
+  workflow attempts for that revision. A green historical base check cannot
+  override a newer base gap. The step can match up to five newly declared
+  literal Node tests per suite against the JS and Electron job logs (2 MiB
+  and 10 seconds per log). Only bounded source locations, status labels and
+  GitHub links reach the prompt, never raw patches, test names or log text
+  from this step. Log observations are advisory, not trusted merge gates.
+  Missing, conflicting or stale evidence is unknown, not a pass or failure.
+  The action still authorizes the actor and enforces its tool restrictions.
+- `pi-pr-review.yml` listens for successful pull request completions of CI,
+  PR base, Docs check and Windows native snap acceptance. It verifies the
+  current head and latest PR workflow results, including path-filtered runs.
+  PR base must be present. Markdown and docs-only changes may skip CI.
+  Before inference and again before publishing, require a complete file list
+  and successful Docs check and Windows native snap acceptance runs whenever
+  their paths match, including the original paths of renamed files. List
+  changed paths before patch excerpts. Excerpts are navigation hints, not
+  the review boundary. Disclose incomplete or withheld patches separately.
+  List common credential paths by name only, including in directory queries.
+  The review uses trusted policy and spec excerpts. It treats PR text, patches
+  and up to three explicitly linked local issues as untrusted data. It checks
+  [#2137](https://github.com/vastsa/PI-Desktop/issues/2137) for requirement
+  context and UI evidence. Separate jobs review functional correctness,
+  security, data safety and documentation in parallel. Each has just one
+  [read-only repository tool](../../adr/ci-review-git-objects.md): inspect
+  the pinned head and base as Git objects, check changes against surrounding
+  implementations, unchanged callers, tests and specs. A report without a
+  successful file read is unavailable, not a clean review. The documentation
+  report supplies usage context separately from findings when available.
+  Scoped searches and numbered read windows support targeted verification;
+  an inspector should stop as soon as the main risks have been checked.
+  The gate classifies up to 10 files and 500 changed lines as small, up to
+  60 files and 4,000 changed lines as medium, and larger changes as large.
+  Allow 16/32/64 exploration turns respectively, half for documentation.
+  At a turn boundary reaching that limit, three times as many tool calls,
+  or 40 minutes, remove the tools and request a final report with gaps.
+  The action has two extra turns as a backstop and a 50-minute step limit
+  inside a 60-minute job. These are ceilings, not response length targets.
+  A tool-free fifth call uses only the available reports to produce one advisory
+  review per PR head. Each text report
+  follows the same language rule so the summary can retain the second
+  language without receiving raw PR text. If synthesis fails, the available
+  reports appear together. Skip synthesis if no inspection produced evidence.
+  Distinguish a budget-limited final report from a failed stage. Identify
+  failures in the comment and fail the affected job. While the one-day input
+  and successful reports remain available, **Re-run failed jobs** can reuse
+  them. Only a completed retry from the same workflow run, PR head and base
+  may replace its partial comment, after the usual CI recheck. An incomplete
+  retry preserves that comment. Fixed review notices and usage labels use Chinese for
+  Chinese posts and English otherwise. The publisher rechecks the head, base, CI and
+  prior comments. Review jobs never check out or execute PR code. Render
+  the final assistant Markdown, not tool output, thinking or a code block.
+  Lead with the conclusion and story, distinguish evidence and uncertainty,
+  and keep usage folded. Do not impose a model response character quota;
+  split only when a GitHub comment cannot hold the complete response.
+  After an interrupted publication, reuse matching bot parts and remove
+  surplus parts for that head before writing the final completion marker.
+  Only a human decides whether to accept or merge a PR.
+- The report shows measured per-stage token usage and totals for this review,
+  including synthesis. UI comparisons do not use a model. Cache reads and writes are shown
+  separately and already included in total tokens. Missing usage produces a
+  known subtotal. Estimated USD follows the trusted `pricing` rates per million
+  tokens; cache writes without a separate catalog price use the input rate.
+  An unpriced stage shows no amount and the total includes priced stages only.
+  The folded usage section credits
+  [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action/) and states
+  no separate price disclaimer. Checkpoint only aggregate turns, calls, budget status and
+  measured usage, never intermediate prose or raw events. Prefer the action's
+  final usage over the checkpoint; a recovered subtotal is marked incomplete.
+  Separate mentions and triage have their own run accounting.
+- `scripts/pi-ui-paths.cjs` selects candidate controls from changed patch
+  lines, not PR prose or renderer paths alone. Subscription-only edits such
+  as #2953 do not request UI evidence. For a supported control, read-only PR
+  CI builds the actual base and head separately, without provider credentials.
+  Each Electron run uses an isolated profile, the same synthetic project and
+  that revision's English labels. The driver checks the active Settings tab
+  and heading, scrolls to the row and records its visible bounds. Supported
+  destinations are Appearance, Conversation, Behavior and System, plus the
+  visible workspace sidebar and composer. Never substitute an overview or
+  a reconstructed screen for a missing destination.
+- A separate read-only CI job matches the revisions, destination and control.
+  A new or removed row needs a nearby shared visible label on the other side.
+  An existing row needs a changed rendered state. Identical images, mismatched
+  viewports, ambiguous controls and missing evidence do not produce a demo.
+  Each matched destination gets one representative pair: untouched Electron
+  `before.png` and `after.png`, revision IDs, a script-free offline `demo.html`
+  with optional highlights, and `comparison.png` when Chrome is available.
+  Intermediate frames expire after one day. The privileged publisher reads
+  artifact metadata only and links matching 30-day comparisons from the current
+  CI run for the exact base and head. Uncaptured changes (including unsupported
+  routes, unanchored styles or interaction-only states) require manual review;
+  no missing comparison is evidence of visual parity. Attach relevant captures
+  to the PR body under #2137. CI artifacts do not replace that requirement.
 - `pi-triage.yml` — a newly opened issue gets a type label and a priority, and
   when it duplicates an earlier issue the two are linked in both directions.
   This one is silent: it posts no comment unless it finds a duplicate.
 
 ```text
 .github/pi-triage.yml             label vocabulary and comment templates
-.github/workflows/pi.yml          mention-triggered answers
-.github/workflows/pi-triage.yml   opened-issue triage
+.github/workflows/pi.yml          mention-triggered answers and edits
+scripts/pi-mention.cjs            read-only reply formats and PR snapshot
+scripts/pi-reply-language.cjs     public reply language and static locale selection
+scripts/pi-mention-evidence.cjs   bounded Node test log observations
+.github/workflows/pi-pr-review.yml   automatic review of green PRs
+scripts/pi-pr-review.cjs          PR resolution, CI gate, prompt and comment
+scripts/pi-review-repository.mjs  restricted head/base Git object queries
+scripts/pi-review-budget.mjs      inspection limits and safe turn checkpoints
+scripts/pi-review-report.cjs      per-dimension evidence and Markdown output
+.github/workflows/pi-triage.yml   configuration validation and live triage
+scripts/pi-triage.cjs             manual write authorization and target check
 ```
 
 The label vocabulary lives in `.github/pi-triage.yml` rather than in the action,
@@ -694,12 +849,54 @@ wrong form would otherwise carry two type labels — `bug` from the form next to
 the `enhancement` the model chose. The run removes the type label it did not
 choose before it adds its own; the priority and state groups stay additive.
 
-Requirements before these workflows can run:
+### Configure Pi automation
 
-- the `AIMOM_API_KEY` repository secret, holding the provider credential;
-- the labels listed in `.github/pi-triage.yml`;
-- `issues: write` and `pull-requests: write`, already declared in both files.
+1. Enable the workflows in [Actions](https://github.com/vastsa/PI-Desktop/actions).
+   Keep the default token permissions read-only. Do not grant secrets or
+   write tokens to fork CI. Jobs request their own permissions below.
+2. In [Actions secrets](https://github.com/vastsa/PI-Desktop/settings/secrets/actions),
+   use **New repository secret** to set `API_KEY` to the model gateway key.
+   The key must cover all configured models. Do not put it in a variable,
+   `.env` file, issue or committed configuration. No Actions variables or
+   named environment are required. In `.github/pi-models.json`, use a trusted
+   HTTPS `base_url` without credentials, query or fragment and an `api_style`
+   of `openai-completions` or `openai-responses`. Review endpoint changes
+   carefully: the configured service receives the key and model inputs.
+3. To open PRs with the built-in `GITHUB_TOKEN`, go to
+   [Actions → General](https://github.com/vastsa/PI-Desktop/settings/actions),
+   **Workflow permissions**, enable **Allow GitHub Actions to create and
+   approve pull requests** and save. This repository-wide switch does not
+   make Pi approve or merge PRs. It is not needed for triage or review.
+4. Create any missing [labels](https://github.com/vastsa/PI-Desktop/labels)
+   named in `.github/pi-triage.yml`. On the default branch, run
+   [Pi Triage](https://github.com/vastsa/PI-Desktop/actions/workflows/pi-triage.yml)
+   with **Apply** unchecked. This only checks the configuration and repository
+   label vocabulary. It ignores `issue_number`, uses no model key and does not
+   predict labels, modify issues or post comments. An older workflow without
+   this checkbox performs live triage; do not dispatch it for validation.
+5. To re-triage an actual issue, explicitly set `apply=true` and supply its
+   positive `issue_number` (not a PR). This calls the model, can remove type
+   labels, add labels and post duplicate comments on both issues. Opening a
+   new issue still triggers live triage automatically. Existing manual callers
+   passing only `issue_number` now validate instead of applying changes.
 
-Validate the configuration without publishing a test issue by dispatching the
-triage workflow with `issue_number` set to an existing issue. The run then
-reports the labels it would apply.
+| Job | GitHub permissions | Credential |
+|---|---|---|
+| Mention | Actions read; Contents, Issues and Pull requests write | `PI_GITHUB_TOKEN` if set, otherwise `github.token` |
+| Validate triage | Contents and Issues read | `github.token` |
+| Apply triage | Contents read; Issues write | `github.token` |
+| Gate / inspect / publish review | Gate: Actions, Contents, Issues and Pull requests read. Inspect: Contents read. Publish: Actions, Contents and Issues read; Pull requests write. | `github.token` |
+
+By default, GitHub supplies a short-lived workflow token. For PRs opened,
+updated or reopened with that token, a writer must select **Approve workflows
+to run**. Ordinary pushes with it do not start `push` workflows. See
+[GitHub's workflow triggering rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+
+Only if unattended downstream CI is required, the repository owner can
+create a short-lived [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
+for `vastsa/PI-Desktop` alone with the mention permissions above. Store it as
+`PI_GITHUB_TOKEN` in Actions secrets. It acts as its owner, not as the
+workflow bot. The mention workflow prefers it; an invalid or expired value
+does not fall back. Rotate it or delete the secret and revoke the token to
+return to the built-in path. For a long-lived integration, mint short-lived
+GitHub App tokens at runtime instead of storing an installation token.

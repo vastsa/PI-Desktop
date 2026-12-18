@@ -12,6 +12,7 @@ import { Badge, Button, TooltipButton } from "../../components/ui";
 import { useAppStore } from "../../stores/app-store";
 import { modesApi, type ModeRunControlResult } from "./modes-api";
 import { useModesStore } from "./modes-store";
+import { useSessionModeRun } from "./use-session-mode-run";
 import { applyRunUpdate, refreshModeRun } from "./modes-sync";
 import { modeDisplayLabel } from "./mode-picker-model";
 import { ModeRunEditForm } from "./ModeRunEditForm";
@@ -38,16 +39,7 @@ const STATE_TONES = {
 } as const;
 
 /** Reads the session's run when the session opens; pushes keep it current. */
-export function useSessionModeRun(sessionId: string | null | undefined): ModeRun | null {
-  const run = useModesStore((state) => (sessionId ? state.runs[sessionId] ?? null : null));
-  useEffect(() => {
-    if (!sessionId) return;
-    void refreshModeRun(sessionId).catch((error: unknown) => {
-      console.warn("[modes] run load failed", error);
-    });
-  }, [sessionId]);
-  return run && isModeRunOpen(run.state) ? run : null;
-}
+export { useSessionModeRun } from "./use-session-mode-run";
 
 /** Status and controls of the session's open staged run, above the composer. */
 export function ModeRunStatusBar({ sessionId }: { sessionId: string }) {

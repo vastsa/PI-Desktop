@@ -344,6 +344,11 @@ browser milestones are scheduled.
   `CURSOR_EXPIRED` and a snapshot with a new epoch; a durable gap never causes
   the client to guess or apply out-of-order state; and the SSE path behaves
   identically.
+- **Oversized payload regression**: After `pnpm --filter '@pi-desktop/racp...' build`,
+  run `node --expose-gc scripts/e2e-racp-replay-preview.mjs`. With the client
+  disconnected, the in-memory RACP harness records eight 2 MiB tool results.
+  Check that the retained heap stays below 4 MiB after GC and that a new
+  client replays all eight bounded previews in sequence from the saved cursor.
 - **Specs linked**: `03-runtime/19-remote-agent-control-protocol.md` §§5.3,
   5.4, 7.2, and 8, `02-architecture/05-remote-agent-control.md` §8
 - **Acceptance**: Recovery, Quality

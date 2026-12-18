@@ -361,26 +361,6 @@ test("folding commands keeps Task topology and progress text as group boundaries
   assert.equal(task.items[0].delegate.items[0].message.id, "nested");
 });
 
-test("flat keeps the original part order and never extracts a run", () => {
-  const entry = turn([
-    message("user", "user", "Run"),
-    tool("read", "Read", { toolResult: "a" }),
-    tool("bash", "Bash", { toolArgs: { command: "pnpm test" } }),
-    message("progress", "assistant", "Progress"),
-    tool("edit", "Edit", { toolResult: "b" }),
-  ]);
-  const process = projectTurnProcess(entry).process;
-  const [segment] = segmentTurnProcess(process, "flat");
-  assert.equal(segment.kind, "process");
-  assert.equal(segment.parts.length, process.length);
-  assert.ok(segment.parts.every((part, index) => part === process[index]));
-  assert.deepEqual(
-    segment.parts.map((part) => part.kind),
-    ["activity", "activity", "message", "activity"],
-  );
-  assert.equal(segment.parts[1].items[0].message.id, "bash");
-});
-
 test("a Bash-only turn keeps one segment whether commands are expanded or not", () => {
   const entry = turn([
     message("user", "user", "Run"),

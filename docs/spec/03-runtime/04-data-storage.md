@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v36)
+# 04. Data Storage (Schema v39)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
@@ -446,8 +446,10 @@ Rules:
   longer exists is dropped, per record, on read and on fork.
   `throughMessageId` is the durable transcript boundary;
   `firstKeptMessageId` and `retainedTail` reproduce the summary + applicable
-  context after restart. `retainedTail` holds at most the latest user message
-  for an active turn; a completed-turn checkpoint has an empty tail. The
+  context after restart. By default `retainedTail` holds at most the latest user
+  message for an active turn; a completed-turn checkpoint has an empty tail.
+  `details.retainedTailShape = "codex-users-v1"` instead preserves an ordered,
+  bounded list of text-only user messages before the summary in either mode. The
   `details.retainedTailMode` value (`active_turn` or `completed_turn`) preserves
   that boundary, while legacy records are normalized to their latest user
   message. When the bound model requires DeepSeek-style reasoning replay,
@@ -457,10 +459,8 @@ Rules:
   completed turns are harvested: an `error`, `aborted`, or `deferred` assistant
   is left out, as it is from the rebuilt context. If the active message crossed the retention limit it is stored in
   marked, truncated form; the original message lines stay complete and
-  authoritative for UI/diagnostics. An automatic compaction failure may store
-  `details.fallback = "retained_tail"` and a short recovery summary instead of
-  an LLM-generated summary; the complete transcript remains authoritative and
-  the fallback tail is only a model-context recovery view. `details` also
+  authoritative for UI/diagnostics. Existing `details.fallback = "retained_tail"`
+  records remain readable. Failed compactions append no checkpoint. `details` also
   carries the checkpoint generation and the compaction family, both opaque to
   the host.
 - Writers append with flush + fsync (message durability ≈ WAL
@@ -532,12 +532,20 @@ reasoning visibility. It is a portable application preference and synchronizes
 across devices like the legacy field. Missing values fall back to the legacy
 `thinkingDisplayMode` field (`compact` hides, `detailed`/unknown/absent shows),
 which is retained only for persisted-settings compatibility and as that
-fallback. The app settings JSON also optionally stores `transcriptDisplayMode`
-(`flat` | `command-first` | `fully-folded`) for transcript process grouping:
-`flat` renders no nested activity groups, `command-first` renders `Bash`/run rows
+fallback.
+
+Settings reads omit `radialMenu`, `sidebarRunningRail`,
+`sidebarRecentSessionsFoldable`, `autoCollapseSettledGroups`, `smoothStreaming`
+and `scheduledTasksEnabled`. Writes containing these keys or the retired `flat`
+layout are rejected before mutation. Other saved fields survive upgrades;
+no database schema change or eager rewrite is needed.
+
+The app settings JSON also optionally stores `transcriptDisplayMode`
+(`command-first` | `fully-folded`) for transcript process grouping:
+`command-first` renders `Bash`/run rows
 as standalone rows beside activity groups, and `fully-folded` keeps each command
-inside the group around it. Missing or unknown values normalize to
-`fully-folded` in both the renderer and main-process settings normalizers. It is
+inside the group around it. Missing, legacy `flat` or unknown values normalize to
+`fully-folded` on settings reads and when capturing or applying synced settings. It is
 a portable application preference and changes presentation only. The deprecated
 `keepCommandsExpanded` boolean is retained only for persisted-settings
 compatibility; it is no longer exposed in Settings and no longer read for
@@ -872,6 +880,44 @@ CREATE INDEX idx_session_import_origins_plugin
   old absolute data prefix, JSON escaping, or canonical alias spelling.
   Relocating the data directory before forking must retain those child copies.
   Cleanup and copying refuse redirected visualization base/session directories.
+
+### 4.5a Derived context strategy cache (schema v39)
+
+The global choice lives only in the `app` settings blob. The v38 → v39
+migration backs up the database and transactionally creates the empty
+`context_strategy_cache` table and invalidation triggers without modifying
+transcripts. Its key is `(session_id, plugin_id, strategy_id, api_version)`;
+`revision` is an opaque compare-and-swap token and `payload` is a bounded
+JSON string map. A write must also match the captured transcript layout
+lineage. A missing or unverifiable transcript cannot issue a strategy snapshot;
+the first prompt persists history before projection. Appending messages to the
+same transcript preserves the captured prefix; rewriting it invalidates
+pending writes. Index rebuilds may evict derived
+state. Deleting messages, changing a user message's text or changing roles
+invalidates the session's cache. Session deletion cascades. A fork has its own
+empty namespace. Disabling a plugin preserves the cache; uninstall clears it
+before removing the registry entry, so a failed cleanup blocks uninstall.
+Bundled plugins are rejected before eviction. Once removal starts, a later
+registry save failure does not restore derived state: the registry may already
+have changed, and a reinstall must not inherit the previous plugin's notes.
+
+Canonical history replacements (including deletion, truncation and revision
+switches) and unindexed replay repairs commit cache eviction before modifying
+the transcript. Eviction failure prevents the rewrite. Index triggers remain
+a backstop, not the sole guard: a crash or failed index transaction after the
+file replacement must not resurrect state derived from removed content.
+
+Manual compression sends staged state separately from the checkpoint. The
+host validates ownership and revision under the session write lock, then holds
+the SQLite write uncommitted until the transcript append has synced. An append
+failure rolls back the cache. Each opaque revision includes the number of
+checkpoint records in the append-only layout. A staged checkpoint write targets
+the next generation. A read-only manual plan advances only its own matching
+revision in the same transaction, without replacing the payload or reviving
+an expired row. A crash after sync but before SQLite commit can leave the
+previous row on disk, but reads treat mismatched generations as empty and
+reject stale writes, even after restart. Other strategies' older cache entries
+expire at the boundary. Only the transcript is authoritative.
 
 ### 4.6 turns — one row per agent run
 
@@ -1220,8 +1266,10 @@ type Block =
   answer previews do not expose or mix reasoning.
 - Per-response usage/model metadata rides in the file line's `meta` object;
   `turns` holds the summable rollup — no `json_each` at query time. Optional
-  response stream duration and estimated tool token footprints are preserved
-  with the message metadata so the context inspector survives reload.
+  `providerWaitMs`, `modelStreamDurationMs`, response duration and estimated
+  tool token footprints survive reload. Per-operation `modelCall` remains in
+  `meta.usage` and the usage ledger. Missing fields require no backfill or
+  schema migration.
 - Ordering: `seq` is allocated O(1) inside the index transaction via
   `UPDATE sessions SET last_seq = last_seq + 1 … RETURNING last_seq`; the
   file's line order is the same ordering. `UNIQUE(session_id, seq)` doubles
@@ -1741,6 +1789,24 @@ against its own transcript and rejects a boundary it cannot find rather than
 truncating at a guessed position.
 
 ## 6. Performance notes
+
+The renderer targets 20 transcript cache entries and budgets 16 MiB across
+idle snapshots. The estimate counts UTF-16 text and nested tool data. The
+renderer evicts the oldest reloadable pages with their paging metadata and
+skips caching idle pages larger than the budget. Active, retained, running
+and pending sessions keep their snapshots. Pending reads also keep their
+snapshots so that concurrent edits remain detectable.
+
+Idle live snapshots count toward the budget. Under pressure, check one local
+session at a time using a content-limited Host read. Release only an unchanged,
+still idle snapshot whose settled message IDs the same session covers in one
+page. A Task can update its delegation result under the same message ID after
+the tool call has returned. For these rows, reclamation and history hydration
+require the matching, untruncated terminal payload, not just outer tool success.
+Under pressure the proof read remains bounded; ambiguous or clipped results stay
+live. A failed or incomplete check can retry on new pressure after 30 seconds.
+Unconfirmed rows, including live snapshots beyond the Host's 1,000-row page
+limit, may exceed the targets. No cache eviction changes durable history.
 
 - Single writer + WAL: readers never block; no lock contention by design.
 - All timestamps INTEGER Unix ms — smaller rows, integer compares, index-friendly.

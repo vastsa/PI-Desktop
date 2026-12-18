@@ -1,0 +1,19 @@
+{
+  "base_url": "https://platform.aimom.net/v1",
+  "api_style": "openai-completions",
+  "pricing": {
+    "hy4-flash": { "input": 0.07, "output": 0.281, "cache_read": 0.003 },
+    "deepseek-v4.1-flash": { "input": 0.15, "output": 0.6, "cache_read": 0.003 }
+  },
+  "stages": {
+    "triage":         { "provider": "custom",   "model": "hy4-flash",           "thinking": "high" },
+    "refine":         { "provider": "custom",   "model": "hy4-flash",           "thinking": "high" },
+    "analysis":       { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
+    "implementation": { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
+    "correctness":    { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
+    "security":       { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
+    "data":           { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
+    "docs":           { "provider": "custom",   "model": "hy4-flash",           "thinking": "max" },
+    "summary":        { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" }
+  }
+}

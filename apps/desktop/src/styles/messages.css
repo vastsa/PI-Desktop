@@ -49,13 +49,7 @@
   max-width: 240px;
 }
 
-/* A chip inside a message belongs to that message: it borrows the message's own
-   face, size and leading and only keeps the tile surface. The composer's fixed
-   11.5px/20px box is a draft-only metric, and as a message chip it clipped the
-   message's own line box. Sized by the inherited leading and aligned to the
-   line, the tile covers exactly one line of message text, so the label sits on
-   that line's baseline and the chip reads as a run of it. */
-.message-row .composer-chip {
+.message-row:not(.user) .composer-chip {
   height: auto;
   padding: 0 6px;
   font: inherit;
@@ -63,12 +57,16 @@
   vertical-align: top;
 }
 
+.message-row:not(.user) .composer-chip-icon[data-mono] {
+  font-size: var(--text-3xs);
+}
+
 /* A conversation reference is the message chip whose label can be as long as a
    conversation title. An atomic chip that does not fit is pushed whole onto the
    next line and leaves the rest of its line blank, so this one is an inline run
    instead: it breaks with the text, its first line still reaches the right edge
    of the line it started on, and the tile continues over the break. */
-.message-row .composer-chip[data-action="open-session-reference"] {
+.message-row:not(.user) .composer-chip[data-action="open-session-reference"] {
   display: inline;
   /* An inline box is as tall as the font (about 1.18em here), so half of the
      leading has to come back as padding for the tile to cover the line box. */
@@ -80,13 +78,13 @@
 }
 
 /* `gap` only spaces flex items: an inline run needs the icon's own gap. */
-.message-row .composer-chip[data-action="open-session-reference"] .composer-chip-icon {
+.message-row:not(.user) .composer-chip[data-action="open-session-reference"] .composer-chip-icon {
   margin-right: 4px;
 }
 
 /* Break the label where the line needs it instead of ellipsising it: on a full
    line the label is the only part long enough to reach the right edge. */
-.message-row .composer-chip[data-action="open-session-reference"] .composer-chip-name {
+.message-row:not(.user) .composer-chip[data-action="open-session-reference"] .composer-chip-name {
   overflow: visible;
   overflow-wrap: anywhere;
   text-overflow: clip;
@@ -848,7 +846,7 @@
 
 .review-change-card-path {
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   overflow: hidden;
   color: var(--ds-text-secondary);
   font-family: var(--font-mono);
@@ -870,6 +868,25 @@
 
 .review-change-card-header:hover .review-change-card-path {
   color: var(--ds-text-primary);
+}
+
+/* The path text is the row's only file link; the rest of the head toggles the
+   change, so the link shrinks to its own text instead of filling the row. */
+.review-change-card-path[role="link"] {
+  cursor: pointer;
+  border-radius: var(--radius-2xs);
+}
+
+.review-change-card-path[role="link"]:hover,
+.review-change-card-path[role="link"]:focus-visible {
+  color: var(--ds-text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.review-change-card-path[role="link"]:focus-visible {
+  outline: 1.5px solid var(--ds-focus);
+  outline-offset: 1px;
 }
 
 .review-change-card-counts {
@@ -1319,9 +1336,9 @@
 
 /* Turn usage capsule: the completed turn's speed and total stay visible; the
    composition and exact counts live in the hover/focus popover. */
-.turn-usage-capsule {
+.btn.turn-usage-capsule {
   display: inline-flex;
-  min-height: 20px;
+  min-height: 22px;
   max-width: 100%;
   align-items: center;
   gap: 6px;
@@ -1332,7 +1349,7 @@
   color: var(--ds-text-secondary);
   cursor: pointer;
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-xs-plus);
   line-height: var(--leading-compact);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1342,8 +1359,8 @@
     box-shadow var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.turn-usage-capsule:hover,
-.turn-usage-capsule[data-open="true"] {
+.btn.turn-usage-capsule:hover:not(:disabled),
+.btn.turn-usage-capsule[data-open="true"] {
   background: var(--ds-tile-hover);
   color: var(--ds-text-primary);
   box-shadow: inset 0 0 0 1px var(--ds-border-subtle);
@@ -1358,9 +1375,9 @@
    popover rows: cache read, input, output, then cache write when present. */
 .turn-usage-bar {
   display: flex;
-  width: 36px;
+  width: 30px;
   height: 4px;
-  flex: 0 0 36px;
+  flex: 0 0 30px;
   gap: 1px;
   overflow: hidden;
   border-radius: var(--radius-full);
@@ -1403,116 +1420,6 @@
   color: var(--ds-text-secondary);
 }
 
-.turn-usage-popover {
-  position: fixed;
-  z-index: 60;
-  display: flex;
-  width: min(268px, calc(100vw - 32px));
-  flex-direction: column;
-  border: 1px solid var(--ds-border-default);
-  border-radius: var(--radius-md-plus);
-  background: var(--ds-bg-elevated-opaque);
-  padding: 12px;
-  color: var(--ds-text-primary);
-  box-shadow: var(--ds-shadow-dialog);
-  font-size: var(--text-xs);
-  line-height: var(--leading-body);
-  text-align: left;
-  white-space: normal;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(4px);
-  visibility: hidden;
-  transition:
-    opacity var(--motion-duration-fast) var(--motion-ease-out),
-    transform var(--motion-duration-fast) var(--motion-ease-out),
-    visibility 0s linear var(--motion-duration-fast);
-}
-
-.turn-usage-popover.is-open {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0);
-  visibility: visible;
-  transition-delay: 0s;
-}
-
-.turn-usage-popover-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.turn-usage-popover-title {
-  color: var(--ds-text-muted);
-  font-size: var(--text-2xs);
-  line-height: var(--leading-compact);
-}
-
-.turn-usage-popover-total {
-  color: var(--ds-text-primary);
-  font-size: var(--text-md);
-  font-weight: var(--font-weight-strong);
-  line-height: var(--leading-compact);
-  font-variant-numeric: tabular-nums;
-}
-
-.turn-usage-popover .turn-usage-bar {
-  width: 100%;
-  flex: 0 0 auto;
-  height: 4px;
-  gap: 2px;
-  margin: 11px 0 8px;
-}
-
-.turn-usage-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin: 0;
-}
-
-.turn-usage-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 2px 0;
-  font-size: var(--text-xs);
-  line-height: var(--leading-body);
-}
-
-.turn-usage-row dt {
-  margin: 0;
-  color: var(--ds-text-muted);
-  font-weight: var(--font-weight-normal);
-}
-
-.turn-usage-row dd {
-  margin: 0;
-  color: var(--ds-text-secondary);
-  font-weight: var(--font-weight-medium);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.turn-usage-popover-footer {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 8px;
-  color: var(--ds-text-muted);
-  font-size: var(--text-sm);
-  line-height: var(--leading-compact);
-}
-
-.turn-usage-popover-footer strong {
-  color: var(--ds-text-primary);
-  font-weight: var(--font-weight-medium);
-  font-variant-numeric: tabular-nums;
-}
 
 .turn-usage-cost-value {
   font-variant-numeric: tabular-nums;
@@ -1524,13 +1431,6 @@
   color: var(--ds-text-muted);
   font-size: var(--text-2xs);
   line-height: var(--leading-compact);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .turn-usage-capsule,
-  .turn-usage-popover {
-    transition: none;
-  }
 }
 
 .context-inspector {
@@ -1616,7 +1516,8 @@
   z-index: 60;
   display: flex;
   width: min(376px, calc(100vw - 32px));
-  max-height: min(560px, calc(100vh - 32px));
+  max-height: min(680px, calc(100vh - 32px));
+  overscroll-behavior: contain;
   flex-direction: column;
   gap: 0;
   overflow-y: auto;
@@ -1709,17 +1610,19 @@
 }
 
 .context-inspector-kpis {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+  gap: 8px;
 }
 
 .context-inspector-kpis > div {
   display: flex;
   min-width: 0;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 2px 0;
+  flex-direction: column;
+  gap: 3px;
+  border-radius: var(--radius-xs);
+  background: var(--ds-tile);
+  padding: 7px 10px;
 }
 
 .context-inspector-kpis span {
@@ -1731,7 +1634,7 @@
 
 .context-inspector-kpis strong {
   color: var(--ds-text-primary);
-  font-size: var(--text-xs);
+  font-size: var(--text-md);
   font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
