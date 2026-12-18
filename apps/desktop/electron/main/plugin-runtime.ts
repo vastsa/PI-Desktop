@@ -95,6 +95,7 @@ import {
   PLUGIN_COMPOSER_SUGGESTION_TTL_MAX_MS,
   type PluginSkillContrib,
   type PluginThemeVariableContrib,
+  type PluginToolExecContext,
 } from "@pi-desktop/plugin-sdk";
 import {
   isAllowedKeybinding,
@@ -188,19 +189,7 @@ export type RegisteredPluginTool = {
   planSafeActions?: readonly string[];
   execute: (
     args: unknown,
-    ctx?: {
-      sessionId?: string;
-      /**
-       * Runtime turn identity for this tool call. Matches the `turnId` the host
-       * reports through `session:turnEnded`, so a plugin can scope resources
-       * (overlays, caches, helper sessions) to one host turn.
-       */
-      turnId?: string;
-      signal?: AbortSignal;
-      mode?: "agent" | "plan" | "goal";
-      modelKey?: string;
-      thinkingLevel?: string;
-    },
+    ctx?: Omit<PluginToolExecContext, "log">,
   ) => Promise<unknown>;
 };
 

@@ -9,6 +9,7 @@ import {
   withoutReasoningReplayPlaceholder,
 } from "@pi-desktop/shared";
 import { getToolAction, isDelegationStartTool } from "./tool-display";
+import { sameScriptCalls, scriptActivity } from "./script-activity";
 import { messageContentFacts } from "./transcript-summary";
 import { compactionMarksEqual, type TranscriptCompactionMark } from "./transcript-compaction";
 
@@ -19,6 +20,7 @@ export type AssistantActivityItem =
       message: UiMessage;
       /** Present on a `Task` call: what the delegate it spawned did. */
       delegate?: SubagentRun;
+      nested?: UiMessage[];
     }
   | {
       kind: "hostedSearch";
@@ -210,6 +212,7 @@ function appendAssistantTurnMessage(
   current: AssistantTurnEntry,
   message: UiMessage,
   delegate?: SubagentRun,
+  nested?: UiMessage[],
 ) {
   const pushActivity = (item: AssistantActivityItem) => {
     const last = current.parts[current.parts.length - 1];
@@ -240,6 +243,7 @@ function appendAssistantTurnMessage(
       kind: "tool",
       message,
       ...(delegate ? { delegate } : {}),
+      ...(nested ? { nested } : {}),
     });
     return;
   }
@@ -301,10 +305,11 @@ export function buildTranscriptEntries(
   visible: UiMessage[];
 } {
   const runs = collectSubagentRuns(messages);
+  const scripts = scriptActivity(messages);
   // Delegate rows are not transcript rows of their own: they hang off their
   // `Task` call, so they stay out of the turn stream and the minimap.
   const visible = messages.filter(
-    (message) => !message.parentToolCallId && isVisibleMessage(message),
+    (message) => !message.parentToolCallId && !scripts.attached.has(message) && isVisibleMessage(message),
   );
   const anchored = new Map<string, TranscriptCompactionMark[]>();
   for (const mark of compactions) {
@@ -335,7 +340,7 @@ export function buildTranscriptEntries(
 
     const delegate = message.role === "tool" && message.toolCallId
       ? runs.get(message.toolCallId) : undefined;
-    appendAssistantTurnMessage(ensureTurn(message), message, delegate);
+    appendAssistantTurnMessage(ensureTurn(message), message, delegate, scripts.children.get(message));
   };
 
   let previousRootTurnId: string | undefined;
@@ -409,6 +414,7 @@ function reuseActivityItem(
     return next;
   }
   if (previous.kind === "tool" && next.kind === "tool") {
+    if (!sameScriptCalls(previous.nested, next.nested)) return next;
     if (subagentRunsEqual(previous.delegate, next.delegate)) return previous;
     if (!next.delegate || !previous.delegate) return next;
     const items = next.delegate.items.map((item, index) => {
@@ -537,7 +543,7 @@ export function assistantTurnTools(entry: AssistantTurnEntry): UiMessage[] {
   return entry.parts.flatMap((part) =>
     part.kind === "activity"
       ? part.items.flatMap((item) =>
-          item.kind === "tool" ? [item.message] : [],
+          item.kind === "tool" ? [item.message, ...(item.nested ?? [])] : [],
         )
       : [],
   );

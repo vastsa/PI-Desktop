@@ -935,7 +935,6 @@ export type PluginTool = {
 export type PluginToolExecContext = {
   sessionId?: string;
   turnId?: string;
-  /** Durable session operating mode. Host-core is authoritative (ADR 0211). */
   mode?: "agent" | "plan" | "goal";
   /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
   modelKey?: string;

@@ -1309,8 +1309,9 @@
 ## US-UI-04 Composer without workspace context
 - With a git workspace open, composer does not show project, Local, or branch
   labels above the prompt surface.
-- Operating-mode selector switches between Agent, Plan, and Goal; both contract
-  modes keep the permission-mode chip and explain their Bash tradeoff.
+- Switch between Agent, PTC, Plan and Goal. Agent, PTC and Plan offer the
+  permission menu; Plan explains the Bash tradeoff. Goal shows a disabled
+  Auto label and uses the run's stage and session policy.
 
 ## US-UI-05 Locale chrome
 - On a zh-CN system locale, sidebar labels render in Chinese (项目 / 临时会话),
@@ -1318,8 +1319,8 @@
   plus the version chip.
 - Empty-thread hero and supporting line are localized Chinese copy; project
   name remains a dotted-underline action when a workspace is open.
-- Composer omits the 本地 workspace label and shows Agent/Plan/Goal plus the
-  active model ID; both locales expose the Plan and Goal approval copy.
+- Composer omits the 本地 workspace label and shows Agent/PTC/Plan/Goal plus the
+  active model ID; both locales expose Plan and legacy Goal approval copy.
 
 ## US-UI-06 Session title plugin
 - Create a new task and send a first prompt such as "同步代码".
@@ -1406,7 +1407,7 @@
 - On chat home and a docked thread, inspect every composer control.
 - Expect no file, photo, or appshot controls while those payloads are
   unsupported by the pi runtime. Exact reasoning-capable models expose the
-  current Thinking level immediately to the right of Agent / Plan / Goal; unsupported
+  current Thinking level immediately to the right of Agent / PTC / Plan / Goal; unsupported
   models show no trigger. Unknown compatible models can explicitly enable
   thinking from the model menu, and changes update the durable session.
 - Expect no project, Local, or branch context labels in the composer.
@@ -2093,7 +2094,7 @@
 ## US-UI-71 Composer runtime chip descenders (D150)
 - Open empty home and a docked thread with a model ID that contains descenders
   (for example `gpt`, `gemini`, or any id with `g`/`y`/`p`/`q`/`j`).
-- Inspect Agent/Plan/Goal, Thinking (when present), permission mode, and the
+- Inspect Agent/PTC/Plan/Goal, Thinking (when present), permission mode, and the
   model chip in light and dark.
 - Expect every chip label to show full glyph ink — bottoms of `g`/`y`/`p` are not
   clipped by the 28px capsule — while long model IDs still ellipsize horizontally.
@@ -2125,8 +2126,8 @@
 
 ## US-UI-73 Composer mode selector has stable width
 - Open the empty home and a docked thread in both English and zh-CN.
-- Open the Composer mode chip and switch between Agent/Plan/Goal several times.
-- Expect the chip to list the three modes as checked menu items, to name only
+- Open the Composer mode chip and switch between Agent/PTC/Plan/Goal several times.
+- Expect the chip to list the four builtins as checked menu items, to name only
   the committed mode, and to keep one fixed width sized for the longest built-in
   label (English "Agent" / zh-CN "智能体") plus its caret; the adjacent Thinking
   and permission controls, send button, and composer shell do not move or

@@ -1,6 +1,7 @@
 # ADR 0048: Lazy per-turn tool activation
 
 - Status: Accepted (amended 2026-09-27: Agent keeps `Glob`/`Grep` in its initial schema)
+- Amended 2026-12-18: session activation, direct Skill access and [PTC](ptc-mode.md)
 - Date: 2026-08-02
 
 ## Context
@@ -13,23 +14,28 @@ provider.
 
 ## Decision
 
-Keep a complete sidecar-local tool registry and send only an active subset: Agent
-starts with `Read`, `Bash`, `Edit`, `Write`, `Glob`, and `Grep`, Chat with `Read`,
-`Glob`, and `Grep`, and `BrowserPreview`, plugin tools, `Skill`, and
-plugin-development helpers stay deferred until requested. A local `ToolSearch` tool
+Keep a complete sidecar-local tool registry. Agent starts with `Read`, `Bash`,
+`Edit`, `Write`, `Glob`, and `Grep`; Plan keeps its inspection tools. `Skill`
+is available immediately when skills exist (ADR 0230). Agent defers
+`BrowserPreview`, plugin tools and plugin-development helpers. A local `ToolSearch` tool
 stays active while deferred capabilities exist (ADR 0061 dropped the always-active
 `CompactContext` tool; ADR 0064 restores it as `new_context`, active in every
 mode), and the base prompt carries a bounded `# On-demand tools` catalog of names
 and one-line descriptions, never deferred parameter schemas. The model calls
 `ToolSearch` with a name or short capability query; the sidecar ranks matches,
 activates at most four, returns them in `addedToolNames`, and rebuilds the context
-before the next request, where native deferred-tool search may serialize the new
-schemas while other adapters get them through the ordinary tool list. The deferred
-set is cleared at every user prompt and rebuilt from successful activation evidence
-in effective context, restored only for names still in the mode's catalog, and the
-marker stays in the persisted tool result so a restarted runtime reuses an eligible
-capability. `ToolSearch` never calls host-core and bypasses no permission,
-workspace containment, timeout, or audit rule.
+before the next request. Activation is distinct from declaration: a provider
+may already have a fixed set of schemas. In PTC, activation changes the next
+script's SDK, not the model's direct tools. `BrowserPreview` is a direct PTC
+control, not a script capability.
+
+Activation survives subsequent prompts in the same live session. Otherwise,
+compacting away the original search result could disable a tool mid-task.
+Rebuilding the catalog prunes removed names. After a restart, legacy on-demand
+sessions can restore successful activation evidence from effective context.
+PTC restores only a matching declaration snapshot, never an Agent tool list
+or nested audit rows. `ToolSearch` performs no workspace operation and bypasses
+no permission, workspace containment, timeout, or audit rule.
 
 ## Consequences
 

@@ -1086,6 +1086,13 @@
   8. Hold an in-flight manual sync, navigate away from Settings and return.
      Verify Host still reports `syncing`, duplicate actions stay disabled, and
      releasing the fixture completes the operation and refreshes Host state.
+  9. Sync a PTC default alongside a disjoint language edit. Switch to Plan,
+     restore the earlier revision and restart the receiving Host. Repeat with
+     a local-only backup restore. Both restores must retain the explicit PTC
+     choice. With a pre-v40 fixture, import a bare `defaultMode: "ptc"` by
+     sync and restore: expect Agent, including when choosing the remote side
+     of a conflict. Legacy tasks export Agent and arrive disabled. New PTC
+     tasks retain PTC on import without inheriting execution ownership.
 - **Expected:** Only S3 is supported, with mandatory conditional writes and
   encrypted vault contents. Identical/disjoint edits converge; conflicts and
   tombstones preserve changes; excluded categories do not imply deletion.

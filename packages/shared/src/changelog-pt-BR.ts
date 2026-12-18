@@ -7,6 +7,7 @@ export const ptBREntries: ChangelogEntry[] = [
     highlights: [
       "Se você desativou todas as tarefas agendadas na configuração geral, as tarefas ativas voltarão a ser executadas após a atualização. Ocultá-las na barra lateral não as interrompe. Pause cada tarefa que quiser interromper.",
       "Escolha a compactação pi-desktop, o estilo Codex ou a estratégia de um plugin confiável para todas as conversas.",
+      "Escolha PTC na caixa de mensagem ou digite /ptc-mode para agrupar chamadas de ferramentas em um script isolado. Cada chamada respeita suas permissões.",
       "Passe o cursor sobre o uso da resposta para ver cache, saída e chamadas ao modelo. O painel de contexto permite comparar a última solicitação, a rodada e a sessão.",
       "Em Configurações → Comportamento, arquive sessões automaticamente após 7, 14 ou 30 dias de inatividade. A barra lateral também fica mais ágil com muitas sessões.",
       "Se a janela travar, escolha “Recarregar interface” no aviso ou no menu da bandeja do sistema sem interromper as tarefas em andamento.",

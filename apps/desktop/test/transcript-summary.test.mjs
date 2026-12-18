@@ -243,6 +243,15 @@ test("text and delegate-child changes keep tool inputs stable; cross-part TaskWa
   assert.equal(collectDelegationStatuses(getAssistantTurnSummary(first).toolItems, { turnLive: false }).get("d"), "aborted");
 });
 
+test("script activity counts the actual operations without double counting the wrapper", () => {
+  const script = { kind: "tool", message: message("parent", "", { toolName: "codemode" }), nested: [
+    message("one", "", { toolName: "Read" }), message("two", "", { toolName: "Read" }), message("three", "", { toolName: "Write" }),
+  ] };
+  const result = cachedActivitySummary([script]);
+  assert.equal(result.tools, 3);
+  assert.deepEqual(result.buckets.filter(bucket => bucket.count), [{ id: "read", count: 2 }, { id: "write", count: 1 }]);
+});
+
 test("cached activity timing exactly preserves invalid timestamps and fallback durations", () => {
   const sets = [[], [message("a", "")], [message("bad", "", { createdAt: "invalid", toolDurationMs: 300 })],
     [message("epoch", "", { createdAt: "1970-01-01T00:00:00Z", toolDurationMs: -300 }), message("a", "", { toolCompletedAt: "2026-09-17T00:00:02Z" })]];
@@ -296,6 +305,8 @@ test("memo boundaries check scalar changes before identity and skip stable child
     assert.equal(ActivityGroup.compare(group, { ...group, endedAt: "now" }), false);
     const opaque = new Proxy(item, { get() { throw new Error("stable item was inspected"); } });
     assert.equal(activityItemsEqual(opaque, opaque), true);
+    const running = { kind: "tool", message: message("code", "", { toolName: "codemode" }), nested: [message("child", "")] };
+    assert.equal(activityItemsEqual(running, { ...running, nested: [message("child", "done")] }), false);
     const taskItems = [{ ...item, message: { ...item.message, toolName: "Task" } }];
     const taskGroup = { ...group, items: taskItems, turnDelegationStatuses: new Map([["d", "running"]]) };
     assert.equal(ActivityGroup.compare(taskGroup, { ...taskGroup, turnDelegationStatuses: new Map([["d", "completed"]]) }), false);

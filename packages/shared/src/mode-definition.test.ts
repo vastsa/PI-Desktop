@@ -92,6 +92,16 @@ describe("parseModeDefinition", () => {
     expect(result.ok && result.definition.stages[0].permission).toBe("contract");
   });
 
+  it("keeps PTC override intent local to its folder and out of the saved definition", () => {
+    const options = { source: "user", fallbackName: "ptc" } as const;
+    const parsed = parseModeDefinition({ builtinOverride: "ptc" }, "Custom.", options);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.definition).not.toHaveProperty("builtinOverride");
+    expect(parseModeDefinition({ builtinOverride: true }, "", options).ok).toBe(false);
+    expect(parseModeDefinition({ name: "agent", builtinOverride: "ptc" }, "", options).ok).toBe(false);
+    expect(errors({ name: "ptc", builtinOverride: "ptc" }).join()).toContain("builtinOverride");
+  });
+
   it("rejects unknown keys at every level", () => {
     expect(errors({ tools: ["Read"] })).toContain("tools: unknown key");
     expect(errors({ stages: { a: { model: "x" } } })).toContain("stages.a.model: unknown key");
@@ -164,6 +174,16 @@ describe("parseModeDefinition", () => {
     const result = parse({ stages: { a: {}, b: {} } });
     expect(result.ok).toBe(true);
     expect(result.warnings).toContain("stages.b: unreachable from the first stage");
+  });
+
+  it("requires an explicit builtin target before a staged document can return to PTC", () => {
+    const staged = { name: "feature", stages: { work: {} } };
+    const legacy = parse({ ...staged, returnTo: "ptc" });
+    expect(legacy).toMatchObject({ ok: true, definition: { returnTo: "plan" } });
+    expect(legacy.warnings.join()).toContain("builtin:ptc");
+    expect(parse({ ...staged, returnTo: "builtin:ptc" })).toMatchObject({ ok: true, definition: { returnTo: "ptc" } });
+    expect(errors({ ...staged, returnTo: "builtin:other" }).join()).toContain("invalid mode id");
+    expect(errors({ ...staged, name: "ptc", returnTo: "builtin:ptc" }).join()).toContain("another mode");
   });
 
   it("rejects returnTo pointing at itself", () => {

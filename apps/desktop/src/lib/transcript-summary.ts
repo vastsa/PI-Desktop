@@ -61,6 +61,10 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
         if (item.kind !== "tool") continue;
         result.toolItems.push(item);
         result.tools.push(item.message);
+        for (const nested of item.nested ?? []) {
+          result.tools.push(nested);
+          if (nested.toolName === "GenerateImages") result.generatedImages.push(nested);
+        }
         if (item.message.toolName === "GenerateImages") result.generatedImages.push(item.message);
       }
       continue;

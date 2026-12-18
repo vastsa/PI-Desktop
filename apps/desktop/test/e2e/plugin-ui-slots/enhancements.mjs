@@ -1,7 +1,7 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export function enhancementsScenario(dataDir, memoryEnabled) {
+export function enhancementsScenario(dataDir, memoryEnabled, ptc = false) {
   const directory = join(dataDir, "plugins", "data", "pi.official-enhancements");
   mkdirSync(directory, { recursive: true });
   const write = (name, data) => writeFileSync(join(directory, name), JSON.stringify(data), { flag: "wx" });
@@ -11,11 +11,13 @@ export function enhancementsScenario(dataDir, memoryEnabled) {
   const marker = "fixture-preference-pnpm";
   const timestamp = "2026-01-01T00:00:00.000Z";
   write("memory.v1.json", {
-    schemaVersion: 3, settings: { enabled: memoryEnabled },
+    schemaVersion: 3, settings: { enabled: memoryEnabled, aiWriteEnabled: ptc },
     entries: [{ id: "fixture", scope: "user", owner: "local-user", title: "", content: marker,
       createdAt: timestamp, updatedAt: timestamp, revision: 1, source: "manual", supersededBy: null, validUntil: null }],
   });
   const memory = "plugin_pi_official_enhancements_memory";
+  const saved = "Prefer small reviewable commits.";
+  let scripted = false;
   let batches = 0;
   let policy = false;
   let leaked = false;
@@ -30,9 +32,21 @@ export function enhancementsScenario(dataDir, memoryEnabled) {
     }
     inspected ||= messages.some((message) => message.role === "user");
     exposed ||= system.includes("# Memory Usage Policy") || system.includes(memory) || tools.some((tool) => tool.function.name === memory);
-    policy ||= system.includes("# Memory Usage Policy") && system.includes("## Recall") && !system.includes("## Save (Agent mode only)");
+    policy ||= system.includes("# Memory Usage Policy") && system.includes("## Recall") && (ptc
+      ? system.includes("## Save (PTC via script)") && system.includes(`tools.${memory}`)
+      : !system.includes("## Save ("));
     leaked ||= system.includes(marker);
     const called = messages.flatMap((message) => message.tool_calls ?? []).map((call) => call.function.name);
+    if (ptc && memoryEnabled) {
+      if (tools.some((tool) => tool.function.name === memory)) throw new Error("PTC exposed memory directly");
+      if (!called.includes("ToolSearch")) return { call: "ToolSearch", args: { query: memory } };
+      if (!called.includes("codemode")) {
+        const code = `await tools.${memory}(${JSON.stringify({ action: "save", scope: "user", content: saved })}); return "saved-via-ptc";`;
+        return { call: "codemode", args: { code } };
+      }
+      scripted = messages.some((message) => message.role === "tool" && JSON.stringify(message.content).includes("saved-via-ptc"));
+      return { text: "Ready for a follow-up." };
+    }
     if (called.includes(memory)) {
       recalled = messages.some((message) => message.role === "tool" && JSON.stringify(message.content).includes(marker));
     } else if (tools.some((tool) => tool.function.name === memory)) {
@@ -55,10 +69,15 @@ export function enhancementsScenario(dataDir, memoryEnabled) {
     const waitForLine = (text) => renderer.until((expected) => document.querySelector(".composer-suggestion-text")?.textContent === expected, text, text);
     const slot = '[data-pi-slot="composerControl"][data-pi-plugin="pi.official-enhancements"]';
     await select(first);
-    await control.tool("pi_session_configure", { id: first, mode: "agent", permissionMode: "auto", confirm: true });
-    await control.tool("pi_agent_prompt", { sessionId: first, content: "Recall my package manager preference." });
+    await control.tool("pi_session_configure", { id: first, mode: ptc ? "ptc" : "agent", permissionMode: "auto", confirm: true });
+    await control.tool("pi_agent_prompt", { sessionId: first, content: ptc ? `Remember: ${saved}` : "Recall my package manager preference." });
     await control.waitForTurn(first);
-    if (memoryEnabled) {
+    if (ptc && memoryEnabled) {
+      check("PTC save guidance reaches the model without stored text", policy && !leaked);
+      const document = JSON.parse(readFileSync(join(directory, "memory.v1.json"), "utf8"));
+      check("one script saves the user preference through the real plugin", scripted &&
+        document.entries.filter((entry) => entry.scope === "user" && entry.content === saved).length === 1);
+    } else if (memoryEnabled) {
       check("read-only guidance reaches the model without stored text", policy && !leaked);
       check("the actual tool returns the scoped fact", recalled);
     } else {

@@ -1496,8 +1496,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (46px), bg-primary surface, and bottom border; Windows/Linux reserve the
   same 120px native-control band at the right. On the chat route the
   conversation top bar renders with its title and actions only; it has no model
-  or Agent|Plan|Goal mode control. The
-  left-of-input Composer chip owns the active session's Agent/Plan/Goal switch,
+  or Agent|PTC|Plan|Goal mode control. The
+  left-of-input Composer chip owns the active session's Agent/PTC/Plan/Goal switch,
   and the Composer-right combined chip owns model and reasoning selection. The
   task title is the only visible title text and uses the available width,
   with an ellipsis only on overflow. Check an English title longer than 10
@@ -1545,24 +1545,56 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (`apps/desktop/test/plugins-page-style.test.mjs`,
   `apps/desktop/test/route-scroll.test.mjs`); full UI scenario Draft
 
-## E2E-088: Composer Agent/Plan/Goal chip updates the session
+## E2E-088: Composer Agent/PTC/Plan/Goal chip updates the session
 
-- **Preconditions**: Chat route active; a session selected.
-- **Steps**: 1) Click the left-of-input Composer mode chip to enter Plan. 2)
-  Send a prompt that would normally require Write/Edit and observe behavior. 3)
-  Click the same Composer chip to return to Agent. 4) Begin a turn and try to
-  toggle mode mid-run or while a pending Plan approval is visible.
-- **Expected**: The Composer chip updates the active session `mode` (Plan and
-  Goal hard-deny Write/Edit and plugin tools while Bash follows the selected
-  permission mode; Agent allows its normal tools per permission settings). The
-  chip is disabled while a turn or active pending approval exists and re-enables
-  after the session returns idle/planning. No top-bar mode control is rendered.
-- **Specs linked**: `04-ux/08-component-spec.md` (§2, §11),
-  `03-runtime/03-tools-and-permissions.md` (§10),
-  `03-runtime/04-data-storage.md` (§8)
+- **Preconditions**: Select an idle local Agent session in a test workspace.
+  Use an offline provider fixture that records declarations and can pause a turn.
+- **Steps**:
+  1. Open the Composer mode chip, choose PTC and read back the session. Send a
+     file-read prompt. Inspect the provider request and the expanded script.
+     While the script is running, try Plan in the picker and submit
+     `/agent-mode read notes`. Stop the turn and retry the draft.
+  2. During the Agent reply, select Plan in the command palette, then reopen
+     the palette (which refreshes the session list) and try PTC.
+     Finish the reply and wait for the configuration to settle.
+  3. Request a change in Plan. While the proposal is pending, try the picker
+     and the PTC palette command. `SubmitPlan` ends its turn; also exercise
+     the overlap before the terminal event in the store test. Reject the
+     proposal, then choose Goal and send an objective.
+- **Expected**:
+  1. **Automated (Host, sidecar and component tests):** The saved mode is `ptc`.
+     The provider gets `codemode`, not direct Read, Write, Edit or Bash. Read is
+     nested under the script. A busy switch cannot configure or queue a prompt.
+     The slash draft survives; after Stop it sends once under Agent, which again
+     offers direct Read. **Desktop check:** Select PTC in the picker, compare the
+     chip with the saved mode, expand the read, and verify the stop-or-wait notice
+     and unchanged chip during both busy attempts. No top-bar picker appears.
+  2. **Automated (palette and store):** Selecting Plan during the Agent reply
+     stages it without changing the active turn. Session and provider refreshes
+     preserve the staged Plan. PTC is rejected; only Plan is persisted at turn
+     end. **Desktop check:** Verify the staged chip and the
+     rejection notice while the same reply streams.
+  3. **Automated (Host, palette and store):** Plan denies Write/Edit. A rejected
+     PTC command leaves the pending proposal intact and writes no configuration.
+     Sending a Goal requests a staged run and resets only the input to Agent.
+     **Desktop check:** Confirm the picker remains disabled until the proposal
+     is resolved, reject it, then verify Goal starts without a proposal, the
+     input returns to Agent and the staged run retains its controls.
+- **Specs linked**: [Composer, §11](../../04-ux/08-component-spec.md),
+  [tool routing, §2.3 and §10](../../03-runtime/03-tools-and-permissions.md),
+  [storage](../../03-runtime/04-data-storage.md),
+  [E2E-1178: routing and approval](tools-and-workspace.md#e2e-1178-ptc-routing-approval-and-partial-execution)
 - **Acceptance**: C, E
 - **Milestone**: M2
-- **Status**: Draft
+- **Status**: Partially automated. `pnpm test:e2e:ptc` covers Host refusal,
+  Stop and the idle switch; `pnpm test:e2e:plan` covers Plan policy.
+  Run `node --test apps/desktop/test/composer-mode-menu.test.mjs apps/desktop/test/slash-command-source.test.mjs apps/desktop/test/session-draft-materialization.test.mjs`
+  for the menu contract, draft retry, palette and deferred configuration.
+  Desktop pass (2026-12-18, macOS arm64, isolated Electron, local streaming
+  fixture): checked the picker, expanded Read, busy notices during a nested
+  Bash call, Stop and single draft retry, staged Plan through palette reopen,
+  pending proposal lock and rejection, and Goal controls with Agent input.
+  This was a separate desktop run, not part of the headless commands above.
 
 ## E2E-088a: Composer configuration controls survive project/session initialization
 
@@ -1610,7 +1642,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Expected**: Empty home and idle conversations cycle through the launcher
   shortcut, launcher purpose and `/` and `@` guidance. Moving focus inside the
   window leaves the cadence intact. The slash menu still contains `/new`,
-  `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
+  `/compact`, `/agent-mode`, `/ptc-mode`, `/plan-mode`, and `/goal-mode`, followed by a
   Skills group at the bottom. Select a Skill mid-sentence and type its arguments;
   verify the editor has one atomic Skill node, deletion removes the whole node,
   and native undo restores it. The node serializes to `/skill:<id>` without an attachment; sending

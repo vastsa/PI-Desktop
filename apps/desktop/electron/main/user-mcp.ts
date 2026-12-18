@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
+import { toolBinding } from "./runtime/tool-binding.ts";
 import { resolve } from "node:path";
 import {
   isActiveInProject,
@@ -22,6 +24,7 @@ import { McpHttpSessionExpiredError } from "./mcp-http-transport.ts";
  * permission to call a tool absent from the new handshake.
  */
 export type UserMcpToolDescriptor = {
+  binding: string;
   /** `mcp_<serverId>_<tool>`, the name the model calls. */
   fullName: string;
   serverId: string;
@@ -129,7 +132,7 @@ export class UserMcpRuntime {
     const keys: string[] = [];
     for (const record of records) {
       const key = recordKey(record);
-      this.records.set(key, { ...record });
+      if (!isDeepStrictEqual(this.records.get(key), record)) this.records.set(key, { ...record });
       keys.push(key);
     }
     this.workspaces.set(workspaceIdentity(projectPath), { projectPath, keys });
@@ -285,6 +288,7 @@ export class UserMcpRuntime {
     admitted.forEach((record, index) => {
       for (const tool of lists[index]) {
         out.push({
+          binding: toolBinding(record, projectPath, tool.name),
           fullName: userMcpToolName(record.id, tool.name),
           serverId: record.id,
           toolName: tool.name,
@@ -317,8 +321,10 @@ export class UserMcpRuntime {
     args: unknown,
     projectPath: string | null | undefined,
     sessionId?: string,
+    binding?: string,
+    beforeDispatch?: () => void,
   ): Promise<unknown> {
-    return this.calls.run(sessionId, (signal) => this.callToolActive(fullName, args, projectPath, signal));
+    return this.calls.run(sessionId, (signal) => this.callToolActive(fullName, args, projectPath, signal, binding, beforeDispatch));
   }
 
   private async callToolActive(
@@ -326,9 +332,11 @@ export class UserMcpRuntime {
     args: unknown,
     projectPath: string | null | undefined,
     signal?: AbortSignal,
+    binding?: string,
+    beforeDispatch?: () => void,
   ): Promise<unknown> {
     const found = this.findTool(fullName, projectPath);
-    if (!found) {
+    if (!found || (binding !== undefined && binding !== toolBinding(found.record, projectPath, found.toolName))) {
       throw Object.assign(new Error(`unknown mcp tool: ${fullName}`), {
         errorCode: "TOOL_NOT_FOUND",
       });
@@ -349,9 +357,10 @@ export class UserMcpRuntime {
     // Re-check this record immediately before every dispatch, including a
     // session-404 recovery, because configuration and scope can change at await.
     const assertActive = () => {
+      beforeDispatch?.();
       const key = recordKey(record);
       const current = this.listedRecords(projectPath).find((candidate) => recordKey(candidate) === key);
-      if (!current || !isActiveInProject(current, projectPath)) {
+      if (!current || !isActiveInProject(current, projectPath) || (binding !== undefined && current !== record)) {
         throw Object.assign(
           new Error(`mcp server ${record.id} is not active for this session`),
           { errorCode: "TOOL_NOT_FOUND" },

@@ -117,6 +117,12 @@ fn task_mode(value: &Value) -> String {
     mode_from_config(&config_value(config_input(value)))
 }
 
+pub(crate) fn preserve_legacy_mode(task: &mut Value) {
+    if task_mode(task) == "ptc" {
+        task["mode"] = json!("agent");
+    }
+}
+
 fn config_with_mode(mut config: Value, mode: &str) -> String {
     if !config.is_object() {
         config = json!({});
@@ -458,20 +464,27 @@ pub fn reusable_session(
     db: &Database,
     task_id: &str,
     project_path: Option<&str>,
+    task_mode: &str,
 ) -> Result<Option<String>> {
     let found: Option<String> = db
         .conn()
         .prepare_cached(
-            "SELECT r.session_id FROM task_runs r
-             JOIN sessions s ON s.id = r.session_id
+            "SELECT s.id FROM sessions s
              LEFT JOIN projects p ON p.id = s.project_id
-             WHERE r.task_id = ?1 AND r.session_id IS NOT NULL AND s.deleted_at IS NULL
-               AND ((?2 IS NULL AND s.project_id IS NULL) OR p.path = ?2)
-             ORDER BY r.started_at DESC LIMIT 1",
+             WHERE s.id = (SELECT session_id FROM task_runs WHERE task_id = ?1
+                           ORDER BY started_at DESC, rowid DESC LIMIT 1)
+               AND s.deleted_at IS NULL AND s.mode = ?3
+               AND ((?2 IS NULL AND s.project_id IS NULL) OR p.path = ?2)",
         )?
-        .query_row(params![task_id, project_path], |row| row.get(0))
+        .query_row(params![task_id, project_path, task_mode], |row| row.get(0))
         .optional()?;
-    Ok(found)
+    let Some(session_id) = found else {
+        return Ok(None);
+    };
+    if task_mode == "ptc" && !crate::mode_runs::allows_builtin_agent_tools(db, &session_id)? {
+        return Ok(None);
+    }
+    Ok(Some(session_id))
 }
 
 pub fn finish_run(

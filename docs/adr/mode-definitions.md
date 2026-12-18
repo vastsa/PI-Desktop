@@ -37,12 +37,16 @@ is still supported when there is no YAML manifest.
 
 `~/.pi/modes/<name>/mode.md` holds YAML frontmatter and a Markdown body that is the
 shared system prompt, with optional artifact templates in `templates/`; builtins
-`agent`, `plan` and `goal` use the same format. A document in a builtin's own folder
+`agent`, `ptc`, `plan` and `goal` use the same format. A document in a builtin's own folder
 (`~/.pi/modes/goal/mode.md`) overrides that builtin: Settings → Modes edits it in
 place and Restore default deletes the file. An override must keep the shape the
-builtin's id-keyed behavior relies on (Agent and Plan stay simple at `agent` and
-`contract`; Goal stays staged and returns to `agent`); an invalid one is reported and
-the shipped definition stays in effect. Any other document that claims a builtin id
+builtin's id-keyed behavior relies on (Agent and [PTC](ptc-mode.md) stay simple
+at `agent`, Plan stays simple at `contract`, Goal stays staged and returns to
+`agent`); an invalid one is reported and
+the shipped definition stays in effect. Since `ptc` used to be available to
+custom modes, a PTC override must also declare `builtinOverride: ptc` in the
+entry document. Without it the file is reserved, not edited or reset as an
+override. Any other document that claims a builtin id
 is reported and not loaded. Discovery is global only, and settings re-read the
 directory on each catalog load. A simple mode is a prompt and a
 permission level, without stages or a run:
@@ -152,7 +156,8 @@ Completion handling is the final stage's `exit` gates; compaction handling is
 - `contract` keeps today's Plan hard deny — the allowlist plus plan-safe plugin actions
   (ADR 0211) — while `agent` uses the Agent policy, and Host artifact writes through
   `CompleteStage` are limited to declared paths.
-- `Computer` and scheduled-task tools are available only in the builtin `agent` mode.
+- `Computer` and scheduled-task tools require builtin `agent` or `ptc`, never a
+  custom definition, even a pre-upgrade one named `ptc`.
 - Builtin Goal keeps the session's selected permission on every claimed turn, including
   Host continuation, which removes the second-turn Auto-to-Accept-edits downgrade; other
   unattended staged modes keep the `accept-edits` ceiling for `auto`.
@@ -175,8 +180,8 @@ Desktop attaches the catalog definition to the additive `session.create`
 `modeSnapshot` input, and the Host validates and stores it in the same transaction as
 the session, so a failed configuration cannot leave an incomplete session; legacy
 callers may omit the snapshot and keep fail-closed policy. One migration follows:
-`sessions.mode` keeps its column, with values becoming mode ids and `agent`, `plan`,
-`goal` mapping to the builtins, a session whose mode no longer exists falling back to
+`sessions.mode` keeps its column, with values becoming mode ids and `agent`, `ptc`,
+`plan`, `goal` mapping to the builtins, a session whose mode no longer exists falling back to
 `agent` and an active run keeping its snapshot. `mode_snapshots (hash, json)` stores an
 immutable definition per run, `mode_runs` is generalized from `session_goals` to store
 mode, snapshot hash, input, current stage, state, budget, usage, revision, active claim,
@@ -196,6 +201,9 @@ stage, gate index, action, result, evidence and timestamp, and existing
 - `plan`: a simple `contract` mode keeping the ADR 0053 proposal pipeline unchanged
   (EnterPlanMode, SubmitPlan, approval, queued execution) with the same behavior, tool
   names and stored approvals; a staged Plan would rewrite a released approval flow.
+- `ptc`: a simple Agent-policy mode with script-only task routing. Schema 40
+  retains matching historical snapshots and moves unresolved legacy `ptc`
+  sessions to Plan. See [PTC compatibility](ptc-mode.md#consequences).
 - `goal`: stage `work` (`agent`, `loop`, artifact `goal` from a template seeded with
   `{{run.input}}`, `inject` on compaction, gate `require: artifact:goal` with headings
   Objective, Acceptance criteria and Evidence), completion staying a model self-report,

@@ -3,7 +3,7 @@ import type { ModeDefinition, ModeTurnContext } from "@pi-desktop/shared";
 import { builtinModeDefinition, loadModeDefinitions } from "../mode-definitions.js";
 import { modePolicyLevel, offersAgentModeOnlyTools, ownModeDefinition } from "./mode-policy.js";
 
-function builtin(id: "agent" | "plan" | "goal"): ModeDefinition {
+function builtin(id: "agent" | "ptc" | "plan" | "goal"): ModeDefinition {
   const definition = builtinModeDefinition(id);
   if (!definition) throw new Error(`builtin ${id} missing`);
   return definition;
@@ -55,10 +55,12 @@ describe("modePolicyLevel", () => {
     expect(modePolicyLevel({ modeId: "goal", definition: builtin("goal") })).toBe("agent");
     expect(modePolicyLevel({ modeId: "plan", definition: builtin("plan") })).toBe("contract");
     expect(modePolicyLevel({ modeId: "agent", definition: builtin("agent") })).toBe("agent");
+    expect(modePolicyLevel({ modeId: "ptc", definition: builtin("ptc") })).toBe("agent");
   });
 
   it("maps builtins without a definition: agent → agent, plan and goal → contract", () => {
     expect(modePolicyLevel({ modeId: "agent" })).toBe("agent");
+    expect(modePolicyLevel({ modeId: "ptc" })).toBe("agent");
     expect(modePolicyLevel({ modeId: "plan" })).toBe("contract");
     expect(modePolicyLevel({ modeId: "goal" })).toBe("contract");
   });
@@ -77,8 +79,9 @@ describe("modePolicyLevel", () => {
 });
 
 describe("offersAgentModeOnlyTools", () => {
-  it("is limited to the builtin Agent mode id", () => {
+  it("is limited to the builtin Agent and PTC mode ids", () => {
     expect(offersAgentModeOnlyTools("agent")).toBe(true);
+    expect(offersAgentModeOnlyTools("ptc")).toBe(true);
     for (const id of ["plan", "goal", "review-fix", "builder"]) expect(offersAgentModeOnlyTools(id)).toBe(false);
   });
 });

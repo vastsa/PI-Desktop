@@ -219,10 +219,11 @@ type ThinkingLevel =
   | "off" | "minimal" | "low" | "medium"
   | "high" | "xhigh" | "max";
 type SessionThinkingLevel = ThinkingLevel | "omit";
+type Mode = "agent" | "ptc" | "plan" | "goal" | (string & {});
 
 type SessionConfigureRequest = {
   id: string;
-  mode: "plan" | "goal" | "agent";
+  mode: Mode;
   providerId?: string;
   modelId?: string;
   thinkingLevel: SessionThinkingLevel;
@@ -231,7 +232,9 @@ type SessionConfigureRequest = {
 };
 ```
 
-`session/configure` is accepted only while the session is idle. Mode, provider,
+`Mode` also accepts a valid custom mode id. Main resolves custom definitions;
+the renderer cannot supply a trusted snapshot. `session/configure` is accepted
+only while the session is idle. Mode, provider,
 model, permission, and shell-default changes are rejected while a turn or a
 Plan/Goal `pending`/`queued`/`running` record exists. The renderer may keep these
 controls editable during a turn, but it queues the latest full configuration
@@ -419,13 +422,12 @@ received the reply. A verdict the sidecar itself reported (for example
 
 ### 5.5 Plan and Goal checkpoint approval
 
-Contract approval is separate from a tool permission. Plan and Goal share this
-whole surface; `kind` is the only discriminator (**D198**). The renderer receives
-the
-host-written artifact metadata from the same Agent and resolves it through
-typed preload IPC; it never changes the session mode optimistically. Contract
-entry
-and submission remain Agent/host operations, not renderer preload methods.
+Contract approval is separate from a tool permission. Plan and stored legacy
+Goal approvals share this surface; `kind` distinguishes them (**D198**).
+New Goal input starts a staged run instead. The renderer receives Host-written
+artifact metadata and resolves the proposal through typed preload IPC. It
+does not optimistically approve a mode transition. Contract entry and
+submission remain Agent/Host operations, not renderer preload methods.
 
 ```ts
 type PlanningState = "inactive" | "planning" | "awaiting_approval";
@@ -995,7 +997,7 @@ type SessionSummary = {
  projectPath?: string;
  modelId?: string;
  providerId?: string;
-  mode: "plan" | "goal" | "agent";
+ mode: Mode;
  thinkingLevel: SessionThinkingLevel;
  supportsReasoning?: boolean;
  supportedThinkingLevels?: ThinkingLevel[];
@@ -2362,19 +2364,28 @@ never accepted by the picker import channel (ADR 0181).
 ### composer/commands
 
 ```ts
-composer/commands() -> { commands: ComposerCommand[] }
+composer/commands(query?: { mode?: string; sessionId?: string }) -> { commands: ComposerCommand[] }
 
 type ComposerCommand = {
   /** Slash name typed after "/", unique across the merged list. */
   name: string;
-  kind: "template" | "builtin" | "plugin";
+  kind: "template" | "builtin" | "plugin" | "extension" | "skill" | "mcp";
   title: string;            // display title (templates: name)
   description?: string;     // template frontmatter / palette title
   argumentHint?: string;    // template frontmatter `argument-hint`
   source?: "project" | "user"; // template provenance
   id?: string;              // builtin/plugin palette id for execution
+  skillId?: string;
+  mcpServerId?: string;
+  mcpToolName?: string;
 };
 ```
+
+For `ptc`, scope the menu, in-flight reads and send-time resolution to the
+session id as well as the workspace and mode. Main checks the Host snapshot
+before listing private skills. Omitting the session id selects the builtin
+catalog for a draft, never a user's historical bundle. A stale session lookup
+offers no private skills. This read does not grant permission to load a body.
 
 Templates load from `<workspace>/.pi/prompts/*.md` and
 `~/.pi/agent/prompts/*.md` (project wins name conflicts; short TTL cache).

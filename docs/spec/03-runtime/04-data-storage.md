@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v39)
+# 04. Data Storage (Schema v40)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
@@ -1011,8 +1011,9 @@ CREATE INDEX idx_plan_approvals_execution_id
 `plan_json` is the exact Markdown snapshot kept for the approval/execution
 record; it is not a canonical wrapper. `title` and `question` are separate
 structured fields. Each artifact file is immutable and unique, so a later
-Plan/Goal turn creates a new complete snapshot/approval row and never replaces an
-earlier file. Hash and byte size authenticate the file before approval, but the
+Plan submission creates a new snapshot/approval row and never replaces an
+earlier file. Goal rows here are legacy records, not the current staged runs.
+Hash and byte size authenticate the file before approval, but the
 approval UI may simply open the relative path.
 
 Approval changes `status` to `approved`, sets `execution_id` and
@@ -1534,14 +1535,21 @@ legacy `off` behavior; no database migration is required.
 Scheduled task `config_json.mode` is a durable operating-mode value. There is
 intentionally no physical `scheduled_tasks.mode` column. The v7→v8
 and v9/v10→v11 migration paths map legacy `chat` values to `plan`; new scheduled
-tasks default to `agent`, and create/update/import normalize the same values.
-The top-level wire `ScheduledTask.mode` is only a normalized projection of this
-JSON value.
+tasks default to `agent`. Create and update accept explicit `ptc`. Importing
+the old Electron JSON file after upgrade keeps the prior Agent fallback for
+`ptc` in `mode` or `operatingMode`, including serialized task configuration.
+The top-level wire `ScheduledTask.mode` is a normalized projection of this
+JSON value. Manual and automatic dispatch use that mode for the run session.
+With `sessionMode: "reuse"`, check only the most recent run. Its session must
+still exist, belong to the same project and match the task's built-in mode.
+A saved custom `ptc` snapshot or open legacy `ptc` run cannot serve as built-in
+PTC. If reuse fails, open a fresh conversation without reconfiguring the old
+one or searching older runs for a match.
 A scheduled or unattended run whose mode is a contract mode (Plan or Goal) is
 explicitly rejected before provider work, `.pi/<kind>/*.md` creation, approval,
 or queue insertion with `PLAN_REQUIRES_INTERACTIVE_SESSION` — one shared code
 for both kinds. It cannot display an approval card or auto-approve a proposal in
-the background. The user must explicitly switch the task/session to Agent before
+the background. The user must explicitly switch the task/session to Agent or PTC before
 an unattended run can execute.
 
 ### 4.12 secrets_meta
@@ -1929,6 +1937,32 @@ limit, may exceed the targets. No cache eviction changes durable history.
   multiple completion receipts to share one turn. Migration backs up v35 and
   registers existing receipts as singletons without rewriting transcript text,
   changing queue identities, or replaying settled work.
+- **Schema v38** creates or repairs `session_goal_state` on v36 and v37,
+  including the acceptance revision and per-run usage baselines. The retired
+  `session_goals` history remains separate.
+- **Schema v39** adds the derived context strategy cache and invalidation
+  triggers (§4.5a), keeping `pi.sqlite.v38.bak` before the upgrade.
+- **Schema v40** reserves `ptc` for programmatic tool calling. After a verified
+  `pi.sqlite.v39.bak`, restore a missing session snapshot reference from an open
+  `ptc` run where possible. Preserve matching `ptc` snapshots and their policy.
+  In the same transaction, change other pre-existing `ptc` sessions to `plan` and
+  clear their unusable references. For a snapshot with `returnTo: "ptc"`, store
+  a new content-addressed copy with `returnTo: "plan"` and rebind the sessions
+  and open runs that reference it. Preserve original rows and closed runs.
+  Validate the source and replacement, including their content hashes and the
+  256 KiB limit. If either is unusable, stop only open runs referencing that
+  source with `MODE_SNAPSHOT_INVALID`. Clear claims, gates and running clocks
+  without charging offline time, and pause a linked active Goal. Move sessions
+  still using that definition to Plan, not sessions that have switched away.
+  Log counts without snapshot contents. SQLite and backup errors are fatal.
+  An unsupported `app.defaultMode` of `ptc` keeps its prior Agent fallback.
+  In `scheduled_tasks.config_json`, replace an
+  effective top-level `ptc` with its old fallback `agent` (`mode` takes precedence
+  over `operatingMode`). Do not rewrite malformed configurations, nested fields
+  or unrelated tasks. Leave supported defaults, other modes, transcripts
+  and timestamps intact. On failure retain v39. Do not repeat this step on
+  reopen: new builtin PTC rows deliberately have no snapshot. Older binaries
+  reject v40; [rollback requires an earlier profile](../../guide/ptc.md#upgrading-and-going-back).
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded
@@ -2043,8 +2077,8 @@ columns for anything the host filters, joins, sums, or indexes.
     defaulting to `plan`, and malformed app settings/scheduled config,
     invalid modes, or invalid default shells fail closed with the pre-migration
     schema intact
-17. SubmitPlan and SubmitGoal write exact Markdown bytes to a unique
-    `.pi/plan/*.md` or `.pi/goal/*.md` file
+17. SubmitPlan writes exact Markdown bytes to a unique `.pi/plan/*.md` file.
+    Both new Plan and historical `.pi/goal/*.md` artifacts are recorded
     with SHA-256 and size; title/question stay structured and renderer reload
     retains only the pending row and original absolute deadline
 18. Full process restart marks pending/queued/running approval rows interrupted,

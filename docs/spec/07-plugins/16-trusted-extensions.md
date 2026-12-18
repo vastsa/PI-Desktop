@@ -424,7 +424,7 @@ are honored where the event type defines a result.
 
 For `before_agent_start`, each handler receives its own payload copy containing
 the last successfully returned string `systemPrompt` and the current turn's
-`mode` (`agent`, `plan`, or `goal` on Desktop; optional on older hosts).
+`mode` (`agent`, `ptc`, `plan`, `goal`, or a custom id on Desktop; optional on older hosts).
 Mode is guidance, not authorization. The desktop supplies
 extensions sorted by extension ID; handlers within an extension run in
 registration order. Returning `event.systemPrompt + suffix` preserves earlier
@@ -512,7 +512,11 @@ the UI broker's own prompt timeout does not extend that budget.
    tool is rejected with a diagnostic; the earlier registration wins.
 2. Extension tools are non-core: they follow the same mode gating and
    ToolSearch deferral as plugin tools. They are available in Agent mode and
-   follow the existing per-mode allowlist elsewhere.
+   via the next script after activation in PTC. Other modes retain their allowlist.
+   The official memory extension uses `before_agent_start.mode` to offer
+   enabled save guidance in Agent and PTC, and recall only in Plan and Goal.
+   PTC guidance must not request a direct plugin call. The registered memory
+   handler continues to receive Agent policy, not a new plugin SDK mode.
 3. Execution happens in the sidecar with the `ExtensionAPI` `execute` signature.
    No host permission prompt is raised; the trust decision was made at
    enablement. `onUpdate` streams map to tool execution update events.

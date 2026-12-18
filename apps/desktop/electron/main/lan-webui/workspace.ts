@@ -205,6 +205,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       archived,
       revision: revision(title, pinned, archived),
       readOnly: (session.mode ?? "agent") !== "agent" || (session.source !== undefined && session.source !== "desktop"),
+      ...(session.mode === "ptc" ? { readOnlyReason: "ptc" as const } : {}),
       status: running ? "running" : "idle",
       updatedAt: session.updatedAt ?? "",
       projectLabel,

@@ -226,6 +226,11 @@ identify the platform validation still needed.
 
 ## 8. Traceability Matrix
 
+The tables map scenarios to acceptance areas and milestones, not automation
+results. [E2E-088](e2e/conversation.md#e2e-088-composer-agent-ptc-plan-goal-chip-updates-the-session)
+and [E2E-117](e2e/plans-goals-automation.md#e2e-117-agent-ptc-plan-goal-ux-and-locales-contain-no-chat-controls)
+are partially automated; each distinguishes desktop checks from the automated suites.
+
 | Acceptance | Scenarios |
 |---|---|
 | C / Quality — Malformed Markdown in delegated replies and checkpoints | [E2E-1177](e2e/conversation.md#e2e-1177-malformed-markdown-stays-local) |
@@ -400,6 +405,7 @@ identify the platform validation still needed.
 | Quality (crash report) | E2E-PLUGIN-crash-report-names-the-exit-code |
 | C / E / F / Quality — Background Bash tasks outlive their turn | E2E-265 |
 | C / E / Security / Quality — Codemode sandboxed nested calls | E2E-CODEMODE-sandboxed-nested-calls |
+| C / E / F / G / Security — PTC routing, activity and upgrades | [E2E-1178](e2e/tools-and-workspace.md#e2e-1178-ptc-routing-approval-and-partial-execution) |
 | C / Quality — Idle sidecar runtimes are released and rebuild without a cache reset | E2E-SIDECAR-idle-runtime-release-keeps-cache-prefix |
 
 The `US-UI-*` visual scenarios (§UI shell visual scenarios) trace to the

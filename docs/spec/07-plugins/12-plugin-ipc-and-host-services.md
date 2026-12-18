@@ -233,7 +233,7 @@ handler is logged, never fatal. This is the same channel that finally makes
 
 ### Query
 - The command palette only queries contributions that are enabled + loaded successfully
-- Agent sees registered tools; Plan/Goal sees only tools with non-empty
+- Agent and PTC discover registered tools; Contract policy permits only tools with non-empty
   runtime `planSafeActions`, and execution rechecks `args.action` against them
 
 ### Deregistration
@@ -385,15 +385,24 @@ These methods are additive to host RPC protocol v11. They do not grant access to
 Plugin agent tools execute in the desktop runner (Electron main), while the
 permission gate and result envelope stay in host-core:
 
-1. Model calls `plugin_<pluginIdSafe>_<toolName>`; the sidecar forwards it
+1. The model (in PTC, its script) calls `plugin_<pluginIdSafe>_<toolName>`; the sidecar forwards it
    to host `tools.execute` like any built-in tool.
-2. host-core resolves the durable operating mode first. In Agent it runs the
+2. host-core resolves the durable operating mode first. Under Agent policy it runs the
    normal permission flow (risk, session grants, no automatic deadline), then emits
    notification `plugins.execute`
-   `{ executionId, sessionId, toolCallId, toolName, args, turnId }`. `turnId` is
+   `{ executionId, sessionId, toolCallId, toolName, args, turnId, mode, ptcBinding? }`. `turnId` is
    the runtime turn identity, forwarded unchanged so the plugin tool context can
    be matched against the `session:turnEnded` event.
-3. Plan/Goal calls without `planSafeActions` fail at the host policy gate.
+3. For PTC and bound Agent script calls, Main checks the turn, project and
+   registration binding again after approval. A replaced registration fails
+   without invoking the new handler. Stop cancels session tool invocations;
+   the plugin process exposes cancellation through the handler's `ctx.signal`.
+   Main rechecks the turn and project before MCP dispatch after OAuth,
+   connection and recovery waits, and when a bound plugin or MCP call settles.
+   A late reply becomes `TOOL_TURN_CANCELLED`, not a result for the script.
+   This cannot undo a side effect already performed. Plugin handlers receive Agent policy,
+   not the binding. Contract
+   calls without `planSafeActions` fail at the host policy gate.
    Admitted calls carry mode and the allowed actions; the desktop plugin runner
    rejects missing or unlisted `args.action` before plugin code. Agent calls
    use the normal permission flow. Electron answers through RPC
@@ -412,8 +421,9 @@ The model-facing registry gains plugin tools per prompt: main passes registered
 defs (`fullName`, description, JSON-schema parameters) to `agent.prompt`, and
 the runtime keeps them in a deferred catalog instead of serializing every
 schema into the first request. The model loads a matching plugin tool through
-the local `ToolSearch` tool; the next turn receives the selected schema and
-then uses the same host permission/dispatch path above. Covered by protocol
+the local `ToolSearch` tool. In PTC the next script gets the binding, not the
+provider. In Agent the next request receives the selected schema. Both use
+the same Host permission and dispatch path. Covered by protocol
 smoke scenario E2E-024 and the runtime-loading scenario E2E-008a.
 
 Tools discovered from a plugin's MCP servers enter the same registry under

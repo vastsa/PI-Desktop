@@ -326,7 +326,7 @@ See [ADR tray-session-shortcuts](/adr/tray-session-shortcuts).
 
 Global controls bar: the conversation's project breadcrumb, its task title, and
 window actions. A local task title is editable in place. The active session's
-Agent/Plan/Goal control and model selection belong to the Composer. (Settings is
+Agent/PTC/Plan/Goal control and model selection belong to the Composer. (Settings is
 reached from the command palette / application menu, not the top bar.)
 
 ### 2.2 Anatomy
@@ -355,7 +355,7 @@ project path and naming preference — and is omitted for a temporary chat with
 no project. Before the first prompt there is no session yet, so the active
 workspace names the draft. The title follows the crumb after a `/` separator.
 Its full text remains in the native tooltip as `Project · Task title`. The
-Composer owns the Agent/Plan/Goal control and the combined model × reasoning
+Composer owns the Agent/PTC/Plan/Goal control and the combined model × reasoning
 selection (§11).
 
 The local task title is a rename trigger. Activating it swaps the heading for a
@@ -2428,6 +2428,23 @@ Single message render — either user (plaintext) or assistant (markdown streami
   `fork`, `fork_agent`, `fork_task`, and `fork_session` use the GitFork branch
   icon instead of the generic tool glyph.
 
+### 8.3a Tool scripts
+
+Group a `codemode` call and its `nestedParentToolCallId` children into one
+keyboard-operable disclosure. Match within the same turn only. Leave orphaned
+or ambiguous rows visible and keep `Task` lineage separate. Collapsed running
+scripts show up to three recent tool names and, for Read/Edit/Write, the target
+path. Do not preview arbitrary arguments, output or source. Show a pending
+approval only for the matching request; the existing permission card owns it.
+Keep counts for distinct confirmed file writes, failures and denials visible
+after folding. A stop is not rollback: flag unsettled calls for verification.
+
+Enter on the focused disclosure button toggles it. Keep `aria-expanded` in
+sync with the visible content. Expand to show escaped source, normal child
+tool or Review cards and script output. Search opens the parent for a matched
+child. Preserve image placement, per-call audit records, usage and navigation
+when grouping or streaming updates.
+
 ### 8.4 States
 
 | State | Appearance |
@@ -3352,7 +3369,7 @@ reasoning-level control.
 
 ```text
 +----------------------------------------------------------+
-| [Agent/Plan/Goal] [permission mode]     | [ring %] [model · reasoning ▾] |
+| [Agent/PTC/Plan/Goal] [permission mode]     | [ring %] [model · reasoning ▾] |
 | queued messages (optional; one row per item) | [⏹ Stop / → Send] (one submit slot) |
 | textarea (auto-growing, 1 line → max 7)                         |
 | placeholder: welcome → command/file hint → keyboard hint        |
@@ -3385,23 +3402,23 @@ reasoning-level control.
   layer.
 - Border: border-default top
 - Padding: px-4 py-3 inner textarea
-- Font: text-sm for Agent, Plan, and Goal; mode changes semantics and tool
+- Font: text-sm for Agent, PTC, Plan, and Goal; mode changes semantics and tool
   controls, not the typography
-- The Agent/Plan/Goal mode chip reserves one fixed 96px width, sized from the
+- The Agent/PTC/Plan/Goal mode chip reserves one fixed 96px width, sized from the
   longest built-in label in English and zh-CN ("Agent" / "智能体") plus its
   menu caret. Its label stays single-line and ellipsizes if a future locale
   exceeds that budget, so switching modes never reflows the adjacent Composer
   controls. The chip names the committed mode and opens one menu listing the
-  three modes, each a checked menu item; choosing one closes the menu and
+  four builtins, each a checked menu item; choosing one closes the menu and
   configures the active session. While the live turn is
   `planning`, the chip pulses on its icon (purple) instead of leaving a
   second status row parked above the composer; a staged mode choice still
   updates the chip immediately and does not start that pulse until the
   in-flight turn actually projects `planning`.
-- The permission chip remains visible in Agent, Plan, and Goal for a stable
-  toolbar rhythm. Agent and Plan expose the effective selectable permission;
-  Goal displays the localized Auto label as a disabled, non-opening chip while
-  the approval card remains the separate place for choosing execution policy.
+- The permission chip remains visible in Agent, PTC, Plan, and Goal for a stable
+  toolbar rhythm. Agent, PTC, and Plan expose the effective selectable permission;
+  Goal displays the localized Auto label as a disabled, non-opening chip.
+  The label does not override the Host's stage and session policy.
   The permission menu stays 120px wide; its Chinese Composer short label for
   Accept edits is `允许编辑` / `允許編輯` so the option remains single-line
   beside its selection indicator.
@@ -3707,14 +3724,21 @@ reasoning-level control.
   session immediately while idle. During a turn, the renderer applies the
   latest selection optimistically as a next-turn choice and persists it only
   after `agent_end` or `error`; the host never mutates the running turn's pinned
-  configuration. An optimistic model or thinking pin must not keep capability
-  fields computed for an unpinned or previous model. The Composer falls back to
+  configuration. Refreshing the session list (including opening the command
+  palette or refreshing providers) keeps the staged choices for a running,
+  configurable session without masking fresh metadata or restoring capabilities
+  from another model. Switching into or out of PTC is idle-only: refuse the
+  selection without staging it, keep the current mode and draft, and prompt
+  the user to stop or wait before retrying. Same-mode model, thinking and
+  permission edits still stage normally. An optimistic model or thinking pin
+  must not keep capability fields computed for an unpinned or previous model.
+  The Composer falls back to
   the selected model's catalog/binding levels whenever the session snapshot has
   no usable thinking menu (`supportsReasoning: false`, a missing level list, or
   an empty list), so changing a level during a turn cannot collapse the submenu
   to Off-only. An active pending Plan or Goal approval still disables these
   controls. Approval actions are the exception while awaiting approval. The
-  Composer-left Agent/Plan/Goal chip is the sole mode
+  Composer-left Agent/PTC/Plan/Goal chip is the sole mode
   control and opens the mode menu on click. The Composer-right
   model × reasoning chip owns both selections. Palette and Composer slash mode commands use the
   same active-session configuration path; after host confirmation resolves an
@@ -3809,12 +3833,12 @@ reasoning-level control.
 - The combined menu closes on outside mousedown or Escape. In a submenu,
   Up/Down moves the highlighted row, Enter selects from the model search/list,
   and Left returns to the root.
-- The permission chip remains visible beside the mode selector. Agent and Plan
+- The permission chip remains visible beside the mode selector. Agent, PTC, and Plan
   show the effective Ask / Accept edits / Auto posture. Goal keeps the same
-  geometry but is fixed to the localized Auto label and cannot open a menu;
-  its approval card remains the separate place for choosing execution policy.
+  geometry but is fixed to the localized Auto label and cannot open a menu.
+  New Goal input starts a staged run rather than opening a proposal card.
   The control does not imply that Write/Edit/plugin tools are available.
-- Goal shares the Plan approval surface (D198). The bar reads its copy from the
+- Legacy Goal approvals share the Plan surface (D198). The bar reads its copy from the
   proposal's `kind`, so a goal contract shows the matching approval label and
   artifact opener while the layout and Session-default permission split-button stay
   identical. The bar sits in the transparent composer dock, so it paints
@@ -3988,7 +4012,7 @@ Anatomy:
   `argument-hint` ghost text + description, project source before
   user-global), app commands (builtin slash aliases), plugin commands,
   extension commands, connected MCP servers, then Skills.
-  The core aliases remain `/new`, `/compact`, `/agent-mode`, `/plan-mode`, and
+  The core aliases remain `/new`, `/compact`, `/agent-mode`, `/ptc-mode`, `/plan-mode`, and
   `/goal-mode`; matched characters highlight in accent.
 - Catalog discovery refreshes MCP records and initializes enabled in-scope
   servers through the existing runtime connection path, including on cold start.
@@ -4045,7 +4069,7 @@ Anatomy:
   may be incomplete — the bare `@`, until the first search for the token
   answers, and when a search is itself capped or unavailable, as in remote
   sessions; without a workspace the menu shows an "open a project" empty state.
-- `@agent` mentions (ADR 0346): in Agent mode the `@` menu lists an
+- `@agent` mentions (ADR 0346): in Agent and PTC the `@` menu lists an
   **Agents** group above the files — the catalog `Task` is built from, each
   row `@name` + description with the bot glyph — and the file rows gain a
   **Files** heading only beside it. Plan and Goal omit the group. An agent
@@ -4053,7 +4077,7 @@ Anatomy:
   belongs to the file. Accepting an agent inserts an atomic inline chip that
   serializes to `@name`, with a separating space before and after when a
   neighbor is not whitespace. At send, main rewrites a draft whose `@name`
-  tokens name catalog subagents (Agent mode, no same-named root entry) into an
+  tokens name catalog subagents (Agent or PTC, no same-named root entry) into an
   explicit `Task` instruction followed by the unchanged draft; the typed text
   persists as `command` with `agentMentions` offsets, and the transcript chips
   each mention. Skill and agent mentions combine; a leading template or app
@@ -4078,8 +4102,8 @@ Anatomy:
   main resolves each link to another conversation in the same project into a
   bounded excerpt attachment (§20B). An unknown id, a self-reference, and a
   conversation in another project stay plaintext.
-- The Agent/Plan/Goal mode aliases can prefix a prompt in the same draft:
-  `/agent-mode <prompt>`, `/plan-mode <prompt>`, and `/goal-mode <prompt>` apply
+- The Agent/PTC/Plan/Goal mode aliases can prefix a prompt in the same draft:
+  `/agent-mode <prompt>`, `/ptc-mode <prompt>`, `/plan-mode <prompt>`, and `/goal-mode <prompt>` apply
   the mode first, then send `<prompt>` plus any serialized references through
   the normal prompt path so the user turn remains in the transcript.
   An alias-only mode command remains local. The composer is cleared only after
@@ -4325,7 +4349,7 @@ Guidance surfaces when key data is absent. Must always provide an **action link*
 |---|---|---|
 | No sessions | "Start your first conversation" | "New Task" button → focus composer |
 | No provider | "No model provider configured" | "Add provider" link → Settings → Agent → Providers |
-| No project (Agent, Plan, or Goal) | "No project open — workspace tools unavailable" | "Open folder" button → ProjectPicker |
+| No project (Agent, PTC, Plan, or Goal) | "No project open — workspace tools unavailable" | "Open folder" button → ProjectPicker |
 | Session empty (first message) | Contextual placeholder guidance (`chat.placeholder`, command/file hint, or keyboard hint) | N/A |
 | Home empty (first message) | Contextual placeholder guidance (`chat.placeholderHome`, home command/file hint, or keyboard hint) | N/A |
 
@@ -4904,7 +4928,8 @@ TASKS (2)                     │ Nightly dependency check   [Enabled] [Run now]
   the reader on the route.
 - The conversation mode decides who owns a run's transcript: `perRun` opens a
   conversation for each run, and `reuse` continues the task's previous one while
-  it still exists and still belongs to the same project.
+  it still exists and still belongs to the same project and built-in mode.
+  Otherwise open a new conversation; never resume an older matching run.
 - The task form owns the page while it is open: the task column and the task
   page are not rendered, so the draft never competes with the page it came from.
 - An interval task states a count with a minute or hour unit (5 minutes to 24

@@ -8,6 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 const {
   assistantTurnContent,
+  assistantTurnTools,
   assistantTurnResponseOutputTokens,
   assistantTurnResponseOutputIsEstimated,
   assistantTurnUsage,
@@ -16,6 +17,45 @@ const {
   reuseTranscriptEntries,
   subagentRunsEqual,
 } = await import("../src/lib/assistant-turns.ts");
+const { scriptSummary } = await import("../src/lib/script-activity.ts");
+const { processContainsMessage } = await import("../src/lib/turn-process.ts");
+
+test("codemode groups out-of-order children without losing search, review or updates", () => {
+  const script = message("parent", "tool", "done", { toolName: "codemode", toolCallId: "code", toolStatus: "error" });
+  const child = (id, toolName, toolStatus) => message(id, "tool", "", {
+    toolName, toolStatus, toolCallId: id, nestedParentToolCallId: "code", toolArgs: { path: "file.md" },
+  });
+  const write = child("w", "Write", "success");
+  const edit = child("e", "Edit", "success");
+  const plugin = child("p", "plugin_publish", "running");
+  const project = call => buildTranscriptEntries([write, script, edit, call]).entries;
+  const first = project(plugin);
+  assert.equal(first[0].parts[0].items.length, 1);
+  assert.deepEqual(assistantTurnTools(first[0]), [script, write, edit, plugin]);
+  assert.equal(processContainsMessage(first[0].parts, "p"), true);
+  assert.equal(scriptSummary(first[0].parts[0].items[0].nested, false).uncertain, true);
+  const denied = { ...plugin, toolStatus: "error", toolResult: { details: { denied: true } } };
+  const next = reuseTranscriptEntries(first, project(denied));
+  assert.notEqual(next[0], first[0]);
+  assert.deepEqual(scriptSummary(next[0].parts[0].items[0].nested, false), {
+    files: 1, failed: 0, denied: 1, uncertain: false,
+  });
+  assert.equal(reuseTranscriptEntries(next, project(denied)), next);
+  const interrupted = { ...write, toolStatus: "error", toolResult: { details: { errorKind: "aborted" } } };
+  assert.deepEqual(scriptSummary([interrupted], false), { files: 0, failed: 0, denied: 0, uncertain: true });
+});
+
+test("codemode never adopts another turn's children or hides ambiguous and orphan rows", () => {
+  const parent = message("code", "tool", "done", { toolName: "codemode", toolCallId: "code" });
+  const child = message("call", "tool", "result", { toolName: "Read", nestedParentToolCallId: "code" });
+  for (const rows of [[child], [parent, { ...parent, id: "other" }, child],
+    [parent, message("user", "user", "again"), child], [{ ...parent, turnId: "1" }, { ...child, turnId: "2" }]]) {
+    const turns = buildTranscriptEntries(rows).entries.filter(entry => entry.kind === "assistant-turn");
+    const items = turns.flatMap(turn => turn.parts.flatMap(part => part.items));
+    assert.equal(items.at(-1).message.id, "call");
+    assert.ok(items.every(item => !item.nested));
+  }
+});
 
 function message(id, role, content, extra = {}) {
   return {

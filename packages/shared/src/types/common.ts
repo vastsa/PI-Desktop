@@ -1,11 +1,24 @@
 /** Shared public types grouped by the owning application domain. */
-export type BuiltinMode = "plan" | "goal" | "agent";
+export const BUILTIN_MODE_IDS = ["agent", "ptc", "plan", "goal"] as const;
+export type BuiltinMode = (typeof BUILTIN_MODE_IDS)[number];
+
+export function isBuiltinMode(value: unknown): value is BuiltinMode {
+  return BUILTIN_MODE_IDS.some(id => id === value);
+}
+
+export function isAgentLikeMode(value: unknown): value is "agent" | "ptc" {
+  return value === "agent" || value === "ptc";
+}
 
 /**
  * A session operating mode id: a builtin, or a user mode definition id
  * (ADR mode-definitions). Custom ids match `MODE_ID_RE`.
  */
 export type Mode = BuiltinMode | (string & {});
+
+export function acceptsCodemodePreference(mode: Mode): boolean {
+  return mode === "agent" || !isBuiltinMode(mode);
+}
 
 const MODE_ID_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 
@@ -24,5 +37,5 @@ export function normalizeMode(value: unknown, fallback: Mode = "agent"): Mode {
  * (scheduled tasks, RACP remote sessions, settings default mode). */
 export function normalizeBuiltinMode(value: unknown, fallback: BuiltinMode = "agent"): BuiltinMode {
   const mode = normalizeMode(value, fallback);
-  return mode === "agent" || mode === "plan" || mode === "goal" ? (mode as BuiltinMode) : fallback;
+  return isBuiltinMode(mode) ? mode : fallback;
 }

@@ -902,7 +902,7 @@
     if (session.archived) {
       notices.push(notice({ icon: "archive", text: t("archivedSession"), action: { label: t("restore"), run: () => void organize("sessions", session, { archived: false }) } }));
     }
-    if (session.readOnly) notices.push(notice({ icon: "laptop", text: t("readOnlySession") }));
+    if (session.readOnly) notices.push(notice({ icon: "laptop", text: t(session.readOnlyReason === "ptc" ? "readOnlyPtc" : "readOnlySession") }));
 
     const queue = conversation.queue.length
       ? el("div", { class: "queue" }, conversation.queue.map((entry) => el("div", { class: "queue-item" }, [

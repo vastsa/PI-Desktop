@@ -1,4 +1,5 @@
-import { appendLocalFileReferenceContext } from "@pi-desktop/shared";
+import { activationInstructions, optionalToolsPrompt, ptcControls } from "./codemode/tool-surface.js";
+import { acceptsCodemodePreference, appendLocalFileReferenceContext } from "@pi-desktop/shared";
 import { ContextCoordinator, STRATEGY_FAILURE_MESSAGE } from "./context-coordinator.js";
 import { extensionIdentity } from "./extensions/identity.js";
 import type { StagedStrategyState } from "./context-strategy-state.js";
@@ -33,7 +34,7 @@ import { imageGenerationDescription, imageGenerationParameters } from "./image-g
 import { todoWriteDescription, todoWriteParameters } from "./todo-tool.js";
 import { createJevClassifierTool } from "./jev-classifier-tool.js";
 import { CODEMODE_TOOL_NAME } from "./codemode/limits.js";
-import { createSessionCodemodeTool } from "./codemode/session.js";
+import { createSessionCodemodeTool, type ActiveSessionToolCall } from "./codemode/session.js";
 import { scheduledToolParameters, scheduledToolDescriptions } from "./scheduled-tools.js";
 import { withPiFileOpToolNames } from "./pi-file-ops.js";
 import { remoteMutationIdentity } from "./remote-workspace.js";
@@ -861,7 +862,6 @@ const AGENT_CORE_TOOL_NAMES = new Set([
   // own gate: the tool only exists when the catalog is non-empty.
   SKILL_TOOL_NAME,
 ]);
-const MAX_ON_DEMAND_TOOL_PROMPT_ENTRIES = 64;
 const MAX_TOOL_SEARCH_RESULT_NAMES = 24;
 
 
@@ -903,11 +903,6 @@ function submitToolKind(name: string): ProposalKind | undefined {
 function modeLabel(mode: Mode): string {
   return mode === "plan" ? "Plan" : mode === "goal" ? "Goal" : "Agent";
 }
-
-type ToolCatalogEntry = {
-  name: string;
-  description: string;
-};
 
 type PathInstructionResolution = {
   instructions?: ProjectInstructions;
@@ -1026,6 +1021,7 @@ const CONTEXT_COMPACTION_TOOL_NAME = "new_context";
 const CODEMODE_EXCLUDED_TOOL_NAMES: ReadonlySet<string> = new Set([
   CODEMODE_TOOL_NAME,
   TOOL_SEARCH_NAME,
+  SKILL_TOOL_NAME,
   ASK_TOOL_NAME,
   ...MODE_TRANSITION_TOOL_NAMES,
   COMPLETE_STAGE_TOOL_NAME,
@@ -1081,6 +1077,7 @@ function contextFallbackReminder(): string {
 
 
 export type PluginToolDef = {
+  ptcBinding?: string;
   /** Present only on tools resolved from a user MCP server by Electron main. */
   mcpServerId?: string;
   /** Full exposed name (`plugin_<pluginIdSafe>_<toolName>`, D015). */
@@ -1128,10 +1125,6 @@ export type AgentRuntimeOptions = {
    * prompt rather than advertised and refused on every call.
    */
   computerUseEnabled?: boolean;
-  /**
-   * Whether the opt-in `codemode` tool is offered (ADR
-   * codemode-sandbox-boundary). Resolved by Electron main from settings.
-   */
   codemodeEnabled?: boolean;
   systemPrompt?: string;
   /** pi-compatible SYSTEM.md / APPEND_SYSTEM.md resolved for the session (issue #542). */
@@ -1839,6 +1832,7 @@ export class DesktopAgentRuntime {
   private batchPlanner: BatchPlanner;
   /** Complete tool registry; only the active subset is sent to the provider. */
   private toolCatalog = new Map<string, AgentTool>();
+  private directTools?: ReadonlySet<string>;
   /** Tools intentionally omitted from the initial provider request. */
   private deferredToolNames = new Set<string>();
   /** Deferred tools activated for this runtime and declaration epoch. */
@@ -1944,10 +1938,7 @@ export class DesktopAgentRuntime {
   private progressTurnRerunInProgress = false;
   private suppressProgressTurnRunEnd = false;
   private bashYieldCalls = new Set<string>();
-  private activeToolCalls = new Map<
-    string,
-    { toolName: string; args: unknown; startedAt: number }
-  >();
+  private activeToolCalls = new Map<string, ActiveSessionToolCall>();
   private pendingAskTools = new Map<
     string,
     {
@@ -2039,7 +2030,7 @@ export class DesktopAgentRuntime {
     this.fastMode = opts.fastMode === true;
     this.jevApiKey = opts.jevApiKey;
     this.computerUseEnabled = opts.computerUseEnabled === true;
-    this.codemodeEnabled = opts.codemodeEnabled === true;
+    this.codemodeEnabled = acceptsCodemodePreference(opts.mode) && opts.codemodeEnabled === true;
     this.host = opts.host;
     this.batchPlanner = new BatchPlanner(this.host, this.sessionId);
     this.onDiagnostic = opts.onDiagnostic ?? (() => undefined);
@@ -2428,7 +2419,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // Plan transitions must be the only tool call in an assistant batch.
       // Sequential execution also makes the host-confirmed mode change visible
       // before the next model request in the same run.
-      beforeToolCall: (context) => this.beforeToolCall(context),
+      beforeToolCall: (context) => this.directTools && !this.directTools.has(context.toolCall.name)
+        ? Promise.resolve({ block: true, reason: "PTC requires codemode for task tools." })
+        : this.beforeToolCall(context, "model"),
       // pi prepares the entire parallel batch in source order before launching
       // execution. Any sequential member still makes the whole batch sequential.
       toolExecution: "parallel",
@@ -2447,7 +2440,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     });
 
     // Avoid Pi inserting a tool-only baseline ahead of restored legacy rows.
-    this.setAgentTools(tools);
+    this.setAgentTools();
 
     // pi awaits every listener, so a throw here would reject the run in
     // progress and, with nothing awaiting that rejection, could take the whole
@@ -2496,7 +2489,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (pluginSkillsDigest(this.pluginSkills) === pluginSkillsDigest(sorted)) return;
     this.pluginSkills = sorted;
     this.rebuildToolCatalog();
-    this.setAgentTools(this.activeTools());
+    this.setAgentTools();
     this.setAgentSystemPrompt(this.composeSystemPrompt());
   }
 
@@ -2520,7 +2513,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.rebuildToolCatalog();
     this.restoreDeferredToolsFromContext();
     this.setAgentSystemPrompt(this.composeSystemPrompt());
-    this.setAgentTools(this.activeTools());
+    this.setAgentTools();
     this.setPlanningState(planningState, details);
   }
 
@@ -2563,7 +2556,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.modeState.noteModelRequest();
     const tools = this.declaredTools();
     let messages = context.messages;
-    const changes = getToolStateChanges(getCurrentTools(messages), tools.map(toToolDeclaration));
+    const previous = getCurrentTools(messages);
+    const declarations = tools.map(toToolDeclaration);
+    const changes = this.directTools && previous.some((tool, index) => tool.name !== declarations[index]?.name)
+      ? { toolsRemoved: previous.map(tool => ({ name: tool.name })), toolsAdded: declarations }
+      : getToolStateChanges(previous, declarations);
     if (changes.toolsAdded.length || changes.toolsRemoved.length) {
       messages = [...messages, {
         role: "system", content: "", ...changes, timestamp: Date.now(),
@@ -2580,8 +2577,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return { context: { ...context, messages, tools } };
   }
 
-  private setAgentTools(tools: AgentTool[]): void {
-    this.agent.state.tools = this.declarationPolicy?.tools ?? tools;
+  private setAgentTools(): void {
+    this.agent.state.tools = this.declaredTools();
     if (this.trackToolActivation && this.declarationPolicy) {
       const section = toolActivationSection(this.declarationPolicy.key, this.activeDeferredToolNames);
       this.composedSections = { ...this.composedSections, [TOOL_ACTIVATION_SECTION]: section };
@@ -2637,7 +2634,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private composeSystemPrompt(): string {
     const projectPrompt = projectInstructionsPrompt(this.projectInstructions);
     const memoryPrompt = projectMemoryPrompt(this.projectMemory);
-    const optionalToolsPrompt = this.optionalToolsPrompt();
+    const optional = optionalToolsPrompt(this.toolCatalog, this.deferredToolNames, this.modeState.usesPtc());
     this.composedSections = {
       runtime: this.baseSystemPrompt,
       ...(this.trackToolActivation && this.declarationPolicy ? {
@@ -2650,7 +2647,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // instead, so the parent pays for it only when it reads it.
       context: composeModeSystemPrompt(this.mode, [
         ...(this.customSystemPrompt?.append ? [this.customSystemPrompt.append] : []),
-        ...(optionalToolsPrompt ? [optionalToolsPrompt] : []),
+        ...(optional ? [optional] : []),
         ...(projectPrompt ? [projectPrompt] : []),
         ...(memoryPrompt ? [memoryPrompt] : []),
         ...(this.scratchDir ? [
@@ -2789,6 +2786,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private async beforeToolCall(
     context: BeforeToolCallContext,
+    source: "model" | "script" | "prefetch",
   ): Promise<BeforeToolCallResult | undefined> {
     if (this.pendingSteering.size && context.toolCall.name !== SUBAGENT_WAIT_TOOL_NAME) {
       return { block: true, reason: "Skipped because new user input is waiting." };
@@ -2818,7 +2816,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       if (!this.fileLineReadCalls.has(context.toolCall.id)) await this.registerBatchCall(context);
       // A later tool in the same model response may depend on Bash finishing.
       // Yield only when the next action can see and respond to the running job.
-      if (context.toolCall.name === "Bash" && this.mode === "agent"
+      if (source === "model" && context.toolCall.name === "Bash" && this.mode === "agent"
           && !this.remoteWorkspace && !this.delegateToolCalls.has(context.toolCall.id)
           && toolCalls.at(-1)?.id === context.toolCall.id) {
         this.bashYieldCalls.add(context.toolCall.id);
@@ -2835,10 +2833,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         reason: `${context.toolCall.name} is no longer available. Goal mode is selected by the user and runs as a staged mode; continue in the current mode.`,
       };
     }
-    if (enterKind && this.mode !== "agent") {
+    if (enterKind && !this.modeState.offersAgentModeOnlyTools()) {
       return {
         block: true,
-        reason: `${context.toolCall.name} is available only in Agent mode.`,
+        reason: `${context.toolCall.name} is available only in Agent or PTC mode.`,
       };
     }
     if (submitKind && this.mode !== submitKind) {
@@ -2924,7 +2922,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // is retired rather than left advertising a stale set.
       ["computerUseEnabled", this.computerUseEnabled === (config.computerUseEnabled === true)],
       // Codemode changes the tool list as well.
-      ["codemodeEnabled", this.codemodeEnabled === (config.codemodeEnabled === true)],
+      ["codemodeEnabled", !acceptsCodemodePreference(this.mode) || this.codemodeEnabled === (config.codemodeEnabled === true)],
       ["thinkingLevel", this.thinkingLevel === clampThinkingLevel(config.provider, config.thinkingLevel)],
       ["pluginTools", current === next],
       ["commandShell", safeJson(this.commandShell) === safeJson(config.commandShell)],
@@ -2988,7 +2986,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     await runner.load();
     if (this.disposed) return;
     this.rebuildToolCatalog();
-    this.setAgentTools(this.activeTools());
+    this.setAgentTools();
   }
 
   /** Run a registered extension slash command in this session (spec 16 §8). */
@@ -3162,7 +3160,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           if (wanted.has(name)) runtime.activeDeferredToolNames.add(name);
           else runtime.activeDeferredToolNames.delete(name);
         }
-        runtime.setAgentTools(runtime.activeTools());
+        runtime.setAgentTools();
       },
       getSessionName: () => runtime.extensionSessionName,
       setSessionName: async (name, signal) => {
@@ -3199,7 +3197,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         try {
           await runtime.host.call("session.create", {
             projectPath: runtime.projectPath,
-            mode: runtime.mode,
+            mode: runtime.modeState.definition?.legacyPtc ? "plan" : runtime.mode,
           });
           return { cancelled: false };
         } catch {
@@ -3691,13 +3689,19 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       PluginCheck: { directory: Type.String() },
       PluginPack: { directory: Type.String() },
     };
-    const exec = (toolName: string): AgentTool => {
+    const exec = (target: string | PluginToolDef): AgentTool => {
+      const plugin = typeof target === "string" ? undefined : target;
+      const toolName = typeof target === "string" ? target : target.name;
       const run: AgentTool["execute"] = async (
         toolCallId,
         params,
         signal,
         onUpdate,
       ) => {
+        const scripted = this.activeToolCalls.get(toolCallId)?.scripted;
+        if (scripted && plugin && !plugin.ptcBinding) {
+          throw new Error(`Tool ${toolName} is missing its script binding. Refresh the tool catalog.`);
+        }
         const mutationPath = PATH_MUTATING_TOOLS.has(toolName) && isRecord(params) && typeof params.path === "string"
           ? this.remoteWorkspace
             ? remoteMutationIdentity(this.remoteWorkspace, params.path)
@@ -3859,6 +3863,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         } | undefined;
         let executionError: unknown;
         let executionFailed = false;
+        const dispatchTurnId = delegate?.turnId ?? this.turnId;
         try {
           const execution = this.host.call<{
               ok: boolean;
@@ -3868,10 +3873,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               denied?: boolean;
             }>("tools.execute", {
               sessionId: this.sessionId,
-              turnId: delegate?.turnId ?? this.turnId,
+              turnId: dispatchTurnId,
               toolCallId,
               toolName,
               args: params,
+              ...(plugin?.ptcBinding && (scripted || this.mode === "ptc") ? { ptcBinding: plugin.ptcBinding } : {}),
               ...(this.fileLineReadCalls.has(toolCallId) ? { workspaceOnly: true } : {}),
               ...(this.batchPlanner.ticket(toolCallId) ? { fileBatchTicket: this.batchPlanner.ticket(toolCallId) } : {}),
               mode: this.mode,
@@ -3892,22 +3898,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                       : {}),
                   }
                 : {}),
-              ...(toolName.startsWith("plugin_")
-                ? (() => {
-                    const def = this.pluginTools.find(
-                      (tool) => tool.name === toolName,
-                    );
-                    return {
-                      declaredRisk: def?.risk,
-                      // Plan-safe action list lets host-core admit the
-                      // plugin tool in Plan/Goal modes (ADR 0211).
-                      ...(Array.isArray(def?.planSafeActions) &&
-                      def!.planSafeActions.length > 0
-                        ? { planSafeActions: [...def!.planSafeActions] }
-                        : {}),
-                    };
-                  })()
-                : {}),
+              ...(toolName.startsWith("plugin_") ? {
+                declaredRisk: plugin?.risk,
+                ...(Array.isArray(plugin?.planSafeActions) && plugin.planSafeActions.length > 0
+                  ? { planSafeActions: [...plugin.planSafeActions] } : {}),
+              } : {}),
               ...(delegate && delegate.permission !== DEFAULT_SUBAGENT_PERMISSION ? { permissionScope: delegate.permission } : {}),
               ...(delegate?.worktreeKey ? { delegationId: delegate.worktreeKey } : {}),
               ...scopedWriteMetadata(toolName, delegate?.writeScope),
@@ -4150,6 +4145,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           const issues = checkGenUiFragment(recordParams.content);
           if (issues.length > 0) text += `\n${genUiFragmentCheckNote(issues)}`;
         }
+        if (scripted && !result.ok && result.errorCode === "TOOL_TURN_CANCELLED") {
+          if (dispatchTurnId && dispatchTurnId === this.turnId && !signal?.aborted && !this.runCancelled) this.cancelTurnWork();
+          details = { errorKind: "aborted", result: details };
+        } else if ((scripted || this.directTools) && result.denied) details = { denied: true, result: details };
+        else if ((scripted || this.directTools) && result.errorCode === "TOOL_ABORTED") details = { errorKind: "aborted", result: details };
         return {
           content: [{ type: "text", text }, ...imageBlocks],
           details,
@@ -4274,8 +4274,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           ]
         : ["Read", "Glob", "Grep", "BrowserPreview", "Bash", "Write", "Edit"];
     if (agentLevel) tools.push("PluginScaffold", "PluginPack", "GenerateImages");
-    // Scheduled tasks and computer use belong to the builtin Agent mode
-    // itself; the Host refuses them in every other mode.
     if (agentLevel && this.modeState.offersAgentModeOnlyTools()) {
       tools.push(...Object.keys(scheduledToolParameters));
       if (this.computerUseEnabled) tools.push("Computer");
@@ -4283,11 +4281,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const builtins = tools.map(exec);
     for (const tool of builtins) this.builtinTools.add(tool);
     const jevTools: AgentTool[] =
-      agentLevel && this.jevApiKey
+      agentLevel && this.jevApiKey && !this.modeState.definition?.legacyPtc
         ? [createJevClassifierTool(this.jevApiKey)]
         : [];
     const codemodeTools: AgentTool[] =
-      agentLevel && this.codemodeEnabled ? [this.buildCodemodeTool()] : [];
+      agentLevel && (this.modeState.usesPtc() || (acceptsCodemodePreference(this.mode) && this.codemodeEnabled)) ? [this.buildCodemodeTool()] : [];
 
     // Plugins contribute Agent tools by default. Plan/Goal modes only
     // expose plugins that declare plan-safe actions (ADR 0211); the
@@ -4318,7 +4316,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         parameters: (def.parameters ??
           Type.Object({})) as AgentTool["parameters"],
         executionMode: "sequential" as const,
-        execute: exec(def.name).execute,
+        execute: exec(def).execute,
       };
     });
     // Only offered when a plugin actually taught a skill; Electron main serves
@@ -4340,12 +4338,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           },
         ]
       : [];
-    // Only the builtin Agent enters Plan and only the builtin Plan submits a
-    // proposal (ADR 0053). Goal is selected by the user and runs as a staged
-    // mode, so EnterGoalMode and SubmitGoal are never offered. CompleteStage
-    // exists only while this turn holds a run claim.
     const modeTools = [
-      ...(this.mode === "agent" ? [this.buildEnterModeTool("plan")] : []),
+      ...(this.modeState.offersAgentModeOnlyTools() ? [this.buildEnterModeTool("plan")] : []),
       ...(this.mode === "plan" ? [this.buildSubmitTool("plan")] : []),
       ...(this.modeState.modeTurn ? [this.buildCompleteStageTool()] : []),
       // Only the builtin Goal may park its own run: the checkpoint pauses the
@@ -4396,38 +4390,32 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // Trusted extension tools are non-core: the per-mode allowlist and
     // ToolSearch deferral treat them like plugin tools (spec 16 §7).
     const extensionTools = this.extensionRunner?.getAgentTools() ?? [];
+    this.directTools = this.modeState.usesPtc()
+      ? ptcControls(builtins, [...codemodeTools, askTool, ...skillTools, ...modeTools, ...subagentTools, ...contextTools], TOOL_SEARCH_NAME)
+      : undefined;
+    const ordinary = (tool: AgentTool) => !this.directTools?.has(tool.name);
     return [
       ...builtins,
       ...jevTools,
       ...codemodeTools,
       askTool,
-      ...pluginTools,
+      ...pluginTools.filter(ordinary),
       ...skillTools,
       ...modeTools,
       ...subagentTools,
       ...contextTools,
-      ...extensionTools,
+      ...extensionTools.filter(ordinary),
     ];
   }
 
-  /**
-   * Build the complete registry before selecting fixed or on-demand
-   * declarations. Execution activation and Host permissions remain separate
-   * from the provider-visible schemas.
-   */
-  /**
-   * The opt-in `codemode` tool. Scripts call the session's active tools
-   * through the same hooks and Host path as direct calls; control,
-   * interactive and delegation tools stay out of reach.
-   */
   private buildCodemodeTool(): AgentTool {
+    const modeSignal = this.modeState.scriptSignal;
     const tool = createSessionCodemodeTool({
       sessionId: this.sessionId,
-      catalog: () => [...this.toolCatalog.values()],
-      active: () => this.activeTools().filter((tool) => this.isToolAllowedInMode(tool.name)),
+      active: () => this.activeTools().filter(tool => !this.directTools?.has(tool.name) && this.isToolAllowedInMode(tool.name)),
       excluded: CODEMODE_EXCLUDED_TOOL_NAMES,
       hooks: {
-        beforeToolCall: (context) => this.beforeToolCall(context),
+        beforeToolCall: (context) => this.beforeToolCall(context, "script"),
         afterToolCall: (context) => this.afterToolCall(context),
       },
       model: () => this.model,
@@ -4444,8 +4432,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // Like a direct Read after a writable `Task` in the same message, a
       // script waits for that delegate before any nested call runs.
       execute: async (toolCallId, params, signal, onUpdate) => {
-        await this.waitForBatchWritableDelegations(toolCallId, signal);
-        return tool.execute(toolCallId, params, signal, onUpdate);
+        const scriptSignal = signal ? AbortSignal.any([signal, modeSignal]) : modeSignal;
+        await this.waitForBatchWritableDelegations(toolCallId, scriptSignal);
+        return tool.execute(toolCallId, params, scriptSignal, onUpdate);
       },
     };
   }
@@ -4462,6 +4451,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private rebuildToolCatalog(): void {
     const catalog = new Map<string, AgentTool>();
+    const ptc = this.modeState.usesPtc();
     for (const tool of this.buildToolDefinitions()) {
       if (!this.isToolAllowedInMode(tool.name) && !retainModeToolDeclaration(tool.name)) continue;
       // The execution mode is decided here, in one place, so no tool can grow
@@ -4479,7 +4469,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           ...tool,
           executionMode: builtin ? toolExecutionMode(tool.name, this.batchPlanner.supported) : "sequential",
         }),
-        () => this.isToolAllowedInMode(tool.name) ? undefined : modeToolDenial(tool.name, this.mode),
+        () => ptc === this.modeState.usesPtc() && this.isToolAllowedInMode(tool.name) ? undefined : modeToolDenial(tool.name, this.mode),
       );
       // Batch ordering wraps the mode guard: a call the guard rejects must
       // still release the calls ordered behind it in its batch.
@@ -4516,20 +4506,22 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private refreshToolDeclarationPolicy(): void {
     const previous = this.declarationPolicy;
-    const policy = toolDeclarationPolicy(this.model, [...this.toolCatalog.values()], this.deferredToolNames, this.composeSystemPrompt(), this.provider.id);
-    if (previous && previous.key !== policy.key && this.trackToolActivation) {
+    const policy = toolDeclarationPolicy(this.model, [...this.toolCatalog.values()], this.deferredToolNames, this.composeSystemPrompt(), this.provider.id, this.directTools);
+    if (previous && previous.key !== policy.key && (this.trackToolActivation || this.directTools)) {
       this.activeDeferredToolNames.clear();
       this.activationHydrated = true;
     }
     this.declarationPolicy = policy;
-    this.trackToolActivation ||= Boolean(policy.tools || policy.fallback);
+    this.trackToolActivation ||= Boolean(this.directTools || policy.tools || policy.fallback);
     if (policy.fallback && (previous?.key !== policy.key || previous.fallback !== policy.fallback)) {
       process.stderr.write(`[agent-runtime] fixed tool declarations unavailable (${policy.fallback}); using on-demand declarations; ToolSearch cache stability is not guaranteed.\n`);
     }
   }
 
   private declaredTools(): AgentTool[] {
-    return this.declarationPolicy?.tools ?? this.activeTools();
+    if (this.declarationPolicy?.tools) return this.declarationPolicy.tools;
+    const direct = this.directTools;
+    return direct ? [...this.toolCatalog.values()].filter(tool => direct.has(tool.name)) : this.activeTools();
   }
 
   private isPlanSafePluginTool(name: string): boolean {
@@ -4554,6 +4546,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private isCoreTool(name: string): boolean {
+    if (this.directTools?.has(name)) return true;
     return (
       name === CONTEXT_COMPACTION_TOOL_NAME ||
       retainModeToolDeclaration(name) ||
@@ -4589,52 +4582,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       .map(([, tool]) => tool);
   }
 
-  private optionalToolsPrompt(): string {
-    const entries: ToolCatalogEntry[] = [...this.deferredToolNames]
-      .map((name) => this.toolCatalog.get(name))
-      .filter((tool): tool is AgentTool => tool !== undefined)
-      .map((tool) => ({
-        name: tool.name,
-        description: this.toolCatalogDescription(tool),
-      }));
-    if (entries.length === 0) return "";
-
-    const visibleEntries = entries.slice(0, MAX_ON_DEMAND_TOOL_PROMPT_ENTRIES);
-    const lines = visibleEntries.map(
-      (entry) => `- ${entry.name}: ${this.compactToolDescription(entry.description)}`,
-    );
-    if (entries.length > visibleEntries.length) {
-      lines.push(
-        `- ... ${entries.length - visibleEntries.length} more; search by exact name or capability`,
-      );
-    }
-    return [
-      "# On-demand tools",
-      `The following capabilities are available on demand. Call ${TOOL_SEARCH_NAME} with an exact tool name or a short capability description before using an on-demand tool that has not been activated. A visible schema is not activation; the tool_activation section, when present, records active names.`,
-      ...lines,
-    ].join("\n");
-  }
-
-  private compactToolDescription(description: string): string {
-    const compact = description.replace(/\s+/g, " ").trim();
-    return compact.length <= 120 ? compact : `${compact.slice(0, 117)}...`;
-  }
-
-  private toolCatalogDescription(tool: AgentTool): string {
-    switch (tool.name) {
-      case "BrowserPreview":
-        return "Preview an HTML file in the built-in browser panel.";
-      case "PluginCheck":
-        return "Validate a PI-Desktop plugin directory.";
-      case "PluginScaffold":
-        return "Create a PI-Desktop plugin from a template.";
-      case "PluginPack":
-        return "Validate and package a PI-Desktop plugin.";
-      default:
-        return this.compactToolDescription(tool.description);
-    }
-  }
-
   private buildToolSearchTool(): AgentTool {
     return {
       name: TOOL_SEARCH_NAME,
@@ -4664,7 +4611,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               ? `These tools are already active: ${matches.join(", ")}.`
               : `No matching on-demand tool. Available names: ${availablePreview.join(", ")}${remaining > 0 ? `, and ${remaining} more` : ""}.`;
         return {
-          content: [{ type: "text", text }],
+          content: [{ type: "text", text: this.directTools ? text + activationInstructions(matches, this.toolCatalog) : text }],
           details: {
             query,
             matches,
@@ -6557,7 +6504,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // the catalog (mode switches, extension reloads), so the set cannot
     // outlive the tools it names.
     this.restoreDeferredToolsFromContext();
-    this.setAgentTools(this.activeTools());
+    this.setAgentTools();
   }
 
   /**
@@ -6574,13 +6521,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (this.trackToolActivation && this.activationHydrated) return;
     const { messages } = this.liveSessionContext();
     const restored = this.declarationPolicy && restoredToolActivation(messages, this.declarationPolicy.key);
+    this.activationHydrated = true;
+    if (this.directTools && !restored) return;
     if (restored !== undefined) {
       this.trackToolActivation = true;
       for (const name of restored.active) {
         if (this.deferredToolNames.has(name)) this.activeDeferredToolNames.add(name);
       }
     }
-    this.activationHydrated = true;
     const lastSystem = restored ? restored.replayFrom - 1 : messages.map((message) => message.role).lastIndexOf("system");
     if (!restored && lastSystem >= 0) {
       for (const tool of getCurrentTools(messages)) {
@@ -7485,7 +7433,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   setCompactionSettings(settings?: ContextCompactionSettings): void {
     this.compactionEnabled = compactionEnabled(settings);
     this.rebuildToolCatalog();
-    this.setAgentTools(this.activeTools());
+    this.setAgentTools();
   }
 
   private contextBudget(messages: AgentMessage[], basis: "history" | "projection" = "history"): ContextBudget {
@@ -7668,7 +7616,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const messages = this.liveSessionContext().messages;
     const tools = this.declaredTools();
     this.setAgentMessages(messages);
-    this.setAgentTools(tools);
+    this.setAgentTools();
     return {
       // The loop owns its context array. pi appends every streamed assistant
       // message and every tool result to the context it was handed, and its own
@@ -8697,7 +8645,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             this.liveCommentary = undefined;
             if (steering.toolNames.length) {
               this.activateDeferredTools(steering.toolNames);
-              this.setAgentTools(this.activeTools());
+              this.setAgentTools();
             }
             this.pendingSteering.delete(event.message);
             const prompt = steering.delegationPrompt;
@@ -9512,7 +9460,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         },
         context: { messages: this.agent.state.messages, tools },
         beforeToolCall: async context => {
-          const decision = await this.beforeToolCall(context);
+          const decision = await this.beforeToolCall(context, "prefetch");
           if (decision?.block) prefetch.blocked = true;
           return decision;
         },
@@ -9584,7 +9532,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.rebuildToolCatalog();
       this.resetDeferredToolsForPrompt();
       if (selectedTools.length) this.activateDeferredTools(selectedTools);
-      this.setAgentTools(this.activeTools());
+      this.setAgentTools();
       if (modePromptChanged) this.setAgentSystemPrompt(this.composeSystemPrompt());
       const completion = typeof input === "string" ? undefined : input.backgroundCompletion;
       const completionEntries = completion ? this.historyToEntries([completion]) : [];
@@ -9850,6 +9798,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ? this.activeTurnSettlements.get(turnId)
       : undefined;
     const delegates = this.runningDelegations().map((record) => record.completion);
+    this.cancelTurnWork();
+    await Promise.allSettled([...(settlement ? [settlement] : []), ...delegates]);
+  }
+
+  private cancelTurnWork(): void {
     this.acceptingSteering = false;
     this.gracefulStopRequested = false;
     this.runCancelled = true;
@@ -9871,7 +9824,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // the whole session until it finished on its own (#1767). Drive the tools
     // from here as well, so a stop always releases them.
     for (const abortTool of [...this.activeToolAborts]) abortTool();
-    await Promise.allSettled([...(settlement ? [settlement] : []), ...delegates]);
   }
 
   private trackTurnOperation<T>(
@@ -9920,7 +9872,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.setMode(notice.mode, notice.modeDefinition);
     this.rebuildToolCatalog();
     this.setAgentSystemPrompt(this.composeSystemPrompt());
-    this.setAgentTools(this.activeTools());
+    this.setAgentTools();
     return { applied: true };
   }
 

@@ -10,6 +10,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 
 const { createHostRuntime } = await import("../electron/main/runtime/host.ts");
+const { toolBinding } = await import("../electron/main/runtime/tool-binding.ts");
+const { UserMcpRuntime } = await import("../electron/main/user-mcp.ts");
+const { McpServerClient } = await import("../electron/main/plugin-mcp.ts");
+const { startSessionServer } = await import("./helpers/mcp-session-server.mjs");
 const { createSessionCoordination } = await import(
   "../electron/main/runtime/session-coordination.ts"
 );
@@ -80,9 +84,10 @@ const TOOL_NAME = VALUE_BY_FIELD.toolName;
  * decide that question itself. `activeTurn` seeds the session's live turn;
  * leaving it out models a session whose turn has already ended.
  */
-function fixture({ activeTurn } = {}) {
+function fixture({ activeTurn, registrations, callMcp, sessionProjects = new Map() } = {}) {
   const calls = [];
   const invocations = [];
+  const mcpInvocations = [];
   let notification = null;
 
   const activeTurns = new Map();
@@ -113,9 +118,9 @@ function fixture({ activeTurn } = {}) {
     persistenceOutbox: { size: () => 0, flush: async () => undefined },
     activeToolCalls: new Map(),
     activeToolCallKey: (sessionId, toolCallId) => `${sessionId}:${toolCallId}`,
-    sessionProjects: new Map(),
+    sessionProjects,
     plugins: {
-      getTools: () => [
+      getTools: () => registrations ?? [
         {
           fullName: TOOL_NAME,
           pluginId: "demo",
@@ -127,7 +132,7 @@ function fixture({ activeTurn } = {}) {
       ],
       drainToasts: () => [],
     },
-    userMcp: { callTool: async () => null },
+    userMcp: { callTool: callMcp ?? (async (name) => { mcpInvocations.push(name); return null; }) },
     pluginActiveInProject: () => true,
     sendToRenderer() {},
     emitAgentEvent() {},
@@ -148,6 +153,8 @@ function fixture({ activeTurn } = {}) {
   return {
     calls,
     invocations,
+    mcpInvocations,
+    stop: () => coordination.lockAbortReason(SESSION_ID, TURN_ID),
     notify: (method, params) => notification(method, params),
   };
 }
@@ -185,6 +192,100 @@ test("the host-core notification carries every field the receiver reads", () => 
     1,
     "the turn identity must be sent exactly once",
   );
+});
+
+for (const mode of ["ptc", "agent"]) test(`${mode} scripts reject replaced plugins after approval and can retry`, async () => {
+  assert.ok(FIELDS.includes("ptcBinding"));
+  const modes = [];
+  const registration = { fullName: TOOL_NAME, pluginId: "demo", execute: async (_args, ctx) => { modes.push(ctx.mode); } };
+  const binding = toolBinding(registration, null, TOOL_NAME);
+  const replacement = { ...registration };
+  for (const [current, ptcBinding, ok] of [
+    [registration, binding, true], [replacement, binding, false],
+    [replacement, toolBinding(replacement, null, TOOL_NAME), true],
+    [registration, toolBinding(registration, "/other", TOOL_NAME), false],
+  ]) {
+    const harness = fixture({ activeTurn: TURN_ID, registrations: [current] });
+    const [resolution] = await dispatch(harness, { ...fullPayload(), mode, ptcBinding });
+    assert.equal(resolution.params.ok, ok);
+    if (!ok) assert.equal(resolution.params.errorCode, "TOOL_NOT_FOUND");
+  }
+  assert.deepEqual(modes, ["agent", "agent"]);
+});
+
+for (const mode of ["ptc", "agent"]) test(`${mode} scripts preserve cancellation for late plugin and MCP notifications`, async () => {
+  for (const toolName of [TOOL_NAME, "mcp_notes_echo"]) {
+    const registration = { fullName: TOOL_NAME, pluginId: "demo", execute: assert.fail };
+    const harness = fixture({ activeTurn: "next-turn", registrations: [registration] });
+    const payload = { ...fullPayload(), mode, toolName, ptcBinding: toolBinding(registration, null, toolName) };
+    const resolved = await dispatch(harness, payload);
+    assertRefused(resolved, payload.executionId);
+    assert.equal(resolved[0].params.content.error, `turn ${TURN_ID} is no longer dispatchable`);
+    assert.deepEqual(harness.invocations, []);
+    assert.deepEqual(harness.mcpInvocations, []);
+  }
+});
+
+for (const mode of ["ptc", "agent"]) test(`${mode} scripts discard plugin and MCP replies that race Stop`, async () => {
+  for (const toolName of [TOOL_NAME, "mcp_notes_echo"]) {
+    for (const outcome of ["success", "abort"]) {
+      const started = Promise.withResolvers();
+      const pending = Promise.withResolvers();
+      const execute = () => { started.resolve(); return pending.promise; };
+      const registration = { fullName: TOOL_NAME, pluginId: "demo", execute };
+      const harness = fixture({ activeTurn: TURN_ID, registrations: [registration], callMcp: execute });
+      const payload = { ...fullPayload(), mode, toolName, ptcBinding: toolBinding(registration, null, toolName) };
+      harness.notify("plugins.execute", payload);
+      await started.promise;
+      harness.stop();
+      assert.ok(!harness.calls.some(call => call.method === "plugins.resolveExecution"));
+      if (outcome === "success") pending.resolve({ delivered: true });
+      else pending.reject(Object.assign(new Error("cancelled"), { code: "PLUGIN_TOOL_ABORTED" }));
+      await setImmediate();
+      assertRefused(harness.calls.filter(call => call.method === "plugins.resolveExecution"), payload.executionId);
+    }
+  }
+});
+
+for (const change of ["stop", "move"]) test(`no bound MCP dispatch after ${change} during connection`, { timeout: 5000 }, async context => {
+  const server = await startSessionServer(context);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let paused = false;
+  const mcp = new UserMcpRuntime({
+    createClient: config => new McpServerClient(config),
+    oauth: {
+      hasOAuth: async () => false,
+      getValidAccessToken: async () => {
+        if (paused) { entered.resolve(); await release.promise; }
+        return null;
+      },
+    },
+  });
+  context.after(() => mcp.disposeAll());
+  const sessionProjects = new Map([[SESSION_ID, "/project"]]);
+  mcp.setRecords([{ id: "notes", label: "Notes", transport: "http", url: server.url, enabled: true,
+    scope: { mode: "global", projects: [] } }], "/project");
+  const [tool] = await mcp.toolsForProject("/project");
+  const settled = Promise.withResolvers();
+  const harness = fixture({ activeTurn: TURN_ID, sessionProjects,
+    callMcp: (...args) => mcp.callTool(...args).finally(settled.resolve) });
+  paused = true;
+  const payload = { ...fullPayload(), mode: change === "stop" ? "ptc" : "agent", toolName: tool.fullName, ptcBinding: tool.binding };
+  harness.notify("plugins.execute", payload);
+  await entered.promise;
+  if (change === "stop") harness.stop();
+  else sessionProjects.set(SESSION_ID, "/other");
+  release.resolve();
+  await settled.promise;
+  await setImmediate();
+  assert.equal(server.executions.length, 0);
+  assertRefused(harness.calls.filter(call => call.method === "plugins.resolveExecution"), payload.executionId);
+});
+
+test("PTC cannot fall back to an unbound plugin call", async () => {
+  const [resolution] = await dispatch(fixture({ activeTurn: TURN_ID }), { ...fullPayload(), mode: "ptc" });
+  assert.equal(resolution.params.errorCode, "TOOL_NOT_FOUND");
 });
 
 test("the live turn's payload runs the plugin tool and is answered", async () => {
@@ -267,4 +368,5 @@ test("an mcprefixed tool keeps its own path", async () => {
   assert.equal(resolved.length, 1);
   assert.equal(resolved[0].params.ok, true);
   assert.equal(f.invocations.length, 0, "an mcp tool never reaches the plugin runtime");
+  assert.deepEqual(f.mcpInvocations, [payload.toolName]);
 });

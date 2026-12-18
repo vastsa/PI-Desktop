@@ -16,7 +16,7 @@ const COLUMNS: &str = "id, session_id, mode_id, snapshot_hash, input, stage_id, 
     max_tokens, artifact_paths, settled_turns, created_at, updated_at, finished_at, \
     elapsed_ms, active_since_ms, completion_report_json";
 
-const OPEN_STATES: &str = "('running', 'waiting', 'paused', 'budget_exhausted')";
+pub(super) const OPEN_STATES: &str = "('running', 'waiting', 'paused', 'budget_exhausted')";
 
 fn conversion(
     index: usize,

@@ -23,7 +23,7 @@ const ID_RE = MODE_ID_RE;
 const ARTIFACT_REF_RE = /^artifact:([a-z][a-z0-9-]{0,39})$/;
 const VARIABLE_RE = MODE_VARIABLE_RE;
 
-const MODE_KEYS = new Set(["name", "label", "description", "permission", "artifacts", "budget", "returnTo", "stages"]);
+const MODE_KEYS = new Set(["name", "builtinOverride", "label", "description", "permission", "artifacts", "budget", "returnTo", "stages"]);
 const STAGED_ONLY_KEYS = ["artifacts", "budget", "returnTo"] as const;
 const STAGE_KEYS = new Set(["prompt", "permission", "loop", "on", "exit", "next"]);
 const ON_KEYS = new Set(["enter", "compaction"]);
@@ -384,6 +384,9 @@ export function parseModeDefinition(frontmatter: unknown, body: string, options:
 
   const declaredName = readString(raw.name, "name", ctx);
   const id = (declaredName ?? options.fallbackName ?? "").trim();
+  if (raw.builtinOverride !== undefined && (raw.builtinOverride !== "ptc" || id !== "ptc" || options.fallbackName !== "ptc")) {
+    ctx.errors.push('builtinOverride: only "ptc" in the builtin ptc directory is supported');
+  }
   if (!id) ctx.errors.push("name: missing, and no directory name to fall back on");
   else if (!ID_RE.test(id)) ctx.errors.push(`name: invalid "${id}"; start with a letter, then lowercase letters, digits and dashes (max 40)`);
   if (declaredName && options.fallbackName && declaredName !== options.fallbackName) {
@@ -423,9 +426,13 @@ export function parseModeDefinition(frontmatter: unknown, body: string, options:
     budget = readBudget(raw.budget, ctx);
     const declaredReturn = readString(raw.returnTo, "returnTo", ctx);
     if (declaredReturn !== undefined) {
-      if (!ID_RE.test(declaredReturn)) ctx.errors.push(`returnTo: invalid mode id "${declaredReturn}"`);
-      else if (declaredReturn === id) ctx.errors.push("returnTo: must name another mode");
-      returnTo = declaredReturn;
+      returnTo = declaredReturn === "builtin:ptc" ? "ptc" : declaredReturn;
+      if (!ID_RE.test(returnTo)) ctx.errors.push(`returnTo: invalid mode id "${declaredReturn}"`);
+      else if (returnTo === id) ctx.errors.push("returnTo: must name another mode");
+      else if (declaredReturn === "ptc") {
+        ctx.warnings.push('returnTo: reserved legacy target "ptc" uses Plan. Name the renamed mode or use "builtin:ptc" for built-in PTC.');
+        returnTo = "plan";
+      }
     }
     if (!isPlainObject(raw.stages)) ctx.errors.push("stages: expected a map of stage ids");
     else {

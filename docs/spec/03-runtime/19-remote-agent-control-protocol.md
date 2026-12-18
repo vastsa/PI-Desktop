@@ -214,7 +214,7 @@ type Session = {
   title: string
   projectId?: string
   workspaceLabel?: string
-  mode: "agent" | "plan" | "goal"
+  mode: "agent" | "ptc" | "plan" | "goal"
   status: "idle" | "running" | "waiting_permission" | "aborted" | "error"
   planningState: "inactive" | "planning" | "awaiting_approval"
   permissionMode: "ask" | "accept-edits" | "auto"

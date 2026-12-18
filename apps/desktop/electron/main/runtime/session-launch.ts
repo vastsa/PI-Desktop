@@ -1,6 +1,10 @@
+import { runtimeToolDefinitions } from "./tool-binding";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { sessionSubagents } from "./mode-subagents";
+import { currentModeBundle, sessionSubagents } from "./mode-subagents";
+import { enabledModeSkillsOrNone } from "./mode-skills";
+import type { ModeCatalogService } from "./mode-catalog";
+import { legacyPtcResources } from "./legacy-ptc";
 import {
   capabilitiesFromModelConfig,
   clampThinkingLevel,
@@ -16,8 +20,10 @@ import {
 import {
   type CommandShellCatalog,
   GEN_UI_DIRECTORY_NAME,
+  acceptsCodemodePreference,
   imageGenerationBindings,
   isActiveInProject,
+  isAgentLikeMode,
   isCommandShellCatalog,
   isImageOnlyChatModel,
   JEV_API_KEY_SECRET_REF,
@@ -28,7 +34,6 @@ import {
   type ModelInfo,
   modelWireIdsEqual,
   normalizeMode,
-  type Risk,
   type SessionThinkingLevel,
   ErrorCodes as SharedErrorCodes,
   trustedExtensionAgentKeyFromProviderId,
@@ -68,13 +73,7 @@ export type SessionLaunchRuntimeDependencies = {
   vendorOAuth: VendorOAuth;
   modelsDevCatalog: ModelsDevCatalog;
   getWorkspacePath: () => string | null;
-  getModeBundle?: (mode: string) => Promise<ModeDefinition["bundle"]>;
-  /** The mode's private skills, advertised to the model under scoped ids. */
-  getModeSkills?: (mode: string) => Promise<Array<{
-    id: string;
-    name: string;
-    description?: string;
-  }>>;
+  getModeCatalog?: () => ModeCatalogService;
   pluginActiveInProject: (
     pluginId: string,
     projectPath: string | null | undefined,
@@ -104,8 +103,7 @@ export function createSessionLaunchRuntime({
   vendorOAuth,
   modelsDevCatalog,
   getWorkspacePath,
-  getModeBundle,
-  getModeSkills,
+  getModeCatalog,
   pluginActiveInProject,
   bindingForModel,
   effectiveSubagentModelConfig,
@@ -610,7 +608,9 @@ export function createSessionLaunchRuntime({
     // mode prefix, so a same-named global or plugin skill stays a different
     // entry and a disabled or moved document is simply absent (issue #2544 §3).
     const mode = normalizeMode(overrides.mode ?? session.mode ?? settings.defaultMode ?? "agent");
-    const modeSkillEntries = await getModeSkills?.(mode).catch(() => []) ?? [];
+    const catalog = getModeCatalog?.();
+    const legacy = await legacyPtcResources(runtimeState.host, catalog, mode, sessionId);
+    const modeSkillEntries = await enabledModeSkillsOrNone(legacy ? legacy.skills : catalog, mode);
     const pluginSkills = [
       ...builtinSkills({
         workspacePath: projectPath,
@@ -638,20 +638,22 @@ export function createSessionLaunchRuntime({
     // pinned model is resolved here because credentials and the models.dev catalog
     // live on this side. The user's own definitions (D202) are scope-filtered like the
     // skills above; a delegate the model can see is one it will try to call.
-    const bundle = await getModeBundle?.(mode);
+    const bundle = legacy ? legacy.bundle : catalog && await currentModeBundle(catalog, mode);
     const catalogFor = (policy: ModeDefinition["bundle"], root: string | undefined, id: string) =>
       sessionSubagents(policy, async () => loadSubagentDefinitions(root, {
         userDocuments: await activeUserSubagentDocuments(root),
         disabledBuiltins: await disabledBuiltinSubagents(),
       }), id);
     const subagentCatalog = await catalogFor(bundle, projectPath, mode);
-    if (getModeBundle) {
+    if (catalog) {
       runtimeState.sidecar?.setRoleValidator(async (sessionId, expectedMode, role) => {
         const detail = await runtimeState.host?.call<{ session?: { mode?: string; projectPath?: string } }>(
           "session.get", { id: sessionId, messageLimit: 1 },
         );
         if (!detail?.session || normalizeMode(detail.session.mode) !== expectedMode) return false;
-        const current = await catalogFor(await getModeBundle(expectedMode), detail.session.projectPath, expectedMode);
+        const saved = await legacyPtcResources(runtimeState.host, catalog, expectedMode, sessionId);
+        const policy = saved ? saved.bundle : await currentModeBundle(catalog, expectedMode);
+        const current = await catalogFor(policy, detail.session.projectPath, expectedMode);
         return current.definitions.some(candidate => isDeepStrictEqual(candidate, role));
       });
     }
@@ -793,8 +795,9 @@ export function createSessionLaunchRuntime({
             : [],
         ),
     );
+    const codemodeEnabled = !legacy && (mode === "ptc" || (acceptsCodemodePreference(mode) && settings.codemodeEnabled === true));
     let jevApiKey: string | undefined;
-    if (mode === "agent" && settings.jevEnabled === true) {
+    if (!legacy && isAgentLikeMode(mode) && settings.jevEnabled === true) {
       try {
         const saved = await runtimeState.host!.call<{ value?: string | null }>(
           "secrets.getForRuntime",
@@ -828,13 +831,10 @@ export function createSessionLaunchRuntime({
         ...(jevApiKey ? { jevApiKey } : {}),
         // A disabled feature is absent from the prompt rather than advertised
         // and refused on every call (ADR 0342 §13).
-        ...(mode === "agent" && settings.computerUse?.enabled === true
+        ...(!legacy && isAgentLikeMode(mode) && settings.computerUse?.enabled === true
           ? { computerUseEnabled: true }
           : {}),
-        // Codemode is opt-in and Agent-only (ADR codemode-sandbox-boundary).
-        ...(mode === "agent" && settings.codemodeEnabled === true
-          ? { codemodeEnabled: true }
-          : {}),
+        ...(codemodeEnabled ? { codemodeEnabled } : {}),
         commandShell,
         scratchDir: join(dataDir, "scratch", sessionId),
         // Remote-host tools write on that host; Main can only serve local files.
@@ -867,30 +867,10 @@ export function createSessionLaunchRuntime({
           supportedThinkingLevels: [...thinkingCapabilities.supportedThinkingLevels],
           ...(modelConfig ? { modelConfig } : {}),
         },
-        pluginTools: [
-          ...plugins
-            .getTools()
-            .filter((tool) => pluginActiveInProject(tool.pluginId, projectPath))
-            .map((tool) => ({
-              name: tool.fullName,
-              description: tool.description,
-              parameters: tool.schema ?? { type: "object", properties: {} },
-              ...(tool.risk === "low" || tool.risk === "medium" || tool.risk === "high"
-                ? { risk: tool.risk as Risk }
-                : {}),
-              // Plan-safe action list is forwarded to host-core so it can
-              // admit the tool in Plan/Goal modes (ADR 0211).
-              ...(tool.planSafeActions && tool.planSafeActions.length > 0
-                ? { planSafeActions: tool.planSafeActions }
-                : {}),
-            })),
-          ...userMcpTools.map((tool) => ({
-            name: tool.fullName,
-            mcpServerId: tool.serverId,
-            description: tool.description,
-            parameters: tool.schema ?? { type: "object", properties: {} },
-          })),
-        ],
+        pluginTools: runtimeToolDefinitions(
+          plugins.getTools().filter(tool => pluginActiveInProject(tool.pluginId, projectPath)),
+          userMcpTools, projectPath, codemodeEnabled || mode === "ptc",
+        ),
         // Plugin skills (D174): only the catalog crosses to the sidecar; the
         // document body is fetched on demand through the local `Skill` tool.
         pluginSkills,

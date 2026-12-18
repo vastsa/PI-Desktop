@@ -242,6 +242,8 @@ impl ModeRun {
 #[serde(rename_all = "camelCase")]
 pub struct SessionParams {
     pub session_id: String,
+    #[serde(default)]
+    pub include_ptc_snapshot: bool,
 }
 
 #[derive(Debug, Deserialize)]

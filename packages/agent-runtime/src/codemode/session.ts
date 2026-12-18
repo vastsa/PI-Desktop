@@ -14,10 +14,10 @@ import { NestedToolRunner, type NestedToolHost } from "./nested-calls.js";
 import { createRuntimeModelHost } from "./runtime-models.js";
 import { createCodemodeTool } from "./tool.js";
 
+export type ActiveSessionToolCall = { toolName: string; args: unknown; startedAt: number; scripted?: true };
+
 export type SessionCodemodeBindings = {
   sessionId: string;
-  /** Every tool of the session catalog; nested calls resolve against it. */
-  catalog(): readonly AgentTool[];
   /** Tools callable right now: core plus ToolSearch-activated, allowed in this mode. */
   active(): readonly AgentTool[];
   /** Control and interactive tools a script must never call. */
@@ -27,7 +27,7 @@ export type SessionCodemodeBindings = {
   turnId(): string | undefined;
   emit(envelope: AgentEventEnvelope): void;
   emitUsage(usage: MessageUsage, turnId: string | undefined): void;
-  activeToolCalls: Map<string, { toolName: string; args: unknown; startedAt: number }>;
+  activeToolCalls: Map<string, ActiveSessionToolCall>;
   settleBatch(message: AssistantMessage): void;
   provider(): RuntimeProviderConfig;
   jevApiKey?: string;
@@ -44,7 +44,7 @@ const ZERO_USAGE = {
 
 export function createSessionCodemodeTool(bindings: SessionCodemodeBindings): AgentTool {
   const host: NestedToolHost = {
-    tools: () => bindings.catalog(),
+    tools: () => bindings.active(),
     hooks: () => bindings.hooks,
     issuingMessage: (toolCall) => {
       const model = bindings.model();
@@ -70,7 +70,7 @@ export function createSessionCodemodeTool(bindings: SessionCodemodeBindings): Ag
       });
     },
     track: (toolCallId, info) => {
-      bindings.activeToolCalls.set(toolCallId, info);
+      bindings.activeToolCalls.set(toolCallId, { ...info, scripted: true });
     },
     untrack: (toolCallId) => {
       bindings.activeToolCalls.delete(toolCallId);

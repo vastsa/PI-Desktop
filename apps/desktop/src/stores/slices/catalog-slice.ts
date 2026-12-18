@@ -61,7 +61,7 @@ export function createCatalogSlice({
       set(state => ({
         providers: providers.providers,
         providerModels: {},
-        sessions: reconcileSessionList(sessions.sessions, state),
+        sessions: reconcileSessionList(sessions.sessions, state, sessionRuntime),
         settings,
         onboarding,
       }));
