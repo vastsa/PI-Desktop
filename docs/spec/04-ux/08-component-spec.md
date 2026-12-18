@@ -4035,8 +4035,10 @@ Anatomy:
   (Enter, Tab, or click) replaces the `@` token with an inline leaf-name chip
   at the caret — the same sentinel-backed chip as a pasted file — whose
   canonical value is the original `entry.path`; the menu closes and that Enter
-  does not send. Accepting a directory keeps the literal path in the draft so
-  completion can continue. Entries come from `fs/index` (D124, D209, D362).
+  does not send. Enter or clicking a local directory creates the same removable
+  folder card as pasting it. Tab or the row's browse button continues into
+  that directory. Remote directories only support continuation.
+  Entries come from `fs/index` (D124, D209, D362).
   When that index is capped, a typed query is also searched over the whole
   listing through `fs/search` once typing pauses, and the found rows merge
   with the local matches (D669). A truncation footnote appears while the list
@@ -4059,7 +4061,7 @@ Anatomy:
   rewritten `content`.
 - Accepting a Skill inserts an atomic inline chip with its catalog title and an
   editable space for arguments; it serializes to `/skill:<id>`, not a file.
-  Accepting other commands and directories inserts text (`/name ` / `@dir/`);
+  Accepting other commands and browsing directories inserts text (`/name ` / `@dir/`);
   accepting a completed file inserts the inline chip rather than deleting the
   trigger. Immediately
   before dispatch, ordinary references serialize in stable order after the
