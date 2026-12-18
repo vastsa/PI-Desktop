@@ -1567,8 +1567,12 @@ Project drag/drop follows these patterns:
   remains the row tooltip and accessible name. Accepting a file (Enter/Tab/click)
   replaces the `@` token with an inline sentinel-backed leaf-name chip at the
   caret, backed by the full `entry.path`; that confirmation does not send.
-  Accepting a directory keeps the full literal path in the draft so deeper
-  completion can continue.
+  Enter or clicking a local directory replaces the trigger with a removable
+  folder card, closes the menu and does not send. Only an exact directory in
+  the indexed workspace is accepted. A failed lookup preserves the draft.
+  Tab or the browse button continues with the quoted path as needed. For
+  `@dir/`, list children first and keep the indexed directory selectable at
+  the end without another browse action. Remote folders remain browse-only.
 
 ### 8a.2 Reference chips and clipboard files
 
@@ -1691,7 +1695,8 @@ Project drag/drop follows these patterns:
 ### 8a.3 Keyboard while open
 
 - ↑/↓ move the highlight with wraparound; Home/End are left to the textarea.
-- Enter / Tab accept the highlighted item; Alt+Enter uses active-turn steering
+- Enter / Tab accept the highlighted item (Tab browses expandable folders);
+  Alt+Enter uses active-turn steering
   instead of accepting a suggestion. Enter and Cmd/Ctrl+Enter never send
   while the menu has a highlighted item (this precedes the Enter-to-send setting).
   otherwise keeps its behavior).

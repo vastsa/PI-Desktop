@@ -39,13 +39,13 @@ const dirEntryPath = "src/components/chat";
 const fileItems: AutocompleteItem[] = [
   { kind: "path", entry: { path: shortLeafPath, kind: "file" }, match: { score: 1, ranges: [] } },
   { kind: "path", entry: { path: oversizedLeafPath, kind: "file" }, match: { score: 1, ranges: [] } },
-  { kind: "path", entry: { path: dirEntryPath, kind: "dir" }, match: { score: 1, ranges: [] } },
+  { kind: "path", entry: { path: dirEntryPath, kind: "dir" }, directoryAction: "select-or-browse", match: { score: 1, ranges: [] } },
 ];
 function Fixture({ width, fileMode }: { width: number; fileMode: boolean }) {
   const anchorRef = useRef<HTMLTextAreaElement>(null);
   const rows = fileMode ? fileItems : items;
   const ac: ReturnType<typeof useComposerAutocomplete> = {
-    open: true, mode: fileMode ? "file" : "slash", query: "", items: rows,
+    fileScope: "fixture", open: true, mode: fileMode ? "file" : "slash", query: "", items: rows,
     hasItems: true, highlight: 0, setHighlight: noop, truncated: false,
     noWorkspace: false, close: noop, accept: () => null,
   };
@@ -95,6 +95,15 @@ globalThis.autocompleteLayoutProbe = async (width, fileMode = false) => {
     if (shortLeaf.path !== shortLeafPath) failures.push("file row lost the full relative path text");
     if (!(shortLeaf.pathContent! > shortLeaf.pathWidth!)) failures.push("long relative path is not truncated");
     const dirRow = measurements[2];
+    const browse = menu.querySelector<HTMLElement>(".composer-ac-browse");
+    if (!browse || !browse.clientWidth || browse.getBoundingClientRect().right > menu.getBoundingClientRect().right) {
+      failures.push("directory browse button is missing or clipped");
+    } else {
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      browse.dispatchEvent(down);
+      browse.click();
+      if (!down.defaultPrevented || accepted !== 2 || document.activeElement !== input) failures.push("browse lost row or focus");
+    }
     if (dirRow.name !== "chat/") failures.push("directory row lost the trailing slash on its leaf name");
     if (dirRow.path !== dirEntryPath) failures.push("directory row path span is not the raw entry.path");
   }
