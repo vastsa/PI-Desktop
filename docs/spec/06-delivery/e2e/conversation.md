@@ -2558,7 +2558,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Preconditions**: A completed visual turn includes modelId and token usage
   across more than one assistant message, at least one of them a reasoning-only
   intermediate reply with no prose (it renders as an activity row); another
-  completed assistant message has content but no usage. The selected model has
+  completed visual turn has only activity rows (reasoning or hosted search)
+  and no prose, with usage; another completed assistant message has content
+  but no usage. The selected model has
   a published 1m-class context
   window, while its provider binding still contains the legacy 128k generic
   seed.
@@ -2599,8 +2601,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   the inspector and the capsule popover; send another prompt with the
   inspector open; switch sessions; repeat on a subscription (OAuth) account.
 - **Expected**: Model badge appears under completed assistant answers when a
-  model id exists, followed immediately by the turn usage capsule when that
-  turn has usage. The capsule's speed is summed output tokens over summed
+  turn has usage. A completed turn with only activity rows and no prose still
+  shows the meta row: its model badge and usage capsule follow those rows. The
+  capsule's speed is summed output tokens over summed
   response duration, and its total sums input/output/cache read/cache write
   across the visual turn's assistant messages, including the reasoning-only
   intermediate replies that render as activity rows (each message counted

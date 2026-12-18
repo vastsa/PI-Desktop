@@ -581,6 +581,7 @@ export function assistantTurnResponseDuration(
   entry: AssistantTurnEntry,
 ): number | undefined {
   const durations = assistantTurnModelMessages(entry).flatMap((message) =>
+    message.status !== "streaming" &&
     typeof message.responseDurationMs === "number" &&
     Number.isFinite(message.responseDurationMs) &&
     message.responseDurationMs > 0
@@ -595,6 +596,7 @@ export function assistantTurnResponseOutputTokens(
   entry: AssistantTurnEntry,
 ): number | undefined {
   const counts = assistantTurnModelMessages(entry).flatMap((message) => {
+    if (message.status === "streaming") return [];
     const value = message.usage?.outputTokens ?? message.responseOutputTokens;
     return typeof value === "number" && Number.isFinite(value) && value > 0
       ? [value]
@@ -609,6 +611,7 @@ export function assistantTurnResponseOutputIsEstimated(
 ): boolean {
   return assistantTurnModelMessages(entry).some(
     (message) =>
+      message.status !== "streaming" &&
       (!message.usage || message.usage.outputTokens <= 0) &&
       typeof message.responseOutputTokens === "number" &&
       message.responseOutputTokens > 0,

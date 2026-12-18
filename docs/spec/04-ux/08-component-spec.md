@@ -2325,7 +2325,9 @@ Single message render — either user (plaintext) or assistant (markdown streami
   contentful fragment so existing durable transcript semantics remain intact
   (D157).
 - Assistant meta: optional model badge under the answer, followed immediately
-  by the turn usage capsule whenever that completed visual turn has usage. The
+  by the turn usage capsule whenever that completed visual turn has usage. A
+  completed turn with only activity rows (reasoning or hosted search) and no
+  prose still shows the meta row, using the turn's latest model and usage. The
   capsule always shows the turn's average generation speed and compact total
   tokens. Hover for 100 ms or focus to inspect the exact total. A 160 ms
   entrance rises from the capsule, with its lower edge anchored 8 px above

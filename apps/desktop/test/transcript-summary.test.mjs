@@ -216,13 +216,48 @@ test("streaming reasoning-only rows stay out of the settled usage totals", () =>
   const live = { operationId: "op-live", aggregation: "operation", inputTokens: 7, outputTokens: 8, totalTokens: 15 };
   const { entries } = buildTranscriptEntries([
     message("user", "Answer", { role: "user" }),
-    message("answer", "Done", { usage: settled, status: "complete" }),
-    message("live", "", { thinking: "Still reasoning", usage: live, status: "streaming" }),
+    message("answer", "Done", { usage: settled, status: "complete", responseDurationMs: 1_000, responseOutputTokens: 3 }),
+    message("live", "", { thinking: "Still reasoning", usage: live, status: "streaming", responseDurationMs: 5_000, responseOutputTokens: 8 }),
   ]);
   const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
   const summary = getAssistantTurnSummary(turn);
   assert.equal(summary.usage?.outputTokens, 3);
+  assert.equal(summary.responseOutputTokens, 3);
+  assert.equal(summary.responseDurationMs, 1_000);
   assert.equal(assistantTurnUsage(turn)?.outputTokens, 3);
+  assert.equal(assistantTurnResponseOutputTokens(turn), 3);
+  assert.equal(assistantTurnResponseDuration(turn), 1_000);
+});
+
+test("a settled aborted reasoning-only row still counts in the turn totals", () => {
+  const usage = { operationId: "op-aborted", aggregation: "operation", inputTokens: 2, outputTokens: 2, totalTokens: 4 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Stop midway", { role: "user" }),
+    message("stopped", "", { thinking: "Cut short", usage, status: "aborted", responseDurationMs: 900, responseOutputTokens: 2 }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 2);
+  assert.equal(summary.responseOutputTokens, 2);
+  assert.equal(summary.responseDurationMs, 900);
+});
+
+test("a replaced copy of the same message id is counted once", () => {
+  const usage = { operationId: "op-same", aggregation: "operation", inputTokens: 4, outputTokens: 5, totalTokens: 9 };
+  const original = message("same", "", { thinking: "Reasoned", usage, status: "complete", responseDurationMs: 700, responseOutputTokens: 5 });
+  const turn = {
+    kind: "assistant-turn",
+    id: "turn",
+    parts: [
+      { kind: "activity", items: [{ kind: "thinking", message: original }] },
+      { kind: "message", message: { ...original } },
+    ],
+  };
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 5);
+  assert.equal(summary.responseOutputTokens, 5);
+  assert.equal(summary.responseDurationMs, 700);
+  assert.equal(assistantTurnUsage(turn).outputTokens, 5);
 });
 
 test("cached turn aggregates and process topology match legacy helpers", () => {

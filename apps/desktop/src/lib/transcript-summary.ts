@@ -64,16 +64,20 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
     if (message.modelId || message.usage || message.responseDurationMs || message.responseOutputTokens) {
       result.metaMessage = message;
     }
-    const duration = message.responseDurationMs;
-    if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
-      result.responseDurationMs = (result.responseDurationMs ?? 0) + duration;
+    // Settled replies only, like the usage aggregate: a streaming row's
+    // partial timing or output must not open a second accounting basis.
+    if (message.status !== "streaming") {
+      const duration = message.responseDurationMs;
+      if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
+        result.responseDurationMs = (result.responseDurationMs ?? 0) + duration;
+      }
+      const output = message.usage?.outputTokens ?? message.responseOutputTokens;
+      if (typeof output === "number" && Number.isFinite(output) && output > 0) {
+        result.responseOutputTokens = (result.responseOutputTokens ?? 0) + output;
+      }
+      result.responseOutputEstimated ||= (!message.usage || message.usage.outputTokens <= 0) &&
+        typeof message.responseOutputTokens === "number" && message.responseOutputTokens > 0;
     }
-    const output = message.usage?.outputTokens ?? message.responseOutputTokens;
-    if (typeof output === "number" && Number.isFinite(output) && output > 0) {
-      result.responseOutputTokens = (result.responseOutputTokens ?? 0) + output;
-    }
-    result.responseOutputEstimated ||= (!message.usage || message.usage.outputTokens <= 0) &&
-      typeof message.responseOutputTokens === "number" && message.responseOutputTokens > 0;
     if (message.usage) result.latestUsageMessage = message;
   };
   const last = entry.parts.at(-1);
