@@ -631,6 +631,8 @@ export const ko = {
     usageModelResponseHelp: "모델의 추론과 답변이 스트리밍된 시간입니다. 이전 메시지는 요청 대기 시간을 포함할 수 있습니다.",
     usageToolCalls: "도구 호출 시간",
     usageToolCallsHelp: "최상위 도구 실행 시간입니다. 병렬 호출이 겹친 구간은 한 번만 계산합니다.",
+    usageOtherTime: "기타 시간",
+    usageOtherTimeHelp: "요청, 모델 응답 또는 도구 타이머에 포함되지 않은 세션 시간입니다(입력 대기, 유휴, 측정되지 않은 작업).",
     usageTimingUnavailable: "사용할 수 없음",
     usageProviderUsage: "프로바이더 사용량",
     usageInput: "입력",

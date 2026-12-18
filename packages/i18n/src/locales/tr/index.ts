@@ -632,6 +632,8 @@ export const tr = {
     usageModelResponseHelp: "Modelin düşünce ve yanıt içeriğini akışla üretme süresi. Eski mesajlarda istek bekleme süresi yer alabilir.",
     usageToolCalls: "Araç çağrısı süresi",
     usageToolCallsHelp: "Üst düzey araçların çalışma süresi; paralel çağrıların çakışan bölümü bir kez sayılır.",
+    usageOtherTime: "Diğer süre",
+    usageOtherTimeHelp: "İstek, model yanıtı veya araç zamanlayıcıları kapsamına girmeyen oturum süresi: giriş beklenmesi, boşta kalma veya ölçülmemiş iş.",
     usageTimingUnavailable: "Kullanılamıyor",
     usageProviderUsage: "Servis kullanımı",
     usageInput: "Girdi",

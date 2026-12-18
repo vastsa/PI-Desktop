@@ -2325,7 +2325,9 @@ Single message render — either user (plaintext) or assistant (markdown streami
   contentful fragment so existing durable transcript semantics remain intact
   (D157).
 - Assistant meta: optional model badge under the answer, followed immediately
-  by the turn usage capsule whenever that completed visual turn has usage. The
+  by the turn usage capsule whenever that completed visual turn has usage. A
+  completed turn with only activity rows (reasoning or hosted search) and no
+  prose still shows the meta row, using the turn's latest model and usage. The
   capsule always shows the turn's average generation speed and compact total
   tokens. Hover for 100 ms or focus to inspect the exact total. A 160 ms
   entrance rises from the capsule, with its lower edge anchored 8 px above
@@ -2334,10 +2336,13 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Group read, uncached and written tokens under input. Use all three for the
   cache-share bar. Split output only when reasoning is known. Preserve reported
   zeroes. The total is `input + output + cacheRead + cacheWrite` summed
-  across the visual turn's assistant messages; `output` already carries the
+  across the visual turn's assistant messages, including the reasoning-only
+  intermediate replies that render as activity rows rather than prose
+  (each message counted once); `output` already carries the
   reasoning tokens, so `reasoningTokens` is never added again, and subagent
-  spend is not included (D103). The model-call row opens on 130 ms hover
-  or activation, expanding in 150 ms and remaining open while reading. Show
+  spend is not included (D103). The model-call row is a click toggled
+  disclosure: hover never expands it, and activation opens or closes it
+  (expanding in 150 ms, staying open until activated again). Show
   observed call count, elapsed request time, total output divided by total
   request time including wait, per-call speed extrema, first-token mean/range
   and stop-reason counts. Missing call data falls back to legacy capsule
@@ -2383,11 +2388,17 @@ Single message render — either user (plaintext) or assistant (markdown streami
   prefixed `≥`, and usage on a subscription account (OAuth sign-in, or Kimi
   Coding) reads "Subscription" with its API-price equivalent in the tooltip and
   is never added to the pay-as-you-go amount. A scope with nothing to price is
-  left out. Three compact timing rows show request-to-first-response
-  wait, streamed model response time (thinking plus answer), and top-level tool
-  execution time, each with its share of the session span. Network/provider wait
-  and streamed response are separate; parallel top-level tools count overlapping
-  time once, and nested delegate timing is excluded. Older messages retain the
+  left out. Four compact timing rows show request-to-first-response wait,
+  streamed model response time (thinking plus answer), top-level tool execution
+  time, and the remaining "other" session time, each with its share of the
+  session span. The shares are apportioned by largest remainder so the rows add
+  up to 100%, and the session-total row shows `100%` beside its duration once
+  earlier history has loaded and the rows close the split. The other-time row
+  exists only for that closed split: while history is loading, or when the
+  span carries no timing signal (zero elapsed time, or no timed provider wait,
+  model response, or tool row), it is omitted and the total keeps no `100%`.
+  Network/provider wait and streamed response are separate; parallel top-level
+  tools count overlapping time once, and nested delegate timing is excluded. Older messages retain the
   existing response duration for the model row but cannot contribute request
   wait. A scope selector switches the shared token and call breakdown between
   the last request, visual turn and full session (default) without changing

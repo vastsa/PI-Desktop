@@ -1,5 +1,10 @@
 import { summarizeMessageUsage, type MessageUsage, type UiMessage } from "@pi-desktop/shared";
-import type { AssistantActivityItem, AssistantTurnEntry, AssistantTurnPart } from "./assistant-turns";
+import {
+  assistantTurnModelMessages,
+  type AssistantActivityItem,
+  type AssistantTurnEntry,
+  type AssistantTurnPart,
+} from "./assistant-turns";
 import { projectAssistantCommentary } from "./assistant-commentary";
 
 const contentFacts = new WeakMap<UiMessage, { trimmedContent: string; hasContent: boolean }>();
@@ -51,6 +56,35 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
     responseOutputEstimated: false, hasError: false, streaming: false,
     hasContent: false, process: [], responses: [],
   };
+  // Usage and timing belong to every non-nested assistant reply the turn
+  // issued, not only the ones that render a message part: a provider ends the
+  // reply before each tool call, so the reasoning-only steps live in activity
+  // items. `assistantTurnModelMessages` is the single rule for that set;
+  // reading only `result.messages` dropped their model calls from the totals.
+  const noteAssistantMetrics = (message: UiMessage) => {
+    // Activity items carry the same per-message state as message parts: a
+    // reasoning-only reply can be streaming or errored on its own.
+    result.hasError ||= Boolean(message.error);
+    result.streaming ||= message.status === "streaming";
+    if (message.modelId || message.usage || message.responseDurationMs || message.responseOutputTokens) {
+      result.metaMessage = message;
+    }
+    // Settled replies only, like the usage aggregate: a streaming row's
+    // partial timing or output must not open a second accounting basis.
+    if (message.status !== "streaming") {
+      const duration = message.responseDurationMs;
+      if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
+        result.responseDurationMs = (result.responseDurationMs ?? 0) + duration;
+      }
+      const output = message.usage?.outputTokens ?? message.responseOutputTokens;
+      if (typeof output === "number" && Number.isFinite(output) && output > 0) {
+        result.responseOutputTokens = (result.responseOutputTokens ?? 0) + output;
+      }
+      result.responseOutputEstimated ||= (!message.usage || message.usage.outputTokens <= 0) &&
+        typeof message.responseOutputTokens === "number" && message.responseOutputTokens > 0;
+    }
+    if (message.usage) result.latestUsageMessage = message;
+  };
   const last = entry.parts.at(-1);
   const answer = last?.kind === "message" && messageContentFacts(last.message).hasContent ? last : undefined;
   for (const part of entry.parts) {
@@ -87,24 +121,10 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
       result.actionMessage = reply.message;
       result.hasContent = true;
     }
-    if (message.modelId || message.usage || message.responseDurationMs || message.responseOutputTokens) {
-      result.metaMessage = message;
-    }
-    result.hasError ||= Boolean(message.error);
-    result.streaming ||= message.status === "streaming";
-    const duration = message.responseDurationMs;
-    if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
-      result.responseDurationMs = (result.responseDurationMs ?? 0) + duration;
-    }
-    const output = message.usage?.outputTokens ?? message.responseOutputTokens;
-    if (typeof output === "number" && Number.isFinite(output) && output > 0) {
-      result.responseOutputTokens = (result.responseOutputTokens ?? 0) + output;
-    }
-    result.responseOutputEstimated ||= (!message.usage || message.usage.outputTokens <= 0) &&
-      typeof message.responseOutputTokens === "number" && message.responseOutputTokens > 0;
-    if (message.usage) result.latestUsageMessage = message;
   }
-  result.usage = summarizeMessageUsage(result.messages);
+  const modelMessages = assistantTurnModelMessages(entry);
+  for (const message of modelMessages) noteAssistantMetrics(message);
+  result.usage = summarizeMessageUsage(modelMessages);
   summaries.set(entry.parts, result);
   return result;
 }

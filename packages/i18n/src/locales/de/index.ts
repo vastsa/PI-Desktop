@@ -622,6 +622,8 @@ export const de = {
     "usageModelResponseHelp": "Zeit für das Streamen von Denkprozess und Antwort. Bei älteren Nachrichten kann die Anfragewartezeit enthalten sein.",
     "usageToolCalls": "Werkzeugaufrufzeit",
     "usageToolCallsHelp": "Zeit der Aufrufe auf oberster Ebene; Überschneidungen paralleler Aufrufe zählen einmal.",
+    "usageOtherTime": "Sonstige Zeit",
+    "usageOtherTimeHelp": "Sitzungszeit, die nicht durch Anfrage-, Modellantwort- oder Werkzeug-Timer abgedeckt ist: Warten auf Eingabe, Leerlauf oder nicht gemessene Arbeit.",
     "usageTimingUnavailable": "Nicht verfügbar",
     "usageProviderUsage": "Anbieternutzung",
     "usageInput": "Eingabe",

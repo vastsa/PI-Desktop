@@ -621,6 +621,8 @@ export const es = {
     "usageModelResponseHelp": "Tiempo de transmisión del razonamiento y la respuesta. Los mensajes antiguos pueden incluir la espera de la solicitud.",
     "usageToolCalls": "Tiempo de llamadas a herramientas",
     "usageToolCallsHelp": "Tiempo de ejecución de herramientas de nivel superior; las llamadas simultáneas solo cuentan una vez durante el solapamiento.",
+    "usageOtherTime": "Otro tiempo",
+    "usageOtherTimeHelp": "Tiempo de sesión no cubierto por los temporizadores de solicitud, respuesta del modelo o herramientas: espera de entrada, inactividad o trabajo sin medir.",
     "usageTimingUnavailable": "No disponible",
     "usageProviderUsage": "Uso del proveedor",
     "usageInput": "Entrada",
