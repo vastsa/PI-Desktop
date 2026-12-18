@@ -14,32 +14,94 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::repository;
+use super::repository::OPEN_STATES;
 use super::snapshot;
 use crate::db::{now_ms, Database};
 
+fn plan_return_copy(raw: &[u8], hash: &str) -> Result<snapshot::Snapshot> {
+    let value: Value = serde_json::from_slice(raw)?;
+    let id = value["id"]
+        .as_str()
+        .ok_or_else(|| super::mode_error("MODE_SNAPSHOT_INVALID"))?;
+    let mut saved = snapshot::validate(&value, id)?;
+    if saved.hash != hash {
+        return Err(super::mode_error("MODE_SNAPSHOT_INVALID"));
+    }
+    saved.value["returnTo"] = Value::String("plan".into());
+    snapshot::validate(&saved.value, id)
+}
+
+fn isolate_invalid_return(tx: &rusqlite::Transaction<'_>, hash: &str) -> Result<()> {
+    let sessions = tx.execute(
+        &format!(
+            "UPDATE sessions SET mode='plan', mode_snapshot_hash=NULL
+         WHERE mode_snapshot_hash=?1 OR (mode_snapshot_hash IS NULL AND EXISTS (
+           SELECT 1 FROM mode_runs WHERE session_id=sessions.id AND mode_id=sessions.mode
+             AND snapshot_hash=?1 AND state IN {OPEN_STATES}))"
+        ),
+        [hash],
+    )?;
+    let stopped = tx
+        .prepare(&format!(
+            "UPDATE mode_runs SET state='stopped', last_error='MODE_SNAPSHOT_INVALID',
+         active_turn_id=NULL, active_origin=NULL, active_since_ms=NULL, pending_gate=NULL,
+         advanced_in_turn=0, wait_reason=NULL, revision=revision+1, updated_at=?2, finished_at=?2
+         WHERE snapshot_hash=?1 AND state IN {OPEN_STATES} RETURNING id"
+        ))?
+        .query_map(params![hash, now_ms()], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in &stopped {
+        let run = repository::by_id(tx, id)?;
+        crate::session_goals::sync_goal_run_settlement(tx, &run)?;
+    }
+    tracing::warn!(
+        sessions,
+        stopped = stopped.len(),
+        "Isolated an invalid legacy PTC return snapshot during schema 40 migration"
+    );
+    Ok(())
+}
+
 pub(crate) fn migrate_ptc_returns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
-    let mut query = tx.prepare(
+    let mut query = tx.prepare(&format!(
         "SELECT hash FROM mode_snapshots
          WHERE hash IN (
            SELECT mode_snapshot_hash FROM sessions WHERE mode_snapshot_hash IS NOT NULL
-           UNION SELECT snapshot_hash FROM mode_runs WHERE state IN ('running','waiting','paused','budget_exhausted')
+           UNION SELECT snapshot_hash FROM mode_runs WHERE state IN {OPEN_STATES}
          ) AND json_extract(CASE WHEN json_valid(json) THEN json END, '$.returnTo') = 'ptc'",
-    )?;
+    ))?;
     let hashes = query
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for hash in hashes {
-        let mut saved = snapshot::require(tx, &hash)?;
-        saved.value["returnTo"] = Value::String("plan".into());
-        let replacement = snapshot::validate(&saved.value, &saved.definition.id)?;
+        let raw: Vec<u8> = tx.query_row(
+            "SELECT CAST(json AS BLOB) FROM mode_snapshots WHERE hash=?1",
+            [&hash],
+            |row| row.get(0),
+        )?;
+        let Ok(replacement) = plan_return_copy(&raw, &hash) else {
+            isolate_invalid_return(tx, &hash)?;
+            continue;
+        };
         snapshot::store(tx, &replacement)?;
+        let matches: bool = tx.query_row(
+            "SELECT json=?2 FROM mode_snapshots WHERE hash=?1",
+            [&replacement.hash, &replacement.json],
+            |row| row.get(0),
+        )?;
+        if !matches {
+            isolate_invalid_return(tx, &hash)?;
+            continue;
+        }
         tx.execute(
             "UPDATE sessions SET mode_snapshot_hash=?1 WHERE mode_snapshot_hash=?2",
             [&replacement.hash, &hash],
         )?;
         tx.execute(
-            "UPDATE mode_runs SET snapshot_hash=?1 WHERE snapshot_hash=?2
-             AND state IN ('running','waiting','paused','budget_exhausted')",
+            &format!(
+                "UPDATE mode_runs SET snapshot_hash=?1 WHERE snapshot_hash=?2
+             AND state IN {OPEN_STATES}"
+            ),
             [&replacement.hash, &hash],
         )?;
     }

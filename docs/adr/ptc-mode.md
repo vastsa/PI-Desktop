@@ -73,8 +73,13 @@ new session cannot inherit an old snapshot by name, so it starts in Plan.
 Previously, `returnTo: ptc` could refer to a restricted mode. Copy referenced
 definitions with a Plan target and rebind sessions and open runs atomically.
 This keeps historical snapshots immutable and avoids trusting a file that may
-have changed since the run started. On disk the ambiguous spelling warns and
-resolves to Plan; `returnTo: builtin:ptc` explicitly opts into the builtin.
+have changed since the run started. A damaged definition or the extra byte in
+`plan` can make a safe copy impossible. Retaining the old return target could
+grant Agent access, but failing the entire upgrade locks out unrelated work.
+Keep the original row, stop only affected open runs and move sessions still
+using that definition to Plan. Database errors still abort the transaction.
+On disk the ambiguous spelling warns and resolves to Plan;
+`returnTo: builtin:ptc` explicitly opts into the builtin.
 The normalized snapshot still uses ordinary mode ids. Defaults and old scheduled
 tasks are different: an unsupported `ptc` value meant Agent, so preserve that
 effective mode instead of opting an unattended task into scripts. Older Hosts refuse

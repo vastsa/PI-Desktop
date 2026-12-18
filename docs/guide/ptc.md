@@ -82,8 +82,13 @@ Plan instead of gaining write access. A new session requested by an extension
 from a legacy `ptc` mode also starts in Plan. To use builtin PTC, switch away
 from the old mode, then explicitly select PTC.
 
-An existing workflow that returns to `ptc` now returns to Plan. In a mode
-file, change `returnTo: ptc` to `returnTo: my-ptc` for your renamed mode or
+An existing workflow that returns to `ptc` now returns to Plan. If its saved
+definition is damaged or the change would exceed 256 KiB, the upgrade stops
+that run and opens the affected conversation in Plan unless you already
+switched away. History and the original snapshot are preserved. Review the
+mode file and any completed work before starting a new run.
+
+In a mode file, change `returnTo: ptc` to `returnTo: my-ptc` for your renamed mode or
 `returnTo: builtin:ptc` to select the new builtin. Start a new run to use the
 edited definition. Old defaults and scheduled tasks with the previously
 unsupported value `ptc` keep their effective Agent behavior. This also applies

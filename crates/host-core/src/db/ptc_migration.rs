@@ -167,5 +167,17 @@ mod tests {
             .unwrap();
         assert_eq!(version, 39);
         assert_eq!(mode, "ptc");
+        conn.execute_batch("DROP TRIGGER refuse_update").unwrap();
+        drop(conn);
+        let recovered = Database::open(&path).unwrap();
+        let read_mode = |conn: &Connection| -> String {
+            conn.query_row("SELECT mode FROM sessions WHERE id='s'", [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(read_mode(recovered.conn()), "plan");
+        let backup = Connection::open(path.with_extension("sqlite.v39.bak")).unwrap();
+        assert_eq!(read_mode(&backup), "ptc");
     }
 }

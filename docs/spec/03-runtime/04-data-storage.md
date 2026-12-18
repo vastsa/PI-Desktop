@@ -1949,6 +1949,12 @@ limit, may exceed the targets. No cache eviction changes durable history.
   clear their unusable references. For a snapshot with `returnTo: "ptc"`, store
   a new content-addressed copy with `returnTo: "plan"` and rebind the sessions
   and open runs that reference it. Preserve original rows and closed runs.
+  Validate the source and replacement, including their content hashes and the
+  256 KiB limit. If either is unusable, stop only open runs referencing that
+  source with `MODE_SNAPSHOT_INVALID`. Clear claims, gates and running clocks
+  without charging offline time, and pause a linked active Goal. Move sessions
+  still using that definition to Plan, not sessions that have switched away.
+  Log counts without snapshot contents. SQLite and backup errors are fatal.
   An unsupported `app.defaultMode` of `ptc` keeps its prior Agent fallback.
   In `scheduled_tasks.config_json`, replace an
   effective top-level `ptc` with its old fallback `agent` (`mode` takes precedence

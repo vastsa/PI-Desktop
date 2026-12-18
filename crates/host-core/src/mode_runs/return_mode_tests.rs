@@ -112,6 +112,121 @@ fn legacy_ptc_returns_fail_closed_without_rewriting_history_or_new_runs() {
 }
 
 #[test]
+fn upgrade_isolates_damaged_returns_and_preserves_other_modes() -> anyhow::Result<()> {
+    let fx = fixture();
+    let path = fx.workspace.parent().unwrap().join("pi.sqlite");
+    let mut original = returning_to("ptc");
+    let active = session(&fx, "agent");
+    let idle = session(&fx, "agent");
+    let moved = session(&fx, "agent");
+    for sid in [&active, &idle, &moved] {
+        super::tests::configure(&fx.db, sid, "feature", Some(&original))?;
+    }
+    let open = start_run(&fx, &active, "active").run;
+    fx.db.conn().execute(
+        "UPDATE sessions SET mode_snapshot_hash=NULL WHERE id=?1",
+        [&active],
+    )?;
+    fx.db.conn().execute(
+        "UPDATE mode_runs SET elapsed_ms=123, active_since_ms=1 WHERE id=?1",
+        [&open.id],
+    )?;
+    let paused = start_run(&fx, &moved, "paused").run;
+    super::tests::configure(&fx.db, &moved, "agent", None)?;
+    let healthy = session(&fx, "agent");
+    original["prompt"] = json!("Keep this definition");
+    super::tests::configure(&fx.db, &healthy, "feature", Some(&original))?;
+    let other = start_run(&fx, &healthy, "healthy").run;
+    let damaged = r#"{"id":"feature","returnTo":"ptc","permission":"invalid"}"#;
+    fx.db.conn().execute(
+        "UPDATE mode_snapshots SET json=?1 WHERE hash=?2",
+        [damaged, &open.snapshot_hash],
+    )?;
+    fx.db.conn().pragma_update(None, "user_version", 39)?;
+    drop(fx.db);
+    let db = crate::db::Database::open(&path)?;
+    for sid in [&active, &idle] {
+        assert_eq!(mode_row(&db, sid), ("plan".into(), None));
+        assert_eq!(tool_policy(&db, sid)?, Some(ToolPolicy::Contract));
+    }
+    assert_eq!(mode_row(&db, &moved), ("agent".into(), None));
+    for run in [&open, &paused] {
+        let saved = repository::by_id(db.conn(), &run.id)?;
+        assert_eq!(saved.state, RunState::Stopped);
+        assert_eq!(saved.snapshot_hash, run.snapshot_hash);
+        assert_eq!(saved.last_error.as_deref(), Some("MODE_SNAPSHOT_INVALID"));
+        assert!(saved.active_turn_id.is_none() && saved.active_since_ms.is_none());
+    }
+    let valid = repository::by_id(db.conn(), &other.id)?;
+    assert_eq!(repository::by_id(db.conn(), &open.id)?.elapsed_ms, 123);
+    assert_ne!(valid.snapshot_hash, other.snapshot_hash);
+    assert_eq!(
+        snapshot::require(db.conn(), &valid.snapshot_hash)?
+            .definition
+            .return_to,
+        "plan"
+    );
+    drop(db);
+    let reopened = crate::db::Database::open(&path)?;
+    assert!(open_run(&reopened, &active)?.is_none());
+    assert_eq!(mode_row(&reopened, &active), ("plan".into(), None));
+    let backup = rusqlite::Connection::open(path.with_extension("sqlite.v39.bak"))?;
+    for conn in [reopened.conn(), &backup] {
+        let raw: String = conn.query_row(
+            "SELECT json FROM mode_snapshots WHERE hash=?1",
+            [&open.snapshot_hash],
+            |row| row.get(0),
+        )?;
+        assert_eq!(raw, damaged);
+    }
+    assert_eq!(
+        repository::by_id(&backup, &open.id)?.state,
+        RunState::Running
+    );
+    Ok(())
+}
+
+#[test]
+fn return_migration_never_trusts_a_damaged_source_or_destination_hash() -> anyhow::Result<()> {
+    for target in ["ptc", "plan"] {
+        let fx = fixture();
+        let path = fx.workspace.parent().unwrap().join("pi.sqlite");
+        let sid = session(&fx, "agent");
+        super::tests::configure(&fx.db, &sid, "feature", Some(&returning_to("ptc")))?;
+        let saved = snapshot::validate(&returning_to(target), "feature")?;
+        snapshot::store(fx.db.conn(), &saved)?;
+        fx.db.conn().execute(
+            "UPDATE mode_snapshots SET json=json_set(json,'$.permission','agent') WHERE hash=?1",
+            [&saved.hash],
+        )?;
+        fx.db.conn().pragma_update(None, "user_version", 39)?;
+        drop(fx.db);
+        let db = crate::db::Database::open(&path)?;
+        assert_eq!(mode_row(&db, &sid), ("plan".into(), None));
+        assert_eq!(tool_policy(&db, &sid)?, Some(ToolPolicy::Contract));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_maximum_size_snapshot_cannot_block_the_upgrade_when_plan_adds_a_byte() -> anyhow::Result<()> {
+    let fx = fixture();
+    let path = fx.workspace.parent().unwrap().join("pi.sqlite");
+    let mut original = returning_to("ptc");
+    let padding = snapshot::MAX_SNAPSHOT_BYTES - serde_json::to_vec(&original)?.len();
+    original["prompt"] = json!("x".repeat(padding));
+    let sid = session(&fx, "agent");
+    super::tests::configure(&fx.db, &sid, "feature", Some(&original))?;
+    let hash = mode_row(&fx.db, &sid).1.unwrap();
+    fx.db.conn().pragma_update(None, "user_version", 39)?;
+    drop(fx.db);
+    let db = crate::db::Database::open(&path)?;
+    assert_eq!(mode_row(&db, &sid), ("plan".into(), None));
+    assert_eq!(snapshot::require(db.conn(), &hash)?.value, original);
+    Ok(())
+}
+
+#[test]
 fn a_deleted_return_mode_falls_back_to_agent() {
     let fx = fixture();
     let (sid, run) = closed_run(&fx);

@@ -3088,6 +3088,8 @@ session data is used.
   4. Set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
      `node scripts/e2e-legacy-goal-migration.mjs` for upgrade and downgrade.
      Repeat with a v39 Host and check preservation of a context cache row.
+     Include a damaged return snapshot alongside a healthy workflow. Restart
+     and repeat the upgrade from an isolated copy of the v39 database backup.
      Resume both a staged `ptc` and a workflow returning to `ptc` through
      Main, the new Host and a real offline sidecar after restart. Exercise
      both legacy script preference values, discover and directly invoke a
@@ -3155,6 +3157,9 @@ session data is used.
   Only opted-in Agent and PTC launches receive Jev and
   Computer. Each older Host refuses a v40 copy without changing records.
   The v39 backup and, when starting from v38, the v38 backup remain readable.
+  The damaged run stops with `MODE_SNAPSHOT_INVALID` and its session opens in
+  Plan. Its original snapshot remains intact. The healthy workflow survives
+  both upgrades and the restore probe leaves the backup byte-for-byte intact.
 - **Specs linked**: [Tools and permissions, §2.3 PTC routing](../../03-runtime/03-tools-and-permissions.md),
   [Component spec, §8.3a Tool scripts](../../04-ux/08-component-spec.md),
   [Permission UX, §2 Mode matrix](../../04-ux/03-permission-ux.md),

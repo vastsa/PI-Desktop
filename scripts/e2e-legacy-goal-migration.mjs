@@ -150,6 +150,7 @@ if (legacyBinary) {
     const staged = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, id: "ptc" });
     const stagedOptOut = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, id: "ptc" });
     const returning = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, returnTo: "ptc" });
+    const damaged = await leaveOpenRun(legacy, workspace, { ...modeSnapshot, id: "broken-return", returnTo: "ptc" });
     assert.equal(old.mode, "ptc");
     const { task } = await legacy.call("scheduled.create", { title: "Legacy", prompt: "Fixture", cadence: "manual" });
     const taskMode = async (host, id) => (await host.call("scheduled.list")).tasks.find(item => item.id === id)?.mode;
@@ -163,6 +164,8 @@ if (legacyBinary) {
       }
       imported.prepare("UPDATE scheduled_tasks SET config_json = ? WHERE id = ?").run('{"mode":"ptc"}', task.id);
       imported.prepare("UPDATE sessions SET mode_snapshot_hash = NULL WHERE id = ?").run(staged.sessionId);
+      imported.prepare("UPDATE mode_snapshots SET json = json_set(json, '$.permission', 'invalid') WHERE hash = ?")
+        .run(damaged.snapshotHash);
     } finally { imported.close(); }
     await legacy.start();
     assert.equal(await taskMode(legacy, task.id), "agent");
@@ -172,6 +175,7 @@ if (legacyBinary) {
     const added = await current.call("scheduled.create", { title: "New", prompt: "Fixture", cadence: "manual", mode: "ptc" });
     const modeOf = async (id) => (await current.call("session.get", { id })).session.mode;
     assert.equal(await modeOf(old.id), "plan");
+    assert.equal(await modeOf(damaged.sessionId), "plan");
     const settings = await current.call("settings.get");
     assert.equal(settings.defaultMode, "agent");
     assert.equal(settings.codemodeEnabled, true);
@@ -184,6 +188,8 @@ if (legacyBinary) {
     await current.stop();
     await current.start();
     assert.equal(await modeOf(fresh.id), "ptc");
+    assert.equal(await modeOf(damaged.sessionId), "plan");
+    assert.equal((await current.call("modes.get", { sessionId: damaged.sessionId })).run, null);
     assert.equal(await taskMode(current, added.task.id), "ptc");
     assert.equal(await modeOf(custom.id), "ptc");
     assert.equal((await current.call("settings.get")).defaultMode, "ptc");
@@ -234,6 +240,14 @@ if (legacyBinary) {
         assert.equal(row.get(fresh.id)?.mode, before ? undefined : "ptc");
         const runHash = check.prepare("SELECT snapshot_hash FROM mode_runs WHERE id=?").get(returning.id).snapshot_hash;
         const target = check.prepare("SELECT json FROM mode_snapshots WHERE hash=?");
+        assert.equal(JSON.parse(target.get(damaged.snapshotHash).json).permission, "invalid");
+        const broken = check.prepare("SELECT state, last_error, snapshot_hash FROM mode_runs WHERE id=?").get(damaged.id);
+        assert.equal(broken.snapshot_hash, damaged.snapshotHash);
+        if (before) assert.notEqual(broken.state, "stopped");
+        else {
+          assert.equal(broken.state, "stopped");
+          assert.equal(broken.last_error, "MODE_SNAPSHOT_INVALID");
+        }
         assert.equal(JSON.parse(target.get(returning.snapshotHash).json).returnTo, "ptc");
         assert.equal(JSON.parse(target.get(runHash).json).returnTo, before ? "ptc" : "plan");
         assert.equal(row.get(returning.sessionId).mode, before ? "goal-3" : "plan");
@@ -241,7 +255,19 @@ if (legacyBinary) {
         assert.equal(JSON.parse(config.config_json).mode, before ? "ptc" : "agent");
       } finally { check.close(); }
     }
-    console.log(`PASS v${legacyVersion} to v40: legacy PTC, JSON import, context cache, backups, restart and downgrade refusal.`);
+    const restoreDir = fs.mkdtempSync(path.join(scenario, "restore-"));
+    const backup = `${file}.v39.bak`;
+    const checksum = digest(backup);
+    fs.copyFileSync(backup, path.join(restoreDir, "pi.sqlite"));
+    const restored = new Host(resolveHostBinary(), restoreDir, { env, quiet: true });
+    try {
+      await restored.start();
+      assert.equal((await restored.call("session.get", { id: damaged.sessionId })).session.mode, "plan");
+      assert.equal((await restored.call("modes.get", { sessionId: damaged.sessionId })).run, null);
+      assert.equal((await restored.call("modes.get", { sessionId: returning.sessionId })).run.id, returning.id);
+    } finally { await restored.stop(); }
+    assert.equal(digest(backup), checksum);
+    console.log(`PASS v${legacyVersion} to v40: legacy PTC, JSON import, context cache, isolated damage, backup restore, restart and downgrade refusal.`);
   } finally {
     await legacy.stop();
     await current.stop();
