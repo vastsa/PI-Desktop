@@ -177,12 +177,20 @@ const TURN = [
 async function transcript(ssr) {
   const { MessageRow } = await ssr.load("/src/features/chat/transcript/MessageRow.tsx");
   const { AssistantTurn } = await ssr.load("/src/features/chat/transcript/AssistantTurn.tsx");
+  const { TranscriptSearchContext } = await ssr.load("/src/lib/transcript-search-context.ts");
   const { buildTranscriptEntries } = await ssr.load("/src/lib/assistant-turns.ts");
   const { createElement } = await import("react");
   const entry = buildTranscriptEntries(TURN).entries.find((candidate) => candidate.kind === "assistant-turn");
+  // A settled process mounts no child rows; reveal its tool row the way
+  // transcript search does so the toolCard slot is mounted for inspection.
+  const reveal = { sessionId: SESSION, messageId: "t1", query: "hi", requestId: 1 };
   return {
     row: () => ssr.render(createElement(MessageRow, { message: USER, isRunning: false }), { sessionId: SESSION }),
-    turn: () => ssr.render(createElement(AssistantTurn, { entry, isActive: false }), { sessionId: SESSION }),
+    turn: () => ssr.render(
+      createElement(TranscriptSearchContext.Provider, { value: reveal },
+        createElement(AssistantTurn, { entry, isActive: false })),
+      { sessionId: SESSION },
+    ),
   };
 }
 

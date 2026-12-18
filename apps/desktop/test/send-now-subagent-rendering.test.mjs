@@ -20,6 +20,7 @@ test("a steering response keeps the earlier delegation card live until parent se
     const { buildTranscriptEntries } = await vite.ssrLoadModule("/src/lib/assistant-turns.ts");
     const { collectLiveDelegationEntries } = await vite.ssrLoadModule("/src/lib/live-delegation-entries.ts");
     const { SlotSessionProvider } = await vite.ssrLoadModule("/src/plugins/renderer-slots/use-slots.tsx");
+    const { TranscriptSearchContext } = await vite.ssrLoadModule("/src/lib/transcript-search-context.ts");
     const i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
     const message = (id, role, content, extra = {}) => ({
@@ -38,9 +39,13 @@ test("a steering response keeps the earlier delegation card live until parent se
     ];
     const { entries } = buildTranscriptEntries(messages);
     const history = entries.slice(0, -1);
+    // A folded process mounts no child rows; reveal the Task row the way
+    // transcript search does so the delegation card is mounted for inspection.
+    const reveal = { sessionId: "fixture", messageId: "task", query: "delegate", requestId: 1 };
     const render = (liveDelegations) => renderToStaticMarkup(createElement(I18nextProvider, { i18n },
       createElement(SlotSessionProvider, { sessionId: "fixture" },
-        createElement(TranscriptHistory, { entries: history, isRunning: true, liveDelegations }))));
+        createElement(TranscriptSearchContext.Provider, { value: reveal },
+          createElement(TranscriptHistory, { entries: history, isRunning: true, liveDelegations })))));
     const live = render(collectLiveDelegationEntries(history, entries.at(-1), true));
     assert.match(live, /Subagent working/);
     assert.match(live, /Stop explorer/);
@@ -61,8 +66,9 @@ test("a steering response keeps the earlier delegation card live until parent se
     const completeHistory = completeEntries.slice(0, -1);
     const completedHtml = renderToStaticMarkup(createElement(I18nextProvider, { i18n },
       createElement(SlotSessionProvider, { sessionId: "fixture" },
-        createElement(TranscriptHistory, { entries: completeHistory, isRunning: true,
-          liveDelegations: collectLiveDelegationEntries(completeHistory, completeEntries.at(-1), true) }))));
+        createElement(TranscriptSearchContext.Provider, { value: reveal },
+          createElement(TranscriptHistory, { entries: completeHistory, isRunning: true,
+            liveDelegations: collectLiveDelegationEntries(completeHistory, completeEntries.at(-1), true) })))));
     assert.match(completedHtml, /Subagent completed/);
     assert.doesNotMatch(completedHtml, /Stop explorer/);
   } finally { await vite.close(); }
