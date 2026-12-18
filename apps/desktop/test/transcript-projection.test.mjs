@@ -66,6 +66,75 @@ test("a hidden metrics carrier updates through the incremental projection", () =
   assert.deepEqual(after.visible.map((row) => row.id), ["user", "call", "answer"]);
 });
 
+test("an invisible row that gains usage later rebuilds into a carrier in both paths", () => {
+  const hidden = (extra) => message("hidden", "assistant", "", {
+    thinking: "[reasoning not retained for this turn]", status: "complete", turnId: "turn", ...extra,
+  });
+  const rows = [
+    message("user", "user", "Run", { turnId: "turn" }),
+    hidden({}),
+    message("call", "tool", "", { toolName: "Read", toolCallId: "c1", turnId: "turn" }),
+    message("answer", "assistant", "Done", { turnId: "turn" }),
+  ];
+  const before = assertProjection(rows);
+  assert.deepEqual(before.entries.map((entry) => entry.kind), ["message", "assistant-turn"]);
+  assert.deepEqual(before.entries[1].parts.map((part) => part.kind), ["activity", "message"]);
+
+  const usage = { operationId: "op-1", aggregation: "operation", inputTokens: 2, outputTokens: 3, totalTokens: 5 };
+  const next = upsertLiveSessionMessage(rows, hidden({ usage, responseDurationMs: 400, responseOutputTokens: 3 }));
+  const after = assertProjection(next);
+  const turn = after.entries[1];
+  assert.deepEqual(turn.parts.map((part) => part.kind), ["metrics", "activity", "message"]);
+  assert.equal(getAssistantTurnSummary(turn).usage?.outputTokens, 3);
+  assert.equal(getAssistantTurnSummary(turn).responseDurationMs, 400);
+  assert.deepEqual(after.visible.map((row) => row.id), ["user", "call", "answer"]);
+});
+
+test("a hidden carrier that gains prose becomes a visible message in both paths", () => {
+  const usage = { operationId: "op-2", aggregation: "operation", inputTokens: 2, outputTokens: 3, totalTokens: 5 };
+  const row = (extra) => message("row", "assistant", "", {
+    status: "complete", turnId: "turn", usage, responseDurationMs: 400, responseOutputTokens: 3, ...extra,
+  });
+  const rows = [
+    message("user", "user", "Run", { turnId: "turn" }),
+    row({}),
+  ];
+  const before = assertProjection(rows);
+  assert.deepEqual(before.entries.map((entry) => entry.kind), ["message"]);
+  assert.deepEqual(before.visible.map((item) => item.id), ["user"]);
+
+  const next = upsertLiveSessionMessage(rows, row({ content: "Now visible" }));
+  const after = assertProjection(next);
+  assert.deepEqual(after.entries.map((entry) => entry.kind), ["message", "assistant-turn"]);
+  const turn = after.entries[1];
+  assert.deepEqual(turn.parts.map((part) => part.kind), ["message"]);
+  assert.equal(getAssistantTurnSummary(turn).usage?.outputTokens, 3);
+  assert.deepEqual(after.visible.map((item) => item.id), ["user", "row"]);
+});
+
+test("a streaming hidden reply settles into a carrier in both paths", () => {
+  const usage = { operationId: "op-3", aggregation: "operation", inputTokens: 2, outputTokens: 4, totalTokens: 6 };
+  const row = (status) => message("hidden", "assistant", "", {
+    thinking: "[reasoning not retained for this turn]", status, turnId: "turn",
+    usage, responseDurationMs: 300, responseOutputTokens: 4,
+  });
+  const rows = [
+    message("user", "user", "Run", { turnId: "turn" }),
+    row("streaming"),
+    message("call", "tool", "", { toolName: "Read", toolCallId: "c1", turnId: "turn" }),
+    message("answer", "assistant", "Done", { turnId: "turn" }),
+  ];
+  const before = assertProjection(rows);
+  assert.deepEqual(before.entries[1].parts.map((part) => part.kind), ["activity", "message"],
+    "a streaming hidden row is not a settled carrier");
+
+  const next = upsertLiveSessionMessage(rows, row("complete"));
+  const after = assertProjection(next);
+  assert.deepEqual(after.entries[1].parts.map((part) => part.kind), ["metrics", "activity", "message"]);
+  assert.equal(getAssistantTurnSummary(after.entries[1]).usage?.outputTokens, 4);
+  assert.deepEqual(after.visible.map((item) => item.id), ["user", "call", "answer"]);
+});
+
 test("a script child's streaming result updates the parent without mutating the prior projection", () => {
   const parent = message("script", "tool", "", { toolName: "codemode", toolCallId: "script", turnId: "turn" });
   const child = message("call", "tool", "", {

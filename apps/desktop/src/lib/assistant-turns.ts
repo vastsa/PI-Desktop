@@ -100,6 +100,9 @@ function isVisibleMessage(message: UiMessage): boolean {
  */
 export function isMetricOnlyAssistant(message: UiMessage): boolean {
   if (message.role !== "assistant" || isVisibleMessage(message)) return false;
+  // A streaming row is not settled: it has no turn totals yet, and carrying it
+  // would also move the live tail away from the row still being written.
+  if (message.status === "streaming") return false;
   const duration = message.responseDurationMs;
   const output = message.responseOutputTokens;
   return Boolean(message.usage) ||
@@ -403,6 +406,14 @@ export function buildTranscriptEntries(
     if (metricRows.has(message)) {
       if (turn) turn.parts.push({ kind: "metrics", message });
       else pendingMetrics.push(message);
+      // The carrier's row is in the stream too, so a compaction anchored on it
+      // still lands where the transcript order puts it.
+      const marks = anchored.get(message.id);
+      if (marks) {
+        turn = undefined;
+        pendingMetrics = [];
+        for (const mark of marks) entries.push({ kind: "compaction", mark });
+      }
       continue;
     }
     appendMessage(message);

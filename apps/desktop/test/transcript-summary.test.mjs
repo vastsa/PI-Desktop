@@ -408,6 +408,112 @@ test("a turn with only hidden metric rows creates no transcript row", () => {
   assert.deepEqual(visible.map((row) => row.id), ["user"]);
 });
 
+test("a hidden reply after the answer keeps the answer and still counts", () => {
+  const call = (id, output) => ({
+    operationId: id, aggregation: "operation", inputTokens: 4, outputTokens: output, totalTokens: 4 + output,
+    modelCall: { durationMs: 300, firstTokenMs: 80, stopReason: "stop" },
+  });
+  const { entries, visible } = buildTranscriptEntries([
+    message("user", "Run", { role: "user" }),
+    message("call", "", { role: "tool", toolName: "Read", toolCallId: "c1" }),
+    message("answer", "Done", { usage: call("op-answer", 5), status: "complete", responseDurationMs: 400, responseOutputTokens: 5 }),
+    message("hidden-tail", "", {
+      thinking: "[reasoning not retained for this turn]",
+      usage: call("op-tail", 7), status: "complete", responseDurationMs: 900, responseOutputTokens: 7, modelId: "model-tail",
+    }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  assert.equal(turn.parts.at(-1).kind, "metrics");
+  const summary = getAssistantTurnSummary(turn);
+  assert.deepEqual(summary.messages.map((row) => row.id), ["answer"]);
+  assert.deepEqual(summary.responses.map((part) => part.message.id), ["answer"], "the answer stays below the process");
+  assert.deepEqual(
+    summary.process.flatMap((part) => part.kind === "activity" ? part.items.map((item) => item.message.id) : []),
+    ["call"],
+  );
+  assert.equal(summary.actionMessage?.id, "answer");
+  assert.equal(summary.metaMessage?.id, "hidden-tail");
+  assert.equal(summary.modelMessage?.id, "hidden-tail");
+  assert.equal(summary.usage?.outputTokens, 12);
+  assert.equal(summary.responseOutputTokens, 12);
+  assert.equal(summary.responseDurationMs, 1_300);
+  assert.equal(assistantTurnUsage(turn)?.outputTokens, 12);
+  assert.equal(assistantTurnResponseOutputTokens(turn), 12);
+  assert.equal(assistantTurnResponseDuration(turn), 1_300);
+  assert.deepEqual(visible.map((row) => row.id), ["user", "call", "answer"]);
+});
+
+test("a hidden reply that settles without a model id keeps the visible model badge", () => {
+  const usage = (output) => ({
+    operationId: "op-" + output, aggregation: "operation", inputTokens: 2, outputTokens: output, totalTokens: 2 + output,
+  });
+  const { entries } = buildTranscriptEntries([
+    message("user", "Answer", { role: "user" }),
+    message("answer", "Done", { usage: usage(3), status: "complete", modelId: "model-a", responseDurationMs: 200 }),
+    message("hidden", "", { usage: usage(4), status: "complete", responseDurationMs: 500, responseOutputTokens: 4 }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.latestUsageMessage?.id, "hidden");
+  assert.equal(summary.metaMessage?.id, "hidden");
+  assert.equal(summary.modelMessage?.id, "answer", "the badge keeps the newest message that names a model");
+  assert.equal(summary.usage?.outputTokens, 7);
+});
+
+test("a hidden streaming row and a hidden row without usage stay out of the turn", () => {
+  const usage = (id, output) => ({
+    operationId: id, aggregation: "operation", inputTokens: 5, outputTokens: output, totalTokens: 5 + output,
+  });
+  const { entries } = buildTranscriptEntries([
+    message("user", "Go", { role: "user" }),
+    message("answer", "Done", {
+      usage: usage("op-answer", 2), status: "complete", responseDurationMs: 100, responseOutputTokens: 2,
+    }),
+    message("hidden-streaming", "", {
+      thinking: "[reasoning not retained for this turn]",
+      usage: usage("op-live", 6), status: "streaming", responseDurationMs: 700, responseOutputTokens: 6,
+    }),
+    message("hidden-empty", "", { thinking: "[reasoning not retained for this turn]", status: "complete" }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  assert.deepEqual(turn.parts.map((part) => part.kind), ["message"], "neither hidden row becomes a carrier");
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 2);
+  assert.equal(summary.responseOutputTokens, 2);
+  assert.equal(summary.responseDurationMs, 100);
+  assert.equal(summary.streaming, false);
+});
+
+test("an activity group keeps its endedAt across a hidden carrier", () => {
+  const usage = { operationId: "op-mid", aggregation: "operation", inputTokens: 1, outputTokens: 2, totalTokens: 3 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Go", { role: "user" }),
+    message("call", "", { role: "tool", toolName: "Read", toolCallId: "c1", createdAt: "2026-09-17T00:00:00.000Z" }),
+    message("hidden-mid", "", {
+      usage, status: "complete", responseDurationMs: 200, responseOutputTokens: 2, createdAt: "2026-09-17T00:00:01.000Z",
+    }),
+    message("answer", "Done", { createdAt: "2026-09-17T00:00:03.000Z" }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const activity = turn.parts.find((part) => part.kind === "activity");
+  assert.equal(activity?.endedAt, "2026-09-17T00:00:03.000Z", "the carrier does not hide the answer timestamp");
+});
+
+test("a compaction anchored on a hidden carrier still lands in transcript order", () => {
+  const usage = { operationId: "op-mid", aggregation: "operation", inputTokens: 1, outputTokens: 2, totalTokens: 3 };
+  const marks = [{
+    id: "mark-1", throughMessageId: "hidden-mid", generation: 1, summaryTokens: 900, summarized: true,
+    fallback: false, createdAt: "2026-09-17T00:00:02.000Z", modelId: "model-a", providerId: "provider-a",
+  }];
+  const { entries } = buildTranscriptEntries([
+    message("user", "Go", { role: "user" }),
+    message("call", "", { role: "tool", toolName: "Read", toolCallId: "c1" }),
+    message("hidden-mid", "", { usage, status: "complete", responseDurationMs: 200, responseOutputTokens: 2 }),
+    message("answer", "Done"),
+  ], marks);
+  assert.deepEqual(entries.map((entry) => entry.kind), ["message", "assistant-turn", "compaction", "assistant-turn"]);
+});
+
 test("cached turn aggregates and process topology match legacy helpers", () => {
   const fixtures = [
     [],

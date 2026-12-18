@@ -102,7 +102,11 @@ export const AssistantTurnBody = memo(function AssistantTurnBody({
   // reports live state only while it owns that part, so a superseded thinking
   // chunk cannot keep a false "Thinking" header once a Bash call or a separate
   // streamed answer takes over the turn.
-  const activePart = isActive ? entry.parts.at(-1) : undefined;
+  // The live tail is the last part that actually renders: a trailing metrics
+  // carrier never renders, so it cannot own the live thinking/running state.
+  const activePart = isActive
+    ? [...entry.parts].reverse().find((part) => part.kind !== "metrics")
+    : undefined;
   const processActive = activePart !== undefined && activePart === process.at(-1);
   // The one disclosure exists if it reveals anything at all. This uses the same
   // helper the activity rows use: progress text counts, completed thinking is

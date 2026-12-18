@@ -23,7 +23,9 @@ export function isTurnThinking(
   parts: readonly AssistantTurnPart[],
   active: boolean,
 ): boolean {
-  const latestPart = parts.at(-1);
+  // A trailing metrics carrier renders nothing, so the live thinking state
+  // still belongs to the last visible part before it.
+  const latestPart = [...parts].reverse().find((part) => part.kind !== "metrics");
   return latestPart?.kind === "activity" && activeThinkingItem(latestPart.items, active) !== undefined;
 }
 
@@ -236,12 +238,11 @@ export function turnProcessPhase({
   // text or an activity item (a tool, thinking, or hosted search) that was in
   // flight. A denied tool is not a stop - the run continued without that call -
   // so it stays a recorded issue.
-  const stoppedRow = parts.some((part) => {
-    if (part.kind === "metrics") return false;
-    return part.kind === "message"
-      ? part.message.status === "aborted"
-      : part.items.some((item) => item.message.status === "aborted");
-  });
+  const stoppedRow = parts.some((part) =>
+    part.kind === "activity"
+      ? part.items.some((item) => item.message.status === "aborted")
+      : part.message.status === "aborted",
+  );
   if (stopped || stoppedRow) return { kind: "stopped" };
   if (isActive) return { kind: "running", phase: activity?.phase };
   if (turnHasStreamingRows(parts)) return { kind: "unsettled" };
@@ -253,12 +254,13 @@ export function turnHasStreamingRows(
   parts: readonly AssistantTurnPart[],
 ): boolean {
   return parts.some((part) => {
-    // Metrics carriers render nothing, so an unsettled carrier row cannot make
-    // the turn look like it has live work in progress (#2999).
-    if (part.kind === "metrics") return false;
-    return part.kind === "message"
-      ? part.message.status === "streaming"
-      : part.items.some((item) => item.message.status === "streaming");
+    // Message parts and metrics carriers both carry a row status; a settled
+    // carrier is never streaming, so only a real unsettled row makes the turn
+    // look live.
+    if (part.kind === "activity") {
+      return part.items.some((item) => item.message.status === "streaming");
+    }
+    return part.message.status === "streaming";
   });
 }
 
@@ -307,12 +309,11 @@ export function projectTurnProcess(entry: AssistantTurnEntry) {
 
 /** Use recorded message/tool timing for history; elapsed live time is UI-only. */
 export function turnProcessTiming(parts: readonly AssistantTurnPart[]) {
+  // Message parts and metrics carriers are real model replies (the carrier's
+  // row is just hidden), so both feed the process timing; only activity items
+  // stand in for their own messages.
   const messages = parts.flatMap((part) =>
-    part.kind === "message"
-      ? [part.message]
-      : part.kind === "activity"
-        ? part.items.map((item) => item.message)
-        : [],
+    part.kind === "activity" ? part.items.map((item) => item.message) : [part.message],
   );
   const starts = messages
     .map((message) => Date.parse(message.createdAt))

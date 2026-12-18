@@ -87,25 +87,33 @@ const TurnPartBlock = memo(function TurnPartBlock({
   block, isActive, activePart, runtimeActivity,
   turnDelegationStatuses, turnDelegationTimings,
 }: PartContext & { block: RenderBlock<AssistantTurnPart> }) {
-  return <>{block.items.map((part) => part.kind === "activity" ? (
-    <ActivityGroup
-      embedded
-      key={partKey(part)}
-      items={part.items}
-      endedAt={part.endedAt}
-      isActive={part === activePart}
-      turnActive={isActive}
-      runtimeActivity={part === activePart ? runtimeActivity : undefined}
-      turnDelegationStatuses={turnDelegationStatuses}
-      turnDelegationTimings={turnDelegationTimings}
-    />
-  ) : (
-    <SmoothMessageBubble
-      key={part.message.id}
-      message={part.message}
-      streaming={isActive && part.message.status === "streaming"}
-    />
-  ))}</>;
+  return <>{block.items.map((part) => {
+    // Carriers never render. The guard also protects a direct entry.parts
+    // caller from painting an empty bubble for a hidden reply.
+    if (part.kind === "metrics") return null;
+    if (part.kind === "activity") {
+      return (
+        <ActivityGroup
+          key={partKey(part)}
+          embedded
+          items={part.items}
+          endedAt={part.endedAt}
+          isActive={part === activePart}
+          turnActive={isActive}
+          runtimeActivity={part === activePart ? runtimeActivity : undefined}
+          turnDelegationStatuses={turnDelegationStatuses}
+          turnDelegationTimings={turnDelegationTimings}
+        />
+      );
+    }
+    return (
+      <SmoothMessageBubble
+        key={part.message.id}
+        message={part.message}
+        streaming={isActive && part.message.status === "streaming"}
+      />
+    );
+  })}</>;
 });
 
 export const AssistantTurnParts = memo(function AssistantTurnParts({ parts, ...context }: PartContext & {

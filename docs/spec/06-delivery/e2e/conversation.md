@@ -2557,7 +2557,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 - **Preconditions**: A completed visual turn includes modelId and token usage
   across more than one assistant message, at least one of them a reasoning-only
-  intermediate reply with no prose (it renders as an activity row); another
+  intermediate reply with no prose (it renders as an activity row), and at least
+  one transcript-invisible reply whose prose is empty and whose thinking is only
+  the replay placeholder while still carrying usage and timing; another
   completed visual turn has only activity rows (reasoning or hosted search)
   and no prose, with usage; another completed assistant message has content
   but no usage. The selected model has
@@ -2609,7 +2611,6 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   model id exists, followed immediately by the turn usage capsule whenever
   that turn has usage. A completed turn with only activity rows and no prose
   still shows the meta row: its model badge and usage capsule follow those rows. The
-  shows the meta row: its model badge and usage capsule follow those rows. The
   capsule's speed is summed output tokens over summed
   response duration, and its total sums input/output/cache read/cache write
   across the visual turn's assistant messages, including the reasoning-only
@@ -2627,7 +2628,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   never shows another session's figure. Subscription usage reads
   "Subscription" with its API-price equivalent in the tooltip, adds nothing to
   the pay-as-you-go amount, and shows no inline capsule cost. Automated by
-  `apps/desktop/test/usage-cost-user-path.test.mjs`.
+  `apps/desktop/test/usage-cost-user-path.test.mjs`; the hidden-reply
+  aggregation and its projection cases by `transcript-summary.test.mjs` and
+  `transcript-projection.test.mjs`.
   The compact Context inspector appears in the composer
   right toolbar, left of the model picker, once any usage exists, and always
   mirrors the newest usage-bearing assistant turn. The trigger shows the ring

@@ -29,6 +29,9 @@ export type AssistantTurnSummary = {
   actionMessage?: UiMessage;
   metaMessage?: UiMessage;
   latestUsageMessage?: UiMessage;
+  /** Newest message carrying a model id, carriers included: the model badge
+   *  must not disappear when a later hidden reply has usage but no model id. */
+  modelMessage?: UiMessage;
   usage?: MessageUsage;
   responseDurationMs?: number;
   responseOutputTokens?: number;
@@ -69,6 +72,7 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
     if (message.modelId || message.usage || message.responseDurationMs || message.responseOutputTokens) {
       result.metaMessage = message;
     }
+    if (message.modelId) result.modelMessage = message;
     // Settled replies only, like the usage aggregate: a streaming row's
     // partial timing or output must not open a second accounting basis.
     if (message.status !== "streaming") {

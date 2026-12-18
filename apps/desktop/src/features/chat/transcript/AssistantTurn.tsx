@@ -230,8 +230,8 @@ export const AssistantTurn = memo(function AssistantTurn({
   const session = useAppStore((s) => s.sessions.find((item) => item.id === paneSessionId));
   const canEditMessages = sessionAllows(session ?? (paneSessionId.startsWith("remote:") ? { id: paneSessionId } : undefined), "canEditMessages");
   const summary = getAssistantTurnSummary(entry);
-  const { actionMessage, metaMessage, latestUsageMessage, usage, responseDurationMs, responseOutputTokens } = summary;
-  const modelSource = metaMessage?.modelId ? metaMessage : latestUsageMessage;
+  const { actionMessage, metaMessage, latestUsageMessage, modelMessage, usage, responseDurationMs, responseOutputTokens } = summary;
+  const modelSource = modelMessage ?? (metaMessage?.modelId ? metaMessage : latestUsageMessage);
   const modelId = modelSource?.modelId;
   const responseModelId = modelSource?.responseModelId;
   const complete = !isActive && !summary.hasError && summary.hasContent && Boolean(actionMessage);
