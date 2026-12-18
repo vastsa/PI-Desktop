@@ -181,8 +181,12 @@ export function TurnProcess({
         aria-hidden={!open}
         {...disclosure.bodyEvents}
       >
-        <DisclosureCollapseRail label={t("chat.collapseTurnProcess")} onCollapse={disclosure.collapse} />
-        <ScopeContext.Provider value={scope}>{children}</ScopeContext.Provider>
+        {open ? (
+          <>
+            <DisclosureCollapseRail label={t("chat.collapseTurnProcess")} onCollapse={disclosure.collapse} />
+            <ScopeContext.Provider value={scope}>{children}</ScopeContext.Provider>
+          </>
+        ) : null}
       </div>
       </section>
   );

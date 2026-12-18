@@ -162,7 +162,16 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
           return rect.bottom <= viewport.top || rect.top >= viewport.bottom || node.childElementCount > 0;
         });
       };
-      assert(shells().length > 20, "resource fixture must contain enough assistant content");
+      if (expanded) {
+        assert(shells().length > 20, "resource fixture must contain enough assistant content");
+      } else {
+        // A folded process mounts no children, so only the turn answers remain
+        // as prose to recycle; the expanded variants cover the process prose.
+        const bodies = [...el.querySelectorAll<HTMLElement>(".turn-process-body")];
+        assert(bodies.length > 0, "collapsed resource fixture needs turn processes");
+        assert(bodies.every(body => body.childElementCount === 0), "a collapsed process mounted its children");
+        assert(shells().length > 0, "collapsed resource fixture needs answer prose");
+      }
       const readsBefore = reads.length;
       const counts: number[] = [];
       for (const fraction of [1, 0, 0.5, 1, 0]) {

@@ -439,17 +439,36 @@ export async function transcriptLongHistoryProbe(scenario?: HistoryScenario) {
     }
     // Structural growth must reuse completed text too, not just same-row deltas.
     await select(largest);
+    // A collapsed disclosure mounts no rows, so a reader opens the process the
+    // way the product does: click its header, then any folded group on the way
+    // to the row.
+    const reveal = async (id: string) => {
+      for (let level = 0; level < 6; level++) {
+        await settled();
+        if (host.querySelector(`[data-message-id="${id}"]`) !== null) return;
+        const folded = [...host.querySelectorAll<HTMLButtonElement>(
+          ".turn-process > .tool-activity-header[aria-expanded='false'], .process-activity-group.grouped > .tool-activity-header[aria-expanded='false']",
+        )];
+        if (folded.length === 0) return;
+        flushSync(() => folded.at(-1)!.click());
+      }
+    };
+    // Opening the process renders its rows once; measure only what appending
+    // new rows costs after that.
+    await reveal("appended-long-history-tool-does-not-exist-yet");
     largest.reads.count = 0;
     for (let index = 0; index < 3; index++) {
       const id = `appended-long-history-tool-${index}`;
       send(largest.summary.id, { type: "tool_start", toolCallId: id, toolName: "Read",
         args: { path: `append-probe-${index}.txt` } });
+      await reveal(id);
       await until(() => host.querySelector(`[data-message-id="${id}"]`) !== null, "appended tool row");
       await settled();
     }
     assert(largest.reads.count === 0, `tool appends reread ${largest.reads.count} completed bodies`);
     largest.messages = useAppStore.getState().messages;
     await select(sessions[0]); await select(largest);
+    await reveal("appended-long-history-tool-2");
     assert(host.querySelector('[data-message-id="appended-long-history-tool-2"]'), "switch lost appended tool");
     assert(reads.every((read) => read.limit === 100), "ordinary selection requested unbounded Host history");
     assert(errors.length === 0, `render errors: ${errors.map(String)}`);

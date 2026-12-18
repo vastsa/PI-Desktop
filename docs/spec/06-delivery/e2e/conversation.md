@@ -4792,7 +4792,10 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   pre-answer row, leaving the final answer, assistant errors, stopped trailing
   text and pending actions outside it; when no final answer text exists, the
   process header and those error or pending-action surfaces remain. An untouched
-  process closes at completion. In Commands first, `Bash`/run rows are standalone
+  process closes at completion. A closed process, activity group, or tool
+  activity keeps its header and an empty body container while mounting no child
+  rows; opening mounts its rows again and closing removes them without losing
+  descendant choices. In Commands first, `Bash`/run rows are standalone
   beside the groups, adjacent calls stay separate, and a normal assistant
   progress message or a command ends a group, so the middle progress paragraph
   and each command start a new group. In Fully folded (the default), run rows
@@ -4863,6 +4866,9 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   status/duration/tool-count composition and the absence of issue counts,
   `apps/desktop/test/turn-process-header-style.test.mjs` covers its hairline and
   text-only hover,
+  `apps/desktop/test/process-disclosure-mount.test.mjs` covers folded process,
+  activity group and topology disclosures mounting no child rows while their
+  headers keep status and counts,
   `apps/desktop/test/transcript-display-mode-settings.test.mjs` covers the
   Settings row and search indexing, and
   `apps/desktop/test/settings-roundtrip.test.mjs` covers normalization, write

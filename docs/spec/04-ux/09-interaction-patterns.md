@@ -1746,8 +1746,10 @@ Project drag/drop follows these patterns:
   width; unknown geometry is rendered, not estimated. Streaming, focus,
   selection, and search targets protect mounted content. Fenced blocks and
   tables also stay mounted because they can own diagram/plugin state or a
-  portalled table preview. Collapsed disclosure scopes still release their prose
-  without losing explicit disclosure choices.
+  portalled table preview. A folded process, activity group or tool activity
+  disclosure mounts no child rows at all while keeping its header and explicit
+  disclosure choices, and the prose release rule above applies inside open
+  scopes.
   This bounds expensive offscreen prose, not retained data, row shells, or the
   size of a single intersecting answer; it never initiates a history request.
 - A real upward scroll gesture starts ahead-loading within a base lead of

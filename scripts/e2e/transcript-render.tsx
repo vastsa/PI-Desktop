@@ -721,6 +721,12 @@ globalThis.transcriptRenderProbe = async () => {
       flushSync(() => root.render(<I18nextProvider i18n={i18n}>
         <TranscriptHistory entries={history} isRunning liveDelegations={live} />
       </I18nextProvider>));
+      // A settled turn's process body mounts only while open; open it to inspect
+      // whether the running Task group still reports its live state.
+      const processButton = container.querySelector<HTMLButtonElement>(".turn-process > button");
+      if (processButton?.getAttribute("aria-expanded") === "false") {
+        flushSync(() => processButton.click());
+      }
       assert(container.querySelector(".has-subagents")?.classList.contains("active"),
         "a system-tailed running Task was stopped after session reconstruction");
     }
