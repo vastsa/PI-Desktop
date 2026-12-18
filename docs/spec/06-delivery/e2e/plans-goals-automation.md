@@ -82,16 +82,21 @@ being fetched on every subsequent poll.
   time`, app default model, new conversation per run, current project).
   Clicking a card never creates a task; only Save task does. Cancelling leaves
   no task, and once a task exists or the editor opens the cards disappear.
-- **Coverage:** `apps/desktop/test/scheduled-workspace.test.mjs` renders the
-  cards, the template helpers including the visible/hidden gating predicate,
-  and the template-prefilled create form with its default execution settings;
-  source checks cover the page wiring and the no-save template handler.
-  Keyboard Enter/Space activation, saving the prefilled task, and the 720px
-  single-column layout are manual visual checks, not automated here. These are
-  renderer regression checks, not a native Electron E2E run.
+- **Coverage:** `apps/desktop/test/scheduled-templates-user-path.test.mjs`
+  drives the real `ScheduledPage`, store, and English catalog in Electron with
+  stubbed task/project reads: loading, failed load, empty list, card click
+  prefill, cancel without a write, template switch remount, one create with
+  the template fields and default execution settings, and the created task
+  replacing the cards. `apps/desktop/test/scheduled-workspace.test.mjs` renders
+  the cards, the template helpers including the visible/hidden gating
+  predicate, and the template-prefilled create form with its default execution
+  settings. Keyboard Enter/Space activation follows from the native button
+  and is not separately simulated; the 720px single-column layout remains a
+  manual visual check.
 - **Specs:** `04-ux/01-ui-ia.md` §3.3, `04-ux/08-component-spec.md` §20A
-- **Status:** Automated renderer checks; keyboard activation, save, and narrow
-  layout steps manual
+- **Status:** Automated (`scheduled-templates-user-path.test.mjs` Electron
+  user path, `scheduled-workspace.test.mjs` renderer checks); narrow layout
+  manual
 
 ## E2E-SCHEDULED-settings-switch
 
