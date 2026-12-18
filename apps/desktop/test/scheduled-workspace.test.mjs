@@ -465,6 +465,97 @@ test("the task form owns the Scheduled page while it is open", async () => {
   const source = await readFile(new URL("../src/pages/ScheduledPage.tsx", import.meta.url), "utf8");
   assert.match(source, /loaded && tasks\.length > 0 && !editor \?/);
   assert.match(source, /className="scheduled-editor-slot"/);
+  // The card row is gated by one helper (tested below), and the editor is
+  // remounted per template so its prefilled values follow the clicked card.
+  assert.ok(source.includes("<ScheduledTemplates onUse={useTemplate} />"));
+  assert.ok(source.includes("scheduledTemplatesVisible({"));
+  assert.ok(source.includes("scheduledTemplateDraft(t, template)"));
+  assert.ok(source.includes('template?.id ?? ""'));
+  // Opening a template only sets state and loads project options; it never
+  // saves, updates or deletes a task.
+  const handler = source.slice(source.indexOf("const useTemplate"), source.indexOf("// Remember where"));
+  assert.ok(handler.includes("setTemplate(picked)") && handler.includes('setEditor("new")'));
+  assert.doesNotMatch(handler, /saveTask|createScheduled|updateScheduled|deleteTask|runTaskNow/);
+});
+
+test("empty-state templates show only for a loaded, empty, error-free list with no open editor", async () => {
+  await withVite(async (server) => {
+    const templates = await server.ssrLoadModule("/src/features/scheduled/scheduled-templates.ts");
+    const visible = templates.scheduledTemplatesVisible;
+    assert.equal(visible({ loaded: true, taskCount: 0, editorOpen: false, error: "" }), true);
+    const hidden = [
+      { loaded: false, taskCount: 0, editorOpen: false, error: "" },
+      { loaded: true, taskCount: 1, editorOpen: false, error: "" },
+      { loaded: true, taskCount: 0, editorOpen: true, error: "" },
+      { loaded: true, taskCount: 0, editorOpen: false, error: "read failed" },
+    ];
+    for (const state of hidden) {
+      assert.equal(visible(state), false, JSON.stringify(state));
+    }
+  });
+});
+
+test("empty-state templates prefill the create form without saving", async () => {
+  await withVite(async (server) => {
+    const templates = await server.ssrLoadModule("/src/features/scheduled/scheduled-templates.ts");
+    const t = englishLookup();
+    assert.deepEqual(
+      templates.SCHEDULED_TEMPLATES.map((template) => template.id),
+      ["worktree", "weekly-report", "github"],
+    );
+    const [worktree, weekly, github] = templates.SCHEDULED_TEMPLATES;
+    // Monday = 0: Sunday is 6, Friday is 4.
+    assert.deepEqual(worktree.schedule, { hour: 22, minute: 0, weekday: 6, weekdays: [6] });
+    assert.deepEqual(weekly.schedule, { hour: 19, minute: 0, weekday: 4, weekdays: [4] });
+    assert.deepEqual(github.schedule, { hour: 9, minute: 0, weekday: 0 });
+    assert.equal(templates.scheduledTemplateCadence(t, worktree), "Weekly · 22:00");
+    assert.equal(templates.scheduledTemplateCadence(t, weekly), "Weekly · 19:00");
+    assert.equal(templates.scheduledTemplateCadence(t, github), "Daily · 09:00");
+
+    const cards = await render(server, "/src/features/scheduled/ScheduledTemplates.tsx", "ScheduledTemplates", {
+      onUse() {},
+    });
+    assert.match(cards, /Start from a template/);
+    assert.equal((cards.match(/<button[^>]*class="scheduled-template-card"/g) ?? []).length, 3);
+    assert.match(cards, /Clean up worktrees weekly/);
+    assert.match(cards, /Weekly · 22:00/);
+    assert.match(cards, /Weekly · 19:00/);
+    assert.match(cards, /Daily · 09:00/);
+    assert.match(cards, /Use →/);
+    assert.match(cards, /<section class="scheduled-templates" aria-labelledby="scheduled-templates-title">/);
+    assert.match(cards, /<h3[^>]*id="scheduled-templates-title"[^>]*>Start from a template<\/h3>/);
+
+    const draft = templates.scheduledTemplateDraft(t, worktree);
+    assert.equal(draft.title, "Clean up worktrees weekly");
+    assert.equal(draft.cadence, "weekly");
+    assert.match(draft.prompt, /git worktree remove/);
+    assert.equal("workspacePath" in draft, false, "a template never decides the project");
+    assert.equal("permissionMode" in draft, false, "a template never decides permission");
+    assert.equal("modelId" in draft, false, "a template never decides the model");
+    assert.equal("sessionMode" in draft, false, "a template never decides the conversation mode");
+
+    const editor = await render(server, "/src/features/scheduled/ScheduledEditor.tsx", "ScheduledEditor", {
+      initial: draft,
+      projects: [],
+      currentWorkspacePath: "/Users/dev/project",
+      busy: false,
+      save: async () => {},
+      cancel() {},
+    });
+    assert.match(editor, /value="Clean up worktrees weekly"/);
+    assert.match(editor, /22:00/);
+    assert.match(editor, /git worktree remove/);
+    assert.match(editor, /Create task/, "a template opens the create form, not the edit form");
+    assert.doesNotMatch(editor, /Edit task/);
+    assert.match(editor, /autofocus/i, "the title takes focus when the form opens");
+    // Skipped fields keep the editor defaults: current project (its basename
+    // labels the picker), ask-every-time permission, app default model, and a
+    // fresh conversation per run.
+    assert.match(editor, /title="project"/, "the project keeps the current default");
+    assert.match(editor, /Ask every time/, "permission keeps the ask default");
+    assert.match(editor, /Default model/, "model keeps the app default");
+    assert.match(editor, /New conversation per run/, "conversation mode keeps the per-run default");
+  });
 });
 
 test("the task column reads one newest run per task, not a global window", async () => {

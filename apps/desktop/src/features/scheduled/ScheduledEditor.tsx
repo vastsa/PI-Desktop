@@ -29,6 +29,7 @@ export type ScheduledDraft = Pick<ScheduledTask, "title" | "prompt" | "cadence" 
 
 export function ScheduledEditor({
   task,
+  initial,
   projects,
   currentWorkspacePath,
   busy,
@@ -36,6 +37,8 @@ export function ScheduledEditor({
   cancel,
 }: {
   task?: ScheduledTask;
+  /** A template's prefilled title/prompt/cadence/schedule for a new task. */
+  initial?: Pick<ScheduledTask, "title" | "prompt" | "cadence" | "schedule">;
   projects: readonly ProjectRecord[];
   currentWorkspacePath: string;
   busy: boolean;
@@ -44,13 +47,14 @@ export function ScheduledEditor({
 }) {
   const { t } = useTranslation();
   const settings = useAppStore((state) => state.settings);
-  const [title, setTitle] = useState(task?.title ?? "");
-  const [prompt, setPrompt] = useState(task?.prompt ?? "");
-  const [cadence, setCadence] = useState<ScheduledTask["cadence"]>(task?.cadence ?? "manual");
-  const [hour, setHour] = useState(String(task?.schedule?.hour ?? 9).padStart(2, "0"));
-  const [minute, setMinute] = useState(String(task?.schedule?.minute ?? 0).padStart(2, "0"));
+  const source = task ?? initial;
+  const [title, setTitle] = useState(source?.title ?? "");
+  const [prompt, setPrompt] = useState(source?.prompt ?? "");
+  const [cadence, setCadence] = useState<ScheduledTask["cadence"]>(source?.cadence ?? "manual");
+  const [hour, setHour] = useState(String(source?.schedule?.hour ?? 9).padStart(2, "0"));
+  const [minute, setMinute] = useState(String(source?.schedule?.minute ?? 0).padStart(2, "0"));
   const [weekdays, setWeekdays] = useState<number[]>(
-    task?.schedule?.weekdays ?? [task?.schedule?.weekday ?? 0],
+    source?.schedule?.weekdays ?? [source?.schedule?.weekday ?? 0],
   );
   const [workspacePath, setWorkspacePath] = useState(
     task?.workspacePath || currentWorkspacePath || projects[0]?.path || "",

@@ -9,6 +9,12 @@ import { ScheduledTaskDetail } from "../features/scheduled/ScheduledTaskDetail";
 import { ScheduledTaskRail } from "../features/scheduled/ScheduledTaskRail";
 import { useScheduledWorkspace } from "../features/scheduled/use-scheduled-workspace";
 import { rememberScheduledReturn } from "../features/scheduled/scheduled-return";
+import { ScheduledTemplates } from "../features/scheduled/ScheduledTemplates";
+import {
+  scheduledTemplateDraft,
+  scheduledTemplatesVisible,
+  type ScheduledTemplate,
+} from "../features/scheduled/scheduled-templates";
 import "../features/scheduled/scheduled-workspace.css";
 
 /**
@@ -25,13 +31,22 @@ export function ScheduledPage() {
   const currentWorkspacePath = useAppStore((s) => s.workspace?.path ?? "");
   const providers = useAppStore((s) => s.providers);
   const [editor, setEditor] = useState<ScheduledTask | "new" | null>(null);
+  const [template, setTemplate] = useState<ScheduledTemplate | null>(null);
   const workspace = useScheduledWorkspace((message) => showToast(message, { variant: "error" }));
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const { tasks, projects, selectedTask, selectedTaskId, runs, latestRuns, selectedRunId, busy, loaded, error } =
     workspace;
   const pageError = error || workspace.latestRunsError || workspace.runsError || (editor ? workspace.projectsError : "");
   const openEditor = (task: ScheduledTask | "new") => {
+    setTemplate(null);
     setEditor(task);
+    void workspace.loadProjects();
+  };
+  // A template only prefills the create form; the task is saved when the user
+  // submits it, exactly like "Create task".
+  const useTemplate = (picked: ScheduledTemplate) => {
+    setTemplate(picked);
+    setEditor("new");
     void workspace.loadProjects();
   };
 
@@ -49,13 +64,17 @@ export function ScheduledPage() {
     await selectSession(sessionId);
     setPage("chat");
   };
+  const closeEditor = () => {
+    setTemplate(null);
+    setEditor(null);
+  };
   const save = async (draft: ScheduledDraft) => {
     const saved = await workspace.saveTask(editor && editor !== "new" ? editor.id : null, draft);
-    if (saved) setEditor(null);
+    if (saved) closeEditor();
   };
   const remove = (task: ScheduledTask) => {
     if (!window.confirm(t("scheduled.deleteConfirm", { title: task.title }))) return;
-    if (editor && editor !== "new" && editor.id === task.id) setEditor(null);
+    if (editor && editor !== "new" && editor.id === task.id) closeEditor();
     void workspace.deleteTask(task.id);
   };
   // Relative labels are recomputed on every render, and the poll re-renders at
@@ -89,19 +108,20 @@ export function ScheduledPage() {
         {editor && !workspace.projectsLoaded && (
           <div className="scheduled-editor-slot">
             {!workspace.projectsError && <p role="status">{t("common.loading")}</p>}
-            <Button onClick={() => setEditor(null)}>{t("scheduled.cancel")}</Button>
+            <Button onClick={closeEditor}>{t("scheduled.cancel")}</Button>
           </div>
         )}
         {editor && workspace.projectsLoaded && (
           <div className="scheduled-editor-slot">
             <ScheduledEditor
-              key={editor === "new" ? "new" : editor.id}
+              key={editor === "new" ? `new:${template?.id ?? ""}` : editor.id}
               task={editor === "new" ? undefined : editor}
+              initial={editor === "new" && template ? scheduledTemplateDraft(t, template) : undefined}
               projects={projects}
               currentWorkspacePath={currentWorkspacePath}
               busy={busy}
               save={save}
-              cancel={() => setEditor(null)}
+              cancel={closeEditor}
             />
           </div>
         )}
@@ -114,6 +134,14 @@ export function ScheduledPage() {
             <h2>{t("scheduled.emptyTitle")}</h2>
             <p className="dest-row-meta">{t("scheduled.description")}</p>
           </Panel>
+        ) : null}
+        {scheduledTemplatesVisible({
+          loaded,
+          taskCount: tasks.length,
+          editorOpen: Boolean(editor),
+          error: pageError,
+        }) ? (
+          <ScheduledTemplates onUse={useTemplate} />
         ) : null}
 
         {/* The form owns the page while it is open: the task column and the

@@ -366,6 +366,16 @@ the transcript and task evidence for actual outcome verification. No business
 outcome is inferred from a normal session ending; storage and dispatch semantics
 are unchanged.
 
+When the loaded task list is empty and no editor is open and no error is
+showing, the empty state adds a "Start from a template" section of three
+whole-card buttons (weekly worktree cleanup, weekly project report, daily
+GitHub digest); below 720px the grid is one column. Activating a card opens the
+existing create form with the template's title, instruction, cadence, and
+schedule prefilled while project, permission, model and conversation mode keep
+their defaults; nothing is saved until the user submits, and the form remounts
+per template. Cards are absent while loading, after a failed load, when tasks
+exist, or while the editor is open.
+
 The application must remain running. The host polls every 30 seconds and skips
 occurrences more than 90 seconds late or overlapping a running task. Startup
 rearms future occurrences only. Hourly schedules wait a full hour after saving,

@@ -4912,6 +4912,23 @@ TASKS (2)                     │ Nightly dependency check   [Enabled] [Run now]
                               │  ASSISTANT  Scheduled review complete.
 ```
 
+Empty state with no tasks (loaded, no editor open, no error shown):
+
+```text
+                  (clock)
+             No scheduled tasks
+  Run recurring agent tasks while PI-Desktop is open.
+
+  START FROM A TEMPLATE
+  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐
+  │ Clean up         │  │ Weekly project   │  │ Daily GitHub     │
+  │ worktrees weekly │  │ report           │  │ digest           │
+  │ Weekly · 22:00   │  │ Weekly · 19:00   │  │ Daily · 09:00    │
+  │ Lists this…      │  │ Collects this…   │  │ Summarizes new…  │
+  │            Use → │  │            Use → │  │            Use → │
+  └──────────────────┘  └──────────────────┘  └──────────────────┘
+```
+
 ### 20A.3 States
 
 | State | Appearance |
@@ -4927,6 +4944,9 @@ TASKS (2)                     │ Nightly dependency check   [Enabled] [Run now]
 | Empty history | The history card states the task has no runs |
 | No transcript | The run content card states the run stored no transcript |
 | Read failure | The card reports the failure instead of showing an empty pane |
+| Empty task list | Loaded, zero tasks, no error, no editor open: the empty panel plus a "Start from a template" heading and three template cards in a three-column grid (one column below 720px) |
+| Error with empty list | The error panel shows; template cards are not rendered |
+| Template opened | The create form opens prefilled with the template's title, instruction, cadence and schedule; project, permission, model and conversation mode keep their defaults; nothing is saved until Save task |
 
 ### 20A.4 Interaction
 
@@ -4943,6 +4963,19 @@ TASKS (2)                     │ Nightly dependency check   [Enabled] [Run now]
   Otherwise open a new conversation; never resume an older matching run.
 - The task form owns the page while it is open: the task column and the task
   page are not rendered, so the draft never competes with the page it came from.
+- When the loaded task list is empty, three template cards sit beneath the empty
+  panel. Each card is one `<button type="button">` with the template title,
+  a cadence line generated from the template's own cadence and schedule
+  (`Weekly · 22:00` style), a description clamped to three lines, and a
+  `Use →` hint; hover uses the tile hover fill, `:focus-visible` shows the
+  accent focus ring, and only the background transitions.
+- Activating a template (click, Enter or Space) opens the create form with the
+  template's title, instruction, cadence and schedule (hour, minute, weekdays)
+  prefilled and focus on the title; the form remounts per template so the
+  prefilled values follow the clicked card. No task is created until Save task,
+  and project, permission, model and conversation mode keep their existing
+  defaults. The cards are not rendered while loading, after a failed load, when
+  any task exists, or while the editor is open.
 - An interval task states a count with a minute or hour unit (5 minutes to 24
   hours, stored as minutes, refused outside that range). The value rides along
   with every armed cadence, so switching between a calendar and an interval
