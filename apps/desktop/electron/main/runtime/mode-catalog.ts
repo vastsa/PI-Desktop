@@ -22,9 +22,12 @@ import { readdir } from "node:fs/promises";
 import { modeEnablement } from "./mode-enablement";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   builtinModeSource,
   loadModeDefinitions,
+  parseUserModeDocument,
+  readModeBundleReferences,
   type UserModeDocument,
 } from "@pi-desktop/agent-runtime";
 import {
@@ -34,6 +37,7 @@ import {
   MODE_LIMITS,
   type LegacyModeCompatibility,
   type BuiltinOverrideInfo,
+  isAgentLikeMode,
   isModeId,
   type ModeBundleContents,
   type ModeCatalog,
@@ -203,6 +207,7 @@ export function createModeCatalogService(options: {
         return {
           entry: { ...recipe.entry, ...(recipe.definition?.source === "builtin" ? { readOnly: true as const } : {}) },
           diagnostics: recipe.diagnostics,
+          reserved: recipe.reserved,
         };
       } catch (error) {
         if (!(error instanceof ModeBundleRecoveryError)) throw error;
@@ -223,6 +228,9 @@ export function createModeCatalogService(options: {
         }),
       };
     }));
+    for (const item of entries) {
+      if (item.reserved) modes.push({ ...item.reserved, enabled: false });
+    }
     return {
       catalog: { modes, diagnostics, directory: dir },
       definitions,
@@ -271,6 +279,11 @@ export function createModeCatalogService(options: {
   ): Promise<{ modeDir: string; known: boolean; occupiedBy?: string }> {
     const { catalog } = await (rescan ? refreshLoaded() : current());
     if (isBuiltinId(id)) {
+      const conflict = catalog.modes.find(entry => entry.reserved && entry.filePath && dirname(entry.filePath) === join(dir, id));
+      if (conflict) {
+        const diagnostic = catalog.diagnostics.find(item => item.filePath === conflict.filePath);
+        throw modeError("MODE_DEFINITION_INVALID", diagnostic?.errors[0] ?? `Reserved mode directory: ${id}`);
+      }
       // A builtin's override always lives in the folder named after it.
       const builtin = catalog.modes.find((entry) => entry.id === id && entry.source === "builtin");
       return { modeDir: join(dir, id), known: builtin?.customized === true };
@@ -486,6 +499,25 @@ export function createModeCatalogService(options: {
     /** Parsed definition, or undefined for an unknown or unavailable id. */
     definition: async (id: string): Promise<ModeDefinition | undefined> =>
       isManagedBuiltin(id) ? (await resolveBuiltin(id)).definition : (await current()).definitions.get(id),
+    async legacyPtcBundle(saved: ModeDefinition) {
+      if (!saved.bundle || !Array.isArray(saved.bundle.disabledSkills)) return undefined;
+      const matches = [];
+      for (const document of await readUserModeDocuments(dir)) {
+        if (!document.bundle?.source) continue;
+        const references = readModeBundleReferences(document.bundle.source);
+        if (!references.ok || references.frontmatter.builtinOverride !== undefined) continue;
+        const parsed = parseUserModeDocument(document, { source: "user", fallbackName: document.dirName });
+        if (!parsed.ok || parsed.definition.id !== "ptc" || !parsed.definition.bundle) continue;
+        const bundle = parsed.definition.bundle;
+        const expected = { ...parsed.definition, bundle: { ...bundle, disabledSkills: saved.bundle.disabledSkills } };
+        if (!isDeepStrictEqual(JSON.parse(JSON.stringify(expected)), saved)) continue;
+        matches.push({
+          bundle: { ...bundle, disabledSkills: [...new Set([...bundle.disabledSkills, ...saved.bundle.disabledSkills])] },
+          skillsDirectory: () => modeSkillsDirectory(join(dir, document.dirName), false),
+        });
+      }
+      return matches.length === 1 ? matches[0] : undefined;
+    },
     /**
      * Snapshot attached to `session.configure`. Agent and Plan keep their
      * builtin Host semantics and need none; every other mode must resolve.
@@ -493,7 +525,7 @@ export function createModeCatalogService(options: {
     async snapshotFor(mode: string): Promise<ModeDefinition | undefined> {
       await switches.assertEnabled(mode);
       const builtin = isManagedBuiltin(mode) ? await availableBuiltin(mode) : undefined;
-      if (mode === "agent" || mode === "plan") return undefined;
+      if (isAgentLikeMode(mode) || mode === "plan") return undefined;
       const definition = builtin?.definition ?? (await current()).definitions.get(mode);
       if (!definition) throw modeError("MODE_NOT_FOUND", `Mode "${mode}" is not available`);
       return definition;

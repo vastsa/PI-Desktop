@@ -27,13 +27,10 @@ export async function runPaletteCommand(commandId: string, composer?: {
       await toggleSessionFastMode();
       break;
     case "builtin.mode.agent":
+    case "builtin.mode.ptc":
     case "builtin.mode.plan":
     case "builtin.mode.goal": {
-      const mode: Mode = commandId.endsWith("plan")
-        ? "plan"
-        : commandId.endsWith("goal")
-          ? "goal"
-          : "agent";
+      const mode: Mode = commandId.slice("builtin.mode.".length);
       if (composer && (store.activeSessionId ?? null) !== composer.sessionId) return;
       if (!canInvokeMode(useModesStore.getState().catalog, mode)) throw new Error(i18n.t("modes.picker.unavailable"));
       const activeSession = store.activeSessionId

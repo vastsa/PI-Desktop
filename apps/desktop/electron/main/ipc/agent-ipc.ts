@@ -5,7 +5,7 @@ import type { AgentPromptResponse, ModeInterruptTarget } from "@pi-desktop/share
 import { isModeId, modePermissionFor, type ModeRunResult } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
 import { isAdmittedModePrompt, queuedModeSelection, isQueuedPlanInterlude, modeContinuationOrigin, modeDeferredResume, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
-import { isolateShippedResources, toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
+import { applyStageExecution, isolateShippedResources, toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
 import { markContinuationDispatch } from "../runtime/mode-continuation-retry";
 import { goalPromptMode, goalStartRequested } from "../runtime/goal-start";
 import { expandSlashInvocation, visionFromModelConfig, type ComposerTemplate } from "@pi-desktop/agent-runtime";
@@ -425,12 +425,12 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
-    if (queued && !session.remoteWorkspace) session = { ...session, mode: queued.queuedModeId };
+    const queuedModeId = session.remoteWorkspace ? undefined : queued?.queuedModeId;
     if (planInterlude && (session.remoteWorkspace || startGoal || sessionMessageId || voiceOrigin || rewritesHistory)) {
       throw Object.assign(new Error("Stage queue interlude is no longer available"), { errorCode: "MODE_CONTINUATION_SKIPPED" });
     }
     // Reject stale selections before regenerate can abort a turn or truncate its history.
-    if (!modeOrigin) await modeRuns.assertEnabled(goalPromptMode(session.mode ?? "agent", req.startGoal));
+    if (!modeOrigin) await modeRuns.assertEnabled(goalPromptMode(queuedModeId ?? session.mode ?? "agent", req.startGoal));
     if (background && (session.mode !== "agent" || settings.backgroundJobContinuationEnabled !== true || session.remoteWorkspace)) {
       throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
     }
@@ -520,6 +520,7 @@ export function registerAgentIpc({
       req.sessionId,
       session,
       settings,
+      queuedModeId ? { mode: queuedModeId } : undefined,
     );
     sidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
 
@@ -567,10 +568,11 @@ export function registerAgentIpc({
           ...(background ? { background: true } : {}),
           ...(deferredResume ? { deferredResume } : {}),
           startGoal: req.startGoal,
-          ...(queued ? { queuedStaged: queued.queuedStaged } : {}),
+          ...(queued ? { queuedModeId, queuedStaged: queued.queuedStaged } : {}),
           remoteWorkspace: Boolean(session.remoteWorkspace),
         });
         modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
+        if (preparedMode?.modeTurn) applyStageExecution(launch, preparedMode.definition, preparedMode.modeTurn.stageId);
         if (modeDefinition?.source === "builtin" && modeDefinition.composition) {
           isolateShippedResources(launch.sidecarParams);
         }
@@ -599,7 +601,7 @@ export function registerAgentIpc({
       try {
         const foundAgents = await resolvePromptAgentMentions({
           content: req.content,
-          mode: launch.sidecarParams?.mode,
+          mode: modeDefinition?.legacyPtc ? undefined : modeDefinition?.id ?? promptMode,
           bundleDelegation: !!modeDefinition?.bundle && modeDefinition.id === promptMode &&
             modePermissionFor(modeDefinition, preparedMode?.modeTurn?.stageId) === "agent",
           subagentNames: Array.isArray(launch.sidecarParams?.subagents)
@@ -625,7 +627,8 @@ export function registerAgentIpc({
             session.remoteWorkspace ? null : launch.projectPath ?? root,
             // The run's own definition wins over the session mode: a staged run
             // keeps offering the skills of the mode it is executing.
-            { remote: Boolean(session.remoteWorkspace), mode: modeDefinition?.id ?? promptMode },
+            { remote: Boolean(session.remoteWorkspace), mode: modeDefinition?.id ?? promptMode,
+              ...(session.mode === "ptc" ? { sessionId: req.sessionId } : {}) },
           );
           const command = commands.find((item) => item.name === commandName);
           const activeSkills = new Map(

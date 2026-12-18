@@ -4,7 +4,7 @@ For copyable recipes and migration steps, see the [Mode YAML authoring guide](..
 
 ## Built-in modes in local Desktop sessions
 
-By default, new local turns use shipped Agent, Plan, and Goal recipes with English
+By default, new local turns use shipped Agent, PTC, Plan, and Goal recipes with English
 prompts and descriptions. Agent finishes after a normal reply. Plan drafts
 read-only, then approval of the exact proposal revision starts implementation
 without a separate Start decision. Only the shipped Plan draft has a five-round
@@ -15,6 +15,12 @@ Goal continues within its budget until the `check:evidence`
 check passes. The default headings are `Objective`, `Acceptance criteria`, and
 `Evidence`. Goal keeps its claim when the input preference resets to Agent. None
 of these defaults changes tool permission policy or rewrites existing run snapshots.
+
+A stage may set `execution: direct` or `execution: ptc`. Omission preserves the
+existing tool policy. The shipped PTC recipe selects `ptc` on its work stage.
+Execution is frozen with the stage, not taken from the current picker. A new
+claim can change routing after settlement; appending input cannot. Script
+children remain subject to the stage and session permissions.
 
 ## Workflow rounds
 

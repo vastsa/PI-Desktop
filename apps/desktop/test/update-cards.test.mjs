@@ -158,7 +158,7 @@ test("the launch decision picks the newest release nobody has seen", () => {
   const first = content.nextUpdateCardRelease(registry, [], "en");
   assert.equal(first.id, registry[0].id, "the first launch shows the newest release");
   assert.equal(
-    content.nextUpdateCardRelease(registry, [first.id], "en"),
+    content.nextUpdateCardRelease(registry, registry.map((release) => release.id), "en"),
     null,
     "seen once means it never opens by itself again",
   );
@@ -207,8 +207,23 @@ test("a replay request is one id and one clear settles it", () => {
   assert.equal(cycles, 1, "one clear settles the request");
 });
 
-test("the stack ships eight cards in the order the release describes", () => {
-  const copy = content.resolveUpdateCards(newest, "en").copy;
+test("beta 5 follows beta 3 and replays the same five destinations in both languages", () => {
+  for (const language of ["en", "zh-CN"]) {
+    const release = content.nextUpdateCardRelease(content.RELEASE_UPDATE_CARDS, ["0.25.0-beta.3"], language);
+    assert.equal(release?.id, "0.25.0-beta.5");
+    const replay = content.updateCardRequestTarget(release.id, language);
+    assert.deepEqual(replay.copy.cards.map(({ id, action, credit }) => [id, action.target.tab ?? action.target.url, credit.label]), [
+      ["usage", "https://github.com/vastsa/PI-Desktop/pull/2949", "PR #2949"],
+      ["archive", "behavior", "PR #2972"],
+      ["context", "chat", "PR #2981"],
+      ["preview", "about", "PR #2855"],
+      ["cookies", "system", "PR #2155"],
+    ]);
+  }
+});
+
+test("beta 3 retains its eight cards in the original order", () => {
+  const copy = content.updateCardRequestTarget("0.25.0-beta.3", "en").copy;
   assert.deepEqual(
     copy.cards.map((card) => card.id),
     [
@@ -392,8 +407,8 @@ test("Settings → About lists versions and reopens the one that was clicked", a
   );
 });
 
-test("the shipped release carries every card the demo shows", () => {
-  const copy = content.resolveUpdateCards(newest, "en").copy;
+test("beta 3 carries every card the demo shows", () => {
+  const copy = content.updateCardRequestTarget("0.25.0-beta.3", "en").copy;
   const kinds = copy.cards.map((card) => card.preview);
   for (const kind of [
     "composer",

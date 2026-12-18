@@ -9,8 +9,8 @@ const { createRefreshCoordinator } = await import(
 const { createSessionSlice } = await import(
   "../src/stores/slices/session-slice.ts"
 );
+const { createSessionRuntime } = await import("../src/stores/runtime/session-runtime.ts");
 const { api } = await import("../src/lib/api.ts");
-const { createModeSelectionLock } = await import("../src/stores/runtime/mode-selection-lock.ts");
 
 function deferred() {
   let resolve;
@@ -135,31 +135,29 @@ function sessionHarness(t, initialSessions) {
   let state = {
     sessions: initialSessions,
     sessionMeta: {},
+    runningSessions: {},
+    pendingPlans: {},
     activeSessionId: "parent",
     workspace: { path: "/parent-project" },
     page: "chat",
     restoreProjects: (paths) => restoredPaths.push(paths),
   };
   t.mock.method(api, "listSessions", () => host.read());
-  const slice = createSessionSlice({
-    runtime: { modeSelectionLock: createModeSelectionLock() },
+  const access = {
     get: () => state,
     set: (update) => {
       const patch = typeof update === "function" ? update(state) : update;
       commits.push(patch);
       state = { ...state, ...patch };
     },
-    decorateSessions: (sessions, meta) =>
-      sessions.map((entry) => ({
-        ...entry,
-        pinned: meta[entry.id]?.pinned === true,
-      })),
-  });
+  };
+  const slice = createSessionSlice({ ...access, runtime: createSessionRuntime(access) });
   return {
     host,
     commits,
     restoredPaths,
     refresh: slice.refreshSessions,
+    configure: slice.configureActiveSession,
     get state() {
       return state;
     },
@@ -168,6 +166,19 @@ function sessionHarness(t, initialSessions) {
     },
   };
 }
+
+test("a palette refresh already in flight keeps the latest staged mode and fresh metadata", async context => {
+  const parent = session("parent");
+  const harness = sessionHarness(context, [parent]);
+  harness.updateState({ runningSessions: { parent: true } });
+  const refreshing = harness.refresh();
+  await harness.configure({ mode: "plan", thinkingLevel: "off" });
+  harness.host.requests[0].resolve({ sessions: [{ ...parent, title: "Renamed" }] });
+  await refreshing;
+  assert.equal(harness.state.sessions[0].mode, "agent");
+  assert.equal(harness.state.pendingSessionModes.parent, "plan");
+  assert.equal(harness.state.sessions[0].title, "Renamed");
+});
 
 test("coalesced session refresh commits once and makes worker navigation ready", async (t) => {
   const parent = session("parent", "/parent-project");

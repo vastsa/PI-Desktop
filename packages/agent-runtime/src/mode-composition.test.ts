@@ -425,7 +425,7 @@ describe("definition-local stage prompts", () => {
     expect(() => load(source(`{one: ${large.slice(1)}, two: x}`, "[one, two]"))).toThrow(`stages.work.prompt: larger than ${limit} bytes`);
   });
 
-  it.each(["agent", "plan", "goal"])("ships individually editable instructions for %s and its copy", (id) => {
+  it.each(["agent", "ptc", "plan", "goal"])("ships individually editable instructions for %s and its copy", (id) => {
     const shipped = loadModeDefinitions({ userDocuments: [], composedBuiltins: true }).definitions.find((d) => d.id === id);
     const yaml = builtinModeSource(id, true)!;
     expect(parseDocument(yaml).get("version")).toBe(3);
@@ -453,6 +453,27 @@ describe("definition-local stage prompts", () => {
 });
 
 describe("Host-to-runtime composition", () => {
+  it("validates execution on the shipped PTC snapshot and preserves routing on a renamed copy", async () => {
+    const shipped = loadModeDefinitions({ userDocuments: [], composedBuiltins: true }).definitions.find(d => d.id === "ptc")!;
+    expect(shipped.stages).toMatchObject([{ id: "work", permission: "agent", execution: "ptc" }]);
+    expect(parseModeLaunchParams({ mode: "ptc", modeDefinition: shipped }).modeDefinition).toEqual(shipped);
+    expect(() => parseModeLaunchParams({ mode: "ptc", modeDefinition: {
+      ...shipped, stages: [{ ...shipped.stages[0], execution: "shell" }],
+    } })).toThrow("execution");
+    const copy = load(renameModeBundle(builtinModeSource("ptc", true)!, "my-script"));
+    const state = new RuntimeModeState(copy.id, copy);
+    expect(state.usesPtc()).toBe(false);
+    await state.beginTurn({ runId: "r", stageId: "work", origin: "user", enteredStage: true, input: "Inspect", artifactPaths: {} },
+      async () => ({ status: "missing" }));
+    expect(state.usesPtc()).toBe(true);
+    expect(state.offersAgentModeOnlyTools()).toBe(false);
+    expect(state.instructions()).toContain("Programmatic Tool Calling");
+    const signal = state.scriptSignal;
+    state.clearTurn();
+    expect(signal.aborted).toBe(true);
+    expect(state.usesPtc()).toBe(false);
+  });
+
   const { bundle: _bundle, ...definition } = load(plan);
   const launch = parseModeLaunchParams({ mode: definition.id, modeDefinition: definition });
   const budget = { roundsCompleted: 2, tokensUsed: 100, maxTurns: 20, maxTokens: null };

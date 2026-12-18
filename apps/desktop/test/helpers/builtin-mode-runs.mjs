@@ -1,4 +1,4 @@
-/** Mode service boundary for pre-existing Agent/Plan IPC fixtures.
+/** Mode service boundary for simple builtin IPC fixtures.
  * Staged-mode dispatch is covered by mode-runs-main.test.mjs.
  */
 export const builtinModeRuns = {
@@ -6,12 +6,12 @@ export const builtinModeRuns = {
   async queueSelection(_sessionId, queuedModeId) { return { queuedModeId, queuedStaged: false }; },
   async hasPendingDecision() { return false; },
   async definitionForPrompt(id) {
-    if (id !== "agent" && id !== "plan") throw new Error(`Unsupported fixture mode: ${id}`);
+    if (!["agent", "ptc", "plan"].includes(id)) throw new Error(`Unsupported fixture mode: ${id}`);
     return undefined;
   },
   async canContinue() { return false; },
   async prepareTurn({ sessionMode }) {
-    if (sessionMode !== "agent" && sessionMode !== "plan") {
+    if (!["agent", "ptc", "plan"].includes(sessionMode)) {
       throw new Error(`Unsupported fixture mode: ${sessionMode}`);
     }
     return undefined;

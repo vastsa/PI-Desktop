@@ -1,11 +1,11 @@
-# 04. Data Storage (Schema v44)
+# 04. Data Storage (Schema v45)
 
-Rust host-core targets SQLite schema **v44** (`PRAGMA user_version = 44`),
+Rust host-core targets SQLite schema **v45** (`PRAGMA user_version = 45`),
 and the shared TypeScript schema constant mirrors it. The storage version is
 independent of the IPC protocol version and the JSONL transcript format.
 Schema v37 is a historical input, not the current target: official and
-composed-mode builds used v37, v38 and v39 for different layouts. The current Host
-reconciles the actual tables, columns, and indexes before committing v44
+composed-mode builds used v37 through v40 for different layouts. The current Host
+reconciles the actual tables, columns, and indexes before committing v45
 (see [Schema migration history](#schema-migration-history)).
 
 ### Project path aliases (#2148)
@@ -497,7 +497,7 @@ PRAGMA trusted_schema = ON;       -- required by the FTS triggers (§4.8); the D
 PRAGMA auto_vacuum = INCREMENTAL; -- set at creation, before any table
 ```
 
-- `PRAGMA user_version` is the schema authority; the current target is `44`.
+- `PRAGMA user_version` is the schema authority; the current target is `45`.
   The v1 `meta` table is gone.
 - host-core is the **single writer**; statements use `prepare_cached`; every
   multi-row write runs in one transaction.
@@ -891,9 +891,9 @@ CREATE INDEX idx_session_import_origins_plugin
   Relocating the data directory before forking must retain those child copies.
   Cleanup and copying refuse redirected visualization base/session directories.
 
-### 4.5a Derived context strategy cache (official v39, integrated v44)
+### 4.5a Derived context strategy cache (official v39, integrated v45)
 
-The global choice lives only in the `app` settings blob. The v44 migration
+The global choice lives only in the `app` settings blob. The v45 migration
 preserves an existing official cache and otherwise creates the empty
 `context_strategy_cache` table and invalidation triggers without modifying
 transcripts. Its key is `(session_id, plugin_id, strategy_id, api_version)`;
@@ -1021,8 +1021,9 @@ CREATE INDEX idx_plan_approvals_execution_id
 `plan_json` is the exact Markdown snapshot kept for the approval/execution
 record; it is not a canonical wrapper. `title` and `question` are separate
 structured fields. Each artifact file is immutable and unique, so a later
-Plan/Goal turn creates a new complete snapshot/approval row and never replaces an
-earlier file. Hash and byte size authenticate the file before approval, but the
+Plan submission creates a new snapshot/approval row and never replaces an
+earlier file. Goal rows here are legacy records, not the current staged runs.
+Hash and byte size authenticate the file before approval, but the
 approval UI may simply open the relative path.
 
 Approval changes `status` to `approved`, sets `execution_id` and
@@ -1629,14 +1630,21 @@ legacy `off` behavior; no database migration is required.
 Scheduled task `config_json.mode` is a durable operating-mode value. There is
 intentionally no physical `scheduled_tasks.mode` column. The v7→v8
 and v9/v10→v11 migration paths map legacy `chat` values to `plan`; new scheduled
-tasks default to `agent`, and create/update/import normalize the same values.
-The top-level wire `ScheduledTask.mode` is only a normalized projection of this
-JSON value.
+tasks default to `agent`. Create and update accept explicit `ptc`. Importing
+the old Electron JSON file after upgrade keeps the prior Agent fallback for
+`ptc` in `mode` or `operatingMode`, including serialized task configuration.
+The top-level wire `ScheduledTask.mode` is a normalized projection of this
+JSON value. Manual and automatic dispatch use that mode for the run session.
+With `sessionMode: "reuse"`, check only the most recent run. Its session must
+still exist, belong to the same project and match the task's built-in mode.
+A saved custom `ptc` snapshot or open legacy `ptc` run cannot serve as built-in
+PTC. If reuse fails, open a fresh conversation without reconfiguring the old
+one or searching older runs for a match.
 A scheduled or unattended run whose mode is a contract mode (Plan or Goal) is
 explicitly rejected before provider work, `.pi/<kind>/*.md` creation, approval,
 or queue insertion with `PLAN_REQUIRES_INTERACTIVE_SESSION` — one shared code
 for both kinds. It cannot display an approval card or auto-approve a proposal in
-the background. The user must explicitly switch the task/session to Agent before
+the background. The user must explicitly switch the task/session to Agent or PTC before
 an unattended run can execute.
 
 ### 4.12 secrets_meta
@@ -1928,18 +1936,18 @@ limit, may exceed the targets. No cache eviction changes durable history.
 
 ## 7. Versioning, legacy reset, and migration safety
 
-- Fresh databases initialize the complete v44 schema in one transaction, with
+- Fresh databases initialize the complete v45 schema in one transaction, with
   no migration backup. A database with tables but no version is refused, as
   is a database newer than this Host supports.
 - **v7 was a breaking reset (D119), not an in-place migration.** Opening a
   database stamped 1–6 attempts a WAL checkpoint, archives it as
   `pi.sqlite.v6.bak`, removes leftover `-wal`/`-shm` siblings, and now
-  initializes a fresh v44 database. Sessions, providers, and settings from the
+  initializes a fresh v45 database. Sessions, providers, and settings from the
   old database are not imported. Preserve a separate copy of the complete old
   profile before opening it in a newer Host if manual recovery may be needed.
 - Supported versions v7–v35 follow the historical in-place steps before the
   current upgrade. See [Schema migration history](#schema-migration-history) for
-  supported inputs v36–v43 and their route to v44.
+  supported inputs v36–v44 and their route to v45.
 - **Schema v7 first reaches v8, then uses the guarded path.** The v7→v8
   migration is followed by the same guarded v8→v15 migration; schema-v9 and
   schema-v10 databases take the same guarded path and receive an exact readable
@@ -2026,6 +2034,32 @@ limit, may exceed the targets. No cache eviction changes durable history.
   multiple completion receipts to share one turn. Migration backs up v35 and
   registers existing receipts as singletons without rewriting transcript text,
   changing queue identities, or replaying settled work.
+- **Schema v38** creates or repairs `session_goal_state` on v36 and v37,
+  including the acceptance revision and per-run usage baselines. The retired
+  `session_goals` history remains separate.
+- **Schema v39** adds the derived context strategy cache and invalidation
+  triggers (§4.5a), keeping `pi.sqlite.v38.bak` before the upgrade.
+- **Official schema v40** reserves `ptc` for programmatic tool calling. After a verified
+  `pi.sqlite.v39.bak`, restore a missing session snapshot reference from an open
+  `ptc` run where possible. Preserve matching `ptc` snapshots and their policy.
+  In the same transaction, change other pre-existing `ptc` sessions to `plan` and
+  clear their unusable references. For a snapshot with `returnTo: "ptc"`, store
+  a new content-addressed copy with `returnTo: "plan"` and rebind the sessions
+  and open runs that reference it. Preserve original rows and closed runs.
+  Validate the source and replacement, including their content hashes and the
+  256 KiB limit. If either is unusable, stop only open runs referencing that
+  source with `MODE_SNAPSHOT_INVALID`. Clear claims, gates and running clocks
+  without charging offline time, and pause a linked active Goal. Move sessions
+  still using that definition to Plan, not sessions that have switched away.
+  Log counts without snapshot contents. SQLite and backup errors are fatal.
+  An unsupported `app.defaultMode` of `ptc` keeps its prior Agent fallback.
+  In `scheduled_tasks.config_json`, replace an
+  effective top-level `ptc` with its old fallback `agent` (`mode` takes precedence
+  over `operatingMode`). Do not rewrite malformed configurations, nested fields
+  or unrelated tasks. Leave supported defaults, other modes, transcripts
+  and timestamps intact. On failure retain v39. Do not repeat this step on
+  reopen: new builtin PTC rows deliberately have no snapshot. Older binaries
+  reject v40; [rollback requires an earlier profile](../../guide/ptc.md#upgrading-and-going-back).
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded
@@ -2140,8 +2174,8 @@ columns for anything the host filters, joins, sums, or indexes.
     defaulting to `plan`, and malformed app settings/scheduled config,
     invalid modes, or invalid default shells fail closed with the pre-migration
     schema intact
-17. SubmitPlan and SubmitGoal write exact Markdown bytes to a unique
-    `.pi/plan/*.md` or `.pi/goal/*.md` file
+17. SubmitPlan writes exact Markdown bytes to a unique `.pi/plan/*.md` file.
+    Both new Plan and historical `.pi/goal/*.md` artifacts are recorded
     with SHA-256 and size; title/question stay structured and renderer reload
     retains only the pending row and original absolute deadline
 18. Full process restart marks pending/queued/running approval rows interrupted,
@@ -2441,9 +2475,9 @@ deleting application data or manually lowering the version marker.
 ### Schema migration history
 
 The versions below identify when features appeared. They are **not** a chain of
-intermediate stamps written by the current Host. For input v36–v40, the Host
+intermediate stamps written by the current Host. For input v36–v44, the Host
 backs up the schema it actually opened, reconciles both Goal and workflow
-layouts by inspecting the schema, and commits directly to v44 in one transaction.
+layouts by inspecting the schema, and commits directly to v45 in one transaction.
 Input v41 also needs stage accounting, gate progress and nesting; v42 needs
 nesting. All paths through v43 ensure the context cache and its triggers exist.
 
@@ -2498,10 +2532,13 @@ nesting. All paths through v43 ensure the context cache and its triggers exist.
 2. **v44 — unified context and workflow storage.** Preserve the official v39
    cache and add missing workflow structures; upgrade composed databases through
    v43 without resetting run ownership, budgets, or queued selections.
+3. **v45 — PTC and composed workflows.** Official v40 already migrated PTC;
+   preserve its builtin sessions. Composed v40–v44 still need the legacy PTC
+   safeguards. Identify the layout before adding missing workflow structures.
 
 #### Migration backups and rollback
 
-Before changing a v36–v43 database, the Host requires a successful truncating
+Before changing a v36–v44 database, the Host requires a successful truncating
 WAL checkpoint, copies the database to a sibling temporary file, verifies the
 source `user_version` and SQLite `integrity_check` on that copy, and installs
 it as `pi.sqlite.v<source>.bak`. A busy WAL or backup failure stops the upgrade.

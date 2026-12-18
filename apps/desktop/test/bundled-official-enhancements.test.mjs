@@ -93,10 +93,22 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   await invoke("memory.settings", { partial: { enabled: true, aiWriteEnabled: true } });
   const memory = findMemory();
   assert.ok(memory);
+  const { default: registerPolicy } = await import("../resources/plugins/pi.official-enhancements/agent/memory-policy.mjs");
+  const handlers = new Map();
+  registerPolicy({
+    on: (event, handler) => handlers.set(event, handler),
+    getAllTools: () => runtime.getTools().map((tool) => ({ name: tool.fullName })),
+  });
+  const guidance = (mode) => handlers.get("before_agent_start")({ mode, systemPrompt: "Base" })?.systemPrompt;
+  assert.match(guidance("agent"), /## Save/);
+  assert.match(guidance("ptc"), /## Save/);
+  assert.match(guidance("ptc"), /ToolSearch.*codemode.*tools\.plugin_pi_official_enhancements_memory/);
+  assert.doesNotMatch(guidance("agent"), /codemode/);
   const ctx = { sessionId: "session-1", mode: "agent" };
   const savedFact = await memory.execute({ action: "save", scope: "user", content: "Use pnpm" }, ctx);
   const deletion = { action: "delete", scope: "user", id: savedFact.memory.id, expectedRevision: 1 };
   for (const mode of ["plan", "goal"]) {
+    assert.doesNotMatch(guidance(mode), /## Save/);
     const result = await memory.execute({ action: "recall", query: "pnpm" }, { ...ctx, mode });
     assert.equal(result.memories[0].content, "Use pnpm");
     await assert.rejects(memory.execute(deletion, { ...ctx, mode }), { code: "PERMISSION_DENIED" });
@@ -105,6 +117,7 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   assert.equal((await invoke("memory.state")).entries.length, 0);
   await invoke("memory.settings", { partial: { enabled: false } });
   assert.equal(findMemory(), undefined);
+  assert.equal(guidance("ptc"), undefined);
   await assert.rejects(memory.execute({ action: "recall" }, { sessionId: "session-1" }));
   await assert.rejects(transform(), { code: "ENHANCEMENT_DISABLED" });
   assert.equal((await invoke("enhancements.testModel")).code, "ENHANCEMENT_DISABLED");

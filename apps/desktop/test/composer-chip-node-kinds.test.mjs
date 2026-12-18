@@ -32,6 +32,33 @@ const reference = (overrides = {}) => ({
   ...overrides,
 });
 
+test("mixed chip selections paste as independent references without exposing paths", async () => {
+  const { copyChipSelection, pasteChipSelection } = await import("../src/features/chat/composer/chip-clipboard.ts");
+  const data = new Map();
+  const clipboard = { setData: (key, value) => data.set(key, value), getData: key => data.get(key) ?? "" };
+  const source = reference({ id: "original", token: "\ue123", lineRange: { start: 2, end: 4 } });
+  const image = reference({ token: "\ue124", kind: "image", name: "photo.png", path: "/private/photo.png" });
+  const text = `前${source.token}\n${image.token}后`;
+  const copied = copyChipSelection(clipboard, text, [image, source]);
+  assert.equal(data.get("text/plain"), "前editor.ts (2:4)\nphoto.png后");
+  assert.doesNotMatch([...data.values()].join(""), /private|repo|[\ue000-\uf8ff]/);
+  const pasted = pasteChipSelection(clipboard, copied, text, [source, image], { start: 1, end: text.length });
+  assert.deepEqual(pasted.references.map(item => item.path), [source.path, image.path]);
+  const [first, second] = pasted.references;
+  assert.notEqual(first.id, source.id);
+  assert.notEqual(first.token, source.token);
+  assert.deepEqual(first.lineRange, source.lineRange);
+  assert.equal(pasted.text, `前前${first.token}\n${second.token}后`);
+  assert.equal(pasted.caret, pasted.text.length);
+  const prepend = pasteChipSelection(clipboard, copied, text, [source, image], { start: 0, end: 0 });
+  assert.deepEqual(prepend.references.slice(2), [source, image]);
+  assert.equal(new Set(prepend.references.map(item => item.token)).size, 4);
+  assert.equal(pasteChipSelection(clipboard, null, text, [], { start: 0, end: 0 }), null);
+  data.set("text/plain", "unrelated");
+  assert.equal(pasteChipSelection(clipboard, copied, text, [], { start: 0, end: 0 }), null);
+  assert.equal(copyChipSelection(clipboard, "plain", [source]), null);
+});
+
 test("draft nodes classify into the fixed type families", () => {
   assert.equal(chipKind(reference()), "code");
   assert.equal(chipKind(reference({ path: "/repo/README.md", name: "README.md" })), "file");
@@ -342,7 +369,7 @@ test("the badge, the range suffix and reduced motion are part of the tag", () =>
 test("sent-message chips classify and badge through the shared rules", () => {
   assert.match(
     shared,
-    /import \{ chatNodeKind, chatNodeMonogram, type ChatNodeKind \} from "\.\.\/\.\.\/\.\.\/lib\/chat-node-kind";/,
+    /import \{ chatNodeKind, chatNodeMonogram, localFileLabel, type ChatNodeKind \} from "\.\.\/\.\.\/\.\.\/lib\/chat-node-kind";/,
   );
   assert.match(shared, /const family = chatNodeKind\(\{ kind, name, mimeType \}\);/);
   assert.match(shared, /const monogram = chatNodeMonogram\(family, name\);/);
@@ -350,11 +377,8 @@ test("sent-message chips classify and badge through the shared rules", () => {
   assert.match(shared, /data-mono=\{monogram \?\? undefined\}/);
   assert.match(shared, /\{monogram \? null : <Icon size=\{13\} \/>\}/);
   assert.match(shared, /data-kind="session"/);
-  // The message-scale monogram rule now has a renderer behind it.
-  assert.match(
-    messagesStyles,
-    /\.message-row \.composer-chip-icon\[data-mono\] \{[^}]*font-size: var\(--text-3xs\);/,
-  );
+  assert.match(composerStyles, /\.composer-chip \{[^}]*margin: 0 4px;[^}]*user-select: all;/);
+  assert.doesNotMatch(messagesStyles, /\.message-row(?:\.user)? \.composer-chip[^{}]*\{[^}]*(?:font:|font-size:|height:|vertical-align:)/);
 });
 
 test("folder references paint the folder hue on their card", () => {

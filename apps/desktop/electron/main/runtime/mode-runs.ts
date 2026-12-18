@@ -1,3 +1,4 @@
+import { isAgentLikeMode } from "@pi-desktop/shared";
 /**
  * Electron main coordination for staged mode runs (ADR mode-definitions).
  *
@@ -31,6 +32,7 @@ import { createContinuationScheduler, ownsContinuation } from "./mode-continuati
 import { hasModeStageTransition } from "@pi-desktop/shared";
 import type { ModeCatalogService } from "./mode-catalog";
 import { goalPromptMode } from "./goal-start";
+import { hasSavedPtcMode } from "./legacy-ptc";
 import { toSidecarModeDefinition, type SidecarModeDefinition } from "./mode-sidecar-definition";
 
 type HostCaller = { call<T = unknown>(method: string, params?: unknown): Promise<T> };
@@ -40,7 +42,7 @@ type ModeSettleReturnResult = { pending: string | null; applied: string | null }
 
 /** Builtins whose Host semantics need no snapshot. */
 function isPlainMode(mode: string): boolean {
-  return mode === "agent" || mode === "plan";
+  return isAgentLikeMode(mode) || mode === "plan";
 }
 
 /** Model-facing content of a Host-started turn. It is never persisted as a
@@ -139,7 +141,7 @@ export function createModeRunCoordinator(deps: {
   isQuitting: () => boolean;
 }) {
   /** Durable turn id → the run it holds a claim on. */
-  const turnRuns = new Map<string, TurnClaim>();
+  const turnRuns = new Map<string, TurnClaim & { returnTo: string }>();
   const drain = createInterruptDrain(deps);
   const scheduler = createContinuationScheduler({
     getHost: deps.getHost, isQuitting: deps.isQuitting,
@@ -211,7 +213,8 @@ export function createModeRunCoordinator(deps: {
 
   return {
     observeClaimTransfer(sessionId: string, turnId: string, runId: string): void {
-      if (turnRuns.get(turnId)?.sessionId === sessionId) turnRuns.set(turnId, { sessionId, runId });
+      const claim = turnRuns.get(turnId);
+      if (claim?.sessionId === sessionId) turnRuns.set(turnId, { ...claim, runId });
     },
     assertEnabled: (id: string) => deps.catalog.assertEnabled(id),
     async hasPendingDecision(sessionId: string): Promise<boolean> {
@@ -225,7 +228,7 @@ export function createModeRunCoordinator(deps: {
       // Agent and Plan use the runtime's builtin instructions unless the user
       // overrides them; the Host never needs a snapshot for either.
       if (isPlainMode(modeId)) return definition?.source === "user" ? definition : undefined;
-      if (!definition && modeId !== "agent" && modeId !== "plan") {
+      if (!definition) {
         throw Object.assign(new Error("Mode is not available"), { errorCode: "MODE_NOT_FOUND" });
       }
       return definition;
@@ -297,9 +300,10 @@ export function createModeRunCoordinator(deps: {
       remoteWorkspace?: boolean;
       deferredResume?: DeferredModeResume;
       background?: boolean;
+      queuedModeId?: string;
       queuedStaged?: boolean;
     }): Promise<PreparedModeTurn | undefined> {
-      const sessionMode = goalPromptMode(input.sessionMode, input.startGoal);
+      const sessionMode = goalPromptMode(input.queuedModeId ?? input.sessionMode, input.startGoal);
       // Host-origin continuations own an existing snapshot. Only new user input is gated.
       if (input.origin === "user") await deps.catalog.assertEnabled(sessionMode);
       const newGoal = input.origin === "user" && (input.startGoal === true || (input.startGoal === undefined && sessionMode === "goal"));
@@ -307,9 +311,13 @@ export function createModeRunCoordinator(deps: {
       const local = plain && !input.remoteWorkspace ? await deps.catalog.definition(sessionMode) : undefined;
       const composedBuiltin = local?.source === "builtin" && local.composition !== undefined;
       const simpleInput = plain && input.origin === "user" && !newGoal && !composedBuiltin;
-      if (simpleInput && !local) return undefined;
+      if (simpleInput && !local && sessionMode !== "ptc") return undefined;
       const hostCaller = host();
-      const { run, hasStageTransition } = await hostCaller.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
+      const { run, hasStageTransition, ptcSnapshot } = await hostCaller.call<ModeRunResult>("modes.get", {
+        sessionId: input.sessionId,
+        ...(sessionMode === "ptc" && input.sessionMode === "ptc" ? { includePtcSnapshot: true } : {}),
+      });
+      const legacyPtc = sessionMode === "ptc" && hasSavedPtcMode({ run, ptcSnapshot });
       if (input.origin !== "user" && !ownsContinuation(run)) {
         throw Object.assign(new Error("Continuation expired"), { errorCode: "MODE_CONTINUATION_SKIPPED" });
       }
@@ -326,15 +334,18 @@ export function createModeRunCoordinator(deps: {
         throw Object.assign(new Error("The workflow is waiting for a decision"), { errorCode: "MODE_CLAIM_REJECTED" });
       }
       // An existing composed draft owns the next input even after a source change.
-      if (simpleInput && local && !(run?.composition && run.modeId === sessionMode)) {
-        return local.source === "user" ? { definition: local } : undefined;
+      if (legacyPtc && ptcSnapshot && run?.modeId !== "ptc" && input.origin === "user" && !ptcSnapshot.stages.length) {
+        return { definition: { ...ptcSnapshot, legacyPtc: true } };
+      }
+      if (simpleInput && !legacyPtc && !(run?.composition && run.modeId === sessionMode)) {
+        return local?.source === "user" ? { definition: local } : undefined;
       }
       const continuesFrozenRun = input.origin !== "user"
         && Boolean(run?.composition || (run?.modeId === "goal" && sessionMode === "agent"));
       let selected: ModeDefinition | undefined;
       let claim: ModeClaimResult;
       const fromQueue = input.queuedStaged !== undefined;
-      const candidate = input.origin === "user" && !input.remoteWorkspace &&
+      const candidate = !legacyPtc && input.origin === "user" && !input.remoteWorkspace &&
         (fromQueue || (run && (run.modeId !== sessionMode || run.nestedKind || newGoal)))
         ? local ?? await deps.catalog.definition(sessionMode) : undefined;
       const staged = Boolean(candidate?.composition && hasModeStageTransition(candidate));
@@ -365,8 +376,8 @@ export function createModeRunCoordinator(deps: {
         });
       } else if (!run || (composedBuiltin && sessionMode === "plan" && input.origin === "user" &&
         run.modeId === "goal" && run.state === "paused" && !run.activeTurnId)) {
-        selected = composedBuiltin ? local : await this.definitionForPrompt(sessionMode);
-        if (plain && !composedBuiltin) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
+        selected = ptcSnapshot ?? (composedBuiltin ? local : await this.definitionForPrompt(sessionMode));
+        if (plain && !composedBuiltin && !legacyPtc) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
         if (!selected || selected.stages.length === 0) {
           if (input.origin !== "user") throw Object.assign(new Error("mode run is not staged"), { errorCode: "MODE_NOT_STAGED" });
           return selected ? { definition: selected } : undefined;
@@ -376,10 +387,10 @@ export function createModeRunCoordinator(deps: {
           sessionId: input.sessionId,
           input: input.content,
           turnId: input.turnId,
-          ...(composedBuiltin ? { modeSnapshot: selected } : {}),
+          ...(composedBuiltin && !legacyPtc ? { modeSnapshot: selected } : {}),
         });
       } else if (run.modeId !== sessionMode && !continuesFrozenRun) {
-        if (input.origin !== "user" || candidate?.composition || (composedBuiltin && sessionMode === "plan")) {
+        if (legacyPtc || input.origin !== "user" || candidate?.composition || (composedBuiltin && sessionMode === "plan")) {
           throw Object.assign(new Error("mode run belongs to another mode"), { errorCode: "MODE_RUN_ACTIVE" });
         }
         return undefined;
@@ -393,15 +404,15 @@ export function createModeRunCoordinator(deps: {
         });
       }
       if (!claim.claimed || !claim.run) {
-        if (input.origin !== "user" || composedBuiltin || selected?.composition || run?.composition || claim.run?.composition) {
+        if (legacyPtc || input.origin !== "user" || composedBuiltin || selected?.composition || run?.composition || claim.run?.composition) {
           throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
         }
         return undefined;
       }
       if (boundary) stageBoundaries.delete(input.sessionId);
       returning.delete(input.sessionId);
-      turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id });
       const definition = claim.definition ?? selected;
+      turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id, returnTo: definition?.returnTo ?? "plan" });
       if (!definition) {
         await this.abandonTurn(input.sessionId, input.turnId);
         throw Object.assign(new Error("Mode run snapshot is unavailable"), { errorCode: "MODE_NOT_FOUND" });
@@ -410,7 +421,7 @@ export function createModeRunCoordinator(deps: {
       return {
         // The run executes the snapshot it started with; editing the file
         // during a run never changes it.
-        definition,
+        definition: legacyPtc ? { ...definition, legacyPtc: true } : definition,
         modeTurn: {
           runId: claim.run.id,
           stageId: claim.run.stageId,
@@ -540,8 +551,7 @@ export function createModeRunCoordinator(deps: {
         } else if (request.action === "remove") {
           // The session already returned to its return mode in the Host.
           await (async () => {
-            const definition = result.run ? await deps.catalog.definition(result.run.modeId) : undefined;
-            const returnTo = definition?.returnTo ?? "agent";
+            const { returnTo } = active[1];
             const returnDefinition = await deps.catalog.definition(returnTo);
             // A deleted return mode falls back to Agent, as settleReturn does.
             const mode = returnDefinition || isPlainMode(returnTo) ? returnTo : "agent";

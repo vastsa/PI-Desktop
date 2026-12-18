@@ -150,9 +150,11 @@ function readStage(
   resolveStage: Parameters<typeof readStageNext>[3], errors: Errors,
 ) {
   const stage = mapping(raw, at, [
-    "permission", "prompt", "inputs", "output", "guidance", "roundReplyFallback", "gates", "next", "objective", "budget",
+    "permission", "execution", "prompt", "inputs", "output", "guidance", "roundReplyFallback", "gates", "next", "objective", "budget",
   ], errors);
   if (stage.permission !== "work" && stage.permission !== "inspect") errors.push(`${at}.permission: expected work or inspect`);
+  const execution = choice(stage.execution, ["direct", "ptc"] as const) ? stage.execution : undefined;
+  if (stage.execution !== undefined && !execution) errors.push(`${at}.execution: expected direct or ptc`);
   const prompt = compilePrompt(stage.prompt, `${at}.prompt`, prompts, errors);
   const inputs = readInputs(stage.inputs, `${at}.inputs`, errors);
   const output = readOutputs(stage.output, `${at}.output`, errors);
@@ -169,7 +171,7 @@ function readStage(
     ...(objective !== undefined ? { objective } : {}), ...(budget ? { budget } : {}),
     ...readStageNext(stage.next, `${at}.next`, gateIds, resolveStage, errors),
   };
-  return { common: { permission: stage.permission === "inspect" ? "contract" : "agent", prompt }, exit, composition };
+  return { common: { permission: stage.permission === "inspect" ? "contract" : "agent", prompt }, execution, exit, composition };
 }
 
 function pathsOverlap(left: string, right: string): boolean {
@@ -326,7 +328,10 @@ export function parseComposedModeDefinition(raw: unknown, body: string, options:
       ...common.definition, version: COMPOSED_MODE_SNAPSHOT_VERSION, composition, artifacts: normalizedArtifacts, budget,
       stages: common.definition.stages.map((stage) => {
         const composed = stages.get(stage.id);
-        return composed ? { ...stage, exit: composed.exit, composition: composed.composition } : stage;
+        return composed ? {
+          ...stage, exit: composed.exit, composition: composed.composition,
+          ...(composed.execution ? { execution: composed.execution } : {}),
+        } : stage;
       }),
     },
   };

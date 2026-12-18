@@ -81,7 +81,7 @@ async function promptFixture({ unavailable = false, prepared, yamlDefinition, mo
 }
 
 test("a frozen shipped Goal cannot inherit a later legacy override's private resources", async () => {
-  const definition = { id: "goal", source: "builtin", composition: {} };
+  const definition = { id: "goal", source: "builtin", composition: {}, stages: [{ id: "work" }] };
   const resources = {
     pluginSkills: [{ id: "mode:goal/private" }, { id: "global" }],
     subagents: [{ name: "private", modeOwner: "goal", catalogMode: "goal" }, { name: "global" }],

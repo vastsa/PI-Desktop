@@ -108,7 +108,7 @@ export type ModeRun = {
   finishedAt?: string;
 };
 
-export type ModeRunResult = { run: ModeRun | null; hasStageTransition?: true };
+export type ModeRunResult = { run: ModeRun | null; hasStageTransition?: true; ptcSnapshot?: ModeDefinition };
 export type ModeOpenRunsResult = { runs: ModeRun[] };
 export type ModeControlResult = ModeSettleResult & { interruptTurnId?: string };
 

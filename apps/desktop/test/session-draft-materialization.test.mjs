@@ -60,6 +60,78 @@ function fixture(t) {
   return { get, set, runtime, coordination, gate, created: () => created };
 }
 
+for (const [mode, target] of [["ptc", "plan"], ["ptc", "custom"], ["agent", "ptc"]]) {
+  test(`running ${mode} defers a switch to ${target} without losing the pending model`, async context => {
+    const { get, set, coordination } = fixture(context);
+    const session = { id: "live", mode, modelId: "old", thinkingLevel: "high" };
+    set({ activeSessionId: session.id, sessions: [session], runningSessions: { live: true } });
+    const writes = [];
+    context.mock.method(api, "configureSession", async (id, config) => {
+      writes.push({ id, ...config });
+      return { session: { ...session, ...config } };
+    });
+    await get().configureActiveSession({ mode, modelId: "next", thinkingLevel: "high" });
+    context.mock.method(api, "listSessions", async () => ({ sessions: [{ ...session, supportsVision: true }] }));
+    await get().configureActiveSession({ mode: target, thinkingLevel: "off" });
+    await get().refreshSessions();
+    assert.equal(get().pendingSessionModes.live, target);
+    assert.equal(get().sessions[0].mode, mode);
+    assert.equal(get().sessions[0].modelId, "next");
+    assert.equal(get().sessions[0].supportsVision, undefined);
+    assert.equal(get().runningSessions.live, true);
+    assert.deepEqual(writes, []);
+    set({ runningSessions: { live: false } });
+    await coordination.flushPendingSessionConfiguration(session.id);
+    assert.deepEqual(writes, [{ id: session.id, mode: target, modelId: "next", thinkingLevel: "off" }]);
+    assert.equal(get().pendingSessionModes.live, undefined);
+    assert.equal(get().sessions[0].mode, target);
+  });
+}
+
+for (const [mode, target] of [["ptc", "agent"], ["agent", "ptc"]]) {
+  test(`preselecting ${target} queues that mode but Send now appends to ${mode}`, async t => {
+    const { useModesStore } = await import("../src/features/modes/modes-store.ts");
+    const original = useModesStore.getState();
+    t.after(() => useModesStore.setState(original));
+    const modes = [mode, target].map(id => ({ id, source: "builtin", enabled: true, available: true, stageCount: 1 }));
+    useModesStore.setState({ catalog: { modes, diagnostics: [] } });
+    const { get, set } = fixture(t);
+    set({ activeSessionId: "live", sessions: [{ id: "live", mode }], runningSessions: { live: true },
+      agentStatuses: { live: { currentTurnId: "turn" } } });
+    const queue = t.mock.method(api, "queuePrompt", async input => ({ ...input, id: "queued" }));
+    t.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
+    const steer = t.mock.method(api, "steer", async () => ({ accepted: true }));
+    await get().configureActiveSession({ mode: target, thinkingLevel: "off" });
+    assert.equal(await get().sendPrompt("later"), true);
+    assert.equal(queue.mock.calls[0].arguments[0].queuedModeId, target);
+    assert.equal(await get().steerPrompt("now"), true);
+    const append = steer.mock.calls[0].arguments[0];
+    assert.equal(append.expectedTurnId, "turn");
+    assert.equal("composerMode" in append, false);
+    assert.equal(get().sessions[0].mode, mode);
+    assert.equal(get().pendingSessionModes.live, target);
+  });
+}
+
+test("a list refresh does not project pending choices onto a restricted or idle session", async context => {
+  const { get, set } = fixture(context);
+  const session = { id: "live", mode: "agent", thinkingLevel: "off" };
+  set({ activeSessionId: session.id, sessions: [session], runningSessions: { live: true } });
+  const response = Promise.withResolvers();
+  context.mock.method(api, "listSessions", async () => response.promise);
+  const refreshing = get().refreshSessions();
+  await get().configureActiveSession({ mode: "plan", thinkingLevel: "high" });
+  response.resolve({ sessions: [{ ...session, capabilities: { canConfigureModel: false } }] });
+  await refreshing;
+  assert.equal(get().sessions[0].mode, "agent");
+  assert.equal(get().sessions[0].capabilities.canConfigureModel, false);
+  set({ runningSessions: {} });
+  api.listSessions.mock.mockImplementation(async () => ({ sessions: [session] }));
+  await get().refreshSessions();
+  assert.equal(get().sessions[0].mode, "agent");
+  assert.equal(get().sessions[0].thinkingLevel, "off");
+});
+
 test("first prompt during New Task creation uses the same durable row", async t => {
   const f = fixture(t);
   const creation = f.get().newSession({ projectPath: "/synthetic/project" });
@@ -128,6 +200,11 @@ test("sending a Goal returns only its input mode to Agent and keeps newer model 
   assert.equal(f.get().sessions[0].modelId, "new");
   assert.equal(f.get().runningSessions.goal, true);
   assert.equal(f.runtime.pendingSessionConfigurations.get("goal").permissionMode, "auto");
+  t.mock.method(api, "listSessions", async () => ({ sessions: [{ id: "goal", title: "Updated", mode: "goal", modelId: "old" }] }));
+  await f.get().refreshSessions();
+  assert.equal(f.get().sessions[0].title, "Updated");
+  assert.equal(f.get().sessions[0].mode, "agent");
+  assert.equal(f.get().sessions[0].modelId, "new");
 });
 
 test("a queued second Goal is explicit and resets the input, while rejected and newer selections remain", async t => {

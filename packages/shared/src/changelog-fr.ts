@@ -7,6 +7,7 @@ export const frEntries: ChangelogEntry[] = [
     highlights: [
       "Si vous aviez désactivé toutes les tâches planifiées dans les paramètres généraux, les tâches actives reprendront après la mise à jour. Les masquer dans la barre latérale ne les arrête pas. Mettez-les en pause individuellement.",
       "Choisissez la compression pi-desktop, le style Codex ou la stratégie d’un plugin de confiance pour toutes les conversations.",
+      "Choisissez PTC dans la zone de saisie ou tapez /ptc-mode pour regrouper les appels d’outils dans un script isolé. Chaque appel respecte vos autorisations.",
       "Survolez la consommation d’une réponse pour voir le cache, la sortie et les appels au modèle. Le panneau de contexte compare la dernière requête, le tour et la session.",
       "Dans Paramètres → Comportement, archivez automatiquement les sessions après 7, 14 ou 30 jours d’inactivité. Les longues listes de la barre latérale se mettent à jour plus efficacement.",
       "Si la fenêtre se fige, choisissez « Recharger l’interface » dans la boîte de dialogue ou le menu de la zone de notification sans interrompre les tâches en cours.",

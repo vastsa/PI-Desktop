@@ -225,14 +225,7 @@ impl Database {
             26 => {
                 migrate_v26_to_v27(&conn, path)?;
             }
-            27 => {}
-            28 => {}
-            29 => {}
-            30 => {}
-            31 => {}
-            32 => {}
-            33 => {}
-            34..=43 => {}
+            27..=44 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -333,7 +326,7 @@ impl Database {
             super::session_collaboration_migration::migrate_batches(&conn, path)?;
         }
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (36..=43).contains(&version) {
+        if (36..=44).contains(&version) {
             super::mode_goal_schema_migration::migrate(&conn, path, version)?;
         }
         let db = Self { conn, data_dir };

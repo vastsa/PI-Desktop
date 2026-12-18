@@ -393,7 +393,7 @@ window.modesProbe = async () => {
       const found = all('[role="menuitemradio"]');
       return found.some((item) => item.dataset.modeId === "sisyphus") && found;
     }, "Picker never loaded user modes");
-    result.pickerLabels = items.slice(0, 3).map((item) => item.textContent.trim());
+    result.pickerLabels = items.slice(0, 4).map((item) => item.textContent.trim());
     const broken = items.find((item) => item.dataset.modeId === "broken");
     result.unavailableReason = broken.title;
     result.unavailable = broken.getAttribute("aria-disabled");
@@ -482,7 +482,7 @@ window.modesProbe = async () => {
 
     show("settings");
     result.directory = (await waitFor(() => query('[data-testid="modes-directory"]'), "Settings list missing")).textContent;
-    result.catalogPresentation = ["agent", "plan", "goal", "sisyphus", "catalog-two", "catalog-simple", "catalog-empty"].map((id) => {
+    result.catalogPresentation = ["agent", "ptc", "plan", "goal", "sisyphus", "catalog-two", "catalog-simple", "catalog-empty"].map((id) => {
       const row = query('[data-mode-id="' + id + '"]');
       if (!row) throw new Error("Catalog row missing: " + id);
       const toggle = query('[role="switch"]', row.closest('[role="listitem"]'));
@@ -748,7 +748,7 @@ window.modesProbe = async () => {
 
     showCatalog();
     const beforeBuiltinReads = (await sent(IPC.invoke.modesRead)).length;
-    for (const id of ["agent", "plan", "goal"]) {
+    for (const id of ["agent", "ptc", "plan", "goal"]) {
       const row = await waitFor(() => query('[data-mode-id="' + id + '"]'), "Missing builtin " + id);
       if (row.closest('button') || !row.closest('[role="listitem"]').querySelector('[role="switch"]')) throw new Error("Builtin must have only a switch: " + id);
       click(row);
@@ -1195,6 +1195,7 @@ for (const [probe, title] of [
     await t.test("catalog badges reflect stage transitions and switches follow their rows", () => {
       assert.deepEqual(result.catalogPresentation, [
         { id: "agent", stagedLabel: false, toggleAfterRow: true },
+        { id: "ptc", stagedLabel: false, toggleAfterRow: true },
         { id: "plan", stagedLabel: true, toggleAfterRow: true },
         { id: "goal", stagedLabel: true, toggleAfterRow: true },
         { id: "sisyphus", stagedLabel: false, toggleAfterRow: true },
@@ -1205,7 +1206,7 @@ for (const [probe, title] of [
       assert.equal(result.switchKeptCatalogOpen, true);
     });
     await t.test("grouped tabs, user mode picker, run controls and legacy compatibility", () => {
-      assert.deepEqual(result.pickerLabels, ["Agent", "Plan", "Goal"]);
+      assert.deepEqual(result.pickerLabels, ["Agent", "PTC", "Plan", "Goal"]);
       assert.equal(result.unavailable, "true");
       assert.match(result.unavailableReason, /^Unavailable: .*invalid:/);
       assert.deepEqual(result.picks, ["sisyphus"]);

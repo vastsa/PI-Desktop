@@ -154,6 +154,7 @@ export function useComposerSubmit({
         const commandBody = dispatch.body;
         const isModeCommand =
           command.id === "builtin.mode.agent" ||
+          command.id === "builtin.mode.ptc" ||
           command.id === "builtin.mode.plan" ||
           command.id === "builtin.mode.goal";
         if (isModeCommand) {

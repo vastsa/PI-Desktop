@@ -200,7 +200,7 @@ export function createSessionSlice({
             ? { ...session, mode } : session;
         });
       }
-      const sessions = reconcileSessionList(incoming, state);
+      const sessions = reconcileSessionList(incoming, state, runtime);
       return sessions === state.sessions ? state : { sessions };
     });
     if (get().settings?.sessionAutoArchiveDays) get().scanSessionAutoArchive({ runningSessionIds: result.runningSessionIds });
@@ -901,11 +901,9 @@ export function createSessionSlice({
           draftConfiguration: {
             mode: config.mode,
             thinkingLevel: config.thinkingLevel,
-            providerId:
-              config.providerId ?? state.draftConfiguration?.providerId,
+            providerId: config.providerId ?? state.draftConfiguration?.providerId,
             modelId: config.modelId ?? state.draftConfiguration?.modelId,
-            permissionMode:
-              config.permissionMode ?? state.draftConfiguration?.permissionMode,
+            permissionMode: config.permissionMode ?? state.draftConfiguration?.permissionMode,
             fastMode: config.fastMode ?? state.draftConfiguration?.fastMode,
           },
         }));

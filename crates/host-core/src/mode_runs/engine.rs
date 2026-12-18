@@ -114,23 +114,36 @@ pub fn start(db: &Database, workspace: &Path, params: StartParams) -> Result<Cla
     start_with_snapshot(db, workspace, params, None, None, None, false)
 }
 
-/// Start a shipped Agent or Plan recipe without changing the stored input preference.
+/// Start a shipped Agent, PTC or Plan recipe without changing the input preference.
 pub fn start_builtin(
     db: &Database,
     workspace: &Path,
     params: StartParams,
     value: &Value,
 ) -> Result<ClaimResult> {
-    let (mode, _) = repository::session_mode_row(db.conn(), &params.session_id)?
+    let (mode, hash) = repository::session_mode_row(db.conn(), &params.session_id)?
         .ok_or_else(|| mode_error("MODE_SESSION_NOT_FOUND"))?;
-    if !matches!(mode.as_str(), "agent" | "plan") || value["source"] != "builtin" {
+    if !matches!(mode.as_str(), "agent" | "ptc" | "plan")
+        || (mode == "ptc" && hash.is_some())
+        || value["source"] != "builtin"
+    {
         return Err(mode_error("MODE_SNAPSHOT_INVALID"));
     }
     let selected = snapshot::validate(value, &mode)?;
     if selected.definition.composition.is_none() {
         return Err(mode_error("MODE_SNAPSHOT_INVALID"));
     }
-    start_with_snapshot(db, workspace, params, Some(selected), None, None, false)
+    // PTC, like Agent, is a persistent input preference. Its one-turn
+    // recipe must not switch the session (or a reused scheduled task) to Agent.
+    start_with_snapshot(
+        db,
+        workspace,
+        params,
+        Some(selected),
+        None,
+        None,
+        mode == "ptc",
+    )
 }
 
 pub(super) fn run_mode_selected(

@@ -8,8 +8,11 @@
  * acted on it as an instruction. These tests lock the three outcomes apart.
  */
 import assert from "node:assert/strict";
+import i18n from "i18next";
+import { en } from "@pi-desktop/i18n";
 import { register } from "node:module";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -25,6 +28,7 @@ const { parseSlashSubmission, resolveSlashDispatch } = await load(
   "../src/features/chat/composer/slash-dispatch.ts",
 );
 const { api } = await load("../src/lib/api.ts");
+const { runPaletteCommand } = await load("../src/lib/commands.ts");
 const { useAppStore } = await load("../src/stores/app-store.ts");
 const { useComposerSubmit } = await load("../src/features/chat/composer/hooks/useComposerSubmit.ts");
 const { useModesStore } = await load("../src/features/modes/modes-store.ts");
@@ -45,6 +49,111 @@ async function withCommandSource(replacement, body) {
 /** Point the store at a fresh workspace so the module-level TTL cache misses. */
 function useWorkspace(path) {
   useAppStore.setState({ workspace: { path } });
+}
+
+test("the slash menu cannot reuse a migrated ptc session's private skill in builtin PTC", async context => {
+  const initial = useAppStore.getState();
+  context.after(() => useAppStore.setState(initial));
+  useWorkspace("/ptc-scope");
+  const sessions = ["saved", "builtin"].map(id => ({ id, mode: "ptc" }));
+  const name = "skill:mode:ptc/visible";
+  await withCommandSource(async query => ({ commands: query.sessionId === "saved"
+    ? [{ name, kind: "skill", skillId: "mode:ptc/visible" }] : [] }), async () => {
+    useAppStore.setState({ sessions, activeSessionId: "saved" });
+    assert.equal((await resolveComposerCommand(name)).status, "resolved");
+    useAppStore.setState({ activeSessionId: "builtin" });
+    assert.equal((await resolveComposerCommand(name)).status, "unknown");
+  });
+});
+
+function enableModeCommands(context) {
+  const initial = useModesStore.getState();
+  context.after(() => useModesStore.setState(initial));
+  const modes = ["agent", "plan", "ptc"].map(id => ({ id, available: true, enabled: true }));
+  useModesStore.setState({ catalog: { modes, diagnostics: [] } });
+}
+
+test("a mode alias keeps the running PTC session and draft intact until confirmation", async context => {
+  enableModeCommands(context);
+  await i18n.init({ lng: "en", resources: { en: { translation: en } } });
+  const initial = useAppStore.getState();
+  context.after(() => useAppStore.setState(initial));
+  const session = { id: "ptc-command", mode: "ptc", thinkingLevel: "off" };
+  useWorkspace("/composer-ptc");
+  useAppStore.setState({ activeSessionId: session.id, sessions: [session],
+    runningSessions: { [session.id]: true }, isRunning: true });
+  const effects = [];
+  const warnings = [];
+  context.mock.method(api, "abort", async id => { effects.push(["stop", id]); });
+  context.mock.method(api, "configureSession", async (id, config) => {
+    effects.push(["configure", id, config.mode]);
+    return { session: { ...session, ...config } };
+  });
+  const submit = value => useComposerSubmit({
+    value, draftKey: session.id, activeSessionId: session.id, modelReady: true,
+    sendBlocked: false, invalidateComposerTransforms() {}, activeFileReferences: [],
+    showToast: message => warnings.push(message),
+    sendPrompt: async body => { effects.push(["send", body]); return true; },
+    draft: {
+      ref: { current: null }, draftRevision: () => 1,
+      draftSnapshot: text => ({ text, fileReferences: [] }),
+      clearDraftForKey: () => effects.push(["clear"]),
+    },
+  }).submit();
+  await withCommandSource(async () => ({
+    commands: [{ name: "agent-mode", kind: "builtin", title: "Agent", id: "builtin.mode.agent" }],
+  }), async () => {
+    const staged = Promise.withResolvers();
+    context.after(useAppStore.subscribe(state => {
+      if (state.pendingSessionModes[session.id] === "agent") staged.resolve();
+    }));
+    const submission = submit("/agent-mode read notes");
+    await staged.promise;
+    assert.equal(useAppStore.getState().sessions[0].mode, "ptc");
+    assert.deepEqual(effects, []);
+    assert.deepEqual(warnings, []);
+    await useAppStore.getState().abortSession(session.id);
+    await submission;
+    assert.deepEqual(effects, [["stop", session.id], ["configure", session.id, "agent"], ["send", "read notes"], ["clear"]]);
+  });
+});
+
+for (const pending of [false, true]) {
+  const scenario = pending ? "keeps a pending Plan" : "preselects PTC while Agent runs";
+  test(`the palette ${scenario} through refresh`, async context => {
+    enableModeCommands(context);
+    await i18n.init({ lng: "en", resources: { en: { translation: en } } });
+    const initial = useAppStore.getState();
+    context.after(() => useAppStore.setState(initial));
+    const sessionId = `palette-${pending ? "pending" : "running"}`;
+    let session = { id: sessionId, mode: pending ? "plan" : "agent", thinkingLevel: "off" };
+    const proposal = { id: "review", sessionId, status: "pending" };
+    useAppStore.setState({ activeSessionId: sessionId, sessions: [session], isRunning: true,
+      runningSessions: { [sessionId]: true }, pendingPlans: pending ? { [sessionId]: proposal } : {} });
+    const writes = [];
+    context.mock.method(api, "listSessions", async () => ({ sessions: [session] }));
+    context.mock.method(api, "listProviders", async () => ({ providers: [] }));
+    context.mock.method(api, "getSettings", async () => ({}));
+    context.mock.method(api, "getOnboarding", async () => ({}));
+    context.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
+    context.mock.method(api, "configureSession", async (id, config) => {
+      writes.push([id, config.mode]);
+      session = { ...session, ...config };
+      return { session };
+    });
+    await runPaletteCommand(pending ? "builtin.mode.agent" : "builtin.mode.plan");
+    await useAppStore.getState().refreshSessions();
+    await runPaletteCommand("builtin.mode.ptc");
+    assert.equal(useAppStore.getState().pendingSessionModes[sessionId], pending ? undefined : "ptc");
+    await useAppStore.getState().refreshProviders();
+    assert.equal(useAppStore.getState().sessions[0].mode, pending ? "plan" : "agent");
+    assert.deepEqual(writes, []);
+    useAppStore.getState().handleAgentEvent({ sessionId, ts: 1, event: { type: "agent_end" } });
+    await setImmediate();
+    assert.deepEqual(writes, pending ? [] : [[sessionId, "ptc"]]);
+    assert.equal(useAppStore.getState().sessions[0].mode, pending ? "plan" : "ptc");
+    if (pending) assert.deepEqual(useAppStore.getState().pendingPlans[sessionId], proposal);
+  });
 }
 
 test("standalone /compact clears its submitted draft before the compaction RPC settles", async (t) => {

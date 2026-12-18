@@ -60,8 +60,14 @@ pub(super) fn migrate(conn: &Connection, path: &Path, version: i64) -> Result<()
     let backup = create_migration_backup(conn, path, version)?;
     (|| -> Result<()> {
         let tx = conn.unchecked_transaction()?;
-        // Official v39 has the context cache but no composition tables. Preview
-        // v39 through v43 have workflow tables but may lack the cache entirely.
+        // Only official v40 already reserved PTC. Inspect the fork before
+        // creating workflow tables, otherwise builtin preferences are lost.
+        let already_ptc = version == 40
+            && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='mode_workflows')",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?;
         if version <= 40 {
             initialize(&tx)?;
         }
@@ -72,6 +78,9 @@ pub(super) fn migrate(conn: &Connection, path: &Path, version: i64) -> Result<()
             super::mode_nested_migration::initialize(&tx)?;
         }
         tx.execute_batch(super::context_strategy_migration::SCHEMA)?;
+        if !already_ptc {
+            super::ptc_migration::migrate(&tx)?;
+        }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(())
@@ -266,8 +275,11 @@ INSERT INTO plan_approvals(request_id,session_id,turn_id,tool_call_id,kind,plan_
     }
 
     #[test]
-    fn merges_context_cache_and_workflows_from_both_v39_layouts_and_v43() {
-        for (source, official) in [(39, true), (39, false), (43, false)] {
+    fn reconciles_official_and_preview_layouts_without_reinterpreting_ptc() {
+        for (source, official) in [(39, true), (40, true)]
+            .into_iter()
+            .chain((39..=44).map(|v| (v, false)))
+        {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("pi.sqlite");
             let old = if official {
@@ -283,10 +295,17 @@ INSERT INTO plan_approvals(request_id,session_id,turn_id,tool_call_id,kind,plan_
                 let conn = v36_base(&path);
                 let tx = conn.unchecked_transaction().unwrap();
                 initialize(&tx).unwrap();
-                if source == 43 {
+                if source >= 42 {
                     super::super::mode_stage_usage_migration::initialize(&tx).unwrap();
+                }
+                if source >= 43 {
                     super::super::mode_nested_migration::initialize(&tx).unwrap();
-                } else {
+                }
+                if source == 44 {
+                    tx.execute_batch(super::super::context_strategy_migration::SCHEMA)
+                        .unwrap();
+                }
+                if source <= 40 {
                     tx.execute_batch(
                         "ALTER TABLE mode_workflows DROP COLUMN logical_rounds;
                          ALTER TABLE mode_workflows DROP COLUMN acceptance;
@@ -302,12 +321,33 @@ INSERT INTO plan_approvals(request_id,session_id,turn_id,tool_call_id,kind,plan_
                 .unwrap();
                 conn
             };
+            old.execute_batch(
+                r#"INSERT INTO sessions(id,title,mode,created_at,updated_at)
+                     VALUES('input','','ptc',1,2);
+                   INSERT INTO scheduled_tasks(id,title,prompt,config_json,created_at,updated_at)
+                     VALUES('task','test','test','{"mode":"ptc"}',1,2);"#,
+            )
+            .unwrap();
             old.pragma_update(None, "user_version", source).unwrap();
             drop(old);
             for _ in 0..2 {
                 let db = Database::open(&path).unwrap();
                 let conn = db.conn();
                 assert_v39(conn);
+                let builtin = official && source == 40;
+                assert_eq!(
+                    rows(conn, "SELECT mode FROM sessions WHERE id='input'"),
+                    vec![vec![Value::Text(
+                        if builtin { "ptc" } else { "plan" }.into()
+                    )]]
+                );
+                assert_eq!(
+                    crate::scheduled::get_task(&db, "task")
+                        .unwrap()
+                        .unwrap()
+                        .mode,
+                    if builtin { "ptc" } else { "agent" }
+                );
                 let cache = "SELECT name FROM sqlite_master WHERE name IN
                     ('context_strategy_cache','context_cache_delete','context_cache_edit')";
                 assert_eq!(rows(conn, cache).len(), 3);

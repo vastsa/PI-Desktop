@@ -9,6 +9,7 @@ import {
   withoutReasoningReplayPlaceholder,
 } from "@pi-desktop/shared";
 import { getToolAction, isDelegationStartTool } from "./tool-display";
+import { sameScriptCalls, scriptActivity } from "./script-activity";
 import { messageContentFacts } from "./transcript-summary";
 import { compactionMarksEqual, type TranscriptCompactionMark } from "./transcript-compaction";
 
@@ -19,6 +20,7 @@ export type AssistantActivityItem =
       message: UiMessage;
       /** Present on a `Task` call: what the delegate it spawned did. */
       delegate?: SubagentRun;
+      nested?: UiMessage[];
     }
   | {
       kind: "hostedSearch";
@@ -60,6 +62,13 @@ export type AssistantTurnEntry = {
   id: string;
   anchorId?: string;
   parts: AssistantTurnPart[];
+  /**
+   * Top-level assistant replies of this turn in stream order, present only
+   * when the turn includes at least one filtered-out assistant reply carrying
+   * usage or timing (#2999). Kept out of `parts` so nothing renders for hidden
+   * rows, while preserving exact call order for turn totals and latest meta.
+   */
+  modelMessages?: UiMessage[];
 };
 
 export type TranscriptEntry =
@@ -74,7 +83,7 @@ export function messageThinking(message: UiMessage): string {
   return thinking.trim() ? thinking : "";
 }
 
-function isVisibleMessage(message: UiMessage): boolean {
+export function isVisibleMessage(message: UiMessage): boolean {
   if (message.role === "system" && message.modelSystem) return false;
   return !(
     message.role === "assistant" &&
@@ -82,6 +91,33 @@ function isVisibleMessage(message: UiMessage): boolean {
     !messageThinking(message) &&
     !message.hostedSearch &&
     !message.error
+  );
+}
+
+function hasAssistantTurnMetrics(message: UiMessage): boolean {
+  return Boolean(
+    message.usage ||
+      (typeof message.responseDurationMs === "number" &&
+        Number.isFinite(message.responseDurationMs) &&
+        message.responseDurationMs > 0) ||
+      (typeof message.responseOutputTokens === "number" &&
+        Number.isFinite(message.responseOutputTokens) &&
+        message.responseOutputTokens > 0),
+  );
+}
+
+/**
+ * Top-level assistant rows filtered out of rendering (for example, a replay
+ * placeholder `[reasoning not retained for this turn]` with empty text) that
+ * still recorded provider usage or timing for their turn (#2999).
+ */
+export function isHiddenMetricsAssistantMessage(message: UiMessage): boolean {
+  return (
+    message.role === "assistant" &&
+    !message.parentToolCallId &&
+    !message.nestedParentToolCallId &&
+    !isVisibleMessage(message) &&
+    hasAssistantTurnMetrics(message)
   );
 }
 
@@ -210,6 +246,7 @@ function appendAssistantTurnMessage(
   current: AssistantTurnEntry,
   message: UiMessage,
   delegate?: SubagentRun,
+  nested?: UiMessage[],
 ) {
   const pushActivity = (item: AssistantActivityItem) => {
     const last = current.parts[current.parts.length - 1];
@@ -240,6 +277,7 @@ function appendAssistantTurnMessage(
       kind: "tool",
       message,
       ...(delegate ? { delegate } : {}),
+      ...(nested ? { nested } : {}),
     });
     return;
   }
@@ -301,19 +339,29 @@ export function buildTranscriptEntries(
   visible: UiMessage[];
 } {
   const runs = collectSubagentRuns(messages);
-  // Delegate rows are not transcript rows of their own: they hang off their
-  // `Task` call, so they stay out of the turn stream and the minimap.
-  const visible = messages.filter(
-    (message) => !message.parentToolCallId && isVisibleMessage(message),
-  );
+  const scripts = scriptActivity(messages);
   const anchored = new Map<string, TranscriptCompactionMark[]>();
   for (const mark of compactions) {
     const marks = anchored.get(mark.throughMessageId);
     if (marks) marks.push(mark);
     else anchored.set(mark.throughMessageId, [mark]);
   }
+  // Delegate rows are not transcript rows of their own: they hang off their
+  // `Task` call, so they stay out of the turn stream and the minimap.
+  const visible: UiMessage[] = [];
   const entries: TranscriptEntry[] = [];
   let turn: AssistantTurnEntry | undefined;
+  let turnModelMessages: UiMessage[] = [];
+  let turnHasHiddenModelMessage = false;
+
+  const closeTurn = () => {
+    if (turn && turnHasHiddenModelMessage) {
+      turn.modelMessages = turnModelMessages;
+    }
+    turn = undefined;
+    turnModelMessages = [];
+    turnHasHiddenModelMessage = false;
+  };
 
   const ensureTurn = (message: UiMessage) => {
     if (turn) return turn;
@@ -328,31 +376,49 @@ export function buildTranscriptEntries(
 
   const appendMessage = (message: UiMessage) => {
     if (message.role === "user" || message.role === "system") {
-      turn = undefined;
+      closeTurn();
       entries.push({ kind: "message", message });
       return;
     }
 
+    const current = ensureTurn(message);
+    if (message.role === "assistant" && !message.nestedParentToolCallId) {
+      turnModelMessages.push(message);
+    }
     const delegate = message.role === "tool" && message.toolCallId
       ? runs.get(message.toolCallId) : undefined;
-    appendAssistantTurnMessage(ensureTurn(message), message, delegate);
+    appendAssistantTurnMessage(current, message, delegate, scripts.children.get(message));
   };
 
   let previousRootTurnId: string | undefined;
-  for (const message of visible) {
+  for (const message of messages) {
+    if (message.parentToolCallId || scripts.attached.has(message)) continue;
+    const isVisible = isVisibleMessage(message);
+    const isHiddenMetrics = !isVisible && isHiddenMetricsAssistantMessage(message);
+    if (!isVisible && !isHiddenMetrics) continue;
+
+    if (isVisible) visible.push(message);
+
     const rootTurnId = typeof message.turnId === "string" ? message.turnId.trim() : undefined;
     if (rootTurnId) {
-      if (previousRootTurnId && rootTurnId !== previousRootTurnId) turn = undefined;
+      if (previousRootTurnId && rootTurnId !== previousRootTurnId) closeTurn();
       previousRootTurnId = rootTurnId;
     }
-    appendMessage(message);
+    if (isHiddenMetrics) {
+      ensureTurn(message);
+      turnModelMessages.push(message);
+      turnHasHiddenModelMessage = true;
+    } else {
+      appendMessage(message);
+    }
     const marks = anchored.get(message.id);
     if (!marks) continue;
     // The row is a divider, so whatever turn it lands inside ends there and the
     // next assistant fragment opens a new one.
-    turn = undefined;
+    closeTurn();
     for (const mark of marks) entries.push({ kind: "compaction", mark });
   }
+  closeTurn();
 
   for (const entry of entries) {
     if (entry.kind === "assistant-turn") finishAssistantTurn(entry);
@@ -409,6 +475,7 @@ function reuseActivityItem(
     return next;
   }
   if (previous.kind === "tool" && next.kind === "tool") {
+    if (!sameScriptCalls(previous.nested, next.nested)) return next;
     if (subagentRunsEqual(previous.delegate, next.delegate)) return previous;
     if (!next.delegate || !previous.delegate) return next;
     const items = next.delegate.items.map((item, index) => {
@@ -457,6 +524,21 @@ function reuseTurnPart(
   return next;
 }
 
+function reuseModelMessages(
+  previous: readonly UiMessage[] | undefined,
+  next: UiMessage[] | undefined,
+): UiMessage[] | undefined {
+  if (!next) return undefined;
+  if (
+    previous &&
+    previous.length === next.length &&
+    previous.every((message, index) => message === next[index])
+  ) {
+    return previous as UiMessage[];
+  }
+  return next;
+}
+
 function reuseTranscriptEntry(
   previous: TranscriptEntry | undefined,
   next: TranscriptEntry,
@@ -473,14 +555,23 @@ function reuseTranscriptEntry(
     const parts = next.parts.map((part, index) =>
       reuseTurnPart(previous.parts[index], part),
     );
+    const modelMessages = reuseModelMessages(
+      previous.modelMessages,
+      next.modelMessages,
+    );
     if (
       previous.anchorId === next.anchorId &&
+      previous.modelMessages === modelMessages &&
       parts.length === previous.parts.length &&
       parts.every((part, index) => part === previous.parts[index])
     ) {
       return previous;
     }
-    return { ...next, parts };
+    return {
+      ...next,
+      parts,
+      ...(modelMessages ? { modelMessages } : {}),
+    };
   }
   return next;
 }
@@ -515,6 +606,39 @@ export function assistantTurnMessages(
 }
 
 /**
+ * Assistant replies the turn issued, reasoning-only steps included.
+ *
+ * A provider ends a reply before each tool call, so most of a long turn's model
+ * calls render as thinking activity items instead of message parts. Usage and
+ * timing must count both, and one message that spans reasoning and prose only
+ * once.
+ */
+export function assistantTurnModelMessages(entry: AssistantTurnEntry): UiMessage[] {
+  const messages: UiMessage[] = [];
+  const seen = new Set<string>();
+  const add = (message: UiMessage) => {
+    if (message.role !== "assistant" || message.parentToolCallId || message.nestedParentToolCallId) return;
+    if (seen.has(message.id)) return;
+    seen.add(message.id);
+    messages.push(message);
+  };
+  if (entry.modelMessages) {
+    for (const message of entry.modelMessages) add(message);
+    return messages;
+  }
+  for (const part of entry.parts) {
+    if (part.kind === "message") {
+      add(part.message);
+      continue;
+    }
+    for (const item of part.items) {
+      if (item.kind !== "tool") add(item.message);
+    }
+  }
+  return messages;
+}
+
+/**
  * The rows these entries actually render, in transcript order.
  *
  * The minimap resolves a click by finding the marker's `data-minimap-id` node in
@@ -537,7 +661,7 @@ export function assistantTurnTools(entry: AssistantTurnEntry): UiMessage[] {
   return entry.parts.flatMap((part) =>
     part.kind === "activity"
       ? part.items.flatMap((item) =>
-          item.kind === "tool" ? [item.message] : [],
+          item.kind === "tool" ? [item.message, ...(item.nested ?? [])] : [],
         )
       : [],
   );
@@ -546,7 +670,8 @@ export function assistantTurnTools(entry: AssistantTurnEntry): UiMessage[] {
 export function assistantTurnResponseDuration(
   entry: AssistantTurnEntry,
 ): number | undefined {
-  const durations = assistantTurnMessages(entry).flatMap((message) =>
+  const durations = assistantTurnModelMessages(entry).flatMap((message) =>
+    message.status !== "streaming" &&
     typeof message.responseDurationMs === "number" &&
     Number.isFinite(message.responseDurationMs) &&
     message.responseDurationMs > 0
@@ -560,7 +685,8 @@ export function assistantTurnResponseDuration(
 export function assistantTurnResponseOutputTokens(
   entry: AssistantTurnEntry,
 ): number | undefined {
-  const counts = assistantTurnMessages(entry).flatMap((message) => {
+  const counts = assistantTurnModelMessages(entry).flatMap((message) => {
+    if (message.status === "streaming") return [];
     const value = message.usage?.outputTokens ?? message.responseOutputTokens;
     return typeof value === "number" && Number.isFinite(value) && value > 0
       ? [value]
@@ -573,8 +699,9 @@ export function assistantTurnResponseOutputTokens(
 export function assistantTurnResponseOutputIsEstimated(
   entry: AssistantTurnEntry,
 ): boolean {
-  return assistantTurnMessages(entry).some(
+  return assistantTurnModelMessages(entry).some(
     (message) =>
+      message.status !== "streaming" &&
       (!message.usage || message.usage.outputTokens <= 0) &&
       typeof message.responseOutputTokens === "number" &&
       message.responseOutputTokens > 0,
@@ -586,5 +713,5 @@ export { getAssistantTurnContent as assistantTurnContent } from "./transcript-su
 export function assistantTurnUsage(
   entry: AssistantTurnEntry,
 ): MessageUsage | undefined {
-  return summarizeMessageUsage(assistantTurnMessages(entry));
+  return summarizeMessageUsage(assistantTurnModelMessages(entry));
 }

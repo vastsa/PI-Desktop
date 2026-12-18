@@ -11,7 +11,7 @@ const { createModeCatalogService } = await import("../electron/main/runtime/mode
 const { openModeSkillsDirectory, saveModeBundleSettings } = await import("../electron/main/runtime/mode-bundle-settings.ts");
 const { enabledModeSkills, loadModeSkillDocument } = await import("../electron/main/runtime/mode-skills.ts");
 
-const expectedStages = { agent: ["work"], plan: ["draft", "implement"], goal: ["work"] };
+const expectedStages = { agent: ["work"], ptc: ["work"], plan: ["draft", "implement"], goal: ["work"] };
 const locked = { errorCode: "MODE_DEFINITION_INVALID" };
 
 test("shipped Plan approval starts work directly and Goal uses English evidence headings", async (t) => {

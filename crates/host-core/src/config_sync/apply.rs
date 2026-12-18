@@ -118,20 +118,7 @@ fn apply_entity(
         if let (Some(current), Some(incoming)) =
             (current.as_object_mut(), entity.payload.as_object())
         {
-            for field in domains::PORTABLE_APPLICATION_FIELDS {
-                if !incoming.contains_key(*field) {
-                    current.remove(*field);
-                }
-            }
-            current.extend(
-                incoming
-                    .iter()
-                    .filter(|(name, _)| {
-                        domains::PORTABLE_APPLICATION_FIELDS.contains(&name.as_str())
-                    })
-                    .map(|(name, value)| (name.clone(), value.clone())),
-            );
-            crate::retired_settings::normalize_display_mode(current);
+            crate::config_sync::application::apply(current, incoming);
         }
         return st.db.set_setting("app", &current);
     }
@@ -394,6 +381,7 @@ fn apply_entity(
     }
     if entity.domain == domains::DOMAIN_AUTOMATION {
         let mut payload = entity.payload.clone();
+        crate::config_sync::portable_mode::decode_task(&mut payload);
         if let Some(path) = mapped_project_path(config, &payload)? {
             if let Some(object) = payload.as_object_mut() {
                 object.remove("workspaceProjectLogicalId");

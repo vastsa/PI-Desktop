@@ -57,6 +57,7 @@ impl Authorization {
     /// names keep their own spelling, custom contract modes read as `plan`.
     pub fn plugin_mode(&self) -> &str {
         match self.policy {
+            ToolPolicy::Agent if self.mode == "ptc" => "ptc",
             ToolPolicy::Agent => "agent",
             ToolPolicy::Contract if matches!(self.mode.as_str(), "plan" | "goal") => &self.mode,
             ToolPolicy::Contract | ToolPolicy::Inspect => "plan",
@@ -126,16 +127,61 @@ fn resolve(
                 return Ok(ToolPolicy::from_permission(snapshot.definition.permission));
             }
         }
+        if mode == "ptc" {
+            return Ok(ToolPolicy::Contract);
+        }
     }
-    Ok(if mode == "agent" {
+    Ok(if crate::sessions::is_agent_like_mode(mode) {
         ToolPolicy::Agent
     } else {
         ToolPolicy::Contract
     })
 }
 
-/// An exact active composed claim executes its frozen snapshot, not the input
-/// preference. Preserve the legacy Goal behavior after input reset.
+pub fn ptc_session_snapshot(db: &Database, session_id: &str) -> Result<Option<serde_json::Value>> {
+    let Some((mode, hash)) = session_row(db.conn(), session_id)? else {
+        return Err(super::mode_error("MODE_SESSION_NOT_FOUND"));
+    };
+    if mode != "ptc" {
+        return Err(super::mode_error("MODE_SESSION_CHANGED"));
+    }
+    let Some(hash) = hash else {
+        return Ok(None);
+    };
+    let saved = snapshot::require(db.conn(), &hash)?;
+    if saved.definition.id != mode {
+        return Err(super::mode_error("MODE_SNAPSHOT_INVALID"));
+    }
+    Ok(Some(saved.value))
+}
+
+pub fn allows_builtin_agent_tools(db: &Database, session_id: &str) -> Result<bool> {
+    let Some((mode, hash)) = repository::session_mode_row(db.conn(), session_id)? else {
+        return Ok(false);
+    };
+    if let Some(run) = repository::open_run(db.conn(), session_id)? {
+        if run.active_turn_id.is_some() {
+            if run.state != RunState::Running || run.advanced_in_turn {
+                return Ok(false);
+            }
+            let saved = snapshot::require(db.conn(), &run.snapshot_hash)?;
+            return Ok(crate::sessions::is_agent_like_mode(&run.mode_id)
+                && saved.definition.id == run.mode_id
+                && saved.definition.composition.is_some()
+                && saved.value["source"] == "builtin"
+                && saved
+                    .definition
+                    .stage(&run.stage_id)
+                    .is_some_and(|stage| stage.permission == ModePermission::Agent));
+        }
+        if run.mode_id == mode {
+            return Ok(false);
+        }
+    }
+    Ok(crate::sessions::is_agent_like_mode(&mode) && hash.is_none())
+}
+
+/// An active composed claim executes its frozen snapshot, not the input preference.
 fn execution_mode(conn: &Connection, session_id: &str, mode: String) -> Result<String> {
     if let Some(run) = repository::open_run(conn, session_id)? {
         let composed_claim = run.composition.is_some() && run.state == RunState::Running;

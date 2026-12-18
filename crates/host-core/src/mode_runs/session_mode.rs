@@ -35,6 +35,16 @@ pub fn prepare_session_mode(
 ) -> Result<PreparedMode> {
     let mode = crate::sessions::normalize_mode(Some(requested));
     let snapshot = match snapshot_value.filter(|value| !value.is_null()) {
+        _ if mode == "ptc" => match repository::session_mode_row(db.conn(), session_id)? {
+            Some((previous, Some(hash))) if previous == mode => {
+                let saved = snapshot::require(db.conn(), &hash)?;
+                if saved.definition.id != mode {
+                    return Err(mode_error("MODE_SNAPSHOT_INVALID"));
+                }
+                Some(saved)
+            }
+            _ => None,
+        },
         Some(_) if matches!(mode.as_str(), "agent" | "plan") => None,
         Some(value) => Some(snapshot::validate(value, &mode)?),
         None if crate::sessions::is_builtin_mode(&mode) => None,
@@ -44,7 +54,9 @@ pub fn prepare_session_mode(
     if let Some(run) = repository::open_run(db.conn(), session_id)? {
         if run.workflow_decision.is_some()
             || run.independent_input
-            || (super::super::handoff::run_has_stage_transition(db, &run)?
+            || (run.composition.is_some()
+                && (run.active_turn_id.is_some()
+                    || super::super::handoff::run_has_stage_transition(db, &run)?)
                 && !super::super::handoff::draining(db.conn(), &run.id)?)
         {
             // The selection changes only the next input. The frozen decision

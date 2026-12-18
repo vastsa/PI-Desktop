@@ -134,6 +134,63 @@ async function makeRoot(t) {
   return root;
 }
 
+test("composed PTC keeps unmarked data reserved and accepts only explicit legacy overrides", async t => {
+  const dir = await makeRoot(t);
+  const catalog = catalogModule.createModeCatalogService({ dir, composedBuiltins: true });
+  const source = BUNDLE_SOURCE.replace("name: sisyphus", "name: ptc");
+  await writeMode(dir, "ptc", { source });
+  const { modes } = await catalog.catalog();
+  assert.ok(modes.some(entry => entry.id === "ptc" && entry.reserved && !entry.enabled));
+  assert.ok(modes.some(entry => entry.id === "ptc" && entry.readOnly && entry.enabled));
+  assert.equal((await catalog.definition("ptc")).stages[0].execution, "ptc");
+  await assert.rejects(catalog.remove("ptc"), { errorCode: "MODE_DEFINITION_INVALID" });
+  await assert.rejects(catalog.skillsDirectory("ptc", true), { errorCode: "MODE_DEFINITION_INVALID" });
+  const manifest = join(dir, "ptc", "mode.yaml");
+  assert.equal(await readFile(manifest, "utf8"), source);
+  await writeFile(manifest, `builtinOverride: ptc\n${source}`);
+  const override = (await catalog.catalog()).modes.find(entry => entry.id === "ptc").override;
+  assert.equal(override.status, "valid");
+  assert.equal((await catalog.definition("ptc")).source, "user");
+  await catalog.selectBuiltin("ptc", "builtin", override.fingerprint);
+  assert.equal((await catalog.definition("ptc")).source, "builtin");
+  assert.equal(await readFile(manifest, "utf8"), `builtinOverride: ptc\n${source}`);
+});
+
+test("queued PTC claims work as a single stage and a copy keeps the claimed execution after editing", async t => {
+  const { createModeRunCoordinator } = await import("../main/runtime/mode-runs.ts");
+  const { applyStageExecution } = await import("../main/runtime/mode-sidecar-definition.ts");
+  const catalog = catalogModule.createModeCatalogService({ dir: await makeRoot(t), composedBuiltins: true });
+  const { source } = await catalog.readBundle("ptc");
+  const copy = { source: source.replace('id: "ptc"', 'id: "copy"'), agents: {}, prompt: "" };
+  await catalog.writeBundle("copy", copy);
+  const frozen = await catalog.definition("copy");
+  await catalog.writeBundle("copy", { ...copy, source: copy.source.replace("execution: ptc", "execution: direct") });
+  const run = { id: "r", stageId: "work", modeId: "copy", composition: {}, revision: 1 };
+  const host = { async call(method, params) {
+    if (method === "modes.get") {
+      assert.equal(params.includePtcSnapshot, undefined);
+      return { run: params.sessionId === "s" ? null : run };
+    }
+    if (method === "modes.start") return { claimed: true, run: { ...run, modeId: "ptc" }, definition: params.modeSnapshot };
+    if (method === "modes.claimTurn") return { claimed: true, run, definition: frozen };
+    assert.fail(method);
+  } };
+  const runs = createModeRunCoordinator({ catalog, getHost: () => host });
+  const selection = await runs.queueSelection("s", "ptc");
+  assert.deepEqual(selection, { queuedModeId: "ptc", queuedStaged: false });
+  const input = { sessionId: "s", origin: "user", content: "execute" };
+  const queued = await runs.prepareTurn({ ...input, sessionMode: "agent", ...selection, turnId: "t1" });
+  assert.equal(queued.modeTurn.stageId, "work");
+  assert.equal(queued.definition.legacyPtc, undefined);
+  const resumed = await runs.prepareTurn({ ...input, sessionId: "other", sessionMode: "copy", turnId: "t2" });
+  const launch = { scriptTools: [{ ptcBinding: "registration" }], sidecarParams: {} };
+  applyStageExecution(launch, resumed.definition, resumed.modeTurn.stageId);
+  assert.equal(launch.sidecarParams.codemodeEnabled, true);
+  assert.equal(launch.sidecarParams.pluginTools[0].ptcBinding, "registration");
+  applyStageExecution(launch, await catalog.definition("copy"), "work");
+  assert.equal(launch.sidecarParams.codemodeEnabled, undefined);
+});
+
 async function writeMode(
   root,
   id,
@@ -597,6 +654,7 @@ test("the catalog service loads a bundle, reports diagnostics and copies it", as
     catalog.modes.map((entry) => [entry.id, entry.available, entry.source]),
     [
       ["agent", true, "builtin"],
+      ["ptc", true, "builtin"],
       ["plan", true, "builtin"],
       ["goal", true, "builtin"],
       ["reviewer", true, "user"],

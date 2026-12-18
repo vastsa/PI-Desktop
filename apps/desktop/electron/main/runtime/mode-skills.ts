@@ -26,8 +26,10 @@ import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseSkillFrontmatter } from "@pi-desktop/plugin-sdk";
-import { BUILTIN_MODE_IDS, MODE_SKILL_ID_RE, MODE_SKILLS_DIR, type ModeRun } from "@pi-desktop/shared";
+import { BUILTIN_MODE_IDS, MODE_SKILL_ID_RE, MODE_SKILLS_DIR, type ModeRunResult } from "@pi-desktop/shared";
 import type { LoadedSkillDocument } from "../skill-document";
+import type { ModeCatalogService } from "./mode-catalog";
+import { legacyPtcResources, savedPtcResources } from "./legacy-ptc";
 
 /** Claude-style skill document name: `<skills>/<name>/SKILL.md`. */
 export const MODE_SKILL_DOCUMENT = "SKILL.md";
@@ -51,6 +53,7 @@ const SCOPED_SKILL_ID_RE = /^mode:([a-z][a-z0-9-]{0,39})\/([a-z0-9][a-z0-9-]{0,6
 export type ModeSkillCatalog = {
   isShippedBuiltin?: (mode: string) => boolean | Promise<boolean>;
   withBuiltinSkillPolicy?: <T>(mode: string, use: (policy: ModeSkillPolicy | undefined) => Promise<T>) => Promise<T> | undefined;
+  legacyPtcBundle?: ModeCatalogService["legacyPtcBundle"];
   skillsDirectory: (mode: string, create?: boolean) => Promise<string>;
   definition: (mode: string) => Promise<{
     bundle?: { disabledSkills?: readonly string[] };
@@ -440,7 +443,7 @@ export function createModeSkillRuntime(deps: {
   getHost: () => SessionModeReader | null;
 }) {
   /** Current mode of a session, as the host persists it. */
-  async function sessionMode(sessionId: string): Promise<string> {
+  async function sessionMode(sessionId: string) {
     const host = deps.getHost();
     if (!host) {
       throw modeSkillError("HOST_UNAVAILABLE", "mode skills need the host to resolve a session mode");
@@ -456,24 +459,32 @@ export function createModeSkillRuntime(deps: {
     // A source switch must not grant a frozen composed turn access to the
     // private files of a legacy override with the same ID.
     if (BUILTIN_MODE_IDS.some(id => id === mode)) {
-      const { run } = await host.call<{ run?: ModeRun | null }>("modes.get", { sessionId });
+      const state = await host.call<ModeRunResult>("modes.get", {
+        sessionId, ...(mode === "ptc" ? { includePtcSnapshot: true } : {}),
+      });
+      const { run } = state;
       if (run?.activeTurnId && run.composition) {
         throw modeSkillError("MODE_SKILL_NOT_FOUND", "A shipped mode has no private skills");
       }
+      if (mode === "ptc") return { mode, legacy: await savedPtcResources(state, deps.catalog) };
     }
-    return mode;
+    return { mode, legacy: undefined };
   }
 
   return {
     /** Composer/runtime catalog for `mode`; ids are mode-scoped. */
-    catalog: (mode: string) => enabledModeSkills(deps.catalog, mode),
+    async catalog(mode: string, sessionId?: string) {
+      const legacy = await legacyPtcResources(deps.getHost(), deps.catalog, mode, sessionId);
+      return legacy ? enabledModeSkillsOrNone(legacy.skills, mode) : enabledModeSkills(deps.catalog, mode);
+    },
     /** Settings rows for `mode`; ids are the writable `disabledSkills` values. */
     list: (mode: string) => listModeSkills(deps.catalog, mode),
     /** `Skill` tool lookup, refused when the selection no longer applies. */
     async loadForSession(id: string, sessionId: string): Promise<LoadedSkillDocument | null> {
       if (!isModeSkillId(id)) return null;
-      const mode = await sessionMode(sessionId);
-      return loadModeSkillDocument(deps.catalog, mode, id);
+      const { mode, legacy } = await sessionMode(sessionId);
+      if (legacy && !legacy.skills) throw modeSkillError("MODE_SKILL_NOT_FOUND", "Saved mode skills are unavailable");
+      return loadModeSkillDocument(legacy?.skills ?? deps.catalog, mode, id);
     },
   };
 }

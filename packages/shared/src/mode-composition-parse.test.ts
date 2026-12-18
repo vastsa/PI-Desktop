@@ -43,6 +43,17 @@ const stages = {
 };
 
 describe("composed mode parser", () => {
+  it("keeps tool routing independent from stage permissions and preserves omitted execution", () => {
+    const result = definition(parse({
+      read: { ...inspect, execution: "ptc", next: { onPass: "change" } },
+      change: { ...work, execution: "direct", next: { onPass: "legacy" } },
+      legacy: work,
+    }));
+    expect(result.stages.map(({ permission, execution }) => [permission, execution])).toEqual([
+      ["contract", "ptc"], ["agent", "direct"], ["agent", undefined],
+    ]);
+    expect(errors(parse({ read: { ...inspect, execution: "shell" } })).join()).toContain("execution");
+  });
   it.each([1, 2, 3])("compiles the same stage grammar for manifest version %d", (version) => {
     const value = definition(parse(stages, { version, artifacts, budget: { maxTokens: 900 } }));
     expect(value.version).toBe(2);

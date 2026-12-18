@@ -28,7 +28,9 @@ async function fixture(t) {
 test("IPC switches survive catalog restart, compose independently, and do not edit recipes", async (t) => {
   const { dir, catalog, events, set } = await fixture(t);
   const source = await catalog.read("review");
-  assert.deepEqual(pickerModeCycle(await catalog.catalog()), ["agent", "plan", "goal", "review"]);
+  assert.deepEqual(pickerModeCycle(await catalog.catalog()), ["agent", "ptc", "plan", "goal", "review"]);
+  await set("ptc", false);
+  assert.equal(modeCommandAllowed(events.at(-1), "builtin.mode.ptc"), false);
   await Promise.all([set("goal", false), set("review", false)]);
   const restart = createModeCatalogService({ dir, composedBuiltins: true });
   assert.deepEqual(pickerModeCycle(await restart.catalog()), ["agent", "plan"]);
@@ -43,7 +45,7 @@ test("IPC switches survive catalog restart, compose independently, and do not ed
   await set("plan", false);
   await set("agent", false);
   assert.deepEqual(pickerModeCycle(await restart.catalog()), []);
-  for (const id of ["agent", "plan", "goal", "review"]) {
+  for (const id of ["agent", "ptc", "plan", "goal", "review"]) {
     await assert.rejects(restart.snapshotFor(id), { errorCode: "MODE_DISABLED" });
   }
   await set("plan", true);
@@ -57,7 +59,7 @@ test("unreadable preference fails closed for its id, even with an older cached c
   await writeFile(join(dir, ".availability", "mode-agent.json"), "{}");
   await assert.rejects(catalog.snapshotFor("agent"), { errorCode: "MODE_PREFERENCE_INVALID" });
   const broken = await catalog.catalog();
-  assert.deepEqual(pickerModeCycle(broken), ["plan", "goal", "review"]);
+  assert.deepEqual(pickerModeCycle(broken), ["ptc", "plan", "goal", "review"]);
   assert.ok(broken.diagnostics.some(d => d.modeId === "agent" && d.errors.includes("MODE_PREFERENCE_INVALID")));
   await assert.rejects(catalog.assertAvailability("agent"), { errorCode: "MODE_PREFERENCE_INVALID" });
   await set("agent", true);

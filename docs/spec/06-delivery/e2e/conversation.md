@@ -1496,8 +1496,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (46px), bg-primary surface, and bottom border; Windows/Linux reserve the
   same 120px native-control band at the right. On the chat route the
   conversation top bar renders with its title and actions only; it has no model
-  or Agent|Plan|Goal mode control. The
-  left-of-input Composer chip owns the active session's Agent/Plan/Goal switch,
+  or Agent|PTC|Plan|Goal mode control. The
+  left-of-input Composer chip owns the active session's Agent/PTC/Plan/Goal switch,
   and the Composer-right combined chip owns model and reasoning selection. The
   task title is the only visible title text and uses the available width,
   with an ellipsis only on overflow. Check an English title longer than 10
@@ -1545,24 +1545,52 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (`apps/desktop/test/plugins-page-style.test.mjs`,
   `apps/desktop/test/route-scroll.test.mjs`); full UI scenario Draft
 
-## E2E-088: Composer Agent/Plan/Goal chip updates the session
+## E2E-088: Composer Agent/PTC/Plan/Goal chip updates the session
 
-- **Preconditions**: Chat route active; a session selected.
-- **Steps**: 1) Click the left-of-input Composer mode chip to enter Plan. 2)
-  Send a prompt that would normally require Write/Edit and observe behavior. 3)
-  Click the same Composer chip to return to Agent. 4) Begin a turn and try to
-  toggle mode mid-run or while a pending Plan approval is visible.
-- **Expected**: The Composer chip updates the active session `mode` (Plan and
-  Goal hard-deny Write/Edit and plugin tools while Bash follows the selected
-  permission mode; Agent allows its normal tools per permission settings). The
-  chip is disabled while a turn or active pending approval exists and re-enables
-  after the session returns idle/planning. No top-bar mode control is rendered.
-- **Specs linked**: `04-ux/08-component-spec.md` (§2, §11),
-  `03-runtime/03-tools-and-permissions.md` (§10),
-  `03-runtime/04-data-storage.md` (§8)
+- **Preconditions**: Select an idle local Agent session in a test workspace.
+  Use an offline provider fixture that records declarations and can pause a turn.
+- **Steps**:
+  1. Open the Composer mode chip, choose PTC and read back the session. Send a
+     file-read prompt. Inspect the provider request and the expanded script.
+     While the script runs, select Agent, append a clarification with Send now,
+     and queue a separate request. Repeat from Agent to PTC.
+  2. During the Agent reply, select Plan in the command palette, then reopen
+     the palette (which refreshes the session list) and try PTC.
+     Finish the reply and wait for the configuration to settle.
+  3. Request a change in Plan. While the proposal is pending, try the picker
+     and the PTC palette command. `SubmitPlan` ends its turn; also exercise
+     the overlap before the terminal event in the store test. Reject the
+     proposal, then choose Goal and send an objective.
+- **Expected**:
+  1. **Automated (Host, sidecar and component tests):** The saved mode is `ptc`.
+     The provider gets `codemode`, not direct Read, Write, Edit or Bash. Read is
+     nested under the script. Select Agent while PTC runs. Send now appends
+     without enabling direct Read; normal queued Agent input starts with direct
+     Read after settlement. Verify the reverse direction too.
+  2. **Automated (palette and store):** Select Plan and then PTC during an Agent
+     reply. Refresh sessions and providers. The latest selection survives but
+     the live reply still uses Agent tools.
+  3. **Automated (Host, palette and store):** Plan denies Write/Edit. A rejected
+     PTC command leaves the pending proposal intact and writes no configuration.
+     Sending a Goal requests a staged run and resets only the input to Agent.
+     **Desktop check:** Confirm the picker remains disabled until the proposal
+     is resolved, reject it, then verify Goal starts without a proposal, the
+     input returns to Agent and the staged run retains its controls.
+- **Specs linked**: [Composer, §11](../../04-ux/08-component-spec.md),
+  [tool routing, §2.3 and §10](../../03-runtime/03-tools-and-permissions.md),
+  [storage](../../03-runtime/04-data-storage.md),
+  [E2E-1178: routing and approval](tools-and-workspace.md#e2e-1178-ptc-routing-approval-and-partial-execution)
 - **Acceptance**: C, E
 - **Milestone**: M2
-- **Status**: Draft
+- **Status**: Partially automated. `pnpm test:e2e:ptc` covers Host refusal,
+  Stop and the idle switch; `pnpm test:e2e:plan` covers Plan policy.
+  Run `node --test apps/desktop/test/composer-mode-menu.test.mjs apps/desktop/test/slash-command-source.test.mjs apps/desktop/test/session-draft-materialization.test.mjs`
+  for the menu contract, draft retry, palette and deferred configuration.
+  Desktop pass (2026-12-18, macOS arm64, isolated Electron, local streaming
+  fixture): checked the picker, expanded Read, busy notices during a nested
+  Bash call, Stop and single draft retry, staged Plan through palette reopen,
+  pending proposal lock and rejection, and Goal controls with Agent input.
+  This was a separate desktop run, not part of the headless commands above.
 
 ## E2E-088a: Composer configuration controls survive project/session initialization
 
@@ -1610,7 +1638,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Expected**: Empty home and idle conversations cycle through the launcher
   shortcut, launcher purpose and `/` and `@` guidance. Moving focus inside the
   window leaves the cadence intact. The slash menu still contains `/new`,
-  `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
+  `/compact`, `/agent-mode`, `/ptc-mode`, `/plan-mode`, and `/goal-mode`, followed by a
   Skills group at the bottom. Select a Skill mid-sentence and type its arguments;
   verify the editor has one atomic Skill node, deletion removes the whole node,
   and native undo restores it. The node serializes to `/skill:<id>` without an attachment; sending
@@ -2524,8 +2552,12 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 ## E2E-060d: Assistant meta chips, compact context summary, and retry action
 
 - **Preconditions**: A completed visual turn includes modelId and token usage
-  across more than one assistant message; another completed assistant message
-  has content but no usage. The selected model has a published 1m-class context
+  across more than one assistant message, at least one of them a reasoning-only
+  intermediate reply with no prose (it renders as an activity row); another
+  completed visual turn has only activity rows (reasoning or hosted search)
+  and no prose, with usage; another completed assistant message has content
+  but no usage. The selected model has
+  a published 1m-class context
   window, while its provider binding still contains the legacy 128k generic
   seed.
 - **Steps**: 1) Open the session. 2) Confirm the completed turn shows a model
@@ -2533,22 +2565,29 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   capsule follows the badge with its average speed and compact total, then
   pass over it briefly (no panel), then hover for 100 ms or keyboard-focus it.
   Inspect exact input, cache and output including reported zeroes. Cross the
-  gap, hover the call row for 130 ms and check the bottom edge stays anchored
-  during expansion. Check observed time, speed, first token and stop reasons
+  gap, hover the call row and confirm it stays collapsed, then click it and
+  check the bottom edge stays anchored during expansion; click again to
+  collapse. Check observed time, speed, first token and stop reasons
   before and after reload. Check narrow panes, reduced motion and missing data.
   On touch, tap the capsule and then the call row to inspect the same details.
   Leave for less than 140 ms and return, then dismiss it with Escape and
   with an outside pointer press. 3) Hover the composer
   toolbar inspector trigger, confirm the panel stays closed, then click it.
   4) Inspect the remaining-token-plus-percentage heading, used/window counts,
-  turn/speed values, total session duration, and three timing rows for
-  network/provider wait, streamed model response (including thinking and
-  answer), and tool execution, each with its share of session duration. Confirm
+  turn/speed values, total session duration (with its 100% share), and four
+  timing rows: network/provider wait, streamed model response (including
+  thinking and answer), tool execution, and the remaining other session time,
+  each with its share of session duration; the shares add up to 100%. Confirm
   overlapping top-level tool calls are counted once, nested delegate timings
   are excluded, and switch between request, turn and session. Check the
   aggregate tool summary. There is no doubled heading rule or inner section
-  hairline. With multiple history pages, check the localized loading state,
-  then verify that replayed operations count once across page boundaries.
+  hairline. With multiple history pages, check the localized loading state and
+  confirm the other-time row is absent and the session total shows no `100%`
+  while a page is pending; after the last page resolves, confirm four timing
+  rows whose shares add up to 100% and a total ending in `· 100%`, then verify
+  that replayed operations count once across page boundaries. On a session
+  with no timing signal (zero elapsed time, or no timed wait, response, or
+  tool row), confirm no other-time row and no `100%` total appear.
   Switch sessions during a pending read and verify the old response neither
   starts another read nor changes the new totals. 5) Scroll the transcript and resize the window while the
   panel is open. Toggle and resize the sidebar and work panel while the panel
@@ -2563,13 +2602,20 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   the inspector and the capsule popover; send another prompt with the
   inspector open; switch sessions; repeat on a subscription (OAuth) account.
 - **Expected**: Model badge appears under completed assistant answers when a
-  model id exists, followed immediately by the turn usage capsule when that
-  turn has usage. The capsule's speed is summed output tokens over summed
+  model id exists, followed immediately by the turn usage capsule whenever
+  that turn has usage. A completed turn with only activity rows or only
+  filtered-out assistant replies carrying usage or timing and no prose still
+  shows the meta row: its model badge and usage capsule follow any rendered
+  rows. The
+  capsule's speed is summed output tokens over summed
   response duration, and its total sums input/output/cache read/cache write
-  across the visual turn, counting reasoning inside output and excluding
-  subagent spend. Its popover stays open while the pointer is over it, closes
-  on pointer leave after a grace delay unless the trigger retains keyboard
-  focus, on Escape, or on an outside press; it portals to the body, clamps to
+  across the visual turn's assistant messages, including reasoning-only
+  intermediate replies rendered as activity rows and filtered-out assistant
+  replies carrying usage or timing (each message counted
+  once), counting reasoning inside output and excluding subagent spend. Its
+  popover stays open while the pointer is over it, closes on pointer leave
+  after a grace delay unless the trigger retains keyboard focus, on Escape,
+  or on an outside press; it portals to the body, clamps to
   the conversation pane, and is absent on streaming turns. A priced
   pay-as-you-go turn shows its cost after the capsule total (`≈` for a catalog
   estimate) and in a popover cost row with a one-line explanation; the
@@ -2591,7 +2637,12 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   running). Network request wait ends at the first model response event; model
   response includes streamed thinking and answer, and tool time excludes nested
   delegates and unions overlapping top-level calls. Each cumulative timing
-  percentage is relative to that wall-time span. Earlier transcript pages load
+  percentage is relative to that wall-time span; the shares are apportioned by
+  largest remainder so they add up to 100%, and the session total carries
+  `100%` only once earlier history has loaded and the rows close the split.
+  While a page is pending, or when the span has no timing signal (zero elapsed
+  time, or no timed wait, response, or tool row), neither an other-time row
+  nor a `100%` total is rendered. Earlier transcript pages load
   only while the inspector is open. Provider
   values remain exact, tool values remain visibly approximate through the `~`
   aggregate total, and no per-tool list or source badge is rendered.
@@ -2613,8 +2664,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Acceptance**: C (chat stream), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`transcript-style.test.mjs`,
-  `context-usage.test.mjs`, `latest-turn-context.test.mjs`, runtime
-  usage mapping); full scenario Draft
+  `context-usage.test.mjs`, `latest-turn-context.test.mjs`,
+  `transcript-summary.test.mjs`, `session-timing.test.mjs`, runtime usage
+  mapping, `usage-cost-user-path.test.mjs`); full scenario Draft
 
 ## E2E-061a: Regenerate replaces the current turn in place
 

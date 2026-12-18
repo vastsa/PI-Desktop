@@ -306,6 +306,19 @@ describe("loadModeDefinitions with bundles", () => {
     expect(result.catalog.some((candidate) => candidate.id === "reviewer" && candidate.available)).toBe(true);
   });
 
+  it("reserves unmarked PTC bundles but accepts the explicit official legacy override", () => {
+    const override = bundleDocument({ dirName: "ptc" });
+    override.bundle!.source = "name: ptc\npermission: agent\npromptFile: prompts/x.md\n";
+    override.bundle!.prompt = { path: "prompts/x.md", text: "Custom rules." };
+    override.bundle!.subagents = [];
+    const load = () => loadModeDefinitions({ userDocuments: [override] });
+    expect(load().catalog.find(entry => entry.reserved)).toMatchObject({ id: "ptc", available: false });
+    override.bundle!.source += "builtinOverride: ptc\n";
+    expect(load().definitions.find(mode => mode.id === "ptc")).toMatchObject({
+      source: "user", permission: "agent", prompt: "Custom rules.", stages: [],
+    });
+  });
+
   it("lets a builtin folder override with a bundle and reports a broken one", () => {
     const override = bundleDocument({ dirName: "agent", filePath: "/home/user/.pi/modes/agent/mode.md" });
     override.bundle!.source = "name: agent\nlabel: Agent\npermission: agent\npromptFile: prompts/x.md\n";
@@ -327,6 +340,11 @@ describe("loadModeDefinitions with bundles", () => {
 });
 
 describe("renameModeBundle", () => {
+  it("does not copy builtin override intent to a new mode", () => {
+    expect(renameModeBundle("builtinOverride: ptc\nname: ptc\npromptFile: prompt.md\n", "copy"))
+      .toBe("name: copy\npromptFile: prompt.md\n");
+  });
+
   it("retargets the top-level name and leaves everything else alone", () => {
     const renamed = renameModeBundle(BUNDLE_SOURCE, "sisyphus-copy");
 

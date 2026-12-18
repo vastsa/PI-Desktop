@@ -1824,10 +1824,10 @@ export const api = {
    * The merged `/` source. `mode` asks for that mode's private skills too, so a
    * mode switch in the composer shows the skills the new mode actually offers.
    */
-  composerCommands: (query?: { mode?: string }) =>
+  composerCommands: (query?: { mode?: string; sessionId?: string }) =>
     invoke<{ commands: ComposerCommand[] }>(
       IPC.invoke.composerCommands,
-      query?.mode ? { mode: query.mode } : undefined,
+      query?.mode ? { mode: query.mode, ...(query.sessionId ? { sessionId: query.sessionId } : {}) } : undefined,
     ),
   setWorkPanelReservation: (width: number) =>
     invoke<{ requested: number; reserved: number }>(

@@ -345,6 +345,58 @@ fn detached_decision_waits_for_an_unrelated_live_turn() {
     assert_eq!(open_run(&fx.db, &sid).unwrap(), Some(waiting));
 }
 
+#[test]
+fn ptc_execution_is_frozen_but_never_grants_builtin_authority_to_custom_stages() {
+    let fx = fixture();
+    let mut ptc = builtin_recipe("ptc");
+    ptc["artifacts"] = json!([]);
+    ptc["composition"]["entry"] = json!("work");
+    ptc["stages"].as_array_mut().unwrap().truncate(1);
+    ptc["stages"][0]["id"] = json!("work");
+    ptc["stages"][0]["execution"] = json!("ptc");
+    ptc["stages"][0]["composition"]["inputs"] = json!(["request"]);
+    let sid = session(&fx, "ptc");
+    let params = |sid: &str| super::StartParams {
+        session_id: sid.into(),
+        input: "work".into(),
+        turn_id: "turn".into(),
+    };
+    let run = super::start_explicit(&fx.db, &fx.workspace, params(&sid), &ptc, None)
+        .unwrap()
+        .run;
+    configure(&fx.db, &sid, "plan", None).unwrap();
+    assert_eq!(open_run(&fx.db, &sid).unwrap(), Some(run));
+    assert!(super::allows_builtin_agent_tools(&fx.db, &sid).unwrap());
+    assert_eq!(
+        authorization(&fx.db, &sid).unwrap().unwrap().plugin_mode(),
+        "ptc"
+    );
+
+    let sid = session(&fx, "ptc");
+    let run = super::start_builtin(&fx.db, &fx.workspace, params(&sid), &ptc)
+        .unwrap()
+        .run;
+    let done = submit(&fx, &run, "turn", &[]).run;
+    settle(&fx, &done, "turn", TurnOutcome::Completed);
+    assert_eq!(
+        sessions::session_mode(&fx.db, &sid).unwrap().as_deref(),
+        Some("ptc")
+    );
+
+    let mut custom = plan();
+    custom["stages"][0]["execution"] = json!("direct");
+    custom["stages"][1]["execution"] = json!("ptc");
+    let sid = configure_recipe(&fx, &custom);
+    start_run(&fx, &sid, "read");
+    configure(&fx.db, &sid, "ptc", None).unwrap();
+    let auth = authorization(&fx.db, &sid).unwrap().unwrap();
+    assert_eq!(auth.policy, super::ToolPolicy::Inspect);
+    assert!(!super::allows_builtin_agent_tools(&fx.db, &sid).unwrap());
+    assert!(authorize_workflow_tool(&fx.db, &auth, &sid, Some("read"), "Bash").is_err());
+    custom["stages"][1]["execution"] = json!("invalid");
+    assert!(super::snapshot::validate(&custom, "reviewed-change").is_err());
+}
+
 fn builtin_recipe(id: &str) -> Value {
     let mut value = plan();
     value["id"] = json!(id);

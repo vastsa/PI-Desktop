@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-async function withCardsRender(run) {
+async function withCardsRender(run, releaseId) {
   const server = await createServer({
     root: ROOT,
     configFile: false,
@@ -40,7 +40,7 @@ async function withCardsRender(run) {
     );
     const i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: {} } } });
-    const resolved = resolveUpdateCards(RELEASE_UPDATE_CARDS[0], "en");
+    const resolved = resolveUpdateCards(releaseId ? { id: releaseId } : RELEASE_UPDATE_CARDS[0], "en");
     assert.ok(resolved, "the shipped release resolves in English");
 
     const render = ({ index }) =>
@@ -78,6 +78,19 @@ test("every card renders its preview without throwing", async () => {
       assert.doesNotMatch(html, /NaN/, `card ${index} renders no broken number`);
     }
   });
+});
+
+test("beta 5 shows read-only examples and keeps actions outside the preview", async () => {
+  await withCardsRender(({ render }) => {
+    const examples = [/6,420/, /settings.sessionAutoArchiveDays/, /settings.contextCodex/, /updates.programJoinedBadge/, /settings.browserCookies.clearTitle/];
+    for (const [index, expected] of examples.entries()) {
+      const html = render({ index });
+      const stage = html.slice(html.indexOf("update-card-stage"), html.indexOf("update-card-copy"));
+      assert.match(stage, /inert=""/);
+      assert.match(stage, expected);
+      assert.match(html, /update-card-action/);
+    }
+  }, "0.25.0-beta.5");
 });
 
 test("the previews are slices of the real surfaces", async () => {
@@ -157,7 +170,7 @@ test("the previews are slices of the real surfaces", async () => {
       // The bar is a real value, not a decorative stripe.
       assert.match(policy, /width:\s*\d+%/);
     }
-  });
+  }, "0.25.0-beta.3");
 });
 
 test("the rail cannot dismiss a stack early", async () => {

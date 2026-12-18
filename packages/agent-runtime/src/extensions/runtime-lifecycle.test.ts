@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentEventEnvelope } from "@pi-desktop/shared";
 import { DesktopAgentRuntime } from "../runtime.js";
+import { builtinModeDefinition } from "../mode-definitions.js";
 import { clearTrustedExtensionCache } from "./runner.js";
 
 afterEach(() => clearTrustedExtensionCache());
@@ -54,6 +55,44 @@ async function probeExtensionCwd(options: { projectPath?: string; scratchDir: st
 }
 
 describe("Desktop extension lifecycle", () => {
+  it("does not turn a legacy ptc snapshot into builtin PTC through an extension's newSession", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-hooks-new-session-"));
+    const entry = join(root, "extension.ts");
+    writeFileSync(entry, `export default function (pi) {
+      pi.registerCommand("fresh", { handler: async (_args, ctx) => { await ctx.newSession(); } });
+    }`);
+    const created: unknown[] = [];
+    const runtime = new DesktopAgentRuntime({
+      host: {
+        call: async <Result>(method: string, params?: unknown) => {
+          if (method === "session.create") created.push(params);
+          return {} as Result;
+        },
+        onNotification: () => () => {},
+      },
+      sessionId: "legacy", projectPath: root, mode: "ptc", thinkingLevel: "off",
+      modeDefinition: { ...builtinModeDefinition("plan")!, source: "user", id: "ptc", legacyPtc: true },
+      provider: {
+        id: "fixture", name: "Fixture", apiKey: "", authKind: "none",
+        baseUrl: "http://127.0.0.1:1/v1", modelId: "fixture",
+        supportsReasoning: false, supportedThinkingLevels: ["off"],
+      },
+      commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
+      trustedExtensions: [{ id: entry, entry, label: "Fresh", root, source: "plugin" }],
+      onEvent: () => {},
+    });
+    try {
+      await runtime.loadTrustedExtensions();
+      await runtime.runTrustedExtensionCommand("fresh", "");
+      runtime.setMode("ptc");
+      await runtime.runTrustedExtensionCommand("fresh", "");
+      expect(created).toMatchObject([{ mode: "plan" }, { mode: "ptc" }]);
+    } finally {
+      await runtime.dispose();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("loads trusted extensions once when the first calls race the lazy import", async () => {
     const root = mkdtempSync(join(tmpdir(), "pi-hooks-load-race-"));
     const entry = join(root, "extension.ts");

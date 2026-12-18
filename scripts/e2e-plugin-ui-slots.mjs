@@ -137,7 +137,7 @@ async function main() {
   mkdirSync(runRoot, { recursive: true });
 
   const scenario = process.argv.includes("--enhancements")
-    ? enhancementsScenario(dataDir, !process.argv.includes("--memory-off")) : null;
+    ? enhancementsScenario(dataDir, !process.argv.includes("--memory-off"), process.argv.includes("--ptc")) : null;
   const stub = await startStubModel(scenario?.respond);
   let electron;
   let renderer;

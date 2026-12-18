@@ -448,7 +448,7 @@
   height: 21px;
   align-items: center;
   gap: 5px;
-  margin: 0 2px;
+  margin: 0 4px;
   border-radius: var(--radius-2xs);
   padding: 0 3px 0 5px;
   background: color-mix(in oklab, var(--chip-hue) 5%, transparent);
@@ -458,8 +458,8 @@
   line-height: var(--leading-none);
   vertical-align: middle;
   white-space: nowrap;
-  user-select: none;
-  -webkit-user-select: none;
+  -webkit-user-select: all;
+  user-select: all;
   transition:
     background var(--motion-duration-fast) var(--motion-ease-out),
     box-shadow var(--motion-duration-fast) var(--motion-ease-out),

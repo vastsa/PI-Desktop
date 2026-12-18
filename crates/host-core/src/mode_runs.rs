@@ -47,9 +47,10 @@ pub use model::{
     InterruptStageParams, ModeRun, RunState, SessionParams, StartParams,
 };
 pub use policy::{
-    authorization, authorize_workflow_tool, tool_policy, tool_policy_conn, Authorization,
-    ToolPolicy,
+    allows_builtin_agent_tools, authorization, authorize_workflow_tool, ptc_session_snapshot,
+    tool_policy, tool_policy_conn, Authorization, ToolPolicy,
 };
+pub(crate) use return_mode::migrate_ptc_returns;
 pub use return_mode::settle_return;
 pub(crate) use workflow::defer_interlude;
 pub(crate) use workflow::publication::SessionDeletion;

@@ -62,6 +62,33 @@ test("pairing lets a browser allow once and deny live tool requests from its own
   assert.deepEqual(decisions, [{ requestId, decision: "allow-once" }, { requestId: deniedId, decision: "deny" }]);
 });
 
+test("a Desktop switch to PTC invalidates phone approvals and model selection without changing mode", async (t) => {
+  const { pair, sessions, activeTurns, requestToolPermission, decisions, calls, turns } = await setup(t);
+  const { client } = await pair("Phone");
+  const { revision } = (await client.request("GET", `${sessionPath}/models`)).body;
+  const choose = { providerId: "local-ai", modelId: "steady-chat", revision };
+  const session = sessions.find(({ id }) => id === "s-a1");
+  session.mode = "ptc";
+  assert.equal((await client.request("POST", `${sessionPath}/turns`, { text: "Hello" })).body.code, "READ_ONLY");
+  assert.equal((await client.request("POST", `${sessionPath}/model`, choose)).body.code, "READ_ONLY");
+  assert.equal(session.mode, "ptc");
+  assert.equal(calls.some(([channel]) => channel === "configure"), false);
+  assert.deepEqual(turns, []);
+  session.mode = "agent";
+  assert.equal((await client.request("POST", `${sessionPath}/turns`, { text: "Inspect" })).status, 200);
+  const turnId = activeTurns.get("s-a1");
+  const requestId = requestToolPermission("s-a1");
+  assert.equal((await client.request("GET", sessionPath)).body.toolApproval.requestId, requestId);
+  session.mode = "ptc";
+  const chat = (await client.request("GET", sessionPath)).body;
+  assert.equal(chat.session.readOnly, true);
+  assert.equal(chat.session.readOnlyReason, "ptc");
+  assert.equal(chat.canSelectModel, false);
+  assert.equal(chat.toolApproval, null);
+  assert.equal((await client.request("POST", approvalPath(requestId), { turnId, decision: "allow-once" })).status, 409);
+  assert.deepEqual(decisions, []);
+});
+
 test("disabling tool approvals and ending a turn make a stale card inert", async (t) => {
   const { pair, server, activeTurns, decisions, requestToolPermission } = await setup(t);
   const { client, id } = await pair("Phone");

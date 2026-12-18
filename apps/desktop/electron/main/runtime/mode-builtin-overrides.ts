@@ -82,7 +82,7 @@ function fingerprint(file: UserModeBundleFile, document: UserModeDocument | unde
 
 export async function resolveBuiltinOverride(
   root: string, id: BuiltinId,
-): Promise<Recipe & { legacy?: LegacyBuiltinDocument; diagnostics: ModeDiagnostic[] }> {
+): Promise<Recipe & { legacy?: LegacyBuiltinDocument; diagnostics: ModeDiagnostic[]; reserved?: Recipe["entry"] }> {
   const shipped = shippedBuiltinRecipe(id);
   const dir = join(root, id);
   // Most users have no override directory. Do not enumerate user modes or read preferences.
@@ -113,6 +113,9 @@ export async function resolveBuiltinOverride(
     legacy = { format, document };
     // The official legacy loader enforces the original id, permission and stage rules.
     const result = loadModeDefinitions({ userDocuments: [document] });
+    // A pre-upgrade custom PTC document is not an override or a selectable recipe.
+    const reserved = result.catalog.find(item => item.id === id && item.reserved);
+    if (reserved) return { ...shipped, diagnostics: result.diagnostics, reserved };
     diagnostics.push(...result.diagnostics.filter((item) => item.modeId === id));
     const definition = result.definitions.find((item) => item.id === id && item.source === "user");
     const entry = result.catalog.find((item) => item.id === id && item.customized);

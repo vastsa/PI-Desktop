@@ -12,6 +12,7 @@ import type {
   UiMessage,
 } from "@pi-desktop/shared";
 import {
+  fileLineLabel,
   formatCompactTokenCount,
   isCertificateVerificationError,
 } from "@pi-desktop/shared";
@@ -26,7 +27,7 @@ import { useReferencedImageDataUrl } from "../../../lib/use-referenced-image-dat
 import { useTranscriptImageEntry } from "./transcript-image-gallery";
 import { useVerifiedChatText } from "../../../hooks/use-verified-chat-text";
 import { isHtmlFilePath } from "../../../lib/chat-links";
-import { chatNodeKind, chatNodeMonogram, type ChatNodeKind } from "../../../lib/chat-node-kind";
+import { chatNodeKind, chatNodeMonogram, localFileLabel, type ChatNodeKind } from "../../../lib/chat-node-kind";
 import type { SourcePositionProps } from "../../../lib/markdown-source";
 import type { ToolAction } from "../../../lib/tool-display";
 import {
@@ -453,6 +454,7 @@ function fileChipGlyph(kind: ChatNodeKind) {
 /** Compact leaf-name chip matching the composer file node (D320). */
 export function FileRefChip({
   name,
+  attachment,
   path,
   kind,
   mimeType,
@@ -462,6 +464,7 @@ export function FileRefChip({
   ...position
 }: {
   name: string;
+  attachment?: MessageAttachment;
   path: string;
   kind?: "image" | "file";
   mimeType?: string;
@@ -476,6 +479,9 @@ export function FileRefChip({
 } & SourcePositionProps) {
   const { t } = useTranslation();
   const family = chatNodeKind({ kind, name, mimeType });
+  const label = attachment?.localReference && attachment.size !== undefined
+    ? localFileLabel(name, attachment.size) : name;
+  const suffix = attachment?.lineRange ? fileLineLabel(name, attachment.lineRange).slice(name.length) : "";
   const monogram = chatNodeMonogram(family, name);
   const Icon = fileChipGlyph(family);
   const { fileMenu, openFileMenu, closeFileMenu } = useChatFileMenu();
@@ -488,7 +494,7 @@ export function FileRefChip({
         {...position}
         data-kind={family}
         title={`${html ? t("chat.previewUrl") : t("chat.openFile")} — ${path}`}
-        aria-label={`${name} — ${path}`}
+        aria-label={`${label}${suffix} — ${path}`}
         onClick={() => onOpen(path, undefined, mimeType, { line, column })}
         onContextMenu={(event) => openFileMenu(event, { path })}
       >
@@ -499,7 +505,7 @@ export function FileRefChip({
         >
           {monogram ? null : <Icon size={13} />}
         </span>
-        <span className="composer-chip-name">{name}</span>
+        <span className="composer-chip-name">{label}{suffix && <span className="composer-chip-extra">{suffix}</span>}</span>
       </button>
       <ContextMenu state={fileMenu} onClose={closeFileMenu} />
     </>

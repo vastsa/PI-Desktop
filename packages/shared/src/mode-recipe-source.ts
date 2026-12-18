@@ -5,6 +5,7 @@ type Recipe = (typeof BUILTIN_MODE_IDS)[number] | "blank";
 const descriptions: Record<Recipe, string> = {
   blank: "Inspect the relevant material and report findings without making changes.",
   agent: "Handle the request directly and verify any authorized work.",
+  ptc: "Run task tools through sandboxed JavaScript with Agent permissions.",
   plan: "Draft a proposal in read-only mode, then implement the exact approved revision.",
   goal: "Work toward a bound objective and finish once evidence verifies the result.",
 };
@@ -25,6 +26,22 @@ stages:
 prompts:
   agent-1: >-
     You are in Agent mode. Answer questions directly. When the user requests implementation or approves a plan, inspect the relevant state first, complete the authorized work, and preserve unrelated changes. Track multi-step work with TodoWrite, keep at most one item in progress, and mark it complete only after verification. Exercise the actual user path or run relevant tests. Report the outcome, verification, and remaining blockers. A plan is not a deliverable.
+`,
+  ptc: `ui: {icon: terminal, overlays: [todo, background]}
+entry: work
+stages:
+  work:
+    permission: work
+    execution: ptc
+    prompt: [ptc-1]
+    output: reply
+    next:
+      onPass: finish
+      onUnmet: none
+      onInterrupt: pause
+prompts:
+  ptc-1: >-
+    Complete the authorized task, verify the result, and report evidence and remaining blockers.
 `,
   plan: `ui: {icon: clipboard, overlays: [todo, background]}
 entry: draft

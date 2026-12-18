@@ -513,7 +513,19 @@ pub(super) fn check(definition: &ModeDefinition, value: &Value) -> Result<()> {
     if !unique(&root.ui.overlays) {
         return Err(invalid("composition.ui.overlays: duplicate value"));
     }
-    let builtin = matches!(definition.id.as_str(), "agent" | "plan" | "goal");
+    // A pre-reservation user snapshot named ptc stays a user snapshot.
+    let builtin = matches!(definition.id.as_str(), "agent" | "plan" | "goal")
+        || (definition.id == "ptc" && value["source"] == "builtin");
+    if builtin
+        && definition.id == "ptc"
+        && (definition.stages.len() != 1
+            || root.entry != "work"
+            || definition.stages[0].permission != ModePermission::Agent
+            || value["stages"][0]["execution"] != "ptc"
+            || has_stage_transition(definition))
+    {
+        return Err(invalid("builtin PTC requires one PTC work stage"));
+    }
     if value["source"] != (if builtin { "builtin" } else { "user" }) {
         return Err(invalid(
             "composed snapshot source does not match the mode identity",
@@ -697,6 +709,14 @@ pub(super) fn check_incoming(definition: &ModeDefinition, value: &Value) -> Resu
     for (index, stage) in definition.stages.iter().enumerate() {
         let id = &stage.id;
         let raw = &value["stages"][index];
+        if raw
+            .get("execution")
+            .is_some_and(|execution| !matches!(execution.as_str(), Some("direct" | "ptc")))
+        {
+            return Err(invalid(format!(
+                "stages.{id}.execution: expected direct or ptc"
+            )));
+        }
         check_keys(
             raw,
             &format!("stages.{id}."),
@@ -704,6 +724,7 @@ pub(super) fn check_incoming(definition: &ModeDefinition, value: &Value) -> Resu
                 "id",
                 "prompt",
                 "permission",
+                "execution",
                 "loop",
                 "onEnter",
                 "onCompaction",

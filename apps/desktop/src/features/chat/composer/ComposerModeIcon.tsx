@@ -3,6 +3,7 @@ import {
   IconClipboard,
   IconSearch,
   IconTerminal,
+  IconCode,
   IconListChecks,
   IconShield,
   IconSparkles,
@@ -12,6 +13,7 @@ import {
 
 /** Builtins keep their glyphs; a user mode shows whether it runs in stages. */
 export function ModeIcon({ mode, staged, icon }: { mode: Mode; staged?: boolean; icon?: ModeIconId }) {
+  if (mode === "ptc") return <IconCode size={14} />;
   if (icon) {
     const Glyph = { terminal: IconTerminal, clipboard: IconClipboard, target: IconTarget, search: IconSearch, workflow: IconWorkflow }[icon];
     return <Glyph size={14} aria-hidden="true" />;

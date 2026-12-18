@@ -31,13 +31,24 @@ pub fn start_explicit(
     // Keep the old selected Agent/Plan RPC behavior. A queue-bound recipe
     // for a different picker, or any explicit nested recipe, is independent.
     if handoff.is_none()
-        && matches!(id, "agent" | "plan")
+        && matches!(id, "agent" | "plan" | "ptc")
+        && value["source"] == "builtin"
         && repository::session_mode_row(db.conn(), &params.session_id)?
             .is_some_and(|(mode, _)| mode == id)
     {
         return super::start_builtin(db, workspace, params, value);
     }
     let selected = snapshot::validate(value, id)?;
+    if id == "ptc" {
+        let legacy = repository::session_mode_row(db.conn(), &params.session_id)?
+            .filter(|(mode, _)| mode == id)
+            .and_then(|(_, hash)| hash);
+        if (value["source"] == "builtin" && legacy.is_some())
+            || (value["source"] != "builtin" && legacy.as_ref() != Some(&selected.hash))
+        {
+            return Err(super::mode_error("MODE_SNAPSHOT_INVALID"));
+        }
+    }
     if selected.definition.composition.is_none() {
         return Err(mode_error("MODE_NOT_STAGED"));
     }
@@ -228,8 +239,8 @@ pub(super) fn transfer_agent_claim(
         .ok_or_else(|| mode_error("MODE_CLAIM_MISMATCH"))?;
     let mut agent = repository::owned(conn, sid, agent_run_id)?;
     let previous = snapshot::require(conn, &agent.snapshot_hash)?;
-    if agent.mode_id != "agent"
-        || !builtin(&previous, "agent")
+    if !crate::sessions::is_agent_like_mode(&agent.mode_id)
+        || !builtin(&previous, &agent.mode_id)
         || !agent.claimed_by(turn)
         || agent.state != RunState::Running
         || agent.nested_kind.is_some()
@@ -246,11 +257,11 @@ pub(super) fn transfer_agent_claim(
     let now = crate::db::now_ms();
     let selected = conn.execute(
         "UPDATE sessions SET mode='plan', mode_snapshot_hash=NULL, updated_at=?1
-         WHERE id=?2 AND mode='agent'
+         WHERE id=?2 AND mode=?4 AND mode_snapshot_hash IS NULL
            AND EXISTS (SELECT 1 FROM turns WHERE session_id=?2 AND id=?3 AND status='running')
            AND NOT EXISTS (SELECT 1 FROM plan_approvals WHERE session_id=?2
                AND (status='pending' OR execution_state IN ('queued','running')))",
-        params![now, sid, turn],
+        params![now, sid, turn, agent.mode_id],
     )?;
     if selected != 1 {
         return Err(mode_error("MODE_CLAIM_MISMATCH"));
@@ -270,7 +281,8 @@ pub(super) fn transferred_plan_owner(
     turn: &str,
 ) -> Result<Option<(ModeRun, Snapshot)>> {
     if original.state != RunState::Stopped
-        || !builtin(snapshot, "agent")
+        || !crate::sessions::is_agent_like_mode(&original.mode_id)
+        || !builtin(snapshot, &original.mode_id)
         || !super::workflow_store::already_claimed(conn, &original.id, turn)?
     {
         return Ok(None);

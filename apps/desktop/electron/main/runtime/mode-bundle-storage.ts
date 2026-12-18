@@ -165,6 +165,12 @@ function draftDocuments(contents: ModeBundleDraft, documents: BundleDocument[]) 
   });
 }
 
+function assertExplicitOverride(modeDir: string, incoming: ReturnType<typeof readModeBundleReferences>): void {
+  if (basename(modeDir) === "ptc" && incoming.ok && incoming.frontmatter.builtinOverride !== "ptc") {
+    throw invalid('A PTC override requires "builtinOverride: ptc" in mode.yaml');
+  }
+}
+
 /** Read the manifest and referenced texts for the catalog or editor. */
 export async function readUserModeBundle(
   modeDir: string,
@@ -192,6 +198,7 @@ export async function readUserModeBundle(
     return bundle;
   }
   if (options.draft) {
+    assertExplicitOverride(modeDir, parsed);
     for (const { reference, label, text } of draftDocuments(options.draft, paths.documents)) {
       const file = { path: reference, text };
       if (label === "promptFile") bundle.prompt = file;
@@ -366,6 +373,7 @@ async function saveModeBundle(
   }
   const incoming = readModeBundleReferences(contents.source);
   const { documents, templates } = documentPaths(incoming);
+  assertExplicitOverride(modeDir, incoming);
   if (expectedLegacySource !== undefined && (!allowExisting || !incoming.ok || Object.hasOwn(incoming.frontmatter, "version"))) {
     throw invalid("version: a built-in override must remain an existing unversioned bundle");
   }

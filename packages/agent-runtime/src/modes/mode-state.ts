@@ -5,7 +5,7 @@
  * mode part of the system prompt; the runtime itself only wires it in.
  */
 import { modeStage, type Mode, type ModeDefinition, type ModePermission, type ModeTurnContext } from "@pi-desktop/shared";
-import { canClarifyDraft, modePolicyLevel, offersAgentModeOnlyTools, ownModeDefinition } from "./mode-policy.js";
+import { canClarifyDraft, modeExecution, modePolicyLevel, offersAgentModeOnlyTools, ownModeDefinition } from "./mode-policy.js";
 import { composeModeInstructions, resolveModeInjects, type ModeArtifactReader } from "./stage-brief.js";
 
 /** Sidecar `agent.modeTurnNotice` from Electron main for the running turn. */
@@ -39,6 +39,7 @@ function sameDefinition(left: ModeDefinition | undefined, right: ModeDefinition 
 export class RuntimeModeState {
   private currentModeId: Mode;
   private currentDefinition?: ModeDefinition;
+  private scripts = new AbortController();
   private turn?: ModeTurnContext;
   private queueInterlude = false;
 
@@ -107,7 +108,24 @@ export class RuntimeModeState {
   }
 
   offersAgentModeOnlyTools(): boolean {
-    return offersAgentModeOnlyTools(this.currentModeId);
+    return !this.currentDefinition?.legacyPtc && offersAgentModeOnlyTools(this.currentModeId);
+  }
+
+  execution() {
+    return modeExecution({ modeId: this.currentModeId, definition: this.currentDefinition, modeTurn: this.turn });
+  }
+
+  usesPtc(): boolean {
+    return this.execution() === "ptc";
+  }
+
+  private revokeScripts(): void {
+    this.scripts.abort();
+    this.scripts = new AbortController();
+  }
+
+  get scriptSignal(): AbortSignal {
+    return this.scripts.signal;
   }
 
   /**
@@ -118,6 +136,7 @@ export class RuntimeModeState {
   setMode(modeId: Mode, definition?: ModeDefinition): boolean {
     const own = ownModeDefinition(modeId, definition);
     if (modeId === this.currentModeId && sameDefinition(own, this.currentDefinition)) return false;
+    this.revokeScripts();
     if (modeId !== this.currentModeId) this.dropTurn();
     this.currentModeId = modeId;
     this.currentDefinition = own;
@@ -131,6 +150,7 @@ export class RuntimeModeState {
    * Returns whether the prompt must be recomposed.
    */
   async beginTurn(turn: ModeTurnContext | undefined, read: ModeArtifactReader, queueInterlude = false): Promise<boolean> {
+    if (turn || this.turn) this.revokeScripts();
     const hadPromptState = Boolean(this.turn) || this.queueInterlude;
     this.queueInterlude = queueInterlude;
     this.workflowReply = undefined;
@@ -161,6 +181,7 @@ export class RuntimeModeState {
 
   /** The prompt's turn settled; CompleteStage and injects no longer apply. */
   endTurn(): void {
+    if (this.turn) this.revokeScripts();
     this.turnActive = false;
     this.suppressReply = false;
     this.closeoutRequests = undefined;
@@ -223,6 +244,7 @@ export class RuntimeModeState {
   /** Forget the run context (approved-plan execution, mode change). */
   clearTurn(): boolean {
     const had = Boolean(this.turn);
+    if (had) this.revokeScripts();
     this.dropTurn();
     return had;
   }

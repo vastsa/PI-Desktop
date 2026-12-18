@@ -25,13 +25,13 @@ export const MODE_DEFINITION_MAX_BYTES = MODE_LIMITS.snapshotBytes;
 const TURN_KEYS = ["runId", "stageId", "origin", "enteredStage", "input", "artifactPaths"] as const;
 const LEGACY_TURN_KEYS = new Set([...TURN_KEYS, "goalAcceptance", "goalAcceptanceRevision"]);
 const DEFINITION_KEYS = new Set([
-  "version", "id", "label", "description", "permission", "prompt", "source", "artifacts", "budget", "returnTo", "stages",
+  "version", "id", "label", "description", "permission", "prompt", "source", "artifacts", "budget", "returnTo", "stages", "legacyPtc",
 ]);
 const ARTIFACT_KEYS = new Set(["id", "path", "template", "requiredHeadings"]);
 const STAGE_KEYS = new Set(["id", "prompt", "permission", "loop", "onEnter", "onCompaction", "exit", "next"]);
 const WORKFLOW_DEFINITION_KEYS = new Set([...DEFINITION_KEYS, "composition"]);
 const WORKFLOW_ARTIFACT_KEYS = new Set([...ARTIFACT_KEYS, "storage"]);
-const WORKFLOW_STAGE_KEYS = new Set([...STAGE_KEYS, "composition"]);
+const WORKFLOW_STAGE_KEYS = new Set([...STAGE_KEYS, "composition", "execution"]);
 const WORKFLOW_TURN_KEYS = new Set([...TURN_KEYS, "workflowInputs", "workflowBudget", "goalAcceptance", "mayInitializeGoalAcceptance"]);
 
 type Rejection = { message: string; errorCode: string };
@@ -79,6 +79,9 @@ export function modeDefinitionProblem(value: unknown): string | undefined {
   }
   if (!isPermission(value.permission)) return "permission must be agent or contract";
   if (value.source !== "builtin" && value.source !== "user") return "source must be builtin or user";
+  if (value.legacyPtc !== undefined && (value.legacyPtc !== true || value.id !== "ptc" || value.source !== "user")) {
+    return "legacyPtc requires a saved user ptc definition";
+  }
   const simpleAgentSelfReturn = value.id === "agent" && value.permission === "agent"
     && Array.isArray(value.stages) && value.stages.length === 0;
   const composedBuiltinAgent = composed && value.id === "agent" && value.source === "builtin";
@@ -144,6 +147,7 @@ function stageProblem(stage: Record<string, unknown>, stageIds: ReadonlySet<stri
   if (!onlyKeys(stage, composed ? WORKFLOW_STAGE_KEYS : STAGE_KEYS)) return "unknown key";
   if (typeof stage.prompt !== "string") return "prompt must be a string";
   if (!isPermission(stage.permission)) return "permission must be agent or contract";
+  if (stage.execution !== undefined && stage.execution !== "direct" && stage.execution !== "ptc") return "execution must be direct or ptc";
   if (typeof stage.loop !== "boolean") return "loop must be a boolean";
   if (injectsProblem(stage.onEnter, artifactIds) || injectsProblem(stage.onCompaction, artifactIds)) return "injects are invalid";
   if (stage.next !== undefined && !(typeof stage.next === "string" && stageIds.has(stage.next))) return "next is invalid";

@@ -38,8 +38,8 @@ const legacyModeKey = ["mode", "Chat"].join("");
 const legacyModeCommand = ["builtin.mode", "chat"].join(".");
 const legacyModeLiteral = ["mode:", '"chat"'].join(" ");
 
-test("renderer exposes Agent, Plan, and Goal as the only operating modes", () => {
-  assert.match(composerSource, /MODE_CYCLE: readonly Mode\[\] = \["agent", "plan", "goal"\]/);
+test("renderer exposes Agent, PTC, Plan, and Goal as builtin operating modes", () => {
+  assert.match(composerSource, /MODE_CYCLE: readonly Mode\[\] = BUILTIN_MODE_IDS/);
   assert.match(composerSource, /settings\.modePlan/);
   assert.match(composerSource, /settings\.modeGoal/);
   assert.match(composerSource, /IconListChecks/);
@@ -140,7 +140,7 @@ test("the component spec assigns mode ownership to Composer", () => {
   assert.doesNotMatch(topbarSpec, /model picker/);
   assert.doesNotMatch(topbarSpec, /Agent \| Plan|mode toggle|mode indicator/);
   assert.match(composerSpec, /combined model ×\s+reasoning-level control/);
-  assert.match(composerSpec, /Composer-left Agent\/Plan\/Goal chip is the sole mode/);
+  assert.match(composerSpec, /Composer-left Agent\/PTC\/Plan\/Goal chip is the sole mode/);
   assert.match(composerSpec, /--ds-bg-composer/);
 });
 

@@ -87,6 +87,13 @@ pub(super) async fn handle(
             let p: SessionParams = parse(params)?;
             let run = mode_runs::open_run(&st.db, &p.session_id).map_err(error)?;
             let mut response = json!({ "run": run_value(run.as_ref()) });
+            if p.include_ptc_snapshot {
+                if let Some(snapshot) =
+                    mode_runs::ptc_session_snapshot(&st.db, &p.session_id).map_err(error)?
+                {
+                    response["ptcSnapshot"] = snapshot;
+                }
+            }
             if let Some(run) = &run {
                 if mode_runs::run_has_stage_transition(&st.db, run).map_err(error)? {
                     response["hasStageTransition"] = json!(true);

@@ -75,7 +75,7 @@ test("Desktop lists and loads mode, project and global skills independently", {
 }, async (t) => {
   const { Host } = await import("../../../scripts/e2e/host.mjs");
   const { createModeCatalogService } = await import("../electron/main/runtime/mode-catalog.ts");
-  const { createModeSkillRuntime, enabledModeSkillsOrNone } = await import("../electron/main/runtime/mode-skills.ts");
+  const { createModeSkillRuntime } = await import("../electron/main/runtime/mode-skills.ts");
   const { readModeSkillsState, saveModeBundleSettings } = await import("../electron/main/runtime/mode-bundle-settings.ts");
   const { createComposerCommandService } = await import("../electron/main/ipc/composer-ipc.ts");
   const { createSessionLaunchRuntime } = await import("../electron/main/runtime/session-launch.ts");
@@ -145,13 +145,13 @@ test("Desktop lists and loads mode, project and global skills independently", {
   };
   const pluginActiveInProject = () => true;
   const launch = createSessionLaunchRuntime({
-    runtimeState: { host: hostPort, sidecar: { setVendorAuthBindings() {} } },
+    runtimeState: { host: hostPort, sidecar: { setVendorAuthBindings() {}, setRoleValidator() {} } },
     logger: { app() {} }, userMcp: { setRecords() {}, toolsForProject: async () => [] },
     sessionProjects, dataDir, plugins, pluginActiveInProject,
     modelsDevCatalog: { async ensureLoaded() {}, configureAccount() {}, findModel() {} },
     vendorOAuth: {}, getWorkspacePath: () => null, bindingForModel: () => undefined,
     normalizeThinkingLevel: () => "off",
-    getModeSkills: (mode) => enabledModeSkillsOrNone(catalog, mode),
+    getModeCatalog: () => catalog,
   });
   const composer = createComposerCommandService({
     plugins, pluginActiveInProject, activeUserSkills: launch.activeUserSkills,

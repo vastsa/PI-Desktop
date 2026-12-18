@@ -1,3 +1,5 @@
+import beta5En from "./content/beta5-en";
+import beta5ZhCN from "./content/beta5-zh-CN";
 import en from "./content/en";
 import zhCN from "./content/zh-CN";
 import type { UpdateCard } from "./update-card-model";
@@ -104,6 +106,7 @@ export type UpdateCardRelease = {
  * re-openable) until they fall out of `UPDATE_CARD_LIST_LIMIT`.
  */
 export const RELEASE_UPDATE_CARDS: readonly UpdateCardRelease[] = [
+  { id: "0.25.0-beta.5" },
   { id: "0.25.0-beta.3" },
 ];
 
@@ -112,6 +115,10 @@ export const RELEASE_UPDATE_CARDS: readonly UpdateCardRelease[] = [
  * baseline; a locale without an entry falls back to it.
  */
 const CONTENT: Record<string, Record<string, UpdateCardLocaleCopy>> = {
+  "0.25.0-beta.5": {
+    en: { cards: beta5En, preview: en.preview },
+    "zh-CN": { cards: beta5ZhCN, preview: zhCN.preview },
+  },
   "0.25.0-beta.3": {
     en,
     "zh-CN": zhCN,

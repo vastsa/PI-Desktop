@@ -106,7 +106,10 @@ const server = createServer(async (request, response) => {
     assert.ok(data, "workflow data was separate from the user prompt");
     assert.deepEqual(JSON.parse(data[1]), current.inputs, "the model sees exactly the data granted to this claim");
     const tools = body.tools.map((tool) => tool.function?.name);
-    assert.equal(tools.includes("Write"), !current.inspect, "Write exposure follows the stage permission");
+    const scripted = current.recipe === "ptc" || (!builtins && current.recipe === "delivery" && current.stage === "implement");
+    assert.equal(tools.includes("codemode"), scripted, "script exposure follows the frozen stage");
+    assert.equal(tools.includes("Read"), !scripted, "scripted tasks have no direct Read");
+    assert.equal(tools.includes("Write"), !current.inspect && !scripted, "Write requires direct work");
     if (current.completion) assert.ok(tools.includes("CompleteStage"));
 
     const toolCalls = current.completion ? [{ index: 0, id: current.turnId, type: "function", function: {
@@ -228,6 +231,12 @@ try {
     const id = builtins ? recipe : "offline-" + recipe;
     if (!builtins) {
       const bundle = modeCompositionRecipe(recipe, id);
+      if (recipe === "delivery") {
+        const mixed = parse(bundle.source);
+        mixed.stages.draft.execution = "direct";
+        mixed.stages.implement.execution = "ptc";
+        bundle.source = stringify(mixed);
+      }
       if (recipe === "goal") {
         const legacy = parse(bundle.source);
         legacy.stages.work.guidance = [{ when: "firstTurn", text: "Legacy first-turn marker." }, "local-guide"];
@@ -260,7 +269,7 @@ try {
     let runId;
     const turns = new Set();
     const replies = [];
-    await compositionScenarios[recipe]({
+    await compositionScenarios[recipe === "ptc" ? "agent" : recipe]({
       async review(run, artifactRevision) {
         return (await runs.reviewArtifact({ sessionId, runId: run.id, artifactRevision })).artifact;
       },
@@ -287,7 +296,7 @@ try {
         coordination.recordTurnStart(sessionId, turnId);
         const continuationInput = goalInputReset && origin !== "user" ? "agent" : id;
         const prepared = await runs.prepareTurn({ sessionId, turnId, sessionMode: continuationInput, origin, content });
-        const claimMethod = origin === "user" ? (goalInputReset ? "modes.startGoal" : "modes.start") : "modes.claimTurn";
+        const claimMethod = origin === "user" && !runId ? (goalInputReset ? "modes.startGoal" : "modes.start") : "modes.claimTurn";
         const claim = calls[claimMethod].find((call) => call.params.turnId === turnId)?.result;
         assert.ok(claim?.claimed);
         runId ??= claim.run.id;
@@ -351,7 +360,7 @@ try {
     console.log("PASS " + recipe + ": " + turns.size + " real sidecar turns; Host settlement and saved transcript verified");
   }
 
-  const recipes = builtins ? ["agent", "plan", "goal"] : Object.keys(compositionScenarios);
+  const recipes = builtins ? ["agent", "ptc", "plan", "goal"] : Object.keys(compositionScenarios);
   for (const recipe of recipes) await exercise(recipe);
   if (fixtureError) throw fixtureError;
   console.log("PASS " + recipes.length + (builtins ? " builtin" : " composed") + " workflows, " + requests + " loopback model requests");

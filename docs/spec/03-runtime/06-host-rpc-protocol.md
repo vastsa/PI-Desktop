@@ -426,7 +426,7 @@ to later refresh and inference; the vendor picker does not collect them.
   for the next pi turn; omitting/null
   `thinkingLevel` preserves the current value; optional boolean `fastMode`
   (ADR 0334) follows the same rule, and a non-boolean is `INVALID_PARAMS`;
-  invalid mode IDs or levels return `INVALID_PARAMS`. Builtin modes and valid
+  invalid mode IDs or levels return `INVALID_PARAMS`. Builtin modes (`agent`, `ptc`, `plan`, `goal`) and valid
   custom mode IDs are supported; custom IDs require `modeSnapshot` (see
   [Mode run RPC](#user-defined-mode-run-rpc)). The legacy Plan/Goal guard rejects mode,
   model, provider, thinking, or permission changes while a turn is running or
@@ -634,7 +634,8 @@ deletes per 60 seconds. P2/P3 methods are not present in protocol v11.
   with a warning, demotes later `in_progress` items to `pending`, and rejects
   more than 50 items or malformed values. The owner session and running turn
   come from the trusted transport fields, never from tool arguments.
-- TodoWrite is allowed only for an Agent session's own running turn. Plan/Goal,
+- TodoWrite requires the session's own running turn and Host-resolved Agent
+  policy, including PTC and Agent-level stages. Contract-level,
   delegated, plugin, and MCP calls receive a tool result error and do not mutate
   storage. A successful replacement advances the session revision even when
   `todos` is empty and emits `todos.changed` after the transaction commits.
@@ -665,7 +666,7 @@ disabled: `plans.enter` and `plans.submit` with `kind: "goal"` return
 1015 / `PLAN_GOAL_ACTIVATION_DISABLED`. Existing legacy Goal approvals remain
 readable and resolvable.
 
-- `plans.enter` — accepts the active Agent turn's `sessionId`, `turnId`,
+- `plans.enter` — accepts the active Agent or PTC turn's `sessionId`, `turnId`,
   `toolCallId`, and optional `kind`; host-core performs the legacy Plan mode
   transition with a compare-and-swap update and emits `plans.changed`.
   An unrecognized `kind` fails with `INVALID_PARAMS`.
@@ -689,7 +690,11 @@ readable and resolvable.
 
 - `scheduled.list` / `scheduled.create` / `scheduled.update` /
   `scheduled.delete`
-- `scheduled.import` — imports task records and normalizes their persisted mode
+- `scheduled.import` — one-time import of the pre-PTC Electron JSON store.
+  Preserve the legacy Agent fallback for `ptc` in the effective mode field,
+  including `operatingMode` and embedded task configuration. New task creation
+  and updates support explicit PTC. [Cloud restore](22-config-sync.md) uses
+  a separate portable representation.
 - `scheduled.run` / `scheduled.finishRun` / `scheduled.listRuns`
 
 The wire `ScheduledTask.mode` is a normalized projection of the durable
@@ -1034,7 +1039,8 @@ type ToolsExecuteParams = {
   toolName: string
   args: unknown
   /** Diagnostic/request context only; never used for authorization. */
-  requestedMode?: "plan" | "goal" | "agent"
+  mode: string
+  ptcBinding?: string
   expectedCommandShellId?: CommandShellId
   /** Bash only: dialect pinned by the same runtime turn. */
   expectedCommandShellDialect?: "powershell" | "cmd" | "posix"
@@ -1051,9 +1057,10 @@ type ToolsExecuteParams = {
 Authoritative mode and workspace resolution are session-scoped:
 
 1. Host loads `sessionId` and resolves its persisted `project_id`/path.
-2. Host reads the persisted `sessions.mode` and validates it as `plan | agent`.
-   A conflicting `requestedMode` is ignored for authorization and recorded only
-   as diagnostic data.
+2. Host resolves policy from the session, its run and saved snapshot. A
+   conflicting request `mode` never authorizes a call. For scripted plugin
+   and MCP calls, including opt-in Agent scripts, forward the opaque
+   `ptcBinding` for Main's registration recheck regardless of policy mode.
 3. That path becomes the tool sandbox root for permission preview, execution,
    artifact paths, and audit context. A tool's explicit `path` may name an
    outside location only after the host applies the outside-path permission
@@ -1086,23 +1093,22 @@ not inherit this exception.
 
 Before generic permission evaluation, host-core applies the mode policy:
 
-- Plan and Goal allow `Read`, `Glob`, `Grep`, `BrowserPreview`, `Bash`, and the
-  kind's submit tool (`SubmitPlan` / `SubmitGoal`) as applicable to the live
-  planning state.
-- Plan and Goal deny `Write`, `Edit`, every plugin tool, and unknown tools under
-  all permission modes and grants. The host reads the session's **durable** mode
-  for this check, so a sidecar claiming `agent` in `tools.execute` cannot widen
-  it, and the `*_IN_PLAN` error codes are shared by both kinds.
-- Plan and Goal `Bash` follows the resolved permission mode: `ask` and
-  `accept-edits`
-  emit `permissions.request`; `auto` executes without confirmation and may
+- Plan permits `Read`, `Glob`, `Grep`, `BrowserPreview`, `Bash` and plugin
+  actions declared plan-safe. Only Plan accepts a new proposal via `SubmitPlan`.
+- The Host resolves policy from the durable session, snapshot and claimed
+  stage. Contract policy denies `Write`, `Edit`, unsafe plugin actions and
+  unknown tools regardless of grants or the sidecar's `mode` field. A Goal
+  run follows its stage policy; the shipped `work` stage uses Agent policy.
+- In Plan, `Bash` follows the resolved permission mode: `ask` and
+  `accept-edits` emit `permissions.request`; `auto` runs without confirmation and may
   mutate. The host re-resolves the effective shell ID/dialect and requires the
   exact `expectedCommandShellId` and `expectedCommandShellDialect` before
   permission evaluation and again before spawn; it streams stdout/stderr
   separately. A configured shell may fall back to the first available platform
   shell before the turn pin is created, but execution never changes shell
   after the pin.
-- Agent applies the normal registered-tool and permission policy.
+- Agent and builtin PTC apply the normal registered-tool and permission policy
+  to each call. A PTC script does not receive a blanket grant.
 
 The visible tool list is not the security boundary; a forged RPC call is
 authorized by this host-side matrix.
@@ -1473,24 +1479,24 @@ Tool outcomes (`TOOL_DENIED`, `TOOL_TIMEOUT`, `PATH_OUTSIDE_WORKSPACE`,
    the source and its regenerate revisions unchanged
 9. Forking through a message excludes every later source row and rejects an
    unknown message without creating a child
-10. A forged `requestedMode` cannot authorize a tool against the durable mode;
-    Plan and Goal deny Write/Edit/plugin/unknown tools and apply permission
+10. A forged `mode` cannot authorize a tool against the durable mode;
+    Contract policy denies Write/Edit/unsafe plugin/unknown tools and applies permission
     prompts to Bash according to `ask`/`accept-edits`/`auto`
-11. SubmitPlan and SubmitGoal write exact Markdown bytes to a unique
-    `.pi/plan/*.md` or `.pi/goal/*.md` file with
+11. SubmitPlan writes exact Markdown bytes to a unique `.pi/plan/*.md` file with
     hash/size and structured title/question fields; only matching
     approve/reject responses can resolve the live `plan_approvals` row, and a
     submit tool run against the other kind fails with `PLAN_KIND_MISMATCH`
     without writing an artifact
-12. Plan and Goal expiry, abort, crash, scheduled rejection, and stale responses
+12. Plan and legacy Goal expiry, abort, crash, scheduled rejection, and stale responses
     produce the documented durable statuses and events
 13. Bash validates the pinned shell ID/dialect, streams stdout/stderr, enforces
     the 60s default/bounded override, and shuts down the complete process tree
 
 ## Scheduled automation tools
 
-Agent mode advertises on-demand ScheduledTaskList, ScheduledTaskCreate,
-ScheduledTaskUpdate and ScheduledTaskDelete tools. They run through
+Agent offers on-demand ScheduledTaskList, ScheduledTaskCreate,
+ScheduledTaskUpdate and ScheduledTaskDelete tools. Builtin PTC retains these
+as direct controls, outside the script SDK. They run through
 `tools.execute`, including existing permissions and audit records, and reuse
 the scheduled RPC domain handlers. List is low risk; mutations require normal
 approval in Ask/Accept Edits. Plan/Goal deny all four even under Auto.
@@ -1725,6 +1731,11 @@ request is preserved separately from the new objective. A late `settleTurn`
 naming the retired Agent run is routed to Plan only for that exact transferred
 turn while Plan still owns the accounting claim.
 
+With `includePtcSnapshot: true`, read the session and run under the same Host
+lock. Reject missing sessions, a switch away from `ptc` (`MODE_SESSION_CHANGED`),
+or a dangling or mismatched snapshot. Omit `ptcSnapshot` for a builtin without
+a saved definition. Normal run readers and notifications never receive it.
+
 `due` lists paused runs whose deadlines have arrived, without an active claim,
 spent run budget, competing foreground run, running session turn, or blocking
 legacy approval. `claimDue` rechecks eligibility, including stage budget and
@@ -1767,7 +1778,7 @@ revokes the slot. The run projects the text as `details.acceptance` or offers
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `modes.get` | `sessionId` | `{ run: ModeRun \| null, hasStageTransition?: true }`; returns the first open run, or `null`. The flag is emitted only for a frozen composed definition with a branch to a declared stage (including itself), and omitted otherwise. It does not describe a pending transition. |
+| `modes.get` | `sessionId, includePtcSnapshot?: boolean` | `{ run: ModeRun \| null, hasStageTransition?: true, ptcSnapshot?: ModeDefinition }`; returns the first open run, or `null`. The flag is emitted only for a frozen composed definition with a branch to a declared stage (including itself), and omitted otherwise. It does not describe a pending transition. |
 | `modes.start` | `sessionId, input, turnId, modeSnapshot?, handoff?` | Claim result. Without a snapshot, uses the configured staged definition. A queue-bound composed snapshot identifies the requested mode independently of the current picker. A nested start also requires the exact parent and revision below. |
 | `modes.startGoal` | `sessionId, input, turnId, modeSnapshot` | Claim result for explicit Goal input independent of the selected mode. Requires a valid staged Goal snapshot and refuses a competing open run. |
 | `modes.resetGoalInput` | `sessionId` | `{ ok: true }`; compare-and-reset only a Goal input preference to Agent, preserving the run, permission/model fields, and any newer non-Goal preference. |

@@ -2,42 +2,33 @@
 
 ## 0. Durable operating mode versus live planning state
 
-Each session persists exactly one operating mode: `agent | plan | goal`. There
-is one
-pi Agent. Live planning state and execution status are host/runtime projections.
-Plan and Goal are **contract modes**: both negotiate a proposal before executing
-and share one projection, one approval row, and one hard deny (**D198**). `kind`
-(`plan | goal`) is what distinguishes them, and the diagram below reads the same
-with Goal/`SubmitGoal` substituted for Plan/`SubmitPlan`:
+Each session persists one operating mode: `agent | ptc | plan | goal` or a
+custom id. There is one pi Agent. PTC has inactive planning state, needs no
+mode snapshot, and may enter Plan by the same controls as Agent. An inactive
+planning update alone must not switch it to Agent. Approving a plan continues
+in Agent. Live planning state and execution status are host/runtime projections.
+Only Plan negotiates a new proposal. Legacy Goal approvals retain their `kind`
+for history. Neither Agent nor PTC offers `EnterGoalMode` or `SubmitGoal`.
 
 ```text
-Agent / inactive
+Agent or PTC / inactive
   -- user selects Plan while idle OR Agent calls EnterPlanMode --> Plan / planning
-  -- user selects Goal while idle OR Agent calls EnterGoalMode --> Goal / planning
-Plan | Goal / planning
-  -- SubmitPlan | SubmitGoal (title, markdown, question) --> awaiting_approval
-Plan | Goal / awaiting_approval
+  -- user selects Goal while idle --> Goal / inactive (staged run on send)
+Plan / planning
+  -- SubmitPlan (title, markdown, question) --> awaiting_approval
+Plan / awaiting_approval
   -- approve(permission mode) --> Agent / queued, same Agent continues
   -- reject | expiry | abort | crash | persistence failure
-       --> same contract mode / planning
+       --> Plan / planning
 Agent / queued
   -- dispatcher starts --> Agent / running
 Agent / running
   -- complete | fail | abort --> Agent / inactive
 ```
 
-Both contract modes retain the permission-mode selector. Their `Bash` policy is
-`ask` or
-`accept-edits` = confirmation and `auto` = no confirmation, so a contract mode
-expresses negotiating intent but is not a strict read-only security profile.
-Write/Edit and
-plugin tools remain denied by host policy in every Plan or Goal permission mode.
-
-The kinds differ only in what the contract says and what the queued execution
-instruction asks for: Plan proposes ordered steps to carry out, while Goal
-proposes a goal statement, acceptance criteria, and boundaries, and its
-execution keeps working — choosing its own approach — until every acceptance
-criterion is verified or a boundary blocks it.
+Plan retains the permission selector. Bash requires confirmation in `ask` and
+`accept-edits`, but not in `auto`. Host denies Write/Edit and limits plugin
+tools to declared plan-safe actions. See the [policy matrix](03-tools-and-permissions.md).
 
 Goal is carried by **a staged run plus one persisted session goal** (issue
 #1995). A Goal send starts the staged run as it always did, and then records
@@ -145,13 +136,10 @@ turn that has ended.
 11. Supplying `throughMessageId` changes only the snapshot boundary. Assistant
     Fork/Edit still creates a new idle session id with no shared turn,
     permission wait, runtime, or provider-cache state (D134).
-12. `EnterPlanMode`, `EnterGoalMode`, `SubmitPlan`, and `SubmitGoal` must be the
-    only tool call in their
-    assistant batch. A submit tool preserves exact Markdown bytes in a new
-    host-owned `.pi/<kind>/*.md` artifact and creates one pending
-    `plan_approvals` row with its `kind` plus structured title/question and
-    artifact fields. A submit tool called against the other kind's mode fails
-    with `PLAN_KIND_MISMATCH` and writes nothing.
+12. `EnterPlanMode` and `SubmitPlan` each require a single-call assistant
+    batch. `SubmitPlan` creates one immutable `.pi/plan/*.md` artifact and
+    one pending `plan_approvals` row. Attempts to enter or submit the retired
+    Goal proposal flow fail with `PLAN_GOAL_ACTIVATION_DISABLED`.
 13. Only a matching `plans.resolve` can settle a pending proposal. Approval
     atomically changes the durable mode to Agent, stores the selected explicit
     permission mode, assigns an execution ID, and changes the row's
@@ -161,11 +149,10 @@ turn that has ended.
     planning state of the same contract mode
     and grant no execution tools. A pending interruption does the same; a
     queued/running interruption after approval stays Agent.
-15. A second prompt, Plan or Goal submission, configuration change, or execution
-    is
-    rejected while the session has an active turn, pending approval, or
-    queued/running execution. Configuration is accepted only while idle.
-16. A later turn in the same contract mode may revise a
+15. A competing direct prompt, Plan submission, configuration change or
+    execution is rejected while the session has an active turn, pending
+    approval or queued/running execution. Queue admission is not execution.
+16. A later Plan turn may revise a
     rejected/expired/interrupted checkpoint and
     must create a new immutable artifact rather than overwrite the earlier
     snapshot.
@@ -210,12 +197,11 @@ transcript-file line first, index transaction second.
 - temporary-session tool binding: a path-less session uses its own
   `<data_dir>/scratch/<sessionId>` root while keeping `projectPath` absent;
   Plan/Goal workspace validation continues to require a persisted project
-- Plan/Goal submission: write exact Markdown bytes to a new unique
-  `.pi/<kind>/*.md`,
+- Plan submission: write exact Markdown bytes to a new unique `.pi/plan/*.md`,
   record path/hash/size plus the kind and structured title/question, and insert
   a `pending`
   `plan_approvals` row before the approval event
-- Plan/Goal approval: approval outcome, mode transition, permission mode,
+- Plan or legacy Goal approval: approval outcome, mode transition, permission mode,
   execution
   ID, and `queued` state in one transaction; reject/expiry/interruption retain
   the contract mode and return live planning to editable state
@@ -242,25 +228,21 @@ transcript-file line first, index transaction second.
 8. a running session can queue removable FIFO prompts per session; Send now
    completes the current turn at the next boundary, while immediate Abort
    leaves the queue intact
-9. Plan, Goal, and Agent use one pi Agent; the Composer-left mode chip, UI
-   entry, and
-   `EnterPlanMode`/`EnterGoalMode` converge on the same planning state, and
-   approval resumes
-   that Agent in Agent mode
-10. Contract-mode policy permits Bash only through the selected permission mode
-   and
-   denies Write/Edit/plugins regardless of `auto` or session grants, in Goal
-   exactly as in Plan
-11. SubmitPlan/SubmitGoal writes an exact unique `.pi/<kind>/*.md` artifact with
-    hash/size,
+9. Agent, PTC, Plan and Goal share one pi Agent. Selecting Plan and calling
+   `EnterPlanMode` from Agent or PTC converge on planning. Approval resumes
+   in Agent. Selecting Goal and sending input starts a staged run, not planning.
+10. Contract policy gates Bash by permission mode and denies Write/Edit and
+    non-plan-safe plugin actions even with `auto` or session grants. A Goal
+    claim uses the frozen stage policy even after the input resets to Agent.
+11. `SubmitPlan` writes an exact unique `.pi/plan/*.md` artifact with hash/size,
     keeps title/question structured, and only approve/reject can resolve its
     `plan_approvals` row
 12. Expiry uses `PLAN_APPROVAL_TIMEOUT`; startup interruption, shell failure,
     and process recovery are fail closed, and restart does not replay pending,
     queued, or running work
-13. A Goal execution reports each acceptance criterion's outcome before ending
-    the turn, and a scheduled/unattended Goal run is rejected with
-    `PLAN_REQUIRES_INTERACTIVE_SESSION` exactly like Plan. A checkpoint
-    (`goals.checkpoint`) is the only way the Host learns when to come back:
+13. The shipped Goal run requires evidence for completion through `CompleteStage`.
+    Scheduled Plan and Goal dispatch are rejected with
+    `PLAN_REQUIRES_INTERACTIVE_SESSION`. A checkpoint (`goals.checkpoint`)
+    can park a run:
     with `resumeInMinutes` the goal resumes on its own after that delay,
     without it the goal waits for the user, and a closed goal never resumes.

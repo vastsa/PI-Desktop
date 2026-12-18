@@ -23,7 +23,7 @@ import {
 import { CONTRACT_MODE_POLICY_PROMPT, modeSystemPrompt } from "../mode-prompts.js";
 import { workflowInstructions } from "./workflow-instructions.js";
 import { COMPLETE_STAGE_TOOL_NAME } from "./complete-stage-tool.js";
-import { canClarifyDraft } from "./mode-policy.js";
+import { canClarifyDraft, modeExecution } from "./mode-policy.js";
 
 /** Ceiling for one injected artifact. */
 export const MODE_INJECT_MAX_BYTES = 32 * 1024;
@@ -162,7 +162,8 @@ export function stageBrief(definition: ModeDefinition, stage: ModeStage, turn: M
       "Run " + turn.runId + "; stage " + stage.id + " of " + definition.id + ".",
       originLine(turn),
       stage.permission === "contract"
-        ? "Stage permission: inspect. Only Read, Glob, Grep, " + (canClarifyDraft(stage) ? "asktool, " : "")
+        ? "Stage permission: inspect. Only " + (stage.execution === "ptc" ? "codemode (Read, Glob and Grep only), " : "Read, Glob, Grep, ")
+          + (canClarifyDraft(stage) ? "asktool, " : "")
           + "CompleteStage and the one-time Goal initializer (when offered) are available."
         : "Stage permission: work. The session's tool approvals and restrictions still apply.",
       flowLine(stage),
@@ -248,6 +249,12 @@ export function composeModeInstructions(state: ModePromptState): string {
   const stage = modeTurn ? modeStage(definition, modeTurn.stageId) : undefined;
   const vars = modeTurn ? modeTurnVariables(modeTurn) : {};
   const parts = [modeTurn ? substituteModeVariables(definition.prompt, vars) : definition.prompt];
+  if (modeExecution(state) === "ptc") {
+    const routing = level === "contract"
+      ? "Use codemode for inspection only. Inside scripts use only tools.Read, tools.Glob and tools.Grep. Call offered stage controls directly."
+      : modeSystemPrompt("ptc");
+    if (!parts[0].startsWith(routing)) parts.unshift(routing);
+  }
   if (level === "contract" && modeId !== "plan" && !definition.composition) parts.push(CONTRACT_MODE_POLICY_PROMPT);
   if (modeTurn && stage) {
     if (stage.prompt) parts.push(`# Stage instructions\n${substituteModeVariables(stage.prompt, vars)}`);

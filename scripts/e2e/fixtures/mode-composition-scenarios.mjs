@@ -48,11 +48,13 @@ export const compositionScenarios = {
   },
   async plan(flow) {
     const retry = await flow.turn({ stage: "draft", inputs: request, inspect: true, reply: "Still drafting the proposal." });
-    assert.equal(retry.continue, true);
+    assert.equal(retry.continue, false);
+    assert.equal(retry.run.state, "waiting");
+    assert.equal(retry.run.roundsCompleted, 0, "waiting for input is not a workflow verdict");
     assert.equal(retry.run.workflowDecision, undefined, "a reply without a proposal is not reviewable");
-    const approved = await approveRevisionTwo(flow, { origin: "host" });
+    const approved = await approveRevisionTwo(flow);
     assertFinished(await flow.turn({ stage: "implement", origin: "approval", inputs: { ...request, approved },
-      reply: "Implemented the approved scope." }), 4);
+      reply: "Implemented the approved scope." }), 3);
   },
   async goal(flow) {
     const artifact = "evidence";
