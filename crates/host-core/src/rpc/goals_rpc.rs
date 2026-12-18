@@ -120,6 +120,7 @@ pub(super) async fn handle(
                 &p.session_id,
                 p.status,
                 p.expected_revision,
+                p.expected_idle_run,
             )
             .map_err(error)?;
             changed_run = change.changed_run;
@@ -128,7 +129,11 @@ pub(super) async fn handle(
                 goal: Some(change.goal.clone()),
             };
             (
-                json!({ "goal": change.goal.wire(), "continue": change.continue_run }),
+                json!({
+                    "goal": change.goal.wire(),
+                    "continue": change.continue_run,
+                    "resumedRun": change.resumed_run,
+                }),
                 announce,
             )
         }

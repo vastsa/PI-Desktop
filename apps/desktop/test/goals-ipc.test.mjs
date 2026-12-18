@@ -5,6 +5,7 @@ import test from "node:test";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { registerGoalsIpc } = await import("../electron/main/ipc/goals-ipc.ts");
+const { createModeRunCoordinator } = await import("../electron/main/runtime/mode-runs.ts");
 const { IPC } = await import("@pi-desktop/shared");
 
 /** Host stub: `answers[method]` is the value `call` resolves with. */
@@ -73,10 +74,165 @@ test("the composition root hands the goal IPC a continuation", () => {
   const argument = register.slice(call, register.indexOf("});", call));
   assert.match(
     argument,
-    /continueRun: \(sessionId\) => dependencies\.modeServices\.runs\.continueResumedGoal\(sessionId\)/,
+    /continueRun: \(sessionId, result\) => dependencies\.modeServices\.runs\.continueResumedGoal\(sessionId, result\)/,
   );
 });
 
+// Drive the same Goal bar IPC and mode coordinator used by Desktop.
+function manualResume({ reject, onStart = () => {}, onRead = () => {}, legacy = false, restart = false }) {
+  const resumedRun = { id: "run-1", revision: 8 };
+  const current = { ...goal };
+  const run = { ...resumedRun, state: "running", modeId: "goal", activeTurnId: null };
+  const attempts = [];
+  const pauses = [];
+  const handlers = new Map();
+  const host = {
+    async call(method, params) {
+      if (method === "goals.get" || method === "modes.get") {
+        await onRead(method, { replaceHost: () => { owner = replacement; }, quit: () => { quitting = true; }, run });
+        return method === "goals.get" ? { goal: { ...current } } : { run: { ...run } };
+      }
+      assert.equal(method, "goals.setStatus");
+      if (params.status === "active") {
+        if (restart) owner = null;
+        return { goal: { ...current }, continue: true, ...(legacy ? {} : { resumedRun }) };
+      }
+      pauses.push(params);
+      if (run.activeTurnId || run.revision !== params.expectedIdleRun.revision) {
+        throw Object.assign(new Error("run changed"), { errorCode: "GOAL_REVISION_CONFLICT" });
+      }
+      current.status = "paused";
+      return { goal: { ...current }, continue: false };
+    },
+  };
+  const replacementCalls = [];
+  const replacement = { call(method) { replacementCalls.push(method); throw new Error("unexpected replacement call"); } };
+  let owner = host;
+  let quitting = false;
+  const coordinator = createModeRunCoordinator({
+    getHost: () => owner,
+    isQuitting: () => quitting,
+    logger: { app() {} },
+    startContinuation: async (sessionId, origin) => {
+      attempts.push([sessionId, origin]);
+      onStart(current, run);
+      const code = reject(attempts.length);
+      if (code) throw Object.assign(new Error(code), { errorCode: code });
+      run.activeTurnId = "accepted";
+    },
+  });
+  registerGoalsIpc({
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+    getHost: () => owner,
+    continueRun: (...args) => coordinator.continueResumedGoal(...args),
+  });
+  return { start: () => handlers.get(IPC.invoke.goalsSetStatus)(resume), attempts, pauses, run, current, replacementCalls };
+}
+
+test("manual resume retries unavailable admission once and starts one turn", async () => {
+  const h = manualResume({ reject: (n) => n === 1 ? "AGENT_UNAVAILABLE" : null });
+  await h.start();
+  assert.deepEqual(h.attempts, [["s1", "host"], ["s1", "host"]]);
+  assert.equal(h.run.activeTurnId, "accepted");
+  assert.deepEqual(h.pauses, []);
+});
+
+test("persistent unavailability restores Pause with both revisions and surfaces the failure", async () => {
+  const h = manualResume({ reject: () => "AGENT_UNAVAILABLE" });
+  await assert.rejects(h.start(), { errorCode: "AGENT_UNAVAILABLE" });
+  assert.equal(h.attempts.length, 2);
+  assert.deepEqual(h.pauses, [{
+    sessionId: "s1", status: "paused", expectedRevision: 3, expectedIdleRun: { id: "run-1", revision: 8 },
+  }]);
+});
+
+test("a failed Goal or mode reread pauses the unchanged idle run without retrying admission", async () => {
+  for (const failedMethod of ["goals.get", "modes.get"]) {
+    const timeout = new Error(`${failedMethod} timed out`);
+    const h = manualResume({
+      reject: () => "AGENT_UNAVAILABLE",
+      onRead(method) { if (method === failedMethod) throw timeout; },
+    });
+    await assert.rejects(h.start(), error => error === timeout);
+    assert.equal(h.attempts.length, 1);
+    assert.deepEqual(h.pauses, [{
+      sessionId: "s1", status: "paused", expectedRevision: 3, expectedIdleRun: { id: "run-1", revision: 8 },
+    }]);
+    assert.equal(h.current.status, "paused");
+  }
+});
+
+test("a reread failure never pauses through an old Host or during Quit", async () => {
+  for (const transition of ["replaceHost", "quit"]) {
+    const timeout = new Error("goals.get timed out");
+    const h = manualResume({
+      reject: () => "AGENT_UNAVAILABLE",
+      onRead(method, controls) {
+        if (method !== "goals.get") return;
+        controls[transition]();
+        throw timeout;
+      },
+    });
+    await assert.rejects(h.start(), error => error === timeout);
+    assert.equal(h.attempts.length, 1);
+    assert.deepEqual(h.pauses, []);
+    assert.deepEqual(h.replacementCalls, []);
+  }
+});
+
+test("a newer claim rejects the guarded Pause after a failed reread", async () => {
+  const h = manualResume({
+    reject: () => "AGENT_UNAVAILABLE",
+    onRead(method, { run }) {
+      if (method !== "goals.get") return;
+      run.activeTurnId = "user";
+      run.revision++;
+      throw new Error("goals.get timed out");
+    },
+  });
+  await assert.rejects(h.start(), { errorCode: "GOAL_REVISION_CONFLICT" });
+  assert.equal(h.attempts.length, 1);
+  assert.equal(h.pauses.length, 1);
+  assert.equal(h.current.status, "active");
+  assert.equal(h.run.activeTurnId, "user");
+});
+
+test("a newer pause or a turn that wins admission cancels the manual retry", async () => {
+  for (const onStart of [
+    (current) => { current.status = "paused"; current.revision++; },
+    (_, run) => { run.activeTurnId = "user"; },
+    (_, run) => { run.revision++; },
+    (_, run) => { run.id = "replacement"; },
+  ]) {
+    const h = manualResume({ reject: () => "AGENT_UNAVAILABLE", onStart });
+    await assert.rejects(h.start(), { errorCode: "AGENT_UNAVAILABLE" });
+    assert.equal(h.attempts.length, 1);
+    assert.deepEqual(h.pauses, []);
+  }
+});
+
+test("a busy session stays with the admitted turn", async () => {
+  const h = manualResume({ reject: () => "AGENT_BUSY" });
+  await h.start();
+  assert.equal(h.attempts.length, 1);
+  assert.deepEqual(h.pauses, []);
+});
+
+test("a replaced Host cannot authorize a continuation in the new process", async () => {
+  const h = manualResume({ reject: () => null, restart: true });
+  await assert.rejects(h.start(), { errorCode: "HOST_UNAVAILABLE" });
+  assert.deepEqual(h.attempts, []);
+  assert.deepEqual(h.pauses, []);
+});
+
+test("an older Host or an unrelated error cannot authorize a retry or rollback", async () => {
+  for (const [legacy, errorCode] of [[true, "AGENT_UNAVAILABLE"], [false, "INTERNAL"]]) {
+    const h = manualResume({ reject: () => errorCode, legacy });
+    await assert.rejects(h.start(), { errorCode });
+    assert.equal(h.attempts.length, 1);
+    assert.deepEqual(h.pauses, []);
+  }
+});
 
 test("clearing a Goal delegates atomic run stop and delete to the Host", async () => {
   const f = fixture({ "goals.clear": { ok: true } });
