@@ -35,6 +35,7 @@ import {
   type ComposerFileReference,
 } from "../editor";
 import type { ComposerDraftController } from "./useComposerDraft";
+import { copyChipSelection, pasteChipSelection } from "../chip-clipboard";
 import { normalizeProjectPath } from "../../../../lib/sidebar-session-groups";
 
 type UseComposerAttachmentsOptions = {
@@ -63,6 +64,7 @@ export type ComposerAttachmentsController = {
   setDropTargetActive: (active: boolean) => void;
   droppedDirectories: ComposerDropItem[];
   pickAndAttach: () => Promise<void>;
+  copySelection: (event: ClipboardEvent<HTMLDivElement>) => void;
   pasteClipboardFiles: (event: ClipboardEvent<HTMLDivElement>) => void;
   attachDroppedItems: (items: ComposerDropItem[]) => Promise<void>;
   onComposerDragEnter: (event: ReactDragEvent<HTMLDivElement>) => void;
@@ -252,6 +254,24 @@ export function useComposerAttachments({
     draft.applyEditorDraft(nextText, nextReferences, selectionStart + pasted.length);
   };
 
+  const copied = useRef<ReturnType<typeof copyChipSelection>>(null);
+  useEffect(() => {
+    copied.current = null;
+    return useAppStore.subscribe((state, previous) => {
+      if (state.workspace?.path !== previous.workspace?.path || state.activeProjectPath !== previous.activeProjectPath ||
+          state.activeSessionId !== previous.activeSessionId) copied.current = null;
+    });
+  }, [draftKey]);
+
+  const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
+    const editor = event.currentTarget;
+    const { start, end } = editorSelectionRange(editor);
+    if (start === end) return;
+    const references = draft.fileReferencesRef.current.filter(item => item.sessionId === (activeSessionId ?? ""));
+    copied.current = copyChipSelection(event.clipboardData, readEditorValue(editor).slice(start, end), references);
+    if (copied.current) event.preventDefault();
+  };
+
   const pasteClipboardFiles = async (event: ClipboardEvent<HTMLDivElement>) => {
     if (!attachmentsAllowed) {
       event.preventDefault();
@@ -271,6 +291,16 @@ export function useComposerAttachments({
       return;
     }
     if (isInputBlocked) return;
+    if (copied.current && useAppStore.getState().activeSessionId === activeSessionId) {
+      const editor = event.currentTarget;
+      const pasted = pasteChipSelection(event.clipboardData, copied.current, readEditorValue(editor),
+        draft.fileReferencesRef.current, editorSelectionRange(editor));
+      if (pasted) {
+        event.preventDefault();
+        draft.applyEditorDraft(pasted.text, pasted.references, pasted.caret);
+        return;
+      }
+    }
     const fileLines = event.clipboardData.getData(FILE_LINES_CLIPBOARD_TYPE);
     if (fileLines && fileLines.length <= 9000) {
       let reference: FileLineReference | undefined;
@@ -634,6 +664,7 @@ export function useComposerAttachments({
     setDropTargetActive,
     droppedDirectories,
     pickAndAttach,
+    copySelection,
     pasteClipboardFiles,
     attachDroppedItems,
     onComposerDragEnter,

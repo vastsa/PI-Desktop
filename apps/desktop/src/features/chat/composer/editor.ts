@@ -4,7 +4,7 @@ import {
   formatFileInsert,
 } from "@pi-desktop/shared";
 import type { ComposerPluginPart } from "../../../lib/composer-smart-stop";
-import { chatNodeKind, chatNodeMonogram, type ChatNodeKind } from "../../../lib/chat-node-kind";
+import { chatNodeKind, chatNodeMonogram, localFileLabel, type ChatNodeKind } from "../../../lib/chat-node-kind";
 import type { ComposerFileReference } from "./model";
 import { fileLineLabel, type FileLineRange } from "@pi-desktop/shared";
 
@@ -460,9 +460,7 @@ function buildChipElement(
   nameSpan.className = "composer-chip-name";
   nameSpan.textContent = label;
   if (reference.localReference && reference.size !== undefined) {
-    const unit = Math.min(3, Math.floor(Math.log2(Math.max(1, reference.size)) / 10));
-    const size = reference.size / 1024 ** unit;
-    nameSpan.textContent += ` · ${Number(size.toFixed(1))} ${["B", "KiB", "MiB", "GiB"][unit]}`;
+    nameSpan.textContent = localFileLabel(reference.name, reference.size);
     chip.title += ` (${reference.size} B)`;
     chip.setAttribute("aria-label", `${reference.name} — ${chip.title}`);
   }

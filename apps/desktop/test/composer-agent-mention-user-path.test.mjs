@@ -23,6 +23,7 @@ import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { findAgentMentions, serializeComposerFileReferences } from "@pi-desktop/shared";
 import { useComposerDraft } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerDraft";
+import { useComposerAttachments } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerAttachments";
 import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
 import { useComposerSubmit } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerSubmit";
 import { loadComposerInputHistory, rememberComposerInput } from "../../apps/desktop/src/lib/composer-input-history";
@@ -73,6 +74,8 @@ function Fixture({ agentsEnabled, agentMode = "agent" }) {
     applyEditorDraft: draft.applyEditorDraft, handleInput: draft.handleInput,
     invalidateComposerTransforms: noop,
   });
+  const attachments = useComposerAttachments({ draft, activeSessionId: "s1", draftKey: draft.draftKey,
+    inputBlocked: false, largePasteThreshold: 600, t: key => key });
   const submission = useComposerSubmit({
     draft, value: draft.value, draftKey: draft.draftKey, activeSessionId: "s1",
     modelReady: true, sendBlocked: false, pasting: false, activeFileReferences: draft.activeFileReferences,
@@ -83,7 +86,8 @@ function Fixture({ agentsEnabled, agentMode = "agent" }) {
   return <>
     <ComposerInput inputRef={draft.ref} value={draft.value} placeholderText="" placeholderKey="fixture"
       inputBlocked={false} pasting={false} enterToSend={false} runActive={false}
-      composerAc={completions.ac} onPaste={noop} onAcceptCompletion={completions.acceptCompletion}
+      composerAc={completions.ac} onCopy={attachments.copySelection} onPaste={attachments.pasteClipboardFiles}
+      onAcceptCompletion={completions.acceptCompletion}
       onSubmit={submission.submit} onInsertNewline={noop} onHistoryNavigate={() => false}
       onInput={(source, caret, composing) => completions.handleInput(source, caret, composing)}
       onCompositionStart={() => draft.setComposing(true)}
@@ -176,6 +180,24 @@ window.agentMentionProbe = async () => {
   await settle();
   const prompt = () => serializeComposerFileReferences(draft.value, draft.fileReferencesRef.current);
   check(prompt() === "please /skill:plugin/review changes", "arguments or canonical Skill token lost");
+  document.execCommand("selectAll");
+  const clipboardData = new DataTransfer();
+  const transfer = type => editor().dispatchEvent(new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }));
+  const visible = draft.value.replace(skill().dataset.token, "Review");
+  check(!transfer("copy") && clipboardData.getData("text/plain") === visible, "copy lost the visible Skill label");
+  check(!transfer("paste"), "mixed selection paste was not handled");
+  await settle();
+  check(skill() && prompt() === "please /skill:plugin/review changes", "paste lost the Skill or surrounding text");
+  const copiedToken = skill().dataset.token;
+  setEditorCaret(editor(), draft.value.length);
+  transfer("paste");
+  await settle();
+  const duplicated = editor().querySelectorAll(".composer-chip");
+  check(duplicated.length === 2 && duplicated[1].dataset.token !== copiedToken, "paste reused an existing chip");
+  document.execCommand("selectAll");
+  transfer("paste");
+  await settle();
+  check(draft.activeFileReferences.length === 1, "replaced nodes survived paste");
   const range = document.createRange();
   range.selectNode(skill());
   getSelection().removeAllRanges();

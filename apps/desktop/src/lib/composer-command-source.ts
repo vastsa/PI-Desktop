@@ -41,6 +41,12 @@ const PREWARM_MAX_ATTEMPTS = 10;
 type CommandCache = { key: string; mode: string; at: number; commands: ComposerCommand[] };
 
 let cache: CommandCache | null = null;
+
+export function cachedSkillTitle(key: string, mode: string, skillId: string): string | undefined {
+  if (cache?.key !== key || cache.mode !== mode) return undefined;
+  return cache.commands.find(command => command.kind === "skill" && command.skillId === skillId)?.title;
+}
+
 let inFlight: { key: string; promise: Promise<ComposerCommand[]> } | null = null;
 /** Read order of the last cache write, so a late answer cannot win. */
 let cacheWriteSeq = 0;
