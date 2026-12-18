@@ -11,6 +11,9 @@ register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 
 const { createHostRuntime } = await import("../electron/main/runtime/host.ts");
 const { toolBinding } = await import("../electron/main/runtime/tool-binding.ts");
+const { UserMcpRuntime } = await import("../electron/main/user-mcp.ts");
+const { McpServerClient } = await import("../electron/main/plugin-mcp.ts");
+const { startSessionServer } = await import("./helpers/mcp-session-server.mjs");
 const { createSessionCoordination } = await import(
   "../electron/main/runtime/session-coordination.ts"
 );
@@ -81,7 +84,7 @@ const TOOL_NAME = VALUE_BY_FIELD.toolName;
  * decide that question itself. `activeTurn` seeds the session's live turn;
  * leaving it out models a session whose turn has already ended.
  */
-function fixture({ activeTurn, registrations, callMcp } = {}) {
+function fixture({ activeTurn, registrations, callMcp, sessionProjects = new Map() } = {}) {
   const calls = [];
   const invocations = [];
   const mcpInvocations = [];
@@ -115,7 +118,7 @@ function fixture({ activeTurn, registrations, callMcp } = {}) {
     persistenceOutbox: { size: () => 0, flush: async () => undefined },
     activeToolCalls: new Map(),
     activeToolCallKey: (sessionId, toolCallId) => `${sessionId}:${toolCallId}`,
-    sessionProjects: new Map(),
+    sessionProjects,
     plugins: {
       getTools: () => registrations ?? [
         {
@@ -242,6 +245,42 @@ for (const mode of ["ptc", "agent"]) test(`${mode} scripts discard plugin and MC
       assertRefused(harness.calls.filter(call => call.method === "plugins.resolveExecution"), payload.executionId);
     }
   }
+});
+
+for (const change of ["stop", "move"]) test(`no bound MCP dispatch after ${change} during connection`, { timeout: 5000 }, async context => {
+  const server = await startSessionServer(context);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let paused = false;
+  const mcp = new UserMcpRuntime({
+    createClient: config => new McpServerClient(config),
+    oauth: {
+      hasOAuth: async () => false,
+      getValidAccessToken: async () => {
+        if (paused) { entered.resolve(); await release.promise; }
+        return null;
+      },
+    },
+  });
+  context.after(() => mcp.disposeAll());
+  const sessionProjects = new Map([[SESSION_ID, "/project"]]);
+  mcp.setRecords([{ id: "notes", label: "Notes", transport: "http", url: server.url, enabled: true,
+    scope: { mode: "global", projects: [] } }], "/project");
+  const [tool] = await mcp.toolsForProject("/project");
+  const settled = Promise.withResolvers();
+  const harness = fixture({ activeTurn: TURN_ID, sessionProjects,
+    callMcp: (...args) => mcp.callTool(...args).finally(settled.resolve) });
+  paused = true;
+  const payload = { ...fullPayload(), mode: change === "stop" ? "ptc" : "agent", toolName: tool.fullName, ptcBinding: tool.binding };
+  harness.notify("plugins.execute", payload);
+  await entered.promise;
+  if (change === "stop") harness.stop();
+  else sessionProjects.set(SESSION_ID, "/other");
+  release.resolve();
+  await settled.promise;
+  await setImmediate();
+  assert.equal(server.executions.length, 0);
+  assertRefused(harness.calls.filter(call => call.method === "plugins.resolveExecution"), payload.executionId);
 });
 
 test("PTC cannot fall back to an unbound plugin call", async () => {

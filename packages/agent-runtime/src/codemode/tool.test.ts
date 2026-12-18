@@ -254,7 +254,7 @@ describe("codemode tool", () => {
         signal?.addEventListener("abort", () => reject(new Error("aborted by host")), { once: true });
       });
     });
-    const { run } = harness([slow]);
+    const { run, emitted } = harness([slow]);
     const controller = new AbortController();
     const pending = run(`await tools.Bash({});`, controller.signal);
     await startedPromise;
@@ -263,6 +263,9 @@ describe("codemode tool", () => {
     expect(observed?.aborted).toBe(true);
     expect(result.isError).toBe(true);
     expect(result.details.errorKind).toBe("aborted");
+    expect(emitted.find(({ event }) => event.type === "tool_end")?.event).toMatchObject({
+      isError: true, result: { details: { errorKind: "aborted" } },
+    });
   });
 
   it("enforces the nested call cap", async () => {

@@ -322,8 +322,9 @@ export class UserMcpRuntime {
     projectPath: string | null | undefined,
     sessionId?: string,
     binding?: string,
+    beforeDispatch?: () => void,
   ): Promise<unknown> {
-    return this.calls.run(sessionId, (signal) => this.callToolActive(fullName, args, projectPath, signal, binding));
+    return this.calls.run(sessionId, (signal) => this.callToolActive(fullName, args, projectPath, signal, binding, beforeDispatch));
   }
 
   private async callToolActive(
@@ -332,6 +333,7 @@ export class UserMcpRuntime {
     projectPath: string | null | undefined,
     signal?: AbortSignal,
     binding?: string,
+    beforeDispatch?: () => void,
   ): Promise<unknown> {
     const found = this.findTool(fullName, projectPath);
     if (!found || (binding !== undefined && binding !== toolBinding(found.record, projectPath, found.toolName))) {
@@ -355,6 +357,7 @@ export class UserMcpRuntime {
     // Re-check this record immediately before every dispatch, including a
     // session-404 recovery, because configuration and scope can change at await.
     const assertActive = () => {
+      beforeDispatch?.();
       const key = recordKey(record);
       const current = this.listedRecords(projectPath).find((candidate) => recordKey(candidate) === key);
       if (!current || !isActiveInProject(current, projectPath) || (binding !== undefined && current !== record)) {

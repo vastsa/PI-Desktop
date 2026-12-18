@@ -235,7 +235,10 @@ filesystem, network, timer, or module access.
   read does. A failed nested call always rejects inside the script.
 - Stop aborts the script and sends `tools.abort` for an in-flight nested Host
   call. A failed script lists the nested calls that already ran; their side
-  effects are not undone.
+  effects are not undone. In both Agent scripts and PTC, nested denials carry
+  `details.denied` and aborted errors carry `details.errorKind: "aborted"`.
+  A stopped script with an unfinished child also requires outcome verification;
+  neither case is an ordinary tool failure.
 - Limits: 256 MiB VM heap, 64 KiB source, 120 s default and 600 s maximum
   deadline, 256 nested calls, 10 000 output tokens by default and 50 000 at
   most (`// @options:` first line), two sandbox workers per sidecar.
@@ -272,7 +275,9 @@ and the host's actual permission, scope and audit checks. No blanket approval.
 
 For a missing or stale registration Main returns `TOOL_NOT_FOUND`. If a bound
 plugin or MCP request arrives after its turn loses ownership, Main returns
-`TOOL_TURN_CANCELLED` on the original execution id without dispatch. If the
+`TOOL_TURN_CANCELLED` on the original execution id without dispatch. Recheck
+the turn and project after MCP connection or recovery waits and immediately
+before dispatch, not only when the request arrives. If the
 turn loses ownership during execution, wait for the handler to settle and
 return the same cancellation instead of forwarding its late result or error.
 The runtime stops the matching turn even if the script catches the error, marks the child

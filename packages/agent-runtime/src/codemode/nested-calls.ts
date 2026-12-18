@@ -245,6 +245,12 @@ export class NestedToolRunner {
           if (message) this.host.settleBatch(message);
         }
         if (started) {
+          if (outcome.isError && signal?.aborted) {
+            const details = outcome.result.details;
+            const classified = details && typeof details === "object" &&
+              (("denied" in details && details.denied === true) || ("errorKind" in details && details.errorKind === "aborted"));
+            if (!classified) outcome.result = { ...outcome.result, details: { errorKind: "aborted", result: details } };
+          }
           this.host.emit({ type: "tool_end", toolCallId: toolCall.id, result: outcome.result, isError: outcome.isError }, callerId);
         }
       }

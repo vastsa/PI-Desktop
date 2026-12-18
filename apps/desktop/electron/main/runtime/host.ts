@@ -193,6 +193,8 @@ export function createHostRuntime({
         const tool = plugins.getTools().find((t) => t.fullName === q.toolName);
         let payload: Record<string, unknown>;
         const bound = q.mode === "ptc" || q.ptcBinding != null;
+        const ownsTurn = () => !!q.sessionId && isTurnDispatchable(q.sessionId, q.turnId) &&
+          (sessionProjects.get(q.sessionId) ?? null) === projectPath;
         const cancelledTurn = () => ({
           executionId: q.executionId,
           ok: false,
@@ -201,11 +203,14 @@ export function createHostRuntime({
         });
         if (bound && !q.ptcBinding) {
           payload = { executionId: q.executionId, ok: false, errorCode: "TOOL_NOT_FOUND", content: { error: "Inactive script tool binding" } };
-        } else if (bound && !isTurnDispatchable(q.sessionId ?? "", q.turnId)) {
+        } else if (bound && !ownsTurn()) {
           payload = cancelledTurn();
         } else if (q.toolName.startsWith("mcp_")) {
           try {
-            const result = await userMcp.callTool(q.toolName, q.args, projectPath, q.sessionId, q.ptcBinding ?? undefined);
+            const beforeDispatch = bound ? () => {
+              if (!ownsTurn()) throw Object.assign(new Error("Script turn or project changed"), { errorCode: "TOOL_TURN_CANCELLED" });
+            } : undefined;
+            const result = await userMcp.callTool(q.toolName, q.args, projectPath, q.sessionId, q.ptcBinding ?? undefined, beforeDispatch);
             payload = { executionId: q.executionId, ok: true, content: result ?? null };
           } catch (e) {
             payload = {
@@ -324,7 +329,7 @@ export function createHostRuntime({
             };
           }
         }
-        if (bound && !isTurnDispatchable(q.sessionId ?? "", q.turnId)) {
+        if (bound && !ownsTurn()) {
           payload = cancelledTurn();
         }
         logger.app("plugin", "info", "plugin tool executed", {

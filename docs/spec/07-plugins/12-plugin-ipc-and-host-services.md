@@ -397,7 +397,8 @@ permission gate and result envelope stay in host-core:
    registration binding again after approval. A replaced registration fails
    without invoking the new handler. Stop cancels session tool invocations;
    the plugin process exposes cancellation through the handler's `ctx.signal`.
-   Main checks turn ownership again when a bound plugin or MCP call settles.
+   Main rechecks the turn and project before MCP dispatch after OAuth,
+   connection and recovery waits, and when a bound plugin or MCP call settles.
    A late reply becomes `TOOL_TURN_CANCELLED`, not a result for the script.
    This cannot undo a side effect already performed. Plugin handlers receive Agent policy,
    not the binding. Contract

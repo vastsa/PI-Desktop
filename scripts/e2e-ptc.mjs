@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -15,6 +16,9 @@ import { startSessionServer } from "../apps/desktop/test/helpers/mcp-session-ser
 import { isolatedEnv } from "./e2e/hosted-search-sidecar.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 import { beginTurn, configureSession, createSession, endTurn } from "./e2e/session.mjs";
+
+register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
+const { scriptSummary } = await import("../apps/desktop/src/lib/script-activity.ts");
 
 const directory = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "pi-ptc-"));
 const env = await isolatedEnv(directory);
@@ -166,6 +170,27 @@ async function verifyScriptBindings(servers, mode) {
   assert.deepEqual(retry.dispatched, [plugin.name, descriptor.fullName]);
   assert.equal(endpoint.executions.length, before + 1);
   console.log(`PASS ${mode} scripts: replacing MCP during approval blocks dispatch until rediscovery and retry`);
+  for (const decision of ["deny", "stop"]) {
+    const path = `${mode}-${decision}.txt`;
+    const turn = await prompt(session, mode, [script(`await tools.Write({ path: '${path}', content: 'blocked' });`)], {
+      ...settings, stopped: decision === "stop", expectError: true, decide: () => decision,
+    });
+    assert.deepEqual(turn.approvals, ["Write"]);
+    const start = [...turn.calls.values()].find(row => row.toolName === "Write" && row.parent);
+    assert(start);
+    const child = turn.results.find(row => row.toolCallId === start.toolCallId);
+    const parent = turn.results.find(row => row.toolCallId === start.parent);
+    assert(parent?.isError);
+    if (decision === "stop") {
+      assert.equal(parent.result.details.errorKind, "aborted");
+      assert.equal(parent.result.details.calls[0].status, "cancelled");
+    }
+    const summary = scriptSummary([{ toolName: start.toolName, toolArgs: start.args,
+      toolStatus: child ? (child.isError ? "error" : "success") : "running", toolResult: child?.result }], false);
+    assert.deepEqual(summary, { files: 0, failed: 0, denied: decision === "deny" ? 1 : 0, uncertain: decision === "stop" });
+    await assert.rejects(readFile(join(workspace, path)), { code: "ENOENT" });
+  }
+  console.log(`PASS ${mode} scripts: nested transcript distinguishes denial and Stop from failure`);
 }
 
 async function verifyScheduledPtc() {

@@ -4148,8 +4148,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (scripted && !result.ok && result.errorCode === "TOOL_TURN_CANCELLED") {
           if (dispatchTurnId && dispatchTurnId === this.turnId && !signal?.aborted && !this.runCancelled) this.cancelTurnWork();
           details = { errorKind: "aborted", result: details };
-        } else if (this.directTools && result.denied) details = { denied: true, result: details };
-        else if (this.directTools && result.errorCode === "TOOL_ABORTED") details = { errorKind: "aborted", result: details };
+        } else if ((scripted || this.directTools) && result.denied) details = { denied: true, result: details };
+        else if ((scripted || this.directTools) && result.errorCode === "TOOL_ABORTED") details = { errorKind: "aborted", result: details };
         return {
           content: [{ type: "text", text }, ...imageBlocks],
           details,

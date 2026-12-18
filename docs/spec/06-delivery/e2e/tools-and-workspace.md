@@ -3126,7 +3126,9 @@ session data is used.
   bindings stay off the provider wire and restart requires fresh approval. A
   denied action leaves prior writes intact. A direct Host mode switch during
   approval is refused; Stop aborts the script and records its pending Write as
-  cancelled without creating the file. Unlike Agent, PTC never offers direct
+  cancelled without creating the file. In both Agent scripts and PTC, deny
+  counts as a denial and Stop requires outcome verification even if the child
+  has no final event. Neither increments the failure count. Unlike Agent, PTC never offers direct
   Read. Both modes support `runInBackground`, but only the opted-in local
   Agent offers `notifyOnExit`, including after switching back from PTC.
   Main refuses a pending automatic turn in PTC without appending a tool result.
@@ -3142,6 +3144,8 @@ session data is used.
   Disabling legacy scripts leaves the default unchanged. Stop reaches the
   plugin child's abort signal without stopping a sibling session. Bound plugin and MCP calls already in
   flight settle once with `TOOL_TURN_CANCELLED` if Stop wins the race.
+  Stop or move the session to another project during MCP authentication:
+  the server receives no tool execution after authentication resumes.
   Stale approvals cannot invoke replacements in either script path. In both
   modes the stale call never reaches the MCP server; the fresh retry reaches it once.
   A late bound call resolves once with `TOOL_TURN_CANCELLED`, not
