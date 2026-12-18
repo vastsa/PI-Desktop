@@ -120,6 +120,48 @@ test("tail text updates do not read historical assistant content", () => {
   assert.equal(reads, 0, "copy uses cached per-message text");
 });
 
+test("thinking-only intermediate replies keep their usage in the turn totals", () => {
+  const call = (reason, outputTokens) => ({
+    operationId: `op-${outputTokens}`,
+    aggregation: "operation",
+    inputTokens: 10,
+    outputTokens,
+    totalTokens: 10 + outputTokens,
+    modelCall: { durationMs: 1000, firstTokenMs: 100, stopReason: reason },
+  });
+  const { entries } = buildTranscriptEntries([
+    message("user", "Investigate", { role: "user" }),
+    message("step-1", "", { thinking: "Look first", usage: call("toolUse", 1), status: "complete", responseDurationMs: 1000, responseOutputTokens: 1 }),
+    message("call-1", "", { role: "tool", toolName: "Read", toolCallId: "c1" }),
+    message("step-2", "", { thinking: "Look again", usage: call("toolUse", 2), status: "complete", responseDurationMs: 1000, responseOutputTokens: 2 }),
+    message("call-2", "", { role: "tool", toolName: "Read", toolCallId: "c2" }),
+    message("answer", "Done", { usage: call("stop", 3), status: "complete", responseDurationMs: 1000, responseOutputTokens: 3 }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  // Only the answer has prose; the two reasoning-only steps are activity rows.
+  assert.deepEqual(summary.messages.map((row) => row.id), ["answer"]);
+  assert.equal(summary.usage?.outputTokens, 6);
+  assert.equal(summary.usage?.inputTokens, 30);
+  assert.equal(summary.responseOutputTokens, 6);
+  assert.equal(summary.responseDurationMs, 3000);
+  assert.equal(assistantTurnUsage(turn)?.outputTokens, 6);
+  assert.equal(assistantTurnResponseOutputTokens(turn), 6);
+  assert.equal(assistantTurnResponseDuration(turn), 3000);
+});
+
+test("one assistant message spanning thinking and prose is counted once", () => {
+  const usage = { operationId: "op-1", aggregation: "operation", inputTokens: 4, outputTokens: 5, totalTokens: 9 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Answer", { role: "user" }),
+    message("reply", "Written", { thinking: "Reasoned", usage, status: "complete" }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 5);
+  assert.equal(summary.responseOutputTokens, 5);
+});
+
 test("cached turn aggregates and process topology match legacy helpers", () => {
   const fixtures = [
     [],

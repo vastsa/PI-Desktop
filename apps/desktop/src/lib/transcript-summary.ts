@@ -51,6 +51,28 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
     responseOutputEstimated: false, hasError: false, streaming: false,
     hasContent: false, process: [], responses: [],
   };
+  // Usage and timing belong to every assistant reply the turn issued, not
+  // only the ones that render a message part: a provider ends the reply before
+  // each tool call, so the reasoning-only steps live in activity items. Reading
+  // only `result.messages` dropped their model calls from the turn totals.
+  const usageMessages: UiMessage[] = [];
+  const noted = new Set<UiMessage>();
+  const noteAssistantMetrics = (message: UiMessage) => {
+    if (message.role !== "assistant" || noted.has(message)) return;
+    noted.add(message);
+    usageMessages.push(message);
+    const duration = message.responseDurationMs;
+    if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
+      result.responseDurationMs = (result.responseDurationMs ?? 0) + duration;
+    }
+    const output = message.usage?.outputTokens ?? message.responseOutputTokens;
+    if (typeof output === "number" && Number.isFinite(output) && output > 0) {
+      result.responseOutputTokens = (result.responseOutputTokens ?? 0) + output;
+    }
+    result.responseOutputEstimated ||= (!message.usage || message.usage.outputTokens <= 0) &&
+      typeof message.responseOutputTokens === "number" && message.responseOutputTokens > 0;
+    if (message.usage) result.latestUsageMessage = message;
+  };
   const last = entry.parts.at(-1);
   const answer = last?.kind === "message" && messageContentFacts(last.message).hasContent ? last : undefined;
   for (const part of entry.parts) {
@@ -58,6 +80,7 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
       result.process.push(part);
       for (const item of part.items) {
         result.activityItems.push(item);
+        if (item.kind !== "tool") noteAssistantMetrics(item.message);
         if (item.kind !== "tool") continue;
         result.toolItems.push(item);
         result.tools.push(item.message);
@@ -92,19 +115,9 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
     }
     result.hasError ||= Boolean(message.error);
     result.streaming ||= message.status === "streaming";
-    const duration = message.responseDurationMs;
-    if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
-      result.responseDurationMs = (result.responseDurationMs ?? 0) + duration;
-    }
-    const output = message.usage?.outputTokens ?? message.responseOutputTokens;
-    if (typeof output === "number" && Number.isFinite(output) && output > 0) {
-      result.responseOutputTokens = (result.responseOutputTokens ?? 0) + output;
-    }
-    result.responseOutputEstimated ||= (!message.usage || message.usage.outputTokens <= 0) &&
-      typeof message.responseOutputTokens === "number" && message.responseOutputTokens > 0;
-    if (message.usage) result.latestUsageMessage = message;
+    noteAssistantMetrics(message);
   }
-  result.usage = summarizeMessageUsage(result.messages);
+  result.usage = summarizeMessageUsage(usageMessages);
   summaries.set(entry.parts, result);
   return result;
 }
