@@ -34,7 +34,8 @@ the installed package exports the reusable loader and expansion helpers.
    plus an optional `command` field with the typed invocation, so agent reseed
    replays identical model context and the transcript renders a compact chip.
 3. **`@path` stays a plain-text light reference** at dispatch. Fuzzy autocomplete
-   inserts `@dir/` when a directory is accepted, and completed files become
+   inserts `@dir/` when browsing a directory. Selecting a local folder instead
+   uses the existing pasted-directory reference. Completed files become
    renderer-owned compact references (ADR 0070) that serialize to
    `@relative/path ` (quoted when the path contains spaces); Plan and Agent both
    carry Read/Glob/Grep. Nothing is inlined, and clipboard files or images

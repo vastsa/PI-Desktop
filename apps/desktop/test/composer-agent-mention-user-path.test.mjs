@@ -39,7 +39,16 @@ api.composerCommands = async () => ({ commands: [
   { name: "compact", title: "Compact", kind: "builtin" },
 ] });
 let catalogReads = 0;
-api.fsIndex = async () => ({ entries: [{ path: "README.md", kind: "file" }, { path: "fixer", kind: "file" }], truncated: false });
+api.fsIndex = async () => ({ entries: [
+  { path: "README.md", kind: "file" }, { path: "fixer", kind: "file" },
+  { path: "app", kind: "dir" }, { path: "app/child.ts", kind: "file" },
+], truncated: false });
+const resolveFolder = async (path, sessionId, options) => ({
+  match: path === "app" && sessionId === "s1" && options?.allowDirectory
+    ? { root: "workspace", relativePath: path, absolutePath: "/repo/app", matchedBy: "exact-relative", target: "directory" }
+    : null,
+});
+api.fsResolveRef = resolveFolder;
 api.subagentCatalog = async () => {
   catalogReads += 1;
   return {
@@ -86,6 +95,8 @@ function Fixture({ agentsEnabled }) {
       inputBlocked={false} pasting={false} enterToSend={false} runActive={false}
       composerAc={completions.ac} onCopy={attachments.copySelection} onPaste={attachments.pasteClipboardFiles}
       onAcceptCompletion={completions.acceptCompletion}
+      directoryReferences={draft.activeFileReferences.filter(reference => reference.kind === "directory")}
+      onRemoveDirectory={draft.removeDirectoryReference}
       onSubmit={submission.submit} onInsertNewline={noop} onHistoryNavigate={() => false}
       onInput={(source, caret, composing) => completions.handleInput(source, caret, composing)}
       onCompositionStart={() => draft.setComposing(true)}
@@ -115,10 +126,10 @@ async function until(predicate, message) {
   check(false, message);
 }
 async function type(text) {
+  await new Promise(resolve => requestAnimationFrame(resolve));
   const el = editor();
   el.textContent = text;
   setEditorCaret(el, text.length);
-  await settle();
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
   await settle();
 }
@@ -142,6 +153,54 @@ window.agentMentionProbe = async () => {
   check(JSON.stringify(headings()) === JSON.stringify(["Agents", "Files"]), "Agents and Files headings");
   check(!options().includes("@fixer"), "a root file named fixer must hide that agent");
   check(options().indexOf("@explorer") < options().indexOf("README.md"), "agents list above files");
+
+  const press = key => editor().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  const folder = () => document.querySelector('.directory-reference-card[title="/repo/app"]');
+  await type("read @app");
+  press("Enter");
+  await until(folder, "Enter should attach a folder instead of completing its path");
+  check(!sent && draft.value === "read " && !options().length, "folder selection should consume only the trigger");
+  check(serializeComposerFileReferences(draft.value, draft.fileReferencesRef.current).includes("<dir>/repo/app</dir>"), "folder lost at serialization");
+  await type("@app");
+  document.querySelector('[role="option"][aria-label="app"]').dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  await until(() => !options().length, "folder click did not close the menu");
+  check(document.querySelectorAll(".directory-reference-card").length === 1, "duplicate folder");
+  folder().querySelector(".directory-reference-remove").click();
+  await until(() => !folder(), "folder was not removable");
+  for (const browse of [() => press("Tab"), () => document.querySelector(".composer-ac-browse").click()]) {
+    await type("@app");
+    await until(() => options()[0] === "app", "folder must be highlighted before browsing");
+    browse();
+    await until(() => draft.value === "@app/" && options()[0] === "app/child.ts", "browse should offer children first");
+    check(!folder() && options().includes("app"), "current folder must remain selectable");
+    press("Enter");
+    await until(() => draft.fileReferencesRef.current.some(reference => reference.path === "app/child.ts"), "child file was not selectable");
+    await type("");
+  }
+  let finishResolution;
+  api.fsResolveRef = (...args) => new Promise(resolve => { finishResolution = () => resolve(resolveFolder(...args)); });
+  await type("@app");
+  press("Enter");
+  await type("new draft");
+  finishResolution();
+  await settle();
+  check(!folder() && draft.value === "new draft", "late folder resolution overwrote edits");
+  api.fsResolveRef = async () => ({ match: { ...(await resolveFolder("app", "s1", { allowDirectory: true })).match,
+    projectRoot: { primary: false }, absolutePath: "/other/app" } });
+  await type("@app");
+  press("Enter");
+  await settle();
+  check(draft.value === "@app" && !document.querySelector(".directory-reference-card"), "another root supplied a folder");
+  api.fsResolveRef = resolveFolder;
+  await type("@app/");
+  press("ArrowUp");
+  await settle();
+  press("Enter");
+  await until(folder, "current folder could not be selected");
+  editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+  await until(() => sent && !folder(), "folder-only prompt was not sent");
+  check(sent.content.includes("<dir>/repo/app</dir>"), "missing folder in submitted prompt");
+  sent = undefined;
 
   // Mid-sentence accept → one atomic chip that serializes to a resolvable token.
   await type("look @expl");
@@ -216,7 +275,7 @@ window.agentMentionProbe = async () => {
 };
 `;
 
-test("the composer accepts agent and Skill mentions as atomic chips and sends the canonical prompt", {
+test("the composer selects or browses folders and sends canonical folder, agent and Skill references", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), "pi-agent-mention-ui-"));

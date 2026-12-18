@@ -1608,8 +1608,9 @@ journeys cover successful reads, saves and directory browsing.
   Inspect the visible rows, then hover for full-path tooltips and inspect their
   accessible names. 3) Accept a file with Enter and confirm a leaf-name chip
   remains in the draft at the caret while the `@` token and full path stay
-  hidden. Accept a second file with Tab or click. Accept a directory result
-  and continue to a child file. 4) Send the completed references and inspect
+  hidden. Accept a second file with Tab or click. Select a local folder with
+  Enter, remove it and select it again by clicking. Browse a folder with Tab
+  or the arrow and continue to a child file. 4) Send the references and inspect
   the persisted user message.
 - **Expected**:
   - Each result persistently renders its leaf name followed by the entry's
@@ -1625,8 +1626,10 @@ journeys cover successful reads, saves and directory browsing.
     existing file, without replacement characters in its path.
   - Enter/Tab/click on a file replaces the `@` token with an inline chip that
     stays in the draft; that key does not send. File acceptance retains the
-    original complete `entry.path` behind the chip; directory acceptance
-    retains literal path continuation. At dispatch the sent and persisted
+    original complete `entry.path` behind the chip. Local folder selection
+    closes the menu and shows one removable card per folder. Browsing keeps
+    the path editable and the current folder selectable after its children.
+    The sent message retains the folder card. The sent and persisted
     prompt contains each complete path with existing whitespace quoting, and
     the agent can read both selected files normally.
 - **Specs linked**: `04-ux/08-component-spec.md` §11.8,

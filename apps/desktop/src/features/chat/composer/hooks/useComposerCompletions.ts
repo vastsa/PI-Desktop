@@ -13,12 +13,15 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type RefObject,
 } from "react";
+import { useTranslation } from "react-i18next";
+import { api } from "../../../../lib/api";
 import {
   useComposerAutocomplete,
   type AutocompleteItem,
@@ -91,6 +94,11 @@ export function useComposerCompletions({
   invalidateComposerTransforms: () => void;
 }) {
   const host = useComposerAutocomplete({ value, cursor, composing, enabled, agentsEnabled, agentMode });
+  const { t } = useTranslation();
+  const pendingFolder = useRef<{ path: string } | null>(null);
+  useLayoutEffect(() => () => {
+    pendingFolder.current = null;
+  }, [host.fileScope, host.open, referenceSessionId, value, cursor, composing, enabled]);
   const triggers = useSyncExternalStore(
     slotRegistry.subscribeTriggers,
     slotRegistry.getTriggers,
@@ -171,6 +179,7 @@ export function useComposerCompletions({
 
   const hostClose = host.close;
   const close = useCallback(() => {
+    pendingFolder.current = null;
     hostClose();
     if (tokenKey) setDismissedKey(tokenKey);
   }, [hostClose, tokenKey]);
@@ -188,8 +197,9 @@ export function useComposerCompletions({
     close,
   };
 
-  const acceptCompletion = (index: number) => {
+  const acceptCompletion = (index: number, browse = false) => {
     if (index >= hostItems.length) {
+      pendingFolder.current = null;
       const item = pluginItems[index - hostItems.length];
       if (!item || !match) return;
       invalidateComposerTransforms();
@@ -208,9 +218,34 @@ export function useComposerCompletions({
       );
       return;
     }
-    const result = host.accept(index);
+    const result = host.accept(index, browse);
     if (!result) return;
+    const path = result.directoryPath;
+    if (path && pendingFolder.current?.path === path) return;
+    pendingFolder.current = null;
     invalidateComposerTransforms();
+    if (path) {
+      const references = fileReferencesRef.current;
+      const request = { path };
+      pendingFolder.current = request;
+      void api.fsResolveRef(path, referenceSessionId || undefined, { allowDirectory: true })
+        .catch(() => ({ match: null }))
+        .then(({ match }) => {
+          if (pendingFolder.current !== request) return;
+          pendingFolder.current = null;
+          if (references !== fileReferencesRef.current) return;
+          if (match?.root !== "workspace" || match.target !== "directory" || match.projectRoot?.primary === false ||
+              match.matchedBy !== "exact-relative" || match.relativePath !== path) {
+            useAppStore.getState().showToast(t("chat.directoryUnavailable", { name: path }), { variant: "error" });
+            return;
+          }
+          const exists = references.some(reference => reference.kind === "directory" && reference.path === match.absolutePath);
+          const next = exists ? references : [...references,
+            createFileReference(match.absolutePath, undefined, referenceSessionId, { kind: "directory" })];
+          applyEditorDraft(result.value, next, result.cursor);
+        });
+      return;
+    }
     const mention = result.mention;
     if (mention) {
       const token = nextChipToken();
