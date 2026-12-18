@@ -82,7 +82,7 @@ test("a captured model click saves to its original session after navigation and 
   });
   const write = f.slice.configureActiveSession(config, "session");
   f.set({ activeSessionId: "other" });
-  assert.equal(f.get().sessions[0].modelId, "A", "selection is authoritative only after save");
+  assert.equal(f.get().sessions[0].modelId, "B", "the pick shows at once so dependent edits build on it");
   ack.resolve(response);
   await write;
   assert.equal(f.get().activeSessionId, "other");
@@ -336,6 +336,68 @@ test("remote sessions block model configuration and native sessions keep the gen
   await assert.rejects(f.slice.configureActiveSession(config, native.id), /native configuration is unavailable/);
   assert.deepEqual(f.get().sessions, [native, remote]);
   assert.equal(modelWrite.mock.callCount(), 0);
+});
+
+test("an idle pick keeps the generic save route and never resolves credentials", async t => {
+  const f = fixture();
+  f.set({ runningSessions: {}, agentStatuses: {} });
+  const modelWrite = t.mock.method(api, "configureSessionModel", async () => { throw new Error("unexpected live route"); });
+  const writes = [];
+  t.mock.method(api, "configureSession", async (id, policy) => {
+    writes.push(policy);
+    return { session: { ...f.get().sessions[0], ...policy } };
+  });
+  await f.slice.configureActiveSession(config, "session");
+  assert.equal(modelWrite.mock.callCount(), 0);
+  assert.deepEqual(writes, [config]);
+  assert.equal(f.get().sessions[0].modelId, "B");
+});
+
+test("a thinking edit during a pending running pick builds on the new model", async t => {
+  const f = fixture();
+  const calls = [];
+  const ack = deferred();
+  let durable = f.get().sessions[0];
+  t.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
+  t.mock.method(api, "listSessions", async () => ({ sessions: [durable, f.get().sessions[1]] }));
+  t.mock.method(api, "configureSessionModel", async (_id, model) => {
+    calls.push(model);
+    if (calls.length === 1) await ack.promise;
+    durable = { ...durable, ...model };
+    return { session: durable };
+  });
+  const pick = f.slice.configureActiveSession(config, "session");
+  // Composer derives the thinking edit from the session it currently renders.
+  const shown = f.get().sessions[0];
+  const thinking = f.slice.configureActiveSession({ mode: "agent", providerId: shown.providerId, modelId: shown.modelId, thinkingLevel: "high" }, "session");
+  ack.resolve();
+  await Promise.all([pick, thinking]);
+  assert.deepEqual(calls, [{ providerId: "B", modelId: "B", thinkingLevel: "off" }, { providerId: "B", modelId: "B", thinkingLevel: "high" }]);
+  assert.equal(durable.modelId, "B");
+  assert.equal(f.get().sessions[0].modelId, "B");
+  assert.equal(f.get().sessions[0].thinkingLevel, "high");
+});
+
+test("an earlier save result does not hide a newer queued pick", async t => {
+  const f = fixture();
+  const bAck = deferred();
+  const cAck = deferred();
+  let durable = f.get().sessions[0];
+  t.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
+  t.mock.method(api, "listSessions", async () => ({ sessions: [durable, f.get().sessions[1]] }));
+  t.mock.method(api, "configureSessionModel", async (_id, model) => {
+    await (model.modelId === "B" ? bAck : cAck).promise;
+    durable = { ...durable, ...model };
+    return { session: durable };
+  });
+  const first = f.slice.configureActiveSession(config, "session");
+  const second = f.slice.configureActiveSession({ ...config, providerId: "C", modelId: "C" }, "session");
+  bAck.resolve();
+  await first;
+  assert.equal(f.get().sessions[0].modelId, "C");
+  cAck.resolve();
+  await second;
+  assert.equal(f.get().sessions[0].modelId, "C");
 });
 
 test("activity preserves same-turn failures and unknown delivery and ignores superseded turns", async t => {

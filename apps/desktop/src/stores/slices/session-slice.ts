@@ -897,7 +897,10 @@ export function createSessionSlice({
         throw new Error(i18n.t("chat.ptcModeBusy"));
       }
       if (get().pendingPlans[sessionId]?.status === "pending") return;
+      // Only a running turn (or a save still settling) needs live delivery.
+      // An idle pin keeps the generic route that never resolves credentials.
       if (
+        (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) &&
         !changingMode && !isRemoteSession(session) &&
         session.source !== "pi-native" && !sessionId.startsWith("native-pi:") &&
         config.permissionMode === undefined && config.fastMode === undefined &&

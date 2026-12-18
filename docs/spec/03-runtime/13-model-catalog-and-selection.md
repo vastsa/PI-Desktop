@@ -263,6 +263,13 @@ original turn settles during model resolution, the selection can save as an
 idle preference after the Host rechecks eligibility. A replacement active turn
 rejects the save. An idle save invalidates pending cache warming.
 
+Composer uses `configureModel` only while the session is running or a session
+configuration write is still settling; an idle pick keeps the generic
+`session.configure` route, which does not resolve credentials. A running pick is
+shown optimistically so a following thinking-level edit builds on it. A
+pre-save failure restores the previous model unless a newer pick replaced it,
+and an earlier save's reply never hides a newer queued pick.
+
 Persistence and delivery are distinct. Transient `modelSwitch` status contains
 turn/version/target and `queued|applied|failed|unknown`. Applied means the main
 request reached the target adapter; summaries and warming do not apply a switch.
