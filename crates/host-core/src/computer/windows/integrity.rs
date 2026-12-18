@@ -17,12 +17,12 @@
 //! implementation this was modelled on:
 //!
 //! * A sender with `TokenUIAccess` is exempt, because UIPI exempts it.
-//! * A target whose token cannot be read is **not** treated as higher. Reading
-//!   a protected or service token can legitimately fail for a window the user
-//!   wants driven, and a hard refusal mislabelled as "elevated" is a dead end
-//!   the model can never work around. The failure mode of guessing wrong here is
-//!   a silent no-op, which the action layer reports as unattributed; the failure
-//!   mode of refusing is a capability that looks broken on a working window.
+//! * A target whose token cannot be read is `Unknown`, never "higher": the
+//!   refusal then says the level could not be read instead of naming an
+//!   elevation that was never observed. Callers still refuse it — input to a
+//!   window whose level could not be verified may be dropped silently — and
+//!   the window list has no separate reason for it, so it is listed under
+//!   `elevated`.
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -91,25 +91,34 @@ pub(super) fn rid_name(rid: u32) -> &'static str {
 /// The integrity RID of this process.
 pub(super) fn sender() -> Option<Sender> {
     // A failed read must not be memoised: an early failure would otherwise
-    // disable every later check for the life of the process.
-    static SENDER: OnceLock<Option<Sender>> = OnceLock::new();
-    *SENDER.get_or_init(|| {
-        // SAFETY: `GetCurrentProcess` returns a pseudo-handle that needs no
-        // closing; the token handle is closed below.
-        unsafe {
-            let mut token = HANDLE::default();
-            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
-                return None;
-            }
-            let rid = token_integrity_rid(token);
-            let ui_access = token_ui_access(token);
-            let _ = CloseHandle(token);
-            Some(Sender {
-                rid: rid?,
-                ui_access,
-            })
+    // disable every later check for the life of the process. Only a
+    // successful read is stored, so a transient failure is retried next time.
+    static SENDER: OnceLock<Sender> = OnceLock::new();
+    if let Some(sender) = SENDER.get() {
+        return Some(*sender);
+    }
+    let sender = read_sender()?;
+    let _ = SENDER.set(sender);
+    Some(sender)
+}
+
+/// Read this process's own integrity level and UIPI exemption.
+fn read_sender() -> Option<Sender> {
+    // SAFETY: `GetCurrentProcess` returns a pseudo-handle that needs no
+    // closing; the token handle is closed below.
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return None;
         }
-    })
+        let rid = token_integrity_rid(token);
+        let ui_access = token_ui_access(token);
+        let _ = CloseHandle(token);
+        Some(Sender {
+            rid: rid?,
+            ui_access,
+        })
+    }
 }
 
 /// The integrity RID of a process, or `None` when its token cannot be read.
@@ -173,10 +182,19 @@ pub(super) fn verdict(pid: u32) -> Verdict {
     let Some(sender) = sender() else {
         return Verdict::Unknown;
     };
+    classify(sender, process_integrity_rid(pid))
+}
+
+/// The comparison itself, without reading any token.
+///
+/// Split out so the whole scale — below, equal, above, unreadable, and the
+/// `TokenUIAccess` exemption — is tested on synthetic levels instead of only
+/// on whatever level this process happens to run at.
+fn classify(sender: Sender, target: Option<u32>) -> Verdict {
     if sender.ui_access {
         return Verdict::Allowed;
     }
-    match process_integrity_rid(pid) {
+    match target {
         Some(target) if target > sender.rid => Verdict::Blocked(sender.rid, target),
         Some(_) => Verdict::Allowed,
         None => Verdict::Unknown,
@@ -281,5 +299,28 @@ mod tests {
         // pid 0 is the idle process; it is never readable and never a target.
         assert_eq!(process_integrity_rid(0), None);
         assert_eq!(blocks(0), None);
+    }
+
+    /// The rule is "strictly above us is blocked": the same level is allowed,
+    /// which is what keeps a fully elevated desktop operable, and an unreadable
+    /// level is unknown rather than blocked.
+    #[test]
+    fn only_a_strictly_higher_level_is_blocked() {
+        let sender = Sender {
+            rid: RID_HIGH,
+            ui_access: false,
+        };
+        assert_eq!(classify(sender, Some(RID_HIGH)), Verdict::Allowed);
+        assert_eq!(classify(sender, Some(RID_MEDIUM)), Verdict::Allowed);
+        assert_eq!(
+            classify(sender, Some(RID_SYSTEM)),
+            Verdict::Blocked(RID_HIGH, RID_SYSTEM)
+        );
+        assert_eq!(classify(sender, None), Verdict::Unknown);
+        let ui_access = Sender {
+            rid: RID_MEDIUM,
+            ui_access: true,
+        };
+        assert_eq!(classify(ui_access, Some(RID_SYSTEM)), Verdict::Allowed);
     }
 }

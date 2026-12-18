@@ -305,7 +305,7 @@ impl Desktop for WindowsDesktop {
                 app_name,
                 title: window.title,
                 bounds: rect,
-                elevated: window.elevated,
+                elevated: elevated_refusal(integrity::verdict(window.pid)),
             });
         }
         Ok(targets)
@@ -425,6 +425,17 @@ impl Desktop for WindowsDesktop {
                     integrity::Verdict::Allowed => {}
                 }
             }
+
+            // A key chord is typing, and typing into a password field is the
+            // input this capability never synthesises. Windows has no
+            // secure-input flag to consult, so the focused element is asked.
+            let automation = self.automation()?;
+            // SAFETY: the automation object is live for this call; the focused
+            // element it returns is a COM interface, not a borrowed pointer.
+            let focused = unsafe { automation.GetFocusedElement() }.map_err(map_error)?;
+            if is_password(&focused)? {
+                return Err(DesktopError::NotActionable);
+            }
             input::press_chords(keys).map_err(DesktopError::Failed)?;
             return Ok(Dispatch::Complete(Dispatched::PhysicalInput));
         }
@@ -468,6 +479,12 @@ impl Desktop for WindowsDesktop {
             }
             ActionKind::SetValue => {
                 let text = action.text.as_deref().ok_or(DesktopError::NotActionable)?;
+                // The advertised action set withholds SetValue from a password
+                // field: a uid alone must not turn the refused request into a
+                // delivered one.
+                if is_password(&element)? {
+                    return Err(DesktopError::NotActionable);
+                }
                 actions::set_value(&element, text)
             }
             ActionKind::Select => actions::select(&element),
@@ -925,6 +942,20 @@ fn action_set(
         actions.push(ActionKind::Scroll);
     }
     actions
+}
+
+/// Whether the integrity comparison puts a window out of reach.
+///
+/// The window list and the bind path ask the same question the action path
+/// does: a target is out of reach only when its integrity level really is
+/// above ours, or when the level cannot be read. A window at our own level
+/// stays reachable even when both processes run elevated — the token's
+/// elevation flag cannot tell those apart, and using it here left a fully
+/// elevated desktop with no usable window at all. The shared target-refusal
+/// contract has no separate reason for an unreadable level, so it is listed
+/// under `elevated`.
+fn elevated_refusal(verdict: integrity::Verdict) -> bool {
+    !matches!(verdict, integrity::Verdict::Allowed)
 }
 
 /// The application identity the denylist and the self-target check match.

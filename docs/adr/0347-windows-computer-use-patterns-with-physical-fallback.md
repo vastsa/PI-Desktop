@@ -78,12 +78,16 @@ the two happened on every dispatch.
    matches the macOS backend's, so a model that learned it on one platform finds the same
    words here. An unknown key is a refusal rather than an arbitrary system shortcut.
 5. **The refusals that do the work are the platform's own boundaries.**
-   A window whose owner runs with an elevated token is refused as `COMPUTER_TARGET_ELEVATED`,
-   checked during enumeration *and* re-checked on every action, because UIPI drops synthetic
-   input into a higher-integrity process silently — the failure mode that reads as a broken
-   agent. A process whose token cannot be read is treated as elevated, since the usual cause
-   is a protection boundary. A password field's value is never read and the field advertises
-   no `SetValue`, so the model can see that a password box exists but cannot fill it.
+   A window whose owner runs at a *higher integrity level than the agent* is refused as
+   `COMPUTER_TARGET_ELEVATED`, checked during enumeration *and* re-checked on every action,
+   because UIPI drops synthetic input into a higher-integrity process silently — the failure
+   mode that reads as a broken agent. The comparison is on the integrity RID, not on the
+   token's elevation flag: a window at the agent's own level stays reachable even when both
+   processes run elevated. A process whose token cannot be read is unknown and refused — the
+   action reports that its level could not be read, and the window list, which has no
+   separate reason, lists it as elevated. A password field's value is never read and the
+   field advertises no `SetValue`, so the model can see that a password box exists but
+   cannot fill it.
 6. **A hung provider fails as a timeout.** UI Automation is created through the
    `CUIAutomation8` coclass and cast to `IUIAutomation2`, whose `ConnectionTimeout` (2 s) and
    `TransactionTimeout` (5 s) turn a call into a non-responding window into `UIA_E_TIMEOUT` /

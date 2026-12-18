@@ -107,6 +107,34 @@ mod live {
         assert_eq!(key, "notepad");
         assert_eq!(name, "Notepad");
     }
+
+    /// Only a level above ours, or one that cannot be read, is a refusal.
+    /// A fully elevated desktop has every process at our own level, and the
+    /// token's elevation flag would refuse all of them.
+    #[test]
+    fn only_a_read_or_higher_level_is_refused_as_elevated() {
+        let verdict = |value| elevated_refusal(value);
+        assert!(!verdict(super::integrity::Verdict::Allowed));
+        assert!(verdict(super::integrity::Verdict::Blocked(0x2000, 0x3000)));
+        assert!(verdict(super::integrity::Verdict::Unknown));
+    }
+
+    /// Our own process is the one target whose integrity level is known to
+    /// equal the sender's on every desktop, so the comparison must answer
+    /// "allowed" — not merely "not blocked", which is also what an unreadable
+    /// level says. A comparison on the token's elevation flag, or one that
+    /// treats an equal level as above, refuses this on a fully elevated
+    /// desktop.
+    #[test]
+    fn a_process_at_our_own_level_is_allowed_rather_than_elevated() {
+        let own = super::integrity::verdict(std::process::id());
+        assert_eq!(
+            own,
+            super::integrity::Verdict::Allowed,
+            "a process at our own integrity level is not above us"
+        );
+        assert!(!elevated_refusal(own));
+    }
 }
 
 #[cfg(test)]
@@ -161,6 +189,70 @@ mod live_tests {
             }
         }
         assert!(read_any, "no window on this desktop could be read");
+    }
+
+    /// The window list's elevation flag is the same comparison the action
+    /// path makes. On an elevated desktop ordinary windows are at our own
+    /// level; a list that still calls them elevated leaves the automatic
+    /// grant with nothing to bind to.
+    #[test]
+    fn the_window_list_agrees_with_the_action_path_about_elevation() {
+        let _guard = desktop();
+        let desktop = WindowsDesktop::new();
+        let targets = desktop.list_targets().expect("enumerate");
+        assert!(!targets.is_empty(), "a desktop with no windows at all");
+        for target in &targets {
+            let pid = target.target.pid as u32;
+            // A process that exited since the enumeration, or whose token
+            // cannot be read now, says nothing about the list's comparison.
+            if super::integrity::process_integrity_rid(pid).is_none() {
+                continue;
+            }
+            let out_of_reach = !matches!(
+                super::integrity::verdict(pid),
+                super::integrity::Verdict::Allowed
+            );
+            assert_eq!(
+                target.elevated, out_of_reach,
+                "the window list and the action path disagree about pid {pid}"
+            );
+        }
+    }
+
+    /// The list's elevation flag is the raw integrity comparison, not the
+    /// token's elevation flag. The expectation here is derived from the RIDs
+    /// themselves rather than from `verdict`, so a `verdict` that regressed to
+    /// refusing an equal level, or to reading `TokenElevation`, cannot move
+    /// both sides of the assertion together. On a fully elevated desktop every
+    /// ordinary window is at our own level and must stay reachable.
+    #[test]
+    fn a_window_at_our_own_level_is_not_listed_as_elevated() {
+        let _guard = desktop();
+        let ours = super::integrity::sender().expect("own token readable");
+        let desktop = WindowsDesktop::new();
+        let targets = desktop.list_targets().expect("enumerate");
+        assert!(!targets.is_empty(), "a desktop with no windows at all");
+        let mut checked = 0;
+        for target in &targets {
+            let pid = target.target.pid as u32;
+            // A window whose process has gone, or whose token cannot be read
+            // now, says nothing about the list's comparison; the pure test in
+            // `live` covers the unreadable verdict.
+            let Some(level) = super::integrity::process_integrity_rid(pid) else {
+                continue;
+            };
+            let above_us = !ours.ui_access && level > ours.rid;
+            assert_eq!(
+                target.elevated, above_us,
+                "pid {pid} at {level:#x} against our {:#x} (ui_access {})",
+                ours.rid, ours.ui_access
+            );
+            if pid == std::process::id() {
+                assert!(!target.elevated, "our own window is listed as elevated");
+            }
+            checked += 1;
+        }
+        assert!(checked > 0, "no window's integrity level could be read");
     }
 }
 
@@ -489,5 +581,135 @@ mod native_validation {
             Some(TargetRefusal::Denylisted)
         );
         drop(window);
+    }
+
+    /// A password box refuses both ways of typing into it: the value action
+    /// asked for by uid, and a key chord while it holds the keyboard. The
+    /// advertised action set already withholds `set_value`; this proves the
+    /// dispatch refuses it too instead of trusting the caller.
+    #[test]
+    #[ignore = "opens an isolated WinForms password window on the live desktop"]
+    fn a_password_box_refuses_value_and_keys() {
+        struct PasswordWindow(Child);
+        impl PasswordWindow {
+            fn spawn() -> Self {
+                let script = concat!(
+                    "Add-Type -AssemblyName System.Windows.Forms;",
+                    "$f = New-Object System.Windows.Forms.Form;",
+                    "$f.Text = 'PI password validation';",
+                    "$f.Width = 360; $f.Height = 180;",
+                    "$t = New-Object System.Windows.Forms.TextBox;",
+                    "$t.Location = New-Object System.Drawing.Point(10, 10);",
+                    "$t.Width = 240;",
+                    "$t.UseSystemPasswordChar = $true;",
+                    "$t.Add_GotFocus({ $f.Text = 'PWlen=' + $t.Text.Length });",
+                    "$t.Add_TextChanged({ $f.Text = 'PWlen=' + $t.Text.Length });",
+                    "$f.Controls.Add($t);",
+                    "[System.Windows.Forms.Application]::Run($f)",
+                );
+                Self(
+                    Command::new("powershell.exe")
+                        .args(["-NoProfile", "-STA", "-Command", script])
+                        .spawn()
+                        .expect("powershell.exe"),
+                )
+            }
+        }
+        impl Drop for PasswordWindow {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let _guard = desktop();
+        let window = PasswordWindow::spawn();
+        let desktop = WindowsDesktop::new();
+        let pid = window.0.id();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let raw = loop {
+            let found = desktop.list_targets().ok().and_then(|targets| {
+                targets.into_iter().find(|target| {
+                    target.target.pid == pid as i32
+                        && (target.title == "PI password validation"
+                            || target.title.starts_with("PWlen="))
+                })
+            });
+            if let Some(found) = found {
+                break found;
+            }
+            assert!(Instant::now() < deadline, "the password window appears");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let tree = desktop.inspect(&raw.target, 64).expect("inspect");
+        let password = tree
+            .nodes
+            .iter()
+            .find(|node| node.role == "edit")
+            .expect("a password box");
+        assert!(
+            !password.actions.contains(&ActionKind::SetValue),
+            "a password box must not advertise set_value"
+        );
+        assert!(!password.has_value, "a password box never reports a value");
+
+        let set = Action {
+            kind: Some(ActionKind::SetValue),
+            uid: Some(password.uid.clone()),
+            text: Some("secret".into()),
+            ..Default::default()
+        };
+        assert!(
+            matches!(
+                desktop.perform(&raw.target, Some(&password.uid), &set),
+                Err(DesktopError::NotActionable)
+            ),
+            "set_value asked for by uid must be refused"
+        );
+
+        // Put the keyboard in the box, then try to type into it. A double
+        // click is physical, so it lands on the text box instead of going
+        // through the pattern path that leaves focus where it was.
+        let focus = Action {
+            kind: Some(ActionKind::DoubleClick),
+            uid: Some(password.uid.clone()),
+            ..Default::default()
+        };
+        desktop
+            .perform(&raw.target, Some(&password.uid), &focus)
+            .expect("focus the password box");
+        let focused = wait_title(&desktop, &raw.target, |title| title == "PWlen=0");
+        assert_eq!(focused, "PWlen=0", "the password box never took focus");
+
+        let keys = Action {
+            kind: Some(ActionKind::PressKeys),
+            uid: Some(password.uid.clone()),
+            keys: Some(vec!["a".into()]),
+            ..Default::default()
+        };
+        assert!(
+            matches!(
+                desktop.perform(&raw.target, Some(&password.uid), &keys),
+                Err(DesktopError::NotActionable)
+            ),
+            "a key chord into a focused password box must be refused"
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        let after = desktop.measure(&raw.target).expect("measure").title;
+        assert_eq!(after, "PWlen=0", "a key reached the password box: {after}");
+    }
+
+    fn wait_title(
+        desktop: &WindowsDesktop,
+        target: &TargetRef,
+        accept: impl Fn(&str) -> bool,
+    ) -> String {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            let title = desktop.measure(target).map(|m| m.title).unwrap_or_default();
+            if accept(&title) || Instant::now() >= deadline {
+                return title;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }

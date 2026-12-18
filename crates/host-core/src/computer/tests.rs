@@ -803,6 +803,38 @@ fn a_desktop_grant_refuses_when_every_window_is_refused() {
 }
 
 #[test]
+fn an_elevated_window_is_refused_and_a_named_grant_does_not_bind_it() {
+    // The elevated flag is the policy's input: a window whose owner is out
+    // of reach must be listed with its reason and never become the bound one.
+    let desktop = FakeDesktop::new(vec![RawTarget {
+        elevated: true,
+        ..target(7, "com.example.app", "Example", "higher")
+    }]);
+    let listed = policy::list_targets(&desktop, &Denylist::default()).expect("targets");
+    assert_eq!(
+        listed[0].refused_reason,
+        Some(super::TargetRefusal::Elevated)
+    );
+
+    let error = policy::create_grant(
+        &desktop,
+        None,
+        &Denylist::default(),
+        GrantRequest {
+            target_id: Some("higher".into()),
+            session_id: "s".into(),
+            input_policy: InputPolicy::AutonomousInScope,
+            capture: CaptureMode::A11yOnly,
+            action_budget: 1,
+            idle_expiry: Duration::from_secs(60),
+        },
+        Instant::now(),
+    )
+    .expect_err("an elevated window cannot anchor a grant");
+    assert_eq!(error, Refusal::TargetElevated);
+}
+
+#[test]
 fn binding_another_window_moves_the_revision() {
     let desktop = FakeDesktop::new(vec![
         target(5, "com.example.app", "Example", "w1"),
