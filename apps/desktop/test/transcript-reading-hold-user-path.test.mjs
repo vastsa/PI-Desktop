@@ -21,7 +21,7 @@ const fixture = String.raw`
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { TranscriptDisclosureProvider, disclosureKey, useAutomaticDisclosure } from "../../apps/desktop/src/features/chat/transcript/disclosure";
+import { TranscriptDisclosureProvider, DisclosureScope, disclosureKey, useAutomaticDisclosure } from "../../apps/desktop/src/features/chat/transcript/disclosure";
 
 function Row({ id, automaticOpen }) {
   const disclosure = useAutomaticDisclosure(automaticOpen, undefined, disclosureKey("fixture", id));
@@ -30,6 +30,25 @@ function Row({ id, automaticOpen }) {
     <div ref={disclosure.bodyRef} className="body" hidden={!disclosure.open} {...disclosure.bodyEvents}>
       <button className="inner">Open details</button>
       <p className="prose">Text the reader is selecting.</p>
+    </div>
+  </div>;
+}
+
+function Nested({ automaticOpen }) {
+  const parent = useAutomaticDisclosure(automaticOpen, undefined, disclosureKey("fixture", "parent"));
+  const child = useAutomaticDisclosure(automaticOpen, undefined, disclosureKey("fixture", "child"));
+  return <div className="row nested-parent">
+    <button ref={parent.titleRef} className="parent-title" aria-expanded={parent.open} onClick={parent.toggle}>parent</button>
+    <div ref={parent.bodyRef} className="parent-body" hidden={!parent.open} {...parent.bodyEvents}>
+      <DisclosureScope disclosure={parent}>
+        <div className="row nested-child">
+          <button ref={child.titleRef} className="child-title" aria-expanded={child.open} onClick={child.toggle}>child</button>
+          <div ref={child.bodyRef} className="child-body" hidden={!child.open} {...child.bodyEvents}>
+            <button className="inner">Open details</button>
+            <p className="prose">Text the reader is selecting.</p>
+          </div>
+        </div>
+      </DisclosureScope>
     </div>
   </div>;
 }
@@ -138,6 +157,17 @@ window.readingHoldProbe = async () => {
   flushSync(() => $(".title").click()); await settle();
   check(!isOpen(), "Toggle could not close a body the reader was inside");
   check(document.activeElement === $(".title"), "Closing the focused body lost keyboard focus");
+
+  // Reading inside a nested level holds every level above it.
+  generation++;
+  renderTree(<Nested automaticOpen={true} />); await settle();
+  $(".nested-child .inner").focus(); await settle();
+  renderTree(<Nested automaticOpen={false} />); await settle();
+  check(!$(".parent-body").hidden && !$(".child-body").hidden,
+    "Completion hid a nested body the reader was in");
+  $(".outside").focus(); await settle();
+  check($(".parent-body").hidden && $(".child-body").hidden,
+    "Leaving a nested body did not release its hold");
 
   // A visible pane and a hidden retained pane of settled rows: typing must not
   // queue a reading update on any of them.
