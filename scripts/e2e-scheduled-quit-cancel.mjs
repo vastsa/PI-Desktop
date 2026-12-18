@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -14,7 +14,8 @@ import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { resolveElectronBinary } from "./e2e/boot.mjs";
 import { waitFor } from "./e2e/wait.mjs";
 
-const root = mkdtempSync(join(tmpdir(), "pi-scheduled-quit-cancel-e2e-"));
+// The mode loader rejects symlinked ancestors such as macOS /var.
+const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-scheduled-quit-cancel-e2e-")));
 const dataDir = join(root, "data");
 const project = join(root, "project");
 const home = join(root, "home");
@@ -22,6 +23,7 @@ mkdirSync(project);
 mkdirSync(home);
 
 let modelCalls = 0;
+const firstReply = Promise.withResolvers();
 const server = createServer(async (req, res) => {
   if (req.method === "GET" && req.url?.endsWith("/models")) {
     res.writeHead(200, { "content-type": "application/json" });
@@ -37,6 +39,7 @@ const server = createServer(async (req, res) => {
     })}\n\n`);
   res.writeHead(200, { "content-type": "text/event-stream" });
   chunk({ role: "assistant" });
+  if (modelCalls === 1) await firstReply.promise;
   chunk({ content: "Scheduled run after cancelled quit." });
   chunk({}, "stop");
   res.end("data: [DONE]\n\n");
@@ -162,19 +165,28 @@ try {
     schedule: { hour: 0, minute: 0, weekday: 0 }, permissionMode: "auto",
   });
 
-  // 1) Explicit quit, then Cancel: the app keeps running.
+  // A future schedule alone is idle. Hold an actual turn across Cancel.
+  const { session } = await invoke("sessionCreate", {
+    title: "Busy session", mode: "agent", projectPath: project,
+    providerId: provider.id, modelId: "fixture", permissionMode: "auto",
+  });
+  await invoke("agentPrompt", { sessionId: session.id, content: "Reply OK" });
+  await waitFor(() => modelCalls > 0, 20_000, "streaming turn");
   await requestQuit();
   await clickDialogButton("Cancel");
   await waitFor(async () => !(await dialogOpen()), 5_000, "dialog dismissed after Cancel");
   assert.equal(child.exitCode, null, "app still running after Cancel");
   assert.equal(countLog("lifecycle", "app shutdown"), 0, "Cancel does not enter shutdown");
   assert.equal(countLog("runtime", "scheduled runner stopped"), 0, "Cancel does not stop the runner");
+  firstReply.resolve();
+  await waitFor(async () => (await invoke("sessionGet", session.id)).session.messages
+    .some((m) => m.role === "assistant" && m.status === "complete"), 15_000, "reply after Cancel");
   console.log("PASS cancelled quit keeps the app running without a shutdown or runner stop");
 
   // 2) A task that becomes due after the cancelled quit still runs automatically.
   // The runner polls every 30s; the due instant is controlled, not waited for.
-  await invoke("scheduledUpdate", { id: task.id, configJson: { nextRunAt: Date.now() } });
   const callsBefore = modelCalls;
+  await invoke("scheduledUpdate", { id: task.id, configJson: { nextRunAt: Date.now() } });
   let runs = [];
   await waitFor(async () => {
     runs = (await invoke("scheduledListRuns", { taskId: task.id })).runs;
@@ -186,24 +198,25 @@ try {
     "nextRunAt advanced past now");
   console.log("PASS task due after the cancelled quit ran automatically and nextRunAt advanced");
 
-  // 3) A second quit prompts again; Confirm runs the ordered shutdown and stops the runner.
-  await requestQuit();
-  await clickDialogButton("Quit");
+  // The previous turn and the scheduled run have finished. Leave the next
+  // occurrence enabled and expect ordered shutdown without another click.
+  await invoke("appQuit");
   const [code] = await Promise.race([
     exited,
-    new Promise((_, reject) => setTimeout(() => reject(new Error("app did not exit after Confirm")), 30_000)),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("idle Quit did not exit")), 30_000).unref()),
   ]);
   assert.equal(code, 0, "confirmed quit exits cleanly");
   assert.equal(countLog("lifecycle", "app shutdown"), 1, "one ordered shutdown");
   assert.equal(countLog("runtime", "scheduled runner stopped"), 1, "runner stopped on the confirmed quit");
   assert.equal(countLog("runtime", "quit teardown failed"), 0, "no teardown listener failed");
-  console.log("PASS second quit prompts again; Confirm shuts down and stops the runner once");
+  console.log("PASS idle Quit shuts down without a prompt and stops the runner once");
   console.log(`Isolated profile: ${root}`);
 } catch (error) {
   console.error(output.slice(-4000));
   console.error(`Isolated profile kept for diagnosis: ${root}`);
   throw error;
 } finally {
+  firstReply.resolve();
   ws?.close();
   // SIGTERM reaches `before-quit`, which holds the quit for the confirmation
   // dialog, so a failed run would otherwise leave the app (and its host-core)
