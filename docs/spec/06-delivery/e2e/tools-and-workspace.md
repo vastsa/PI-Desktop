@@ -1608,8 +1608,9 @@ journeys cover successful reads, saves and directory browsing.
   Inspect the visible rows, then hover for full-path tooltips and inspect their
   accessible names. 3) Accept a file with Enter and confirm a leaf-name chip
   remains in the draft at the caret while the `@` token and full path stay
-  hidden. Accept a second file with Tab or click. Accept a directory result
-  and continue to a child file. 4) Send the completed references and inspect
+  hidden. Accept a second file with Tab or click. Select a local folder with
+  Enter, remove it and select it again by clicking. Browse a folder with Tab
+  or the arrow and continue to a child file. 4) Send the references and inspect
   the persisted user message.
 - **Expected**:
   - Each result persistently renders its leaf name followed by the entry's
@@ -1625,8 +1626,10 @@ journeys cover successful reads, saves and directory browsing.
     existing file, without replacement characters in its path.
   - Enter/Tab/click on a file replaces the `@` token with an inline chip that
     stays in the draft; that key does not send. File acceptance retains the
-    original complete `entry.path` behind the chip; directory acceptance
-    retains literal path continuation. At dispatch the sent and persisted
+    original complete `entry.path` behind the chip. Local folder selection
+    closes the menu and shows one removable card per folder. Browsing keeps
+    the path editable and the current folder selectable after its children.
+    The sent message retains the folder card. The sent and persisted
     prompt contains each complete path with existing whitespace quoting, and
     the agent can read both selected files normally.
 - **Specs linked**: `04-ux/08-component-spec.md` §11.8,
@@ -2241,14 +2244,14 @@ are withdrawn with ADR 0165.
     message carries no MIME type: a name whose extension says nothing is
     classified from its MIME type in the draft (and when an attachment carries
     one), and falls back to the document family — with its extension monogram —
-    once only the `@path` text is rendered after send. In the draft, a
-    positioned reference shows its file name followed by the `(start:end)`
-    suffix as a quieter mono run; a sent chip is the leaf name only (its
-    tooltip and accessible name keep the canonical path), with no range suffix
-    painted in the bubble. Selecting across draft nodes, or across a sent
-    message, and copying yields the reference text (the leaf name, plus the
-    draft range suffix where shown) without the monogram badge, which is
-    painted from `data-mono` rather than a text node.
+    once only the `@path` text is rendered after send. Saved ranges keep their
+    quiet mono `(start:end)` suffix and live local files keep their size label.
+    Compare the draft and user bubble: same 21px height, 4px side margins,
+    label size, badge and hue; only the draft has removal controls.
+  - Drag across text and chips in either direction, then repeat with Ctrl/Cmd+A.
+    Copy and paste over the selection and again at the caret. Verify order,
+    independent removal and correct send targets. Plain-text paste outside
+    the draft contains labels without badges, private tokens or hidden paths.
   - Each sent reference renders as a compact leaf-name chip, not as a full
     `@path`. The tooltip and accessible name keep the canonical path. Quoted
     and scratch-absolute paths are included.

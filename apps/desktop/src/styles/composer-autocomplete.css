@@ -52,6 +52,23 @@
   gap: 8px;
 }
 
+.composer-ac-directory {
+  display: flex;
+  align-items: center;
+}
+
+.composer-ac-directory .composer-ac-item {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.composer-ac-directory .composer-ac-browse {
+  flex: none;
+  gap: 2px;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs-plus, var(--text-sm));
+}
+
 .composer-ac-icon {
   display: inline-flex;
   flex: 0 0 auto;

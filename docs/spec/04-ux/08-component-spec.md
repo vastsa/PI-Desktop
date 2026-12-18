@@ -4035,8 +4035,10 @@ Anatomy:
   (Enter, Tab, or click) replaces the `@` token with an inline leaf-name chip
   at the caret — the same sentinel-backed chip as a pasted file — whose
   canonical value is the original `entry.path`; the menu closes and that Enter
-  does not send. Accepting a directory keeps the literal path in the draft so
-  completion can continue. Entries come from `fs/index` (D124, D209, D362).
+  does not send. Enter or clicking a local directory creates the same removable
+  folder card as pasting it. Tab or the row's browse button continues into
+  that directory. Remote directories only support continuation.
+  Entries come from `fs/index` (D124, D209, D362).
   When that index is capped, a typed query is also searched over the whole
   listing through `fs/search` once typing pauses, and the found rows merge
   with the local matches (D669). A truncation footnote appears while the list
@@ -4059,7 +4061,7 @@ Anatomy:
   rewritten `content`.
 - Accepting a Skill inserts an atomic inline chip with its catalog title and an
   editable space for arguments; it serializes to `/skill:<id>`, not a file.
-  Accepting other commands and directories inserts text (`/name ` / `@dir/`);
+  Accepting other commands and browsing directories inserts text (`/name ` / `@dir/`);
   accepting a completed file inserts the inline chip rather than deleting the
   trigger. Immediately
   before dispatch, ordinary references serialize in stable order after the
@@ -4988,11 +4990,16 @@ Conversation overflow                    Composer draft (unsent)
   unknown id, or a `remote:` identifier stays plaintext rather than becoming a
   reference. A paste cannot make the app read a transcript its reader could not
   open.
-- A chip inside a message borrows that message's own face, size and leading, and
-  its tile is sized and aligned by that leading so it covers exactly one line of
-  message text: the label sits on the line's baseline instead of poking out of
-  the composer's compact box. The 11.5px/20px metric is draft-only.
-- A conversation reference is an inline run rather than an atomic chip: it breaks
+- User-message chips retain the draft's compact atomic outline, badge, label
+  scale and 4px side margins, without the editing control. File and session
+  markers are separated from adjoining words on send so they remain distinct.
+  A mouse selection or Select All in the composer copies the selected text and
+  node labels. Pasting back into that draft restores independent references;
+  other apps and unrelated drafts receive plain text, not internal tokens.
+  Skill and agent mentions keep their type icons and inline attachment order.
+  A Skill uses its matching workspace and mode catalog title when available,
+  otherwise its recorded ID. No catalog request is made for historical rows.
+- In non-user prose a conversation reference is an inline run: it breaks
   with the line it sits on, so a reference too wide for the line continues on the
   next line and leaves the line it started on filled. Chromium never fragments a
   `<button>`, so this chip carries the button role and its Enter and Space
