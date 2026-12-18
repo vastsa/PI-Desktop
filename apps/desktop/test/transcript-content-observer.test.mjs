@@ -250,11 +250,14 @@ test("content that was never laid out is measured once in idle time, then releas
   env.flushIdle();
   assert.equal(env.reads(), 1, "a measured shell was read again");
 
-  // A width change invalidates the placeholder: render, measure, release.
+  // A width change keeps the released placeholder until the content returns.
   env.resize(element, 700, 240);
-  assert.deepEqual(element.state.updates.at(-1), [true, 240]);
+  assert.deepEqual(element.state.updates, [[false, 240]], "a width change re-rendered released content");
+  env.report(entry, element.target, true);
+  env.report(entry, element, true);
+  assert.deepEqual(element.state.updates.at(-1), [true, 240], "returned content was not rendered at the new width");
   env.resize(element, 700, 310);
-  assert.deepEqual(element.state.updates.at(-1), [false, 310]);
+  assert.deepEqual(element.state.updates.at(-1), [false, 310], "content measured at the new width was not released");
 });
 
 test("idle measurement yields to the page and resumes in a later idle period", (t) => {
@@ -330,6 +333,56 @@ test("a hidden viewport defers focus, selection, and size changes until it is sh
   assert.deepEqual(held.state.updates, [[false, 310]], "the size laid out while hidden was not kept");
   assert.deepEqual(selected.state.updates, [[false, 240], [true, 240]], "a selection made while hidden was not rendered");
   assert.equal(env.reads(), 0);
+});
+
+test("a hidden viewport schedules no frame while it holds protected prose", (t) => {
+  const env = environment(t);
+  const held = measured(env);
+  const { exit } = env.observers();
+  env.document.activeElement = { parent: held };
+  env.report(exit, held.target, false);
+  env.report(exit, held, false);
+  assert.deepEqual(held.state.updates, [], "focused content was released");
+
+  env.viewport.visible = false;
+  env.document.activeElement = null;
+  env.document.selection = {
+    isCollapsed: false, rangeCount: 1,
+    getRangeAt: () => ({ intersectsNode: (node) => node === env.viewport }),
+    containsNode: (node) => node === held,
+  };
+  for (let index = 0; index < 300; index++) env.document.dispatchEvent(new Event("selectionchange"));
+  env.viewport.dispatchEvent(new Event("focusout"));
+  assert.equal(env.frames.size, 0, "a hidden viewport scheduled a frame");
+  assert.deepEqual(held.state.updates, [], "a hidden viewport changed rendered prose");
+});
+
+test("a width change while hidden keeps far prose released once shown", (t) => {
+  const env = environment(t);
+  const element = measured(env);
+  const { entry, exit } = env.observers();
+  for (const target of new Set([element.target, element])) {
+    env.report(entry, target, false);
+    env.report(exit, target, false);
+  }
+  assert.deepEqual(element.state.updates, [[false, 240]]);
+
+  env.viewport.visible = false;
+  env.resize(element, 700, 240);
+  env.flushFrames();
+  env.viewport.visible = true;
+  for (const target of new Set([element.target, element])) {
+    env.report(entry, target, false);
+    env.report(exit, target, false);
+  }
+  assert.deepEqual(element.state.updates, [[false, 240]], "a hidden width change restored far prose");
+
+  // It renders at the new width once it enters the entry buffer, then releases again.
+  for (const target of new Set([element.target, element])) env.report(entry, target, true);
+  assert.deepEqual(element.state.updates.at(-1), [true, 240]);
+  env.resize(element, 700, 310);
+  for (const target of new Set([element.target, element])) env.report(exit, target, false);
+  assert.deepEqual(element.state.updates.at(-1), [false, 310]);
 });
 
 test("reader-held content stays until released, and unrelated typing wakes nothing", (t) => {

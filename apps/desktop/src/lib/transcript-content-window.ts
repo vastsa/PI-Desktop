@@ -28,7 +28,9 @@ export interface TranscriptContentState {
 
 /**
  * Retain addressable message shells while releasing expensive offscreen content.
- * Only a measurement at the current width is safe to use as a placeholder.
+ * Only a complete measurement is safe to use as a placeholder, and released
+ * content keeps its last placeholder until it enters the entry buffer: a width
+ * change alone must not render every released shell at once.
  * Different entry/exit buffers prevent churn near a virtualization boundary.
  * This policy does not evict history data or change the pagination cursor.
  */
@@ -37,7 +39,9 @@ export function shouldMountTranscriptContent(state: TranscriptContentState): boo
   if (state.inRange === null) return state.mounted;
   if (state.inRange) return true;
   const { width, measuredHeight, measuredWidth } = state;
-  return width === null || !Number.isFinite(width) || width <= 0 ||
-    measuredHeight === null || !Number.isFinite(measuredHeight) || measuredHeight < 0 ||
-    measuredWidth === null || !Number.isFinite(measuredWidth) || measuredWidth !== width;
+  const measured = measuredHeight !== null && Number.isFinite(measuredHeight) && measuredHeight >= 0 &&
+    measuredWidth !== null && Number.isFinite(measuredWidth) && measuredWidth > 0;
+  if (!measured) return true;
+  if (!state.mounted) return false;
+  return width === null || !Number.isFinite(width) || width <= 0 || measuredWidth !== width;
 }

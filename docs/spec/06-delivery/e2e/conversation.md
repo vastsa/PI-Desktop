@@ -3760,7 +3760,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   production row and hidden-pane containment: far rows release at their
   measured height, traversal does not accumulate rendered rows, a selection
   holds prose until it collapses, a hidden pane changes nothing while a
-  selection collapses or the pane narrows, prose added to a skipped long turn
+  selection collapses or the pane narrows, a width change while hidden does not
+  render released rows once shown, prose added to a skipped long turn
   is released once the turn is laid out, and 300 composer selection changes
   read no prose geometry.
   A separate variant includes a 1,600-paragraph final answer. `--manual-smoke` drives the

@@ -284,6 +284,8 @@ class TranscriptContentObserver {
   };
 
   private schedule() {
+    // A hidden pane keeps its content as it is; showing it produces reports again.
+    if (this.hidden()) return;
     if (this.frame === null) this.frame = requestAnimationFrame(this.reconcile);
   }
 

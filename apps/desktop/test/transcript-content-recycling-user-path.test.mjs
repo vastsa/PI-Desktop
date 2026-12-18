@@ -154,7 +154,29 @@ window.recyclingProbe = async () => {
   await settle();
   visibleRowsMounted("shown");
   check(!isMounted(0), "a hold that ended while hidden kept far prose once shown");
-  return { initial, typingReads, peaks };
+
+  // Narrowing while hidden must not render every released row when the pane
+  // returns: far prose keeps its placeholder until the reader reaches it again.
+  pane.dataset.visible = "false";
+  await settle();
+  pane.style.width = "600px";
+  await settle();
+  pane.dataset.visible = "true";
+  await settle();
+  visibleRowsMounted("shown at a hidden width");
+  const afterHiddenNarrow = mountedRows();
+
+  check(afterHiddenNarrow < ROWS / 2,
+    "a hidden width change rendered every released row: " + afterHiddenNarrow + " of " + ROWS);
+  check(!isMounted(0), "the first row rendered at once after a hidden width change");
+  viewport().scrollTop = 0;
+  await settle();
+  visibleRowsMounted("top at a hidden width");
+  check(isMounted(0), "far prose did not render after returning at the new width");
+  check(!isMounted(ROWS - 1), "far prose at the other end stayed rendered after returning");
+  pane.style.width = "";
+  await settle();
+  return { initial, typingReads, peaks, afterHiddenNarrow };
 };
 
 /*

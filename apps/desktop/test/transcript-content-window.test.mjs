@@ -43,6 +43,14 @@ test("unknown, resized, or invalid geometry cannot become a stale placeholder", 
   ]) assert.equal(shouldMountTranscriptContent(sample(changes)), true, JSON.stringify(changes));
 });
 
+test("released content keeps its last placeholder across a width change", () => {
+  assert.equal(shouldMountTranscriptContent(sample({ mounted: false, width: 700 })), false);
+  assert.equal(shouldMountTranscriptContent(sample({ mounted: false, width: null })), false);
+  // A measurement that cannot be a placeholder still renders.
+  assert.equal(shouldMountTranscriptContent(sample({ mounted: false, measuredHeight: null })), true);
+  assert.equal(shouldMountTranscriptContent(sample({ mounted: false, measuredWidth: Infinity })), true);
+});
+
 test("streaming, focused, selected, and navigation-owned content stays mounted", () => {
   assert.equal(shouldMountTranscriptContent(sample({ protected: true })), true);
   assert.equal(shouldMountTranscriptContent(sample({ protected: true, mounted: false })), true);
