@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { AgentSidecar } from "../packages/host-runtime/dist/agent-sidecar.js";
 import { HostProcess } from "../packages/host-runtime/dist/host-process.js";
+import { executeScheduledTask } from "../apps/desktop/electron/main/runtime/scheduled-runner.ts";
 import { UserMcpRuntime } from "../apps/desktop/electron/main/user-mcp.ts";
 import { McpServerClient } from "../apps/desktop/electron/main/plugin-mcp.ts";
 import { startSessionServer } from "../apps/desktop/test/helpers/mcp-session-server.mjs";
@@ -107,10 +108,10 @@ function startSidecar() {
 }
 
 async function prompt(session, mode, replies, options = {}) {
-  await configureSession(host, session, mode, options.ask ? "ask" : "auto");
+  if (!options.scheduledPrompt) await configureSession(host, session, mode, options.ask ? "ask" : "auto");
   const id = await beginTurn(host, session.id);
   const userMessageId = randomUUID();
-  const content = "Inspect the synthetic fixtures.";
+  const content = options.scheduledPrompt ?? "Inspect the synthetic fixtures.";
   await host.call("session.appendMessage", { sessionId: session.id, turnId: id,
     message: { id: userMessageId, role: "user", content, createdAt: new Date().toISOString() } });
   const turn = { id, mode, replies: [...replies], requests: [], calls: new Map(), results: [], errors: [],
@@ -165,6 +166,33 @@ async function verifyScriptBindings(servers, mode) {
   assert.deepEqual(retry.dispatched, [plugin.name, descriptor.fullName]);
   assert.equal(endpoint.executions.length, before + 1);
   console.log(`PASS ${mode} scripts: replacing MCP during approval blocks dispatch until rediscovery and retry`);
+}
+
+async function verifyScheduledPtc() {
+  const { task } = await host.call("scheduled.create", {
+    title: "Scheduled PTC", prompt: "Read the source fixture.", mode: "ptc", cadence: "hourly",
+    schedule: { hour: 0, minute: 0, weekday: 0 }, enabled: true,
+  });
+  await host.call("scheduled.update", { id: task.id, configJson: { nextRunAt: Date.now() - 1000 } });
+  const run = await executeScheduledTask({
+    host, id: task.id, automatic: true, isCurrent: () => true, runs: new Map(),
+    prompt: async (id, scheduledPrompt) => {
+      const { session } = await host.call("session.get", { id });
+      assert.equal(session.mode, "ptc");
+      assert.equal(session.permissionMode, "ask");
+      assert.equal(scheduledPrompt, task.prompt);
+      const turn = await prompt(session, session.mode, [script(`
+        const text = await tools.Read({ path: 'source.txt' });
+        if (!text.includes('fixture-line')) throw new Error('wrong content');
+        return 'verified';
+      `)], { scheduledPrompt });
+      const names = turn.requests[0].tools.map(entry => entry.function.name);
+      assert(names.includes("codemode") && !names.includes("Read"));
+      assert(turn.results.some(row => row.start?.toolName === "Read" && row.start.parent));
+    },
+  });
+  assert.equal((await host.call("scheduled.finishRun", { runId: run.runId })).ok, true);
+  console.log("PASS scheduled PTC: persisted mode, script-only declarations and nested read");
 }
 
 async function verify() {
@@ -248,6 +276,7 @@ try {
   [descriptor] = await mcp.toolsForProject(workspace);
   assert(descriptor);
   sidecar = startSidecar();
+  await verifyScheduledPtc();
   await verify();
   for (const mode of ["agent", "ptc"]) await verifyScriptBindings(servers, mode);
   if (process.argv.includes("--benchmark")) {

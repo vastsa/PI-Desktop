@@ -1538,8 +1538,13 @@ and v9/v10→v11 migration paths map legacy `chat` values to `plan`; new schedul
 tasks default to `agent`. Create and update accept explicit `ptc`. Importing
 the old Electron JSON file after upgrade keeps the prior Agent fallback for
 `ptc` in `mode` or `operatingMode`, including serialized task configuration.
-The top-level wire `ScheduledTask.mode` is only a normalized projection of this
-JSON value.
+The top-level wire `ScheduledTask.mode` is a normalized projection of this
+JSON value. Manual and automatic dispatch use that mode for the run session.
+With `sessionMode: "reuse"`, check only the most recent run. Its session must
+still exist, belong to the same project and match the task's built-in mode.
+A saved custom `ptc` snapshot or open legacy `ptc` run cannot serve as built-in
+PTC. If reuse fails, open a fresh conversation without reconfiguring the old
+one or searching older runs for a match.
 A scheduled or unattended run whose mode is a contract mode (Plan or Goal) is
 explicitly rejected before provider work, `.pi/<kind>/*.md` creation, approval,
 or queue insertion with `PLAN_REQUIRES_INTERACTIVE_SESSION` — one shared code

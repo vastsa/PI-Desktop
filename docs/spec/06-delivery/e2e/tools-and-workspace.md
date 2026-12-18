@@ -3068,8 +3068,10 @@ session data is used.
 - **Preconditions**: Build Host and JS, set `PI_SCRATCH_DIR` to an isolated
   directory and use a display for Electron. No user profile or paid provider.
 - **Steps** (independent commands from the repository root):
-  1. Run `pnpm test:e2e:ptc` for Host and sidecar only. Activate local MCP and
-     plugin tools, run a six-call script, restart, approve once, deny after a
+  1. Run `pnpm test:e2e:ptc` with the Host, Main's scheduled dispatcher and
+     sidecar. Make an hourly PTC task due and dispatch it automatically. Use
+     its saved session without reconfiguration. Activate local MCP and plugin
+     tools in an interactive session, run a six-call script, restart, approve once, deny after a
      write and stop at a second write. Switch to Agent, back to PTC, and spawn
      a collaboration worker. In PTC and in Agent with legacy scripts enabled,
      replace a saved MCP record during approval and retry with a fresh catalog.
@@ -3098,7 +3100,13 @@ session data is used.
      a saved legacy definition.
   7. Run `node --test apps/desktop/test/background-continuations.test.mjs` to
      attempt delivery of an Agent job after the session switches to PTC.
-- **Expected**: Six child calls share a script result. Declarations stay stable,
+  8. Run `cargo test -p host-core --locked scheduled_rpc::` to exercise Run now,
+     due work, reuse, mode changes, legacy snapshots and deleted conversations.
+- **Expected**: The due task starts in PTC with Ask, exposes `codemode` but not
+  direct `Read`, and reads the fixture through a nested call. Run now honors
+  explicit PTC too. Only the last run's matching built-in session is reused;
+  a mismatch starts a new conversation without changing history.
+  Six child calls share a script result. Declarations stay stable,
   bindings stay off the provider wire and restart requires fresh approval. A
   denied action leaves prior writes intact. A direct Host mode switch during
   approval is refused; Stop aborts the script and records its pending Write as

@@ -44,6 +44,12 @@ not PTC. A file or folder named `explorer` in the project root takes precedence.
 With memory writes enabled, the official Enhancements plugin can save a fact
 through a PTC script. Plan and Goal still allow recall only.
 
+To manage [scheduled tasks](automations.md), try “List this project's scheduled
+tasks and change the daily review to 15:30.” These controls run outside the
+script. A task does not inherit PTC from the conversation that created it:
+new tasks default to Agent. A task explicitly saved as PTC runs ordinary work
+through scripts even when it starts automatically.
+
 The LAN WebUI shows PTC history read-only. Send messages, approve tool calls
 and change the model on the desktop. Pairing a phone does not grant these rights.
 

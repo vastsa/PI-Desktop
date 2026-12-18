@@ -36,8 +36,9 @@ explicit schedule on conversion, because their origin cannot be recovered.
 
 ### Conversation management
 
-Project-scoped CRUD is exposed as on-demand Agent tools through the existing
-`tools.execute` permission and audit pipeline. A thin host adapter reuses the
+Project-scoped CRUD is exposed as on-demand Agent tools and direct built-in
+PTC controls through the existing `tools.execute` permission and audit pipeline.
+Managing a task does not transfer the caller's mode to it. A thin host adapter reuses the
 scheduled RPC handlers with the calling session's project, so a background
 conversation cannot retarget tasks, and list stays read-only.
 

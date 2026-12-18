@@ -85,6 +85,94 @@ async fn legacy_scheduled_import_preserves_the_pre_ptc_effective_mode() -> anyho
     assert_eq!(updated["task"]["mode"], "ptc");
     let repeated = call(&state, "scheduled.import", payload).await;
     assert_eq!(repeated["imported"], 0);
+    let session = run_and_finish(&state, &updated["task"]["id"], false).await;
+    assert_eq!(session["mode"], "ptc");
+    Ok(())
+}
+
+async fn run_and_finish(state: &State, id: &Value, automatic: bool) -> Value {
+    let run = call(
+        state,
+        "scheduled.run",
+        json!({"id":id,"automatic":automatic}),
+    )
+    .await;
+    let saved = call(state, "session.get", json!({"id":run["sessionId"]})).await;
+    let finished = call(state, "scheduled.finishRun", json!({"runId":run["runId"]})).await;
+    assert_eq!(finished["ok"], true);
+    saved["session"].clone()
+}
+
+#[tokio::test]
+async fn scheduled_ptc_due_run_only_reuses_builtin_ptc_sessions() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = open_state(dir.path());
+    let created = call(
+        &state,
+        "scheduled.create",
+        json!({"prompt":"Review","cadence":"hourly","enabled":true,"mode":"ptc",
+               "sessionMode":"reuse","schedule":{"hour":0,"minute":0,"weekday":0}}),
+    )
+    .await;
+    let id = &created["task"]["id"];
+    state.lock().await.db.conn().execute(
+        "UPDATE scheduled_tasks SET config_json = json_set(config_json, '$.nextRunAt', ?1) WHERE id = ?2",
+        rusqlite::params![crate::db::now_ms() - 1_000, id.as_str()],
+    )?;
+    let first = run_and_finish(&state, id, true).await;
+    assert_eq!(first["mode"], "ptc");
+    assert_eq!(first["permissionMode"], "ask");
+    assert_eq!(run_and_finish(&state, id, false).await["id"], first["id"]);
+
+    call(
+        &state,
+        "session.configure",
+        json!({"id":first["id"],"mode":"agent"}),
+    )
+    .await;
+    let replacement = run_and_finish(&state, id, false).await;
+    assert_ne!(replacement["id"], first["id"]);
+    assert_eq!(replacement["mode"], "ptc");
+    let original = call(&state, "session.get", json!({"id":first["id"]})).await;
+    assert_eq!(original["session"]["mode"], "agent");
+
+    state.lock().await.db.conn().execute(
+        "UPDATE sessions SET mode_snapshot_hash = 'legacy' WHERE id = ?1",
+        [replacement["id"].as_str()],
+    )?;
+    let builtin = run_and_finish(&state, id, false).await;
+    assert_ne!(builtin["id"], replacement["id"]);
+    assert_eq!(builtin["mode"], "ptc");
+    Ok(())
+}
+
+#[tokio::test]
+async fn scheduled_mode_changes_never_revive_older_reuse_sessions() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = open_state(dir.path());
+    let created = call(
+        &state,
+        "scheduled.create",
+        json!({"prompt":"Review","cadence":"manual","sessionMode":"reuse"}),
+    )
+    .await;
+    let id = &created["task"]["id"];
+    let first = run_and_finish(&state, id, false).await;
+    assert_eq!(first["mode"], "agent");
+    call(&state, "scheduled.update", json!({"id":id,"mode":"ptc"})).await;
+    let second = run_and_finish(&state, id, false).await;
+    assert_ne!(second["id"], first["id"]);
+    assert_eq!(second["mode"], "ptc");
+    call(&state, "scheduled.update", json!({"id":id,"mode":"agent"})).await;
+    let third = run_and_finish(&state, id, false).await;
+    assert_ne!(third["id"], first["id"]);
+    assert_ne!(third["id"], second["id"]);
+    assert_eq!(third["mode"], "agent");
+    call(&state, "session.delete", json!({"id":third["id"]})).await;
+    call(&state, "scheduled.update", json!({"id":id,"mode":"ptc"})).await;
+    let fourth = run_and_finish(&state, id, false).await;
+    assert_ne!(fourth["id"], second["id"]);
+    assert_eq!(fourth["mode"], "ptc");
     Ok(())
 }
 

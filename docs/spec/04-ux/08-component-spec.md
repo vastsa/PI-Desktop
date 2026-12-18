@@ -4923,7 +4923,8 @@ TASKS (2)                     │ Nightly dependency check   [Enabled] [Run now]
   the reader on the route.
 - The conversation mode decides who owns a run's transcript: `perRun` opens a
   conversation for each run, and `reuse` continues the task's previous one while
-  it still exists and still belongs to the same project.
+  it still exists and still belongs to the same project and built-in mode.
+  Otherwise open a new conversation; never resume an older matching run.
 - The task form owns the page while it is open: the task column and the task
   page are not rendered, so the draft never competes with the page it came from.
 - An interval task states a count with a minute or hour unit (5 minutes to 24
