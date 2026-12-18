@@ -479,6 +479,7 @@ export const fr = {
     "removeQueuedPrompt": "Supprimer le message en file d'attente",
     "sendNow": "Envoyer maintenant",
     sendNowPending: "En attente d’envoi",
+    sendNowUncertain: "Vérifier avant de renvoyer",
     queuedPromptStopFailed: "Impossible d’arrêter la tâche en cours. Ce message reste en attente et peut être annulé.",
     queuedPromptAlreadyStarted: "Ce message est déjà en cours d’exécution. Utilisez Arrêter pour arrêter la tâche.",
     "moveQueuedPromptUp": "Monter",

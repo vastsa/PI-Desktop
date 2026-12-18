@@ -67,6 +67,7 @@ export type AgentHostBridgeOptions = {
   /** Runtime-side busy state the event stream cannot see (active turn map,
    * manual compaction). */
   isSessionBusy?: (sessionId: string) => boolean;
+  hasPendingTranscriptMessage?: (sessionId: string, messageId: string) => Promise<boolean>;
   /** Renderer fan-out for queue changes (`agent/event/queueChanged`). */
   onQueueChange?: (event: AgentQueueChangedEvent) => void;
   log: (level: "info" | "warn", message: string, data?: Record<string, unknown>) => void;
@@ -78,6 +79,13 @@ export const DESKTOP_PRINCIPAL: Principal = {
   roles: ["owner"],
   pairedDevice: true,
 };
+
+/** In-process marker for queue delivery retries; renderer IPC cannot supply it. */
+export const TRUSTED_STEERING_DELIVERY: unique symbol = Symbol("pi-desktop.trustedSteeringDelivery");
+export const TRUSTED_AGENT_HOST_MESSAGE_ID: unique symbol = Symbol("pi-desktop.trustedAgentHostMessageId");
+/** Set when `agent.steer` failed after the sidecar may already have accepted it. */
+export const STEERING_OUTCOME_UNKNOWN: unique symbol = Symbol("pi-desktop.steeringOutcomeUnknown");
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Electron Main's adapter around the headless Agent Host module (rollout R1,
@@ -140,6 +148,9 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
           ...(request.startGoal === undefined ? {} : { startGoal: request.startGoal }),
           ...(dispatchId ? { sessionMessageId: dispatchId } : {}),
           ...(request.userMessageId ? { messageId: request.userMessageId } : {}),
+          ...(request.userMessageId && UUID_PATTERN.test(request.userMessageId)
+            ? { [TRUSTED_AGENT_HOST_MESSAGE_ID]: request.userMessageId }
+            : {}),
           ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
           ...(request.attachments ? { attachments: request.attachments } : {}),
           ...(request.permissionCeiling ? { permissionMode: request.permissionCeiling } : {}),
@@ -185,9 +196,9 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
             sessionId: request.sessionId,
             expectedTurnId: request.turnId,
             content: request.content,
-            ...(request.userMessageId ? { messageId: request.userMessageId } : {}),
             ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
             ...(request.attachments ? { attachments: request.attachments } : {}),
+            ...(request.deliveryId ? { [TRUSTED_STEERING_DELIVERY]: request.deliveryId } : {}),
           },
         ])) as { accepted?: boolean } | undefined;
         return { accepted: result?.accepted !== false };
@@ -197,6 +208,13 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
           turnId: request.turnId,
           error: String(error),
         });
+        // Only a failure after the steer RPC was sent has an unknown outcome.
+        // Pre-steer refusals (validation, ended turn, context, attachments)
+        // leave the row queued for its turn boundary.
+        if (error && typeof error === "object" &&
+            (error as Record<PropertyKey, unknown>)[STEERING_OUTCOME_UNKNOWN] === true) {
+          throw error;
+        }
         return { accepted: false };
       }
     },
@@ -272,6 +290,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     sessions,
     approvals,
     queueStore,
+    hasPendingTranscriptMessage: options.hasPendingTranscriptMessage,
     onQueueChange: (sessionId, entries) => {
       options.onQueueChange?.({ sessionId, entries: entries.map(toQueueSummary) });
     },
@@ -342,6 +361,21 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
 
   return {
     agentHost,
+    attach: (sessionId: string) => forIpc(() => agentHost.attach(DESKTOP_PRINCIPAL, {
+      sessionId,
+      role: "owner",
+      includeSnapshot: false,
+    })),
+    reserveTranscriptMessageId: (
+      sessionId: string,
+      messageId: string,
+      turnId?: string,
+      options?: { steeringDelivery?: boolean; reuseAdmission?: boolean },
+    ) => agentHost.reserveTranscriptMessageId(sessionId, messageId, turnId, options),
+    failPromotedDeliveryPersistence: (sessionId: string, deliveryId: string) =>
+      agentHost.failPromotedDeliveryPersistence(sessionId, deliveryId),
+    retryPendingQueueAttachment: (sessionId: string) =>
+      forIpc(() => agentHost.retryPendingQueueAttachment(sessionId)),
     /**
      * Start a Host-requested mode run turn through the same admission as user
      * turns. It never queues: a busy session or queued user input wins, and
@@ -597,6 +631,7 @@ function toQueueSummary(entry: QueueEntryView): QueuedTurnSummary {
     content: entry.content,
     ...(entry.sessionMessageId ? { sessionMessageId: entry.sessionMessageId } : {}),
     ...(entry.userMessageId ? { userMessageId: entry.userMessageId } : {}),
+    ...(entry.deliveryUncertain ? { deliveryUncertain: true } : {}),
     ...(entry.voiceOrigin ? { voiceOrigin: entry.voiceOrigin } : {}),
     ...(entry.attachments ? { attachments: entry.attachments } : {}),
     position: entry.turn.queuePosition ?? 0,

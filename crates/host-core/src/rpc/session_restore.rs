@@ -62,6 +62,28 @@ pub(super) fn history_page(db: &Database, params: &Value) -> Result<Value, JsonR
     }))
 }
 
+pub(super) fn contains_message(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
+    let id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+    let message_id = params
+        .get("messageId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| rpc_err(1002, "messageId required", "INVALID_PARAMS"))?;
+    let contains = if sessions::session_summary(db, id)
+        .map_err(internal)?
+        .is_some()
+    {
+        restore::contains_message(db.data_dir(), id, message_id).map_err(internal)?
+    } else {
+        false
+    };
+    Ok(json!({ "contains": contains }))
+}
+
 fn internal(error: anyhow::Error) -> JsonRpcError {
     rpc_err(1000, error.to_string(), "INTERNAL")
 }
