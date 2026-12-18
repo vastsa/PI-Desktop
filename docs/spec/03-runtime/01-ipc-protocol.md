@@ -2364,19 +2364,28 @@ never accepted by the picker import channel (ADR 0181).
 ### composer/commands
 
 ```ts
-composer/commands() -> { commands: ComposerCommand[] }
+composer/commands(query?: { mode?: string; sessionId?: string }) -> { commands: ComposerCommand[] }
 
 type ComposerCommand = {
   /** Slash name typed after "/", unique across the merged list. */
   name: string;
-  kind: "template" | "builtin" | "plugin";
+  kind: "template" | "builtin" | "plugin" | "extension" | "skill" | "mcp";
   title: string;            // display title (templates: name)
   description?: string;     // template frontmatter / palette title
   argumentHint?: string;    // template frontmatter `argument-hint`
   source?: "project" | "user"; // template provenance
   id?: string;              // builtin/plugin palette id for execution
+  skillId?: string;
+  mcpServerId?: string;
+  mcpToolName?: string;
 };
 ```
+
+For `ptc`, scope the menu, in-flight reads and send-time resolution to the
+session id as well as the workspace and mode. Main checks the Host snapshot
+before listing private skills. Omitting the session id selects the builtin
+catalog for a draft, never a user's historical bundle. A stale session lookup
+offers no private skills. This read does not grant permission to load a body.
 
 Templates load from `<workspace>/.pi/prompts/*.md` and
 `~/.pi/agent/prompts/*.md` (project wins name conflicts; short TTL cache).

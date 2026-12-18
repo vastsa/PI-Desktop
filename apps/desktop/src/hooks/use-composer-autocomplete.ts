@@ -212,10 +212,11 @@ export async function resolveComposerCommand(
   const state = useAppStore.getState();
   const key = state.workspace?.path ?? "";
   const mode = activeSessionMode(state);
-  let commands = readComposerCommandsCache(key, Date.now(), mode);
+  const sessionId = state.activeSessionId ?? undefined;
+  let commands = readComposerCommandsCache(key, Date.now(), mode, sessionId);
   if (!commands) {
     try {
-      commands = await fetchComposerCommands(key, mode);
+      commands = await fetchComposerCommands(key, mode, sessionId);
     } catch (error) {
       // Deliberately leaves the cache cold: the next attempt re-reads the
       // source, which is what makes the refusal retriable.
@@ -252,7 +253,10 @@ export function useComposerAutocomplete({
   const workspaceKey = useAppStore((s) => s.workspace?.path ?? "");
   const hasWorkspace = workspaceKey !== "";
   const ready = useAppStore((s) => s.ready);
-  const [commands, setCommands] = useState<ComposerCommand[] | null>(null);
+  const commandSession = agentMode === "ptc" ? sessionId ?? undefined : undefined;
+  const commandScope = JSON.stringify([workspaceKey, agentMode, commandSession]);
+  const [commandRows, setCommandRows] = useState<{ scope: string; rows: ComposerCommand[] } | null>(null);
+  const commands = commandRows?.scope === commandScope ? commandRows.rows : null;
   const fileScope = JSON.stringify([workspaceKey, sessionId, remoteSession]);
   const [index, setFiles] = useState<{
     scope: string;
@@ -297,13 +301,14 @@ export function useComposerAutocomplete({
     if (!trigger || dismissed) return;
     const now = Date.now();
     if (trigger.mode === "slash") {
-      const cached = readComposerCommandsCache(workspaceKey, Date.now(), agentMode);
+      const setCommands = (rows: ComposerCommand[]) => setCommandRows({ scope: commandScope, rows });
+      const cached = readComposerCommandsCache(workspaceKey, Date.now(), agentMode, commandSession);
       if (cached) {
         setCommands(cached);
         return;
       }
       let cancelled = false;
-      void fetchComposerCommands(workspaceKey, agentMode)
+      void fetchComposerCommands(workspaceKey, agentMode, commandSession)
         .then((commands) => {
           if (!cancelled) setCommands(commands);
         })
@@ -344,7 +349,7 @@ export function useComposerAutocomplete({
     return () => {
       cancelled = true;
     };
-  }, [trigger?.mode, dismissed, workspaceKey, hasWorkspace, sessionId, agentMode, fileScope]);
+  }, [trigger?.mode, dismissed, workspaceKey, hasWorkspace, sessionId, agentMode, fileScope, commandScope, commandSession]);
 
   // The Agents group reads the same catalog `Task` is built from. A failed
   // read leaves the group empty; the file rows still answer.
@@ -407,8 +412,8 @@ export function useComposerAutocomplete({
   // full host assembly and then be discarded.
   useEffect(() => {
     if (!enabled || !ready) return;
-    return prewarmComposerCommands(workspaceKey, agentMode);
-  }, [enabled, ready, workspaceKey, agentMode]);
+    return prewarmComposerCommands(workspaceKey, agentMode, commandSession);
+  }, [enabled, ready, workspaceKey, agentMode, commandSession]);
 
   const items = useMemo<AutocompleteItem[]>(() => {
     if (!trigger || dismissed) return [];

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -16,7 +16,9 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
   try {
     const bundle = join(temp, "session-launch.mjs");
     await build({
-      entryPoints: [join(root, "apps/desktop/electron/main/runtime/session-launch.ts")],
+      stdin: { contents: `export * from "./session-launch"; export * from "./mode-catalog";
+        export * from "./mode-skills"; export { parseUserModeDocument } from "@pi-desktop/agent-runtime";`,
+        resolveDir: join(root, "apps/desktop/electron/main/runtime") },
       outfile: bundle,
       bundle: true,
       platform: "node",
@@ -24,7 +26,8 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
       packages: "external",
       nodePaths: [join(root, "apps/desktop/node_modules")],
     });
-    const { createSessionLaunchRuntime } = await import(pathToFileURL(bundle).href);
+    const { createSessionLaunchRuntime, createModeCatalogService, readUserModeDocuments,
+      parseUserModeDocument, createModeSkillRuntime } = await import(pathToFileURL(bundle).href);
     const provider = {
       id: "fixture-provider",
       name: "Fixture provider",
@@ -39,9 +42,16 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
     const logs = [];
     let failJevSecretRead = false;
     let disabledSkills = [];
+    let ptcSnapshot;
+    let validateRole;
     const host = {
       isAvailable: () => true,
       async call(method, input) {
+        if (method === "session.get") return { session: { mode: "ptc" } };
+        if (method === "modes.get") {
+          assert.deepEqual(input, { sessionId: "session-fixture", includePtcSnapshot: true });
+          return { run: null, ptcSnapshot };
+        }
         if (method === "commandShells.list") {
           const shell = {
             id: "bash",
@@ -72,7 +82,7 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
     const dependencies = {
       runtimeState: {
         host,
-        sidecar: { setVendorAuthBindings() {} },
+        sidecar: { setVendorAuthBindings() {}, setRoleValidator(handler) { validateRole = handler; } },
         agentHostBridge: null,
       },
       logger: { app(...args) { logs.push(args); } },
@@ -189,6 +199,50 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
       assert.equal("computerUseEnabled" in custom.sidecarParams, false);
       assert.equal("jevApiKey" in custom.sidecarParams, false);
     }
+
+    const dir = join(temp, "modes");
+    const folder = join(dir, "ptc");
+    const manifest = "name: ptc\npermission: agent\npromptFile: prompt.md\nsubagents: [reader.md]\ndisabledSkills: [hidden]\n";
+    await mkdir(join(folder, "skills"), { recursive: true });
+    await writeFile(join(folder, "mode.yaml"), manifest);
+    await writeFile(join(folder, "prompt.md"), "Historical mode.");
+    await writeFile(join(folder, "reader.md"), "---\nname: reader\ndescription: Review only.\ntools: [Read]\n---\nReview only.");
+    for (const id of ["visible", "hidden"]) {
+      await writeFile(join(folder, "skills", `${id}.md`), `---\nname: ${id}\ndescription: Check.\n---\nCheck ${id}.`);
+    }
+    const [document] = await readUserModeDocuments(dir);
+    const parsed = parseUserModeDocument(document, { source: "user", fallbackName: "ptc" });
+    assert.ok(parsed.ok, JSON.stringify(parsed.errors));
+    ptcSnapshot = JSON.parse(JSON.stringify(parsed.definition));
+    const catalog = createModeCatalogService({ dir });
+    const skills = createModeSkillRuntime({ catalog, getHost: () => host });
+    const migrated = createSessionLaunchRuntime({ ...dependencies, getModeCatalog: () => catalog });
+    const launchSaved = async () => (await migrated.resolveAgentRuntimeLaunch("session-fixture",
+      { providerId: provider.id, modelId: provider.defaultModelId, mode: "ptc" },
+      { jevEnabled: true, codemodeEnabled: true, computerUse: { enabled: true } })).sidecarParams;
+    keyReads.length = 0;
+    const saved = await launchSaved();
+    assert.deepEqual(keyReads, []);
+    for (const field of ["jevApiKey", "codemodeEnabled", "computerUseEnabled"]) assert.equal(field in saved, false, field);
+    assert.ok(saved.pluginTools[0].ptcBinding);
+    assert.deepEqual(saved.subagents.map(role => role.name), ["reader"]);
+    assert.equal(await validateRole("session-fixture", "ptc", saved.subagents[0]), true);
+    const privateSkills = params => params.pluginSkills.map(skill => skill.id).filter(id => id.startsWith("mode:"));
+    assert.deepEqual(privateSkills(saved), ["mode:ptc/visible"]);
+    const load = id => skills.loadForSession(`mode:ptc/${id}`, "session-fixture");
+    assert.equal((await load("visible")).body, "Check visible.");
+    await writeFile(join(folder, "mode.yaml"), manifest.replace("[hidden]", "[visible]"));
+    for (const id of ["visible", "hidden"]) await assert.rejects(load(id), { errorCode: "MODE_SKILL_DISABLED" });
+    await writeFile(join(folder, "mode.yaml"), `builtinOverride: ptc\n${manifest}`);
+    assert.equal(await validateRole("session-fixture", "ptc", saved.subagents[0]), false);
+    await assert.rejects(load("visible"));
+    const replacedMode = await launchSaved();
+    assert.deepEqual(replacedMode.subagents, []);
+    assert.deepEqual(privateSkills(replacedMode), []);
+    ptcSnapshot = undefined;
+    const builtin = await launchSaved();
+    assert.equal(builtin.codemodeEnabled, true);
+    assert.deepEqual(privateSkills(builtin), ["mode:ptc/visible"]);
 
     failJevSecretRead = true;
     const unavailable = await launch("agent", true);

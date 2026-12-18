@@ -837,6 +837,16 @@ Jev, or PTC routing prompt. Pre-PTC Desktop forwarded `codemodeEnabled` only
 for Agent. Do not give a saved custom `ptc` the new script tool for either
 preference value. Claim staged turns against the Host revision;
 never run a refused claim as the builtin. A new PTC session has no snapshot.
+Resolve this identity before reading Jev credentials or constructing launch
+parameters. Withhold Jev, Computer and script enablement from legacy sessions,
+but keep registration bindings on their direct plugin and MCP calls.
+At launch, role validation, menu lookup and skill load, only a unique, valid,
+unmarked YAML definition matching the saved definition can supply its bundle.
+Apply the union of saved and current disabled skill ids. Never substitute
+global roles for an unavailable bundle or accept a builtin override in its
+place. A historical Markdown definition without a bundle keeps its existing
+global role policy and owns no private skills.
+
 An extension calling `newSession` from a legacy `ptc` definition gets Plan,
 not an unsnapshotted session with the same id. For staged user documents,
 `returnTo: ptc` warns and resolves to Plan; `returnTo: builtin:ptc` compiles

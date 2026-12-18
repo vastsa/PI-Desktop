@@ -24,6 +24,7 @@ import type {
 } from "@pi-desktop/shared";
 import type { ModeCatalogService } from "./mode-catalog";
 import { goalPromptMode } from "./goal-start";
+import { hasSavedPtcMode } from "./legacy-ptc";
 import { toSidecarModeDefinition, type SidecarModeDefinition } from "./mode-sidecar-definition";
 
 type HostCaller = { call<T = unknown>(method: string, params?: unknown): Promise<T> };
@@ -155,11 +156,8 @@ export function createModeRunCoordinator(deps: {
       const { run, ptcSnapshot } = await hostCaller.call<ModeRunResult>("modes.get", {
         sessionId: input.sessionId, ...(sessionMode === "ptc" ? { includePtcSnapshot: true } : {}),
       });
-      const legacyPtc = sessionMode === "ptc" && (ptcSnapshot !== undefined || run?.modeId === "ptc");
+      const legacyPtc = sessionMode === "ptc" && hasSavedPtcMode({ run, ptcSnapshot });
       if (sessionMode === "ptc" && !legacyPtc && input.origin === "user") return undefined;
-      if (ptcSnapshot && (ptcSnapshot.id !== "ptc" || ptcSnapshot.source !== "user" || !Array.isArray(ptcSnapshot.stages))) {
-        throw Object.assign(new Error("Invalid saved PTC mode"), { errorCode: "MODE_SNAPSHOT_INVALID" });
-      }
       if (legacyPtc && ptcSnapshot && run?.modeId !== "ptc" && input.origin === "user" && !ptcSnapshot.stages.length) {
         return { definition: { ...ptcSnapshot, legacyPtc: true } };
       }

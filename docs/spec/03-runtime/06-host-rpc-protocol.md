@@ -1702,7 +1702,7 @@ ADR `mode-definitions` adds the following Host methods. Parameters use camelCase
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `modes.get` | `sessionId, includePtcSnapshot?: boolean` | `{ run, ptcSnapshot? }`; `run` is null when no open run exists. Only a PTC prompt lookup opts into the saved pre-upgrade definition. |
+| `modes.get` | `sessionId, includePtcSnapshot?: boolean` | `{ run, ptcSnapshot? }`; `run` is null when no open run exists. PTC launch, prompt, role and skill lookups opt into the saved pre-upgrade definition. |
 | `modes.start` | `sessionId, input, turnId` | `{ claimed, run, enteredStage, definition }` |
 | `modes.startGoal` | `sessionId, input, turnId, modeSnapshot` | claim result for an explicit builtin Goal, independent of the input mode; the Host validates the Goal snapshot and rejects a second open run |
 | `modes.resetGoalInput` | `sessionId` | `{ ok: true }`; compare-and-reset only a Goal input preference to Agent, preserving the run, permission/model fields and any newer non-Goal mode |

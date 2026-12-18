@@ -50,6 +50,21 @@ function useWorkspace(path) {
   useAppStore.setState({ workspace: { path } });
 }
 
+test("the slash menu cannot reuse a migrated ptc session's private skill in builtin PTC", async context => {
+  const initial = useAppStore.getState();
+  context.after(() => useAppStore.setState(initial));
+  useWorkspace("/ptc-scope");
+  const sessions = ["saved", "builtin"].map(id => ({ id, mode: "ptc" }));
+  const name = "skill:mode:ptc/visible";
+  await withCommandSource(async query => ({ commands: query.sessionId === "saved"
+    ? [{ name, kind: "skill", skillId: "mode:ptc/visible" }] : [] }), async () => {
+    useAppStore.setState({ sessions, activeSessionId: "saved" });
+    assert.equal((await resolveComposerCommand(name)).status, "resolved");
+    useAppStore.setState({ activeSessionId: "builtin" });
+    assert.equal((await resolveComposerCommand(name)).status, "unknown");
+  });
+});
+
 test("a mode alias keeps the running PTC session and draft intact until Stop and retry", async context => {
   await i18n.init({ lng: "en", resources: { en: { translation: en } } });
   const initial = useAppStore.getState();

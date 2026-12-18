@@ -21,9 +21,12 @@
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   builtinModeSource,
   loadModeDefinitions,
+  parseUserModeDocument,
+  readModeBundleReferences,
   type UserModeDocument,
 } from "@pi-desktop/agent-runtime";
 import {
@@ -281,6 +284,25 @@ export function createModeCatalogService(options: {
     refresh,
     /** Parsed definition, or undefined for an unknown or unavailable id. */
     definition: async (id: string): Promise<ModeDefinition | undefined> => (await current()).definitions.get(id),
+    async legacyPtcBundle(saved: ModeDefinition) {
+      if (!saved.bundle || !Array.isArray(saved.bundle.disabledSkills)) return undefined;
+      const matches = [];
+      for (const document of await readUserModeDocuments(dir)) {
+        if (!document.bundle?.source) continue;
+        const references = readModeBundleReferences(document.bundle.source);
+        if (!references.ok || references.frontmatter.builtinOverride !== undefined) continue;
+        const parsed = parseUserModeDocument(document, { source: "user", fallbackName: document.dirName });
+        if (!parsed.ok || parsed.definition.id !== "ptc" || !parsed.definition.bundle) continue;
+        const bundle = parsed.definition.bundle;
+        const expected = { ...parsed.definition, bundle: { ...bundle, disabledSkills: saved.bundle.disabledSkills } };
+        if (!isDeepStrictEqual(JSON.parse(JSON.stringify(expected)), saved)) continue;
+        matches.push({
+          bundle: { ...bundle, disabledSkills: [...new Set([...bundle.disabledSkills, ...saved.bundle.disabledSkills])] },
+          skillsDirectory: () => modeSkillsDirectory(join(dir, document.dirName), false),
+        });
+      }
+      return matches.length === 1 ? matches[0] : undefined;
+    },
     /**
      * Snapshot attached to `session.configure`. Agent and Plan keep their
      * builtin Host semantics and need none; every other mode must resolve.

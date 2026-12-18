@@ -70,6 +70,14 @@ A saved custom mode keeps its own prompt and tools; its staged turns must claim
 the run before dispatch. New builtin sessions use no snapshot. An extension's
 new session cannot inherit an old snapshot by name, so it starts in Plan.
 
+The same distinction is needed before launch: resolving `ptc` by name alone
+can read an unrelated credential or substitute global delegates. A snapshot
+identifies the mode, but does not authorize replaying removed roles or reading
+arbitrary skill files. Revalidate a unique matching unmarked YAML bundle and
+honor both saved and current skill restrictions. Otherwise withhold the
+bundle's capabilities. Scope the PTC composer cache to the session; drafts
+still use the builtin catalog. This costs a Host lookup on a cold PTC menu.
+
 Previously, `returnTo: ptc` could refer to a restricted mode. Copy referenced
 definitions with a Plan target and rebind sessions and open runs atomically.
 This keeps historical snapshots immutable and avoids trusting a file that may

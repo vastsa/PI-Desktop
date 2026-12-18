@@ -28,6 +28,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { parseSkillFrontmatter } from "@pi-desktop/plugin-sdk";
 import { MODE_SKILL_ID_RE, MODE_SKILLS_DIR } from "@pi-desktop/shared";
 import type { LoadedSkillDocument } from "../skill-document";
+import type { ModeCatalogService } from "./mode-catalog";
+import { legacyPtcResources } from "./legacy-ptc";
 
 /** Claude-style skill document name: `<skills>/<name>/SKILL.md`. */
 export const MODE_SKILL_DOCUMENT = "SKILL.md";
@@ -49,6 +51,7 @@ const SCOPED_SKILL_ID_RE = /^mode:([a-z][a-z0-9-]{0,39})\/([a-z0-9][a-z0-9-]{0,6
  * skill switched off a moment ago would still be advertised.
  */
 export type ModeSkillCatalog = {
+  legacyPtcBundle?: ModeCatalogService["legacyPtcBundle"];
   skillsDirectory: (mode: string, create?: boolean) => Promise<string>;
   definition: (mode: string) => Promise<{
     bundle?: { disabledSkills?: readonly string[] };
@@ -465,14 +468,19 @@ export function createModeSkillRuntime(deps: {
 
   return {
     /** Composer/runtime catalog for `mode`; ids are mode-scoped. */
-    catalog: (mode: string) => enabledModeSkills(deps.catalog, mode),
+    async catalog(mode: string, sessionId?: string) {
+      const legacy = await legacyPtcResources(deps.getHost(), deps.catalog, mode, sessionId);
+      return enabledModeSkillsOrNone(legacy ? legacy.skills : deps.catalog, mode);
+    },
     /** Settings rows for `mode`; ids are the writable `disabledSkills` values. */
     list: (mode: string) => listModeSkills(deps.catalog, mode),
     /** `Skill` tool lookup, refused when the selection no longer applies. */
     async loadForSession(id: string, sessionId: string): Promise<LoadedSkillDocument | null> {
       if (!isModeSkillId(id)) return null;
       const mode = await sessionMode(sessionId);
-      return loadModeSkillDocument(deps.catalog, mode, id);
+      const legacy = await legacyPtcResources(deps.getHost(), deps.catalog, mode, sessionId);
+      if (legacy && !legacy.skills) throw modeSkillError("MODE_SKILL_NOT_FOUND", "Saved mode skills are unavailable");
+      return loadModeSkillDocument(legacy?.skills ?? deps.catalog, mode, id);
     },
   };
 }

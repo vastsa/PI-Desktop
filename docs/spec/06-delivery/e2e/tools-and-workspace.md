@@ -3157,6 +3157,12 @@ session data is used.
   including JSON tasks imported after migration. The original JSON file is
   backed up unchanged. New PTC selections stay PTC. An old custom `ptc` keeps
   its direct tools without acquiring `codemode` from either preference value.
+  Upgrade an unmarked YAML `ptc` with a private reader and skill. After
+  restart, only the saved session offers that reader and can load the skill
+  from `/`; a fresh PTC session in the same workspace cannot reuse the menu.
+  Check that launch never reads Jev or enables Computer for the saved mode.
+  Disable the skill, move the folder or replace it with an explicit override:
+  reject stale lookups and never substitute global roles for the lost bundle.
   Both prompts retain the saved mode. After switching away, only an explicit
   PTC selection enables the script-only surface with Agent scripts disabled.
   The direct plugin call retains its registration binding and turn identity

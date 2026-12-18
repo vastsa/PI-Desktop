@@ -77,6 +77,10 @@ For a new builtin prompt override use the PTC editor template and keep its
 An existing session with its matching snapshot keeps its saved policy and
 instructions. The old Codemode preference applied only to Agent, so a saved
 custom `ptc` session keeps direct tools and does not gain the script tool.
+If that session needs private roles or skills, finish the work before
+renaming the mode. The original YAML bundle must still match the snapshot.
+Moving or replacing it makes those resources unavailable in old sessions;
+they do not silently switch to global roles or the new builtin's skills.
 A session without a matching snapshot or run opens in
 Plan instead of gaining write access. A new session requested by an extension
 from a legacy `ptc` mode also starts in Plan. To use builtin PTC, switch away

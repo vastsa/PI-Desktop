@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { register } from "node:module";
 import { fileURLToPath } from "node:url";
-import { loadModeDefinitions } from "../packages/agent-runtime/dist/mode-definitions.js";
+import { loadModeDefinitions, parseUserModeDocument } from "../packages/agent-runtime/dist/mode-definitions.js";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { beginTurn, endTurn } from "./e2e/session.mjs";
 import { OfflineSidecar } from "./e2e/hosted-search-sidecar.mjs";
@@ -63,7 +63,6 @@ async function approveLegacyPlugin(host, child, sessionId, turnId, tool) {
 }
 
 async function resumeLegacyRuns(host, scenario, workspace, runs, legacySessionId) {
-  register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
   const { createModeRunCoordinator } = await import("../apps/desktop/electron/main/runtime/mode-runs.ts");
   const { toSidecarModeDefinition } = await import("../apps/desktop/electron/main/runtime/mode-sidecar-definition.ts");
   const { runtimeToolDefinitions } = await import("../apps/desktop/electron/main/runtime/tool-binding.ts");
@@ -154,6 +153,11 @@ async function resumeLegacyRuns(host, scenario, workspace, runs, legacySessionId
 
 const legacyBinary = process.env.PI_DESKTOP_LEGACY_HOST_BIN;
 if (legacyBinary) {
+  register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
+  const { createModeCatalogService, readUserModeDocuments } = await import("../apps/desktop/electron/main/runtime/mode-catalog.ts");
+  const { legacyPtcResources } = await import("../apps/desktop/electron/main/runtime/legacy-ptc.ts");
+  const { createModeSkillRuntime } = await import("../apps/desktop/electron/main/runtime/mode-skills.ts");
+  const { registerComposerIpc } = await import("../apps/desktop/electron/main/ipc/composer-ipc.ts");
   const scenario = fs.mkdtempSync(path.join(scratch, "legacy-ptc-"));
   const data = path.join(scenario, "data");
   const downgrade = path.join(scenario, "downgrade-copy");
@@ -169,6 +173,17 @@ if (legacyBinary) {
     await legacy.call("settings.set", { defaultMode: "ptc", codemodeEnabled: true });
     assert.equal((await legacy.call("settings.get")).defaultMode, "ptc");
     const old = (await legacy.call("session.create", { mode: "ptc" })).session;
+    const dir = path.join(scenario, "modes");
+    const folder = path.join(dir, "ptc");
+    fs.mkdirSync(path.join(folder, "skills"), { recursive: true });
+    fs.writeFileSync(path.join(folder, "mode.yaml"), "name: ptc\npermission: agent\npromptFile: prompt.md\nsubagents: [reader.md]\n");
+    fs.writeFileSync(path.join(folder, "prompt.md"), "Legacy mode.");
+    fs.writeFileSync(path.join(folder, "reader.md"), "---\nname: reader\ndescription: Read only.\ntools: [Read]\n---\nReview only.");
+    fs.writeFileSync(path.join(folder, "skills", "check.md"), "---\nname: check\ndescription: Verify.\n---\nCheck this.");
+    const [document] = await readUserModeDocuments(dir);
+    const parsed = parseUserModeDocument(document, { source: "user", fallbackName: "ptc" });
+    assert.ok(parsed.ok, JSON.stringify(parsed.errors));
+    const bundled = (await legacy.call("session.create", { mode: "ptc", modeSnapshot: parsed.definition })).session;
     const saved = { ...modeSnapshot, id: "ptc", permission: "contract", stages: [], prompt: "Review only." };
     const custom = (await legacy.call("session.create", { mode: "ptc", modeSnapshot: saved })).session;
     const switching = (await legacy.call("session.create", { projectPath: workspace, mode: "ptc", modeSnapshot: saved })).session;
@@ -219,6 +234,29 @@ if (legacyBinary) {
     assert.equal(await modeOf(custom.id), "ptc");
     assert.equal((await current.call("settings.get")).defaultMode, "ptc");
     assert.equal((await current.call("settings.get")).codemodeEnabled, false);
+    const catalog = createModeCatalogService({ dir });
+    const resources = await legacyPtcResources(current, catalog, "ptc", bundled.id);
+    assert.deepEqual(resources.bundle.subagents.map(role => role.name), ["reader"]);
+    assert.equal(resources.bundle.includeGlobalSubagents, false);
+    const skills = createModeSkillRuntime({ catalog, getHost: () => current });
+    const handlers = new Map();
+    registerComposerIpc({
+      registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+      plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
+      agentExtensions: { allCommands: () => [] }, optionalWorkspaceRoot: async () => workspace,
+      activeUserSkills: async () => [], modeSkills: skills.catalog, pluginActiveInProject: () => true,
+      loadComposerTemplatesCached: async () => [],
+    });
+    const menu = async sessionId => (await handlers.get("pi-desktop/composer/commands")({ mode: "ptc", sessionId }))
+      .commands.filter(command => command.skillId?.startsWith("mode:"));
+    const [entry] = await menu(bundled.id);
+    assert.equal(entry.skillId, "mode:ptc/check");
+    assert.equal((await skills.loadForSession(entry.skillId, bundled.id)).body, "Check this.");
+    assert.deepEqual(await menu(fresh.id), []);
+    await assert.rejects(skills.loadForSession(entry.skillId, fresh.id));
+    fs.renameSync(folder, path.join(scenario, "moved-mode"));
+    assert.deepEqual((await legacyPtcResources(current, catalog, "ptc", bundled.id)).bundle.subagents, []);
+    await assert.rejects(skills.loadForSession(entry.skillId, bundled.id));
     await resumeLegacyRuns(current, scenario, workspace, [
       { original: staged, codemodeEnabled: true },
       { original: stagedOptOut, codemodeEnabled: false },

@@ -17,6 +17,7 @@ import {
 import type { IpcRegistrar } from "./types";
 import { isModeRunOpen, modePermissionFor, type ModeRunResult } from "@pi-desktop/shared";
 import { currentModeBundle, sessionSubagents } from "../runtime/mode-subagents";
+import { legacyPtcResources } from "../runtime/legacy-ptc";
 import type { ModeCatalogService } from "../runtime/mode-catalog";
 
 export type SkillsIpcDependencies = {
@@ -364,11 +365,12 @@ export function registerSkillsIpc({
       mode = detail.session.mode ?? "agent";
       projectPath = detail.session.projectPath;
     }
-    const bundle = mode && modeCatalog ? await currentModeBundle(modeCatalog, mode) : undefined;
-    if (mode && !isAgentLikeMode(mode)) {
-      const definition = bundle && await modeCatalog?.definition(mode);
-      const result = definition?.stages.length && query?.sessionId
-        ? await host?.call<ModeRunResult>("modes.get", { sessionId: query.sessionId }) : undefined;
+    const legacy = mode && query?.sessionId ? await legacyPtcResources(host, modeCatalog, mode, query.sessionId) : undefined;
+    const bundle = legacy ? legacy.bundle : mode && modeCatalog ? await currentModeBundle(modeCatalog, mode) : undefined;
+    if (mode && (legacy || !isAgentLikeMode(mode))) {
+      const definition = legacy ? legacy.state.ptcSnapshot : bundle && await modeCatalog?.definition(mode);
+      const result = legacy?.state ?? (definition?.stages.length && query?.sessionId
+        ? await host?.call<ModeRunResult>("modes.get", { sessionId: query.sessionId }) : undefined);
       const stageId = result?.run && result.run.modeId === mode && isModeRunOpen(result.run.state)
         ? result.run.stageId : definition?.stages[0]?.id;
       if (!definition || modePermissionFor(definition, stageId) !== "agent") {
