@@ -59,6 +59,45 @@ replacement exposes Retry; retry success mounts the editor. Old responses must
 not overwrite recovered options. Successful options remain lazy rather than
 being fetched on every subsequent poll.
 
+## E2E-SCHEDULED-empty-state-templates
+
+- **Preconditions:** Synthetic empty task list with controllable task and
+  project reads; no provider execution is required.
+- **Steps:** Open Scheduled with no tasks after the list loads; then repeat
+  while the list is still loading, after a failed load, with an existing task,
+  and with the create editor open. Activate each template card by click and by
+  keyboard Enter/Space. Inspect the prefilled title, instruction, cadence,
+  time and weekday, then cancel and save one template. Narrow the window below
+  720px.
+- **Expected:** Only for a loaded empty list with no error and no open editor
+  does a "Start from a template" section render with three whole-card
+  `<button type="button">` cards (weekly worktree cleanup, weekly project
+  report, daily GitHub digest). Each card shows its generated cadence line
+  (`Weekly · 22:00`, `Weekly · 19:00`, `Daily · 09:00`) and a clamped
+  description; cards sharing a grid row keep equal height, and below 720px the
+  grid is one column with each card sized by its own content.
+  Activating a card opens the existing create form with the template's title,
+  instruction, cadence and schedule prefilled and focus on the title; project,
+  permission, model and conversation mode keep their defaults (`Ask every
+  time`, app default model, new conversation per run, current project).
+  Clicking a card never creates a task; only Save task does. Cancelling leaves
+  no task, and once a task exists or the editor opens the cards disappear.
+- **Coverage:** `apps/desktop/test/scheduled-templates-user-path.test.mjs`
+  drives the real `ScheduledPage`, store, and English catalog in Electron with
+  stubbed task/project reads: loading, failed load, empty list, card click
+  prefill, cancel without a write, template switch remount, one create with
+  the template fields and default execution settings, and the created task
+  replacing the cards. `apps/desktop/test/scheduled-workspace.test.mjs` renders
+  the cards, the template helpers including the visible/hidden gating
+  predicate, and the template-prefilled create form with its default execution
+  settings. Keyboard Enter/Space activation follows from the native button
+  and is not separately simulated; the 720px single-column layout remains a
+  manual visual check.
+- **Specs:** `04-ux/01-ui-ia.md` §3.3, `04-ux/08-component-spec.md` §20A
+- **Status:** Automated (`scheduled-templates-user-path.test.mjs` Electron
+  user path, `scheduled-workspace.test.mjs` renderer checks); narrow layout
+  manual
+
 ## E2E-SCHEDULED-settings-switch
 
 - **Preconditions:** Candidate Desktop, Host and reused local dependencies;
