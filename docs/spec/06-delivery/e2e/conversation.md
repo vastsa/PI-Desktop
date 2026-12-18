@@ -2556,8 +2556,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 ## E2E-060d: Assistant meta chips, compact context summary, and retry action
 
 - **Preconditions**: A completed visual turn includes modelId and token usage
-  across more than one assistant message; another completed assistant message
-  has content but no usage. The selected model has a published 1m-class context
+  across more than one assistant message, at least one of them a reasoning-only
+  intermediate reply with no prose (it renders as an activity row); another
+  completed assistant message has content but no usage. The selected model has
+  a published 1m-class context
   window, while its provider binding still contains the legacy 128k generic
   seed.
 - **Steps**: 1) Open the session. 2) Confirm the completed turn shows a model
@@ -2598,10 +2600,12 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   model id exists, followed immediately by the turn usage capsule when that
   turn has usage. The capsule's speed is summed output tokens over summed
   response duration, and its total sums input/output/cache read/cache write
-  across the visual turn, counting reasoning inside output and excluding
-  subagent spend. Its popover stays open while the pointer is over it, closes
-  on pointer leave after a grace delay unless the trigger retains keyboard
-  focus, on Escape, or on an outside press; it portals to the body, clamps to
+  across the visual turn's assistant messages, including the reasoning-only
+  intermediate replies that render as activity rows (each message counted
+  once), counting reasoning inside output and excluding subagent spend. Its
+  popover stays open while the pointer is over it, closes on pointer leave
+  after a grace delay unless the trigger retains keyboard focus, on Escape,
+  or on an outside press; it portals to the body, clamps to
   the conversation pane, and is absent on streaming turns. A priced
   pay-as-you-go turn shows its cost after the capsule total (`≈` for a catalog
   estimate) and in a popover cost row with a one-line explanation; the

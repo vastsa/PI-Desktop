@@ -56,11 +56,14 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
   // each tool call, so the reasoning-only steps live in activity items. Reading
   // only `result.messages` dropped their model calls from the turn totals.
   const usageMessages: UiMessage[] = [];
-  const noted = new Set<UiMessage>();
+  const noted = new Set<string>();
   const noteAssistantMetrics = (message: UiMessage) => {
-    if (message.role !== "assistant" || noted.has(message)) return;
-    noted.add(message);
+    if (message.role !== "assistant" || noted.has(message.id)) return;
+    noted.add(message.id);
     usageMessages.push(message);
+    if (message.modelId || message.usage || message.responseDurationMs || message.responseOutputTokens) {
+      result.metaMessage = message;
+    }
     const duration = message.responseDurationMs;
     if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
       result.responseDurationMs = (result.responseDurationMs ?? 0) + duration;
@@ -109,9 +112,6 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
     if (hasReply) {
       result.actionMessage = reply.message;
       result.hasContent = true;
-    }
-    if (message.modelId || message.usage || message.responseDurationMs || message.responseOutputTokens) {
-      result.metaMessage = message;
     }
     result.hasError ||= Boolean(message.error);
     result.streaming ||= message.status === "streaming";

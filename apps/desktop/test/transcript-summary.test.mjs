@@ -9,6 +9,7 @@ const {
   buildTranscriptEntries,
 } = await import("../src/lib/assistant-turns.ts");
 const { getAssistantTurnSummary, getAssistantTurnContent, messageContentFacts, reuseReferences } = await import("../src/lib/transcript-summary.ts");
+const { summarizeModelCalls } = await import("@pi-desktop/shared");
 const { processContainsMessage, projectTurnProcess } = await import("../src/lib/turn-process.ts");
 const { activitySummary, visibleActivityItems } = await import("../src/lib/activity-summary.ts");
 const { cachedActivitySummary, cachedVisibleActivityItems, cachedVisibleProcessSteps, activityTimingInputs } = await import("../src/lib/transcript-activity-summary.ts");
@@ -148,6 +149,13 @@ test("thinking-only intermediate replies keep their usage in the turn totals", (
   assert.equal(assistantTurnUsage(turn)?.outputTokens, 6);
   assert.equal(assistantTurnResponseOutputTokens(turn), 6);
   assert.equal(assistantTurnResponseDuration(turn), 3000);
+  const calls = summarizeModelCalls(summary.usage);
+  assert.equal(calls?.count, 3);
+  assert.equal(calls?.complete, true);
+  assert.deepEqual(Object.fromEntries(calls.reasons), { toolUse: 2, stop: 1 });
+  assert.equal(calls.latency?.count, 3);
+  assert.equal(calls.latency?.earliest, 100);
+  assert.equal(summary.metaMessage?.id, "answer");
 });
 
 test("one assistant message spanning thinking and prose is counted once", () => {
@@ -160,6 +168,61 @@ test("one assistant message spanning thinking and prose is counted once", () => 
   const summary = getAssistantTurnSummary(turn);
   assert.equal(summary.usage?.outputTokens, 5);
   assert.equal(summary.responseOutputTokens, 5);
+});
+
+test("a turn with only reasoning rows still exposes its turn meta", () => {
+  const usage = {
+    operationId: "op-only",
+    aggregation: "operation",
+    inputTokens: 3,
+    outputTokens: 4,
+    totalTokens: 7,
+    modelCall: { durationMs: 500, firstTokenMs: 120, stopReason: "stop" },
+  };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Think it over", { role: "user" }),
+    message("think-only", "", { thinking: "Reasoning", usage, modelId: "model-a", status: "complete" }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.deepEqual(summary.messages, []);
+  assert.equal(summary.metaMessage?.id, "think-only");
+  assert.equal(summary.latestUsageMessage?.id, "think-only");
+  assert.equal(summary.usage?.outputTokens, 4);
+});
+
+test("hosted search rounds count one message once and tool rows stay out of turn usage", () => {
+  const usage = { operationId: "op-search", aggregation: "operation", inputTokens: 5, outputTokens: 6, totalTokens: 11 };
+  const toolUsage = { operationId: "op-tool", aggregation: "operation", inputTokens: 900, outputTokens: 900, totalTokens: 1800 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Search", { role: "user" }),
+    message("search", "", {
+      hostedSearch: { rounds: [{ id: "a", status: "completed" }, { id: "b", status: "completed" }] },
+      usage, responseDurationMs: 400, status: "complete",
+    }),
+    message("tool", "", { role: "tool", toolName: "Bash", toolCallId: "t1", usage: toolUsage }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.activityItems.filter((item) => item.kind === "hostedSearch").length, 2);
+  assert.equal(summary.usage?.outputTokens, 6);
+  assert.equal(summary.usage?.inputTokens, 5);
+  assert.equal(summary.responseOutputTokens, 6);
+  assert.equal(summary.responseDurationMs, 400);
+});
+
+test("streaming reasoning-only rows stay out of the settled usage totals", () => {
+  const settled = { operationId: "op-done", aggregation: "operation", inputTokens: 2, outputTokens: 3, totalTokens: 5 };
+  const live = { operationId: "op-live", aggregation: "operation", inputTokens: 7, outputTokens: 8, totalTokens: 15 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Answer", { role: "user" }),
+    message("answer", "Done", { usage: settled, status: "complete" }),
+    message("live", "", { thinking: "Still reasoning", usage: live, status: "streaming" }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 3);
+  assert.equal(assistantTurnUsage(turn)?.outputTokens, 3);
 });
 
 test("cached turn aggregates and process topology match legacy helpers", () => {

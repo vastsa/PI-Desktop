@@ -530,10 +530,10 @@ export function assistantTurnMessages(
  */
 export function assistantTurnModelMessages(entry: AssistantTurnEntry): UiMessage[] {
   const messages: UiMessage[] = [];
-  const seen = new Set<UiMessage>();
+  const seen = new Set<string>();
   const add = (message: UiMessage) => {
-    if (message.role !== "assistant" || seen.has(message)) return;
-    seen.add(message);
+    if (message.role !== "assistant" || seen.has(message.id)) return;
+    seen.add(message.id);
     messages.push(message);
   };
   for (const part of entry.parts) {
