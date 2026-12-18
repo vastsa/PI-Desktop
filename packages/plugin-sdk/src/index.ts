@@ -415,6 +415,10 @@ export type PluginUsageTurn = {
   sessionId: string;
   sessionTitle: string | null;
   projectId: number | null;
+  /**
+   * Model the turn was admitted with. Counters cover the whole turn, which may
+   * include requests after a mid-turn model switch or subagents on other models.
+   */
   providerId: string | null;
   modelId: string | null;
   startedAt: number;

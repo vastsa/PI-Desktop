@@ -38,7 +38,9 @@ queued/claimed execution, generic policy configuration and permission ceilings
 remain gated. This capability belongs only to Desktop-owned runtimes; native Pi,
 remote Host-owned and headless engines retain their existing capabilities.
 Unknown delivery is observable and reconciled without replay. Runtime restart
-uses the saved preference and discards transient state.
+uses the saved preference and discards transient state. The turn row keeps the
+model it was admitted with, so `usage.listTurns` reports that model for the
+whole turn; per-request usage keeps each request's own provider for cost.
 
 ## Alternatives
 
