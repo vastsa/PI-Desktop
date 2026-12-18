@@ -2338,8 +2338,9 @@ Single message render — either user (plaintext) or assistant (markdown streami
   intermediate replies that render as activity rows rather than prose
   (each message counted once); `output` already carries the
   reasoning tokens, so `reasoningTokens` is never added again, and subagent
-  spend is not included (D103). The model-call row opens on 130 ms hover
-  or activation, expanding in 150 ms and remaining open while reading. Show
+  spend is not included (D103). The model-call row is a click toggled
+  disclosure: hover never expands it, and activation opens or closes it
+  (expanding in 150 ms, staying open until activated again). Show
   observed call count, elapsed request time, total output divided by total
   request time including wait, per-call speed extrema, first-token mean/range
   and stop-reason counts. Missing call data falls back to legacy capsule
@@ -2385,11 +2386,13 @@ Single message render — either user (plaintext) or assistant (markdown streami
   prefixed `≥`, and usage on a subscription account (OAuth sign-in, or Kimi
   Coding) reads "Subscription" with its API-price equivalent in the tooltip and
   is never added to the pay-as-you-go amount. A scope with nothing to price is
-  left out. Three compact timing rows show request-to-first-response
-  wait, streamed model response time (thinking plus answer), and top-level tool
-  execution time, each with its share of the session span. Network/provider wait
-  and streamed response are separate; parallel top-level tools count overlapping
-  time once, and nested delegate timing is excluded. Older messages retain the
+  left out. Four compact timing rows show request-to-first-response wait,
+  streamed model response time (thinking plus answer), top-level tool execution
+  time, and the remaining "other" session time, each with its share of the
+  session span. The shares are apportioned by largest remainder so the rows add
+  up to 100%, and the session-total row shows `100%` beside its duration.
+  Network/provider wait and streamed response are separate; parallel top-level
+  tools count overlapping time once, and nested delegate timing is excluded. Older messages retain the
   existing response duration for the model row but cannot contribute request
   wait. A scope selector switches the shared token and call breakdown between
   the last request, visual turn and full session (default) without changing

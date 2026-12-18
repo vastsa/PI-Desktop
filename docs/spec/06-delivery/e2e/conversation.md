@@ -2567,17 +2567,19 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   capsule follows the badge with its average speed and compact total, then
   pass over it briefly (no panel), then hover for 100 ms or keyboard-focus it.
   Inspect exact input, cache and output including reported zeroes. Cross the
-  gap, hover the call row for 130 ms and check the bottom edge stays anchored
-  during expansion. Check observed time, speed, first token and stop reasons
+  gap, hover the call row and confirm it stays collapsed, then click it and
+  check the bottom edge stays anchored during expansion; click again to
+  collapse. Check observed time, speed, first token and stop reasons
   before and after reload. Check narrow panes, reduced motion and missing data.
   On touch, tap the capsule and then the call row to inspect the same details.
   Leave for less than 140 ms and return, then dismiss it with Escape and
   with an outside pointer press. 3) Hover the composer
   toolbar inspector trigger, confirm the panel stays closed, then click it.
   4) Inspect the remaining-token-plus-percentage heading, used/window counts,
-  turn/speed values, total session duration, and three timing rows for
-  network/provider wait, streamed model response (including thinking and
-  answer), and tool execution, each with its share of session duration. Confirm
+  turn/speed values, total session duration (with its 100% share), and four
+  timing rows: network/provider wait, streamed model response (including
+  thinking and answer), tool execution, and the remaining other session time,
+  each with its share of session duration; the shares add up to 100%. Confirm
   overlapping top-level tool calls are counted once, nested delegate timings
   are excluded, and switch between request, turn and session. Check the
   aggregate tool summary. There is no doubled heading rule or inner section

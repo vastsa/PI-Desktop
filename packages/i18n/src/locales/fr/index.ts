@@ -622,6 +622,8 @@ export const fr = {
     "usageModelResponseHelp": "Temps de génération en flux du raisonnement et de la réponse. Les anciens messages peuvent inclure l’attente de la requête.",
     "usageToolCalls": "Temps des appels d’outils",
     "usageToolCallsHelp": "Temps d’exécution des outils de premier niveau ; les chevauchements entre appels parallèles ne sont comptés qu’une fois.",
+    "usageOtherTime": "Temps restant",
+    "usageOtherTimeHelp": "Temps de session non couvert par les minuteurs de requête, de réponse du modèle ou d’outils : attente de saisie, inactivité ou travail non mesuré.",
     "usageTimingUnavailable": "Indisponible",
     "usageProviderUsage": "Utilisation du fournisseur",
     "usageInput": "Entrée",

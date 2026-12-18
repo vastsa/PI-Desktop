@@ -623,6 +623,8 @@ export const ptBR = {
     usageModelResponseHelp: "Tempo de transmissão do raciocínio e da resposta. Mensagens antigas podem incluir a espera da solicitação.",
     usageToolCalls: "Tempo de chamadas de ferramentas",
     usageToolCallsHelp: "Tempo de execução de ferramentas de nível superior; sobreposições entre chamadas paralelas contam uma vez.",
+    usageOtherTime: "Outro tempo",
+    usageOtherTimeHelp: "Tempo da sessão não coberto pelos temporizadores de requisição, resposta do modelo ou ferramentas: espera de entrada, ociosidade ou trabalho sem medição.",
     usageTimingUnavailable: "Indisponível",
     usageProviderUsage: "Uso do provedor",
     usageInput: "Entrada",

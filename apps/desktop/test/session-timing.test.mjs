@@ -164,6 +164,8 @@ test("session timing separates provider wait, streamed response, and overlapping
       modelResponsePercent: 10,
       toolCallMs: 6_000,
       toolCallPercent: 30,
+      otherMs: 11_000,
+      otherPercent: 55,
     },
   );
 });
@@ -197,6 +199,59 @@ test("session timing uses legacy model durations and live request/stream timers"
     modelResponsePercent: 45,
     toolCallMs: 0,
     toolCallPercent: 0,
+    otherMs: 3_250,
+    otherPercent: 32,
+  });
+});
+
+test("timing shares always cover the whole session and add up to 100", () => {
+  const start = Date.parse("2026-10-01T00:00:00.000Z");
+  const at = (offsetMs) => new Date(start + offsetMs).toISOString();
+  const breakdown = calculateSessionTimingBreakdown({
+    elapsedMs: 10_000,
+    now: start + 10_000,
+    messages: [
+      { role: "assistant", createdAt: at(0), providerWaitMs: 1_000, modelStreamDurationMs: 2_000 },
+      { role: "tool", createdAt: at(3_000), toolCompletedAt: at(6_000), toolDurationMs: 3_000 },
+    ],
+  });
+  const percents = [
+    breakdown.networkRequestPercent,
+    breakdown.modelResponsePercent,
+    breakdown.toolCallPercent,
+    breakdown.otherPercent,
+  ];
+  assert.equal(breakdown.otherMs, 4_000);
+  assert.equal(percents.reduce((sum, value) => sum + value, 0), 100);
+  assert.deepEqual(percents, [10, 20, 30, 40]);
+
+  // Overlapping timers never claim more than the elapsed window; the split
+  // still closes at 100 with no other time left over.
+  const overlapping = calculateSessionTimingBreakdown({
+    elapsedMs: 5_000,
+    now: start + 5_000,
+    messages: [
+      { role: "assistant", createdAt: at(0), providerWaitMs: 3_000, modelStreamDurationMs: 3_000 },
+    ],
+  });
+  assert.equal(overlapping.otherMs, 0);
+  assert.equal(
+    overlapping.networkRequestPercent + overlapping.modelResponsePercent + overlapping.otherPercent,
+    100,
+  );
+
+  // A session without any measured activity reports the whole span as other
+  // time (plus the zero-length tool row), so its shares still cover 100%.
+  const empty = calculateSessionTimingBreakdown({
+    elapsedMs: 5_000,
+    now: start + 5_000,
+    messages: [],
+  });
+  assert.deepEqual(empty, {
+    toolCallMs: 0,
+    toolCallPercent: 0,
+    otherMs: 5_000,
+    otherPercent: 100,
   });
 });
 

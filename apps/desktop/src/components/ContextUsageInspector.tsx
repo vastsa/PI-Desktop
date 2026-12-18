@@ -138,6 +138,10 @@ export function ContextUsageInspector({
     timingBreakdown?.toolCallMs,
     timingBreakdown?.toolCallPercent,
   );
+  const otherTimeValue = formatTimingValue(
+    timingBreakdown?.otherMs,
+    timingBreakdown?.otherPercent,
+  );
   const toolRows = aggregateToolTokenUsage(tools);
   const toolTotal = toolRows.reduce(
     (total, row) => total + row.totalTokens,
@@ -379,7 +383,7 @@ export function ContextUsageInspector({
           <div className="context-inspector-summary-row">
             <strong>{t("chat.usageSessionTime")}</strong>
             <span className="context-inspector-summary-values">
-              {formatToolDuration(sessionTiming.timing.elapsedMs / 1_000)}
+              {formatToolDuration(sessionTiming.timing.elapsedMs / 1_000)}{timingBreakdown ? " · 100%" : ""}
             </span>
           </div>
           <div className="context-inspector-summary-row">
@@ -406,6 +410,16 @@ export function ContextUsageInspector({
               {toolCallValue}
             </span>
           </div>
+          {timingBreakdown?.otherMs !== undefined ? (
+            <div className="context-inspector-summary-row">
+              <strong title={t("chat.usageOtherTimeHelp")}>
+                {t("chat.usageOtherTime")}
+              </strong>
+              <span className="context-inspector-summary-values">
+                {otherTimeValue}
+              </span>
+            </div>
+          ) : null}
         </div>
       ) : null}
       <div className="context-inspector-summary">

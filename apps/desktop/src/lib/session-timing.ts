@@ -48,6 +48,9 @@ export type SessionTimingBreakdown = {
   modelResponsePercent?: number;
   toolCallMs?: number;
   toolCallPercent?: number;
+  /** Session elapsed time no timed dimension above covers: idle, waiting for input, untimed work. */
+  otherMs?: number;
+  otherPercent?: number;
 };
 
 const SESSION_TIMING_PAGE_SIZE = 1_000;
@@ -198,6 +201,33 @@ function unionDurationMs(intervals: readonly { start: number; end: number }[]): 
   return total + end - start;
 }
 
+/**
+ * Whole percents over `elapsedMs` that add up to 100 (largest remainder).
+ * Timers that overlap or exceed the elapsed window are scaled to it first, so
+ * the shares never claim more than the whole.
+ */
+export function apportionPercentages(
+  durations: readonly number[],
+  elapsedMs: number,
+): number[] | undefined {
+  if (!(elapsedMs > 0) || durations.length === 0) return undefined;
+  const weights = durations.map((value) => Number.isFinite(value) && value > 0 ? value : 0);
+  const measured = weights.reduce((sum, value) => sum + value, 0);
+  const scale = measured > elapsedMs ? elapsedMs / measured : 1;
+  const exact = weights.map((value) => (value * scale / elapsedMs) * 100);
+  const percents = exact.map((value) => Math.floor(value));
+  let remaining = 100 - percents.reduce((sum, value) => sum + value, 0);
+  const order = exact
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((left, right) => right.fraction - left.fraction || left.index - right.index);
+  for (const { index } of order) {
+    if (remaining <= 0) break;
+    percents[index] += 1;
+    remaining -= 1;
+  }
+  return percents;
+}
+
 export function calculateSessionTimingBreakdown({
   elapsedMs,
   messages,
@@ -227,28 +257,48 @@ export function calculateSessionTimingBreakdown({
     totals.toolTimingCount === totals.toolMessageCount
       ? unionDurationMs(totals.toolIntervals) + totals.unplacedToolDurationMs
       : undefined;
-  const percent = (durationMs: number | undefined) =>
-    durationMs !== undefined && elapsedMs > 0
-      ? Math.round((durationMs / elapsedMs) * 100)
-      : undefined;
+  const measured: Array<{ key: "network" | "model" | "tool" | "other"; ms: number }> = [];
+  if (hasNetworkRequest) measured.push({ key: "network", ms: networkRequestMs });
+  if (totals.hasModelResponse) measured.push({ key: "model", ms: totals.modelResponseMs });
+  if (toolCallMs !== undefined) measured.push({ key: "tool", ms: toolCallMs });
+  const coveredMs = measured.reduce((sum, part) => sum + part.ms, 0);
+  // The untimed remainder closes the split: every dimension plus it covers the
+  // whole session elapsed time, so the shares add up to 100%.
+  const otherMs = measured.length > 0 && elapsedMs > 0
+    ? Math.max(0, elapsedMs - coveredMs)
+    : undefined;
+  const parts = otherMs === undefined
+    ? measured
+    : [...measured, { key: "other" as const, ms: otherMs }];
+  const percents = apportionPercentages(parts.map((part) => part.ms), elapsedMs);
+  const percentOf = (key: (typeof parts)[number]["key"]) => {
+    const index = parts.findIndex((part) => part.key === key);
+    return index < 0 ? undefined : percents?.[index];
+  };
 
   return {
     ...(hasNetworkRequest
       ? {
           networkRequestMs,
-          networkRequestPercent: percent(networkRequestMs),
+          networkRequestPercent: percentOf("network"),
         }
       : {}),
     ...(totals.hasModelResponse
       ? {
           modelResponseMs: totals.modelResponseMs,
-          modelResponsePercent: percent(totals.modelResponseMs),
+          modelResponsePercent: percentOf("model"),
         }
       : {}),
     ...(toolCallMs !== undefined
       ? {
           toolCallMs,
-          toolCallPercent: percent(toolCallMs),
+          toolCallPercent: percentOf("tool"),
+        }
+      : {}),
+    ...(otherMs !== undefined
+      ? {
+          otherMs,
+          otherPercent: percentOf("other"),
         }
       : {}),
   };
