@@ -176,6 +176,7 @@ window.usageCostProbe = async () => {
   check(pending()?.textContent === loading, "missing localized session loading status");
   check(cells()["Session total"] === loading, "session total should be loading");
   check(document.querySelector(".context-inspector-summary[aria-busy=true]")?.textContent.includes(loading), "missing timing loading status");
+  check(!document.querySelector(".context-inspector-summary")?.textContent.includes("100%"), "loading claimed a closed 100% split");
   check(calls.length === 1 && calls[0].sessionId === "s1", "one rollup read for s1");
   const scopes = document.querySelectorAll(".context-statistics [role=radio]");
   const tokenTotal = () => document.querySelector(".usage-details-heading strong")?.textContent;
@@ -185,6 +186,10 @@ window.usageCostProbe = async () => {
   check(!tokenTotal() && pages[1].before === 1000, "partial session total shown between pages");
   pages[1].resolve({ session: { messages: [earlier, first].map((usage) => ({ role: "assistant", usage })), hasMoreBefore: false } });
   await until(() => tokenTotal() === "52", "session total missing or duplicate operations counted");
+  // The fixture session has zero elapsed time, so no split can close: the
+  // total row must not claim 100% and no other-time row renders.
+  check(!document.querySelector(".context-inspector-summary")?.textContent.includes("100%"), "zero-duration session claimed a closed 100% split");
+  check(!document.querySelector(".context-inspector-summary")?.textContent.includes("Other time"), "zero-duration session rendered other time");
   const capacity = document.querySelector(".context-inspector-window").textContent;
   flushSync(() => scopes[0].click());
   check(tokenTotal() === "6", "request breakdown includes other requests");

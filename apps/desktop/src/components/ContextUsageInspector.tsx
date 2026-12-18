@@ -142,6 +142,10 @@ export function ContextUsageInspector({
     timingBreakdown?.otherMs,
     timingBreakdown?.otherPercent,
   );
+  // Only claim a closed 100% split when the loaded span is settled and the
+  // rows below carry percentages that close it.
+  const timingCovered =
+    sessionTiming.historyStatus === "ready" && timingBreakdown?.otherPercent !== undefined;
   const toolRows = aggregateToolTokenUsage(tools);
   const toolTotal = toolRows.reduce(
     (total, row) => total + row.totalTokens,
@@ -383,7 +387,7 @@ export function ContextUsageInspector({
           <div className="context-inspector-summary-row">
             <strong>{t("chat.usageSessionTime")}</strong>
             <span className="context-inspector-summary-values">
-              {formatToolDuration(sessionTiming.timing.elapsedMs / 1_000)}{timingBreakdown ? " · 100%" : ""}
+              {formatToolDuration(sessionTiming.timing.elapsedMs / 1_000)}{timingCovered ? " · 100%" : ""}
             </span>
           </div>
           <div className="context-inspector-summary-row">

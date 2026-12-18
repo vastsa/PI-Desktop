@@ -229,6 +229,33 @@ test("streaming reasoning-only rows stay out of the settled usage totals", () =>
   assert.equal(assistantTurnResponseDuration(turn), 1_000);
 });
 
+test("an activity-only streaming reply marks the turn as streaming", () => {
+  const usage = { operationId: "op-live", aggregation: "operation", inputTokens: 1, outputTokens: 2, totalTokens: 3 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Go", { role: "user" }),
+    message("live", "", { thinking: "Still reasoning", usage, status: "streaming" }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.deepEqual(summary.messages, []);
+  assert.equal(summary.streaming, true);
+  assert.equal(summary.hasError, false);
+});
+
+test("an activity-only errored item marks the turn as errored", () => {
+  const errored = message("failed", "", {
+    thinking: "Tried", status: "error", error: { code: "INTERNAL", message: "offline" },
+  });
+  const turn = {
+    kind: "assistant-turn",
+    id: "turn",
+    parts: [{ kind: "activity", items: [{ kind: "thinking", message: errored }] }],
+  };
+  const summary = getAssistantTurnSummary(turn);
+  assert.deepEqual(summary.messages, []);
+  assert.equal(summary.hasError, true);
+});
+
 test("a settled aborted reasoning-only row still counts in the turn totals", () => {
   const usage = { operationId: "op-aborted", aggregation: "operation", inputTokens: 2, outputTokens: 2, totalTokens: 4 };
   const { entries } = buildTranscriptEntries([

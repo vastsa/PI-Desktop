@@ -61,6 +61,10 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
     if (message.role !== "assistant" || noted.has(message.id)) return;
     noted.add(message.id);
     usageMessages.push(message);
+    // Activity items carry the same per-message state as message parts: a
+    // reasoning-only reply can be streaming or errored on its own.
+    result.hasError ||= Boolean(message.error);
+    result.streaming ||= message.status === "streaming";
     if (message.modelId || message.usage || message.responseDurationMs || message.responseOutputTokens) {
       result.metaMessage = message;
     }
@@ -117,8 +121,6 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
       result.actionMessage = reply.message;
       result.hasContent = true;
     }
-    result.hasError ||= Boolean(message.error);
-    result.streaming ||= message.status === "streaming";
     noteAssistantMetrics(message);
   }
   result.usage = summarizeMessageUsage(usageMessages);

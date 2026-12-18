@@ -1124,14 +1124,17 @@ of their own targets.
 - The context usage inspector keeps one muted line for the newest checkpoint,
   shown while its panel is open — the count and summary cost sit below the
   compact model/tool usage summaries without adding explanatory copy.
-- The open context usage inspector shows elapsed session wall time plus three
+- The open context usage inspector shows elapsed session wall time plus four
   cumulative timing rows: request-to-first-response wait, streamed model
-  response time (thinking and answer), and top-level tool execution time.
-  Each row shows its share of the elapsed session span. Nested delegate timing
-  is excluded, and overlapping top-level tool calls count once. Long transcripts
-  load earlier timing metadata in bounded pages only while the inspector is open.
-  Older messages use their existing response duration for the model row; their
-  request-wait time is unavailable.
+  response time (thinking and answer), top-level tool execution time, and the
+  remaining "other" session time (waiting for input, idle, or untimed work).
+  The rows partition the elapsed session span: their shares are apportioned by
+  largest remainder so they add up to 100%, and the session-total row shows
+  `100%` beside its duration once the span is settled and the rows close it.
+  Nested delegate timing is excluded, and overlapping top-level tool calls
+  count once. Long transcripts load earlier timing metadata in bounded pages
+  only while the inspector is open. Older messages use their existing response
+  duration for the model row; their request-wait time is unavailable.
 
 ## 4. Long content collapse / expand
 
