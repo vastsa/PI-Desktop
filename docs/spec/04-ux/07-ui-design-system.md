@@ -984,15 +984,14 @@ wears its extension as its badge (`TS`, `MD`, `ZIP`: the first three letters of
 a one-to-four-letter extension, otherwise the family glyph), while identity
 nodes keep their glyph. The monogram is painted from the badge's `data-mono`
 attribute as generated content, never written as a text node, so selecting or
-copying across chips yields the reference text without the badge. In the
-draft, a positioned reference keeps its
-`(start:end)` suffix as a quieter mono run; a sent chip stays the leaf name and
-does not paint a range suffix. `prefers-reduced-motion: reduce` drops the transitions.
+copying across chips yields the reference text without the badge. Draft and
+sent file nodes keep the same quiet mono `(start:end)` suffix for saved line
+ranges and size label for live local files. `prefers-reduced-motion: reduce` drops the transitions.
 The canonical path is tooltip/accessibility metadata and never textarea body
 copy, including after unanswered smart-stop restoration. Dispatch and persisted
 user messages still carry the canonical path required by D124. After send, the
 transcript paints those same references as composer-matching chips — the same
-type hue and extension badge, sized to the message's own type scale — rather
+type hue, badge, 21px height, label scale and 4px inline margins — rather
 than full-path text (D320), and a referenced conversation chip carries the
 session hue. The transcript classifies a sent reference from its leaf extension
 (images included) and, when the reference travels as an attachment, from that
