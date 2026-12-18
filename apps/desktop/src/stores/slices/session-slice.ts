@@ -189,7 +189,7 @@ export function createSessionSlice({
   const refreshSessionList = createRefreshCoordinator(async () => {
     const result = await api.listSessions();
     set((state) => {
-      const sessions = reconcileSessionList(result.sessions, state);
+      const sessions = reconcileSessionList(result.sessions, state, runtime);
       return sessions === state.sessions ? state : { sessions };
     });
     if (get().settings?.sessionAutoArchiveDays) get().scanSessionAutoArchive({ runningSessionIds: result.runningSessionIds });

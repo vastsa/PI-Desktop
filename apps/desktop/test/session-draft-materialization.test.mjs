@@ -71,8 +71,12 @@ for (const [mode, target] of [["ptc", "plan"], ["ptc", "custom"], ["agent", "ptc
       return { session: { ...session, ...config } };
     });
     await get().configureActiveSession({ mode, modelId: "next", thinkingLevel: "high" });
+    context.mock.method(api, "listSessions", async () => ({ sessions: [{ ...session, supportsVision: true }] }));
+    await get().refreshSessions();
     await assert.rejects(get().configureActiveSession({ mode: target, thinkingLevel: "off" }));
     assert.equal(get().sessions[0].mode, mode);
+    assert.equal(get().sessions[0].modelId, "next");
+    assert.equal(get().sessions[0].supportsVision, undefined);
     assert.equal(get().runningSessions.live, true);
     assert.deepEqual(writes, []);
     set({ runningSessions: { live: false } });
@@ -82,6 +86,25 @@ for (const [mode, target] of [["ptc", "plan"], ["ptc", "custom"], ["agent", "ptc
     assert.equal(get().sessions[0].mode, target);
   });
 }
+
+test("a list refresh does not project pending choices onto a restricted or idle session", async context => {
+  const { get, set } = fixture(context);
+  const session = { id: "live", mode: "agent", thinkingLevel: "off" };
+  set({ activeSessionId: session.id, sessions: [session], runningSessions: { live: true } });
+  const response = Promise.withResolvers();
+  context.mock.method(api, "listSessions", async () => response.promise);
+  const refreshing = get().refreshSessions();
+  await get().configureActiveSession({ mode: "plan", thinkingLevel: "high" });
+  response.resolve({ sessions: [{ ...session, capabilities: { canConfigureModel: false } }] });
+  await refreshing;
+  assert.equal(get().sessions[0].mode, "agent");
+  assert.equal(get().sessions[0].capabilities.canConfigureModel, false);
+  set({ runningSessions: {} });
+  api.listSessions.mock.mockImplementation(async () => ({ sessions: [session] }));
+  await get().refreshSessions();
+  assert.equal(get().sessions[0].mode, "agent");
+  assert.equal(get().sessions[0].thinkingLevel, "off");
+});
 
 test("first prompt during New Task creation uses the same durable row", async t => {
   const f = fixture(t);
@@ -151,6 +174,11 @@ test("sending a Goal returns only its input mode to Agent and keeps newer model 
   assert.equal(f.get().sessions[0].modelId, "new");
   assert.equal(f.get().runningSessions.goal, true);
   assert.equal(f.runtime.pendingSessionConfigurations.get("goal").permissionMode, "auto");
+  t.mock.method(api, "listSessions", async () => ({ sessions: [{ id: "goal", title: "Updated", mode: "goal", modelId: "old" }] }));
+  await f.get().refreshSessions();
+  assert.equal(f.get().sessions[0].title, "Updated");
+  assert.equal(f.get().sessions[0].mode, "agent");
+  assert.equal(f.get().sessions[0].modelId, "new");
 });
 
 test("a queued second Goal is explicit and resets the input, while rejected and newer selections remain", async t => {

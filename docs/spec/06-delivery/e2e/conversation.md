@@ -1554,11 +1554,13 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
      file-read prompt. Inspect the provider request and the expanded script.
      While the script is running, try Plan in the picker and submit
      `/agent-mode read notes`. Stop the turn and retry the draft.
-  2. During the Agent reply, select Plan in the command palette, then try PTC.
+  2. During the Agent reply, select Plan in the command palette, then reopen
+     the palette (which refreshes the session list) and try PTC.
      Finish the reply and wait for the configuration to settle.
-  3. Request a change in Plan. While the proposal is pending and the turn is
-     still running, try the picker and the PTC palette command. Let the turn
-     end, reject the proposal, then choose Goal and send an objective.
+  3. Request a change in Plan. While the proposal is pending, try the picker
+     and the PTC palette command. `SubmitPlan` ends its turn; also exercise
+     the overlap before the terminal event in the store test. Reject the
+     proposal, then choose Goal and send an objective.
 - **Expected**:
   1. **Automated (Host, sidecar and component tests):** The saved mode is `ptc`.
      The provider gets `codemode`, not direct Read, Write, Edit or Bash. Read is
@@ -1568,8 +1570,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
      chip with the saved mode, expand the read, and verify the stop-or-wait notice
      and unchanged chip during both busy attempts. No top-bar picker appears.
   2. **Automated (palette and store):** Selecting Plan during the Agent reply
-     stages it without changing the active turn. PTC is rejected; only Plan is
-     persisted at turn end. **Desktop check:** Verify the staged chip and the
+     stages it without changing the active turn. Session and provider refreshes
+     preserve the staged Plan. PTC is rejected; only Plan is persisted at turn
+     end. **Desktop check:** Verify the staged chip and the
      rejection notice while the same reply streams.
   3. **Automated (Host, palette and store):** Plan denies Write/Edit. A rejected
      PTC command leaves the pending proposal intact and writes no configuration.
@@ -1587,7 +1590,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Stop and the idle switch; `pnpm test:e2e:plan` covers Plan policy.
   Run `node --test apps/desktop/test/composer-mode-menu.test.mjs apps/desktop/test/slash-command-source.test.mjs apps/desktop/test/session-draft-materialization.test.mjs`
   for the menu contract, draft retry, palette and deferred configuration.
-  The complete picker, proposal and Goal journey still needs a desktop UI pass.
+  Desktop pass (2026-12-18, macOS arm64, isolated Electron, local streaming
+  fixture): checked the picker, expanded Read, busy notices during a nested
+  Bash call, Stop and single draft retry, staged Plan through palette reopen,
+  pending proposal lock and rejection, and Goal controls with Agent input.
+  This was a separate desktop run, not part of the headless commands above.
 
 ## E2E-088a: Composer configuration controls survive project/session initialization
 

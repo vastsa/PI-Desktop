@@ -3724,7 +3724,10 @@ reasoning-level control.
   session immediately while idle. During a turn, the renderer applies the
   latest selection optimistically as a next-turn choice and persists it only
   after `agent_end` or `error`; the host never mutates the running turn's pinned
-  configuration. Switching into or out of PTC is idle-only: refuse the
+  configuration. Refreshing the session list (including opening the command
+  palette or refreshing providers) keeps the staged choices for a running,
+  configurable session without masking fresh metadata or restoring capabilities
+  from another model. Switching into or out of PTC is idle-only: refuse the
   selection without staging it, keep the current mode and draft, and prompt
   the user to stop or wait before retrying. Same-mode model, thinking and
   permission edits still stage normally. An optimistic model or thinking pin

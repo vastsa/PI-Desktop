@@ -103,6 +103,9 @@ for (const pending of [false, true]) {
       runningSessions: { [sessionId]: true }, pendingPlans: pending ? { [sessionId]: proposal } : {} });
     const writes = [];
     context.mock.method(api, "listSessions", async () => ({ sessions: [session] }));
+    context.mock.method(api, "listProviders", async () => ({ providers: [] }));
+    context.mock.method(api, "getSettings", async () => ({}));
+    context.mock.method(api, "getOnboarding", async () => ({}));
     context.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
     context.mock.method(api, "configureSession", async (id, config) => {
       writes.push([id, config.mode]);
@@ -110,7 +113,10 @@ for (const pending of [false, true]) {
       return { session };
     });
     await runPaletteCommand(pending ? "builtin.mode.agent" : "builtin.mode.plan");
+    await useAppStore.getState().refreshSessions();
     await assert.rejects(runPaletteCommand("builtin.mode.ptc"), { message: en.chat.ptcModeBusy });
+    assert.equal(useAppStore.getState().sessions[0].mode, "plan");
+    await useAppStore.getState().refreshProviders();
     assert.equal(useAppStore.getState().sessions[0].mode, "plan");
     assert.deepEqual(writes, []);
     useAppStore.getState().handleAgentEvent({ sessionId, ts: 1, event: { type: "agent_end" } });
