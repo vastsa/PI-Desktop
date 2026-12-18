@@ -477,6 +477,7 @@ export const es = {
     "removeQueuedPrompt": "Eliminar mensaje en cola",
     "sendNow": "Enviar ahora",
     sendNowPending: "En espera de envío",
+    sendNowUncertain: "Revisar antes de reenviar",
     queuedPromptStopFailed: "No se pudo detener la tarea actual. Este mensaje sigue en cola y se puede cancelar.",
     queuedPromptAlreadyStarted: "Este mensaje ya se está ejecutando. Usa Detener para detener la tarea actual.",
     "moveQueuedPromptUp": "Subir",

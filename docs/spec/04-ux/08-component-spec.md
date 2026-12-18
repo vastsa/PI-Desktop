@@ -3685,6 +3685,10 @@ reasoning-level control.
   already started, show a conflict message directing the user to Stop.
   The row carries a distinct
   promoted surface so it is not mistaken for another waiting row.
+- If delivery is uncertain, the row stays queued, Send now is disabled and
+  reads Check before resending, and Remove remains available. The Host holds
+  that session's queue until the row is removed. On attach, a matching
+  transcript user-message ID removes the promoted row.
 - Stop: the single submit slot is shown only while a turn is running and the
   draft is empty. It stops the running turn and cancels pending permission.
   Before any

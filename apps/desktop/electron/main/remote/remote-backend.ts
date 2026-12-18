@@ -196,10 +196,29 @@ export function createRemoteBackend(options: RemoteBackendOptions): RemoteBacken
       }
       case IPC.invoke.agentQueueList: {
         const remoteSessionId = remoteIdFor(args);
-        const attach = await client.request<AttachResultLike>("session/attach", {
+        const request = args[0] as { attach?: boolean };
+        const attachParams = {
           sessionId: parseRemoteSessionId(remoteSessionId)!.hostSessionId,
           includeSnapshot: true,
-        });
+        };
+        let attach: AttachResultLike;
+        try {
+          attach = await client.request<AttachResultLike>("session/attach", {
+            ...attachParams,
+            // Viewing never resumes a held queue; the owner attach below does.
+            role: request.attach ? "owner" : "viewer",
+          });
+        } catch (error) {
+          const code = error && typeof error === "object"
+            ? (error as { code?: unknown; errorCode?: unknown }).code ??
+              (error as { errorCode?: unknown }).errorCode
+            : undefined;
+          if (code !== "FORBIDDEN") throw error;
+          // A controller/approver device cannot assume the owner role, and an
+          // older Host also rejects a controller asking for viewer. Its own
+          // highest role is the attach the Host would have picked anyway.
+          attach = await client.request<AttachResultLike>("session/attach", attachParams);
+        }
         const entries: QueuedTurnSummary[] = (attach.snapshot?.queuedTurns ?? []).map(
           (turn, index) => ({
             id: turn.id,

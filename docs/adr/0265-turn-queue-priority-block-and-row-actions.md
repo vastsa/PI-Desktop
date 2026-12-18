@@ -50,9 +50,12 @@ reordered at all.
    input under the active turn's permission mode — external Desktop turns use the
    stored session mode, module-admitted turns their principal ceiling — and other
    input keeps turn-boundary delivery. Without an active turn the first promoted
-   entry starts the turn and later ones join as steering in click order; refusals
-   are retried within a bounded budget, and an injected entry's own RACP turn is
-   canceled.
+   entry starts the turn and later ones join as steering in click order. The Host
+   keeps promoted rows until transcript persistence is acknowledged and holds
+   unmatched restored rows that entered steering for manual removal. Rows that
+   never started steering (boundary-only deliveries and refused attempts) keep
+   their queue position and run at the next turn boundary. An injected entry's
+   own RACP turn is canceled.
 7. **The turn's owner is authoritative about its end.** A runtime terminal event
    is not a reliable release: Main drops one naming a turn it no longer owns
    (`isStaleTerminalEvent`), and an abort need not produce one at all. A turn left
@@ -71,3 +74,13 @@ under the same promotion and steering rules.
   `session.queueReorder` are additive.
 - Rows migrate with `priority = NULL`, so an upgraded database keeps its FIFO
   order and eight-entry bound.
+- Schema v41 adds nullable `turn_queue.steer_attempted` after a verified
+  `pi.sqlite.v40.bak` backup. Pre-v41 rows keep `NULL` and the conservative
+  recovery rule; promotion sets `0`, entering steering sets `1`, and an explicit
+  refusal clears it to `0`.
+- Additive Host RPCs `session.queueSteerAttempt` and
+  `session.containsMessage` persist attempt transitions and reconcile a
+  promoted row through an exact transcript-id lookup. A pending local append
+  holds the queue; an unmatched row that entered steering restores as
+  `Check before resending`, and the queue stays held until reconciliation or
+  explicit removal. Removing an uncertain row resumes the remaining queue.

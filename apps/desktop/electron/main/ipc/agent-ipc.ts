@@ -12,7 +12,7 @@ import { resolveSessionReferences } from "../session-references";
 import { resolvePromptAgentMentions } from "../agent-mentions";
 import { PERMISSION_CEILING_UNAVAILABLE, assertTurnCeilingRecorded, executionFromResponse, isPermissionCeiling, resolveSessionMessageInput, sessionMessageIdForPrompt, turnCeilingParams, type TurnClaim } from "@pi-desktop/host-runtime";
 import type { AgentExtensionBridge } from "../agent-extensions";
-import type { AgentHostBridge } from "../agent-host-bridge";
+import { STEERING_OUTCOME_UNKNOWN, TRUSTED_AGENT_HOST_MESSAGE_ID, TRUSTED_STEERING_DELIVERY, type AgentHostBridge } from "../agent-host-bridge";
 import type { AgentSidecar } from "../agent-sidecar";
 import type { HostProcess } from "../host-process";
 import type { Logger } from "../logger";
@@ -148,6 +148,10 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.INVALID_ARGUMENT,
       });
     }
+    const deliveryId = (req as AgentSteerRequest & { [TRUSTED_STEERING_DELIVERY]?: unknown })[
+      TRUSTED_STEERING_DELIVERY
+    ];
+    const bridge = getAgentHostBridge();
     const voiceOrigin = parseVoiceOrigin(req.voiceOrigin);
     // A steering input belongs to the turn it names: it is refused once that
     // turn was cancelled, has started finalizing, or no longer owns the session.
@@ -156,53 +160,108 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.TURN_NOT_FOUND,
       });
     }
-    const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: unknown; supportsVision: boolean }>(
-      "agent.steeringContext", { sessionId: req.sessionId, expectedTurnId: req.expectedTurnId },
-    );
-    const localProjectPath = context.remoteWorkspace ? undefined : context.projectPath;
-    const mcpExpansion = /^\/mcp:\S/.test(req.content)
-      ? expandMcpInvocation(
-          req.content,
-          await composerCommandService.buildComposerCommands(localProjectPath ?? null, {
-            remote: Boolean(context.remoteWorkspace),
-          }),
-          Boolean(req.attachments?.length),
-        )
-      : null;
-    // The inline text the user's draft carried decides both what the message
-    // shows and where each image block sits in the prompt.
-    const steerContent = mcpExpansion?.expanded ?? req.content;
-    const prepared = await preparePromptAttachments(
-      dataDir, req.sessionId, localProjectPath, req.attachments ?? [],
-      context.supportsVision, steerContent,
-    );
-    const session = await host.call<{ session?: { messages?: UiMessage[] } }>("session.get", {
-      id: req.sessionId, messageLimit: 1, contentLimit: 1,
-    });
-    const message: UiMessage = {
-      id: durableUserMessageId(req.messageId, session.session?.messages ?? []),
-      role: "user",
-      content: steerContent,
-      ...(mcpExpansion ? { command: mcpExpansion.command } : {}),
-      status: "complete",
-      createdAt: new Date().toISOString(),
-      steering: true,
-      ...(prepared.length ? { attachments: prepared.map((attachment) => attachment.message) } : {}),
-      ...(voiceOrigin ? { voiceOrigin } : {}),
-    };
-    // Revalidate inside the runtime after all file/host IO. A stale target must
-    // never turn into a normal prompt or alter the next turn's configuration.
-    return sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
-      sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
-      content: appendPromptFallbackPaths(steerContent, prepared),
-      ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
-      attachments: prepared.filter((attachment) => attachment.inlineData || attachment.message.lineRange).map((attachment) => ({
-        path: attachment.message.ref, name: attachment.message.name, kind: attachment.message.kind,
-        mimeType: attachment.message.mimeType, size: attachment.message.size, data: attachment.inlineData,
-        ...(attachment.message.lineRange ? { lineRange: attachment.message.lineRange } : {}),
-        ...(attachment.message.inlinePath ? { inlinePath: attachment.message.inlinePath } : {}),
-      })),
-    });
+    const candidateMessageId = typeof req.messageId === "string" ? req.messageId : crypto.randomUUID();
+    let releaseMessageId = typeof deliveryId === "string"
+      ? undefined
+      : bridge?.reserveTranscriptMessageId(req.sessionId, candidateMessageId, req.expectedTurnId);
+    try {
+      const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: unknown; supportsVision: boolean }>(
+        "agent.steeringContext", { sessionId: req.sessionId, expectedTurnId: req.expectedTurnId },
+      );
+      const localProjectPath = context.remoteWorkspace ? undefined : context.projectPath;
+      const mcpExpansion = /^\/mcp:\S/.test(req.content)
+        ? expandMcpInvocation(
+            req.content,
+            await composerCommandService.buildComposerCommands(localProjectPath ?? null, {
+              remote: Boolean(context.remoteWorkspace),
+            }),
+            Boolean(req.attachments?.length),
+          )
+        : null;
+      // The inline text the user's draft carried decides both what the message
+      // shows and where each image block sits in the prompt.
+      const steerContent = mcpExpansion?.expanded ?? req.content;
+      const prepared = await preparePromptAttachments(
+        dataDir, req.sessionId, localProjectPath, req.attachments ?? [],
+        context.supportsVision, steerContent,
+      );
+      const session = await host.call<{ session?: { messages?: UiMessage[] } }>("session.get", {
+        id: req.sessionId, messageLimit: 1, contentLimit: 1,
+      });
+      const queuedMessageIds = agentHostBridge?.queue.list(req.sessionId).flatMap(({ userMessageId }) =>
+        userMessageId ? [{ id: userMessageId }] : [],
+      ) ?? [];
+      const reservedMessageId = releaseMessageId ? candidateMessageId : undefined;
+      const requestedMessageId = bridge ? reservedMessageId : req.messageId;
+      const pendingOutboxId = typeof deliveryId !== "string" && typeof requestedMessageId === "string" &&
+        await persistenceOutbox.hasPendingMessage(req.sessionId, requestedMessageId);
+      // A promoted delivery owns the queue row id as its transcript identity;
+      // the client message id may have been claimed by another write since
+      // admission.
+      let messageId = typeof deliveryId === "string"
+        ? deliveryId
+        : durableUserMessageId(requestedMessageId, [
+            ...(session.session?.messages ?? []),
+            ...queuedMessageIds,
+            ...(pendingOutboxId ? [{ id: requestedMessageId }] : []),
+          ]);
+      if (bridge && typeof deliveryId !== "string" && messageId !== reservedMessageId) {
+        releaseMessageId?.();
+        releaseMessageId = bridge.reserveTranscriptMessageId(req.sessionId, messageId, req.expectedTurnId);
+        if (!releaseMessageId) {
+          messageId = crypto.randomUUID();
+          releaseMessageId = bridge.reserveTranscriptMessageId(req.sessionId, messageId, req.expectedTurnId);
+        }
+      }
+      if (bridge && typeof deliveryId !== "string" && !releaseMessageId) {
+        throw Object.assign(new Error("Could not reserve a transcript message ID"), { errorCode: ErrorCodes.CONFLICT });
+      }
+      const message: UiMessage = {
+        id: messageId,
+        role: "user",
+        content: steerContent,
+        ...(mcpExpansion ? { command: mcpExpansion.command } : {}),
+        status: "complete",
+        createdAt: new Date().toISOString(),
+        steering: true,
+        ...(prepared.length ? { attachments: prepared.map((attachment) => attachment.message) } : {}),
+        ...(voiceOrigin ? { voiceOrigin } : {}),
+      };
+      // Revalidate inside the runtime after all file/host IO. A stale target must
+      // never turn into a normal prompt or alter the next turn's configuration.
+      let result: { accepted: boolean; turnId: string };
+      try {
+        result = await sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
+          sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
+          content: appendPromptFallbackPaths(steerContent, prepared),
+          ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
+          attachments: prepared.filter((attachment) => attachment.inlineData || attachment.message.lineRange).map((attachment) => ({
+            path: attachment.message.ref, name: attachment.message.name, kind: attachment.message.kind,
+            mimeType: attachment.message.mimeType, size: attachment.message.size, data: attachment.inlineData,
+            ...(attachment.message.lineRange ? { lineRange: attachment.message.lineRange } : {}),
+            ...(attachment.message.inlinePath ? { inlinePath: attachment.message.inlinePath } : {}),
+          })),
+        });
+      } catch (error) {
+        const code = error && typeof error === "object"
+          ? (error as { errorCode?: unknown; data?: { errorCode?: unknown } }).errorCode ??
+            (error as { data?: { errorCode?: unknown } }).data?.errorCode
+          : undefined;
+        // A response lost after a non-refusal failure may belong to a steer
+        // the runtime already accepted. TURN_NOT_FOUND/AGENT_BUSY are raised
+        // before steering starts and remain ordinary refusals.
+        if (code !== ErrorCodes.TURN_NOT_FOUND && code !== ErrorCodes.AGENT_BUSY &&
+            error && typeof error === "object") {
+          Object.defineProperty(error, STEERING_OUTCOME_UNKNOWN, { value: true, configurable: true });
+        }
+        throw error;
+      }
+      if (!result.accepted) releaseMessageId?.();
+      return result;
+    } catch (error) {
+      releaseMessageId?.();
+      throw error;
+    }
   });
 
   async function queueGoal(request: AgentQueuePushRequest) {
@@ -219,6 +278,13 @@ export function registerAgentIpc({
     // Host-started mode run turn; a renderer or plugin request never has it.
     const modeOrigin = modeContinuationOrigin(req);
     const background = backgroundContinuationOrigin(req);
+    const trustedMessageId = (req as AgentPromptRequest & { [TRUSTED_AGENT_HOST_MESSAGE_ID]?: unknown })[
+      TRUSTED_AGENT_HOST_MESSAGE_ID
+    ];
+    const agentHostMessageId =
+      typeof trustedMessageId === "string" && trustedMessageId === req.messageId
+        ? trustedMessageId
+        : undefined;
     const sessionMessageId = sessionMessageIdForPrompt(req);
     const startGoal = goalStartRequested(req);
     if (!sidecar) throw new Error("sidecar unavailable");
@@ -568,13 +634,25 @@ export function registerAgentIpc({
     });
     const modelContent = sessionMessage?.content ?? appendPromptFallbackPaths(promptContent, preparedAttachments);
 
+    let userMessageId = agentHostMessageId ?? durableUserMessageId(
+      req.messageId,
+      Array.isArray(session.messages) ? session.messages : [],
+    );
+    let releaseUserMessageId = !agentHostMessageId && !modeOrigin && !background
+      ? agentHostBridge?.reserveTranscriptMessageId(req.sessionId, userMessageId, durableTurnId)
+      : undefined;
+    if (!agentHostMessageId && !modeOrigin && !background && agentHostBridge && !releaseUserMessageId) {
+      userMessageId = crypto.randomUUID();
+      releaseUserMessageId = agentHostBridge.reserveTranscriptMessageId(req.sessionId, userMessageId, durableTurnId);
+      if (!releaseUserMessageId) {
+        throw Object.assign(new Error("Could not reserve a transcript message ID"), { errorCode: ErrorCodes.CONFLICT });
+      }
+    }
+
     // The renderer already shows this row under its own id (D288); persisting
     // and echoing under the same id lets the echo replace it in place.
     const userMessage = {
-      id: durableUserMessageId(
-        req.messageId,
-        Array.isArray(session.messages) ? session.messages : [],
-      ),
+      id: userMessageId,
 
       role: "user" as const,
       turnId: durableTurnId,
@@ -612,6 +690,7 @@ export function registerAgentIpc({
       });
       insertedUserMessageId = persisted?.insertedUserMessageId;
     } catch (error) {
+      releaseUserMessageId?.();
       if (preparedMode?.modeTurn) await modeRuns.abandonTurn(req.sessionId, durableTurnId).catch(() => undefined);
       await finishTurn(
         req.sessionId,
@@ -636,16 +715,20 @@ export function registerAgentIpc({
       }
     }
     if (!modeOrigin && !background) {
-      emitAgentEvent({
-        sessionId: req.sessionId,
-        ts: Date.now(),
-        event: { type: "message_start", message: userMessage },
-      } satisfies AgentEventEnvelope);
-      emitAgentEvent({
-        sessionId: req.sessionId,
-        ts: Date.now(),
-        event: { type: "message_end", message: userMessage },
-      } satisfies AgentEventEnvelope);
+      try {
+        emitAgentEvent({
+          sessionId: req.sessionId,
+          ts: Date.now(),
+          event: { type: "message_start", message: userMessage },
+        } satisfies AgentEventEnvelope);
+        emitAgentEvent({
+          sessionId: req.sessionId,
+          ts: Date.now(),
+          event: { type: "message_end", message: userMessage },
+        } satisfies AgentEventEnvelope);
+      } finally {
+        releaseUserMessageId?.();
+      }
     }
 
     let result: { accepted: boolean; turnId: string };
@@ -916,9 +999,21 @@ export function registerAgentIpc({
     if (goalStartRequested(req)) return queueGoal(req);
     return agentHostBridge.queue.push(sessionMessageId ? { ...req, sessionMessageId } : req);
   });
-  handle(IPC.invoke.agentQueueList, async (req: { sessionId: string }) => {
+  handle(IPC.invoke.agentQueueList, async (req: { sessionId: string; attach?: boolean }) => {
     rejectNativeAgentOperation(req.sessionId);
     if (!agentHostBridge) throw new Error("agent host unavailable");
+    if (req.attach) {
+      try {
+        await agentHostBridge.attach(req.sessionId);
+      } catch (error) {
+        if (!(error instanceof Error && "errorCode" in error && error.errorCode === "AGENT_UNAVAILABLE")) {
+          throw error;
+        }
+        logger.app("runtime", "warn", "local turn queue attach paused", {
+          data: { sessionId: req.sessionId, error: String(error) },
+        });
+      }
+    }
     return { entries: agentHostBridge.queue.list(req.sessionId) };
   });
   handle(IPC.invoke.agentQueueRemove, async (req: { turnId: string }) => {

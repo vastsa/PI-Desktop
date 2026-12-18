@@ -485,6 +485,7 @@ export const tr = {
     removeQueuedPrompt: "Kuyruktaki iletiyi kaldır",
     sendNow: "Şimdi gönder",
     sendNowPending: "Gönderim bekleniyor",
+    sendNowUncertain: "Yeniden göndermeden önce kontrol edin",
     queuedPromptStopFailed: "Geçerli görev durdurulamadı. Bu mesaj hâlâ kuyrukta ve iptal edilebilir.",
     queuedPromptAlreadyStarted: "Bu mesaj zaten çalıştırılıyor. Çalışan görevi durdurmak için Durdur düğmesini kullanın.",
     moveQueuedPromptUp: "Yukarı taşı",

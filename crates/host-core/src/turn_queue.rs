@@ -75,6 +75,11 @@ pub struct QueuedTurn {
     /// order they were clicked. `None` means the entry was never promoted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<i64>,
+    /// Whether a steering delivery attempt has started for this promoted row.
+    /// `None` marks rows saved before schema v41, when only the presence of a
+    /// `user_message_id` hinted that steering might have been attempted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steer_attempted: Option<bool>,
     pub created_at: String,
 }
 
@@ -109,12 +114,13 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedTurn> {
         user_message_id: row.get(12)?,
         voice_origin,
         created_at: ms_to_ts(row.get::<_, i64>(9)?),
+        steer_attempted: row.get(16)?,
     })
 }
 
 const SELECT: &str = "SELECT id, session_id, principal, idempotency_key, input_hash, content,
         attachments_json, permission_mode, position, created_at, session_message_id, priority,
-        user_message_id, voice_origin_json, start_goal, permission_ceiling
+        user_message_id, voice_origin_json, start_goal, permission_ceiling, steer_attempted
  FROM turn_queue";
 
 /// Delivery order: promoted entries first in click order (ascending
@@ -222,8 +228,8 @@ pub fn push(db: &Database, mut input: QueuedTurnInput) -> Result<QueuedTurn> {
         "INSERT INTO turn_queue (
             id, session_id, principal, idempotency_key, input_hash, content,
             attachments_json, permission_mode, position, created_at, session_message_id,
-            user_message_id, voice_origin_json, start_goal, permission_ceiling
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            user_message_id, voice_origin_json, start_goal, permission_ceiling, steer_attempted
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0)",
         params![
             id,
             input.session_id,
@@ -259,8 +265,24 @@ pub fn push(db: &Database, mut input: QueuedTurnInput) -> Result<QueuedTurn> {
         permission_ceiling: input.permission_ceiling,
         position: max_position + 1,
         priority: None,
+        steer_attempted: Some(false),
         created_at: ms_to_ts(created_at),
     })
+}
+
+/// Record whether a promoted row has been handed to steering delivery.
+///
+/// Rows promoted before schema v41 keep `NULL`: their recovery must stay
+/// conservative because an old promotion may have been delivered. New rows
+/// start `false`; only an actual steering attempt makes them candidates for
+/// "Check before resending" after a restart. Clearing the flag when steering
+/// is definitively refused keeps such a row eligible for boundary delivery.
+pub fn set_steer_attempted(db: &Database, id: &str, attempted: bool) -> Result<bool> {
+    let updated = db.conn().execute(
+        "UPDATE turn_queue SET steer_attempted = ?1 WHERE id = ?2",
+        params![attempted, id],
+    )?;
+    Ok(updated > 0)
 }
 
 /// Entries in delivery order, for one session or for every session: promoted
@@ -306,7 +328,9 @@ pub enum ReorderDirection {
 /// The entry gets `COALESCE(MAX(priority), 0) + 1`, so successive promotions
 /// are delivered in the order they were requested. Promotion is one-way: an
 /// entry that already has a priority is a conflict (`ALREADY_PRIORITIZED`)
-/// instead of being moved again. `Ok(None)` means the entry is not queued.
+/// instead of being moved again. A promoted row restored from before schema
+/// v41 starts with `steer_attempted = 0`: it has not entered steering yet.
+/// `Ok(None)` means the entry is not queued.
 pub fn prioritize(db: &Database, id: &str) -> Result<Option<QueuedTurn>> {
     let conn = db.conn();
     let tx = conn.unchecked_transaction()?;
@@ -328,7 +352,10 @@ pub fn prioritize(db: &Database, id: &str) -> Result<Option<QueuedTurn>> {
         |row| row.get(0),
     )?;
     tx.execute(
-        "UPDATE turn_queue SET priority = ?1 WHERE id = ?2",
+        "UPDATE turn_queue
+         SET priority = ?1, user_message_id = COALESCE(user_message_id, id),
+             steer_attempted = COALESCE(steer_attempted, 0)
+         WHERE id = ?2",
         params![next_priority, id],
     )?;
     let entry = tx
@@ -514,6 +541,74 @@ mod tests {
         }
         let full = push(&db, input(&session_id, "overflow", None)).unwrap_err();
         assert_eq!(full.to_string(), "QUEUE_FULL");
+    }
+
+    #[test]
+    fn promoting_an_older_row_assigns_its_queue_id_as_message_id() {
+        let (dir, db, session_id) = open_with_session();
+        let queued = push(&db, input(&session_id, "send now", None)).unwrap();
+
+        let promoted = prioritize(&db, &queued.id).unwrap().unwrap();
+
+        assert_eq!(
+            promoted.user_message_id.as_deref(),
+            Some(queued.id.as_str())
+        );
+        drop(db);
+        let db = Database::open_in_dir(dir.path()).unwrap();
+        let restored = list(&db, Some(&session_id)).unwrap();
+        assert_eq!(
+            restored[0].user_message_id.as_deref(),
+            Some(queued.id.as_str())
+        );
+    }
+
+    #[test]
+    fn steering_attempt_is_recorded_separately_from_promotion() {
+        let (dir, db, session_id) = open_with_session();
+        let queued = push(&db, input(&session_id, "send now", None)).unwrap();
+        assert_eq!(queued.steer_attempted, Some(false));
+        let promoted = prioritize(&db, &queued.id).unwrap().unwrap();
+        assert_eq!(promoted.steer_attempted, Some(false));
+
+        assert!(set_steer_attempted(&db, &queued.id, true).unwrap());
+        assert_eq!(
+            list(&db, Some(&session_id)).unwrap()[0].steer_attempted,
+            Some(true)
+        );
+        drop(db);
+
+        let db = Database::open_in_dir(dir.path()).unwrap();
+        assert_eq!(
+            list(&db, Some(&session_id)).unwrap()[0].steer_attempted,
+            Some(true)
+        );
+        assert!(set_steer_attempted(&db, &queued.id, false).unwrap());
+        assert_eq!(
+            list(&db, Some(&session_id)).unwrap()[0].steer_attempted,
+            Some(false)
+        );
+        assert!(!set_steer_attempted(&db, "missing", true).unwrap());
+    }
+
+    #[test]
+    fn promoting_a_legacy_row_records_an_unattempted_steer() {
+        let (_dir, db, session_id) = open_with_session();
+        let queued = push(&db, input(&session_id, "send now", None)).unwrap();
+        db.conn()
+            .execute(
+                "UPDATE turn_queue SET steer_attempted = NULL WHERE id = ?1",
+                params![queued.id],
+            )
+            .unwrap();
+
+        let promoted = prioritize(&db, &queued.id).unwrap().unwrap();
+
+        assert_eq!(promoted.steer_attempted, Some(false));
+        assert_eq!(
+            list(&db, Some(&session_id)).unwrap()[0].steer_attempted,
+            Some(false)
+        );
     }
 
     #[test]

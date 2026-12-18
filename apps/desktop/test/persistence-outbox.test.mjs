@@ -486,7 +486,10 @@ test("an unclassifiable head failure drains later entries instead of stalling th
 test("a failing head waits out its backoff before the host is called again (#1560)", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-"));
   const now = { value: 0 };
-  const outbox = new PersistenceOutbox(dir, silent, { now: () => now.value });
+  const outbox = new PersistenceOutbox(dir, silent, {
+    now: () => now.value,
+    scheduleRetry: () => () => {},
+  });
   const calls = [];
   const host = mockHost(async (_method, params) => {
     calls.push(params);

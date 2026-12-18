@@ -43,7 +43,7 @@ describe("TurnPersistence", () => {
         if (sleeps.length === 3) available = true;
       },
     });
-    await persistence.append({ sessionId: "s", message: row("a") });
+    await expect(persistence.append({ sessionId: "s", message: row("a") })).resolves.toBe(true);
     expect(attempts).toBe(1);
     expect(sleeps).toEqual([100, 250, 500]);
   });
@@ -61,8 +61,8 @@ describe("TurnPersistence", () => {
       }),
       log: (_level, message) => logs.push(message),
     });
-    await persistence.append({ sessionId: "s", message: row("dup") });
-    await persistence.append({ sessionId: "s", message: row("bad") });
+    await expect(persistence.append({ sessionId: "s", message: row("dup") })).resolves.toBe(true);
+    await expect(persistence.append({ sessionId: "s", message: row("bad") })).resolves.toBe(false);
     expect(calls).toBe(2);
     expect(logs).toEqual(["transcript append failed"]);
   });

@@ -74,6 +74,8 @@ export type TurnSteerRequest = {
   sessionId: string;
   /** The runtime id of the running turn that must receive the input. */
   turnId: string;
+  /** Stable queue-entry identity for retries after an ambiguous RPC result. */
+  deliveryId?: string;
   content: string;
   sessionMessageId?: string;
   userMessageId?: string;
@@ -106,6 +108,12 @@ export type QueuedTurnRecord = {
   sessionMessageId?: string;
   /** Client-chosen id for the durable user row (D288). */
   userMessageId?: string;
+  /** Restored promoted rows whose old delivery ID cannot be recovered. */
+  deliveryUncertain?: boolean;
+  /** True once steering started and was not definitively refused; false when
+   * this row has never been handed to steering. Absent on rows restored from
+   * schemas before v41, whose promotion history keeps the conservative rule. */
+  steerAttempted?: boolean;
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   effectivePermissionMode: RacpPermissionMode;
@@ -136,6 +144,8 @@ export interface QueueStore {
   /** Swap one entry with its adjacent non-prioritized neighbour; `false` when
    * nothing moved. */
   reorder?(id: string, direction: QueueReorderDirection): Promise<boolean>;
+  /** Persist whether a steering attempt has started for a promoted entry. */
+  markSteering?(id: string, attempted: boolean): Promise<void>;
 }
 
 export type SessionSummary = {
@@ -155,6 +165,7 @@ export type SessionSummary = {
 /** Session metadata and transcript pages, adapted from host `session.get`. */
 export interface SessionPort {
   get(sessionId: string): Promise<SessionSummary | null>;
+  containsMessage(sessionId: string, messageId: string): Promise<boolean>;
   history(
     sessionId: string,
     options: { limit: number; beforeItemId?: string },
@@ -195,5 +206,10 @@ export class MemoryQueueStore implements QueueStore {
 
   async remove(id: string): Promise<boolean> {
     return this.records.delete(id);
+  }
+
+  async markSteering(id: string, attempted: boolean): Promise<void> {
+    const record = this.records.get(id);
+    if (record) record.steerAttempted = attempted;
   }
 }

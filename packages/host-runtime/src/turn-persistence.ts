@@ -37,7 +37,8 @@ function isDuplicateMessageIdError(error: unknown): boolean {
  * whereas a `pi-host` process ends only with its supervisor.
  */
 export class TurnPersistence {
-  private readonly chains = new Map<string, Promise<void>>();
+  private readonly chains = new Map<string, Promise<boolean>>();
+  private readonly pendingMessages = new Map<string, number>();
   private pendingCount = 0;
   private disposed = false;
 
@@ -54,15 +55,26 @@ export class TurnPersistence {
     return this.pendingCount;
   }
 
-  /** Queue one append behind the session's earlier ones; resolves once it landed or was given up. */
-  append(entry: MessageAppend): Promise<void> {
-    if (this.disposed) return Promise.resolve();
+  hasPendingMessage(sessionId: string, messageId: string): boolean {
+    return (this.pendingMessages.get(JSON.stringify([sessionId, messageId])) ?? 0) > 0;
+  }
+
+  /** Queue one append behind the session's earlier ones; true means Host acknowledged it. */
+  append(entry: MessageAppend): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
     this.pendingCount += 1;
-    const previous = this.chains.get(entry.sessionId) ?? Promise.resolve();
+    const messageKey = entry.message ? JSON.stringify([entry.sessionId, entry.message.id]) : undefined;
+    if (messageKey) this.pendingMessages.set(messageKey, (this.pendingMessages.get(messageKey) ?? 0) + 1);
+    const previous = this.chains.get(entry.sessionId) ?? Promise.resolve(true);
     const run = previous
       .then(() => this.write(entry))
       .finally(() => {
         this.pendingCount -= 1;
+        if (messageKey) {
+          const remaining = this.pendingMessages.get(messageKey)! - 1;
+          if (remaining) this.pendingMessages.set(messageKey, remaining);
+          else this.pendingMessages.delete(messageKey);
+        }
         if (this.chains.get(entry.sessionId) === run) this.chains.delete(entry.sessionId);
       });
     this.chains.set(entry.sessionId, run);
@@ -78,9 +90,9 @@ export class TurnPersistence {
     this.disposed = true;
   }
 
-  private async write(entry: MessageAppend): Promise<void> {
+  private async write(entry: MessageAppend): Promise<boolean> {
     for (let attempt = 0; ; attempt += 1) {
-      if (this.disposed) return;
+      if (this.disposed) return false;
       const host = this.deps.getHost();
       if (host && (host.isAvailable?.() ?? true)) {
         try {
@@ -89,16 +101,16 @@ export class TurnPersistence {
             ...(entry.usage ? { usage: entry.usage } : { message: entry.message }),
             ...(entry.turnId ? { turnId: entry.turnId } : {}),
           });
-          return;
+          return true;
         } catch (error) {
-          if (isDuplicateMessageIdError(error)) return;
+          if (isDuplicateMessageIdError(error)) return true;
           if (!isHostUnavailable(error)) {
             this.deps.log("warn", "transcript append failed", {
               sessionId: entry.sessionId,
               messageId: entry.message?.id,
               error: String(error),
             });
-            return;
+            return false;
           }
         }
       }
@@ -108,7 +120,7 @@ export class TurnPersistence {
           sessionId: entry.sessionId,
           messageId: entry.message?.id,
         });
-        return;
+        return false;
       }
       await (this.deps.sleep ?? defaultSleep)(delay);
     }
