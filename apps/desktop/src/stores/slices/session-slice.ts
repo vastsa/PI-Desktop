@@ -1,3 +1,4 @@
+import { configureSessionModel } from "../runtime/session-model-selection";
 import i18n from "i18next";
 import type {
   Mode,
@@ -894,8 +895,10 @@ export function createSessionSlice({
       }
     },
 
-    configureActiveSession: async (config, options) => {
-      const sessionId = get().activeSessionId;
+    configureActiveSession: async (config, targetOrOptions) => {
+      const options = typeof targetOrOptions === "object" ? targetOrOptions : undefined;
+      const sessionId = typeof targetOrOptions === "string" || targetOrOptions === null
+        ? targetOrOptions : get().activeSessionId;
       if (!sessionId) {
         set((state) => ({
           draftConfiguration: {
@@ -917,6 +920,20 @@ export function createSessionSlice({
       const lock = runtime.modeSelectionLock;
       const pendingMode = lock.mode(sessionId);
       const changesMode = config.mode !== (pendingMode ?? target?.mode);
+      // Only a running turn (or a save still settling) needs live delivery.
+      // An idle pin keeps the generic route that never resolves credentials.
+      if (
+        (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) &&
+        !changesMode && !options?.confirmMode && target && !isRemoteSession(target) &&
+        target.source !== "pi-native" && !sessionId.startsWith("native-pi:") &&
+        config.permissionMode === undefined && config.fastMode === undefined &&
+        config.providerId && config.modelId
+      ) {
+        await configureSessionModel({ get, set, runtime, flushPendingSessionConfiguration }, sessionId, {
+          providerId: config.providerId, modelId: config.modelId, thinkingLevel: config.thinkingLevel,
+        });
+        return;
+      }
       const transition = changesMode ? lock.begin(sessionId, config.mode) : undefined;
       const confirmation = options?.confirmMode ? lock.pending(sessionId) : undefined;
       let deferred = false;

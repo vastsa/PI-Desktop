@@ -17,7 +17,9 @@ mod history_mutations;
 pub use history_mutations::{
     activate_message_revision_canonical, delete_message, retract_pending_prompt, running_turn,
 };
+mod model_configuration;
 mod model_system;
+pub use model_configuration::configure_model;
 mod usage;
 pub use usage::{record_usage, session_usage_cost};
 

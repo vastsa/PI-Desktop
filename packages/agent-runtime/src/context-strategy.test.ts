@@ -7,6 +7,7 @@ import type { ContextCompactionRecord, TrustedExtensionSpec, UiMessage } from "@
 import type { ContextStrategy, ContextStrategyContext } from "@pi-desktop/plugin-sdk";
 import { afterEach, expect, it, vi } from "vitest";
 import { IdleCacheWarming } from "./idle-cache-warming.js";
+import { contextBudgetLimitsFor } from "./context-budget.js";
 import { ContextCoordinator } from "./context-coordinator.js";
 import { applyContextPlan, contextUnits, validateReplacement } from "./context-plan.js";
 import { clearTrustedExtensionCache } from "./extensions/runner.js";
@@ -25,7 +26,7 @@ afterEach(async () => {
 
 async function fixture(options: {
   source?: string; tool?: boolean | "new_context"; failStorage?: boolean; retry?: boolean; onSystemWrite?: () => void;
-  failCheckpoint?: boolean; revoke?: boolean;
+  failCheckpoint?: boolean; revoke?: boolean; onFirstRequest?: () => void;
   history?: UiMessage[];
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "pi-strategy-"));
@@ -39,6 +40,7 @@ async function fixture(options: {
     let body = "";
     for await (const chunk of request) body += chunk;
     requests.push(body);
+    if (requests.length === 1) options.onFirstRequest?.();
     if (options.retry && requests.length === 1) {
       response.writeHead(503, { "content-type": "application/json", "retry-after": "0" });
       response.end(JSON.stringify({ error: { message: "temporarily unavailable" } }));
@@ -266,6 +268,31 @@ it("projects once per logical request, preserving the current tool transaction a
     expect(request).not.toContain("first request");
   }
   expect(JSON.stringify(run.writes)).not.toContain("NOTES-");
+  expect(run.checkpoint).toBeUndefined();
+});
+
+it("projects the tool continuation with the newly selected model budget", async () => {
+  let select: () => void;
+  const run = await fixture({ tool: true, onFirstRequest: () => select(), source: `
+    pi.registerContextStrategy({ id: "notes", project(request) {
+      const ids = request.entries.filter(entry => entry.removable).map(entry => entry.id);
+      return { operations: [{ kind: "summarize", ids, text: "WINDOW-" + request.budget.hardLimit }] };
+    }});` });
+  const runtime = await run.start(selected);
+  const limits = { contextWindow: 64_000, maxTokens: 1_024 };
+  select = () => runtime.queueModelSelection({
+    turnId: "switch-turn", version: 1, thinkingLevel: "off", fastMode: false,
+    provider: { ...run.base.provider, modelId: "next", modelConfig: {
+      source: "generic", name: "next", baseUrl: run.base.provider.baseUrl!, ...limits,
+      reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    } },
+  });
+  await runtime.prompt("Continue with the selected model", "switch-user", "switch-turn");
+  expect(run.requests.map(body => JSON.parse(body).model)).toEqual(["fixture", "next"]);
+  const marker = `WINDOW-${contextBudgetLimitsFor(limits).hardLimit}`;
+  expect(run.requests[0]).not.toContain(marker);
+  expect(run.requests[1]).toContain(marker);
+  expect(run.requests[1]).toContain('"tool_call_id":"transaction"');
   expect(run.checkpoint).toBeUndefined();
 });
 

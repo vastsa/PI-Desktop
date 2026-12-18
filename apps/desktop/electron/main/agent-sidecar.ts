@@ -130,13 +130,13 @@ export class AgentSidecar extends RuntimeAgentSidecar {
     return reset;
   }
 
-  override async call<T = unknown>(method: string, params?: unknown): Promise<T> {
+  override async call<T = unknown>(method: string, params?: unknown, timeoutOverride?: number): Promise<T> {
     // Keep teardown and cancellation available. All other session calls,
     // including extension commands, must wait for confirmed invalidation.
     if (method === "agent.disposeSession" || method === "agent.invalidateCacheWarming" ||
         method === "agent.abort" || method === "agent.stop" || method === "agent.stopSubagents" ||
         !params || typeof params !== "object" || !("sessionId" in params) || typeof params.sessionId !== "string") {
-      return super.call<T>(method, params);
+      return super.call<T>(method, params, timeoutOverride);
     }
     const sessionId = params.sessionId;
     while (this.#invalidSessionRuntimes.has(sessionId)) {
@@ -148,6 +148,6 @@ export class AgentSidecar extends RuntimeAgentSidecar {
         });
       }
     }
-    return super.call<T>(method, params);
+    return super.call<T>(method, params, timeoutOverride);
   }
 }

@@ -1,3 +1,4 @@
+import { ModelSwitchIndicator } from "./ModelSwitchIndicator";
 import type { Dispatch, SetStateAction } from "react";
 import type { TFunction } from "i18next";
 import {
@@ -208,6 +209,7 @@ export function ComposerToolbar({
       <div className="composer-right">
         {localToolsAllowed ? <ComposerControlSlots side="right" /> : null}
         {contextUsage ? <ContextUsageInspector {...contextUsage} /> : null}
+        <ModelSwitchIndicator sessionId={workSessionId} />
         <ComposerModelPicker
           t={t}
           controller={modelMenu}

@@ -3,6 +3,8 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { DEEPSEEK_MODELS } from "@earendil-works/pi-ai/providers/deepseek.models";
 import { type Api, type Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { getCurrentTools } from "@earendil-works/pi-ai";
+import { withModelToolDeclarations } from "./model-request-context.js";
 import { toolDeclarationPolicy, toolActivationSection, restoredToolActivation, TOOL_ACTIVATION_SECTION } from "./fixed-tool-declarations.js";
 import { replaceSystemPrompt, systemTranscriptCheckpoint } from "./system-transcript.js";
 
@@ -14,6 +16,12 @@ const policy = (tools = [tool("Alpha"), tool("Beta")], overrides: Partial<Model<
   toolDeclarationPolicy({ ...model, ...overrides } as Model<Api>, tools, deferred, prompt, "fixture-account");
 
 describe("fixed tool declaration policy", () => {
+  it("projects a reordered PTC control plane without changing the prior request", () => {
+    const initial = withModelToolDeclarations({ messages: [] }, [tool("codemode"), tool("ToolSearch")]);
+    const projected = withModelToolDeclarations(initial, [tool("ToolSearch"), tool("codemode")], undefined, true);
+    expect(getCurrentTools(projected.messages).map(entry => entry.name)).toEqual(["ToolSearch", "codemode"]);
+    expect(getCurrentTools(initial.messages).map(entry => entry.name)).toEqual(["codemode", "ToolSearch"]);
+  });
   it("budgets only the PTC control plane but invalidates activation when a hidden schema changes", () => {
     const direct = new Set(["codemode", "ToolSearch"]);
     const hidden = Array.from({ length: 150 }, (_, index) => tool(`plugin_${index}`));

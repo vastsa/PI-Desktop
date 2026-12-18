@@ -28,8 +28,8 @@ class SidecarTransport {
   constructor(options) { this.sidecarOptions = options; }
   calls = [];
   reply = async (method) => method === "agent.disposeSession" ? { ok: true } : { accepted: true };
-  call(method, input) {
-    this.calls.push([method, input]);
+  call(method, input, timeoutOverride) {
+    this.calls.push(timeoutOverride === undefined ? [method, input] : [method, input, timeoutOverride]);
     return this.reply(method, input);
   }
   clearProjectInstructionRoot(sessionId) { this.calls.push(["clearProjectInstructionRoot", sessionId]); }
@@ -60,6 +60,15 @@ const { AgentSidecar } = load("../electron/main/agent-sidecar.ts", {
   },
   "./runtime/mode-sidecar-definition": sidecarDefinition,
   "./runtime/mode-enablement": { modeEnablement: () => ({ assertEnabled() {} }) },
+});
+
+test("model delivery and cancellation preserve explicit transport deadlines", async () => {
+  const sidecar = new AgentSidecar();
+  const input = { sessionId: "session" };
+  for (const method of ["agent.configureModel", "agent.getStatus", "agent.abort"]) {
+    await sidecar.call(method, input, 5000);
+    assert.deepEqual(sidecar.calls.at(-1), [method, input, 5000]);
+  }
 });
 
 test("Plan entry keeps the legacy override prompt, strips private bundle metadata and never substitutes an invalid override", async () => {

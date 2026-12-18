@@ -43,8 +43,10 @@ compare-and-swap, so a stale window can never overwrite a newer decision.
 Completion evidence is model-reported: the Host audits the structure of a
 checkpoint, it does not independently verify that the work was done.
 
-Mode and configuration changes through the UI/session API are allowed only
-while idle. Approval is not a generic tool permission: it is a separate
+Mode and permission changes through the generic UI/session API remain idle-only.
+Desktop model-only configuration is the narrow exception in spec 13 §4: it
+preserves the durable turn/execution and applies at the next normal request.
+Approval is not a generic tool permission: it is a separate
 host-owned state transition. A host restart interrupts every pending approval
 and queued/running execution field without replay; an already-approved
 interruption keeps the durable session in Agent.
@@ -151,7 +153,13 @@ turn that has ended.
     queued/running interruption after approval stays Agent.
 15. A competing direct prompt, Plan submission, configuration change or
     execution is rejected while the session has an active turn, pending
-    approval or queued/running execution. Queue admission is not execution.
+    approval or queued/running execution. Generic configuration is accepted only
+    while idle; model-only changes during an actually running approved execution
+    require the matching durable turn/execution and cannot alter its permission
+    ceiling. Desktop model-only selection applies at the next normal request
+    (spec 13 §4). While running, the renderer refuses entry into or exit from
+    PTC without staging the mode change or altering the draft. Queue admission
+    is not execution.
 16. A later Plan turn may revise a
     rejected/expired/interrupted checkpoint and
     must create a new immutable artifact rather than overwrite the earlier
