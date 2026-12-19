@@ -599,10 +599,12 @@ export async function turnProcessProbe() {
       const earlierRow = () => container.querySelectorAll<HTMLElement>(".tool-row.thinking")[0];
       const liveRow = () => container.querySelectorAll<HTMLElement>(".tool-row.thinking")[1];
       const shimmer = () => liveRow()?.querySelector<HTMLElement>(".tool-row-name .text-shimmer");
-      // The excerpt contract below is the collapsed header's: make sure this row
-      // is folded even when the fixture auto-opened the live reasoning row.
+      // The excerpt contract below is the collapsed header's: the live
+      // reasoning row starts expanded while it streams, so fold it first.
       const liveHeader = () => liveRow()?.querySelector<HTMLButtonElement>(".tool-row-header");
-      if (liveHeader()?.getAttribute("aria-expanded") === "true") click(liveHeader());
+      check(liveHeader()?.getAttribute("aria-expanded") === "true",
+        "the streaming reasoning row starts expanded");
+      click(liveHeader());
       assert(liveRow() && earlierRow(), "both reasoning rows are mounted");
       check(excerpts().length === 1 && excerptTimers.size === 1 &&
         !liveRow()?.querySelector(".thinking-excerpt"),
@@ -685,7 +687,9 @@ export async function turnProcessProbe() {
       const settledGroup = container.querySelector<HTMLElement>(
         ".process-activity-group.grouped > .tool-activity-header",
       );
-      if (settledGroup?.getAttribute("aria-expanded") === "false") click(settledGroup);
+      check(settledGroup?.getAttribute("aria-expanded") === "false",
+        "the settled activity group folds by default");
+      click(settledGroup);
       const settledHeader = liveRow()?.querySelector<HTMLButtonElement>(".tool-row-header") ?? null;
       check(visible(settledHeader) && painted().endsWith("最终结果") &&
         Array.from(painted()).length <= replacement.length + 5 &&
@@ -787,9 +791,9 @@ export async function turnProcessProbe() {
     const restoredThinking = container.querySelector<HTMLElement>(
       ".tool-row.thinking .tool-row-header",
     );
-    if (restoredThinking?.getAttribute("aria-expanded") !== "true") {
-      click(restoredThinking);
-    }
+    check(restoredThinking?.getAttribute("aria-expanded") === "false",
+      "a restored settled reasoning row starts closed");
+    click(restoredThinking);
     check(
       container.textContent?.includes("Reasoning before the answer"),
       "the restored row shows the retained reasoning text when opened",
@@ -893,13 +897,20 @@ export async function turnProcessProbe() {
       null,
       "fully-folded-thinking-settlement",
     );
-    // A settled group mounts its rows only while open; open the folded group
-    // that holds the earlier reasoning, leaving each row's own default intact.
-    for (const groupHeader of container.querySelectorAll<HTMLElement>(
+    // The answer part owns the live tail, so the group holding the earlier
+    // reasoning starts folded and mounts no rows. Opening it restores each
+    // row's own default.
+    const earlierGroupHeaders = [...container.querySelectorAll<HTMLElement>(
       ".process-activity-group.grouped > .tool-activity-header",
-    )) {
-      if (groupHeader.getAttribute("aria-expanded") === "false") click(groupHeader);
-    }
+    )];
+    check(
+      earlierGroupHeaders.length === 1 &&
+        earlierGroupHeaders[0]?.getAttribute("aria-expanded") === "false" &&
+        container.querySelector(".tool-row.thinking") === null &&
+        row("read") === null,
+      "the settled group holding earlier reasoning folds and mounts no rows",
+    );
+    click(earlierGroupHeaders[0] ?? null);
     const liveThinkingHeaders = [
       ...container.querySelectorAll<HTMLElement>(".tool-row.thinking .tool-row-header"),
     ];
@@ -915,11 +926,14 @@ export async function turnProcessProbe() {
       null,
       "fully-folded-thinking-live-tail",
     );
-    for (const groupHeader of container.querySelectorAll<HTMLElement>(
+    const tailGroupHeaders = [...container.querySelectorAll<HTMLElement>(
       ".process-activity-group.grouped > .tool-activity-header",
-    )) {
-      if (groupHeader.getAttribute("aria-expanded") === "false") click(groupHeader);
-    }
+    )];
+    check(
+      tailGroupHeaders.length > 0 &&
+        tailGroupHeaders.every((header) => header.getAttribute("aria-expanded") === "true"),
+      "the live tail group stays expanded and mounts its rows",
+    );
     const tailThinkingHeaders = [
       ...container.querySelectorAll<HTMLElement>(".tool-row.thinking .tool-row-header"),
     ];

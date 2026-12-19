@@ -1131,9 +1131,11 @@ painted, so nothing repeats and the caret does not move.
 
 With `Show thinking` off, the current reasoning row is a compact status with the
 live excerpt and no disclosure control. Other reasoning rows stay mounted and
-hidden. Tool rows remain available under their normal disclosures. A process or
-activity group with no visible rows takes no space. Turning the preference back
-on restores the hidden reasoning and its disclosure choices.
+hidden while their process or activity group is open; a folded process or
+activity group mounts no child rows. Tool rows remain available under their
+normal disclosures. A process or activity group with no visible rows takes no
+space. Turning the preference back on restores the hidden reasoning and its
+disclosure choices.
 
 Group, run row and item are independent controls. Closing an ancestor keeps
 descendant choices and reopening restores them; closing the turn's disclosure hides

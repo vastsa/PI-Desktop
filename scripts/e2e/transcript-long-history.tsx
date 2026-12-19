@@ -441,7 +441,7 @@ export async function transcriptLongHistoryProbe(scenario?: HistoryScenario) {
     await select(largest);
     // A collapsed disclosure mounts no rows, so a reader opens the process the
     // way the product does: click its header, then any folded group on the way
-    // to the row.
+    // to the row. The settled process starts folded.
     const reveal = async (id: string) => {
       for (let level = 0; level < 6; level++) {
         await settled();
@@ -453,6 +453,8 @@ export async function transcriptLongHistoryProbe(scenario?: HistoryScenario) {
         flushSync(() => folded.at(-1)!.click());
       }
     };
+    assert(host.querySelector<HTMLButtonElement>(".turn-process > .tool-activity-header")
+      ?.getAttribute("aria-expanded") === "false", "a settled turn process starts folded");
     // Opening the process renders its rows once; measure only what appending
     // new rows costs after that.
     await reveal("appended-long-history-tool-does-not-exist-yet");
