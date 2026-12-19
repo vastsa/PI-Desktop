@@ -16,6 +16,10 @@
   disabled. With a compatible File Manager in a supported local repository,
   verify its contribution lists recent commits; **All** opens Source Control →
   History without a host dialog, and a row opens that commit in File Manager.
+- Open a depth-one clone in File Manager. History and commit details report
+  that the layout is unsupported. Complete the clone's history with
+  `git fetch --unshallow` and refresh. The same commit now shows its actual
+  changes. A genuine root commit still lists its initial files as added.
 - Seed more than 64 changed files. The preview reports the full count and its
   action opens the session's right-side Review tab without a modal. The card
   remains open. A file opens its latest recorded snapshots.
@@ -49,6 +53,7 @@
   and `apps/desktop/test/plugin-standby-user-path.test.mjs` (sandbox inertness,
   two opens, retained draft, unload cleanup, cold load).
 - Plugin history routing: File Manager's `tests/electron/verify-history-location.cjs`.
+- Bundled plugin shallow-history path: `apps/desktop/test/file-manager-git-history.test.mjs`.
 - Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
 
 ## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#2607)
