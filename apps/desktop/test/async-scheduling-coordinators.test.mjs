@@ -276,6 +276,10 @@ test("subagent coordinator debounces ~350ms to merge concurrent settled subagent
         );
         return { deliveries: claimed };
       }
+      if (method === "agent.ackSubagentDeliveries") {
+        assert.deepEqual(params.ids, ["d1", "d2"]);
+        return { ok: true, acknowledged: params.ids };
+      }
       assert.fail(`unexpected sidecar method ${method}`);
     },
   };
@@ -343,6 +347,9 @@ test("subagent coordinator requeues claimed deliveries on AGENT_BUSY and retries
         queue = [...params.deliveries, ...queue];
         return { ok: true };
       }
+      if (method === "agent.ackSubagentDeliveries") {
+        return { ok: true, acknowledged: params.ids };
+      }
       assert.fail(`unexpected method ${method}`);
     },
   };
@@ -404,6 +411,9 @@ test("subagent coordinator shares circuit breaker, trips on repeated identical s
       if (method === "agent.suppressSubagentDeliveries") {
         suppressedSessions.push(params.sessionId);
         return { ok: true };
+      }
+      if (method === "agent.ackSubagentDeliveries") {
+        return { ok: true, acknowledged: params.ids };
       }
       assert.fail(`unexpected method ${method}`);
     },
@@ -698,4 +708,325 @@ test("coordinators deduplicate onSettledNotify across AGENT_BUSY retries and tri
   } finally {
     coordinator.dispose();
   }
+});
+
+test("subagent coordinator acknowledges permanently rejected deliveries and drains once", async () => {
+  let queue = [makeDelivery({ delegationId: "d-denied" })];
+  const acknowledgements = [];
+  const drained = [];
+  const sidecar = {
+    async call(method, params) {
+      if (method === "agent.listPendingSubagentDeliveries") {
+        return {
+          sessions: queue.length
+            ? [{ sessionId: "s-perm", ids: queue.map((delivery) => delivery.delegationId) }]
+            : [],
+        };
+      }
+      if (method === "agent.claimSubagentDeliveries") {
+        const deliveries = queue;
+        queue = [];
+        return { deliveries };
+      }
+      if (method === "agent.ackSubagentDeliveries") {
+        acknowledgements.push(params.ids);
+        return { ok: true, acknowledged: params.ids };
+      }
+      assert.fail(`unexpected sidecar method ${method}`);
+    },
+  };
+  const host = {};
+  const coordinator = createSubagentContinuationCoordinator({
+    getSidecar: () => sidecar,
+    getHost: () => host,
+    isQuitting: () => false,
+    log: () => {},
+    circuitBreaker: createContinuationCircuitBreaker(),
+    debounceMs: 10,
+    onSessionSettledWithoutStart: (sessionId) => drained.push(sessionId),
+    start: async () => {
+      throw { errorCode: "PERMISSION_DENIED" };
+    },
+  });
+  try {
+    coordinator.wake();
+    await until(() => drained.length === 1);
+    assert.deepEqual(acknowledgements, [["d-denied"]]);
+    assert.deepEqual(drained, ["s-perm"]);
+    assert.equal(queue.length, 0);
+  } finally {
+    coordinator.dispose();
+  }
+});
+
+test("subagent coordinator requeues unrecognized dispatch errors with backoff and never drains", async () => {
+  let queue = [makeDelivery({ delegationId: "d-unknown" })];
+  let attempts = 0;
+  const requeues = [];
+  const acknowledgements = [];
+  const drained = [];
+  const logs = [];
+  const sidecar = {
+    async call(method, params) {
+      if (method === "agent.listPendingSubagentDeliveries") {
+        return {
+          sessions: queue.length
+            ? [{ sessionId: "s-unknown", ids: queue.map((delivery) => delivery.delegationId) }]
+            : [],
+        };
+      }
+      if (method === "agent.claimSubagentDeliveries") {
+        const deliveries = queue;
+        queue = [];
+        return { deliveries };
+      }
+      if (method === "agent.requeueSubagentDeliveries") {
+        requeues.push(params.deliveries.map((delivery) => delivery.delegationId));
+        queue = [...params.deliveries, ...queue];
+        return { ok: true };
+      }
+      if (method === "agent.ackSubagentDeliveries") {
+        acknowledgements.push(params.ids);
+        return { ok: true, acknowledged: params.ids };
+      }
+      assert.fail(`unexpected sidecar method ${method}`);
+    },
+  };
+  const host = {};
+  const coordinator = createSubagentContinuationCoordinator({
+    getSidecar: () => sidecar,
+    getHost: () => host,
+    isQuitting: () => false,
+    log: (message) => logs.push(message),
+    circuitBreaker: createContinuationCircuitBreaker(),
+    debounceMs: 10,
+    onSessionSettledWithoutStart: (sessionId) => drained.push(sessionId),
+    start: async () => {
+      attempts += 1;
+      if (attempts === 1) throw { errorCode: "UNRECOGNIZED_RPC_FAILURE" };
+    },
+  });
+  try {
+    coordinator.wake();
+    await until(() => attempts === 2 && acknowledgements.length === 1, 4000);
+    assert.deepEqual(requeues, [["d-unknown"]]);
+    assert.deepEqual(drained, []);
+    assert.ok(logs.some((message) => /requeueing|requeue failed/.test(message)), JSON.stringify(logs));
+    assert.equal(queue.length, 0);
+  } finally {
+    coordinator.dispose();
+  }
+});
+
+test("subagent coordinator retries suppression failures before notifying drained", async () => {
+  let suppressAttempts = 0;
+  const tripped = [];
+  const drained = [];
+  const sidecar = {
+    async call(method) {
+      if (method === "agent.listPendingSubagentDeliveries") {
+        return { sessions: [{ sessionId: "s-blocked", ids: ["d-blocked"] }] };
+      }
+      if (method === "agent.suppressSubagentDeliveries") {
+        suppressAttempts += 1;
+        if (suppressAttempts < 3) {
+          assert.equal(drained.length, 0, "must not report drained before suppression succeeds");
+          throw new Error("sidecar transport failed");
+        }
+        return { ok: true };
+      }
+      assert.fail(`unexpected sidecar method ${method}`);
+    },
+  };
+  const breaker = createContinuationCircuitBreaker({ maxConsecutive: 1 });
+  breaker.recordContinuation("s-blocked");
+  const host = {};
+  const coordinator = createSubagentContinuationCoordinator({
+    getSidecar: () => sidecar,
+    getHost: () => host,
+    isQuitting: () => false,
+    log: () => {},
+    circuitBreaker: breaker,
+    debounceMs: 10,
+    onCircuitBreakerTripped: (sessionId) => tripped.push(sessionId),
+    onSessionSettledWithoutStart: (sessionId) => drained.push(sessionId),
+    start: assert.fail,
+  });
+  try {
+    coordinator.wake();
+    await until(() => drained.length === 1, 3000);
+    assert.equal(suppressAttempts, 3);
+    assert.deepEqual(tripped, ["s-blocked"]);
+    assert.deepEqual(drained, ["s-blocked"]);
+  } finally {
+    coordinator.dispose();
+  }
+});
+
+test("sessionHasPendingBackgroundWork treats query failures as pending unless no client exists", async () => {
+  const failingSidecar = {
+    async call() {
+      throw new Error("sidecar unavailable");
+    },
+  };
+  const emptyHost = {
+    async call() {
+      return { tasks: [] };
+    },
+  };
+  assert.equal(
+    await sessionHasPendingBackgroundWork("s1", () => failingSidecar, () => emptyHost),
+    true,
+  );
+  const idleSidecar = {
+    async call() {
+      return { subagents: [], pendingDeliveryCount: 0 };
+    },
+  };
+  const failingHost = {
+    async call() {
+      throw new Error("host unavailable");
+    },
+  };
+  assert.equal(
+    await sessionHasPendingBackgroundWork("s1", () => idleSidecar, () => failingHost),
+    true,
+  );
+});
+
+test("subagent coordinator treats empty or partial acks as pending and flushes them before claiming again", async () => {
+  const deliveries = [
+    makeDelivery({ delegationId: "d-ack-1" }),
+    makeDelivery({ delegationId: "d-ack-2" }),
+  ];
+  const calls = [];
+  let queue = [...deliveries];
+  let ackAttempts = 0;
+  const sidecar = {
+    async call(method, params) {
+      calls.push({ method, ids: params?.ids ? [...params.ids] : undefined });
+      if (method === "agent.listPendingSubagentDeliveries") {
+        return {
+          sessions: queue.length
+            ? [{ sessionId: "s-ack", ids: queue.map((delivery) => delivery.delegationId) }]
+            : [],
+        };
+      }
+      if (method === "agent.claimSubagentDeliveries") {
+        const claimed = queue;
+        queue = [];
+        return { deliveries: claimed };
+      }
+      if (method === "agent.ackSubagentDeliveries") {
+        ackAttempts += 1;
+        if (ackAttempts <= 2) return { ok: true, acknowledged: [] };
+        if (ackAttempts <= 4) return { ok: true, acknowledged: [params.ids[0]] };
+        return { ok: true, acknowledged: params.ids };
+      }
+      assert.fail(`unexpected method ${method}`);
+    },
+  };
+  let starts = 0;
+  const host = {};
+  const notices = [];
+  const coordinator = createSubagentContinuationCoordinator({
+    getSidecar: () => sidecar,
+    getHost: () => host,
+    isQuitting: () => false,
+    log: () => {},
+    circuitBreaker: createContinuationCircuitBreaker(),
+    debounceMs: 10,
+    onSettledNotify: (sessionId, fresh) =>
+      notices.push({ sessionId, ids: fresh.map((delivery) => delivery.delegationId) }),
+    start: async () => {
+      starts += 1;
+    },
+  });
+  try {
+    coordinator.wake();
+    await until(() => ackAttempts === 5, 3000);
+    assert.equal(starts, 1, "the start must run once across acknowledgement retries");
+    assert.deepEqual(notices, [{ sessionId: "s-ack", ids: ["d-ack-1", "d-ack-2"] }]);
+    assert.equal(
+      calls.filter((call) => call.method === "agent.claimSubagentDeliveries").length,
+      1,
+      "pending acknowledgements must flush before any fresh claim",
+    );
+    const ackIndexes = calls
+      .map((call, index) => (call.method === "agent.ackSubagentDeliveries" ? index : -1))
+      .filter((index) => index >= 0);
+    assert.equal(ackIndexes.length, 5);
+    assert.equal(ackIndexes[1], ackIndexes[0] + 1);
+    assert.equal(ackIndexes[2], ackIndexes[1] + 1);
+    assert.equal(ackIndexes[3], ackIndexes[2] + 1);
+    assert.equal(calls[ackIndexes[3] + 1].method, "agent.ackSubagentDeliveries");
+    assert.equal(calls[ackIndexes[4] + 1].method, "agent.listPendingSubagentDeliveries");
+  } finally {
+    coordinator.dispose();
+  }
+});
+
+test("subagent coordinator chunks acknowledgements above the sidecar 100-id limit", async () => {
+  const deliveries = Array.from({ length: 150 }, (_, index) =>
+    makeDelivery({ delegationId: `d-batch-${index}` }),
+  );
+  let queue = [...deliveries];
+  const ackBatches = [];
+  const sidecar = {
+    async call(method, params) {
+      if (method === "agent.listPendingSubagentDeliveries") {
+        return {
+          sessions: queue.length
+            ? [{ sessionId: "s-batch", ids: queue.map((delivery) => delivery.delegationId) }]
+            : [],
+        };
+      }
+      if (method === "agent.claimSubagentDeliveries") {
+        const claimed = queue;
+        queue = [];
+        return { deliveries: claimed };
+      }
+      if (method === "agent.ackSubagentDeliveries") {
+        ackBatches.push([...params.ids]);
+        assert.ok(params.ids.length <= 100, `ack batch exceeded 100 ids: ${params.ids.length}`);
+        return { ok: true, acknowledged: params.ids };
+      }
+      assert.fail(`unexpected method ${method}`);
+    },
+  };
+  let starts = 0;
+  const host = {};
+  const coordinator = createSubagentContinuationCoordinator({
+    getSidecar: () => sidecar,
+    getHost: () => host,
+    isQuitting: () => false,
+    log: assert.fail,
+    circuitBreaker: createContinuationCircuitBreaker(),
+    debounceMs: 10,
+    start: async () => {
+      starts += 1;
+    },
+  });
+  try {
+    coordinator.wake();
+    await until(() => ackBatches.length === 2, 2000);
+    assert.equal(starts, 1);
+    assert.deepEqual(ackBatches.map((batch) => batch.length), [100, 50]);
+    assert.deepEqual(ackBatches.flat(), deliveries.map((delivery) => delivery.delegationId));
+  } finally {
+    coordinator.dispose();
+  }
+});
+
+test("sessionHasPendingBackgroundWork honors hasActiveOrPending when disposal hides summaries", async () => {
+  const tombstoneSidecar = {
+    async call() {
+      return { subagents: [], pendingDeliveryCount: 0, hasActiveOrPending: true };
+    },
+  };
+  const emptyHost = { async call() { return { tasks: [] }; } };
+  assert.equal(
+    await sessionHasPendingBackgroundWork("s1", () => tombstoneSidecar, () => emptyHost),
+    true,
+  );
 });

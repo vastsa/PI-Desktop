@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isModeRunOpen } from "@pi-desktop/shared";
-import { api, type BackgroundTaskOutput, type BackgroundTaskSummary } from "../lib/api";
+import type { BackgroundTaskOutput, BackgroundTaskSummary } from "../lib/api";
+import { requestSubagentStop, useStops } from "../lib/subagent-stops";
 import { Button } from "./ui";
 import { IconArrowDown, IconChevronDown, IconChevronUp } from "./icons";
 import { SubagentsPanel } from "./TaskDockSubagentsPanel";
@@ -37,7 +38,6 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
   );
   const panelId = useId();
   const [hideCompleted, setHideCompleted] = useState(false);
-  const [stoppingSubagentIds, setStoppingSubagentIds] = useState<Set<string>>(() => new Set());
 
   useSessionTodosRecovery(sessionId);
 
@@ -85,23 +85,34 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
     [todos],
   );
 
-  const stoppingSubagentRef = useRef<Set<string>>(new Set());
-  const handleStopSubagent = useCallback(
-    async (delegationId: string) => {
-      if (stoppingSubagentRef.current.has(delegationId)) return;
-      stoppingSubagentRef.current.add(delegationId);
-      setStoppingSubagentIds(new Set(stoppingSubagentRef.current));
-      try {
-        await api.stopSubagents({ sessionId, delegationIds: [delegationId] });
-      } catch (err) {
-        console.error("Subagent stop failed", err);
-      } finally {
-        stoppingSubagentRef.current.delete(delegationId);
-        setStoppingSubagentIds(new Set(stoppingSubagentRef.current));
+  const stopBusy = useStops((state) => (sessionId ? state.busy[sessionId] : undefined));
+  const stopPending = useStops((state) => (sessionId ? state.pending[sessionId] : undefined));
+  const stoppingSubagentIds = useMemo(() => {
+    const ids = new Set<string>(stopPending ?? []);
+    if (stopBusy?.ids) {
+      for (const id of stopBusy.ids) ids.add(id);
+    } else if (stopBusy) {
+      for (const item of subagents) {
+        if (item.status === "running") ids.add(item.delegationId);
       }
-    },
-    [sessionId],
-  );
+    }
+    return ids;
+  }, [stopBusy, stopPending, subagents]);
+
+  useEffect(() => {
+    if (!stopPending?.length) return;
+    const live = new Set(
+      subagents.filter((item) => item.status === "running").map((item) => item.delegationId),
+    );
+    const settled = stopPending.filter((id) => !live.has(id));
+    if (settled.length === 0) return;
+    useStops.setState((state) => ({
+      pending: {
+        ...state.pending,
+        [sessionId]: (state.pending[sessionId] ?? []).filter((id) => !settled.includes(id)),
+      },
+    }));
+  }, [stopPending, subagents, sessionId]);
 
   if (!hasTodo && !hasSubagents && !hasTasks && !error) return null;
 
@@ -282,8 +293,9 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
             <div
               id={`${panelId}-todo`}
               className="dock-panel dock-todo-panel"
-              role="tabpanel"
-              aria-labelledby={`${panelId}-todo-tab`}
+              role={showTabs ? "tabpanel" : "region"}
+              aria-labelledby={showTabs ? `${panelId}-todo-tab` : undefined}
+              aria-label={showTabs ? undefined : t("taskDock.tabTodo")}
               hidden={collapsed}
             >
               <TodoTimeline
@@ -317,7 +329,9 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
               activeWorkPanelTabId={activeWorkPanelTabId}
               stoppingIds={stoppingSubagentIds}
               onOpen={(item) => openSubagentTab(item.delegationId, item.agentName)}
-              onStop={(id) => void handleStopSubagent(id)}
+              onStop={(id) => void requestSubagentStop(sessionId, [id])}
+              tabbed={showTabs}
+              label={t("taskDock.tabSubagents")}
               formatElapsed={formatElapsed}
             />
           ) : null}
@@ -333,6 +347,8 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
               onToggleOutput={toggleOutput}
               onStop={(id) => void stop(id)}
               onRemove={remove}
+              tabbed={showTabs}
+              label={t("taskDock.tabTasks")}
             />
           ) : null}
         </div>
@@ -422,6 +438,8 @@ function TaskPanel({
   onToggleOutput,
   onStop,
   onRemove,
+  tabbed = true,
+  label,
 }: {
   listId: string;
   hidden?: boolean;
@@ -432,10 +450,19 @@ function TaskPanel({
   onToggleOutput: (id: string) => void;
   onStop: (id: string) => void;
   onRemove: (id: string) => boolean;
+  tabbed?: boolean;
+  label?: string;
 }) {
   const { t } = useTranslation();
   return (
-    <div id={listId} className="dock-panel" role="tabpanel" aria-labelledby={`${listId}-tab`} hidden={hidden}>
+    <div
+      id={listId}
+      className="dock-panel"
+      role={tabbed ? "tabpanel" : "region"}
+      aria-labelledby={tabbed ? `${listId}-tab` : undefined}
+      aria-label={tabbed ? undefined : label}
+      hidden={hidden}
+    >
       <div className="task-list">
         {tasks.map((task) => {
           const running = task.state === "running";

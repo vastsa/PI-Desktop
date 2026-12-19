@@ -22,7 +22,7 @@ import {
   type RuntimeProviderConfig,
 } from "./runtime.js";
 import { SubagentScheduler } from "./subagent-scheduler.js";
-import { handleSubagentSchedulerRpc } from "./sidecar-subagent-rpc.js";
+import { dispatchSubagentSchedulerRpc } from "./sidecar-subagent-rpc.js";
 import type { PluginSkillDef } from "./plugin-skills-prompt.js";
 import type { SessionMessageOrigin, TrustedExtensionSpec } from "@pi-desktop/shared";
 import type { ProjectInstructions } from "./project-instructions.js";
@@ -444,6 +444,8 @@ function classifiedRuntimeError(err: unknown) {
 // permission dialog delivery).
 
 async function handle(method: string, params: any): Promise<unknown> {
+  const schedulerDispatch = await dispatchSubagentSchedulerRpc(method, params ?? {}, subagentScheduler);
+  if (schedulerDispatch.handled) return schedulerDispatch.result;
   switch (method) {
     case "sidecar.configure": {
       // Main owns host-core; sidecar only keeps config metadata.
@@ -676,16 +678,6 @@ async function handle(method: string, params: any): Promise<unknown> {
         await runtime.abort();
       }
       return { ok: true };
-    }
-    case "agent.stopSubagents":
-    case "agent.listSubagents":
-    case "agent.listPendingSubagentDeliveries":
-    case "agent.claimSubagentDeliveries":
-    case "agent.requeueSubagentDeliveries":
-    case "agent.suppressSubagentDeliveries": {
-      const dispatched = await handleSubagentSchedulerRpc(method, params, subagentScheduler);
-      if (dispatched.handled) return dispatched.result;
-      throw new Error(`Unhandled subagent method: ${method}`);
     }
     case "agent.stop": {
       const sessionId = String(params.sessionId);
