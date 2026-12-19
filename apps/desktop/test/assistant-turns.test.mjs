@@ -8,6 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 const {
   assistantTurnContent,
+  assistantTurnTools,
   assistantTurnResponseOutputTokens,
   assistantTurnResponseOutputIsEstimated,
   assistantTurnUsage,
@@ -16,6 +17,45 @@ const {
   reuseTranscriptEntries,
   subagentRunsEqual,
 } = await import("../src/lib/assistant-turns.ts");
+const { scriptSummary } = await import("../src/lib/script-activity.ts");
+const { processContainsMessage } = await import("../src/lib/turn-process.ts");
+
+test("codemode groups out-of-order children without losing search, review or updates", () => {
+  const script = message("parent", "tool", "done", { toolName: "codemode", toolCallId: "code", toolStatus: "error" });
+  const child = (id, toolName, toolStatus) => message(id, "tool", "", {
+    toolName, toolStatus, toolCallId: id, nestedParentToolCallId: "code", toolArgs: { path: "file.md" },
+  });
+  const write = child("w", "Write", "success");
+  const edit = child("e", "Edit", "success");
+  const plugin = child("p", "plugin_publish", "running");
+  const project = call => buildTranscriptEntries([write, script, edit, call]).entries;
+  const first = project(plugin);
+  assert.equal(first[0].parts[0].items.length, 1);
+  assert.deepEqual(assistantTurnTools(first[0]), [script, write, edit, plugin]);
+  assert.equal(processContainsMessage(first[0].parts, "p"), true);
+  assert.equal(scriptSummary(first[0].parts[0].items[0].nested, false).uncertain, true);
+  const denied = { ...plugin, toolStatus: "error", toolResult: { details: { denied: true } } };
+  const next = reuseTranscriptEntries(first, project(denied));
+  assert.notEqual(next[0], first[0]);
+  assert.deepEqual(scriptSummary(next[0].parts[0].items[0].nested, false), {
+    files: 1, failed: 0, denied: 1, uncertain: false,
+  });
+  assert.equal(reuseTranscriptEntries(next, project(denied)), next);
+  const interrupted = { ...write, toolStatus: "error", toolResult: { details: { errorKind: "aborted" } } };
+  assert.deepEqual(scriptSummary([interrupted], false), { files: 0, failed: 0, denied: 0, uncertain: true });
+});
+
+test("codemode never adopts another turn's children or hides ambiguous and orphan rows", () => {
+  const parent = message("code", "tool", "done", { toolName: "codemode", toolCallId: "code" });
+  const child = message("call", "tool", "result", { toolName: "Read", nestedParentToolCallId: "code" });
+  for (const rows of [[child], [parent, { ...parent, id: "other" }, child],
+    [parent, message("user", "user", "again"), child], [{ ...parent, turnId: "1" }, { ...child, turnId: "2" }]]) {
+    const turns = buildTranscriptEntries(rows).entries.filter(entry => entry.kind === "assistant-turn");
+    const items = turns.flatMap(turn => turn.parts.flatMap(part => part.items));
+    assert.equal(items.at(-1).message.id, "call");
+    assert.ok(items.every(item => !item.nested));
+  }
+});
 
 function message(id, role, content, extra = {}) {
   return {
@@ -585,4 +625,41 @@ test("legacy messages and delegates do not create extra root conversation bounda
     message("second", "assistant", "Second round", { turnId: "root-2" }),
   ]);
   assert.equal(entries.filter((entry) => entry.kind === "assistant-turn").length, 2);
+});
+
+test("reuseTranscriptEntries, rootTurnId, and compaction handle hidden metrics rows (#2999)", () => {
+  const placeholder = "[reasoning not retained for this turn]";
+  const u1 = { operationId: "op-1", aggregation: "operation", inputTokens: 10, outputTokens: 20, totalTokens: 30 };
+  const u2 = { operationId: "op-2", aggregation: "operation", inputTokens: 10, outputTokens: 40, totalTokens: 50 };
+  const h1 = message("h1", "assistant", "", { thinking: placeholder, turnId: "root-1", usage: u1, status: "complete" });
+  const a1 = message("a1", "assistant", "Done 1", { turnId: "root-1", status: "complete" });
+  const h2 = message("h2", "assistant", "", { thinking: placeholder, turnId: "root-2", usage: u2, status: "complete" });
+  const a2 = message("a2", "assistant", "Done 2", { turnId: "root-2", status: "complete" });
+
+  const first = buildTranscriptEntries([h1, a1, h2, a2]).entries;
+  assert.equal(first.length, 2);
+  assert.equal(assistantTurnUsage(first[0])?.outputTokens, 20);
+  assert.equal(assistantTurnUsage(first[1])?.outputTokens, 40);
+
+  // Unchanged hidden rows reuse exact entry identity.
+  const same = reuseTranscriptEntries(first, buildTranscriptEntries([h1, a1, h2, a2]).entries);
+  assert.equal(same, first);
+
+  // Updating a hidden row invalidates only its turn entry.
+  const h1Updated = { ...h1, usage: { ...u1, outputTokens: 25, totalTokens: 35 } };
+  const updated = reuseTranscriptEntries(first, buildTranscriptEntries([h1Updated, a1, h2, a2]).entries);
+  assert.notEqual(updated[0], first[0]);
+  assert.equal(updated[1], first[1]);
+  assert.equal(assistantTurnUsage(updated[0])?.outputTokens, 25);
+
+  // Compaction anchored on a hidden metrics row divides the turn cleanly.
+  const compacted = buildTranscriptEntries(
+    [h1, a2],
+    [mark("cp-hidden", "h1")],
+  ).entries;
+  assert.deepEqual(
+    compacted.map((entry) => entry.kind),
+    ["assistant-turn", "compaction", "assistant-turn"],
+  );
+  assert.equal(assistantTurnUsage(compacted[0])?.outputTokens, 20);
 });

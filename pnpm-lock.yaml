@@ -465,6 +465,9 @@ importers:
         specifier: 2.9.0
         version: 2.9.0
     devDependencies:
+      '@pi-desktop/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
       '@types/node':
         specifier: ^24.13.3
         version: 24.13.3

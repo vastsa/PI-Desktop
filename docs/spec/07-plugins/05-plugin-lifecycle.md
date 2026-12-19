@@ -64,6 +64,24 @@ unload, and timeout.
 - A hook exception must not crash the host
 - If `onLoad` fails, enter `load_error` and automatically roll back the contribution points already registered
 
+### Window UI lifetime
+
+Only a ready, enabled plugin in scope contributes host-rendered controls.
+Custom renderer entries also require the renderer grant. A deferred entry
+waits for a claimed tool or language candidate in an active local pane, or a
+user-typed trigger outside composition. The first demand starts one load per
+eligible window generation. An import failure is not retried on each render.
+Removing eligibility withdraws pending activation callbacks, registrations,
+styles, layers, draft listeners and tracked scopes before renderer `onUnload`.
+A later generation cannot be activated by the old one's queued callback.
+
+Visible-only components unmount independently of their registration and may
+remount without reloading the module. Removing the registration aborts its
+shared component loader and prevents late results from replacing a new entry.
+Empty transcript slots do not add per-message registry listeners. Disabling
+draft observation must not allow an old generation to overwrite a changed
+draft, including a change back to the same text.
+
 ## 3.1 Resident services
 
 A service declared in `contributes.services` is driven by the host, not by the

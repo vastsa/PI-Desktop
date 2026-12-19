@@ -9,7 +9,6 @@ import {
 } from "../src/lib/sidebar-recent-sessions.ts";
 import {
   normalizeRecentSessionsPreferences,
-  resolveRecentSessionsFoldable,
 } from "../src/lib/sidebar-recent-sessions-settings.ts";
 
 const at = (minutes) => new Date(Date.UTC(2026, 0, 1, 0, minutes)).toISOString();
@@ -118,40 +117,13 @@ test("an unusable page size falls back to the released ten-row page", () => {
   assert.equal(nextRecentSessionsLimit(0, 4.6), 5);
 });
 
-test("folding is allowed unless it is explicitly forbidden", () => {
-  // Absent, unusable, or older values keep the released fold control.
-  for (const unset of [undefined, null, true, 0, "false", 1, {}]) {
-    assert.equal(resolveRecentSessionsFoldable(unset), true, String(unset));
-  }
-  assert.equal(resolveRecentSessionsFoldable(false), false);
-});
-
-test("the shared settings normalizer fills both fields from one unusable document", () => {
-  assert.deepEqual(normalizeRecentSessionsPreferences({}), {
-    recentSessionsPageSize: RECENT_SESSIONS_PAGE_SIZE,
-    sidebarRecentSessionsFoldable: true,
-  });
-  assert.deepEqual(normalizeRecentSessionsPreferences(null), {
-    recentSessionsPageSize: RECENT_SESSIONS_PAGE_SIZE,
-    sidebarRecentSessionsFoldable: true,
-  });
-  assert.deepEqual(
-    normalizeRecentSessionsPreferences({
-      recentSessionsPageSize: 12,
-      sidebarRecentSessionsFoldable: false,
-    }),
-    { recentSessionsPageSize: 12, sidebarRecentSessionsFoldable: false },
-  );
-  // Out-of-range and non-numeric values read as the default; the permission
-  // only goes away on an explicit `false`.
-  assert.deepEqual(
-    normalizeRecentSessionsPreferences({
-      recentSessionsPageSize: 4000,
-      sidebarRecentSessionsFoldable: "yes",
-    }),
-    {
+test("the recent sessions normalizer reads page size without restoring the obsolete permission", () => {
+  for (const settings of [null, {}, { recentSessionsPageSize: 4000 }]) {
+    assert.deepEqual(normalizeRecentSessionsPreferences(settings), {
       recentSessionsPageSize: RECENT_SESSIONS_PAGE_SIZE,
-      sidebarRecentSessionsFoldable: true,
-    },
-  );
+    });
+  }
+  assert.deepEqual(normalizeRecentSessionsPreferences({
+    recentSessionsPageSize: 12, sidebarRecentSessionsFoldable: false,
+  }), { recentSessionsPageSize: 12 });
 });

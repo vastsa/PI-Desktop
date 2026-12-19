@@ -347,6 +347,7 @@ pub fn set_goal_status(
 }
 
 /// Clear the persistent Goal and stop its staged execution atomically.
+#[cfg(test)]
 pub fn clear_goal(db: &Database, session_id: &str) -> Result<bool> {
     clear_goal_and_run(db, session_id).map(|(deleted, _)| deleted)
 }
@@ -513,6 +514,7 @@ pub(crate) fn sync_goal_run_settlement(
     repository::read(conn, &run.session_id)
 }
 
+#[cfg(test)]
 pub fn record_goal_usage(
     db: &Database,
     session_id: &str,
@@ -529,6 +531,7 @@ pub fn record_goal_usage(
 
 /// Point the goal at the run that last carried it. A run belonging to another
 /// session is refused rather than stored.
+#[cfg(test)]
 pub fn set_goal_last_run(db: &Database, session_id: &str, run_id: Option<&str>) -> Result<bool> {
     let conn = db.conn();
     if let Some(run_id) = run_id {

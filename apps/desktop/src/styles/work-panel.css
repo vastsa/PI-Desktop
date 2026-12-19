@@ -496,34 +496,29 @@
 }
 
 .work-panel-launcher {
+  container-type: inline-size;
   display: flex;
   width: 100%;
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px 10px;
   overflow: hidden;
 }
 
-.work-panel-launcher-title {
-  flex: 0 0 auto;
-  padding: 0 8px 4px;
-  color: var(--ds-text-muted);
-  font-size: var(--text-sm);
-  font-weight: var(--font-weight-semibold);
-}
-
 .work-panel-launcher-list {
+  --launcher-inset: 10px;
   display: flex;
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  justify-content: safe center;
+  gap: 8px;
+  padding-block: var(--launcher-inset);
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: stable both-edges;
 }
 
 /* A quiet, persistent thumb makes an overflowing tool list discoverable even
@@ -538,22 +533,22 @@
 }
 
 .work-panel-launcher-row {
-  display: flex;
+  width: calc(min(100cqi, var(--work-panel-min-width)) - 2 * var(--launcher-inset));
+  max-width: 100%;
   min-width: 0;
-  height: 40px;
-  /* Rows are flex items of the scrollable list: keep them at their full 40px
-     so a constrained list scrolls instead of compressing the click targets. */
+  height: 46px;
   flex-shrink: 0;
-  align-items: center;
-  gap: 10px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
+  justify-content: flex-start;
+  gap: 11px;
+  padding-block: 0;
+  padding-inline: 15px 12px;
+  border-radius: var(--radius-md);
+  background: var(--ds-work-panel-card);
+  box-shadow: var(--ds-work-panel-card-shadow);
   color: var(--ds-text-primary);
-  font-size: var(--text-md);
-  text-align: left;
-  transition:
-    background var(--motion-duration-fast) var(--motion-ease-out),
-    color var(--motion-duration-fast) var(--motion-ease-out);
+  font-size: var(--text-md-plus);
+  font-weight: var(--font-weight-medium);
+  text-align: start;
 }
 
 .work-panel-launcher-row:hover {
@@ -567,24 +562,40 @@
 
 .work-panel-launcher-icon {
   display: inline-flex;
-  width: 18px;
+  width: calc(18px * var(--font-scale));
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  color: var(--ds-text-secondary);
 }
 
 .work-panel-launcher-label {
   min-width: 0;
+  margin-inline-end: auto;
+  line-height: var(--leading-normal);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .work-panel-launcher-row kbd {
-  margin-left: auto;
   color: var(--ds-text-muted);
   font-size: var(--text-2xs);
+}
+
+.work-panel-launcher-chevron {
+  flex: none;
+  color: color-mix(in oklab, var(--ds-text-primary) 44%, transparent);
+}
+
+@container (width < 210px) {
+  .work-panel-launcher-row {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .work-panel-launcher-chevron {
+    display: none;
+  }
 }
 
 /* Work panel — review tab */
@@ -770,12 +781,10 @@
   display: flex;
 }
 
-/* Fallback for a view whose icon token this build does not know. Sized to the
-   15px icon box the launcher rows use so rows never shift between tools. */
 .work-panel-view-initial {
   display: inline-flex;
-  width: 15px;
-  height: 15px;
+  width: 100%;
+  aspect-ratio: 1;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;

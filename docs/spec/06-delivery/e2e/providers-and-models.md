@@ -1,5 +1,48 @@
 # E2E Scenarios: Providers and Models
 
+## E2E-MODEL-active-request-switch
+
+- **Preconditions**: Build Desktop with the Pi dependencies pinned in
+  `pnpm-lock.yaml` and a native Host that supports paginated context restore.
+  Use an isolated temporary home, data directory and Chromium profile, an
+  empty MCP/agent catalog, and a simulated provider on localhost. Do not use
+  the installed app or real provider credentials.
+- **Steps**: Submit through the real Composer. A returns a Bash tool call that
+  blocks at the fixture's loopback HTTP barrier. While that tool is running,
+  open the actual model menu, select the provider section and B, and observe
+  Queued. Release the tool; B must receive the original prompt, A's tool call,
+  and its real result. Wait for completion and read durable session messages.
+- **Expected**: Exactly A then B, one tool execution, one durable turn, applied
+  status before completion, actual A/B message identities and 101/11 versus
+  202/22 usage. Saved B persists; completion sends no extra request. When
+  Electron is still running at teardown, Windows terminates the owned tree
+  and verifies that all captured PIDs have exited before deleting the successful
+  profile. POSIX signals the process group and waits for Electron to exit;
+  it does not independently verify descendant exit.
+- **Specs linked**: [Session model binding](../../03-runtime/13-model-catalog-and-selection.md#4-session-model-binding),
+  [Agent runtime](../../03-runtime/02-agent-runtime.md),
+  [Composer controls](../../04-ux/08-component-spec.md), and the
+  [request-boundary switching ADR](../../../adr/desktop-request-boundary-model-switching.md).
+- **Acceptance criterion**: B (model configuration), C (sessions and streaming chat)
+- **Milestone**: M6+
+- **Status**: Automated
+- **Command:** `PI_DESKTOP_HOST_BIN=<built-host> node scripts/e2e-model-hot-switch.mjs`.
+  `PI_SCRATCH_DIR` isolates temporary state; optional
+  `PI_MODEL_SWITCH_EVIDENCE_DIR` retains the receipt and Desktop log.
+- **Boundary coverage:** Runtime integration tests cover B→C, inner/outer retry
+  binding, target credentials/no-auth/OAuth, cross-API tool history, thinking,
+  fast mode and target 401. Handler/store tests cover malformed input, exact ACK
+  tuple, lost ACK without replay, failed save, applied-before-ACK, navigation
+  and old-turn ACK after finalization/new launch. Runtime tests also cover a
+  summary on B that persists with B's attribution while C receives the next
+  request and the steering accepted during preparation. Local budget, checkpoint
+  and plugin validation failures report `failed` before dispatch; Stop does not.
+  A late queued ACK cannot overwrite failure. Reverse-auth tests verify that a
+  rejected choice restores the previous release target without revoking active
+  child or replacement-turn grants. The runtime fixtures restore an excluded
+  checkpoint anchor across pages before switching and verify that lazy archive
+  loading after compaction preserves the active child binding and chain.
+
 ## E2E-provider-refresh-remote-identity
 
 Render the normal Composer toolbar for an active remote session that denies Stop/local tools, then refresh providers while session inventory omits the Host. Verify the remote identity and capability restrictions remain, and the Stop control remains disabled. Return an authoritative summary and verify its updated capabilities replace the retained value. Coverage: `provider-refresh-remote-identity.test.mjs`, remote project regressions and `scripts/e2e-provider-refresh-remote-identity.mjs` with production ComposerToolbar/useAppStore in Electron.
@@ -79,7 +122,8 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 Hold the first idle configuration response, select a second model, then release
 both responses. Assert a single in-flight write and the final newest model.
 Coverage: `session-model-write-order.test.mjs`, using real slice/coordination
-with only Host API controlled. Running-turn configuration remains queued.
+with only Host API controlled. Mode/permission changes remain queued while running;
+Desktop model-only changes use E2E-MODEL-active-request-switch.
 
 ## E2E-PROVIDER-DASHSCOPE-terminal-parameter-error
 
@@ -1151,10 +1195,11 @@ with only Host API controlled. Running-turn configuration remains queued.
 
 - **Preconditions**: Provider configured with known pi-ai context/output
   limits; a fixture can produce repeated tool turns and large capped tool
-  results without finishing the agent run. Automatic protection is always on
-  and has no settings.
+  results without finishing the agent run. Automatic protection is always on.
+  Use the default global pi-desktop compression strategy for this scenario.
 - **Steps**:
-  1. Start one agent task whose tool loop grows past the hard budget.
+  1. Search Settings for `Compression strategy` and verify the global choice.
+     Start one agent task whose tool loop grows past the hard budget.
   2. Let at least three `turn_end` events occur before `agent_end`; observe the
      composer/session controls, processing rows, transcript, and toasts.
   3. Continue until a checkpoint is installed, then allow the task to finish.
@@ -1216,7 +1261,7 @@ with only Host API controlled. Running-turn configuration remains queued.
   - At the hard boundary a durable checkpoint is created before the next model
     request. The complete visible transcript is unchanged, and the continued
     task stays below the model-aware safe budget.
-  - After a checkpoint the next provider request contains no assistant or tool
+  - With the default pi-desktop strategy, the next provider request after a checkpoint contains no assistant or tool
     message from before the boundary — only the summary and, while an active
     turn continues, its latest user message, which may carry the
     checkpoint-truncation marker. A completed-turn checkpoint has an empty
@@ -1240,23 +1285,16 @@ with only Host API controlled. Running-turn configuration remains queued.
     replaced the failed assistant with a summary or retained user message, the
     retry keeps that current compacted transcript and calls `continue()`; it
     does not surface the missing-assistant guard error (issue #1768).
-  - If automatic summary generation fails, a durable retained-tail fallback
-    checkpoint is appended, the run stays active, and one warning explains
-    that older model context was reduced; the transcript row for that
-    checkpoint reads "summary generation failed · recent context retained",
-    never `summary ≈N tokens` (ADR 0282). Before that fallback, the summary
-    request retries transient provider failures up to three times with
-    2s/4s/8s backoff, Stop cancels the backoff, deterministic failures do not
-    retry, and an input whose serialized prompt exceeds the window is sent
-    once more with tool results cut to a short prefix rather than skipping the
-    model. If fallback persistence or the safe budget guard fails,
-    `CONTEXT_COMPACTION_FAILED` is emitted once.
-    The fallback's recovery notice precedes the retained window even when it
-    contains only the active request.
-  - If the newest checkpoint is already the transcript leaf when a follow-up
-    prompt crosses the hard budget, the runtime rebuilds a smaller tail from
-    the full transcript and carries the existing summary forward instead of
-    reporting that there is no new context to compact.
+  - Summary requests retry transient provider failures up to three times with
+    2s/4s/8s backoff. Stop cancels the backoff. Deterministic failures do not
+    retry. Oversized summary inputs are reduced and, if necessary, chunked.
+    If compaction still fails, the turn ends with `CONTEXT_COMPACTION_FAILED`.
+    No new checkpoint, successful recovery toast or follow-up request appears.
+  - If the latest checkpoint is already the transcript leaf and a follow-up
+    cannot fit, the turn stops rather than replacing the valid checkpoint
+    with a smaller window. Reopening a pre-upgrade retained-tail checkpoint
+    still shows the historical failed-summary label and replays its recovery
+    notice before the retained window.
   - The budget reminders appear at most once each per checkpoint window, never
     in the transcript, and never in a persisted system prompt. On a model
     without mid-conversation system messages (for example a local OpenAI
@@ -1267,8 +1305,11 @@ with only Host API controlled. Running-turn configuration remains queued.
     compaction warning, because the user asked for it. Compaction failures
     surface once through `CONTEXT_COMPACTION_FAILED` without duplicate error
     toasts.
-  - Settings contains no context-management card and Settings search returns no
-    compaction rows.
+  - Settings search finds **Conversation → Context management**. It contains
+    exactly one global **Compression strategy** selector, with pi-desktop
+    selected and Codex style available. There is no session or project override
+    and no switch to disable protection. See `E2E-HOOKS-context-strategy` for
+    switching between native and plugin strategies.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `03-runtime/02-agent-runtime.md`, `03-runtime/03-tools-and-permissions.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/06-host-rpc-protocol.md`,

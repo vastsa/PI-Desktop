@@ -83,14 +83,17 @@ mod live {
 
     #[test]
     fn a_patternless_element_with_bounds_advertises_the_physical_fallbacks() {
-        let actions = action_set(false, false, false, false, false, true);
+        let actions = action_set(false, false, false, false, false, true, true);
         assert!(actions.contains(&ActionKind::Click));
         assert!(actions.contains(&ActionKind::RightClick));
         assert!(actions.contains(&ActionKind::DoubleClick));
+        assert!(actions.contains(&ActionKind::LongPress));
         // Without bounds there is nothing to point at, so nothing is promised.
-        assert!(action_set(false, false, false, false, false, false).is_empty());
+        assert!(action_set(false, false, false, false, false, false, true).is_empty());
+        assert!(!action_set(false, false, false, false, false, true, false)
+            .contains(&ActionKind::LongPress));
         // A pattern keeps Click even where the element reports no rectangle.
-        let patterned = action_set(true, false, false, false, false, false);
+        let patterned = action_set(true, false, false, false, false, false, true);
         assert_eq!(patterned, vec![ActionKind::Click]);
     }
 
@@ -192,7 +195,10 @@ mod physical_live_tests {
             let pid = target.target.pid as u32;
             match outcome {
                 Ok(dispatched) => {
-                    assert_eq!(dispatched, Dispatched::PhysicalInput);
+                    assert!(matches!(
+                        dispatched,
+                        Dispatch::Complete(Dispatched::PhysicalInput)
+                    ));
                     assert_eq!(
                         super::integrity::blocks(pid),
                         None,
@@ -261,7 +267,10 @@ mod physical_live_tests {
             };
             match desktop.perform(&target.target, Some(&node.uid), &action) {
                 Ok(dispatched) => {
-                    assert_eq!(dispatched, Dispatched::PhysicalInput);
+                    assert!(matches!(
+                        dispatched,
+                        Dispatch::Complete(Dispatched::PhysicalInput)
+                    ));
                     exercised = true;
                     break;
                 }
@@ -347,6 +356,10 @@ mod native_validation {
                 "$b = New-Object System.Windows.Forms.Button;",
                 "$b.Text = 'b' + $i; $b.Left = 10; $b.Top = 10 + ($i * 10);",
                 "$b.Width = 380; $b.Height = 9; $f.Controls.Add($b) };",
+                "$clock = New-Object System.Diagnostics.Stopwatch;",
+                "$f.Controls[0].Add_MouseDown({ if ($_.Button -eq 'Left') { $clock.Restart() } });",
+                "$f.Controls[0].Add_MouseUp({ if ($_.Button -eq 'Left' -and $clock.IsRunning) {",
+                "$clock.Stop(); $f.Text = 'Held ' + $clock.ElapsedMilliseconds } });",
                 "[System.Windows.Forms.Application]::Run($f)",
             );
             let child = Command::new("powershell.exe")
@@ -369,16 +382,62 @@ mod native_validation {
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
             if let Ok(targets) = desktop.list_targets() {
-                if let Some(found) = targets
-                    .into_iter()
-                    .find(|target| target.target.pid == pid as i32)
-                {
+                if let Some(found) = targets.into_iter().find(|target| {
+                    target.target.pid == pid as i32 && target.title == "PI computer validation"
+                }) {
                     return Some(found);
                 }
             }
             std::thread::sleep(Duration::from_millis(250));
         }
         None
+    }
+
+    #[test]
+    #[ignore = "moves the real pointer and holds the left button on a disposable WinForms window"]
+    fn the_target_receives_a_timed_left_press_and_release() {
+        let _guard = desktop();
+        let window = ButtonWindow::spawn();
+        let desktop = WindowsDesktop::new();
+        let raw = wait_for_target(&desktop, window.0.id()).expect("the test window appears");
+        let tree = desktop
+            .inspect(&raw.target, 400)
+            .expect("inspect the test window");
+        let button = tree
+            .nodes
+            .iter()
+            .find(|node| {
+                node.label.as_deref() == Some("b0") && node.actions.contains(&ActionKind::LongPress)
+            })
+            .expect("a button offering long_press");
+        let action = Action {
+            kind: Some(ActionKind::LongPress),
+            uid: Some(button.uid.clone()),
+            ..Default::default()
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let Dispatch::Holding(press) = desktop
+            .perform(&raw.target, action.uid.as_deref(), &action)
+            .unwrap()
+        else {
+            panic!("a long press must wait for release");
+        };
+        runtime
+            .block_on(press.finish())
+            .expect("release the button");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let title = desktop.measure(&raw.target).unwrap().title;
+            if let Some(duration) = title.strip_prefix("Held ") {
+                assert!((550..1500).contains(&duration.parse::<u64>().unwrap()));
+                break;
+            }
+            assert!(Instant::now() < deadline, "no left-button release received");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// The full native path on one isolated window: the pointer actions are

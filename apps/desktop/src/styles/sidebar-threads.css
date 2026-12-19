@@ -446,7 +446,7 @@
 
 
 /* ============================================================
-   Project-level running affordances: count badge + activity rail.
+   Project-level running affordances: badge or compact count.
 
    Both hang off the project group *header* rather than the session rows.
    `.sidebar-session-group-body.project.collapsed` folds to `0fr` and is
@@ -514,39 +514,6 @@
   color: var(--ds-text-secondary);
 }
 
-/*
-  The rail spans the group box, so it covers the opened session list and
-  shrinks to just the header when the group is collapsed — the same element
-  answers in both states without a special case.
-*/
-.project-run-rail {
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 0;
-  width: 2px;
-  overflow: hidden;
-  border-radius: var(--radius-full);
-  background: color-mix(in oklab, var(--ds-warning) 14%, transparent);
-  pointer-events: none;
-}
-
-.project-run-rail-pulse {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 40%;
-  border-radius: inherit;
-  background: linear-gradient(
-    180deg,
-    transparent,
-    color-mix(in oklab, var(--ds-warning) 70%, transparent),
-    transparent
-  );
-  animation: project-run-flow 2.8s ease-in-out infinite;
-}
-
 @keyframes project-run-breathe {
   0%,
   100% {
@@ -557,23 +524,9 @@
   }
 }
 
-@keyframes project-run-flow {
-  0% {
-    transform: translateY(-100%);
-  }
-  100% {
-    transform: translateY(250%);
-  }
-}
-
-/*
-  Motion is decoration, never the message: without it the dot stays solid and
-  the soft segment rests at the top of the track, so both still read as live.
-*/
 @media (prefers-reduced-motion: reduce) {
   .project-run-badge-dot,
-  .project-run-pip::before,
-  .project-run-rail-pulse {
+  .project-run-pip::before {
     animation: none;
   }
 }

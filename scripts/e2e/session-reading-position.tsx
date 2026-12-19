@@ -105,7 +105,7 @@ globalThis.sessionReadingPositionProbe = async () => {
       sessionCompactions: {}, providers: [], providerModels: {}, pendingPlans: {}, pendingAsks: {},
       pendingPermissions: {}, planningStates: {}, runningSessions: {}, isRunning: false,
       workspace: undefined, queuedPrompts: {}, notifications: [], page: "chat",
-      settings: { ...initial.settings, smoothStreaming: false },
+      settings: { ...initial.settings },
     });
     flushSync(() => root.render(<I18nextProvider i18n={i18n}><Panes /></I18nextProvider>));
     await select("A");

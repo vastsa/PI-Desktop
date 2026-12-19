@@ -8,6 +8,7 @@ import type {
 import {
   IconBookOpen,
   IconBot,
+  IconChevronRight,
   IconFileText,
   IconFolder,
   IconPlug,
@@ -15,6 +16,7 @@ import {
   IconSparkles,
 } from "./icons";
 import { AnchoredMenu } from "./settings/AnchoredMenu";
+import { Button } from "./ui";
 
 /**
  * Composer autocomplete panel (D123–D125, spec 08 §11.8): full composer
@@ -68,7 +70,7 @@ export function ComposerAutocomplete({
 }: {
   anchorRef: React.RefObject<HTMLElement | null>;
   ac: CompletionController;
-  onAccept: (index: number) => void;
+  onAccept: (index: number, browse?: boolean) => void;
 }) {
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
@@ -156,7 +158,7 @@ export function ComposerAutocomplete({
     const isDir = item.entry.kind === "dir";
     const name = item.entry.path.split("/").pop() ?? item.entry.path;
     const displayName = `${name}${isDir ? "/" : ""}`;
-    return (
+    const option = (
       <button
         {...commonProps}
         aria-label={item.entry.path}
@@ -168,6 +170,19 @@ export function ComposerAutocomplete({
         <span className="composer-ac-name">{displayName}</span>
         <span className="composer-ac-path">{item.entry.path}</span>
       </button>
+    );
+    if (item.directoryAction !== "select-or-browse") return option;
+    const browseLabel = t("chat.browseDirectory", { name: item.entry.path });
+    return (
+      <div key={commonProps.key} className="composer-ac-directory">
+        {option}
+        <Button type="button" variant="ghost" className="composer-ac-browse" tabIndex={-1}
+          title={browseLabel} aria-label={browseLabel}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onAccept(index, true)}>
+          {t("chat.browseDirectoryKey")} <IconChevronRight size={14} />
+        </Button>
+      </div>
     );
   };
 

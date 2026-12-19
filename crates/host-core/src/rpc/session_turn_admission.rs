@@ -1,7 +1,77 @@
 //! Turn admission RPC, shared by the desktop and headless runtime adapters.
 use super::{rpc_err, session_collaboration_rpc_err, JsonRpcError};
-use crate::{db::Database, session_collaboration, sessions, turn_permissions};
+use crate::{db::Database, session_collaboration, sessions, state::AppState, turn_permissions};
 use serde_json::{json, Value};
+
+/// Attach execution ownership only after a real durable turn was admitted.
+pub(super) fn begin_owned(st: &mut AppState, params: &Value) -> Result<Value, JsonRpcError> {
+    let execution = params.get("executionId").and_then(Value::as_str);
+    if let Some(execution) = execution {
+        let valid: bool = st
+            .db
+            .conn()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM plan_approvals WHERE execution_id = ?1
+             AND session_id = ?2 AND execution_state = 'running')",
+                rusqlite::params![execution, params.get("sessionId").and_then(Value::as_str)],
+                |row| row.get(0),
+            )
+            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+        if !valid {
+            return Err(rpc_err(
+                1002,
+                "execution is not claimed",
+                "PLAN_CONFIGURATION_BLOCKED",
+            ));
+        }
+    }
+    let result = begin(&st.db, params)?;
+    if let (Some(execution), Some(session), Some(turn)) = (
+        execution,
+        params.get("sessionId").and_then(Value::as_str),
+        result["turnId"].as_str(),
+    ) {
+        st.model_execution_turns.insert(execution, session, turn);
+    }
+    Ok(result)
+}
+
+/// Release only this admitted turn after settlement succeeds, including replays.
+pub(super) fn end_owned(st: &mut AppState, params: &Value) -> Result<Value, JsonRpcError> {
+    let turn_id = params
+        .get("turnId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| rpc_err(1002, "turnId required", "INVALID_PARAMS"))?;
+    let status = params
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("completed");
+    let result = sessions::end_turn_settling(
+        &st.db,
+        turn_id,
+        status,
+        params.get("errorCode").and_then(Value::as_str),
+        params.get("usage"),
+        params
+            .get("createNotification")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        params
+            .get("recoverInflight")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    )
+    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+    st.model_execution_turns.release_turn(turn_id);
+    let mut response = json!({ "ok": result.updated });
+    if let Some(notification) = result.notification {
+        response["notification"] = json!(notification);
+    }
+    if let Some(recovered) = result.recovered {
+        response["recovered"] = json!(recovered);
+    }
+    Ok(response)
+}
 
 pub(super) fn begin(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
     let session = params

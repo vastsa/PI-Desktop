@@ -43,6 +43,7 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
   };
   let sequence = 0;
   const environment = {
+    copied: { current: null },
     module: { exports: {} }, Array, TextEncoder, crypto, FILE_LINES_CLIPBOARD_TYPE,
     context: () => context, ...context, draft: context, isInputBlocked: false,
     setPasting() {}, readEditorValue: editor => editor.textContent,

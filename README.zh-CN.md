@@ -235,12 +235,12 @@ PI-Desktop 可以只是一个 Coding Agent。
 
 ---
 
-## 三种工作方式
+## 工作方式
 
 <table>
 <tr>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
 
 ### Agent
 
@@ -252,7 +252,19 @@ PI-Desktop 可以只是一个 Coding Agent。
 
 </td>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
+
+### PTC
+
+**工具脚本**
+
+PTC 通过沙盒脚本调用任务工具，每次调用仍遵循智能体的权限与审批规则。
+
+[`/ptc-mode` (English)](docs/guide/ptc.md)
+
+</td>
+
+<td width="25%" valign="top">
 
 ### Plan
 
@@ -264,7 +276,7 @@ PI-Desktop 可以只是一个 Coding Agent。
 
 </td>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
 
 ### Goal
 
@@ -392,7 +404,9 @@ PI-Desktop 围绕：
 * 为下一轮切换模型，回答 Agent 的普通提问
 * 随时移除已配对设备或关闭服务
 
-配对后的浏览器遵循桌面端会话的权限模式，桌面设为「全自动」时，浏览器也按相同规则执行。需要审批时，浏览器可对自己发起的任务中的 Bash、Write、Edit 请求选择 **仅本次允许** 或 **拒绝**。可在 **设置 → 系统 → 局域网 WebUI → 设备** 中关闭单台设备的工具审批。Plan / Goal 审批仍在桌面端处理，WebUI 不会切换桌面端当前打开的 Project 或 Session。
+[PTC 会话](docs/guide/ptc.md)在局域网 WebUI 中**只读**。发送消息、审批工具或切换模型，请使用桌面端。
+
+在可交互的 Agent 会话中，配对后的浏览器遵循桌面端会话的权限模式，桌面设为「全自动」时，浏览器也按相同规则执行。需要审批时，浏览器可对自己发起的任务中的 Bash、Write、Edit 请求选择 **仅本次允许** 或 **拒绝**。可在 **设置 → 系统 → 局域网 WebUI → 设备** 中关闭单台设备的工具审批。Plan / Goal 审批仍在桌面端处理，WebUI 不会切换桌面端当前打开的 Project 或 Session。
 
 > **仅限局域网。** 流量在本地网络以明文 HTTP 传输；PI-Desktop 不会自动打开路由器端口或建立隧道。
 
@@ -572,7 +586,7 @@ Execution
 
 **开始工作**
 
-Agent / Plan / Goal
+Agent / PTC / Plan / Goal
 
 </td>
 

@@ -1,3 +1,4 @@
+import { registerSessionModelIpc } from "./session-model-ipc";
 import { join } from "node:path";
 import { dialog, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
 import { err, ErrorCodes, IPC, ok, type LifecycleDialogChoice, type ModelInfo, type Result } from "@pi-desktop/shared";
@@ -23,7 +24,7 @@ import { registerComputerIpc } from "./computer-ipc";
 import { registerJevIpc } from "./jev-ipc";
 import { registerModesIpc } from "./modes-ipc";
 import type { ModeServices } from "../runtime/mode-services";
-import { enabledModeSkills } from "../runtime/mode-skills";
+import { createModeSkillRuntime } from "../runtime/mode-skills";
 import { registerProviderIpc } from "./provider-ipc";
 import { registerScheduledIpc } from "./scheduled-ipc";
 import { registerSessionIpc } from "./session-ipc";
@@ -300,6 +301,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sendToRenderer,
   });
   registerSidebarCollaborationIpc(registrar, getHost);
+  registerSessionModelIpc({ registrar, getHost, getSidecar, activeTurns, acquireSessionOperation,
+    enrichSession, plugins, isTurnDispatchable, approvedExecutionIdsBySession,
+    getTurnFinalization: dependencies.getTurnFinalization, resolveSessionModel: dependencies.resolveSessionModel });
   registerSessionIpc({
     registrar,
     getHost,
@@ -405,7 +409,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     optionalWorkspaceRoot,
     activeUserSkills,
     disabledBuiltinSkills: runtimeDisabledBuiltinSkills,
-    modeSkills: (mode) => enabledModeSkills(dependencies.modeServices.catalog, mode).catch(() => []),
+    modeSkills: createModeSkillRuntime({ catalog: dependencies.modeServices.catalog, getHost }).catalog,
     pluginActiveInProject,
     loadComposerTemplatesCached,
   });

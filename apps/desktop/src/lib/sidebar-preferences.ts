@@ -20,6 +20,8 @@ export type ProjectSort = "recent" | "created" | "oldest" | "name" | "manual";
 export type SessionMeta = {
   pinned?: boolean;
   archived?: boolean;
+  autoArchived?: true;
+  autoArchiveExemptThrough?: number;
   order?: number;
   /** Survives renderer restarts so automatic titles never replace a manual one. */
   manualTitle?: boolean;
@@ -116,6 +118,10 @@ function cleanSessionMeta(value: unknown): Record<string, SessionMeta> {
     const manualTitle = bool(raw.manualTitle);
     if (pinned !== undefined) item.pinned = pinned;
     if (archived !== undefined) item.archived = archived;
+    if (archived && raw.autoArchived === true) item.autoArchived = true;
+    if (!archived && typeof raw.autoArchiveExemptThrough === "number" && Number.isSafeInteger(raw.autoArchiveExemptThrough)) {
+      item.autoArchiveExemptThrough = raw.autoArchiveExemptThrough;
+    }
     if (order !== undefined) item.order = order;
     if (manualTitle !== undefined) item.manualTitle = manualTitle;
     if (Object.keys(item).length) output[id] = item;

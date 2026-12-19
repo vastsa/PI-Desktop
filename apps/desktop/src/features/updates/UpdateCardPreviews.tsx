@@ -17,7 +17,6 @@ import { SettingsMenuSelect } from "../../components/settings/SettingsMenuSelect
 import { SettingsToggle } from "../../components/ui";
 import {
   RECENT_SESSIONS_PAGE_SIZE_CHOICES,
-  resolveRecentSessionsFoldable,
   resolveRecentSessionsPageSize,
 } from "../../lib/sidebar-recent-sessions-settings";
 import { resolveShowThinking } from "../../lib/thinking-visibility";
@@ -26,6 +25,7 @@ import { useAppStore } from "../../stores/app-store";
 import type { UpdateCardLocaleCopy } from "./update-card-content";
 import type { UpdateCardPreviewKind } from "./update-card-model";
 import { useLiveCardSettings } from "./use-live-card-settings";
+import { ReleaseExamples } from "./ReleaseExamples";
 
 type PreviewCopy = UpdateCardLocaleCopy["preview"];
 
@@ -61,6 +61,12 @@ export function UpdateCardPreview({
   onState: (label: string) => void;
 }) {
   switch (kind) {
+    case "usage":
+    case "archive":
+    case "context":
+    case "preview":
+    case "cookies":
+      return <ReleaseExamples kind={kind} />;
     case "composer":
       return <ComposerPreview copy={preview.composer} onState={onState} />;
     case "thinking":
@@ -388,11 +394,6 @@ function GoalPreview({
   );
 }
 
-/**
- * The sidebar's Recent sessions section beside the two settings that shape it.
- * Both controls are the shipped ones: the page size picks the rows, and the fold
- * permission decides whether the heading carries a chevron at all.
- */
 function RecentSessionsPreview({
   copy,
   onState,
@@ -404,17 +405,10 @@ function RecentSessionsPreview({
   const writeSettings = useLiveCardSettings();
   const settings = useAppStore((state) => state.settings);
   const pageSize = resolveRecentSessionsPageSize(settings?.recentSessionsPageSize);
-  const foldable = resolveRecentSessionsFoldable(settings?.sidebarRecentSessionsFoldable);
-  const [folded, setFolded] = useState(false);
-
-  /* Without a fold control the section cannot stay folded. */
-  useEffect(() => {
-    if (!foldable) setFolded(false);
-  }, [foldable]);
+  const [collapsed, setFolded] = useState(false);
 
   const shown = Math.min(pageSize, copy.sessions.length);
   const more = copy.sessions.length - shown;
-  const collapsed = foldable && folded;
   const visible = collapsed ? [] : copy.sessions.slice(0, shown);
 
   useEffect(() => {
@@ -431,23 +425,19 @@ function RecentSessionsPreview({
     <div className="update-card-recent">
       <div className="update-card-recent-sidebar">
         <div className="update-card-recent-toolbar">
-          {foldable ? (
-            <button
-              type="button"
-              className="update-card-recent-disclosure"
-              aria-expanded={!collapsed}
-              onClick={() => setFolded((value) => !value)}
-            >
-              <IconChevronDown
-                size={12}
-                aria-hidden
-                className={collapsed ? "is-collapsed" : undefined}
-              />
-              <span className="update-card-recent-label">{t("nav.recentSessions")}</span>
-            </button>
-          ) : (
-            <span className="update-card-recent-label is-static">{t("nav.recentSessions")}</span>
-          )}
+          <button
+            type="button"
+            className="update-card-recent-disclosure"
+            aria-expanded={!collapsed}
+            onClick={() => setFolded((value) => !value)}
+          >
+            <IconChevronDown
+              size={12}
+              aria-hidden
+              className={collapsed ? "is-collapsed" : undefined}
+            />
+            <span className="update-card-recent-label">{t("nav.recentSessions")}</span>
+          </button>
           <span className="update-card-recent-actions" aria-hidden>
             <IconPlus size={14} />
           </span>
@@ -494,16 +484,6 @@ function RecentSessionsPreview({
               if (!Number.isInteger(next)) return;
               void writeSettings({ recentSessionsPageSize: next });
             }}
-          />
-        </div>
-        <div className="update-card-recent-setting">
-          <span className="update-card-tool-label">
-            {t("settings.sidebarRecentSessionsFoldable")}
-          </span>
-          <SettingsToggle
-            checked={foldable}
-            label={t("settings.sidebarRecentSessionsFoldable")}
-            onChange={() => void writeSettings({ sidebarRecentSessionsFoldable: !foldable })}
           />
         </div>
         <p className="update-card-recent-note">{copy.note}</p>

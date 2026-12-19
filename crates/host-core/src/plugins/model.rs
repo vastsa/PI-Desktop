@@ -89,6 +89,8 @@ pub struct PluginSummary {
     pub fs: Option<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<PluginSettingDefinition>,
+    #[serde(skip)]
+    pub(crate) context_strategy_ids: Vec<String>,
     /// `manifest.i18n`, held in memory only.
     ///
     /// Display metadata that the host resolves before a row leaves the

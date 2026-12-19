@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { Type } from "typebox";
-import { type Agent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
+import { type Agent, type AgentContext, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
 import {
   createAssistantMessageEventStream,
   getCurrentTools,
@@ -178,6 +178,19 @@ const commandShell: CommandShellOption = {
   isDefault: true,
 };
 
+async function prepareRuntimeModelRequest(runtime: DesktopAgentRuntime, _turn: unknown) {
+  const view = runtime as unknown as {
+    prepareUpcomingModelRequest: (retention: "active_turn") => Promise<void>;
+    rebuiltAgentContext: () => AgentContext;
+    prepareModelRequest: (context: AgentContext) => { context: AgentContext };
+    modelRequestMessages: (messages: AgentMessage[]) => Parameters<typeof normalizeContext>[0]["messages"];
+  };
+  await view.prepareUpcomingModelRequest("active_turn");
+  const { context } = view.prepareModelRequest(view.rebuiltAgentContext());
+  return { context: { ...context, tools: context.tools ?? [], systemPrompt: getCurrentSystemMessage(context.messages)?.content ?? "" },
+    messages: view.modelRequestMessages(context.messages) };
+}
+
 function createRuntime(
   overrides: Partial<{
     provider: RuntimeProviderConfig;
@@ -188,6 +201,7 @@ function createRuntime(
     compaction: ContextCompactionRecord;
     compactionSettings: ContextCompactionSettings;
     compactionStrategy: CompactionStrategy;
+    contextStrategy: string;
     projectPath: string;
     remoteWorkspace: { hostKey: string; path: string };
     workspaceRoot: string;
@@ -227,6 +241,7 @@ function createRuntime(
     compaction: overrides.compaction,
     compactionSettings: overrides.compactionSettings,
     compactionStrategy: overrides.compactionStrategy,
+    contextStrategy: overrides.contextStrategy,
     projectPath: overrides.projectPath,
     remoteWorkspace: overrides.remoteWorkspace,
     workspaceRoot: overrides.workspaceRoot,
@@ -2167,6 +2182,8 @@ describe("DesktopAgentRuntime configuration matching", () => {
     expect(edit.description).toContain("never old_string");
     expect(edit.description).toContain("same path concurrently");
     expect(edit.description).toContain("PUT N.=M:");
+    expect(edit.description).toContain("+--- writes --- at column one");
+    expect(edit.description).toContain("+ --- writes one leading space");
     expect(edit.description).toContain("PUT 48.=48:");
     expect(edit.description).toContain("followed by + rows is invalid");
     expect(edit.description).toContain("classify the error");
@@ -2910,6 +2927,354 @@ describe("DesktopAgentRuntime configuration matching", () => {
     ).toHaveLength(0);
 
     await runtime.dispose();
+  });
+
+  describe("mutation recovery guard is batch-aware", () => {
+    const editArgs = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
+
+    /** Host answering each tool call by id; file-batch writes stay path-serialized. */
+    function mutationHost(byId: Record<string, unknown>, fileBatches = false) {
+      const byPath = new Map<string, Promise<unknown>>();
+      return {
+        call: vi.fn(async (method: string, params?: any) => {
+          if (method === "project.instructions.resolve") return { entries: [] };
+          if (method === "tools.fileBatchCapabilities") return { version: 1, supported: fileBatches };
+          if (method === "tools.fileBatchRegister") return { ticket: `ticket-${params?.toolCallId}` };
+          if (
+            method === "tools.fileBatchSeal" ||
+            method === "tools.fileBatchClose" ||
+            method === "tools.fileBatchAbandon"
+          ) {
+            return { ok: true };
+          }
+          if (method !== "tools.execute") return undefined;
+          const result = byId[params?.toolCallId as string];
+          if (!fileBatches) return result;
+          // The real Host serializes conflicting same-path writes inside one
+          // batch; mirror that order so the parallel batch is deterministic.
+          const path = String(params?.args?.path ?? "");
+          const previous = byPath.get(path) ?? Promise.resolve();
+          const mine = previous.then(() => result);
+          byPath.set(path, mine.catch(() => undefined));
+          return mine;
+        }),
+      };
+    }
+
+    function budgetErrors(events: any[]) {
+      return events.filter(
+        (event) =>
+          (event.type === "message_end" &&
+            event.message?.error?.code === "MUTATION_RETRY_BUDGET_EXHAUSTED") ||
+          (event.type === "error" && event.error?.code === "MUTATION_RETRY_BUDGET_EXHAUSTED"),
+      );
+    }
+
+    function terminatedIds(events: any[]) {
+      return events
+        .filter((event) => event.type === "tool_end" && event.result?.terminate === true)
+        .map((event) => event.toolCallId as string)
+        .sort();
+    }
+
+    it.each([false, true])(
+      "counts one strike and one grace for a whole assistant batch of Edit mismatches (file batches: %s)",
+      async (fileBatches) => {
+        const requests: AgentMessage[][] = [];
+        const events: any[] = [];
+        const stale = {
+          ok: false,
+          isError: true,
+          errorCode: "EDIT_TAG_MISMATCH",
+          content: { error: "stale tag" },
+        };
+        const host = mutationHost(
+          { m1: stale, m2: stale, m3: stale, m4: stale, m5: stale, m6: stale },
+          fileBatches,
+        );
+        const runtime = createRuntime({
+          host,
+          projectPath: "/root",
+          onEvent: (envelope) => { events.push((envelope as any).event); },
+        });
+        (runtime as any).models = {
+          streamSimple: scriptedStream(
+            [
+              [
+                toolCall("m1", "Edit", editArgs),
+                toolCall("m2", "Edit", { ...editArgs, tag: "BBBB" }),
+                toolCall("m3", "Edit", { ...editArgs, ops: "PUT 2.=2:\n+other" }),
+              ],
+              [toolCall("m4", "Edit", editArgs)],
+              [toolCall("m5", "Edit", editArgs)],
+              [toolCall("m6", "Edit", editArgs)],
+            ],
+            requests,
+          ),
+        };
+        try {
+          await runtime.prompt("Fix the typo");
+        } finally {
+          await runtime.dispose();
+        }
+        expect(requests.length).toBe(4);
+        expect(terminatedIds(events)).toEqual(["m6"]);
+        expect(budgetErrors(events).filter((event) => event.type === "message_end")).toHaveLength(1);
+        expect(budgetErrors(events).filter((event) => event.type === "error")).toHaveLength(1);
+        expect((runtime as any).turnHadError).toBe(true);
+      },
+    );
+
+    it.each([false, true])(
+      "terminates every call of the batch that reaches the mutation budget (file batches: %s)",
+      async (fileBatches) => {
+        const requests: AgentMessage[][] = [];
+        const events: any[] = [];
+        const invalid = { ok: false, isError: true, errorCode: "EDIT_RANGE_INVALID", content: {} };
+        const host = mutationHost({ e1: invalid, e2: invalid, e3: invalid, e4: invalid }, fileBatches);
+        const runtime = createRuntime({
+          host,
+          projectPath: "/root",
+          onEvent: (envelope) => { events.push((envelope as any).event); },
+        });
+        (runtime as any).models = {
+          streamSimple: scriptedStream(
+            [
+              [toolCall("e1", "Edit", editArgs)],
+              [toolCall("e2", "Edit", editArgs)],
+              [
+                toolCall("e3", "Edit", editArgs),
+                toolCall("e4", "Edit", { ...editArgs, tag: "FFFF", ops: "PUT 2.=2:\n+x" }),
+              ],
+            ],
+            requests,
+          ),
+        };
+        try {
+          await runtime.prompt("Fix it");
+        } finally {
+          await runtime.dispose();
+        }
+        expect(requests.length).toBe(3);
+        expect(terminatedIds(events)).toEqual(["e3", "e4"]);
+        const row = budgetErrors(events).find((event) => event.type === "message_end");
+        expect(row?.message.error.details).toEqual(
+          expect.objectContaining({ kind: "edit", lastErrorCode: "EDIT_RANGE_INVALID" }),
+        );
+        expect((runtime as any).turnHadError).toBe(true);
+        expect(runtime.getStatus().isRunning).toBe(false);
+      },
+    );
+
+    it("accumulates mutation strikes across separate assistant batches with one grace per recoverable code", async () => {
+      const requests: AgentMessage[][] = [];
+      const events: any[] = [];
+      const failure = (errorCode: string) => ({
+        ok: false,
+        isError: true,
+        errorCode,
+        content: { error: "stale tag" },
+      });
+      const host = mutationHost({
+        e1: failure("EDIT_TAG_MISMATCH"),
+        e2: failure("EDIT_TAG_UNKNOWN"),
+        e3: failure("EDIT_LINES_UNSEEN"),
+        e4: failure("EDIT_TAG_MISMATCH"),
+        e5: failure("EDIT_TAG_MISMATCH"),
+        e6: failure("EDIT_TAG_MISMATCH"),
+      });
+      const runtime = createRuntime({
+        host,
+        projectPath: "/root",
+        onEvent: (envelope) => { events.push((envelope as any).event); },
+      });
+      (runtime as any).models = {
+        streamSimple: scriptedStream(
+          [
+            [toolCall("e1", "Edit", editArgs)],
+            [toolCall("e2", "Edit", editArgs)],
+            [toolCall("e3", "Edit", editArgs)],
+            [toolCall("e4", "Edit", editArgs)],
+            [toolCall("e5", "Edit", editArgs)],
+            [toolCall("e6", "Edit", editArgs)],
+          ],
+          requests,
+        ),
+      };
+      try {
+        await runtime.prompt("Fix it");
+      } finally {
+        await runtime.dispose();
+      }
+      expect(requests.length).toBe(6);
+      expect(terminatedIds(events)).toEqual(["e6"]);
+      expect(budgetErrors(events).filter((event) => event.type === "message_end")).toHaveLength(1);
+      expect((runtime as any).turnHadError).toBe(true);
+    });
+
+    it("counts the shell patch bucket once per assistant batch", async () => {
+      const requests: AgentMessage[][] = [];
+      const events: any[] = [];
+      const corrupt = {
+        ok: false,
+        isError: true,
+        errorCode: "TOOL_FAILED",
+        content: { exitCode: 128, stderr: "corrupt patch" },
+      };
+      const host = mutationHost({ p1: corrupt, p2: corrupt, p3: corrupt, p4: corrupt, p5: corrupt });
+      const runtime = createRuntime({
+        host,
+        projectPath: "/root",
+        onEvent: (envelope) => { events.push((envelope as any).event); },
+      });
+      (runtime as any).models = {
+        streamSimple: scriptedStream(
+          [
+            [
+              toolCall("p1", "Bash", { command: "git apply a.patch" }),
+              toolCall("p2", "Bash", { command: "patch -p1 < b.diff" }),
+              toolCall("p3", "Bash", { command: "apply_patch <<'EOF'\n*** Begin Patch\nEOF" }),
+            ],
+            [toolCall("p4", "Bash", { command: "git apply d.patch" })],
+            [toolCall("p5", "Bash", { command: "git apply e.patch" })],
+          ],
+          requests,
+        ),
+      };
+      try {
+        await runtime.prompt("Apply the patch");
+      } finally {
+        await runtime.dispose();
+      }
+      expect(requests.length).toBe(3);
+      expect(terminatedIds(events)).toEqual(["p5"]);
+      const row = budgetErrors(events).find((event) => event.type === "message_end");
+      expect(row?.message.error.details).toEqual(expect.objectContaining({ kind: "patch-command" }));
+      expect((runtime as any).turnHadError).toBe(true);
+    });
+
+    it("clears the pending mutation termination when a same-path write lands", async () => {
+      const root = await mkdtemp(join(tmpdir(), "pi-mutation-batch-"));
+      try {
+        await mkdir(join(root, "src"));
+        await writeFile(join(root, "src", "example.ts"), "original\n");
+        const results = [
+          { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+          { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+          { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+          { ok: true, isError: false, content: { tag: "C3D4" } },
+        ];
+        let call = 0;
+        const host = {
+          call: vi.fn(async (method: string) =>
+            method === "tools.execute" ? results[call++] : undefined),
+        };
+        const events: any[] = [];
+        const runtime = createRuntime({
+          host,
+          projectPath: root,
+          onEvent: (envelope) => { events.push((envelope as any).event); },
+        });
+        const edit = runtimeTool(runtime, "Edit");
+        const args = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
+        try {
+          await edit.execute("edit-1", args);
+          await edit.execute("edit-2", args);
+          const crossing = await edit.execute("edit-3", args);
+          expect(crossing.terminate).toBe(true);
+          const landed = await edit.execute("edit-4", args);
+          expect(landed.terminate).toBeUndefined();
+          expect((runtime as any).pendingMutationTermination).toBeUndefined();
+          await (runtime as any).handleAgentEvent({ type: "agent_end", messages: [] });
+          expect(budgetErrors(events)).toHaveLength(0);
+          expect((runtime as any).turnHadError).toBe(false);
+        } finally {
+          await runtime.dispose();
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+
+    it("keeps the pending termination when a success lands on a different path", async () => {
+      const results = [
+        { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+        { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+        { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
+        { ok: true, isError: false, content: { tag: "C3D4" } },
+      ];
+      let call = 0;
+      const host = {
+        call: vi.fn(async (method: string) =>
+          method === "tools.execute" ? results[call++] : undefined),
+      };
+      const events: any[] = [];
+      const runtime = createRuntime({
+        host,
+        projectPath: "/root",
+        onEvent: (envelope) => { events.push((envelope as any).event); },
+      });
+      const edit = runtimeTool(runtime, "Edit");
+      const args = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
+      try {
+        await edit.execute("edit-1", args);
+        await edit.execute("edit-2", args);
+        await edit.execute("edit-3", args);
+        await edit.execute("edit-4", { ...args, path: "src/other.ts" });
+        expect((runtime as any).pendingMutationTermination).toBeDefined();
+        await (runtime as any).handleAgentEvent({ type: "agent_end", messages: [] });
+        expect(budgetErrors(events).some((event) => event.type === "error")).toBe(true);
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it("keeps the parent's pending termination when a delegate lands on the same path", async () => {
+      const events: any[] = [];
+      let failing = true;
+      const host = {
+        call: vi.fn(async (method: string) => {
+          if (method !== "tools.execute") return undefined;
+          return failing
+            ? { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} }
+            : { ok: true, isError: false, content: { tag: "C3D4" } };
+        }),
+      };
+      const runtime = createRuntime({
+        host,
+        onEvent: (envelope) => { events.push((envelope as any).event); },
+      });
+      const internal = runtime as unknown as {
+        agent: Agent;
+        scopeDelegateTools: (tools: AgentTool[], definition: SubagentDefinition, owner: string) => AgentTool[];
+        pendingMutationTermination?: unknown;
+        handleAgentEvent: (event: unknown) => Promise<void>;
+      };
+      const edit = internal.agent.state.tools.find((tool) => tool.name === "Edit")!;
+      const definition: SubagentDefinition = {
+        name: "writer",
+        description: "Edits files",
+        prompt: "Edit the file",
+        source: "user",
+        tools: ["Edit"],
+      };
+      const [delegate] = internal.scopeDelegateTools([edit], definition, "writer-run");
+      const args = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
+      try {
+        await edit.execute("parent-1", args);
+        await edit.execute("parent-2", args);
+        const crossing = await edit.execute("parent-3", args);
+        expect(crossing.terminate).toBe(true);
+        expect(internal.pendingMutationTermination).toBeDefined();
+        failing = false;
+        expect(await delegate.execute("child-1", args)).not.toHaveProperty("terminate", true);
+        expect(internal.pendingMutationTermination).toBeDefined();
+        await internal.handleAgentEvent({ type: "agent_end", messages: [] });
+        expect(budgetErrors(events).some((event) => event.type === "error")).toBe(true);
+      } finally {
+        await runtime.dispose();
+      }
+    });
   });
 
   it("recreates the runtime when project instructions change", async () => {
@@ -4351,10 +4716,7 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
     };
     type RuntimeTestView = {
       agent: { state: { tools: RuntimeTestTool[]; systemPrompt: string } };
-      prepareNextTurn: (input: never) => Promise<{
-        context: { tools: RuntimeTestTool[] };
-      }>;
-    };
+          };
 
     const enabled = createRuntime({ jevApiKey: "fixture-key" });
     try {
@@ -4368,7 +4730,7 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
         query: "JevClassify",
       });
       expect(result?.details.activated).toEqual(["JevClassify"]);
-      const next = await view.prepareNextTurn({
+      const next = await prepareRuntimeModelRequest(enabled, {
         context: { systemPrompt: "", messages: [], tools },
         messages: [],
         newMessages: [],
@@ -4704,7 +5066,7 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
       false,
     );
 
-    const next = await (runtime as any).prepareNextTurn({
+    const next = await prepareRuntimeModelRequest(runtime, {
       context: { systemPrompt: "", messages: [], tools: agent.state.tools },
       messages: [],
       newMessages: [],
@@ -4723,9 +5085,8 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
     expect(next.context.tools.some((tool: any) => tool.name === "BrowserPreview")).toBe(
       true,
     );
-    // The Pi loop declares changes immediately before conversion; preparation
-    // only changes the executable tool catalog.
-    expect(getCurrentTools(next.context.messages).some((tool) => tool.name === "BrowserPreview")).toBe(false);
+    // Request preparation now declares changes immediately before conversion.
+    expect(getCurrentTools(next.context.messages).some((tool) => tool.name === "BrowserPreview")).toBe(true);
 
     await runtime.dispose();
   });
@@ -4737,7 +5098,7 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
       (tool: any) => tool.name === "ToolSearch",
     );
     await search.execute("search-1", { query: "BrowserPreview" });
-    await (runtime as any).prepareNextTurn({
+    await prepareRuntimeModelRequest(runtime, {
       context: { systemPrompt: "", messages: [], tools: agent.state.tools },
       messages: [],
       newMessages: [],
@@ -4753,9 +5114,8 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
     expect(agent.state.tools.some((tool: any) => tool.name === "BrowserPreview")).toBe(
       true,
     );
-    // Reset retains executability; Pi declares it at the next dispatch, not
-    // while this test calls preparation helpers outside the agent loop.
-    expect(getCurrentTools(agent.state.messages).some((tool) => tool.name === "BrowserPreview")).toBe(false);
+    // Request preparation has already installed the sticky declaration.
+    expect(getCurrentTools(agent.state.messages).some((tool) => tool.name === "BrowserPreview")).toBe(true);
     await runtime.dispose();
   });
 });
@@ -5333,8 +5693,7 @@ describe("DesktopAgentRuntime plan transitions", () => {
     const internal = runtime as any;
     const agent = internal.agent;
     agent.continue = vi.fn(async () => undefined);
-    vi.spyOn(internal, "automaticCompactionNeeded").mockReturnValue(true);
-    vi.spyOn(internal, "automaticCompactionWouldExceedHardLimit").mockReturnValue(true);
+    vi.spyOn(internal, "contextBudget").mockReturnValue({ tokens: 225_000, hardLimit: 224_000, requestHeadroom: 32_000 });
     const runCompaction = vi.spyOn(internal, "runCompaction").mockResolvedValue(false);
     const execution: PlanExecution = {
       id: "oversized-plan",
@@ -5359,6 +5718,7 @@ describe("DesktopAgentRuntime plan transitions", () => {
       "threshold",
       false,
       "active_turn",
+      expect.objectContaining({ model: expect.any(Object) }),
     );
     expect((runtime as any).fullEntries.at(-1).message.content).toContain(
       execution.plan,
@@ -7170,7 +7530,6 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
     });
     agent.waitForIdle = vi.fn(async () => undefined);
     agent.continue = vi.fn(async () => undefined);
-    (runtime as any).automaticCompactionNeeded = vi.fn(() => false);
     (runtime as any).runCompaction = vi.fn(async () => {
       expect(agent.state.messages.filter((message: any) => message.role !== "system")).toEqual([user]);
       return true;
@@ -7183,6 +7542,7 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
       "overflow",
       true,
       "active_turn",
+      expect.objectContaining({ model: expect.any(Object) }),
     );
     expect(agent.continue).toHaveBeenCalledOnce();
     expect((runtime as any).overflowRecoveryAttempted).toBe(true);
@@ -8515,8 +8875,8 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const model = (runtime as any).model;
     const before = requestTranscript(model, normalizeContext({ messages: [...(runtime as any).agent.state.messages] }));
 
-    const reminded = await (runtime as any).prepareNextTurn(nextTurn);
-    const after = requestTranscript(model, normalizeContext({ messages: reminded.context.messages }));
+    const reminded = await prepareRuntimeModelRequest(runtime, nextTurn);
+    const after = requestTranscript(model, normalizeContext({ messages: reminded.messages }));
 
     // Issue #2458: the leading system message is the cached prefix; the
     // reminder may only grow the tail.
@@ -8535,7 +8895,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       requestHeadroom: 32_000,
     });
 
-    const reminded = await (runtime as any).prepareNextTurn(nextTurn);
+    const reminded = await prepareRuntimeModelRequest(runtime, nextTurn);
 
     expect(reminded.context.messages.at(-1)).toMatchObject({
       role: "system",
@@ -8550,7 +8910,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
   it("compacts a long tool loop at the soft threshold after a reminder", async () => {
     const onEvent = vi.fn();
     const runtime = createRuntime({ onEvent });
-    const prepareNextTurn = (runtime as any).prepareNextTurn.bind(runtime);
+    const prepareNextTurn = (turn: unknown) => prepareRuntimeModelRequest(runtime, turn);
     const handleAgentEvent = (runtime as any).handleAgentEvent.bind(runtime);
     vi.spyOn(runtime as any, "contextBudget")
       .mockReturnValueOnce({
@@ -8615,6 +8975,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       "threshold",
       false,
       "active_turn",
+      expect.objectContaining({ model: expect.any(Object) }),
     );
     const events = onEvent.mock.calls.map(([envelope]) => (envelope as any).event);
     expect(events.filter((event) => event.type === "turn_end")).toHaveLength(3);
@@ -8729,22 +9090,23 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       .spyOn(runtime as any, "runCompaction")
       .mockResolvedValue(true);
 
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
     expect(runCompaction).toHaveBeenCalledWith(
       "threshold",
       false,
       "active_turn",
+      expect.objectContaining({ model: expect.any(Object) }),
     );
     expect((runtime as any).pendingModelCompaction).toBe(false);
 
     // The request is consumed, so the next boundary compacts nothing.
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
     expect(runCompaction).toHaveBeenCalledOnce();
 
     await runtime.dispose();
   });
 
-  it("does not fail the turn when a model-requested compaction fails", async () => {
+  it("stops before sending when a model-requested compaction fails", async () => {
     const runtime = createRuntime();
     (runtime as any).pendingModelCompaction = true;
     vi.spyOn(runtime as any, "contextBudget").mockReturnValue({
@@ -8755,11 +9117,9 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
     vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(false);
 
-    // Nothing is over the boundary, so a failed courtesy compaction is not a
-    // reason to refuse the request the way the hard-limit guard is.
     await expect(
-      (runtime as any).prepareNextTurn(nextTurn),
-    ).resolves.toBeDefined();
+      prepareRuntimeModelRequest(runtime, nextTurn),
+    ).rejects.toThrow("CONTEXT_COMPACTION_FAILED");
     await runtime.dispose();
   });
 
@@ -8786,8 +9146,8 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       });
     const compact = vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(true);
 
-    const first = await (runtime as any).prepareNextTurn(nextTurn);
-    await (runtime as any).prepareNextTurn(nextTurn);
+    const first = await prepareRuntimeModelRequest(runtime, nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
 
     expect(compact).toHaveBeenCalledOnce();
     expect(first.context.systemPrompt).not.toContain("<context_budget>");
@@ -9573,13 +9933,13 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
     vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(true);
 
-    await expect((runtime as any).prepareNextTurn(nextTurn)).rejects.toThrow(
-      "checkpoint remained above the safe model context budget",
+    await expect(prepareRuntimeModelRequest(runtime, nextTurn)).rejects.toThrow(
+      "CONTEXT_COMPACTION_FAILED",
     );
     await runtime.dispose();
   });
 
-  it("persists a retained-tail fallback when automatic summary generation fails", async () => {
+  it("stops automatic compaction without replacing the history when summary generation fails", async () => {
     const onEvent = vi.fn();
     const host = { call: vi.fn().mockResolvedValue(undefined) };
     const runtime = createRuntime({
@@ -9611,42 +9971,16 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
 
     await expect((runtime as any).runCompaction("threshold", false)).resolves.toBe(
-      true,
+      false,
     );
-
-    const checkpoint = host.call.mock.calls[0]?.[0] === "session.appendCompaction"
-      ? (host.call.mock.calls[0]?.[1] as any).compaction
-      : undefined;
-    expect(checkpoint).toEqual(
-      expect.objectContaining({
-        throughMessageId: "recent-user",
-        details: expect.objectContaining({
-          fallback: "retained_tail",
-          failureCode: "CONTEXT_COMPACTION_FAILED",
-          retainedTailMode: "completed_turn",
-        }),
-      }),
+    expect(host.call).not.toHaveBeenCalledWith("session.appendCompaction", expect.anything());
+    expect(onEvent.mock.calls.map(([envelope]) => envelope.event)).toContainEqual(
+      expect.objectContaining({ type: "compaction_end", ok: false }),
     );
-    expect((runtime as any).fullEntries).toHaveLength(2);
-    expect((runtime as any).agent.state.messages.filter((message: any) => message.role !== "system")[0]).toEqual(
-      expect.objectContaining({ role: "compactionSummary" }),
-    );
-    expect(onEvent.mock.calls.map(([envelope]) => (envelope as any).event)).toContainEqual(
-      expect.objectContaining({
-        type: "compaction_end",
-        ok: true,
-        fallback: "retained_tail",
-      }),
-    );
-    expect(
-      onEvent.mock.calls.some(
-        ([envelope]) => (envelope as any).event.type === "error",
-      ),
-    ).toBe(false);
     await runtime.dispose();
   });
 
-  it("shrinks a terminal checkpoint tail when a new prompt leaves no history to summarize", async () => {
+  it("does not replace a terminal checkpoint when there is no history to summarize", async () => {
     const host = { call: vi.fn().mockResolvedValue(undefined) };
     const runtime = createRuntime({
       host,
@@ -9683,19 +10017,10 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     );
 
     await expect((runtime as any).runCompaction("threshold", false)).resolves.toBe(
-      true,
+      false,
     );
-
     expect(generateCompaction).not.toHaveBeenCalled();
-    expect(host.call).toHaveBeenCalledWith(
-      "session.appendCompaction",
-      expect.objectContaining({
-        compaction: expect.objectContaining({
-          details: expect.objectContaining({ fallback: "retained_tail" }),
-          summary: expect.stringContaining("The previous task summary."),
-        }),
-      }),
-    );
+    expect(host.call).not.toHaveBeenCalledWith("session.appendCompaction", expect.anything());
     await runtime.dispose();
   });
 
@@ -9757,10 +10082,6 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
   });
 
   it("keeps the carried summary when a fallback checkpoint is the terminal entry", async () => {
-    // The rebuild path (`fallbackPreparation`) carries the terminal summary
-    // into a smaller-tail checkpoint. When that terminal entry is itself a
-    // fallback, the notice must be stripped without losing the summary it
-    // carries, or the older context disappears for good (#224).
     const host = { call: vi.fn().mockResolvedValue(undefined) };
     const runtime = createRuntime({
       host,
@@ -9799,28 +10120,14 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const generateCompaction = vi.spyOn(runtime as any, "generateCompaction");
 
     await expect((runtime as any).runCompaction("threshold", false)).resolves.toBe(
-      true,
+      false,
     );
-
     expect(generateCompaction).not.toHaveBeenCalled();
-    expect(host.call).toHaveBeenCalledWith(
-      "session.appendCompaction",
-      expect.objectContaining({
-        compaction: expect.objectContaining({
-          details: expect.objectContaining({ fallback: "retained_tail" }),
-          summary: expect.stringContaining("The earlier task summary."),
-        }),
-      }),
-    );
+    expect(host.call).not.toHaveBeenCalledWith("session.appendCompaction", expect.anything());
     await runtime.dispose();
   });
 
-  it("shrinks the retained-tail fallback until it fits a calibrated budget (#2494)", async () => {
-    // A provider tokenizer that counts more tokens than the local estimate
-    // (CJK text, for one) teaches the calibration a ratio above 1. The
-    // fallback tail used to be sized by the raw estimate while the install
-    // check used the calibrated one, so every summary failure past the hard
-    // limit ended the turn with CONTEXT_COMPACTION_FAILED, on every retry.
+  it("stops a calibrated tool loop when the summary provider fails", async () => {
     const onEvent = vi.fn();
     const host = {
       call: vi.fn(async (method: string) => {
@@ -9884,10 +10191,10 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
 
       const events = onEvent.mock.calls.map(([envelope]) => (envelope as any).event);
       expect(events).toContainEqual(
-        expect.objectContaining({ type: "compaction_end", ok: true, fallback: "retained_tail" }),
+        expect.objectContaining({ type: "compaction_end", ok: false }),
       );
-      expect(events.filter((event) => event.type === "error")).toEqual([]);
-      expect(requests).toBe(13);
+      expect(events.some((event) => event.type === "error")).toBe(true);
+      expect(requests).toBeLessThan(13);
     } finally {
       await runtime.dispose();
     }
@@ -9905,7 +10212,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       return false;
     });
 
-    await expect((runtime as any).prepareNextTurn(nextTurn)).rejects.toThrow(
+    await expect(prepareRuntimeModelRequest(runtime, nextTurn)).rejects.toThrow(
       "CONTEXT_COMPACTION_FAILED: unable to create a checkpoint before the next model request: summary relay unavailable",
     );
     await runtime.dispose();
@@ -9947,7 +10254,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
     vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(false);
 
-    await expect((runtime as any).prepareNextTurn(nextTurn)).rejects.toThrow(
+    await expect(prepareRuntimeModelRequest(runtime, nextTurn)).rejects.toThrow(
       "CONTEXT_COMPACTION_FAILED",
     );
     await runtime.dispose();
@@ -9968,7 +10275,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
     const runCompaction = vi.spyOn(runtime as any, "runCompaction");
 
-    await expect((runtime as any).prepareNextTurn(nextTurn)).rejects.toThrow(
+    await expect(prepareRuntimeModelRequest(runtime, nextTurn)).rejects.toThrow(
       "CONTEXT_TOO_LARGE",
     );
     expect(runCompaction).not.toHaveBeenCalled();
@@ -10032,8 +10339,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const runtime = createRuntime({ onEvent });
     const agent = (runtime as any).agent;
     agent.prompt = vi.fn();
-    vi.spyOn(runtime as any, "automaticCompactionNeeded").mockReturnValue(true);
-    vi.spyOn(runtime as any, "automaticCompactionWouldExceedHardLimit").mockReturnValue(true);
+    vi.spyOn(runtime as any, "contextBudget").mockReturnValue({ tokens: 225_000, hardLimit: 224_000, requestHeadroom: 32_000 });
     vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(false);
 
     await runtime.prompt("oversized request", "user-preflight");
@@ -10076,7 +10382,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const runtime = createRuntime({ onEvent });
     const agent = (runtime as any).agent;
     agent.prompt = vi.fn();
-    vi.spyOn(runtime as any, "automaticCompactionNeeded").mockReturnValue(true);
+    vi.spyOn(runtime as any, "contextBudget").mockReturnValue({ tokens: 205_000, hardLimit: 224_000, requestHeadroom: 32_000 });
     let releaseCheckpoint!: () => void;
     let checkpointStarted!: () => void;
     const checkpointGate = new Promise<void>((resolve) => {
@@ -10352,7 +10658,7 @@ describe("DesktopAgentRuntime inline context compaction", () => {
     expect(generateCompaction).not.toHaveBeenCalled();
     expect(host.call).not.toHaveBeenCalled();
 
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
 
     expect(generateCompaction).toHaveBeenCalledOnce();
     expect(host.call).toHaveBeenCalledWith(
@@ -10432,7 +10738,7 @@ describe("DesktopAgentRuntime inline context compaction", () => {
       }),
     );
 
-    const pending = (runtime as any).prepareNextTurn(nextTurn);
+    const pending = prepareRuntimeModelRequest(runtime, nextTurn);
     await Promise.resolve();
 
     expect(runtime.getStatus().isRunning).toBe(true);
@@ -10461,7 +10767,7 @@ describe("DesktopAgentRuntime inline context compaction", () => {
     });
     const generateCompaction = vi.spyOn(runtime as any, "generateCompaction");
 
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
 
     expect(generateCompaction).not.toHaveBeenCalled();
     await runtime.dispose();
@@ -10488,7 +10794,7 @@ describe("DesktopAgentRuntime inline context compaction", () => {
     const prefix = { ...agent.state.messages[index], sections: { rules: "Keep checkpoint rules" } };
     agent.state.messages[index] = prefix as any;
 
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
 
     // The point of this family: the window is bought back without paying for a
     // summary, so no provider request is made at all.
@@ -10532,7 +10838,7 @@ describe("DesktopAgentRuntime inline context compaction", () => {
       summaryResult(),
     );
 
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
 
     expect(
       host.call.mock.calls.find(
@@ -11627,7 +11933,15 @@ describe("DesktopAgentRuntime subagents", () => {
     subagentRuns.deferred = true;
     subagentRuns.result = undefined;
     const onEvent = vi.fn();
-    const runtime = createRuntime({ subagents: [explorer], onEvent, thinkingLevel: "off" });
+    const projectPath = await mkdtemp(join(tmpdir(), "pi-wait-cache-prefix-"));
+    await mkdir(join(projectPath, ".pi"));
+    await writeFile(join(projectPath, ".pi", "APPEND_SYSTEM.md"), "Stable instructions for the wait fixture.");
+    // Match the startup snapshot that the replay guard re-reads before warming.
+    const runtime = createRuntime({
+      subagents: [explorer], onEvent, thinkingLevel: "off", projectPath,
+      projectInstructions: await loadInstructionChain(projectPath),
+      customSystemPrompt: await loadCustomSystemPrompt(projectPath),
+    });
     const models = (runtime as unknown as { models: Models }).models;
     let normalRequests = 0;
     const stream = vi.spyOn(models, "streamSimple").mockImplementation((_model, _context, options) => {
@@ -11643,6 +11957,7 @@ describe("DesktopAgentRuntime subagents", () => {
       const stopReason = content[0].type === "toolCall" && !refresh ? "toolUse" : "stop";
       const result = assistantMessage({ content, stopReason }) as AssistantMessage;
       result.usage.cacheRead = 2_048;
+      result.usage.totalTokens = result.usage.input + result.usage.output + result.usage.cacheRead;
       const events = createAssistantMessageEventStream();
       events.push({ type: "start", partial: result });
       events.push({ type: "done", reason: stopReason, message: result });
@@ -11667,7 +11982,9 @@ describe("DesktopAgentRuntime subagents", () => {
       });
       expect(subagentRuns.calls).toHaveLength(1);
       expect(onEvent.mock.calls.map(([event]) => event)).toEqual([
-        expect.objectContaining({ turnId: "active-turn", event: expect.objectContaining({ type: "usage" }) }),
+        expect.objectContaining({ turnId: "active-turn", event: expect.objectContaining({
+          type: "usage", usage: expect.objectContaining({ cacheReadTokens: 2_048 }),
+        }) }),
       ]);
 
       subagentRuns.resolveRun?.({ agentName: "explorer", status: "completed", report: "Fixture inspected.", turns: 1, toolCalls: 0 });
@@ -11681,6 +11998,7 @@ describe("DesktopAgentRuntime subagents", () => {
       await runtime.dispose();
       vi.useRealTimers();
       subagentRuns.deferred = false;
+      await rm(projectPath, { recursive: true, force: true });
     }
   });
 
@@ -14181,7 +14499,7 @@ describe("context estimate calibration", () => {
 });
 });
 
-describe("compaction fallback retention (#827)", () => {
+describe("compaction failure and legacy checkpoint compatibility (#827)", () => {
   function messageEntry(
     id: string,
     parentId: string | null,
@@ -14259,7 +14577,7 @@ describe("compaction fallback retention (#827)", () => {
     );
   }
 
-  it("keeps the real recent window when an automatic summary fails", async () => {
+  it("does not checkpoint an active tool exchange on summary failure", async () => {
     const host = { call: vi.fn().mockResolvedValue(undefined) };
     const runtime = createRuntime({ host });
     (runtime as any).fullEntries = [
@@ -14278,76 +14596,25 @@ describe("compaction fallback retention (#827)", () => {
 
     await expect(
       (runtime as any).runCompaction("threshold", false, "active_turn"),
-    ).resolves.toBe(true);
-
-    const checkpoint = appendedCheckpoint(host);
-    expect(checkpoint.details).toMatchObject({
-      fallback: "retained_tail",
-      failureCode: "CONTEXT_COMPACTION_FAILED",
-      failureReason: "summary_provider",
-      retainedTailMode: "active_turn",
-      retainedTailShape: "recent_window",
-      retainedTailCount: 5,
-    });
-    // The whole window survives, not the one latest user line: the earlier
-    // decision, the tool output, and the in-flight request all outlive the
-    // failed summary.
-    expect(checkpoint.retainedTail.map((message: any) => message.role)).toEqual([
-      "user",
-      "assistant",
-      "assistant",
-      "toolResult",
-      "user",
-    ]);
-    expect(checkpoint.summary).toContain(COMPACTION_FALLBACK_MARKER);
-    // A failed summary must not tell the model that one leftover user line is
-    // the source of truth for the whole continuation.
-    expect(checkpoint.summary).not.toContain("source of truth");
-
-    const replayed = replayedMessages(runtime);
-    expect(replayed.map((message: any) => message.role)).toEqual([
-      "compactionSummary",
-      "user",
-      "assistant",
-      "assistant",
-      "toolResult",
-      "user",
-    ]);
-    expect(
-      replayed
-        .filter((message: any) => message.role === "toolResult")
-        .map((message: any) => message.content[0].text),
-    ).toEqual(["CREATE TABLE projects (id TEXT)"]);
+    ).resolves.toBe(false);
+    expect(appendedCheckpoint(host)).toBeUndefined();
     await runtime.dispose();
   });
 
   it("restores the same window for a completed turn without inventing a request", async () => {
-    const host = { call: vi.fn().mockResolvedValue(undefined) };
-    const runtime = createRuntime({ host });
-    (runtime as any).fullEntries = [
-      messageEntry("user-1", null, userNote("start the migration", 1), 0),
-      messageEntry("assistant-1", "user-1", assistantNote("I mapped the schema.", 2), 1),
-      messageEntry("assistant-2", "assistant-1", toolStep(["tool-1"], 3), 2),
-      messageEntry(
-        "tool-1",
-        "assistant-2",
-        toolOutput("tool-1", "CREATE TABLE projects (id TEXT)", 4),
-        3,
-      ),
-      messageEntry(
-        "assistant-3",
-        "tool-1",
-        assistantNote("The migration is complete: 3 files changed.", 5),
-        4,
-      ),
-    ];
-    failingSummary(runtime);
-
-    await expect((runtime as any).runCompaction("threshold", false)).resolves.toBe(
-      true,
-    );
-
-    const checkpoint = appendedCheckpoint(host);
+    const runtime = createRuntime({
+      history: [{ id: "old", role: "user", status: "complete", content: "old", createdAt: "2026-08-01T00:00:00Z" }],
+      compaction: {
+        id: "legacy", throughMessageId: "old", createdAt: "2026-08-01T00:00:01Z", tokensBefore: 500,
+        summary: COMPACTION_FALLBACK_MARKER,
+        details: { fallback: "retained_tail", retainedTailMode: "completed_turn", retainedTailShape: "recent_window" },
+        retainedTail: [
+          userNote("start the migration", 1), assistantNote("I mapped the schema.", 2),
+          toolStep(["tool-1"], 3), toolOutput("tool-1", "CREATE TABLE projects (id TEXT)", 4),
+          assistantNote("The migration is complete: 3 files changed.", 5),
+        ],
+      },
+    });
     const replayed = replayedMessages(runtime);
     expect(replayed.map((message: any) => message.role)).toEqual([
       "compactionSummary",
@@ -14461,35 +14728,6 @@ describe("compaction fallback retention (#827)", () => {
     await runtime.dispose();
   });
 
-  it("records why a fallback had to run", async () => {
-    const host = { call: vi.fn().mockResolvedValue(undefined) };
-    const runtime = createRuntime({ host });
-    (runtime as any).fullEntries = [
-      messageEntry("user-1", null, userNote("continue the migration", 1), 0),
-    ];
-
-    await expect(
-      (runtime as any).recoverCompactionFailure(
-        (runtime as any).entriesWithCompaction(),
-        (runtime as any).contextBudget(
-          (runtime as any).liveSessionContext().messages,
-        ),
-        "threshold",
-        false,
-        undefined,
-        "Compaction summary input exceeds the safe model budget",
-        "active_turn",
-        "summary_budget",
-      ),
-    ).resolves.toBe(true);
-
-    expect(appendedCheckpoint(host).details).toMatchObject({
-      failureReason: "summary_budget",
-      retainedTailMode: "active_turn",
-      retainedTailShape: "recent_window",
-    });
-    await runtime.dispose();
-  });
 });
 
 describe("DesktopAgentRuntime loop context ownership (D620)", () => {
@@ -14738,7 +14976,7 @@ describe("DesktopAgentRuntime early context compaction", () => {
     vi.spyOn(runtime as any, "contextBudget").mockReturnValue(softBudget);
     const compact = vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(true);
 
-    await (runtime as any).prepareNextTurn({
+    await prepareRuntimeModelRequest(runtime, {
       context: { systemPrompt: "base", messages: [], tools: [] },
       newMessages: [],
     });
@@ -14769,7 +15007,7 @@ describe("DesktopAgentRuntime early context compaction", () => {
   });
 });
 
-  it("continues a soft-trigger preflight when compaction fails below the hard limit", async () => {
+  it("stops a soft-trigger preflight when compaction fails below the hard limit", async () => {
     const history: UiMessage[] = [
       {
         id: "old-user",
@@ -14799,7 +15037,7 @@ describe("DesktopAgentRuntime early context compaction", () => {
 
     await runtime.prompt("next user request");
 
-    expect(prompt).toHaveBeenCalledOnce();
+    expect(prompt).not.toHaveBeenCalled();
     await runtime.dispose();
   });
 

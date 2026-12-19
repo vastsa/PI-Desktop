@@ -15,16 +15,38 @@ function profile(stage, source = config) {
     base_url: source.base_url, api_style: source.api_style };
 }
 
+function mentionCommand(context) {
+  const opened = context.eventName === "issues";
+  const payload = context.payload ?? {};
+  const text = opened ? payload.issue?.body : payload.comment?.body ?? payload.review?.body;
+  const command = /(?:^|\s)@pi[\s\p{P}]+(help|refine|analyze|review)(?![\p{L}\p{M}\p{N}_])/iu.exec(text ?? "")?.[1].toLowerCase();
+  return opened && command !== "help" ? "analyze" : command;
+}
+
 function mentionStage(context) {
-  if (context.eventName === "issues") return "analysis";
-  const text = context.payload.comment?.body ?? context.payload.review?.body ?? "";
-  const command = /(?:^|\s)@pi\s+(refine|analyze|review)(?=\s|$)/i.exec(text)?.[1].toLowerCase();
-  if (command === "refine") return "refine";
+  const command = mentionCommand(context);
+  if (command === "help" || command === "refine") return command;
   return command ? "analysis" : "implementation";
+}
+
+// USD per million tokens from public models.dev list prices. cache_write falls
+// back to the input rate when the catalog has no separate write price.
+function pricing(model, source = config) {
+  const table = source.pricing;
+  if (!table || !Object.hasOwn(table, model)) return null;
+  const item = table[model];
+  const rates = ["input", "output", "cache_read"];
+  const valid = item && rates.every((key) => item[key] === undefined ||
+      (typeof item[key] === "number" && Number.isFinite(item[key]) && item[key] >= 0)) &&
+    (item.cache_write === undefined || (typeof item.cache_write === "number" && Number.isFinite(item.cache_write) && item.cache_write >= 0)) &&
+    [item.input, item.output].every((rate) => typeof rate === "number");
+  if (!valid) throw new Error("Invalid Pi pricing for " + model);
+  return { input: item.input, output: item.output, cache_read: item.cache_read ?? item.input,
+    cache_write: item.cache_write ?? item.input };
 }
 
 function select(core, stage) {
   for (const [key, value] of Object.entries(profile(stage))) core.setOutput(key, value);
 }
 
-module.exports = { profile, select, mentionStage };
+module.exports = { profile, pricing, select, mentionCommand, mentionStage };

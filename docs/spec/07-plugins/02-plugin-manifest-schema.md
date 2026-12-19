@@ -182,10 +182,40 @@ Slot names, props and the caps are in `packages/plugin-sdk/src/renderer.ts`
 (`PLUGIN_RENDERER_SLOTS`, `PLUGIN_RENDERER_ACTIONS`, `PLUGIN_SLOT_POSITIONS`),
 and a worked example is `examples/plugins/ui-slots-lab`.
 
+### 3.3 Host controls and optional renderer demand
+
+`contributes.uiSlots` is an optional array of up to 32 data-only controls.
+Each requires a unique `id` matching `[A-Za-z][A-Za-z0-9_-]{0,63}`, a `slot`
+(`userAction`, `assistantAction` or `composerControl`), `position` (`left` or
+`right`) and `title`. Optional `order` is an integer from -1000 to 1000. A
+title is nonblank text or exactly `{ en, "zh-CN" }`; each string is at most
+128 UTF-8 bytes without ASCII control characters. Choose at most one:
+
+- `command`: a button invoking a command in this plugin's `contributes.commands`.
+- `items`: a menu of 1–12 `{ title, command }` pairs with the same constraints.
+- `tone`: a badge (`neutral`, `success`, `warning` or `error`).
+
+With none of these fields the host displays text. Unknown fields, raw HTML
+fields and `builtin.` or `extension:` command targets are not supported. The plugin must
+register its own commands at runtime. No renderer module or permission is
+required for these controls.
+
+`contributes.rendererActivation` requires an authorized `renderer` and lists
+1–32 distinct `{ slot, key }` pairs. A key is nonblank text up to 128 UTF-8
+bytes without ASCII control characters. A `toolCard` key names a declared bare
+agent tool, a `blockRenderer` key is a lowercase `<pluginId>:<lang>` (suffix
+`[a-z0-9_-]+`), and a `composerTrigger` key is `@`, `#` or `/`. Any matching
+outlet can start the module. This is not a reservation: the first registered
+owner of an exclusive key still wins. Without the array, loading stays eager.
+`examples/plugins/code-review` pairs a host-rendered help command with `/`
+activation. The trigger key is the symbol; the provider filters `review`.
+
 ## 4. contributes
 
 ```ts
 type PluginContributes = {
+ uiSlots?: PluginUiSlot[];
+ rendererActivation?: PluginRendererActivation[];
  commands?: PluginCommandContrib[];
  agentTools?: PluginAgentToolContrib[];
  skills?: Array<string | PluginSkillContrib>; // relative paths, or metadata overrides
@@ -653,7 +683,9 @@ grant the permission only to code you trust. See
 `onCommand:demo.hello.say`. The current runtime eagerly loads enabled plugins
 at restore/enable/development-load time; it does not implement an activation-event
 scheduler. Do not rely on this field to defer initialization or constrain scope.
-Use the host's activation-scope control for project eligibility.
+Use the host's activation-scope control for project eligibility. Only the
+window module can opt into `contributes.rendererActivation` (§3.3); this does
+not delay the main entry or change what `activationEvents` means.
 
 `engines.piDesktop` is author compatibility metadata; the marketplace catalog
 also carries host-version constraints. A local directory passing `check` does

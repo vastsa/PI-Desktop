@@ -95,6 +95,7 @@ import {
   PLUGIN_COMPOSER_SUGGESTION_TTL_MAX_MS,
   type PluginSkillContrib,
   type PluginThemeVariableContrib,
+  type PluginToolExecContext,
 } from "@pi-desktop/plugin-sdk";
 import {
   isAllowedKeybinding,
@@ -188,19 +189,7 @@ export type RegisteredPluginTool = {
   planSafeActions?: readonly string[];
   execute: (
     args: unknown,
-    ctx?: {
-      sessionId?: string;
-      /**
-       * Runtime turn identity for this tool call. Matches the `turnId` the host
-       * reports through `session:turnEnded`, so a plugin can scope resources
-       * (overlays, caches, helper sessions) to one host turn.
-       */
-      turnId?: string;
-      signal?: AbortSignal;
-      mode?: "agent" | "plan" | "goal";
-      modelKey?: string;
-      thinkingLevel?: string;
-    },
+    ctx?: Omit<PluginToolExecContext, "log">,
   ) => Promise<unknown>;
 };
 
@@ -5713,6 +5702,7 @@ export class PluginRuntime {
         getCapabilities: async () => ({
           sessionUserMessagePersisted: loaded.permissions.has("session.observe"),
           composerSuggestionCandidates: true,
+          composerSessionSuggestions: true,
         }),
         getAppearance: async () =>
           this.services.getAppearance?.() ?? {
@@ -5960,8 +5950,7 @@ export class PluginRuntime {
          * One dismissible line in the placeholder layer of the composer the
          * user is looking at (`composer.suggest`, ADR 0333).
          */
-        suggest: async (input?: PluginComposerSuggestInput) =>
-          this.suggestComposer(loaded, input),
+        suggest: async (input?: PluginComposerSuggestInput) => this.suggestComposer(loaded, input),
         clearSuggestion: async (input?: PluginComposerClearSuggestionInput) =>
           this.clearComposerSuggestion(loaded, input),
         getSuggestionTarget: async (input: unknown) => {

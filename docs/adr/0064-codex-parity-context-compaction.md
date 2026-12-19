@@ -1,6 +1,8 @@
 # ADR 0064: Codex-parity context compaction
 
 - Status: Accepted (automatic trigger amended by D623 / issue #970)
+- Amended by: [Global context strategies](global-context-strategies.md) for
+  strategy selection, retained users and terminal failure handling.
 - Date: 2026-08-06
 - Amends: ADR 0061 / ADR 0030 / D158 / D200; amended by ADR 0136
 - Related: [08-meta/decisions-log](../spec/08-meta/decisions-log.md) (D203)
@@ -96,6 +98,6 @@ controls.
 The inline-only lifecycle is unchanged, and automatic compaction now starts at 90%
 of the derived safe budget from both new-prompt preflight and in-run turn-boundary
 checks, leaving a deterministic margin for estimator drift during the preceding
-turn. A failed soft-trigger compaction may proceed only while the context stays
-below `hardLimit`, and no settings, background work, host protocol, or storage
-semantics are added.
+turn. D623 originally allowed a failed soft trigger to proceed below `hardLimit`
+and added no settings. The global strategy amendment keeps the trigger but adds
+one selector and stops even below `hardLimit` if compression fails.

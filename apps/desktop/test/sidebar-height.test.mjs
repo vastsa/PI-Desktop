@@ -32,6 +32,7 @@ const inspectSidebar = async () => {
     pinned: pinned.clientHeight,
     recent: recent.clientHeight,
     recentCount: recent.querySelectorAll("[data-sidebar-session-row]").length,
+    projectCount: projects.querySelectorAll("[data-sidebar-session-row]").length,
     projectHeight: projects.clientHeight,
     project: pointFor('.sidebar-session-groups [data-sidebar-session-row="session-1"] .thread-item-main'),
     settings: pointFor('[data-nav="settings"]'),
@@ -92,17 +93,24 @@ app.whenReady().then(async () => {
   const inspect = () => evaluate(${JSON.stringify(`(${inspectSidebar})()`)});
   await win.loadFile(join(__dirname, "index.html"));
   await evaluate("window.sidebarProbe.then(() => true)");
-  assert.equal((await inspect()).recentCount, 7);
+  const initial = await inspect();
+  assert.equal(initial.recentCount, 10);
+  assert.equal(initial.projectCount, 10);
   await evaluate(${JSON.stringify('document.querySelector(\'[data-action="recent-sessions-load-more"]\').click()')});
   const loaded = await inspect();
-  assert.equal(loaded.recentCount, 17);
+  assert.equal(loaded.recentCount, initial.recentCount * 2);
   assert.ok(loaded.project, JSON.stringify(loaded));
+  await evaluate("document.querySelector('.sidebar-session-groups .sidebar-load-more').click()");
+  assert.equal((await inspect()).projectCount, 199);
+  const paints = await evaluate("window.sidebarProbe.then(probe => [probe.select('session-1'), probe.select('session-2'), probe.run('session-3', true), probe.run('session-3', false)])");
+  assert.ok(paints.every(count => count > 0 && count <= 8), 'Selection and task status must not repaint the list: ' + paints);
+  console.log(JSON.stringify({ rowLabelUpdates: paints }));
 
   const compactZoom = win.getContentSize()[1] / 490;
   wc.setZoomFactor(compactZoom);
   const compact = await inspect();
   assert.ok(Math.abs(compact.viewport - 490) <= 1, JSON.stringify(compact));
-  assert.equal(compact.recentCount, 17);
+  assert.equal(compact.recentCount, loaded.recentCount);
   assert.ok(compact.project, "Project row clipped: " + JSON.stringify(compact));
   assert.ok(compact.recent < loaded.recent, JSON.stringify(compact));
   assert.ok(compact.settings, JSON.stringify(compact));

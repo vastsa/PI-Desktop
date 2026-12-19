@@ -403,6 +403,10 @@ function buildApi() {
               description: tool.description,
               risk: tool.risk,
               schema: tool.schema,
+              // The broker validates this list against the schema action
+              // enum (ADR 0211); dropping it here hides every declared
+              // plan-safe action from Plan and Goal.
+              planSafeActions: tool.planSafeActions,
             },
           ]);
         } catch (error) {

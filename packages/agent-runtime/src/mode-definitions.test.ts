@@ -7,7 +7,7 @@ import {
   parseStrictModeYaml,
   type UserModeDocument,
 } from "./mode-definitions.js";
-import { AGENT_MODE_SYSTEM_PROMPT, GOAL_WORK_STAGE_PROMPT, PLAN_MODE_SYSTEM_PROMPT } from "./mode-prompts.js";
+import { AGENT_MODE_SYSTEM_PROMPT, GOAL_WORK_STAGE_PROMPT, PLAN_MODE_SYSTEM_PROMPT, PTC_MODE_SYSTEM_PROMPT } from "./mode-prompts.js";
 
 function userDocument(dirName: string, source: string, templates: Record<string, string> = {}): UserModeDocument {
   return { dirName, filePath: `/home/user/.pi/modes/${dirName}/mode.md`, source, templates };
@@ -57,10 +57,12 @@ describe("loadModeDefinitions", () => {
     expect(result.diagnostics).toEqual([]);
     expect(result.catalog.map((entry) => [entry.id, entry.source, entry.staged, entry.available])).toEqual([
       ["agent", "builtin", false, true],
+      ["ptc", "builtin", false, true],
       ["plan", "builtin", false, true],
       ["goal", "builtin", true, true],
     ]);
-    const [agent, plan, goal] = result.definitions;
+    const [agent, ptc, plan, goal] = result.definitions;
+    expect(ptc).toMatchObject({ id: "ptc", permission: "agent", prompt: PTC_MODE_SYSTEM_PROMPT, stages: [] });
     expect(agent).toMatchObject({ id: "agent", permission: "agent", prompt: AGENT_MODE_SYSTEM_PROMPT, stages: [] });
     expect(plan).toMatchObject({ id: "plan", permission: "contract", prompt: PLAN_MODE_SYSTEM_PROMPT, stages: [] });
     expect(goal).toMatchObject({
@@ -89,8 +91,8 @@ describe("loadModeDefinitions", () => {
       ],
     });
 
-    expect(result.catalog.map((entry) => entry.id)).toEqual(["agent", "plan", "goal", "reviewer", "release"]);
-    expect(result.catalog[3]).toEqual({
+    expect(result.catalog.map((entry) => entry.id)).toEqual(["agent", "ptc", "plan", "goal", "reviewer", "release"]);
+    expect(result.catalog[4]).toEqual({
       id: "reviewer",
       label: "Reviewer",
       description: "Review without changing anything",
@@ -125,7 +127,7 @@ describe("loadModeDefinitions", () => {
       ],
     });
 
-    expect(result.definitions.map((definition) => definition.id)).toEqual(["agent", "plan", "goal", "reviewer"]);
+    expect(result.definitions.map((definition) => definition.id)).toEqual(["agent", "ptc", "plan", "goal", "reviewer"]);
     expect(result.catalog.find((entry) => entry.id === "broken")).toMatchObject({ available: false, source: "user" });
     expect(result.catalog.find((entry) => entry.id === "missing-template")).toMatchObject({ available: false });
     const broken = result.diagnostics.find((diagnostic) => diagnostic.modeId === "broken");
@@ -144,6 +146,31 @@ describe("loadModeDefinitions", () => {
     ]);
   });
 
+  it.each([
+    ["agent", "permission: agent"],
+    ["contract", "permission: contract"],
+    ["staged", "stages:\n  review:\n    permission: contract"],
+  ])("keeps an old %s ptc document separate until it is renamed", (_kind, fields) => {
+    const source = `---\nname: ptc\n${fields}\n---\nOld instructions.\nbuiltinOverride: ptc`;
+    const result = loadModeDefinitions({ userDocuments: [userDocument("ptc", source)] });
+    expect(result.definitions.find(mode => mode.id === "ptc")).toEqual(builtinModeDefinition("ptc"));
+    expect(result.catalog.find(mode => mode.id === "ptc" && mode.source === "builtin")?.customized).toBeUndefined();
+    expect(result.catalog.find(mode => mode.reserved)).toMatchObject({ id: "ptc", source: "user", available: false });
+    expect(result.diagnostics[0]?.errors[0]).toMatch(/rename.*folder.*name/i);
+    const renamed = loadModeDefinitions({ userDocuments: [userDocument("old-ptc", source.replace("name: ptc", "name: old-ptc"))] });
+    expect(renamed.diagnostics).toEqual([]);
+    expect(renamed.definitions.find(mode => mode.id === "old-ptc")?.prompt).toContain("Old instructions.");
+  });
+
+  it("only accepts an explicit PTC override that keeps the builtin shape", () => {
+    const source = builtinModeSource("ptc")!;
+    expect(source).toContain("builtinOverride: ptc");
+    const invalid = source.replace("permission: agent", "permission: contract");
+    const result = loadModeDefinitions({ userDocuments: [userDocument("ptc", invalid)] });
+    expect(result.diagnostics[0]?.errors[0]).toMatch(/permission/);
+    expect(result.definitions.find(mode => mode.id === "ptc")).toEqual(builtinModeDefinition("ptc"));
+  });
+
   it("lets a document in a builtin's folder override it, keeping its shape", () => {
     const goal = builtinModeSource("goal")!.replace("maxTurns: 20", "maxTurns: 50");
     const result = loadModeDefinitions({
@@ -155,17 +182,19 @@ describe("loadModeDefinitions", () => {
 
     expect(result.definitions.map((definition) => [definition.id, definition.source])).toEqual([
       ["agent", "builtin"],
+      ["ptc", "builtin"],
       ["plan", "user"],
       ["goal", "user"],
     ]);
-    expect(result.definitions[1].prompt).toBe("Plan my way.");
-    expect(result.definitions[2].budget).toEqual({ maxTurns: 50, maxTokens: null });
-    expect(result.catalog.slice(0, 3)).toEqual([
+    expect(result.definitions[2].prompt).toBe("Plan my way.");
+    expect(result.definitions[3].budget).toEqual({ maxTurns: 50, maxTokens: null });
+    expect(result.catalog.slice(0, 4)).toEqual([
       expect.not.objectContaining({ customized: true }),
+      expect.objectContaining({ id: "ptc", source: "builtin" }),
       expect.objectContaining({ id: "plan", source: "builtin", customized: true, available: true, label: "My plan", filePath: "/home/user/.pi/modes/plan/mode.md" }),
       expect.objectContaining({ id: "goal", source: "builtin", customized: true, available: true, staged: true, filePath: "/home/user/.pi/modes/goal/mode.md" }),
     ]);
-    expect(result.catalog).toHaveLength(3);
+    expect(result.catalog).toHaveLength(4);
     expect(result.diagnostics).toEqual([]);
   });
 
@@ -181,11 +210,12 @@ describe("loadModeDefinitions", () => {
 
     expect(result.definitions.map((definition) => [definition.id, definition.source])).toEqual([
       ["agent", "builtin"],
+      ["ptc", "builtin"],
       ["plan", "builtin"],
       ["goal", "builtin"],
     ]);
     expect(result.definitions[0].permission).toBe("agent");
-    expect(result.definitions[2].budget.maxTurns).toBe(20);
+    expect(result.definitions[3].budget.maxTurns).toBe(20);
     for (const id of ["agent", "plan", "goal"]) {
       expect(result.catalog.find((entry) => entry.id === id && entry.source === "builtin")).toMatchObject({
         available: true,
@@ -220,7 +250,7 @@ describe("loadModeDefinitions", () => {
 
     const many = Array.from({ length: MAX_USER_MODES + 1 }, (_, index) => userDocument(`mode-${index}`, "Body\n"));
     const capped = loadModeDefinitions({ userDocuments: many });
-    expect(capped.definitions).toHaveLength(3 + MAX_USER_MODES);
+    expect(capped.definitions).toHaveLength(4 + MAX_USER_MODES);
     expect(capped.catalog.at(-1)).toMatchObject({ id: `mode-${MAX_USER_MODES}`, available: false });
   });
 

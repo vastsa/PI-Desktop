@@ -4,6 +4,7 @@
 - Date: 2026-08-11
 - Amends: D189
 - Related: D212
+- Model/thinking staging amended by [Desktop request-boundary model switching](desktop-request-boundary-model-switching.md); mode/permission staging and stopped throughput remain unchanged.
 
 ## Context
 

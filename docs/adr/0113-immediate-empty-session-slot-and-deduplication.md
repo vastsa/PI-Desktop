@@ -5,6 +5,7 @@
 - **Supersedes:** ADR 0084 / D220
 - **Related:** D088 · D093 · D305
 - **Amended by:** ADR 0154 (first-frame empty reveal; reuse without a blocking list refresh)
+- **Amended by:** ADR 0351 (an unsent New Task follows a project switch)
 
 ## Context
 

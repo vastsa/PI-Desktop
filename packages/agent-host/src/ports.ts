@@ -1,4 +1,5 @@
 import type {
+  BuiltinMode,
   AgentPromptAttachment,
   AskToolResolution,
   VoiceOrigin,
@@ -144,7 +145,7 @@ export type SessionSummary = {
   workspaceLabel?: string;
   /** Private session-root identity used only for final local admission checks. */
   workspaceIdentity?: string | null;
-  mode: "agent" | "plan" | "goal";
+  mode: BuiltinMode;
   permissionMode: RacpPermissionMode;
   planningState?: RacpPlanningState;
   createdAt: string;

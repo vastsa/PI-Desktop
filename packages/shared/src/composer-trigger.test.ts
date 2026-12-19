@@ -374,9 +374,10 @@ describe("agent mentions (ADR 0346)", () => {
     expect(findSkillMentions(text, new Map([["skill:review", "review"]])).map(m => m.id)).toEqual(["review"]);
   });
 
-  it("keeps the file serialization byte-for-byte unchanged", () => {
+  it("separates inline file chips from adjoining words without doubling whitespace", () => {
     const file = { path: "src/a.ts", kind: "file", token: "\ue011" };
-    expect(serializeInlineComposerFileReferences("see\ue011now", [file])).toBe("see@src/a.ts now");
+    expect(serializeInlineComposerFileReferences("see\ue011now", [file])).toBe("see @src/a.ts now");
+    expect(serializeInlineComposerFileReferences("see \ue011 now", [file])).toBe("see @src/a.ts now");
   });
 
   it("prompts a Task call and keeps the addressed body", () => {

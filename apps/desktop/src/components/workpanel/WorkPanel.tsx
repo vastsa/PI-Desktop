@@ -28,19 +28,19 @@ import {
 } from "../../lib/work-panel-tabs";
 import { workPanelViews, type PluginViewMeta } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
-import { pluginViewIcon, pluginViewInitial } from "../../lib/plugin-view-icons";
+import { pluginViewIcon, pluginViewInitial, workPanelLauncherIcon } from "../../lib/plugin-view-icons";
 import { useAppStore } from "../../stores/app-store";
 import type { WorkPanelTab } from "../../stores/app-store";
-import { cx } from "../ui";
+import { Button, cx, TooltipButton } from "../ui";
 import {
   ContextMenu,
   useContextMenu,
   type ContextMenuItem,
 } from "../ContextMenu";
-import { TooltipButton } from "../ui";
 import type { IconProps } from "../icons";
 import {
   IconBot,
+  IconChevronRight,
   IconClose,
   IconDiff,
   IconFileText,
@@ -56,6 +56,7 @@ import { SubagentTranscriptTab } from "./SubagentTranscriptTab";
 import {
   MAIN_PANE_MIN_WIDTH,
   WORK_PANEL_COMPACT_MIN_WIDTH,
+  WORK_PANEL_MIN_WIDTH,
   clampWorkPanelWidth,
   workPanelGestureMinimum,
   workPanelLayout,
@@ -106,7 +107,6 @@ type WorkPanelTool = {
   label: string;
   icon: ComponentType<IconProps> | null;
   initial?: string;
-  description?: string;
   shortcut?: string;
 };
 
@@ -143,26 +143,21 @@ function workPanelTools(
       icon: IconDiff,
     },
     ...pluginViews.map((view) => {
-      const Icon = pluginViewIcon(view.icon);
+      const Icon = workPanelLauncherIcon(view.icon);
       return {
         id: view.ref,
         tab: pluginWorkPanelTab(view.pluginId, view.viewId),
         label: view.title,
         icon: Icon,
         ...(Icon ? {} : { initial: pluginViewInitial(view.title) }),
-        description: view.pluginName,
       };
     }),
   ];
 }
 
-function ToolIcon({ item, size = 15 }: { item: WorkPanelTool; size?: number }) {
-  if (item.icon) return <item.icon size={size} />;
-  return (
-    <span className="work-panel-view-initial" aria-hidden>
-      {item.initial}
-    </span>
-  );
+function ToolIcon({ item }: { item: WorkPanelTool }) {
+  if (item.icon) return <item.icon size={18} />;
+  return <span className="work-panel-view-initial">{item.initial}</span>;
 }
 
 export function WorkPanel(props: Parameters<typeof LocalWorkPanel>[0]) {
@@ -899,6 +894,7 @@ function LocalWorkPanel({
     width: renderPanelWidth,
     maxWidth: layout.maxPanelWidth,
     "--work-panel-width": `${renderPanelWidth}px`,
+    "--work-panel-min-width": `${WORK_PANEL_MIN_WIDTH}px`,
   } as CSSProperties;
 
   return (
@@ -1159,16 +1155,16 @@ function LocalWorkPanel({
               }
             >
               <div className="work-panel-launcher">
-                <div className="work-panel-launcher-title">{t("panel.new.title")}</div>
                 <div
                   className="work-panel-launcher-list"
                   role="group"
                   aria-label={t("panel.toolsAndPanels")}
                 >
                   {tools.map((item) => (
-                    <button
+                    <Button
                       key={item.id}
                       type="button"
+                      variant="ghost"
                       className="work-panel-launcher-row"
                       data-work-panel-launcher-item={item.id}
                       onClick={() =>
@@ -1183,7 +1179,8 @@ function LocalWorkPanel({
                       </span>
                       <span className="work-panel-launcher-label">{item.label}</span>
                       {item.shortcut ? <kbd>{item.shortcut}</kbd> : null}
-                    </button>
+                      <IconChevronRight className="work-panel-launcher-chevron" size={14} aria-hidden />
+                    </Button>
                   ))}
                 </div>
               </div>

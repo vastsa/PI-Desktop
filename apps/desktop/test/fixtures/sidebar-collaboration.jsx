@@ -35,8 +35,13 @@ const list = { sessions: [
 const scoped = { id: "fixture.team", enabled: true, sessionCollaborationSidebar: true, scope: { mode: "projects", projects: [project] } };
 const ok = (data) => ({ ok: true, data });
 let reads = 0, delayNext = false, rejectNext = false, finishRead;
+const listeners = new Set();
 window.piDesktop = {
-  platform: document.documentElement.dataset.platform, channels: IPC, on: () => () => {},
+  platform: document.documentElement.dataset.platform, channels: IPC,
+  on(channel, listener) {
+    if (channel === IPC.event.sessionsChanged) listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
   async invoke(channel, payload) {
     if (channel === IPC.invoke.sessionCollaborationList) {
       reads++;
@@ -45,7 +50,7 @@ window.piDesktop = {
         await new Promise((resolve) => { finishRead = resolve; });
       }
       if (rejectNext) { rejectNext = false; throw new Error("Fixture list unavailable"); }
-      return ok(list);
+      return ok(structuredClone(list));
     }
     if (channel === IPC.invoke.sessionGet) {
       const s = sessions.find((item) => item.id === payload.id);
@@ -86,7 +91,7 @@ function checkOrdinary(r) {
   check(r && r.querySelectorAll("button").length === 2 && main(r) && more(r), "Flat rows must only have their normal actions");
   check(marker(r).content === "none", "Ordinary row has a creator marker");
 }
-const refresh = () => set({ sessions: [...useAppStore.getState().sessions] });
+const refresh = (reason = "session.collaboration") => listeners.forEach(listener => listener({ reason }));
 
 async function flat() {
   await i18n.use(initReactI18next).init({ lng: "en", resources: { en: { translation: catalogs.en } } });
@@ -108,6 +113,22 @@ async function flat() {
 async function grouped() {
   set({ plugins: [scoped] });
   await waitFor(() => creator("parent", projectList()), "Opt-in did not group the project");
+  const initialReads = reads;
+  set({ sessions: sessions.map(session => ({ ...session, updatedAt: new Date().toISOString() })) });
+  refresh("plugin.session.rename");
+  set({ sessions });
+  set({ runningSessions: { otherWorker: true } });
+  set({ runningSessions: {} });
+  await settle();
+  check(reads === initialReads, "Ordinary catalog updates must not refetch collaboration data");
+  const worker = list.sessions.find(item => item.sessionId === "failed");
+  set({ runningSessions: { failed: true } });
+  worker.status = "completed";
+  set({ runningSessions: {} });
+  await waitFor(() => count("failed")?.textContent === "1", "A settled worker kept its old failure");
+  worker.status = "failed";
+  refresh();
+  await waitFor(() => count("failed")?.textContent === "2", "Collaboration status without a session edit was lost");
   check(!creator("otherParent") && !creator("tempParent"), "Grouping leaked into another scope");
   check(creator("parent", recent()) && !row("waiting", recent()), "Recent must group the full eligible family before paging");
   const g = creator("parent", projectList()), parent = parentRow(), disclosure = toggle();
@@ -258,6 +279,7 @@ async function interact() {
   click(count("failed")); await waitFor(picker, "Expected an open picker before unload");
   const beforeDisable = reads;
   set({ plugins: [] }); finishRead(); await settle(); refresh(); await settle();
+  check(listeners.size === 0, "Disabled collaboration left an event subscription behind");
   check(reads === beforeDisable && !creator("parent") && row("idle", projectList()), "An old reply regrouped disabled rows or disabling issued a read");
   check(!picker() && !$(".sidebar-collaboration-toggle"), "Unload left orphaned controls");
   checkOrdinary(parentRow()); checkOrdinary(row("waiting", projectList()));

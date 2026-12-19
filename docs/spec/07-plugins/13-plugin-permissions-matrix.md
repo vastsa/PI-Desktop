@@ -73,6 +73,11 @@ update that adds permissions (§5).
 
 ## 2A. A permission is the switch; the manifest carries the range
 
+`contributes.uiSlots` does not grant `renderer.extension`: the host draws
+bounded data and can invoke only an eligible command of the declaring plugin.
+`contributes.rendererActivation` changes timing, never the required grant,
+project scope, renderer action allowlist or plugin call allowlist.
+
 Two capabilities are too coarse to be answered by a name alone, so the name says
 whether the plugin may act and a manifest field says how far. Both fields are
 enforced by the host, shown to the user next to the permissions, and validated at
