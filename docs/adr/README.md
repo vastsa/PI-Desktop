@@ -26,6 +26,7 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
+| async-background-task-and-subagent-scheduling | [Decoupled asynchronous background Bash tasks and cross-turn subagents](async-background-task-and-subagent-scheduling.md) | Accepted |
 | desktop-request-boundary-model-switching | [Desktop model selection at request boundaries](desktop-request-boundary-model-switching.md) | Accepted |
 | lan-webui-code-pairing | [A one-time code pairs a LAN WebUI device directly](lan-webui-code-pairing.md) | Accepted |
 | lan-webui-project-access | [Device confirmation grants access to all local LAN WebUI projects](lan-webui-project-access.md) | Superseded |
