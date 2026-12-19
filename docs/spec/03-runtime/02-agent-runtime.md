@@ -569,7 +569,9 @@ For every pi loop turn:
 1. pi emits and awaits `turn_end` after the assistant message and all tool
    results for that turn are complete
 2. PI-Desktop rebuilds the context from the full transcript plus the newest
-   valid checkpoint and estimates the next request budget
+   valid checkpoint and estimates the next request budget. The estimate also
+   accounts for instruction and tool-schema history as projected for the
+   selected adapter, including chronological updates when it retains them.
 3. below 90% of `hardLimit`, and with no pending model request, the next turn
    proceeds unchanged (a budget reminder may be added to that request)
 4. at or above the 90% trigger, or when the model called `new_context`,
