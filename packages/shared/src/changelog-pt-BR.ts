@@ -2,6 +2,19 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
+    version: "0.25.1",
+    date: "2026-12-20",
+    highlights: [
+      "Tarefas Bash em segundo plano e subagentes continuam funcionando entre turnos sem bloquear o turno atual, e seus resultados retornam automaticamente em um novo turno.",
+      "Ao reescrever uma conversa, se não for possível confirmar que o trabalho em segundo plano parou, a reescrita agora falha com um erro em vez de truncar o histórico enquanto resultados ainda podem chegar.",
+      "Os controles de Parar de Task, subagentes e tarefas em segundo plano compartilham um único estado de ocupado no TaskDock, nas visualizações de detalhes e no compositor, e os avisos de falha ao parar permanecem na conversa de origem.",
+      "Os cartões de contexto da sessão alternam de sessão mais rápido, redimensionam com menos saltos, abrem automaticamente só quando chega contexto novo e suavizam mudanças de layout.",
+      "O Gerenciador de arquivos incluído ganha encaixe na barra lateral esquerda ou direita e visualizações de Markdown.",
+      "O uso do computador no Windows reconhece janelas elevadas pelo nível de integridade: janelas do mesmo nível funcionam, enquanto janelas com integridade maior e campos de senha continuam protegidos.",
+      "A compactação automática agora considera atualizações previstas de mensagens do sistema e esquemas de ferramentas antes de decidir compactar, evitando solicitações grandes demais.",
+    ],
+  },
+  {
     version: "0.25.0",
     date: "2026-12-19",
     highlights: [
