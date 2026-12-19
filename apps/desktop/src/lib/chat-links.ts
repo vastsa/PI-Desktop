@@ -18,6 +18,7 @@
  */
 
 import { formatSessionLink, parseSessionLinkToken } from "@pi-desktop/shared";
+import type { Data, Processor } from "unified";
 import {
   CHAT_LINK_SCAN_LIMITS,
   createChatLinkScanBudget,
@@ -123,7 +124,7 @@ function normalizeMarkdownFilePath(url: string): string {
   // renderer and sanitizer; the anchor decodes this back before file lookup.
   const decoded = safeDecodeUri(url);
   if (parseFileRef(decoded) && parseFileRefPosition(decoded)) return encodeURIComponent(decoded);
-  if (!/^[A-Za-z]:[\\/]/.test(decoded)) return url;
+  if (!/^[A-Za-z]:[\\/]/.test(decoded) && !decoded.startsWith("\\\\")) return url;
   if (!parseFileRef(decoded)) {
     // A link destination is an explicit reference (the same rule
     // markdownLinkFileTarget applies): keep a drive-anchored path even when it
@@ -595,6 +596,9 @@ export function linkifyMdastTree(
   }
 }
 
+type MarkdownExtension = Exclude<NonNullable<Data["fromMarkdownExtensions"]>[number], unknown[]>;
+type MarkdownHandler = NonNullable<MarkdownExtension["exit"]>[string];
+
 /**
  * unified attacher for the chat file-link pass. `ReactMarkdown` / unified
  * call the plugin with options at freeze time and expect a transformer
@@ -605,7 +609,41 @@ export function remarkChatFileLinks(
   root?: string | null,
   baseDir?: string | null,
 ) {
-  return function remarkChatFileLinksPlugin() {
+  return function remarkChatFileLinksPlugin(this: Processor) {
+    const extensions = this.data("fromMarkdownExtensions") ?? [];
+    let windowsPath = false;
+    const enterDestination: MarkdownHandler = function (token) {
+      windowsPath = this.stack[this.stack.length - 1].type !== "image" &&
+        /^(?:[A-Za-z]:\\(?!\\)|\\\\[^\\])/.test(this.sliceSerialize(token));
+      this.buffer();
+    };
+    const exitDestination: MarkdownHandler = function () {
+      const url = this.resume();
+      const node = this.stack[this.stack.length - 1];
+      if (node.type === "link" || node.type === "definition" || node.type === "image") node.url = url;
+      windowsPath = false;
+    };
+    extensions.push({
+      enter: {
+        resourceDestinationString: enterDestination,
+        definitionDestinationString: enterDestination,
+      },
+      exit: {
+        resourceDestinationString: exitDestination,
+        definitionDestinationString: exitDestination,
+        characterEscapeValue(token) {
+          const node = this.stack[this.stack.length - 1];
+          // Keep native separators while letting Markdown decode entities and doubled slashes.
+          if (
+            windowsPath &&
+            node.type === "text" &&
+            (this.sliceSerialize(token) !== "\\" || node.value === "")
+          ) node.value += "\\";
+          this.config.exit.data.call(this, token);
+        },
+      },
+    });
+    this.data("fromMarkdownExtensions", extensions);
     return (tree: MdastNode) => {
       linkifyMdastTree(tree, root, baseDir);
     };
