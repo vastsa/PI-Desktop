@@ -8,6 +8,7 @@ import type { Result, SessionSummary, UiMessage } from "@pi-desktop/shared";
 import { SessionPane } from "../../apps/desktop/src/components/SessionPane";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import { getTranscriptReadingPosition } from "../../apps/desktop/src/lib/transcript-reading-position";
+import { HISTORY_REVEAL_THRESHOLD_PX } from "../../apps/desktop/src/lib/transcript-scroll";
 
 const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 async function until(predicate: () => boolean, label: string) {
@@ -476,12 +477,21 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
     {
       const firstRead = reads.length;
       const pages: { cursor: number; drift: number; mounted: number }[] = [];
+      const inFlightScrollPx = 100;
       for (let page = 0; page < 3; page++) {
         // Cached window expansion may precede the physical read. Each attempt
         // is a new upward gesture, never an observer-driven idle drain.
         for (let attempt = 0; pending.length === 0 && attempt < 12; attempt++) {
-          const mounted = begin(scroller().clientHeight * 2);
+          const el = scroller();
+          const before = el.scrollTop;
+          // A previous page can leave the reader inside the prefetch band.
+          // Retargeting the same absolute offset would no longer scroll up.
+          const target = Math.max(HISTORY_REVEAL_THRESHOLD_PX + inFlightScrollPx + 2,
+            Math.min(el.clientHeight * 2, before - el.clientHeight / 2));
+          const mounted = begin(target);
           mounted.stop();
+          assert(el.scrollTop < before && el.scrollTop > HISTORY_REVEAL_THRESHOLD_PX,
+            `continuous prefetch gesture did not scroll up outside the reveal edge: page=${page + 1}, before=${before}, after=${el.scrollTop}`);
           await frame();
           await until(() => pending.length > 0 || !busy(), "cached expansion did not settle");
           let previousGeometry = "";
@@ -495,16 +505,17 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
             return stableFrames >= 3 && !busy();
           }, "cached expansion geometry did not stabilize");
         }
-        assert(pending.length === 1, "continuous history lost single-flight paging");
-        const anchor = begin(scroller().clientHeight * 2);
+        assert(pending.length === 1,
+          `continuous history lost single-flight paging: page=${page + 1}, pending=${pending.length}, reads=${reads.slice(firstRead)}`);
+        const anchor = begin(scroller().scrollTop);
         try {
           await frame(); await frame();
           const before = anchor.measure();
           const el = scroller();
-          el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -100 }));
-          el.scrollTo({ top: el.scrollTop - 100, behavior: "instant" });
+          el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -inFlightScrollPx }));
+          el.scrollTo({ top: el.scrollTop - inFlightScrollPx, behavior: "instant" });
           await frame(); await frame();
-          assert(Math.abs(anchor.measure() - before - 100) <= 2, "continuous read swallowed movement");
+          assert(Math.abs(anchor.measure() - before - inFlightScrollPx) <= 2, "continuous read swallowed movement");
           const offset = anchor.measure();
           await finish();
           const drift = Math.abs(anchor.measure() - offset);

@@ -52,17 +52,34 @@ export function useTranscriptReadingPosition({
     }
     wasVisibleRef.current = visible;
   }, [pinnedRef, sessionId, visible]);
+  const rememberTimerRef = useRef<number | null>(null);
+  const clearRememberTimer = useCallback(() => {
+    if (rememberTimerRef.current !== null) {
+      window.clearTimeout(rememberTimerRef.current);
+      rememberTimerRef.current = null;
+    }
+  }, []);
   const cancel = useCallback(() => {
+    clearRememberTimer();
     pendingRef.current = undefined;
     requestRef.current?.abort();
-  }, []);
+  }, [clearRememberTimer]);
   const remember = useCallback(() => {
+    clearRememberTimer();
     const scroller = scrollRef.current;
     const content = contentRef.current;
     if (!sessionId || !visible || !scroller || !content || pendingRef.current) return;
     const position = captureTranscriptReadingPosition(scroller, content, pinnedRef.current, windowSize);
     if (position) sessionReadingState(sessionId).position = position;
-  }, [contentRef, pinnedRef, scrollRef, sessionId, visible, windowSize]);
+  }, [clearRememberTimer, contentRef, pinnedRef, scrollRef, sessionId, visible, windowSize]);
+  const scheduleRemember = useCallback(() => {
+    if (!sessionId || !visible || pendingRef.current) return;
+    clearRememberTimer();
+    rememberTimerRef.current = window.setTimeout(() => {
+      rememberTimerRef.current = null;
+      callbacks.current.remember();
+    }, 120);
+  }, [clearRememberTimer, sessionId, visible]);
   const callbacks = useRef({ remember, onMissing });
   callbacks.current = { remember, onMissing };
 
@@ -136,8 +153,13 @@ export function useTranscriptReadingPosition({
     const observer = content && typeof ResizeObserver !== "undefined" ? new ResizeObserver(remember) : null;
     if (content) observer?.observe(content);
     remember();
-    return () => observer?.disconnect();
+    return () => {
+      observer?.disconnect();
+      if (rememberTimerRef.current !== null) {
+        remember();
+      }
+    };
   }, [contentRef, remember, visible]);
 
-  return { initialPosition, pendingRef, remember, cancel };
+  return { initialPosition, pendingRef, remember, scheduleRemember, cancel };
 }

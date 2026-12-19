@@ -3,7 +3,7 @@ function assert(value: unknown, message: string): asserts value {
 }
 
 /** Exercise the real owner's listeners; synthetic inputs have no default move. */
-export function probeScrollInputOwnership(scroller: HTMLElement) {
+export function probeScrollInputOwnership(scroller: HTMLElement, startNavigation?: () => void) {
   const controls = document.createElement("div");
   controls.style.cssText = "position:absolute;width:100px;height:100px";
   const button = document.createElement("button");
@@ -46,11 +46,14 @@ export function probeScrollInputOwnership(scroller: HTMLElement) {
     for (const scenario of cases) {
       // Explicit reader input releases any held disclosure before navigation.
       scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1 }));
-      scroller.scrollTo({ top: 120, behavior: "instant" });
+      // Keep the transcript above its hard reveal edge so the application
+      // starts a browser animation rather than a direct history read.
+      scroller.scrollTo({ top: startNavigation ? 250 : 120, behavior: "instant" });
       scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
       const top = scroller.scrollTop;
       assert(top > 1, `${scenario.name}: fixture has no scroll range`);
-      scroller.scrollTo({ top: 0, behavior: "smooth" });
+      if (startNavigation) startNavigation();
+      else scroller.scrollTo({ top: 0, behavior: "smooth" });
       cancellations = 0;
       observingInput = true;
       scenario.target.dispatchEvent(scenario.event());
