@@ -6,8 +6,8 @@
  */
 export const SIDEBAR_RECENT_LAYOUT_KEY = "pi.desktop.sidebarRecentSessions";
 
-/** Ten compact 28px rows, their nine 1px gaps and the 2px label inset. */
-export const RECENT_LIST_HEIGHT_DEFAULT = 291;
+/** Five compact 28px rows, their four 1px gaps and the 2px label inset. */
+export const RECENT_LIST_HEIGHT_DEFAULT = 146;
 /** Two rows stay visible so the handle never swallows the list. */
 export const RECENT_LIST_HEIGHT_MIN = 59;
 /** The surrounding flex layout still shrinks the list to fit the sidebar. */

@@ -365,9 +365,9 @@
 }
 
 .sidebar-session-group-body.standalone {
-  /* The user-dragged height arrives inline; this is the ten-row default:
-     28px rows, nine 1px gaps and the 2px label inset. */
-  max-height: 291px;
+  /* The user-dragged height arrives inline; this is the five-row default:
+     28px rows, four 1px gaps and the 2px label inset. */
+  max-height: 146px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
@@ -407,8 +407,8 @@
   max-height: none;
 }
 
-/* The drag handle under the Recent list: a 9px hit band around a hairline
-   that also separates Recent from the projects below. */
+/* The drag handle under the Recent list: a 9px hit band whose hairline and
+   grip appear only on hover, focus or while dragging. */
 .sidebar-recent-resizer {
   position: relative;
   height: 9px;
@@ -436,7 +436,8 @@
   top: 4px;
   width: 100%;
   height: 1px;
-  background: var(--ds-border-subtle);
+  background: color-mix(in oklab, var(--ds-accent) 45%, transparent);
+  opacity: 0;
 }
 
 /* Grip pill, revealed on hover, focus and while dragging. */
@@ -451,7 +452,7 @@
 .sidebar-recent-resizer:hover::before,
 .sidebar-recent-resizer:focus-visible::before,
 :root[data-sidebar-recent-resizing] .sidebar-recent-resizer::before {
-  background: color-mix(in oklab, var(--ds-accent) 45%, transparent);
+  opacity: 1;
 }
 
 .sidebar-recent-resizer:hover::after,

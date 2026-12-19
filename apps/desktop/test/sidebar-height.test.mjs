@@ -160,12 +160,12 @@ app.whenReady().then(async () => {
   const beforeDrag = (await inspect()).recent;
   const press = { x: handle.x, y: handle.y, button: "left", clickCount: 1 };
   wc.sendInputEvent({ type: "mouseDown", ...press });
-  for (const dy of [-30, -60, -87]) {
+  for (const dy of [-20, -40, -58]) {
     wc.sendInputEvent({ type: "mouseMove", x: handle.x, y: handle.y + dy, button: "left", modifiers: ["leftButtonDown"] });
   }
-  wc.sendInputEvent({ type: "mouseUp", ...press, y: handle.y - 87 });
+  wc.sendInputEvent({ type: "mouseUp", ...press, y: handle.y - 58 });
   const dragged = await inspect();
-  assert.ok(Math.abs(beforeDrag - 87 - dragged.recent) <= 2, JSON.stringify({ beforeDrag, after: dragged.recent }));
+  assert.ok(Math.abs(beforeDrag - 58 - dragged.recent) <= 2, JSON.stringify({ beforeDrag, after: dragged.recent }));
   const stored = await evaluate("JSON.parse(localStorage.getItem('pi.desktop.sidebarRecentSessions'))");
   assert.ok(Math.abs(stored.height - dragged.recent) <= 2, JSON.stringify(stored));
   await win.reload();
