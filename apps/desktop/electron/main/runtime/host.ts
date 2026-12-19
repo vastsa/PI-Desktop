@@ -377,6 +377,16 @@ export function createHostRuntime({
       // The session's durable goal (issue #1995): the composer's goal bar reads
       // this push, so a change made by a turn or a resumption reaches the page.
       sendToRenderer(IPC.event.goalsChanged, params);
+    } else if (method === "task.changed") {
+      const payload = params as { sessionId?: string; task?: import("@pi-desktop/shared").SessionTaskSlot } | undefined;
+      sendToRenderer(IPC.event.sessionTaskChanged, params);
+      if (payload?.sessionId && payload.task) {
+        emitAgentEvent({
+          sessionId: payload.sessionId,
+          ts: Date.now(),
+          event: { type: "session_task_changed", task: payload.task },
+        });
+      }
     } else if (method === "todos.changed") {
       sendToRenderer(IPC.event.todosChanged, params);
     } else if (method === "configSync.changed") {

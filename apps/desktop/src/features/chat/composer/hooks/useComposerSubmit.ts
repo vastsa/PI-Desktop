@@ -35,6 +35,8 @@ type UseComposerSubmitOptions = {
   /** This session's follow-ups; the steer shortcut promotes the first one. */
   queuedPrompts: readonly QueuedPrompt[];
   showToast: AppState["showToast"];
+  /** Convert bare `/plan` or `/goal` into the fixed row-1 col-1 task chip. */
+  onActivateTaskChip?: (taskKind: "plan" | "goal", override?: { value: string; cursor: number }) => void;
   /** Record an accepted submission for ArrowUp recall. */
   recordHistory?: (snapshot: ComposerDraftSnapshot, sessionId: string) => void;
   draft: Pick<
@@ -72,6 +74,7 @@ export function useComposerSubmit({
   sendQueuedNow,
   queuedPrompts,
   showToast,
+  onActivateTaskChip,
   recordHistory,
   draft,
 }: UseComposerSubmitOptions): ComposerSubmitController {
@@ -131,26 +134,42 @@ export function useComposerSubmit({
       if (dispatch.action === "dispatch") {
         const command = dispatch.command;
         const commandBody = dispatch.body;
-        const isModeCommand =
-          command.id === "builtin.mode.agent" ||
-          command.id === "builtin.mode.ptc" ||
-          command.id === "builtin.mode.plan" ||
-          command.id === "builtin.mode.goal";
-        if (isModeCommand && commandBody) {
+        const isTaskSlashCommand =
+          command.id === "builtin.task.plan" || command.id === "builtin.task.goal";
+        if (isTaskSlashCommand && !commandBody && onActivateTaskChip) {
+          onActivateTaskChip(command.id === "builtin.task.goal" ? "goal" : "plan", {
+            value: "",
+            cursor: 0,
+          });
+          return;
+        }
+        if (isTaskSlashCommand && commandBody) {
           try {
-            await runPaletteCommand(command.id);
+            const taskKind = command.id === "builtin.task.goal" ? "goal" : "plan";
             const visibleDraft = rawText.trim();
             const visibleCommandEnd = visibleDraft.search(/\s/);
             const visibleCommandBody =
               visibleCommandEnd === -1
                 ? ""
                 : visibleDraft.slice(visibleCommandEnd).trim();
+            const baseSnapshot = draft.draftSnapshot(visibleCommandBody);
+            const taskSnapshot: ComposerDraftSnapshot = {
+              ...baseSnapshot,
+              fileReferences: [
+                {
+                  path: taskKind,
+                  name: taskKind === "goal" ? t("settings.modeGoal") : t("settings.modePlan"),
+                  kind: "task",
+                },
+                ...baseSnapshot.fileReferences.filter((ref) => ref.kind !== "task"),
+              ],
+            };
             const accepted = await sendPrompt(
               serializeInlineComposerFileReferences(
                 visibleCommandBody,
                 activeFileReferences,
               ),
-              draft.draftSnapshot(visibleCommandBody),
+              taskSnapshot,
               activeSessionId ?? undefined,
               captureAcceptedSession,
             );

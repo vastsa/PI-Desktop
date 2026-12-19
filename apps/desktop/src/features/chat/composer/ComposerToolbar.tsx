@@ -3,14 +3,19 @@ import type { Dispatch, SetStateAction } from "react";
 import type { TFunction } from "i18next";
 import {
   keybindingDisplayParts,
+  type ExpertBaseModePolicy,
   type Mode,
   type PermissionMode,
+  type SessionExpertBinding,
   type ShortcutPlatform,
   type SessionThinkingLevel,
   type PluginComposerTransformMeta,
 } from "@pi-desktop/shared";
 import { type AppState, useAppStore } from "../../../stores/app-store";
 import { ComposerModePicker } from "./ComposerModePicker";
+import { ComposerPlusMenu } from "./ComposerPlusMenu";
+import { ComposerExpertPicker } from "../../experts/ComposerExpertPicker";
+import { useExpertsStore } from "../../experts/experts-store";
 import { modeErrorMessage } from "../../modes/mode-run-model";
 import { ComposerPermissionPicker } from "./ComposerPermissionPicker";
 import { ContextUsageInspector } from "../../../components/ContextUsageInspector";
@@ -18,11 +23,11 @@ import { ComposerControlSlots } from "./ComposerControlSlots";
 import { TooltipButton } from "../../../components/ui";
 import {
   IconArrowUp,
-  IconPlus,
   IconSparkles,
   IconStop,
   IconUndo2,
 } from "../../../components/icons";
+import type { ComposerTaskKind } from "./task-chip";
 import { LiveVoiceControls } from "../../voice/live/LiveVoiceControls";
 import { ComputerUseIndicator } from "../../computer-use/ComputerUseIndicator";
 import { ComposerModelPicker } from "./ComposerModelPicker";
@@ -39,6 +44,10 @@ export type ComposerToolbarProps = {
   modelId?: string;
   thinkingLevel: SessionThinkingLevel;
   composerPermissionMode: Exclude<PermissionMode, "inherit">;
+  plusOpen: boolean;
+  setPlusOpen: Dispatch<SetStateAction<boolean>>;
+  activeTaskKind: ComposerTaskKind | null;
+  onToggleTaskChip: (taskKind: ComposerTaskKind) => void;
   modeOpen: boolean;
   setModeOpen: Dispatch<SetStateAction<boolean>>;
   permissionOpen: boolean;
@@ -72,6 +81,10 @@ export type ComposerToolbarProps = {
   submit: () => Promise<void>;
   workSessionId?: string;
   workSessionLabel?: string;
+  boundExpert?: SessionExpertBinding | null;
+  allowedBaseModes?: ExpertBaseModePolicy | null;
+  projectPath?: string | null;
+  remoteWorkspace?: boolean;
 };
 
 /** Composer controls: mode, permission, model, plugin actions, and send/stop. */
@@ -83,6 +96,10 @@ export function ComposerToolbar({
   modelId,
   thinkingLevel,
   composerPermissionMode,
+  plusOpen,
+  setPlusOpen,
+  activeTaskKind,
+  onToggleTaskChip,
   modeOpen,
   setModeOpen,
   permissionOpen,
@@ -114,27 +131,35 @@ export function ComposerToolbar({
   abort,
   submit,
   workSessionId,
+  boundExpert,
+  allowedBaseModes,
+  projectPath,
+  remoteWorkspace,
 }: ComposerToolbarProps) {
   const platform = (window.piDesktop?.platform ?? "darwin") as ShortcutPlatform;
   const steeringShortcut = keybindingDisplayParts("Alt+Enter", platform).join("+");
   return (
     <div className="composer-toolbar">
       <div className="composer-left">
-        <div className="composer-plus">
-          <TooltipButton
-            type="button"
-            className="icon-btn icon-btn-square"
-            tooltip={t("chat.addFiles")}
-            ariaLabel={t("chat.addFiles")}
-            disabled={controlsBlocked || pasting || !attachmentsAllowed}
-            onClick={() => {
-              setPermissionOpen(false);
-              void pickAndAttach();
-            }}
-          >
-            <IconPlus size={15} aria-hidden="true" />
-          </TooltipButton>
-        </div>
+        <ComposerPlusMenu
+          t={t}
+          open={plusOpen}
+          setOpen={setPlusOpen}
+          controlsBlocked={controlsBlocked}
+          attachmentsAllowed={attachmentsAllowed}
+          pasting={pasting}
+          sessionId={workSessionId}
+          projectPath={projectPath}
+          remoteWorkspace={remoteWorkspace}
+          activeTaskKind={activeTaskKind}
+          onCloseOtherMenus={() => {
+            modelMenu.setOpen(false);
+            setModeOpen(false);
+            setPermissionOpen(false);
+          }}
+          onUploadFiles={pickAndAttach}
+          onToggleTaskChip={onToggleTaskChip}
+        />
         {localToolsAllowed ? <LiveVoiceControls t={t} workSessionId={workSessionId} /> : null}
         {localToolsAllowed ? (
           <ComputerUseIndicator sessionId={workSessionId ?? null} abort={abort} />
@@ -145,12 +170,17 @@ export function ComposerToolbar({
           planningLive={planningLive}
           open={modeOpen}
           setOpen={setModeOpen}
-          controlsBlocked={controlsBlocked}
+          controlsBlocked={controlsBlocked || runActive}
+          allowedBaseModes={allowedBaseModes}
           onCloseOtherMenus={() => {
             modelMenu.setOpen(false);
+            setPlusOpen(false);
             setPermissionOpen(false);
           }}
           onSelect={async (next) => {
+            if (!workSessionId) {
+              useExpertsStore.getState().setDraftBaseMode(next);
+            }
             try {
               await configureActiveSession({
                 mode: next,
@@ -159,7 +189,6 @@ export function ComposerToolbar({
                 thinkingLevel,
               });
             } catch (error) {
-              // MODE_RUN_ACTIVE / MODE_NOT_FOUND are named, not shown raw.
               showToast(modeErrorMessage(t, error), {
                 variant: "error",
               });
@@ -172,6 +201,7 @@ export function ComposerToolbar({
           controlsBlocked={controlsBlocked}
           onCloseOtherMenus={() => {
             modelMenu.setOpen(false);
+            setPlusOpen(false);
             setModeOpen(false);
           }}
           onSelect={async (candidate) => {
@@ -189,6 +219,14 @@ export function ComposerToolbar({
                   });
                 }
           }} />
+        <ComposerExpertPicker
+          t={t}
+          sessionId={workSessionId}
+          boundExpert={boundExpert}
+          projectPath={projectPath}
+          remoteWorkspace={remoteWorkspace}
+          controlsBlocked={controlsBlocked}
+        />
         {localToolsAllowed ? <ComposerControlSlots side="left" /> : null}
       </div>
 
@@ -206,7 +244,10 @@ export function ComposerToolbar({
           selectedProviderId={providerId}
           selectedModelId={modelId}
           controlsBlocked={controlsBlocked}
-          onCloseOtherMenus={() => setPermissionOpen(false)}
+          onCloseOtherMenus={() => {
+            setPlusOpen(false);
+            setPermissionOpen(false);
+          }}
           onOpenModelSettings={() => useAppStore.getState().setSettingsTab("agent")}
         />
         {composerTransforms.map((transform) => {

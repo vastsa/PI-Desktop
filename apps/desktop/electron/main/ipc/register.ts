@@ -23,6 +23,8 @@ import { registerPluginLauncherIpc } from "./plugin-launcher-ipc";
 import { registerComputerIpc } from "./computer-ipc";
 import { registerJevIpc } from "./jev-ipc";
 import { registerModesIpc } from "./modes-ipc";
+import { registerExpertsIpc } from "./experts-ipc";
+import type { ExpertServices } from "../experts";
 import type { ModeServices } from "../runtime/mode-services";
 import { createModeSkillRuntime } from "../runtime/mode-skills";
 import { registerProviderIpc } from "./provider-ipc";
@@ -90,6 +92,7 @@ export type RegisterIpcDependencies = {
   completionNoticeTurns: Set<string>;
   /** Mode definition catalog and staged run coordination (ADR mode-definitions). */
   modeServices: ModeServices;
+  expertServices?: ExpertServices;
   liveCallService?: LiveCallService;
   liveVoiceWidget?: LiveVoiceWidget;
   restartForStorage: () => void;
@@ -321,6 +324,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     forgetTranscriptRewriteHistory,
     stripWinLongPrefix,
     modeCatalog: dependencies.modeServices.catalog,
+    getExpertServices: () => dependencies.expertServices ?? null,
     onSessionDeleted: (sessionId) => {
       pluginViews.closeContext({ sessionId });
       getAgentHostBridge()?.agentHost.forgetSession(sessionId);
@@ -391,6 +395,14 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     // the OS, and the path is the one the catalog derived for that mode id.
     openPath: (path) => shell.openPath(stripWinLongPrefix(path)),
   });
+  if (dependencies.expertServices) {
+    registerExpertsIpc({
+      registrar,
+      getHost,
+      registry: dependencies.expertServices.registry,
+      confirmations: dependencies.expertServices.confirmations,
+    });
+  }
   registerComputerIpc({ registrar, getHost, publishGrant: publishComputerGrant });
   registerWorktreeIpc({
     registrar,
@@ -517,6 +529,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     composerCommandService,
     loadComposerTemplatesCached,
     modeRuns: dependencies.modeServices.runs,
+    expertServices: dependencies.expertServices,
   });
 
   registerPluginIpc({

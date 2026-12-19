@@ -2,6 +2,7 @@ import { forgetTranscriptReadingState } from "../../lib/transcript-reading-posit
 import i18n from "i18next";
 import type { ProjectWorkspace } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { useExpertsStore } from "../../features/experts/experts-store";
 import { isRemoteSession } from "../../lib/remote-session-safety";
 import {
   rememberProject,
@@ -303,6 +304,9 @@ export function createProjectSlice({
       if (!runtime.navigationIntentIsCurrent(intent)) return null;
       if (switchesVisibleProject && !preserveConversation) {
         get().resetWorkPanelContext();
+        if (useExpertsStore.getState().draft.active) {
+          useExpertsStore.getState().setDraftScope({ kind: "project", projectPath: workspace.path });
+        }
       }
 
       set((state) => {
@@ -450,7 +454,12 @@ export function createProjectSlice({
         opts?.carryUnsentDraft !== false &&
         (await carryUnsentDraftSession({ get, set, runtime }, null));
       if (!runtime.navigationIntentIsCurrent(intent)) return;
-      if (!preserveConversation) get().resetWorkPanelContext();
+      if (!preserveConversation) {
+        get().resetWorkPanelContext();
+        if (useExpertsStore.getState().draft.active) {
+          useExpertsStore.getState().setDraftScope({ kind: "temporary" });
+        }
+      }
       set({
         workspace: null,
         activeProjectPath: undefined,

@@ -2,7 +2,8 @@ import i18n from "i18next";
 import { api } from "./api";
 import { useAppStore } from "../stores/app-store";
 import { toggleSessionFastMode } from "./fast-mode-command";
-import { trustedExtensionCommandName, type Mode } from "@pi-desktop/shared";
+import { expertsApi } from "../features/experts/experts-api";
+import { trustedExtensionCommandName } from "@pi-desktop/shared";
 
 /**
  * First-party command execution shared by the command palette and the
@@ -21,27 +22,49 @@ export async function runPaletteCommand(commandId: string): Promise<void> {
     case "builtin.session.fast":
       await toggleSessionFastMode();
       break;
-    case "builtin.mode.agent":
-    case "builtin.mode.ptc":
-    case "builtin.mode.plan":
-    case "builtin.mode.goal": {
-      const mode: Mode = commandId.slice("builtin.mode.".length);
+    case "builtin.task.plan": {
       const activeSession = store.activeSessionId
         ? store.sessions.find((session) => session.id === store.activeSessionId)
         : undefined;
       if (activeSession) {
+        if (typeof window !== "undefined" && window.piDesktop) {
+          await expertsApi.enterPlan(activeSession.id);
+        }
         await store.configureActiveSession({
-          mode,
+          mode: "plan",
           providerId: activeSession.providerId,
           modelId: activeSession.modelId,
           thinkingLevel: activeSession.thinkingLevel,
         });
-      } else if (store.settings) {
-        // Keep the command useful from the empty home, where no session has
-        // been created yet. The next session will inherit this default.
-        const next = { ...store.settings, defaultMode: mode };
-        await api.setSettings(next);
-        useAppStore.setState({ settings: next });
+      } else {
+        // Unsent Draft: set draft task intent so first send enters Plan atomically.
+        useAppStore.setState((s) => ({
+          draftConfiguration: { ...(s.draftConfiguration ?? {}), mode: "plan" },
+        }));
+      }
+      break;
+    }
+    case "builtin.task.goal": {
+      const activeSession = store.activeSessionId
+        ? store.sessions.find((session) => session.id === store.activeSessionId)
+        : undefined;
+      if (activeSession) {
+        // Mutual exclusion check against active Plan / active or paused Goal (D5).
+        if (activeSession.task?.kind === "plan" || activeSession.mode === "plan") {
+          throw Object.assign(new Error(i18n.t("errors.TASK_SLOT_OCCUPIED")), {
+            errorCode: "TASK_SLOT_OCCUPIED",
+          });
+        }
+        await store.configureActiveSession({
+          mode: "goal",
+          providerId: activeSession.providerId,
+          modelId: activeSession.modelId,
+          thinkingLevel: activeSession.thinkingLevel,
+        });
+      } else {
+        useAppStore.setState((s) => ({
+          draftConfiguration: { ...(s.draftConfiguration ?? {}), mode: "goal" },
+        }));
       }
       break;
     }

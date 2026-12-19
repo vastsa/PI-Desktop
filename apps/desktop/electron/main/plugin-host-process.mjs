@@ -25,6 +25,7 @@ import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseContextCardItems } from "@pi-desktop/plugin-sdk";
+import { clearLoadedExpertModules, handleExpertParentCall } from "./experts/plugin-expert-host.mjs";
 
 const parentPort = process.parentPort;
 
@@ -822,24 +823,33 @@ async function handleParentCall(method, payload, invocationId, callId) {
         release();
       }
     }
+    case "expert.activate":
+    case "expert.deactivate":
+    case "expert.executeTool":
+    case "expert.beforeTurnFinish": {
+      const controller = new AbortController();
+      parentCallControllers.set(callId, controller);
+      const release = () => parentCallControllers.delete(callId);
+      controller.signal.addEventListener("abort", release, { once: true });
+      try {
+        return await handleExpertParentCall({ method, payload, pluginPath, pluginModule, callBroker: call, signal: controller.signal });
+      } finally {
+        release();
+      }
+    }
     case "lifecycle.unload": {
+      clearLoadedExpertModules();
       for (const id of invocations.keys()) cancelInvocation(id, "Plugin unloaded");
       for (const [id, controller] of parentCallControllers) {
         controller.abort(toolAbortedError("Plugin unloaded"));
         parentCallControllers.delete(id);
       }
-      // Best effort: a throwing onUnload must not block teardown.
       try {
         if (pluginModule?.onUnload) await pluginModule.onUnload();
       } catch (error) {
         log("warn", `onUnload failed: ${error?.message ?? error}`);
       }
-      commands.clear();
-      tools.clear();
-      speechHandles.clear();
-      services.clear();
-      busHandlers.clear();
-      eventListeners.clear();
+      commands.clear(); tools.clear(); speechHandles.clear(); services.clear(); busHandlers.clear(); eventListeners.clear();
       return { ok: true };
     }
     default: {
@@ -855,11 +865,7 @@ function onHostMessage(handler) {
   else process.on("message", handler);
 }
 
-// Parent liveness. node:child_process emits `disconnect` when the parent side
-// goes away, but Electron's pinned parent-port (utilityProcess) only closes its
-// connector without any JavaScript-visible event: there we keep a ping/pong
-// round-trip going and exit when the parent stops answering. Either way the
-// host must not outlive the parent that owns it.
+// Parent liveness keepalive (utilityProcess parent-port or child_process disconnect).
 if (parentPort) {
   const heartbeat = setInterval(() => {
     missedPings += 1;
@@ -936,16 +942,9 @@ onHostMessage((message) => {
   }
 });
 
-// A misbehaving plugin must not take down its own host process silently, and it
-// can never take down the app: the broker owns teardown decisions. Diagnostics
-// go through the guarded channel, so a broken transport can never re-enter
-// these handlers recursively.
+// Keep diagnostics bounded without crashing the parent process.
 process.on("uncaughtException", (error) => {
-  try {
-    log("error", `uncaught exception: ${error?.stack || error}`);
-  } catch {
-    // Reporting failed; survive to keep the transport diagnostics bounded.
-  }
+  try { log("error", `uncaught exception: ${error?.stack || error}`); } catch {}
 });
 process.on("unhandledRejection", (reason) => {
   try {

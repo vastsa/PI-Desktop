@@ -202,19 +202,15 @@ test("editing a queued prompt needs an empty composer and restores its draft", (
   assert.doesNotMatch(queueSlice, /text: item\.content/);
 });
 
-test("new task persists or reuses an empty session and keeps the run flag scoped", () => {
+test("new task enters an unsent in-memory draft without creating an empty session row", () => {
   const newSession = sessionSlice.match(
     /newSession: async [\s\S]*?\n    forkSession: async/,
   )?.[0] ?? "";
   assert.ok(newSession.length > 0, "newSession implementation not found");
-  assert.match(newSession, /latestSessionInScope/);
-  assert.match(newSession, /sessionIsReusableEmpty/);
-  assert.match(newSession, /persistSessionAndSelect/);
-  assert.match(newSession, /pendingNewSessionRequests/);
-  assert.doesNotMatch(newSession, /refreshSessions/);
-  // A newly selected empty session uses its own run state, so a turn still
-  // streaming in the previous session cannot leave it stuck on the stop
-  // button.
+  assert.match(newSession, /openDraft\(/);
+  assert.match(newSession, /activeSessionId: undefined/);
+  assert.match(newSession, /isRunning: false/);
+  assert.doesNotMatch(newSession, /api\.createSession/);
   assert.match(
     sessionCoordination,
     /async function persistSessionAndSelect[\s\S]*?\n    return sessionId;\n  }\n/,
@@ -281,16 +277,16 @@ test("send clears the composer before the round trip and restores a rejected dra
   assert.match(restore, /setCursor\(restored\.text\.length\);/);
 });
 
-test("mode slash prefixes send the trailing prompt and retain failed drafts", () => {
+test("task slash prefixes send the trailing prompt and retain failed drafts", () => {
   const submit = submitHook.match(
     /const submit = async \(steering = false\) => \{[\s\S]*?\n  \};/,
   )?.[0] ?? "";
   assert.ok(submit.length > 0, "composer submit implementation not found");
   assert.match(submit, /const commandBody =/);
-  assert.match(submit, /const isModeCommand =/);
+  assert.match(submit, /const isTaskSlashCommand =/);
   assert.match(
     submit,
-    /if \(isModeCommand && commandBody\)[\s\S]*?await runPaletteCommand\(command\.id\);[\s\S]*?const accepted = await sendPrompt\([\s\S]*?draft\.draftSnapshot\(visibleCommandBody\)[\s\S]*?if \(accepted\) draft\.clearDraftForKey\(submittedDraftKey, submittedDraftRevision, submittedDraft\);/,
+    /if \(isTaskSlashCommand && commandBody\)[\s\S]*?const accepted = await sendPrompt\([\s\S]*?taskSnapshot[\s\S]*?if \(accepted\) draft\.clearDraftForKey\(submittedDraftKey, submittedDraftRevision, submittedDraft\);/,
   );
   assert.match(
     submit,

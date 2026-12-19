@@ -421,41 +421,19 @@ export type PluginHostServices = {
   fetch?: PluginFetchTransport;
   /** The reviewed desktop operation controller shared with MCP. */
   desktopControl?: McpControlController;
-  /**
-   * Blocking, native consent for a plugin-originated dangerous desktop
-   * operation (session delete, permission-mode change, tool approval). The
-   * controller's `confirm` flag is only the caller's acknowledgement; the
-   * user decides here. Without this service every dangerous operation from a
-   * plugin is refused, which is the safe default for a headless host.
-   */
+  /** Blocking consent for plugin-originated desktop-control operations. */
   confirmDesktopControl?: (
     request: PluginDesktopConsentRequest,
   ) => Promise<boolean | PluginDesktopConsentAnswer>;
   audit?: (entry: Record<string, unknown>) => void;
-  /**
-   * Blocking, native consent for a file access the manifest did not declare.
-   * Without it every out-of-scope access is refused, which is the safe default
-   * for a headless host.
-   */
+  /** Blocking consent for out-of-scope file access. */
   confirmFsAccess?: (request: PluginFsConsentRequest) => Promise<PluginFsConsentAnswer>;
-  /**
-   * Move a path to the OS trash. Deletion is the one file operation that is
-   * recoverable if we route it here, so the host supplies the trash rather than
-   * the runtime calling `rm` — no quarantine copy of the user's data anywhere.
-   */
+  /** Move a path to the OS trash. */
   trashItem?: (fullPath: string) => Promise<void>;
-  /**
-   * Native directory picker backing the `userSelected` root: unlimited reach,
-   * zero standing power, because the user points at the directory themselves.
-   */
-  pickDirectory?: (request: {
-    pluginId: string;
-    pluginName: string;
-  }) => Promise<string | null>;
-  /**
-   * Absolute paths refused under every root, scope and grant — the app's own
-   * data directory above all, which holds provider keys and the session store.
-   */
+  /** Native directory picker backing the `userSelected` root. */
+  pickDirectory?: (request: { pluginId: string; pluginName: string }) => Promise<string | null>;
+  /** Controlled per-session Expert state broker (`experts.state.*`). */
+  handleExpertStateCall?: (pluginId: string, api: string, args: unknown[]) => Promise<unknown>;
   protectedPaths?: () => readonly string[];
   /** Overrides the forked host-process entry; tests point this at the source file. */
   hostEntry?: string;
@@ -895,7 +873,7 @@ type PendingCall = {
   timer: ReturnType<typeof setTimeout>;
 };
 
-type LoadedPlugin = {
+export type LoadedPlugin = {
   manifest: PluginManifest;
   runtimeId: string;
   path: string;
@@ -1955,6 +1933,20 @@ export class PluginRuntime {
       });
   }
 
+  callExpertMethod(
+    pluginId: string,
+    method: "expert.activate" | "expert.deactivate" | "expert.executeTool" | "expert.beforeTurnFinish",
+    payload: Record<string, unknown>,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const plugin = this.loaded.get(pluginId);
+    if (!plugin || !plugin.ready || plugin.disposing || !plugin.child) {
+      throw apiError("EXPERT_UNAVAILABLE", `Expert plugin is not loaded: ${pluginId}`);
+    }
+    return this.sendToChild(plugin, { t: "call", method, payload }, timeoutMs, signal);
+  }
+
   /** Fixed process hooks only; never consult the command or panel bridges. */
   callContextCard(plugin: LoadedPlugin, input: PluginContextCardInput | PluginContextCardActionInput, signal?: AbortSignal) {
     if (!plugin.ready || plugin.disposing || this.loaded.get(plugin.manifest.id) !== plugin || !plugin.permissions.has("ui.contextCards")) {
@@ -2847,6 +2839,10 @@ export class PluginRuntime {
       void this.toolInvocations.run(loaded, message.invocationId, async () => {
         if (this.loaded.get(loaded.manifest.id) !== loaded) { throw apiError("PLUGIN_UNLOADED", "Plugin host process is no longer active"); }
         if (message.api === "ui.refreshContextCard") return this.services.refreshContextCard?.(loaded, message.args?.[0], message.args?.[1]);
+        if (typeof message.api === "string" && message.api.startsWith("experts.state.")) {
+          if (!this.services.handleExpertStateCall) throw apiError("UNSUPPORTED", "Expert state API unavailable");
+          return this.services.handleExpertStateCall(loaded.manifest.id, message.api, message.args ?? []);
+        }
         return this.dispatchHostCall(loaded, String(message.api ?? ""), message.args ?? []);
       })
         .then((value) =>

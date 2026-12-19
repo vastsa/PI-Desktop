@@ -32,6 +32,7 @@ import type { RuntimeState } from "./context";
 import type { FinishTurn } from "./plans";
 import { formatSkillToolContent, type LoadedSkillDocument } from "../skill-document";
 import { currentSystemProxyRelayUrl } from "../network-proxy";
+import type { ExpertServices } from "../experts";
 
 export type SidecarRuntimeDependencies = {
   runtimeState: RuntimeState;
@@ -82,6 +83,8 @@ export type SidecarRuntimeDependencies = {
   computerCursorOverlay: Pick<ComputerCursorOverlay, "apply">;
   /** Push the live computer-use grant to the renderer's indicator. */
   publishComputerGrant: (grant: ComputerGrantView | null) => void;
+  /** Session Expert runtime bridge, skill loader, and confirmation broker. */
+  getExpertServices?: () => ExpertServices | undefined;
 };
 
 export function createSidecarRuntime({
@@ -118,6 +121,7 @@ export function createSidecarRuntime({
   currentNetworkProxy,
   computerCursorOverlay,
   publishComputerGrant,
+  getExpertServices,
 }: SidecarRuntimeDependencies): {
   emitAgentEvent: (envelope: AgentEventEnvelope) => void;
   wireSidecar: (sidecar: AgentSidecar) => void;
@@ -128,6 +132,9 @@ export function createSidecarRuntime({
     // the current turn's state in Agent Host or the renderer. Persistence is a
     // separate call, so dropping it here still archives it as history.
     if (isStaleTerminalEvent(envelope)) return;
+    if (envelope.event.type === "agent_end" && !envelope.parentToolCallId) {
+      getExpertServices?.()?.instances.markTurnEnded(envelope.sessionId);
+    }
     runtimeState.agentHostBridge?.ingest(envelope);
     sendToRenderer(IPC.event.agentMessage, envelope);
     publishLanAgentEvent(envelope);
@@ -175,6 +182,9 @@ export function createSidecarRuntime({
     const executionId = approvedExecutionIdsBySession.get(sessionId);
     agentExtensions.cancelPrompts(sessionId);
     plugins.cancelSessionTools(sessionId, "Agent sidecar exited unexpectedly");
+    const expertSvc = getExpertServices?.();
+    await expertSvc?.confirmations.cancelForSession(sessionId).catch(() => undefined);
+    expertSvc?.instances.markTurnEnded(sessionId);
     if (runtimeState.host) {
       await runtimeState.host.call("plans.abort", { sessionId }).catch(() => undefined);
     }
@@ -395,6 +405,23 @@ export function createSidecarRuntime({
     s.setPluginModelContextReader((params) => runtimeState.sidecar === s && !isQuitting()
       ? readPluginModelContext(params) : Promise.resolve({ contributions: [], hasProviders: true }));
   }
+  s.setExpertBridge({
+    beforeTurnFinish: (params) => {
+      const svc = getExpertServices?.();
+      if (!svc) throw Object.assign(new Error("expert bridge unavailable"), { errorCode: "EXPERT_UNAVAILABLE" });
+      return svc.sidecarBridge.beforeTurnFinish(params);
+    },
+    requestConfirmation: (params) => {
+      const svc = getExpertServices?.();
+      if (!svc) throw Object.assign(new Error("expert bridge unavailable"), { errorCode: "EXPERT_UNAVAILABLE" });
+      return svc.sidecarBridge.requestConfirmation(params);
+    },
+    executePrivateTool: (params) => {
+      const svc = getExpertServices?.();
+      if (!svc) throw Object.assign(new Error("expert bridge unavailable"), { errorCode: "EXPERT_UNAVAILABLE" });
+      return svc.sidecarBridge.executePrivateTool(params);
+    },
+  });
   // The directory a session's file tools work in: its isolated worktree
   // (ADR 0329), project, or host-owned scratch directory (ADR 0124).
   const sessionFileRoot = async (sessionId: string): Promise<string | null> => {
@@ -667,7 +694,7 @@ export function createSidecarRuntime({
   // Plugin skills (D174): the model loads a declared skill document by id.
   // Served in main because the plugin runtime — and the plugin directories —
   // live here, not in host-core.
-  s.setLocalTool("Skill", async ({ args, sessionId }) => {
+  s.setLocalTool("Skill", async ({ args, sessionId, expertRole }) => {
     const id = String((args as { id?: unknown })?.id ?? "").trim();
     if (!id) {
       return {
@@ -679,14 +706,14 @@ export function createSidecarRuntime({
     const projectPath = sessionProjects.get(sessionId) ?? null;
     try {
       await assertBuiltinSkillEnabled(id, disabledBuiltinSkills);
-      // A mode-private id resolves against the session's *current* mode, so a
-      // selection made before a disable, a move or a mode switch is refused
-      // here instead of loading another document (issue #2544 §3).
-      const modeSkill = await loadModeSkillBody?.(id, sessionId);
-      // Bundled skills answer first; they are not owned by any plugin. A user
-      // skill is looked up next, and only then a plugin's — the ids cannot
-      // collide, since a plugin skill id always carries a `<pluginId>/` prefix.
+      const expertSkill = await getExpertServices?.()?.instances.loadExpertSkillBody(
+        id,
+        sessionId,
+        expertRole ?? "main",
+      );
+      const modeSkill = expertSkill ? null : await loadModeSkillBody?.(id, sessionId);
       const skill: LoadedSkillDocument =
+        expertSkill ??
         modeSkill ??
         loadBuiltinSkillBody(id) ??
         (await loadUserSkillBody(id, projectPath)) ??

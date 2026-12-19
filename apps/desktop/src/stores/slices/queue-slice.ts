@@ -8,6 +8,8 @@ import type {
   QueuedTurnSummary,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { expertsApi } from "../../features/experts/experts-api";
+import { refreshSessionGoal } from "../../features/goals/goals-sync";
 import { pendingRevisionPlan } from "../../lib/plan-mode-state";
 import { isRemoteSession, sessionAllows } from "../../lib/remote-session-safety";
 import {
@@ -412,8 +414,10 @@ export function createQueueSlice({
     sendPrompt: async (content, draft, requestedSessionId, onAccepted) => {
       let sessionId = requestedSessionId ?? get().activeSessionId;
       const target = get().sessions.find((session) => session.id === sessionId) ?? (sessionId ? { id: sessionId } : undefined);
+      const leadingTask = draft?.fileReferences.find((reference) => reference.kind === "task")?.path;
+      const nonTaskReferences = draft?.fileReferences.filter((reference) => reference.kind !== "task") ?? [];
       if (!sessionAllows(target, "canPrompt")) return false;
-      if (draft?.fileReferences.length && !sessionAllows(target, "canAttach")) return false;
+      if (nonTaskReferences.length && !sessionAllows(target, "canAttach")) return false;
       if (isRemoteSession(target) && sessionId && get().runningSessions[sessionId]) return false;
       const submissionKey = sessionId ? `session:${sessionId}` : "draft";
       if (pendingSubmissions.has(submissionKey)) return false;
@@ -434,6 +438,34 @@ export function createQueueSlice({
         }
         if (!sessionId) throw new Error(i18n.t("errors.noActiveSession"));
         if (get().pendingPlans[sessionId]?.status === "pending") return false;
+        // Activate leading `/plan` or `/goal` task chip against the Host Task Slot
+        // before sending, preserving orthogonal Base Mode (`agent` | `ptc`).
+        if (leadingTask === "plan" || leadingTask === "goal") {
+          try {
+            if (leadingTask === "plan") {
+              await expertsApi.enterPlan(sessionId);
+            } else {
+              await expertsApi.startGoal({
+                sessionId,
+                objective: content.trim() || untitledTaskTitle(),
+              });
+              void refreshSessionGoal(sessionId).catch(() => undefined);
+            }
+            void get().refreshSessions().catch(() => undefined);
+          } catch (error) {
+            const errorCode =
+              (error as { errorCode?: string; code?: string })?.errorCode ??
+              (error as { code?: string })?.code;
+            const detail =
+              errorCode === "TASK_SLOT_OCCUPIED"
+                ? i18n.t("errors.TASK_SLOT_OCCUPIED")
+                : error instanceof Error
+                  ? error.message
+                  : String(error);
+            get().showToast(detail, { variant: "error" });
+            return false;
+          }
+        }
         if (get().runningSessions[sessionId]) {
           // Native Pi children have no Desktop prompt queue. Reject the send
           // here so the caller restores the draft instead of round-tripping a
@@ -450,7 +482,10 @@ export function createQueueSlice({
           return accepted;
         }
         const startedIn = sessionId;
-        const startGoal = get().sessions.find((session) => session.id === sessionId)?.mode === "goal";
+        const startGoal =
+          leadingTask === "goal"
+            ? false
+            : get().sessions.find((session) => session.id === sessionId)?.mode === "goal";
         const selection = runtime.sessionModeSelections.get(sessionId) ?? 0;
         const messageCountBeforeSend =
           startedIn === get().activeSessionId

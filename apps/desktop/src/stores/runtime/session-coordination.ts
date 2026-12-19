@@ -8,8 +8,10 @@ import {
   contextCompactionMark,
   initialThinkingLevelForBinding,
   initialThinkingLevelForUnmatchedModel,
+  normalizeBaseMode,
   normalizeMode,
 } from "@pi-desktop/shared";
+import { useExpertsStore } from "../../features/experts/experts-store";
 import { api } from "../../lib/api";
 import { sameComposerModelId } from "../../lib/composer-models";
 import { scheduleHomeDraftAdopt } from "../../lib/composer-draft-cache";
@@ -279,10 +281,17 @@ export function createSessionCoordination({
     const active = options.intent ?? runtime.beginNavigationIntent();
     const state = get();
     const settings = state.settings;
+    const expertDraft = useExpertsStore.getState().draft;
     const projectPath =
       options && "projectPath" in options
         ? options.projectPath
-        : state.workspace?.path ?? null;
+        : expertDraft.active
+          ? expertDraft.scope.kind === "project"
+            ? expertDraft.scope.projectPath
+            : null
+          : state.workspace?.path ?? null;
+    const effectiveIsolated = options.isolated ?? (expertDraft.active ? expertDraft.isolated : false);
+    const selectedExpert = expertDraft.selectedExpert;
     const draftConfig =
       options && "draftConfiguration" in options
         ? options.draftConfiguration
@@ -320,14 +329,15 @@ export function createSessionCoordination({
     try {
       created = await api.createSession({
         title: untitledTaskTitle(),
-        mode: draftConfig?.mode ?? normalizeMode(settings?.defaultMode),
+        mode: draftConfig?.mode ?? (expertDraft.active || expertDraft.selectedExpert ? expertDraft.baseMode : normalizeBaseMode(settings?.defaultMode)),
         thinkingLevel: draftConfig?.thinkingLevel ?? defaultThinkingLevel,
         permissionMode: draftConfig?.permissionMode,
         ...(draftConfig?.fastMode ? { fastMode: true } : {}),
         providerId: inherited.providerId,
         modelId: inherited.modelId,
         projectPath: projectPath ?? undefined,
-        ...(options.isolated ? { isolated: true } : {}),
+        ...(effectiveIsolated ? { isolated: true } : {}),
+        ...(selectedExpert ? { expert: selectedExpert } : {}),
       });
     } catch (error) {
       if (previousSessionId && runtime.navigationIntentIsCurrent(active)) {
@@ -343,6 +353,8 @@ export function createSessionCoordination({
       return null;
     }
     commitCreatedEmptySession(created.session, { activate: true });
+    useExpertsStore.getState().clearDraftAfterSend(normalizeBaseMode(settings?.defaultMode));
+    void useExpertsStore.getState().refreshSessionExpert(sessionId, created.session.expert);
     return sessionId;
   }
 

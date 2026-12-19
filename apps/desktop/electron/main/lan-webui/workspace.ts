@@ -61,6 +61,7 @@ type HostSession = {
   modelId?: string | null;
   scheduledRun?: boolean;
   remoteWorkspace?: unknown;
+  expert?: unknown;
   updatedAt?: string;
 };
 type HostMessage = { id: string; role: string; content?: unknown; toolName?: string; parentToolCallId?: string; attachments?: unknown };
@@ -197,6 +198,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     const pinned = own.pinned === true;
     const archived = own.archived === true;
     const running = deps.activeTurns.has(session.id);
+    const hasExpert = Boolean(session.expert);
     return {
       id: session.id,
       projectId,
@@ -204,8 +206,12 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       pinned,
       archived,
       revision: revision(title, pinned, archived),
-      readOnly: (session.mode ?? "agent") !== "agent" || (session.source !== undefined && session.source !== "desktop"),
-      ...(session.mode === "ptc" ? { readOnlyReason: "ptc" as const } : {}),
+      readOnly: hasExpert || (session.mode ?? "agent") !== "agent" || (session.source !== undefined && session.source !== "desktop"),
+      ...(hasExpert
+        ? { readOnlyReason: "expert" as const }
+        : session.mode === "ptc"
+          ? { readOnlyReason: "ptc" as const }
+          : {}),
       status: running ? "running" : "idle",
       updatedAt: session.updatedAt ?? "",
       projectLabel,

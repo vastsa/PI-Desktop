@@ -51,6 +51,7 @@ import { useComposerImagePreview, type ComposerImagePreviewController } from "./
 
 import { attachImageTokens } from "../image-attachments";
 import { detachDirectoryTokens } from "../directory-attachments";
+import { normalizeDraftTaskChipInput } from "../task-chip";
 
 function restoreDraftAttachments(text: string, references: ComposerFileReference[]) {
   const draft = detachDirectoryTokens(text, references);
@@ -82,6 +83,7 @@ export type ComposerDraftController = {
   fileReferencesRef: { current: ComposerFileReference[] };
   referenceByTokenRef: { current: Map<string, ComposerFileReference> };
   removeChipByTokenRef: { current: (token: string) => void };
+  currentCaret: () => number;
   updateCursor: (next: number) => void;
   handleInput: (source: string, caret: number, composing?: boolean) => string;
   readLiveDraft: () => string;
@@ -158,10 +160,13 @@ export function useComposerDraft({
     initialDraftState.references,
   );
   const [cursor, setCursor] = useState(initialDraftState.text.length);
+  const lastCaretRef = useRef(initialDraftState.text.length);
   // `onSelect` fires on every caret move; avoid re-rendering for an unchanged
   // cursor so autocomplete trigger detection stays quiet.
-  const updateCursor = (next: number) =>
+  const updateCursor = (next: number) => {
+    lastCaretRef.current = next;
     setCursor((current) => (current === next ? current : next));
+  };
   const [composing, setComposingState] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
@@ -282,6 +287,22 @@ export function useComposerDraft({
 
   const readLiveDraft = () =>
     ref.current ? readEditorValue(ref.current) : valueRef.current;
+  const currentCaret = () => {
+    const element = ref.current;
+    const selection = window.getSelection();
+    if (
+      element &&
+      selection &&
+      selection.rangeCount > 0 &&
+      element.contains(selection.anchorNode) &&
+      element.contains(selection.focusNode)
+    ) {
+      const start = editorSelectionRange(element).start;
+      lastCaretRef.current = start;
+      return start;
+    }
+    return Math.max(0, Math.min(lastCaretRef.current, readLiveDraft().length));
+  };
   const persistDraft = (key = draftKeyRef.current) =>
     captureComposerDraft(
       key,
@@ -296,9 +317,11 @@ export function useComposerDraft({
       nextValue,
       referenceByTokenRef.current,
       (reference) =>
-        t(isPluginMark(reference) || reference.kind === "skill" ? "chat.removePluginMark" : "chat.removeFileReference", {
-          name: reference.name,
-        }),
+        reference.kind === "task"
+          ? t("experts.removeTaskChip", { name: reference.name })
+          : t(isPluginMark(reference) || reference.kind === "skill" ? "chat.removePluginMark" : "chat.removeFileReference", {
+              name: reference.name,
+            }),
       (token) => removeChipByTokenRef.current(token),
       (token) => expandTextReferenceRef.current(token),
       (token) => openImageReferenceRef.current(token),
@@ -350,16 +373,28 @@ export function useComposerDraft({
     const source = readEditorValue(element);
     const index = source.indexOf(token);
     if (index === -1) return;
+    const removedRef = referenceByTokenRef.current.get(token);
+    const prevCaret = currentCaret();
     const next = source.slice(0, index) + source.slice(index + 1);
+    const nextCaret =
+      removedRef?.kind === "task"
+        ? Math.max(0, prevCaret > index ? prevCaret - 1 : prevCaret)
+        : index;
+    const nextRefs = fileReferencesRef.current.filter(
+      (fileReference) => fileReference.token !== token,
+    );
     markComposerDraftEdited(draftKeyRef.current);
     invalidateComposerTransforms();
-    // Leave the DOM value stale so the layout effect removes the chip.
-    pendingEditorCaretRef.current = index;
+    pendingEditorCaretRef.current = nextCaret;
+    lastCaretRef.current = nextCaret;
+    valueRef.current = next;
+    fileReferencesRef.current = nextRefs;
+    if (draftKeyRef.current === HOME_DRAFT_KEY) {
+      captureComposerDraft(draftKeyRef.current, next, nextRefs, workspacePathRef.current);
+    }
     setValue(next);
-    setCursor(index);
-    setFileReferences((current) =>
-      current.filter((fileReference) => fileReference.token !== token),
-    );
+    setCursor(nextCaret);
+    setFileReferences(nextRefs);
   };
   removeChipByTokenRef.current = removeChipByToken;
 
@@ -371,24 +406,41 @@ export function useComposerDraft({
     // Pre-edit updates already change valueRef; retain whether this composition began empty.
     const startedEmpty =
       compositionRef.current?.draftKey === draftKeyRef.current && compositionRef.current.empty;
-    const nextValue =
+    const rewritten =
       !composingInput && (valueRef.current === "" || startedEmpty)
         ? rewriteIdeographicCommaTrigger(source)
         : source;
     if (!composingInput) compositionRef.current = null;
+    const normalized = !composingInput
+      ? normalizeDraftTaskChipInput({
+          value: rewritten,
+          references: fileReferencesRef.current,
+          cursor: caret,
+          sessionId: referenceSessionId,
+          labels: { plan: t("settings.modePlan"), goal: t("settings.modeGoal") },
+        })
+      : { value: rewritten, references: fileReferencesRef.current, cursor: caret, changed: false };
+    const nextValue = normalized.value;
+    const nextCaret = normalized.cursor;
     markComposerDraftEdited(draftKeyRef.current);
     invalidateComposerTransforms();
-    if (nextValue === source) {
+    if (normalized.changed) {
+      editorValueRef.current = null;
+      pendingEditorCaretRef.current = nextCaret;
+      fileReferencesRef.current = normalized.references;
+      setFileReferences(normalized.references);
+    } else if (nextValue === source) {
       editorValueRef.current = nextValue;
     } else {
-      // Leave the DOM value stale so the sync effect repaints the substituted
-      // trigger and restores the caret after it.
-      pendingEditorCaretRef.current = caret;
+      pendingEditorCaretRef.current = nextCaret;
     }
     valueRef.current = nextValue;
+    if (draftKeyRef.current === HOME_DRAFT_KEY) {
+      captureComposerDraft(draftKeyRef.current, nextValue, fileReferencesRef.current, workspacePathRef.current);
+    }
     setValue(nextValue);
-    reconcileEditorReferences(nextValue);
-    updateCursor(caret);
+    if (!normalized.changed) reconcileEditorReferences(nextValue);
+    updateCursor(nextCaret);
     return nextValue;
   };
 
@@ -403,6 +455,9 @@ export function useComposerDraft({
     invalidateComposerTransforms();
     editorValueRef.current = nextValue;
     valueRef.current = nextValue;
+    if (draftKeyRef.current === HOME_DRAFT_KEY) {
+      captureComposerDraft(draftKeyRef.current, nextValue, fileReferencesRef.current, workspacePathRef.current);
+    }
     setValue(nextValue);
     reconcileEditorReferences(nextValue);
     updateCursor(start);
@@ -449,6 +504,7 @@ export function useComposerDraft({
       const nextDraftState = restoreDraftAttachments(nextDraft?.text ?? "", nextReferences);
       setValue(nextDraftState.text);
       setFileReferences(nextDraftState.references);
+      lastCaretRef.current = nextDraftState.text.length;
       setCursor(nextDraftState.text.length);
       return;
     }
@@ -522,6 +578,7 @@ export function useComposerDraft({
       fileReference.kind === "session" ||
       fileReference.kind === "agent" ||
       fileReference.kind === "skill" ||
+      fileReference.kind === "task" ||
       isPersistedScratchReference(fileReference.path);
     const kept = current.filter(survives);
     if (kept.length === current.length) return;
@@ -605,11 +662,14 @@ export function useComposerDraft({
     nextText = entered.text;
     nextReferences = entered.references;
     markComposerDraftEdited(draftKeyRef.current);
-    // A token may now refer to a different attachment even when text is equal.
     editorValueRef.current = null;
-    // A caret placed in an unfocused editor would focus it, so a write that
-    // leaves focus alone places none.
+    lastCaretRef.current = caret;
     pendingEditorCaretRef.current = focus || document.activeElement === ref.current ? caret : null;
+    valueRef.current = nextText;
+    fileReferencesRef.current = nextReferences;
+    if (draftKeyRef.current === HOME_DRAFT_KEY) {
+      captureComposerDraft(draftKeyRef.current, nextText, nextReferences, workspacePathRef.current);
+    }
     setValue(nextText);
     setCursor(caret);
     setFileReferences(nextReferences);
@@ -708,6 +768,7 @@ export function useComposerDraft({
     const remaining = fileReferencesRef.current.filter((reference) => reference.sessionId !== owner);
     fileReferencesRef.current = remaining;
     setFileReferences(remaining);
+    lastCaretRef.current = 0;
     setCursor(0);
   };
 
@@ -735,6 +796,7 @@ export function useComposerDraft({
       ...current.filter((fileReference) => fileReference.sessionId !== sessionId),
       ...restored.references,
     ]);
+    lastCaretRef.current = restored.text.length;
     setCursor(restored.text.length);
   };
 
@@ -776,6 +838,7 @@ export function useComposerDraft({
     fileReferencesRef,
     referenceByTokenRef,
     removeChipByTokenRef,
+    currentCaret,
     updateCursor,
     handleInput,
     readLiveDraft,

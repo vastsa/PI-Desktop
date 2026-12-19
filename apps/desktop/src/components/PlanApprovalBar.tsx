@@ -3,10 +3,12 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   GlobalPermissionMode,
+  PlanFileModifiedDetail,
   PlanProposal,
   ProposalKind,
 } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
+import { expertsApi } from "../features/experts/experts-api";
 import { preferredFileWorkPanelTab } from "../lib/work-panel-tabs";
 import { PLAN_APPROVAL_DEFAULT_MODE } from "../lib/plan-mode-state";
 import { readPlanApprovalMode } from "../lib/plan-approval-preferences";
@@ -15,7 +17,7 @@ import {
   IconChevronDown,
   IconFileText,
 } from "./icons";
-import { TooltipButton } from "./ui";
+import { Badge, Button, Panel, TooltipButton } from "./ui";
 import { AnchoredMenu } from "./settings/AnchoredMenu";
 
 const APPROVAL_MODES: readonly GlobalPermissionMode[] = [
@@ -65,6 +67,8 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
   );
   const [menuOpen, setMenuOpen] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [exitingKeepFile, setExitingKeepFile] = useState(false);
+  const [fileModified, setFileModified] = useState<PlanFileModifiedDetail | null>(null);
   const [approvalMode, setApprovalMode] = useState<GlobalPermissionMode>(
     readPlanApprovalMode(permissionMode, defaultPermissionMode),
   );
@@ -72,15 +76,17 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
   const copy = (name: string) => t(copyKey(kind, name));
   const artifactPath = proposal.artifact?.relativePath?.trim() || null;
   const isPending = proposal.status === "pending";
-  const busy = resolving;
+  const busy = resolving || exitingKeepFile;
 
   useEffect(() => {
     setApprovalMode(readPlanApprovalMode(permissionMode, defaultPermissionMode));
     setMenuOpen(false);
+    setFileModified(null);
   }, [proposal.id, permissionMode, defaultPermissionMode]);
 
   useEffect(() => {
     setResolving(false);
+    setExitingKeepFile(false);
   }, [proposal.id]);
 
   const focusComposer = () => {
@@ -93,6 +99,7 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
   const resolve = async (
     action: "approve" | "reject",
     targetPermissionMode?: GlobalPermissionMode,
+    acknowledgeModifiedSha256?: string,
   ) => {
     if (busy || !isPending) return;
     setMenuOpen(false);
@@ -109,22 +116,48 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
         toolCallId: proposal.toolCallId,
         version: proposal.version,
       };
-      await resolvePlan(
+      const result = await resolvePlan(
         action === "approve"
           ? {
               ...identity,
               action,
               targetPermissionMode:
                 targetPermissionMode ?? PLAN_APPROVAL_DEFAULT_MODE,
+              ...(acknowledgeModifiedSha256 ? { acknowledgeModifiedSha256 } : {}),
             }
           : { ...identity, action },
       );
+      if (result && result.ok === false && result.fileModified) {
+        setFileModified(result.fileModified);
+        setResolving(false);
+        return;
+      }
+      setFileModified(null);
+      focusComposer();
+    } catch (error) {
+      showToast?.(error instanceof Error ? error.message : String(error), {
+        variant: "error",
+      });
+      setResolving(false);
+    }
+  };
+
+  const exitPlanKeepFile = async () => {
+    if (busy || !isPending || kind !== "plan") return;
+    setMenuOpen(false);
+    setExitingKeepFile(true);
+    try {
+      await expertsApi.exitPlan(proposal.sessionId);
+      setFileModified(null);
+      await useAppStore.getState().restorePendingPlan(proposal.sessionId);
+      showToast(copy("exitedKeepFile"), { variant: "info" });
       focusComposer();
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), {
         variant: "error",
       });
-      setResolving(false);
+    } finally {
+      setExitingKeepFile(false);
     }
   };
 
@@ -218,8 +251,43 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
           ) : null}
         </div>
       </div>
+      {isPending && fileModified ? (
+        <div role="alert" data-testid="plan-file-modified-banner" className="mt-2">
+          <Panel className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+            <div className="flex items-center gap-2">
+              <Badge tone="warning">{copy("fileModifiedBadge")}</Badge>
+              <span>{t(copyKey(kind, "fileModifiedPrompt"), { path: fileModified.relativePath })}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={openArtifact}>
+                {copy("openArtifact")}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy}
+                data-testid="plan-confirm-latest-file"
+                onClick={() => void resolve("approve", approvalMode, fileModified.currentSha256)}
+              >
+                {copy("confirmLatestFile")}
+              </Button>
+            </div>
+          </Panel>
+        </div>
+      ) : null}
       {isPending ? (
         <div className="plan-approval-actions">
+          {kind === "plan" ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              data-testid="plan-exit-keep-file"
+              onClick={() => void exitPlanKeepFile()}
+            >
+              {copy("exitKeepFile")}
+            </Button>
+          ) : null}
           <button
             type="button"
             className="plan-approval-reject"
