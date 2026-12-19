@@ -154,7 +154,8 @@ let dataPath = null;
 let prefs = {
   splitRatio: 0.32,
   sidebarWidth: null,
-  /** 左侧文件列表是否收起；宿主请求打开文件时视图会强制收起并持久化。 */
+  sidebarPosition: "left",
+  /** 侧栏文件列表是否收起；宿主请求打开文件时视图会强制收起并持久化。 */
   treeCollapsed: false,
   showIgnored: false,
   /**
@@ -455,11 +456,15 @@ function canonicalPath(target) {
   return (trimmed || String(target)).replace(/\\/g, "/");
 }
 
-/** 同一个目录的两种写法（Windows 盘符 / 路径大小写、末尾斜杠）。 */
+/** 同一个目录的两种写法（Windows/macOS 大小写与末尾斜杠；Linux 保持大小写敏感）。 */
 function samePath(left, right) {
   const a = canonicalPath(left);
   const b = canonicalPath(right);
-  return a === b || a.toLowerCase() === b.toLowerCase();
+  if (a === b) return true;
+  if (process.platform === "win32" || process.platform === "darwin") {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return false;
 }
 
 /** roots 里按路径命中一个 root：先精确比，再忽略大小写比一次。 */
@@ -786,9 +791,12 @@ function childSpawnFn() {
 /** 探测成功的 git 可执行文件；null = 还没试过。 */
 let gitBinary = null;
 
-function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS } = {}) {
+function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS, signal } = {}) {
   const spawn = childSpawnFn();
   if (!spawn) return Promise.reject(fail("GIT_UNAVAILABLE", "child processes are unavailable"));
+  if (signal?.aborted) {
+    return Promise.resolve({ code: -1, stdout: Buffer.alloc(0), truncated: false, timedOut: false, aborted: true, stderr: "" });
+  }
   return new Promise((resolve, reject) => {
     let child;
     try {
@@ -819,15 +827,27 @@ function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS }
     let size = 0;
     let truncated = false;
     let timedOut = false;
+    let aborted = false;
     let stderr = "";
     let settled = false;
+
+    const onAbort = () => {
+      aborted = true;
+      try { child.kill("SIGKILL"); } catch {}
+    };
 
     const finish = (settle, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       settle(value);
     };
+
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -858,6 +878,7 @@ function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS }
         stdout: Buffer.concat(chunks),
         truncated,
         timedOut,
+        aborted,
         stderr,
       });
     });
@@ -1044,10 +1065,12 @@ async function buildGitSnapshot(rootPath) {
 
 /** rootPath → { at, snapshot }；同一个 root 的并发请求共用一次 git。 */
 let gitCache = new Map();
+const historyInvalidators = [];
 
 /** 本插件自己改过文件之后立刻作废缓存：状态必须跟着这次保存走。 */
 function invalidateGitSnapshots() {
   gitCache = new Map();
+  for (const fn of historyInvalidators) fn();
 }
 
 async function gitSnapshotFor(rootPath) {
@@ -1407,7 +1430,9 @@ async function gitFileAllowed(root, rel, mode, nested = [], fingerprint) {
 }
 
 async function panelCommand(ctx, args, allowed = [0]) {
-  const result = await runGitCommand(ctx.root, [...(ctx.options || []), ...args], { maxBytes: MAX_STATUS_BYTES });
+  if (ctx?.signal?.aborted) throw fail("GIT_ABORTED", "Git command cancelled.");
+  const result = await runGitCommand(ctx.root, [...(ctx.options || []), ...args], { maxBytes: MAX_STATUS_BYTES, signal: ctx?.signal });
+  if (result.aborted || ctx?.signal?.aborted) throw fail("GIT_ABORTED", "Git command cancelled.");
   if (result.timedOut || result.truncated) throw fail("GIT_LIMIT", "Git exceeded the time or output limit. Use Git directly for this repository.");
   if (!allowed.includes(result.code)) throw fail("GIT_FAILED", result.stderr.trim().slice(0, 1000) || "Git failed. Check the repository and refresh Changes.");
   return result;
@@ -1489,6 +1514,7 @@ async function handleGitAction(action, payload) {
     if (gitBusy.has(ctx.root)) throw fail("GIT_BUSY", "A Git operation is running. Refresh and retry.");
     gitBusy.add(ctx.root);
   }
+  let committed = false;
   try {
     const state = await panelState(ctx);
     const checkContext = async () => { if ((await gitContext(payload)).key !== ctx.key) throw staleGit(); };
@@ -1535,8 +1561,10 @@ async function handleGitAction(action, payload) {
     }
     invalidateGitSnapshots();
     await audit({ op: `git.${action}`, root: ctx.root, ...(action === "commit" ? {} : { path: rel }) });
-    return { ok: true };
+    committed = action === "commit";
   } finally { if (writesIndex) gitBusy.delete(ctx.root); }
+  if (committed) notifyHistoryContextCard(ctx.root);
+  return { ok: true };
 }
 
 // ── 文件监听（0.8.0） ───────────────────────────────────────────────────────
@@ -3184,6 +3212,9 @@ async function handleMove(payload) {
  * 这里，rel 为空就是根。
  */
 async function handleDelete(payload) {
+  if (payload?.external === true) {
+    throw fail("INVALID_PATH", "external files cannot be deleted from File Manager");
+  }
   const target = await resolveTarget(payload, "write");
   // 根目录本身绝不能删：右键空白处的菜单也能走到这里。
   if (!target.rel) throw fail("INVALID_PATH", "refusing to delete the project root");
@@ -3817,6 +3848,9 @@ function sanitizePrefs(partial) {
     if (typeof partial.sidebarWidth === "number" && Number.isFinite(partial.sidebarWidth)) {
       next.sidebarWidth = Math.round(Math.max(220, Math.min(520, partial.sidebarWidth)));
     }
+    if (partial.sidebarPosition === "left" || partial.sidebarPosition === "right") {
+      next.sidebarPosition = partial.sidebarPosition;
+    }
     if (typeof partial.treeCollapsed === "boolean") next.treeCollapsed = partial.treeCollapsed;
     if (typeof partial.showIgnored === "boolean") next.showIgnored = partial.showIgnored;
     if (typeof partial.watchFiles === "boolean") next.watchFiles = partial.watchFiles;
@@ -3854,18 +3888,25 @@ async function handlePrefsSet(payload) {
   // 搜索会话与 SQLite 句柄——两个 root 下的同名相对路径不是同一个文件）。
   const touchesRoots = Boolean(partial && typeof partial === "object" && "projectRoots" in partial);
   let key = null;
+  let workspacePath = null;
   let previous;
   if (touchesRoots) {
     const workspace = await pi.workspace.get().catch(() => null);
-    key = workspace?.path ? projectKeyOf(workspace) : null;
+    workspacePath = workspace?.path ?? null;
+    key = workspacePath ? projectKeyOf(workspace) : null;
     if (key) previous = (prefs.projectRoots ?? {})[key];
   }
 
   prefs = sanitizePrefs(partial);
 
-  if (key && (prefs.projectRoots ?? {})[key] !== previous) dropRootScopedCaches();
+  const rootSwitched = Boolean(key && (prefs.projectRoots ?? {})[key] !== previous);
+  if (rootSwitched) {
+    dropRootScopedCaches();
+    invalidateGitSnapshots();
+  }
 
   await pi.plugin.setSettings({ fmPrefs: prefs });
+  if (rootSwitched) notifyHistoryContextCard(workspacePath);
   return { ok: true, prefs };
 }
 
@@ -3935,8 +3976,8 @@ const CHANNELS = {
   "fm.sqlite.open": handleSqliteOpen,
   "fm.sqlite.rows": handleSqliteRows,
   "fm.sqlite.query": handleSqliteQuery,
-  ...require("./git-sync").createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, isDenied, audit }),
-  ...require("./git-history").createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }),
+  ...require("./git-sync").createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, onHistoryChanged: notifyHistoryContextCard, isDenied, audit }),
+  ...require("./git-history").createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, onRegisterInvalidator: (fn) => historyInvalidators.push(fn) }),
   "fm.git.batch": require("./git-batch").createGitBatch({ gitContext, panelState, panelCommand, gitFileAllowed, gitCheckIndexPath, gitBusy, staleGit, invalidateGitSnapshots, audit, fail }),
   "fm.git.diff": handleGitDiff,
   "fm.git.changes": handleGitChanges,
@@ -4010,18 +4051,50 @@ function cardDate(value, locale) {
   }
 }
 
-async function onContextCardItems(input) {
+/** Notify the host session context card when commits or the selected root change. */
+function notifyHistoryContextCard(targetPath) {
+  if (typeof pi?.ui?.refreshContextCard !== "function" || typeof pi?.session?.getActive !== "function") return;
+  void Promise.all([
+    Promise.resolve(pi.session.getActive()),
+    typeof pi?.workspace?.get === "function" ? Promise.resolve(pi.workspace.get()).catch(() => null) : Promise.resolve(null),
+  ])
+    .then(([active, ws]) => {
+      const sessionId = typeof active?.sessionId === "string" ? active.sessionId : "";
+      if (!sessionId) return;
+      if (typeof targetPath === "string" && targetPath) {
+        const activePath = typeof active?.projectPath === "string" && active.projectPath ? active.projectPath : "";
+        const matchesActive = activePath && (samePath(activePath, targetPath) || isInside(activePath, targetPath));
+        const matchesWorkspaceRoot =
+          ws?.path &&
+          (!activePath || samePath(ws.path, activePath)) &&
+          rootsOf(ws).some((entry) => samePath(entry.path, targetPath) || isInside(entry.path, targetPath));
+        if ((activePath || ws?.path) && !matchesActive && !matchesWorkspaceRoot) return;
+      }
+      return pi.ui.refreshContextCard(HISTORY_CARD, sessionId);
+    })
+    .catch(() => {});
+}
+
+async function onContextCardItems(input, options) {
   if (input?.id !== HISTORY_CARD) return [];
+  const signal = options?.signal;
+  if (signal?.aborted) return [];
   const ws = await pi.workspace.get();
   // 卡片属于一个会话：工作区已经跟着另一个会话走了，就不拿它的历史冒充。
-  if (!ws?.path || isRemoteWorkspace(ws) || (ws.sessionId && ws.sessionId !== input.sessionId)) return [];
+  if (signal?.aborted || !ws?.path || isRemoteWorkspace(ws) || (ws.sessionId && ws.sessionId !== input.sessionId)) return [];
   const root = selectedRootOf(ws);
   if (!root?.path) return [];
   let history;
   try {
-    history = await CHANNELS["fm.git.history"]({ workspacePath: ws.path, projectId: ws.projectId, rootPath: root.path });
+    history = await CHANNELS["fm.git.history"]({
+      workspacePath: ws.path,
+      projectId: ws.projectId,
+      rootPath: root.path,
+      limit: HISTORY_CARD_ROWS,
+      signal,
+    });
   } catch (error) {
-    // 插件自己的 Git 状态（非仓库、链接工作树、分离 HEAD、超限）只是「没有这一组」。
+    // 插件自己的 Git 状态（非仓库、链接工作树、分离 HEAD、超限、取消）只是「没有这一组」。
     if (typeof error?.code === "string" && error.code.startsWith("GIT_")) return [];
     if (error?.code === "WORKSPACE_CHANGED") return [];
     throw error;
