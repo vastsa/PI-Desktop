@@ -247,5 +247,9 @@ test("passive live subagent surfaces load the initial snapshot once and ignore s
   assert.match(liveSubagents, /if \(!options\.force && loadedSessions\.has\(sessionId\)\) return;/);
   assert.match(liveSubagents, /if \(loadsInFlight\.has\(sessionId\)\) return;/);
   assert.match(liveSubagents, /if \(\(sessionEpochs\.get\(sessionId\) \?\? 0\) !== epoch\) return;/);
-  assert.match(liveSubagents, /ensureLiveSubagentsSubscribed\(\);\s*if \(!sessionId\) return;\s*loadLiveSubagents\(sessionId\);/);
+  assert.match(
+    liveSubagents,
+    /export function useLiveSubagentsBootstrap\(sessionId:[\s\S]*?ensureLiveSubagentsSubscribed\(\);[\s\S]*?syncBackgroundTasks\(\);[\s\S]*?loadLiveSubagents\(sessionId\);/,
+  );
+  assert.match(liveSubagents, /export function useLiveSubagentsPassive\(sessionId:[\s\S]*?ensureLiveSubagentsSubscribed\(\);/);
 });

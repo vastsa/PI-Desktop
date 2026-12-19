@@ -77,9 +77,6 @@ export function ensureLiveSubagentsSubscribed(): void {
     useLiveSubagentsStore.getState().setSessionSubagents(sessionId, subagents);
   });
   api.onBackgroundTasksChanged(syncBackgroundTasks);
-  // Without TaskDock mounted (Goal runs, local tools hidden), this is the only
-  // initial source for running background Bash counts used by "Stop all".
-  syncBackgroundTasks();
 }
 
 /**
@@ -126,18 +123,29 @@ export function useLiveSubagents(sessionId: string | null | undefined): Subagent
 }
 
 /**
- * Passive subscription to live subagents: reads pushed state, and loads the
- * initial snapshot on a cache miss (startup, session switch, Goal/local-tools
- * surfaces without TaskDock) without issuing a call for every already-loaded mount.
+ * Passive subscription to live subagents pushed via `onSubagentsChanged`.
+ * Initial state is loaded by the app-root bootstrap hook below, so isolated
+ * components do not issue extra IPC calls on mount.
  */
 export function useLiveSubagentsPassive(sessionId: string | null | undefined): SubagentLiveSummary[] {
   useEffect(() => {
     ensureLiveSubagentsSubscribed();
-    if (!sessionId) return;
-    loadLiveSubagents(sessionId);
-  }, [sessionId]);
+  }, []);
 
   return useLiveSubagentsStore((state) =>
     sessionId ? (state.bySession[sessionId] ?? EMPTY_SUBAGENTS) : EMPTY_SUBAGENTS,
   );
+}
+
+/**
+ * App-root bootstrap: subscribe once, seed the background Bash count used by
+ * "Stop all", and load the active session's live subagent snapshot on cache
+ * miss even when TaskDock is not mounted (Goal runs, local tools hidden).
+ */
+export function useLiveSubagentsBootstrap(sessionId: string | null | undefined): void {
+  useEffect(() => {
+    ensureLiveSubagentsSubscribed();
+    syncBackgroundTasks();
+    if (sessionId) loadLiveSubagents(sessionId);
+  }, [sessionId]);
 }
