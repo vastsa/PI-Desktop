@@ -16188,3 +16188,36 @@ describe("background Bash job waits in the production runtime", () => {
     }
   });
 });
+
+it.each([false, true])("uses the provider transcript for preflight (retains system updates: %s)", async (keep) => {
+  const runtime = createRuntime();
+  const inner = runtime as any;
+  try {
+    const messages: Message[] = [
+      { role: "system", content: "Base instructions", timestamp: 1 },
+      ...Array.from({ length: 16 }, (_, i): Message => ({
+        role: "system",
+        content: "",
+        sections: { instructions: String(i).padEnd(10_000, "中") },
+        timestamp: i + 2,
+      })),
+      { role: "user", content: "Continue.", timestamp: 30 },
+    ];
+    const model = {
+      ...inner.model,
+      contextWindow: 128_000,
+      maxTokens: 8192,
+      compat: { ...inner.model.compat, supportsMidConvoSystemMessages: keep },
+    };
+    inner.model = model;
+    vi.spyOn(inner, "prospectiveModelContext").mockReturnValue({ messages, tools: [] });
+    const compact = vi.spyOn(inner, "runCompaction").mockResolvedValue(true);
+    const budget = inner.contextBudget(messages, model, []);
+    const request = requestTranscript(model, normalizeContext({ messages }));
+    expect(estimateOutputCapInputTokens(request, model) >= budget.hardLimit).toBe(keep);
+    await inner.prepareUpcomingModelRequest("completed_turn");
+    expect(compact).toHaveBeenCalledTimes(keep ? 1 : 0);
+  } finally {
+    await runtime.dispose();
+  }
+});

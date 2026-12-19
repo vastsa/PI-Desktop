@@ -111,6 +111,12 @@ export class OfflineSidecar {
       else pending.resolve(frame.result);
       return;
     }
+    if (frame.method === "agent.modelBindings") {
+      // Bindings are metadata, not a turn event used by these assertions.
+      assert.equal(typeof frame.params?.sessionId, "string");
+      assert.ok(Array.isArray(frame.params?.providerIds));
+      return;
+    }
     assert.equal(frame.method, "agent.event", "unexpected sidecar notification");
     const envelope = frame.params;
     this.events.push(envelope);

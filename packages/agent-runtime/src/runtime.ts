@@ -7578,9 +7578,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       },
       model,
     );
+    // The calibrated estimate can undercount chronological instruction and
+    // tool-schema updates. Use the adapter's projected transcript as another
+    // floor, without lowering the existing estimate or the dispatch guard.
+    const transcriptTokens = messages.some((message) => message.role === "system")
+      ? estimateOutputCapInputTokens(
+          requestTranscript(model, normalizeContext({ messages: convertToLlm(messages) })),
+          model,
+        )
+      : 0;
     return {
       ...budget,
-      tokens: Math.max(calibratedMessageTokens, requestTokens),
+      tokens: Math.max(calibratedMessageTokens, requestTokens, transcriptTokens),
     };
   }
 
