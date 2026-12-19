@@ -65,18 +65,32 @@ function inputName(value: string) {
   return input;
 }
 
-async function openEditor() {
-  (await until(() => document.querySelector<HTMLButtonElement>(".projects-row"), "project row")).click();
-  await click("Open actions for Website");
+async function openEditor(name = "Website") {
+  const row = await until(() =>
+    [...document.querySelectorAll<HTMLButtonElement>(".projects-row")]
+      .find((node) => node.textContent?.includes(name)) ?? null, "project row");
+  if (!document.querySelector('[aria-label="Open actions for ' + name + '"]')) row.click();
+  await click("Open actions for " + name);
   (await until(() => document.querySelector<HTMLButtonElement>('[data-action="edit-project"]'), "edit action")).click();
   await until(() => {
     const input = document.querySelector<HTMLInputElement>("#project-edit-name");
-    return input && !input.disabled && input.value === "Website" ? input : null;
+    return input && !input.disabled && input.value === name ? input : null;
   }, "loaded editor");
+}
+
+function editorText() {
+  return document.querySelector(".project-edit-dialog")?.textContent ?? "";
+}
+
+function hasSecondaryFolderAccessHint() {
+  return editorText().includes(en.project.secondaryFolderAccess);
 }
 
 globalThis.projectEditProbe = async () => {
   await openEditor();
+  if (hasSecondaryFolderAccessHint()) {
+    throw new Error("Saved secondary folders should not show the access hint");
+  }
   inputName("Website redesign");
   // Promoting a member folder makes it the primary row and the saved root order.
   await click("Set as Primary folder: assets");
@@ -108,10 +122,42 @@ globalThis.projectEditProbe = async () => {
   await until(() => !document.querySelector("#project-edit-name"), "saved editor closed");
   await until(() => document.body.textContent?.includes("Website redesign"), "updated project visible");
   const { groups } = await api.listProjectGroups();
-  const saved = groups[0]?.name === "Website redesign" &&
-    groups[0]?.primaryPath === "/fixture/assets" &&
-    groups[0]?.roots.length === 2 &&
-    groups[0]?.roots[0]?.path === "/fixture/assets" &&
-    groups[0]?.roots[1]?.path === "/fixture/website";
-  return { ok: saved, preserved, foldersPreserved, primaryPreserved, promoted, saved };
+  const updated = groups.find(({ id }) => id === "website");
+  const saved = updated?.name === "Website redesign" &&
+    updated.primaryPath === "/fixture/assets" &&
+    updated.roots.length === 2 &&
+    updated.roots[0]?.path === "/fixture/assets" &&
+    updated.roots[1]?.path === "/fixture/website";
+
+  await openEditor("Website redesign");
+  await click("Add folder");
+  await until(() => {
+    const content = editorText();
+    return content.includes("Primary folder of Shared owner") &&
+      content.includes("Also used as an additional folder by Other borrower") &&
+      hasSecondaryFolderAccessHint();
+  }, "shared folder and write access labels");
+  await click("Remove folder: shared");
+  await until(() => !hasSecondaryFolderAccessHint(), "access hint removed with the new folder");
+  await click("Add folder");
+  await until(hasSecondaryFolderAccessHint, "access hint restored for the new folder");
+  await click("Set as Primary folder: shared");
+  await until(() => !hasSecondaryFolderAccessHint(), "access hint hidden when the new folder is primary");
+  await click("Save changes");
+  await until(() => useAppStore.getState().toasts.some(
+    (toast) => toast.message.includes("Shared owner already uses this as its primary folder"),
+  ), "localized ownership conflict");
+  await click("Set as Primary folder: assets");
+  await until(hasSecondaryFolderAccessHint, "access hint restored for the shared secondary folder");
+  await click("Save changes");
+  await until(() => !document.querySelector("#project-edit-name"), "shared root saved");
+  const final = (await api.listProjectGroups()).groups.find(({ id }) => id === "website");
+  const shared = final?.primaryPath === "/fixture/assets" && final.roots.some(
+    (root) => root.path === "/fixture/shared" && root.position > 0,
+  );
+  await openEditor("Website redesign");
+  if (hasSecondaryFolderAccessHint() || !editorText().includes("Primary folder of Shared owner")) {
+    throw new Error("Reopening should show membership without the access hint");
+  }
+  return { ok: saved && shared, preserved, foldersPreserved, primaryPreserved, promoted, saved, shared };
 };

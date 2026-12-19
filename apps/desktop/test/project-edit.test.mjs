@@ -10,6 +10,7 @@ const [
   apiSource,
   protocolSource,
   hostSource,
+  groupRpcSource,
   ipcSource,
   enSource,
   zhSource,
@@ -22,6 +23,7 @@ const [
     read("../src/lib/api.ts"),
     read("../../../packages/shared/src/protocol.ts"),
     read("../../../crates/host-core/src/rpc/mod.rs"),
+    read("../../../crates/host-core/src/rpc/project_group_rpc.rs"),
     read("../electron/main/ipc/workspace-ipc.ts"),
     read("../../../packages/i18n/src/locales/en/index.ts"),
     read("../../../packages/i18n/src/locales/zh-CN/index.ts"),
@@ -78,8 +80,8 @@ test("project group update is available through the host RPC and preload API", (
   );
   assert.match(apiSource, /\.\.\.\(primary \? \{ primary \} : \{\}\)/);
   assert.match(hostSource, /"project\.group\.update"/);
-  assert.match(hostSource, /update_project_group\(group_id, name, &folders, primary\)/);
-  assert.match(hostSource, /params\.get\("primary"\)/);
+  assert.match(groupRpcSource, /update_project_group\(group_id, name, &folders, primary\)/);
+  assert.match(groupRpcSource, /params\.get\("primary"\)/);
   assert.match(ipcSource, /primary\?: unknown;/);
   assert.match(ipcSource, /\.\.\.\(safePrimary \? \{ primary: safePrimary \} : \{\}\)/);
 });
@@ -100,6 +102,17 @@ test("only project group creation pre-checks folder existence here", () => {
   assert.doesNotMatch(updateHandler, /must be directories/);
   assert.match(createHandler, /project group folders must be directories/);
 });
+test("an independent project keeps ownership of its folder in the editor", () => {
+  // The owner lookup keeps legacy rows: an independent project still owns its
+  // folder, so the editor names it instead of silently taking the chats over.
+  assert.match(
+    dialogSource,
+    /setOtherGroups\(groups\.filter\(\(candidate\) => candidate\.id !== resolved\.id\)\)/,
+  );
+  assert.match(dialogSource, /owner\.legacy/);
+  assert.match(dialogSource, /project\.independentFolderOwner/);
+});
+
 
 for (const [locale, source] of [["en", enSource], ["zh-CN", zhSource], ["tr", trSource]]) {
   test(`project edit labels are present in ${locale}`, () => {

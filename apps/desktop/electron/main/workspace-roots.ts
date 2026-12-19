@@ -32,12 +32,11 @@ export function knownProjectGroups(): ProjectGroupRecord[] | null {
 
 /**
  * Compare folder spellings the way the project UI does: one separator, no
- * trailing slash, case-insensitive. Windows and macOS are case-insensitive in
- * practice and the stored spelling of a picked folder is not guaranteed to
- * match the spelling the workspace reports.
+ * trailing slash. Canonical spellings from the host preserve identity on
+ * filesystems with case-sensitive directories.
  */
 function comparable(path: string): string {
-  return path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+  return path.replaceAll("\\", "/").replace(/\/+$/, "");
 }
 
 /** The roots of `path`'s group in group order, primary first. */
@@ -61,9 +60,29 @@ export function workspaceRootsFor(
 ): Pick<PluginWorkspaceInfo, "projectId" | "roots"> {
   if (!path || !groups) return {};
   const wanted = comparable(path);
-  const group = groups.find((candidate) =>
-    candidate.roots.some((root) => comparable(root.path) === wanted),
-  );
+  let group = groups.find((candidate) => comparable(candidate.primaryPath) === wanted);
+  if (!group) {
+    const members = groups.filter((candidate) =>
+      candidate.roots.some((root) => comparable(root.path) === wanted),
+    );
+    if (members.length > 1) return {};
+    group = members[0];
+  }
+  if (!group && /^[a-z]:\/|^\/\//i.test(wanted)) {
+    const key = wanted.toLowerCase();
+    const aliases = groups.filter((candidate) => comparable(candidate.primaryPath).toLowerCase() === key);
+    if (aliases.length !== 1) return {};
+    const primary = comparable(aliases[0].primaryPath);
+    // Case-sensitive Windows directories can register both spellings.
+    // A different registered secondary is not an alias of this primary.
+    for (const candidate of groups) {
+      for (const root of candidate.roots) {
+        const spelling = comparable(root.path);
+        if (spelling !== primary && spelling.toLowerCase() === key) return {};
+      }
+    }
+    group = aliases[0];
+  }
   if (!group) return {};
   const roots = rootsOf(group);
   if (roots.length === 0) return {};

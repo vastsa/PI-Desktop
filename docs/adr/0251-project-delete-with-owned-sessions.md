@@ -22,10 +22,13 @@ leave the group without a valid primary.
    `project_id` points at it, reusing the existing single-session delete path so
    transcript, scratch, and review files go with it, clears the project's durable
    memory, is idempotent for an unknown path, and never touches the folder on disk.
-3. A path that is a root of a stored multi-folder project group is refused with a
-   structured error, because the user must remove the folder from the group first
-   to keep the group's primary root valid; legacy single-root projections delete
-   normally.
+3. A path that is only an additional root of stored project groups is refused
+   with `details.reason = "SHARED_ROOT"`, because the user must remove the folder
+   from those projects first. `projects.remove({ path, deleteGroup: true })`
+   names a group's primary path and deletes that group record together with its
+   primary root and the additional roots no other group uses; a folder another
+   group still registers keeps its record, chats, memory, and scheduled tasks.
+   Standalone single-folder projects delete normally.
 4. The renderer deletes behind a second confirmation naming the project and its
    session count, and in the same operation drops the archived and pinned
    metadata, the recent-project entry, the retained tab, and the active workspace

@@ -3,25 +3,13 @@ import { removeRecentProject } from "../../lib/recent-projects";
 import type { AppState } from "../app-state";
 import type { SessionRuntime } from "../runtime/session-runtime";
 
-export type DeleteProjectOptions = {
-  /** Additional root paths owned by the same logical project group. */
-  paths?: readonly string[];
-  /** Remove the whole multi-folder project group atomically on the host. */
-  deleteGroup?: boolean;
-};
-
-/**
- * Deduplicated normalized keys for every path touched by a project delete:
- * the requested path, any group roots supplied by the caller, and any
- * canonicalized paths reported back by the host.
- */
+/** The requested key and the paths the host actually removed. */
 export function collectDeletedProjectKeys(
   path: string,
-  extraPaths: readonly string[] = [],
   removedPaths: readonly string[] = [],
 ): string[] {
   const keys = new Set<string>();
-  for (const raw of [path, ...extraPaths, ...removedPaths]) {
+  for (const raw of [path, ...removedPaths]) {
     const key = normalizeProjectPath(raw);
     if (key) keys.add(key);
   }

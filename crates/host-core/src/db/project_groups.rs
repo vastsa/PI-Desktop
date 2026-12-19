@@ -5,16 +5,23 @@ use uuid::Uuid;
 use super::model::{ProjectMemoryEntryRecord, ProjectMemoryRecord, ProjectRecord};
 use super::repositories::{
     canonical_project_path, normalize_project_memory_entries, project_display_name,
-    render_project_memory_entries, MAX_PROJECT_MEMORY_BYTES,
+    project_path_key, render_project_memory_entries, MAX_PROJECT_MEMORY_BYTES,
 };
 
-const GROUP_NAMESPACE: &str = "projectGroups";
+pub(super) const GROUP_NAMESPACE: &str = "projectGroups";
 const GROUP_MEMORY_NAMESPACE: &str = "projectGroupMemory";
 const GROUP_INSTRUCTIONS_NAMESPACE: &str = "projectGroupInstructions";
 pub const MAX_PROJECT_GROUP_NAME_CHARS: usize = 80;
 pub const MAX_PROJECT_GROUP_INSTRUCTIONS_BYTES: usize = 32 * 1024;
 
 pub const REMOTE_PROJECT_PREFIX: &str = "remote-project:";
+
+#[derive(Debug, thiserror::Error)]
+#[error("folder is already the primary root of project {owner_name}: {path}")]
+pub(crate) struct ProjectPrimaryConflict {
+    pub owner_name: String,
+    pub path: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -206,7 +213,10 @@ impl Database {
     pub fn list_project_groups(&self) -> Result<Vec<ProjectGroupRecord>> {
         let projects = self.list_projects()?;
         let stored = self.stored_project_groups()?;
-        let mut used_paths = std::collections::HashSet::new();
+        // Membership is decided on comparison keys so a second spelling of the
+        // same folder (Windows case, extended-length prefix) never projects a
+        // duplicate standalone project beside its group.
+        let mut used_keys = std::collections::HashSet::new();
         let mut groups = Vec::with_capacity(stored.len() + projects.len());
 
         for mut group in stored {
@@ -214,18 +224,18 @@ impl Database {
                 let path = canonical_project_path(&root.path)
                     .ok_or_else(|| anyhow!("project group root path must not be blank"))?;
                 root.path = path.clone();
-                used_paths.insert(path);
+                used_keys.insert(project_path_key(&path));
             }
             group.primary_path = group.roots[0].path.clone();
             for path in &group.detached_paths {
                 if let Some(path) = canonical_project_path(path) {
-                    used_paths.insert(path);
+                    used_keys.insert(project_path_key(&path));
                 }
             }
             groups.push(group);
         }
         for project in projects {
-            if !used_paths.contains(&project.path) {
+            if !used_keys.contains(&project_path_key(&project.path)) {
                 groups.push(legacy_group(&project));
             }
         }
@@ -239,23 +249,61 @@ impl Database {
         Ok(groups)
     }
 
-    pub fn project_group_for_path(&self, path: &str) -> Result<Option<ProjectGroupRecord>> {
+    /// Resolve the owner of an exact project path, including a standalone
+    /// legacy projection. Secondary membership never conveys ownership.
+    pub fn primary_group_for_path(&self, path: &str) -> Result<Option<ProjectGroupRecord>> {
         let Some(canonical) = canonical_project_path(path) else {
             return Ok(None);
         };
-        Ok(self
-            .list_project_groups()?
-            .into_iter()
-            .find(|group| group.roots.iter().any(|root| root.path == canonical)))
+        Ok(Self::primary_owner(&self.list_project_groups()?, &canonical)?.cloned())
     }
 
-    /// The stored (non-legacy) project group that owns `path` as one of its
-    /// roots, if any. A legacy group is only the projection of the project row
-    /// itself, so it is never returned here.
-    pub fn stored_project_group_for_path(&self, path: &str) -> Result<Option<ProjectGroupRecord>> {
-        Ok(self
-            .project_group_for_path(path)?
-            .filter(|group| !group.legacy))
+    fn primary_owner<'a>(
+        groups: &'a [ProjectGroupRecord],
+        path: &str,
+    ) -> Result<Option<&'a ProjectGroupRecord>> {
+        let key = project_path_key(path);
+        let mut owners = groups
+            .iter()
+            .filter(|group| project_path_key(&group.primary_path) == key);
+        let owner = owners.next();
+        if owners.next().is_some() {
+            return Err(anyhow!(
+                "multiple project groups have the same primary folder: {path}"
+            ));
+        }
+        Ok(owner)
+    }
+
+    /// Compatibility for path-scoped data formerly associated with a single
+    /// group. Prefer the primary owner and use a secondary membership only
+    /// when it is unambiguous.
+    pub(crate) fn primary_or_unique_member_group<'a>(
+        groups: &'a [ProjectGroupRecord],
+        path: &str,
+    ) -> Result<Option<&'a ProjectGroupRecord>> {
+        let key = project_path_key(path);
+        if let Some(primary) = Self::primary_owner(groups, path)? {
+            return Ok(Some(primary));
+        }
+        let mut members = groups.iter().filter(|group| {
+            group
+                .roots
+                .iter()
+                .any(|root| project_path_key(&root.path) == key)
+        });
+        Ok(members.next().filter(|_| members.next().is_none()))
+    }
+
+    pub(crate) fn session_project_group_for_path(
+        &self,
+        path: &str,
+    ) -> Result<Option<ProjectGroupRecord>> {
+        let Some(canonical) = canonical_project_path(path) else {
+            return Ok(None);
+        };
+        let groups = self.list_project_groups()?;
+        Ok(Self::primary_or_unique_member_group(&groups, &canonical)?.cloned())
     }
 
     /// Delete a stored project group record together with its group-scoped
@@ -278,27 +326,28 @@ impl Database {
                 "project group name exceeds {MAX_PROJECT_GROUP_NAME_CHARS} characters"
             ));
         }
-        let mut canonical_paths = Vec::with_capacity(paths.len());
+        let mut canonical_paths: Vec<String> = Vec::with_capacity(paths.len());
         for raw in paths {
             let path = canonical_project_path(raw)
                 .ok_or_else(|| anyhow!("project group root path must not be blank"))?;
             if !Path::new(&path).is_dir() {
                 return Err(anyhow!("project group root is not a directory: {path}"));
             }
-            if canonical_paths.iter().any(|candidate| candidate == &path) {
-                continue;
-            }
-            if self
-                .project_group_for_path(&path)?
-                .is_some_and(|group| !group.legacy)
+            if canonical_paths
+                .iter()
+                .any(|candidate| project_path_key(candidate) == project_path_key(&path))
             {
-                return Err(anyhow!("folder already belongs to a project group: {path}"));
+                continue;
             }
             canonical_paths.push(path);
         }
-        if canonical_paths.is_empty() {
-            return Err(anyhow!("project group requires at least one folder"));
-        }
+        let primary = canonical_paths
+            .first()
+            .ok_or_else(|| anyhow!("project group requires at least one folder"))?;
+        let transaction = self.conn.unchecked_transaction()?;
+        self.ensure_primary_available(primary, None)?;
+        let groups = self.list_project_groups()?;
+        self.ensure_new_group_shares_only_owned_folders(&groups, &canonical_paths)?;
 
         let now = now_ms();
         let roots = canonical_paths
@@ -316,7 +365,7 @@ impl Database {
         let group = ProjectGroupRecord {
             id: Uuid::new_v4().to_string(),
             name: name.to_string(),
-            primary_path: canonical_paths[0].clone(),
+            primary_path: primary.clone(),
             roots,
             created_at: now,
             updated_at: now,
@@ -327,6 +376,7 @@ impl Database {
             remote: None,
         };
         self.kv_set(GROUP_NAMESPACE, &group.id, &serde_json::to_value(&group)?)?;
+        transaction.commit()?;
         Ok(group)
     }
 
@@ -366,55 +416,88 @@ impl Database {
                     .ok_or_else(|| anyhow!("project group primary path must not be blank"))
             })
             .transpose()?;
-        let mut selected = Vec::with_capacity(paths.len());
+        let mut selected: Vec<String> = Vec::with_capacity(paths.len());
         for raw in paths {
             let path = canonical_project_path(raw)
                 .ok_or_else(|| anyhow!("project group root path must not be blank"))?;
+            let key = project_path_key(&path);
             // A root this group already owns may have been renamed or unmounted
             // externally since it was stored; editing the group must still be
             // able to keep, reorder, or drop it (#1869). Only folders that are
             // new to the group must exist on disk.
-            let is_current_root = current.roots.iter().any(|root| root.path == path);
+            let is_current_root = current
+                .roots
+                .iter()
+                .any(|root| project_path_key(&root.path) == key);
             if !is_current_root && !Path::new(&path).is_dir() {
                 return Err(anyhow!("project group root is not a directory: {path}"));
             }
-            if selected.iter().any(|candidate| candidate == &path) {
+            if selected
+                .iter()
+                .any(|candidate| project_path_key(candidate) == key)
+            {
                 continue;
-            }
-            if let Some(other) = self.project_group_for_path(&path)? {
-                if other.id != current.id && !other.legacy {
-                    return Err(anyhow!("folder already belongs to a project group: {path}"));
-                }
             }
             selected.push(path);
         }
         let primary = match requested_primary {
-            Some(requested) if selected.iter().any(|path| path == &requested) => requested,
+            Some(requested)
+                if selected
+                    .iter()
+                    .any(|path| project_path_key(path) == project_path_key(&requested)) =>
+            {
+                requested
+            }
             Some(requested) => {
                 return Err(anyhow!(
                     "the primary folder must be one of the group folders: {requested}"
                 ))
             }
-            None if selected.iter().any(|path| path == &current_primary) => current_primary.clone(),
+            None if selected
+                .iter()
+                .any(|path| project_path_key(path) == project_path_key(&current_primary)) =>
+            {
+                current_primary.clone()
+            }
             None => return Err(anyhow!("the primary folder cannot be removed")),
         };
+        self.ensure_primary_available(&primary, Some(&current.id))?;
+        let groups = self.list_project_groups()?;
+        let other_roots: std::collections::HashSet<String> = groups
+            .iter()
+            .filter(|group| !group.legacy && group.id != current.id)
+            .flat_map(|group| group.roots.iter())
+            .map(|root| project_path_key(&root.path))
+            .collect();
+        let primary_key = project_path_key(&primary);
         let mut ordered = vec![primary.clone()];
-        ordered.extend(selected.into_iter().filter(|path| path != &primary));
+        ordered.extend(
+            selected
+                .into_iter()
+                .filter(|path| project_path_key(path) != primary_key),
+        );
+        self.ensure_added_roots_keep_their_owner(&current, &groups, &ordered, &primary)?;
 
         let removed = current
             .roots
             .iter()
             .map(|root| root.path.as_str())
-            .filter(|path| !ordered.iter().any(|candidate| candidate == path))
+            .filter(|path| {
+                let key = project_path_key(path);
+                !ordered
+                    .iter()
+                    .any(|candidate| project_path_key(candidate) == key)
+            })
             .collect::<Vec<_>>();
         // An edit that leaves one root is an explicit relocation only when the
         // project being replaced no longer exists on disk; replacing a folder
         // that still exists keeps the detach semantics below (#2469).
+        let current_primary_key = project_path_key(&current_primary);
         let relocation_source = if ordered.len() != 1 {
             None
         } else if current.roots.len() == 1 {
             // One-save repair: the sole root is swapped for its replacement.
-            (primary != current_primary && !Path::new(&current_primary).is_dir())
+            (primary_key != current_primary_key && !Path::new(&current_primary).is_dir())
                 .then(|| current_primary.clone())
         } else {
             // Two-step repair (#1869): the replacement was saved next to the
@@ -423,7 +506,9 @@ impl Database {
             // otherwise the stale root detaches as before.
             let mut stale = Vec::new();
             for path in &removed {
-                if !Path::new(path).is_dir()
+                if (project_path_key(path) == current_primary_key
+                    || !other_roots.contains(&project_path_key(path)))
+                    && !Path::new(path).is_dir()
                     && super::project_path_migration::project_path_owns_data(&self.conn, path)?
                 {
                     stale.push(path.to_string());
@@ -437,6 +522,20 @@ impl Database {
                 None
             }
         };
+        // A folder that loses its primary owner here keeps its chats only while no
+        // other project registers it: otherwise it would belong to two groups with
+        // no owner, and its chats would lose their context. Relocation keeps the
+        // folder's identity, so it is the one edit that may hand the old path to
+        // the borrower.
+        for path in &removed {
+            if relocation_source.as_deref() == Some(*path) {
+                continue;
+            }
+            self.ensure_detached_root_keeps_owner(&groups, &current.id, path)?;
+        }
+        if primary_key != current_primary_key && relocation_source.is_none() {
+            self.ensure_detached_root_keeps_owner(&groups, &current.id, &current_primary)?;
+        }
         let mut removed_without_sessions = Vec::new();
         for path in &removed {
             if relocation_source.as_deref() == Some(*path) {
@@ -457,6 +556,7 @@ impl Database {
         }
         if let Some(source) = relocation_source.as_deref() {
             super::project_path_migration::relocate_project_path(&self.conn, source, &primary)?;
+            self.rewrite_shared_root_registrations(&groups, &current.id, source, &primary)?;
         } else {
             for path in &ordered {
                 self.ensure_project(path, false)?;
@@ -491,11 +591,19 @@ impl Database {
             .collect::<Vec<_>>();
         let mut detached_paths = current.detached_paths;
         for path in removed_without_sessions {
-            if !detached_paths.iter().any(|candidate| candidate == path) {
+            if !detached_paths
+                .iter()
+                .any(|candidate| project_path_key(candidate) == project_path_key(path))
+            {
                 detached_paths.push(path.to_string());
             }
         }
-        detached_paths.retain(|path| !ordered.iter().any(|candidate| candidate == path));
+        detached_paths.retain(|path| {
+            let key = project_path_key(path);
+            !ordered
+                .iter()
+                .any(|candidate| project_path_key(candidate) == key)
+        });
 
         let group = ProjectGroupRecord {
             id: if current.legacy {
@@ -520,6 +628,9 @@ impl Database {
             // upgrading a project never silently discards user context.
             let mut merged_entries = Vec::new();
             for (root_index, path) in ordered.iter().enumerate() {
+                if other_roots.contains(&project_path_key(path)) {
+                    continue;
+                }
                 let memory = self.get_project_memory(path)?;
                 if let Some(entries) = memory.entries {
                     merged_entries.extend(entries.into_iter().map(|entry| {
@@ -574,23 +685,24 @@ impl Database {
             return Ok(Some(current));
         }
         let target = canonical_project_path(path).unwrap_or_else(|| path.to_string());
+        let target_key = project_path_key(&target);
         let Some(removed) = current
             .roots
             .iter()
             .find(|root| {
-                root.path == path
-                    || root.path == target
+                project_path_key(&root.path) == target_key
                     || canonical_project_path(&root.path).as_deref() == Some(target.as_str())
             })
             .map(|root| root.path.clone())
         else {
             return Ok(Some(current));
         };
+        let removed_key = project_path_key(&removed);
         let remaining: Vec<String> = current
             .roots
             .iter()
             .map(|root| root.path.clone())
-            .filter(|candidate| candidate != &removed)
+            .filter(|candidate| project_path_key(candidate) != removed_key)
             .collect();
         if remaining.is_empty() {
             self.delete_project_group_record(&current.id)?;
@@ -598,6 +710,7 @@ impl Database {
         }
         // The primary moves to the first remaining root when it is removed.
         let primary = if current.primary_path == removed {
+            self.ensure_primary_available(&remaining[0], Some(&current.id))?;
             remaining[0].clone()
         } else {
             current.primary_path.clone()
@@ -772,7 +885,7 @@ impl Database {
         &self,
         path: &str,
     ) -> Result<Option<ProjectGroupContextRecord>> {
-        let Some(group) = self.project_group_for_path(path)? else {
+        let Some(group) = self.session_project_group_for_path(path)? else {
             return Ok(None);
         };
         if group.legacy {
