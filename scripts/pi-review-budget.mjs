@@ -3,6 +3,13 @@ import { join } from "node:path";
 
 const minuteMs = 60_000;
 const limits = { small: 16, medium: 32, large: 64 };
+const baseStages = new Set(["correctness", "security", "data", "docs", "verify", "delta"]);
+const shardPattern = /^shard-[a-z0-9-]{1,40}$/;
+const maxRecordedPaths = 500;
+
+export function isValidStage(stage) {
+  return typeof stage === "string" && (baseStages.has(stage) || shardPattern.test(stage));
+}
 
 export function reviewSize(files) {
   const lines = files.reduce((total, file) => total + (file.changes ?? 0), 0);
@@ -12,10 +19,12 @@ export function reviewSize(files) {
 }
 
 export function reviewBudget(stage, size) {
-  if (!["correctness", "security", "data", "docs"].includes(stage) || !Object.hasOwn(limits, size)) {
+  if (!isValidStage(stage) || !Object.hasOwn(limits, size)) {
     throw new Error("Invalid review budget");
   }
-  return stage === "docs" ? limits[size] / 2 : limits[size];
+  if (stage === "docs") return limits[size] / 2;
+  if (stage === "verify") return Math.min(limits[size], 32);
+  return limits[size];
 }
 
 function accumulate(usage, reported) {
@@ -36,14 +45,25 @@ export function registerBudget(pi, { stage, size, dir, now = Date.now }) {
   const limit = reviewBudget(stage, size);
   const start = now();
   const file = join(dir, `${stage}-progress.json`);
+  const readPathSet = new Set();
   const progress = {
-    turns: 0, calls: 0, closedBy: null,
+    turns: 0, calls: 0, closedBy: null, readPaths: [],
     usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, totalTokens: 0, missing: 0 },
   };
   pi.on("turn_end", event => {
     progress.turns++;
     progress.calls += event.toolResults.length;
     accumulate(progress.usage, event.message.usage);
+    for (const toolResult of event.toolResults) {
+      if (readPathSet.size >= maxRecordedPaths) break;
+      const op = toolResult?.details?.operation;
+      const path = toolResult?.details?.path;
+      if (toolResult?.toolName === "review_repo" && toolResult.isError === false &&
+          (op === "read" || op === "diff") && typeof path === "string" && path.length > 0 && path.length <= 300) {
+        readPathSet.add(path);
+      }
+    }
+    progress.readPaths = [...readPathSet];
     let instruction;
     if (event.outcome === "completed" && !progress.closedBy && event.toolResults.length) {
       if (now() - start >= 40 * minuteMs) progress.closedBy = "time";
