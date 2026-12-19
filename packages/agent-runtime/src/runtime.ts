@@ -2261,7 +2261,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext,
           pluginContextCanChange = readPluginContext !== undefined) => {
           if (estimateOutputCapInputTokens(input, m) >= contextBudgetLimitsFor(m).hardLimit) {
-            this.rejectModelPreparation(binding, new LocalRequestError("context-validation"), retryOptions.signal);
+            this.rejectModelPreparation(
+              binding,
+              new LocalRequestError("context-validation", { cause: new RangeError("Request exceeds the model context budget") }),
+              retryOptions.signal,
+            );
           }
           const startedAt = Date.now();
           const attempt = ++this.cacheWarmingAttempt;
@@ -7581,9 +7585,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // The calibrated estimate can undercount chronological instruction and
     // tool-schema updates. Use the adapter's projected transcript as another
     // floor, without lowering the existing estimate or the dispatch guard.
-    const transcriptTokens = messages.some((message) => message.role === "system")
+    const transcriptMessages = messages.some((message) => message.role === "system")
+      ? withModelToolDeclarations({ messages, tools }, tools, undefined, Boolean(this.directTools)).messages
+      : undefined;
+    const transcriptTokens = transcriptMessages
       ? estimateOutputCapInputTokens(
-          requestTranscript(model, normalizeContext({ messages: convertToLlm(messages) })),
+          requestTranscript(model, normalizeContext({ messages: convertToLlm(transcriptMessages) })),
           model,
         )
       : 0;

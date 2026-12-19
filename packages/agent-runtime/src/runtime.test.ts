@@ -16221,3 +16221,99 @@ it.each([false, true])("uses the provider transcript for preflight (retains syst
     await runtime.dispose();
   }
 });
+
+it.each([false, true])("counts chronological tool-schema updates for preflight (retains system updates: %s)", async (keep) => {
+  const runtime = createRuntime();
+  const inner = runtime as any;
+  try {
+    const toolFor = (i: number) => ({
+      name: "dynamic_tool",
+      description: String(i).padEnd(10_000, "中"),
+      parameters: { type: "object", properties: {} },
+    });
+    const messages: Message[] = [
+      { role: "system", content: "Base instructions", timestamp: 1 },
+      ...Array.from({ length: 16 }, (_, i): Message => ({
+        role: "system",
+        content: "",
+        ...(i > 0 ? { toolsRemoved: [{ name: "dynamic_tool" }] } : {}),
+        toolsAdded: [toolFor(i)],
+        timestamp: i + 2,
+      })),
+      { role: "user", content: "Continue.", timestamp: 30 },
+    ];
+    const latestTool = { ...toolFor(15), label: "dynamic_tool", execute: async () => ({ content: [], details: {} }) };
+    const model = {
+      ...inner.model,
+      contextWindow: 128_000,
+      maxTokens: 8192,
+      compat: { ...inner.model.compat, supportsMidConvoSystemMessages: keep },
+    };
+    inner.model = model;
+    vi.spyOn(inner, "prospectiveModelContext").mockReturnValue({ messages, tools: [latestTool] });
+    const compact = vi.spyOn(inner, "runCompaction").mockResolvedValue(true);
+    const budget = inner.contextBudget(messages, model, [latestTool]);
+    const request = requestTranscript(model, normalizeContext({ messages }));
+    expect(estimateOutputCapInputTokens(request, model) >= budget.hardLimit).toBe(keep);
+    await inner.prepareUpcomingModelRequest("completed_turn");
+    expect(compact).toHaveBeenCalledTimes(keep ? 1 : 0);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it("counts unappended tool declarations on top of chronological system history", async () => {
+  const runtime = createRuntime();
+  const inner = runtime as any;
+  try {
+    const messages: Message[] = [
+      { role: "system", content: "Base instructions", timestamp: 1 },
+      { role: "system", content: "", sections: { instructions: "a".repeat(20_000) }, timestamp: 2 },
+      { role: "user", content: "Continue.", timestamp: 3 },
+    ];
+    const extraTool = {
+      name: "extra_tool",
+      label: "extra_tool",
+      description: "b".repeat(20_000),
+      parameters: { type: "object", properties: {} },
+      execute: async () => ({ content: [], details: {} }),
+    };
+    const model = {
+      ...inner.model,
+      contextWindow: 128_000,
+      maxTokens: 8192,
+      compat: { ...inner.model.compat, supportsMidConvoSystemMessages: true },
+    };
+    const withoutTool = inner.contextBudget(messages, model, []);
+    const withTool = inner.contextBudget(messages, model, [extraTool]);
+    expect(withTool.tokens).toBeGreaterThan(withoutTool.tokens + 4_000);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it("attaches a RangeError cause when the dispatch guard rejects an oversized request", async () => {
+  const runtime = createRuntime();
+  const inner = runtime as any;
+  try {
+    const model = {
+      ...inner.model,
+      contextWindow: 1_000,
+      maxTokens: 200,
+    };
+    inner.model = model;
+    const context = normalizeContext({
+      messages: [{ role: "user", content: "x".repeat(10_000), timestamp: 1 }],
+    });
+    const stream = await inner.agent.streamFunction(model, context, {});
+    const result = await stream.result();
+    expect(result.stopReason).toBe("error");
+    expect(result.errorDetails).toMatchObject({
+      code: "LOCAL_REQUEST_ERROR",
+      phase: "context-validation",
+      causeName: "RangeError",
+    });
+  } finally {
+    await runtime.dispose();
+  }
+});

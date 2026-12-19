@@ -115,6 +115,7 @@ export class OfflineSidecar {
       // Bindings are metadata, not a turn event used by these assertions.
       assert.equal(typeof frame.params?.sessionId, "string");
       assert.ok(Array.isArray(frame.params?.providerIds));
+      assert.ok(frame.params.providerIds.every((id) => typeof id === "string"));
       return;
     }
     assert.equal(frame.method, "agent.event", "unexpected sidecar notification");
