@@ -2,6 +2,19 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    version: "0.25.1",
+    date: "2026-12-20",
+    highlights: [
+      "Arka plan Bash görevleri ve alt ajanlar, geçerli turu engellemeden turlar arasında çalışmaya devam eder ve sonuçları yeni bir turda otomatik olarak döner.",
+      "Bir konuşma yeniden yazılırken arka plan çalışmasının durduğu doğrulanamazsa yeniden yazma artık hata vererek durur; sonuçlar gelmeye devam edebilecekken transkript kesilmez.",
+      "Task, alt ajan ve arka plan görevi Durdur denetimleri TaskDock, ayrıntı görünümleri ve besteci arasında tek bir meşgul durumunu paylaşır; başarısız durdurma bildirimleri ilgili konuşmada kalır.",
+      "Oturum bağlam kartları oturumlar arasında daha hızlı geçer, daha temiz yeniden boyutlanır, yalnızca yeni bağlam geldiğinde açılır ve yerleşim değişimleri daha yumuşaktır.",
+      "Paketlenmiş Dosya Yöneticisi sola veya sağa kenar çubuğu yerleştirme ve Markdown önizlemeleri kazanır.",
+      "Windows'ta bilgisayar kullanımı yükseltilmiş pencereleri bütünlük düzeyine göre tanır; aynı düzeydeki pencereler çalışırken daha yüksek bütünlüklü pencereler ve parola alanları korunur.",
+      "Otomatik sıkıştırma, sıkıştırmaya karar vermeden önce beklenen sistem ve araç şeması güncellemelerini hesaba katar ve aşırı büyük istekleri önler.",
+    ],
+  },
+  {
     version: "0.25.0",
     date: "2026-12-19",
     highlights: [
