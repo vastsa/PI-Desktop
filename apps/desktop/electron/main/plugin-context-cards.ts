@@ -27,7 +27,7 @@ const MAX_BYTES = 256 * 1024;
 const FILE_MANAGER_PLUGIN_ID = "pi.file-manager";
 const FILE_MANAGER_HISTORY_CARD_ID = "history";
 const sameProjectPath = (left: string, right: string) =>
-  normalizeProjectPath(left).toLocaleLowerCase() === normalizeProjectPath(right).toLocaleLowerCase();
+  normalizeProjectPath(left).toLowerCase() === normalizeProjectPath(right).toLowerCase();
 const suppressesCard = (
   pluginId: string,
   cardId: string,

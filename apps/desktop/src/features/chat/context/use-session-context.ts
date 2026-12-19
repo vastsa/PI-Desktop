@@ -142,7 +142,7 @@ export function useSessionContext(
 
   // Hydrate display-only state from bounded per-session SWR cache (grantsCurrent stays false).
   const initialCache = useMemo(() => readCachedContext(id, cacheKey), [id, cacheKey]);
-  const [liveSettled, setLiveSettled] = useState(false);
+  const [filesLiveSettled, setFilesLiveSettled] = useState(false);
 
   const [gitState, setGitState] = useState<{ value: SessionGitContext | null | undefined; failed: boolean; settled: boolean }>(() => ({
     value: initialCache?.git,
@@ -212,7 +212,7 @@ export function useSessionContext(
         if (!current || filesSerialRef.current !== serial) return;
         writeCachedContext(id, { key: cacheKey, files: value, filesFetchedAt: Date.now() });
         setFilesState({ value, failed: false, settled: true, revision: requestedRevision });
-        setLiveSettled(true);
+        setFilesLiveSettled(true);
       },
       () => {
         if (!current || filesSerialRef.current !== serial) return;
@@ -224,7 +224,7 @@ export function useSessionContext(
   }, [id, cacheKey, attempt, reviewRevision, running]);
 
   // 3. Contributed plugin context cards: independent read, keeps prior text
-  //    with disabled actions while refreshing so open plugin-only cards stay open.
+  //    with disabled actions while refreshing in flight, and clears on failure.
   const cardsSerialRef = useRef(0);
   useEffect(() => {
     const serial = ++cardsSerialRef.current;
@@ -246,7 +246,6 @@ export function useSessionContext(
           grantsCurrent: true,
           hints: consumedHints,
         });
-        setLiveSettled(true);
       },
       () => {
         if (!current || cardsSerialRef.current !== serial) return;
@@ -281,7 +280,7 @@ export function useSessionContext(
   const ready = delegates.length > 0 || filesState.settled || cardsState.settled;
   const failed = gitState.failed || filesState.failed || cardsState.failed;
   const effectiveReviewRevision = filesState.revision ?? reviewRevision;
-  const hydratedFromCache = Boolean(initialCache) && !liveSettled;
+  const hydratedFromCache = Boolean(initialCache) && !filesLiveSettled;
 
   return useMemo(() => ({
     git: gitState.value,

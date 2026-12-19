@@ -35,7 +35,7 @@ import { supportsSessionContext, useSessionContext } from "./use-session-context
 import "../../../styles/session-context.css";
 
 const sameProjectPath = (left: string, right: string) =>
-  normalizeProjectPath(left).toLocaleLowerCase() === normalizeProjectPath(right).toLocaleLowerCase();
+  normalizeProjectPath(left).toLowerCase() === normalizeProjectPath(right).toLowerCase();
 
 const selectEligibleSessionId = (state: ReturnType<typeof useAppStore.getState>) =>
   !state.selectingSessionId || state.selectingSessionId === state.activeSessionId
