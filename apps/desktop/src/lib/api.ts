@@ -10,7 +10,6 @@ import { guardRemoteInvocation } from "./remote-ipc-safety";
 import { isRemoteSession, safeSessionSummary } from "./remote-session-safety";
 import { rejectRetiredSettings, withoutRetiredSettings } from "./retired-settings.ts";
 import { isTranscriptDisplayMode } from "./transcript-display-mode.ts";
-import { normalizeRecentSessionsPreferences } from "./sidebar-recent-sessions-settings.ts";
 import { resolveSessionAutoArchiveDays } from "./session-auto-archive.ts";
 import type {
   ConfigSyncTestInput,
@@ -471,7 +470,6 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       : "fully-folded",
     autoCollapseThinking: settings.autoCollapseThinking !== false,
     sessionContextDefaultOpen: settings.sessionContextDefaultOpen !== false,
-    ...normalizeRecentSessionsPreferences(settings),
     sessionAutoArchiveDays: resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays),
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),

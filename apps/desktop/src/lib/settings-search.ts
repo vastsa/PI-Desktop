@@ -103,8 +103,6 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.sidebarRunningIndicatorsDesc",
       "settings.sidebarRunningBadge",
       "settings.sidebarSessionTime",
-      "settings.sidebarRecentSessionsPageSize",
-      "settings.sidebarRecentSessionsPageSizeDesc",
       "settings.sidebarModules",
       "settings.sidebarModule.newTask",
       "settings.sidebarModule.scheduled",

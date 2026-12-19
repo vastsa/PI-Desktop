@@ -1829,16 +1829,20 @@ by current eligibility.
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with one page —
-  ten roots unless Appearance → Sidebar sets another page size (3–50) — and
-  Load more appends that same number of roots per click. The section header is
-  always a fold control and starts expanded; a folded section renders no rows at all,
-  and its sessions stay reachable from their project groups. In Recent and
+  a temporary conversation appears only in Recent. Recent opens with ten roots
+  and appends ten more whenever the Load more row at its end scrolls into view
+  (or is clicked). The section header (label first, trailing chevron) is always
+  a fold control; a folded section renders no rows and reserves no height, and
+  its sessions stay reachable from their project groups. Below the list a
+  `role="separator"` handle resizes it by drag or ArrowUp/ArrowDown (one row per
+  step); double-click, Home or Enter restores the 291px default. Height
+  (59–1600px) and fold are remembered in renderer-local storage
+  (`pi.desktop.sidebarRecentSessions`), never in host settings. In Recent and
   each project, group eligible reciprocal creator/worker links before
   pagination: all children of
   a visible creator share its single slot, folded or expanded. Pinned, archived,
   orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
-  shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions
+  shown, Recent sessions grows to its remembered height (291px by default), and both Recent and Pinned sessions
   shrink into independently scrolling lists when the sidebar runs out of room.
   The Projects list uses the remaining height and reserves room for a project
   header and one conversation row. When the minimum sizes exceed the
