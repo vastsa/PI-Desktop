@@ -154,7 +154,8 @@ let dataPath = null;
 let prefs = {
   splitRatio: 0.32,
   sidebarWidth: null,
-  /** 左侧文件列表是否收起；宿主请求打开文件时视图会强制收起并持久化。 */
+  sidebarPosition: "left",
+  /** 侧栏文件列表是否收起；宿主请求打开文件时视图会强制收起并持久化。 */
   treeCollapsed: false,
   showIgnored: false,
   /**
@@ -3846,6 +3847,9 @@ function sanitizePrefs(partial) {
     }
     if (typeof partial.sidebarWidth === "number" && Number.isFinite(partial.sidebarWidth)) {
       next.sidebarWidth = Math.round(Math.max(220, Math.min(520, partial.sidebarWidth)));
+    }
+    if (partial.sidebarPosition === "left" || partial.sidebarPosition === "right") {
+      next.sidebarPosition = partial.sidebarPosition;
     }
     if (typeof partial.treeCollapsed === "boolean") next.treeCollapsed = partial.treeCollapsed;
     if (typeof partial.showIgnored === "boolean") next.showIgnored = partial.showIgnored;

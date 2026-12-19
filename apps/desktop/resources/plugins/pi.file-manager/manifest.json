@@ -21,7 +21,7 @@
     "productivity",
     "community"
   ],
-  "changelog": "0.14.0-pi.4：订阅宿主 workspace:changed 事件即时切换并防待机轮询堆积；Git 提交/同步/切根后主动通知会话上下文卡片刷新；Commit history 支持 limit 与 HEAD 缓存及 AbortSignal 取消；禁止 fm.delete 删除外部文件并修复 Linux 路径大小写比较。0.14.0-pi.3：Markdown 预览使用 CommonMark 和 GFM，裸网址和引用式链接可直接打开。0.14.0-pi.2: Open file references at source positions and preview MIME-labelled attachments while preserving drafts and existing read guards. 0.14.0-pi.1：宿主每次新的打开请求都重新激活缓存的文档并保留未保存草稿；保留 Desktop 的目录位置、文件名校验与 Git 超时差异。0.14.0：Markdown 预览按 CommonMark 接受到 3 个空格的标题与围栏缩进，围栏 info 串允许带空格；预览里的链接可在系统浏览器打开；`.env` 与 `.env.*` 恢复可见可编辑；新增活动栏工作台、Commit 历史上下文卡片与把文件拖进 Composer。0.13.0：首次加载显示低开销骨架屏，刷新时保留已有内容，支持减少动态效果。0.12.0：文件查看与编辑支持多标签、独立草稿及逐个保存和关闭。",
+  "changelog": "0.14.0-pi.4: Vendor upstream ffabf503 (host type scale, context-card sync, left/right sidebar docking with compact bottom activity bar, and upstream GFM Markdown preview). 0.14.0-pi.3：Markdown 预览使用 CommonMark 和 GFM，裸网址和引用式链接可直接打开。0.14.0-pi.2: Open file references at source positions and preview MIME-labelled attachments while preserving drafts and existing read guards. 0.14.0-pi.1：宿主每次新的打开请求都重新激活缓存的文档并保留未保存草稿；保留 Desktop 的目录位置、文件名校验与 Git 超时差异。0.14.0：Markdown 预览按 CommonMark 接受到 3 个空格的标题与围栏缩进，围栏 info 串允许带空格；预览里的链接可在系统浏览器打开；`.env` 与 `.env.*` 恢复可见可编辑；新增活动栏工作台、Commit 历史上下文卡片与把文件拖进 Composer。0.13.0：首次加载显示低开销骨架屏，刷新时保留已有内容，支持减少动态效果。0.12.0：文件查看与编辑支持多标签、独立草稿及逐个保存和关闭。",
   "safetyNotes": "本地读写使用 Node fs，不经过宿主权限网关；限制在当前项目，宿主明确选择的外部文件除外。凭据材料全拒（私钥、`.ssh`/`.aws`/`.gnupg`、`.npmrc`/`.netrc`/`.git-credentials` 与 `.git` 内部），`.env` 与 `.env.*` 可正常读写。原子保存并记录写入审计，递归删除前确认。Git 远端操作仅由用户发起；拉取可能修改工作树，推送和带租约强推可能更新或改写已配置远端的历史。预览里的链接经宿主 `shell.openExternal` 打开，只放行 http(s)/mailto。SSH 工作区只读。",
   "main": "main.js",
   "contributes": {

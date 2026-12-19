@@ -1363,6 +1363,7 @@ entirely inside the plugin's isolated page:
   being decoded, and every viewer names its own bound — 2 MiB for text, 8 MiB
   for images, 24 MiB for media, none for databases, whose bytes stay out of
   the page.
+- The sidebar can be docked on the left or right (persisted per installation), and the activity rail sits in a compact horizontal bottom bar aligned with the docked side.
 - Markdown Preview uses `react-markdown` and GitHub Flavored Markdown. Bare
   HTTP and HTTPS URLs and ordinary Markdown links open through the existing
   Host external-link permission. URLs in code remain literal. Raw HTML

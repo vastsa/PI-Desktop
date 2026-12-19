@@ -2,10 +2,12 @@
 
 ## 0.14.0-pi.4
 
-- Subscribe to host `workspace:changed` events immediately and guard standby polling ticks against overlapping invokes.
-- Push `pi.ui.refreshContextCard("history", sessionId)` after Git commits, mutating sync actions, and root switches.
-- Bound `fm.git.history` to the requested row limit with HEAD/ref-stamped caching and `AbortSignal` cancellation.
-- Reject `external: true` on `fm.delete` and preserve case-sensitive `samePath` comparison on Linux.
+- Re-vendor upstream commit `ffabf503ebcde305da8c89a5dee89d15edceddeb`
+  (includes host interface type-scale support, context-card workspace sync and
+  history caching, left/right sidebar docking with compact bottom activity bar,
+  and upstream `react-markdown` + `remark-gfm` Markdown previews).
+- Replay Desktop runtime and position-location patches; drop the separate
+  Markdown GFM patch now that it is upstreamed.
 
 ## 0.14.0-pi.3
 
@@ -30,7 +32,7 @@
   their optional request ID while keeping consecutive-path deduplication for
   older hosts and preserving unsaved drafts.
 - Keep PI-Desktop's directory locations, trailing-dot filename rejection and
-  immediate Git deadlines on top of the upstream release.
+  immediate Git timeout handling.
 
 ## 0.13.0
 
@@ -70,6 +72,23 @@
   track external additions and removals without a manual refresh.
 - Manage local Git changes in the panel: inspect diffs, stage or unstage a file,
   and commit staged changes without running a terminal command.
+- Follow the Host's Appearance font scale in the preview area. Preview text now
+  comes from a `--fm-type-*` ramp instead of hard-coded sizes, and the ramp picks
+  one of four discrete tiers from `fontScale` (Markdown body 13 / 14 / 15px).
+  The Host already zooms the docked page by `fontScale × windowZoom`, so the
+  plugin never multiplies `fontScale` again; a Host without the field keeps the
+  current sizes. Fixes #2014.
+- Render Markdown previews with `react-markdown` and GitHub Flavored Markdown.
+  Bare `http(s)://` and `www.` URLs, bare emails, angle-bracket autolinks,
+  reference links and link targets with balanced parentheses open through the
+  existing Host link gate; four-space indented code blocks now render as code.
+  URLs in code stay literal, raw HTML stays text, unsafe schemes stay blocked,
+  and images still use the scoped project reader. Toggling the palette no
+  longer re-reads preview images or re-highlights code blocks.
+- Dock the sidebar on the left or right (persisted as `sidebarPosition`,
+  default left) and move the activity rail into a compact bottom bar aligned
+  with the sidebar side, returning 46px of width to the content. Pointer and
+  arrow-key resizing follow the docked side.
 
 - The editor's find / replace panel and the "Go to line" dialog (Ctrl/Cmd+Alt+G)
   follow the plugin palette: fields, placeholders, carets and buttons stay
