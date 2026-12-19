@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0-pi.4
+
+- Subscribe to host `workspace:changed` events immediately and guard standby polling ticks against overlapping invokes.
+- Push `pi.ui.refreshContextCard("history", sessionId)` after Git commits, mutating sync actions, and root switches.
+- Bound `fm.git.history` to the requested row limit with HEAD/ref-stamped caching and `AbortSignal` cancellation.
+- Reject `external: true` on `fm.delete` and preserve case-sensitive `samePath` comparison on Linux.
+
 ## 0.14.0-pi.3
 
 - Render Markdown with CommonMark and GitHub Flavored Markdown, including

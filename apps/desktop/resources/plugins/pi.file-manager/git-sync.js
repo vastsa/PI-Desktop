@@ -141,7 +141,7 @@ async function inspectRoot(ctx) {
   return gd ? "repository" : "plain";
 }
 
-function createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, isDenied, audit, makeRunner = runner }) {
+function createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, onHistoryChanged, isDenied, audit, makeRunner = runner }) {
   const secret = crypto.randomBytes(32);
   async function execute(p, mutate) {
     const ctx = await gitContext(p), a = p.action;
@@ -276,7 +276,9 @@ function createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, isDenied, 
           }
         }
       }
-      await audit({ op: `git.${a}`, root }); return { ok: true };
+      await audit({ op: `git.${a}`, root });
+      if (a === "init" || a === "pull" || a === "pullRebase") onHistoryChanged?.();
+      return { ok: true };
     } finally {
       try { if (lock) { await lock.close(); await fs.unlink(cfg + ".lock"); } }
       finally { if (mutate) { invalidateGitSnapshots(); gitBusy.delete(ctx.root); } }

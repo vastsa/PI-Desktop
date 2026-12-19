@@ -221,26 +221,27 @@ let closedGeometry = "";
 async function begin() {
   await i18n.use(initReactI18next).init({ lng: "en", resources: { en: { translation: en } }, interpolation: { escapeValue: false } });
   select(empty);
-  const releaseEmpty = holdNext(IPC.invoke.sessionGitContext);
+  const releaseEmpty = holdNext(IPC.invoke.sessionContextFiles);
   flushSync(() => createRoot(document.getElementById("root")!).render(<Harness />));
-  await until(() => !holds.has(IPC.invoke.sessionGitContext), "Initial selected-session read started");
+  await until(() => !holds.has(IPC.invoke.sessionContextFiles), "Initial selected-session read started");
   const outside = first('.ct-actions button[aria-label="Search"]')!;
   outside.focus();
   check(!surface() && !trigger(), "No partial or empty context");
-  releaseEmpty(ok(git)); await tick(); await tick();
-  check(document.activeElement === outside && !surface() && !trigger(), "Branch metadata alone has no entry or popup");
+  check(!calls.some(call => call.channel === IPC.invoke.sessionGitContext), "Closed session skips git checkout probe");
+  releaseEmpty(ok({ total: 0, files: [] })); await tick(); await tick();
+  check(document.activeElement === outside && !surface() && !trigger(), "Empty local session has no entry or popup");
   select(demo);
   await until(trigger, "Historical items make the manual entry available");
   check(!cardOpen() && !surface(), "Historical items do not pop open");
   closedGeometry = geometry(); trigger()!.focus();
 }
 async function checkOpened(wide: boolean) {
-  await until(() => surface() && !surface()!.hidden && all(".session-context-group").length === 4, "Recorded changes, Task delegates and both contributed groups");
+  await until(() => surface() && !surface()!.hidden && all(".session-context-group").length === 4 && branch()?.textContent === git.branch, "Recorded changes, Task delegates, branch and both contributed groups");
   check(trigger()?.getAttribute("aria-expanded") === "true" && !surface()!.hidden && changes() && delegates() && plugin() && notesGroup() && branch()?.textContent === git.branch, "Branch and group snapshot are visible when the nav state is open");
   const card = surface()!, pane = first('[data-visible="true"]')!, band = pane.querySelector(".thread-content")!.getBoundingClientRect();
   const box = card.getBoundingClientRect(), bounds = pane.getBoundingClientRect();
   check(card.parentElement === pane && box.top >= bounds.top && box.right <= bounds.right && box.right > bounds.right - 30, "Card belongs to the visible pane's upper right");
-  check(box.top >= first(".conversation-topbar")!.getBoundingClientRect().bottom + 10 && box.width >= 339 && box.width <= 411, "Card clears the toolbar and uses the wider reading size");
+  check(box.top >= first(".conversation-topbar")!.getBoundingClientRect().bottom + 10 && box.width >= 279 && box.width <= 411, "Card clears the toolbar and uses the responsive reading size");
   check(wide || box.left < band.right, "Narrow layout overlays instead of resizing the transcript");
   const openedGeometry = geometry();
   check(openedGeometry === closedGeometry, `Band, prose, composer or resize handles moved: ${closedGeometry} → ${openedGeometry}`);

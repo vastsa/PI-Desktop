@@ -5,6 +5,39 @@ export type RevealSnapshot = {
   hintedGroups: readonly { pluginId: string; id: string }[];
 };
 
+export const WORK_PANEL_AUTO_COLLAPSE_PANE_WIDTH = 860;
+const COMPOSER_TYPING_IDLE_MS = 2000;
+
+let lastComposerInputAt = 0;
+let composerListenerRefs = 0;
+
+function onComposerInput(event: Event): void {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest?.("[data-composer-dock]")) {
+    lastComposerInputAt = Date.now();
+  }
+}
+
+/** Track recent typing inside the chat composer so post-Enter idle focus does
+ * not permanently consume the one-shot automatic reveal. */
+export function watchComposerTypingActivity(doc: Document): () => void {
+  if (composerListenerRefs === 0) {
+    doc.addEventListener("input", onComposerInput, true);
+  }
+  composerListenerRefs++;
+  return () => {
+    composerListenerRefs = Math.max(0, composerListenerRefs - 1);
+    if (composerListenerRefs === 0) {
+      doc.removeEventListener("input", onComposerInput, true);
+    }
+  };
+}
+
+/** Test hook to control idle composer typing timestamp deterministically. */
+export function setLastComposerInputAtForTest(timestamp: number): void {
+  lastComposerInputAt = timestamp;
+}
+
 export const cardGroupKey = (pluginId: string, id: string) => JSON.stringify([pluginId, id]);
 
 export function hasNewContext(previous: RevealSnapshot, next: RevealSnapshot): boolean {
@@ -16,10 +49,47 @@ export function hasNewContext(previous: RevealSnapshot, next: RevealSnapshot): b
   });
 }
 
-export function canAutoRevealContext(doc: Document): boolean {
-  return !doc.hidden && doc.hasFocus() &&
-    !doc.activeElement?.closest('input, textarea, [contenteditable="true"], [role="textbox"]') &&
-    !doc.querySelector('[aria-modal="true"]:not([hidden]), dialog[open]');
+function isActivelyFocusedEditor(doc: Document, now = Date.now()): boolean {
+  const active = doc.activeElement as HTMLElement | null;
+  if (!active) return false;
+  const editor = active.closest('input, textarea, [contenteditable="true"], [role="textbox"]') as HTMLElement | null;
+  if (!editor) return false;
+  // Allow auto-reveal when focus merely stayed in an empty, idle chat composer
+  // after submitting a prompt; actively typing or any non-empty draft suppresses it.
+  if (editor.closest("[data-composer-dock]")) {
+    const text =
+      editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement
+        ? editor.value
+        : editor.textContent ?? "";
+    if (text.trim().length === 0 && now - lastComposerInputAt >= COMPOSER_TYPING_IDLE_MS) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export type AutoRevealLayoutContext = {
+  pane?: HTMLElement | null;
+  workPanelOpen?: boolean;
+  activeWorkPanelTabId?: string | null;
+  now?: number;
+};
+
+export function canAutoRevealContext(doc: Document, layout?: AutoRevealLayoutContext): boolean {
+  if (doc.hidden || !doc.hasFocus()) return false;
+  if (isActivelyFocusedEditor(doc, layout?.now)) return false;
+  if (doc.querySelector('[aria-modal="true"]:not([hidden]), dialog[open]')) return false;
+  if (layout?.workPanelOpen) {
+    if (layout.activeWorkPanelTabId === "review") return false;
+    const width = layout.pane?.clientWidth ?? 0;
+    if (width > 0 && width < WORK_PANEL_AUTO_COLLAPSE_PANE_WIDTH) return false;
+  }
+  return true;
+}
+
+export function shouldAutoCollapseForWorkPanel(pane: HTMLElement | null): boolean {
+  const width = pane?.clientWidth ?? 0;
+  return width > 0 && width < WORK_PANEL_AUTO_COLLAPSE_PANE_WIDTH;
 }
 
 /** A user's manual close must outlive the toggle. The header remounts on every
@@ -27,9 +97,24 @@ export function canAutoRevealContext(doc: Document): boolean {
  * per-session choice in module scope or the next content change auto-reopens
  * the card the user just hid. */
 const manuallyClosed = new Set<string>();
+/** Preserves an explicitly open card across transient WorkPanel maximize toggles. */
+const maximizedOpen = new Set<string>();
 
 export const rememberManualClose = (sessionId: string) => { manuallyClosed.add(sessionId); };
 
 export const forgetManualClose = (sessionId: string) => { manuallyClosed.delete(sessionId); };
 
 export const hasManualClose = (sessionId: string) => manuallyClosed.has(sessionId);
+
+export const rememberMaximizedOpen = (sessionId: string) => { maximizedOpen.add(sessionId); };
+
+export const consumeMaximizedOpen = (sessionId: string): boolean => {
+  if (!maximizedOpen.has(sessionId)) return false;
+  maximizedOpen.delete(sessionId);
+  return true;
+};
+
+export const forgetSessionContextVisibility = (sessionId: string) => {
+  manuallyClosed.delete(sessionId);
+  maximizedOpen.delete(sessionId);
+};

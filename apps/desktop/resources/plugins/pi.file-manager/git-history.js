@@ -5,27 +5,40 @@ const path = require("node:path");
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILE_LIMIT = 100;
 const PATCH_BYTES = 96 * 1024;
+const MAX_HISTORY_CACHE = 16;
 const LOG = ["log", "--no-patch", "--no-color", "--no-notes", "--no-decorate", "--no-show-signature", "-z",
   "--format=%H%x00%P%x00%an%x00%aI%x00%s"];
 const safeModes = new Set(["000000", "100644", "100755"]);
 const clean = (s, n) => s.slice(0, n).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, " ");
 const line = r => r.stdout.toString("utf8").replace(/\r?\n$/, "");
 
-function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
+function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, onRegisterInvalidator }) {
   const stale = () => fail("GIT_STALE", "The selected folder or branch changed. Refresh history.");
   const invalid = () => fail("GIT_COMMIT", "Select a commit on the current branch.");
   const layout = () => fail("GIT_LAYOUT", "Open an ordinary local repository to view its history.");
+  const aborted = () => fail("GIT_ABORTED", "Git history request was cancelled.");
+  const historyCache = new Map();
+  onRegisterInvalidator?.(() => historyCache.clear());
+
+  const checkAborted = ctx => { if (ctx?.signal?.aborted) throw aborted(); };
   const command = async (ctx, args, codes) => {
+    checkAborted(ctx);
     try { return await panelCommand(ctx, args, codes); }
     catch (err) {
+      if (err.code === "GIT_ABORTED") throw err;
       // Do not return Git diagnostics containing an unreviewed filename or repository data.
       if (err.code === "GIT_FAILED") throw fail("GIT_FAILED", "Git could not read this history.");
       throw err;
     }
   };
   const stat = async p => { try { return await fs.lstat(p); } catch (e) { if (e.code === "ENOENT") return null; throw layout(); } };
-  async function open(payload) {
-    const ctx = await gitContext(payload);
+  const stampOf = async p => {
+    const st = await stat(p);
+    if (!st) return "missing";
+    if (st.isSymbolicLink() || !st.isFile()) return null;
+    return `${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+  };
+  async function verifyGitDirLayout(ctx) {
     const gd = path.join(ctx.root, ".git");
     const dir = await stat(gd);
     if (!dir) throw fail("GIT_REPO_ROOT", "Select the root of a local Git repository.");
@@ -37,8 +50,32 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
     for (const name of ["HEAD", "config", "packed-refs", "objects", "objects/info", "objects/pack", "refs", "refs/heads"]) {
       if ((await stat(path.join(gd, name)))?.isSymbolicLink()) throw layout();
     }
+    return gd;
+  }
+  async function headStamp(gd) {
+    const headPath = path.join(gd, "HEAD");
+    const headMeta = await stampOf(headPath);
+    if (!headMeta || headMeta === "missing") return null;
+    let raw;
+    try { raw = (await fs.readFile(headPath, "utf8")).trim(); } catch { return null; }
+    if (!raw.startsWith("ref: refs/heads/")) return null;
+    const ref = raw.slice(5).trim();
+    if (!ref || ref.includes("..") || ref.includes("\\") || /[\u0000-\u001f\u007f]/.test(ref)) return null;
+    const refPath = path.join(gd, ...ref.split("/"));
+    const refMeta = await stampOf(refPath);
+    if (!refMeta) return null;
+    const packedMeta = await stampOf(path.join(gd, "packed-refs"));
+    if (!packedMeta) return null;
+    return `${headMeta}|${ref}|${refMeta}|${packedMeta}`;
+  }
+  async function open(payload) {
+    const ctx = await gitContext(payload);
+    if (payload?.signal) ctx.signal = payload.signal;
+    checkAborted(ctx);
+    const gd = await verifyGitDirLayout(ctx);
     const top = line(await command(ctx, ["rev-parse", "--show-toplevel"]));
     if (path.relative(await fs.realpath(ctx.root), top)) throw layout();
+    ctx.gitDir = gd;
     ctx.options = [`--git-dir=${gd}`, `--work-tree=${ctx.root}`, "-c", "log.showSignature=false", "-c", "color.ui=false"];
     return ctx;
   }
@@ -56,6 +93,15 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
     const end = await branchHead(ctx);
     if ((await gitContext(payload)).key !== ctx.key || end.ref !== start.ref || end.head !== start.head) throw stale();
     return { ok: true, ...data };
+  }
+  function rememberHistory(cacheKey, stamp, value) {
+    historyCache.delete(cacheKey);
+    historyCache.set(cacheKey, { stamp, value });
+    while (historyCache.size > MAX_HISTORY_CACHE) {
+      const oldest = historyCache.keys().next().value;
+      if (oldest === undefined) break;
+      historyCache.delete(oldest);
+    }
   }
   async function commits(ctx, head, limit) {
     if (!head) return [];
@@ -125,8 +171,35 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
     return { kind: "text", text: limited, truncated: limited !== text };
   }
   return {
-    "fm.git.history": payload => checked(payload, async (ctx, { ref, head }) => ({ branch: clean(ref.slice(11), 256),
-      commits: (await commits(ctx, head, 50)).map(row => row.commit) })),
+    "fm.git.history": async payload => {
+      const requestedLimit = Number(payload?.limit);
+      const limit = Number.isInteger(requestedLimit) && requestedLimit >= 1 && requestedLimit <= 50 ? requestedLimit : 50;
+      // Fast path: verify layout and HEAD/ref file stamps without spawning git.
+      const preCtx = await gitContext(payload);
+      if (payload?.signal?.aborted) throw aborted();
+      const cacheKey = JSON.stringify([preCtx.key, limit]);
+      const cached = historyCache.get(cacheKey);
+      if (cached) {
+        const gd = await verifyGitDirLayout(preCtx);
+        const stamp = await headStamp(gd);
+        if (stamp && stamp === cached.stamp) {
+          historyCache.delete(cacheKey);
+          historyCache.set(cacheKey, cached);
+          return cached.value;
+        }
+        historyCache.delete(cacheKey);
+      }
+      let capturedStamp = null;
+      const result = await checked(payload, async (ctx, { ref, head }) => {
+        capturedStamp = ctx.gitDir ? await headStamp(ctx.gitDir) : null;
+        return {
+          branch: clean(ref.slice(11), 256),
+          commits: (await commits(ctx, head, limit)).map(row => row.commit),
+        };
+      });
+      if (capturedStamp) rememberHistory(cacheKey, capturedStamp, result);
+      return result;
+    },
     "fm.git.commitDetail": payload => checked(payload, async (ctx, { head }) => {
       const { oid } = payload;
       if (typeof oid !== "string" || !OID.test(oid) || !head || oid.length !== head.length ||

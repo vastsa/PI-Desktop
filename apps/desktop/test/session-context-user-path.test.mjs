@@ -31,7 +31,7 @@ test('session context: native and contributed navigation, layout, focus and sess
     });
     const styles = await Promise.all(['tokens','base','chrome','chat-shell','composer','ui-kit','messages','prose','work-panel','overlays'].map(s=>readFile(join(app,'src/styles',s+'.css'),'utf8')));
     await writeFile(join(temp,'shell.css'),styles.join('\n')+`
-      .demo-workspace {display:flex;height:100%;padding-top:var(--ds-toolbar-height)}
+      .demo-workspace {display:flex;height:100%}
       .demo-dock {display:flex;flex-direction:column;min-height:0;flex:0 0 360px;min-width:0;background:var(--ds-bg-secondary)}
     `);
     await writeFile(join(temp,'index.html'), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'"><link rel="stylesheet" href="shell.css"><link rel="stylesheet" href="renderer.css"></head><body><div id="root"></div><script type="module" src="renderer.js"></script></body></html>`);

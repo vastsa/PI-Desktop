@@ -868,3 +868,54 @@ async fn review_turn_totals_do_not_accept_missing_or_invalid_counters() {
         json!([])
     );
 }
+
+#[tokio::test]
+async fn review_session_files_cache_reuses_and_invalidates_on_new_snapshot_or_meta_change() {
+    let f = Fixture::new().await;
+    f.indexed_turn("t1").await;
+    f.user("u1", Some("t1")).await;
+    let first = f.capture(f.root.path(), "snap-1", "alpha\n");
+    f.tool("snap-1", json!(first), None, Some("t1")).await;
+
+    let initial = f.call("review.sessionFiles", json!({})).await;
+    assert_eq!(initial["total"], 1);
+    assert_eq!(initial["files"][0]["id"], first.snapshot_id);
+    // Repeat call hits the cache and yields identical results.
+    let cached = f.call("review.sessionFiles", json!({})).await;
+    assert_eq!(cached, initial);
+
+    // Concurrent calls run off the AppState lock and agree on output.
+    let (r1, r2) = tokio::join!(
+        f.call("review.sessionFiles", json!({})),
+        handle_request(
+            f.state.clone(),
+            "session.get",
+            json!({"id": f.session}),
+            mpsc::unbounded_channel().0,
+        )
+    );
+    assert_eq!(r1, initial);
+    assert_eq!(r2.unwrap()["session"]["id"], f.session);
+
+    // Appending a second edit in a new turn invalidates the cached summary.
+    f.indexed_turn("t2").await;
+    f.user("u2", Some("t2")).await;
+    let second = f.capture(f.root.path(), "snap-2", "alpha\nbeta\ngamma\n");
+    f.tool("snap-2", json!(second), None, Some("t2")).await;
+    let updated = f.call("review.sessionFiles", json!({})).await;
+    assert_eq!(updated["total"], 1);
+    assert_eq!(updated["files"][0]["id"], second.snapshot_id);
+
+    // Removing snapshot metadata invalidates the cached root entry cleanly.
+    let meta_path = f
+        .data
+        .path()
+        .join("review-changes")
+        .join(&f.session)
+        .join(&second.snapshot_id)
+        .join("meta.json");
+    std::fs::remove_file(&meta_path).unwrap();
+    let after_meta_remove = f.call("review.sessionFiles", json!({})).await;
+    assert_eq!(after_meta_remove["total"], 1);
+    assert_eq!(after_meta_remove["files"][0]["id"], second.snapshot_id);
+}

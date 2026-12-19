@@ -909,35 +909,53 @@ reading surface of the workstation.
 #### Session context
 
 The New / Search group in the conversation header has one **Session context**
-entry for the visible eligible local message pane. There is no open-on-entry
-setting. Load a bounded snapshot while closed, but hide the entry when there
-are no displayable groups; a branch alone is not content. Historical content
-and native subagents make the entry available without opening it. A new file
-snapshot or an explicitly refreshed plugin group with a new row can open once
-per visit, without moving focus. If the window is unfocused, an editor is
-focused, or a modal is open, indicate new content on the entry instead. Never
-replay a suppressed reveal. A manual collapse blocks more automatic reveals
-for that visit. Clearing all groups folds the surface. Keep manual retry on
-read failures. Unchanged reopens reuse the latest snapshot; never dispatch a
-superseded plugin grant or reuse another owner's data. The overlay sits
-12px below the navigation, 340–410px wide subject to the available space.
-It does not move the transcript, composer or resize handles. Only the toolbar
-toggle or card Collapse chevron dismisses it. Outside clicks, Escape, focus
-changes, and opening a detail or work panel view do not. Closing a detail dialog
-returns to its originating control. Switching sessions or leaving chat discards
-the old owner's context.
+entry for the visible eligible local message pane (also toggleable via the
+configurable `toggleSessionContext` keyboard shortcut, default `Mod+Alt+B`).
+There is no open-on-entry setting. Load bounded change and plugin snapshots
+while closed, deferring the Git branch probe until the card is opened, and hide
+the entry when there are no displayable groups; a branch alone is not content.
+Historical content and native subagents make the entry available without
+opening it. A new file snapshot or an explicitly refreshed plugin group with a
+new row can open once per visit, without moving focus. If the window is
+unfocused, an actively typed editor or non-empty composer draft is focused, a
+modal is open, or the Work panel already shows Review or narrows the main pane
+below 860px, indicate new content on the entry instead. Idle post-submit focus
+in an empty composer does not suppress automatic reveal. Never replay a
+suppressed reveal. A manual collapse blocks more automatic reveals for that
+visit. Clearing all groups folds the surface. Keep manual retry on read
+failures. Unchanged reopens reuse the latest snapshot, and bounded per-session
+SWR display caching avoids blank flashes on session re-entry while keeping
+plugin action grants disabled (`grantsCurrent: false`) until a fresh host read
+confirms them; never dispatch a superseded plugin grant or reuse another
+owner's data. The overlay sits 12px below the navigation (shifting clear of an
+active `UpdateBanner`), 280–410px wide automatically using the true half-gutter
+subject to available space, and supports leading-edge drag/keyboard resizing
+(260–520px, persisted globally per card and double-click resettable to auto).
+It does not move the transcript, composer or resize handles, and stays below
+the docked composer. Only the toolbar toggle, shortcut, card Collapse chevron,
+or opening a Work panel view when the main pane is narrower than 860px
+dismisses it. Outside clicks, Escape, focus changes, and opening a detail or
+wide Work panel view do not. Closing a detail dialog returns to its originating
+control. Switching sessions or leaving chat discards the old owner's active
+session surface, while transient Work panel maximize/restore preserves an
+explicitly opened card.
 
 The overlay is an opaque plate without backdrop blur, because it stays open
-over a streaming, scrolling transcript. Rows the card does not read (replies,
-prompts, a delegate reply's streamed text) neither re-render the entry nor
-re-read its sources; a tool row re-reads changes and the branch when it
-settles, not when it starts.
+over a streaming, scrolling transcript, with symmetric GPU-composited entrance
+and exit transitions (instant under `prefers-reduced-motion`). Rows the card
+does not read (replies, prompts, unrelated tools, running `Write`/`Edit`/`Bash`
+stream chunks, a delegate reply's streamed text) neither re-render the entry
+nor re-read its sources; `Write`/`Edit` settlement re-reads changes, while
+`Bash` settlement refreshes Git and plugin context without rescanning Review.
 
 The header labels the session checkout's branch without a click action. The
 host does not list commits; a compatible File Manager may contribute a history
-preview. Its **All** opens Source Control → History, and a row opens the
-corresponding commit in that view. The session changes group still opens native
-Review directly, and each file opens its recorded snapshots.
+preview for primary checkouts (suppressed for isolated worktrees and mid-flight
+cross-project transitions so the header branch and commit list never disagree).
+Its **All** opens Source Control → History, and a row opens the corresponding
+commit in that view with an explicit open-request receipt. The session changes
+group still opens native Review directly, and each file opens its recorded
+snapshots.
 
 Subagents are a live list of deduplicated delegations in the loaded transcript,
 not lifecycle polls, the agent catalog or sibling sessions. The list grows to

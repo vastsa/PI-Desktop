@@ -9,7 +9,7 @@ ADR 0348. Build and QA files are not shipped.
 | Repository | https://github.com/Tioit-Wang/pi-desktop-plugin-file-manager |
 | Source tag | None; pinned upstream main commit |
 | Source commit | `f60a62b04e43223ad6cf99141205c0e0df1d9fee` |
-| Bundled version | `0.14.0-pi.3` |
+| Bundled version | `0.14.0-pi.4` |
 | Distribution | Desktop build from the pinned commit; not a marketplace artifact |
 | License | MIT; preserve Desktop's `LICENSE` and bundled PDF.js notices |
 
@@ -35,7 +35,7 @@ the same or a newer version.
    replaces the directory-location and open-request patches; do not replay those
    older patches as well. Replay `patches/file-manager-markdown-gfm.patch`
    for the CommonMark/GFM renderer, parser lockfile and regression coverage.
-   Set the manifest version to `0.14.0-pi.3`, prepend the Desktop changelog
+   Replay `patches/file-manager-context-sync.patch` for `workspace:changed` sync, standby poll in-flight guards, HEAD-cached bounded commit history with `AbortSignal`, reverse context-card refresh, and external-delete / Linux `samePath` hardening. Set the manifest version to `0.14.0-pi.4`, prepend the Desktop changelog
    entry and add the English README entries.
 3. Install from the patched lockfile and run `pnpm typecheck`, `pnpm build`
    and `pnpm verify` in `views-src`; the
@@ -59,16 +59,16 @@ card, external-link gate and editable `.env` behavior are preserved.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
-| `CHANGELOG.md` | 39696 | `6595da143c002245954e74f2c97a09e102ff0f0a499926e4ce114f1c10044794` |
+| `CHANGELOG.md` | 40165 | `12762954d98f67cd632a190fa84fc794b3a2813645c7ebc3625aee5fcaa2a1fc` |
 | `LICENSE` | 1067 | `ebaec3ae096498a39f6b86e3ac8017e39818fb5aaff80b452349f94bc275ec0d` |
 | `README.md` | 47376 | `c07ff42845bee7ba9ca5973e2487811dc4660878f9a1811b98e9d6c98922522a` |
 | `git-batch.js` | 2229 | `6fa41b09313a2e7c2140ad6c2dabfc356b5ba8a6392069a410fbb9268e5f4107` |
-| `git-history.js` | 8916 | `02e51c58144dde8152b26737421fcb1d7124dbe71dfa4d0b40a7a8906f1f0f4d` |
-| `git-sync.js` | 21840 | `af4a43da4fe9cb9636d4c0739e27c401f15a9bbba8ea552b6e13bf20767c30cf` |
-| `main.js` | 160252 | `9eb16ae02e4bc072e3698074905ab050784c0b2c1ba1280ab27ca09ab98676f0` |
-| `manifest.json` | 5073 | `02e8d0303077845a452378a62db6f1cc3f0f7248e834ca3cc761bb82d1a3d06c` |
+| `git-history.js` | 11910 | `2e753135fd08ea5182444ccefbb50feb9394243a3c791c769fd6f842f819db83` |
+| `git-sync.js` | 21948 | `3b12570cf5bc1c14c8524f8df216c1b6546ed8e6cb1fd9401d5b26dc8ac0fb7e` |
+| `main.js` | 162275 | `d85c1f7bca080c460701f21da0573f311692459d22da983054dc8bdeef815b7e` |
+| `manifest.json` | 5493 | `063fbea9e9c9a179b71b218580f06fb731ae81c727fecde3c7da9f7e6c71f40b` |
 | `package.json` | 25 | `8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a` |
 | `remote-workspace.js` | 4150 | `aa8526fcf30220f58f21b278fc2736de9a1d2abedab9d320462a936add77b79c` |
-| `views/assets/index.js` | 6868578 | `9c6866c171a84f23252fee4450b3b89e41b0e63297d4b35d34a179aee1800d99` |
+| `views/assets/index.js` | 6868808 | `37e4890767b646d275193ecccfb8b0616155920755071ac71ad35057c95e07c2` |
 | `views/assets/pdfjs-LICENSES.txt` | 61789 | `a8b04e2e9022721482079ee5c85b9f05ae129e6a2cfd59ea67f2629a3fc23640` |
 | `views/index.html` | 345 | `771fd3d8afdea7fca75ed1f1918c1ce93ad1c87babdb321cfb85e910465cd2c1` |
