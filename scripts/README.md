@@ -114,13 +114,27 @@ and on manual dispatch, skipping both when a change touches only `docs/**` or
   `pnpm -r --if-present test`
 - **Rust host-core test** — `cargo test -p host-core --locked`
 
-After applicable checks succeed, `pi-pr-review.cjs` prepares a change inventory
-and patch excerpts. Each inspection uses `pi-review-repository.mjs` from the
+After applicable checks succeed, `pi-pr-review.cjs` prepares a review plan
+(`pi-review-plan.json`), change inventory, and patch excerpts. On small and
+medium PRs (up to 30 changed code files), full reviews run the four dimensions
+(`correctness`, `security`, `data`, `docs`). On larger PRs,
+`pi-review-shards.cjs` partitions code changes into up to six domain shards plus
+`docs`, each with its own scoped prompt and budget. After a completed full
+baseline, `pi-review-state.cjs` loads the prior bot-authored Review Ledger
+(`<!-- pi-review-ledger:v1 ... -->`), compares Git blob SHAs to isolate newly
+changed files across rebases and `main` merges, and switches bounded follow-up
+pushes to targeted `verify` (closing prior tracked `F-xx` findings) and `delta`
+(or `docs`) stages with convergence guards. Maintainers with write/admin access
+can force a full pass with `@pi full-review` or dismiss an item with
+`@pi dismiss F-xx`. Each inspection uses `pi-review-repository.mjs` from the
 trusted checkout to read Git objects at `REVIEW_BASE` and `REVIEW_HEAD`, not
-the runner filesystem. `pi-review-report.cjs` extracts final Markdown from
-the Pi execution file; only the stage report is uploaded, not the event log.
-Run `node --test scripts/pi-pr-review.test.mjs` to test the gate, repository
-queries and publication with local fixtures and no provider credentials.
+the runner filesystem, and records only literal tracked paths read/diffed for
+deterministic coverage accounting. `pi-review-report.cjs` extracts final
+Markdown (stripping internal structured ledger blocks and rejecting leaked tool
+traces) from the Pi execution file; only the stage report is uploaded, not the
+event log. Run `node --test scripts/pi-pr-review.test.mjs` to test the gate,
+ledger state, sharding, repository queries and publication with local fixtures
+and no provider credentials.
 
 `pi-review-budget.mjs` uses Pi's `turn_end` hook to retire `review_repo`
 before the final answer. Generic filesystem tools cannot provide the same
