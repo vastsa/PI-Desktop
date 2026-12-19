@@ -28,6 +28,16 @@
   color: var(--text-muted);
 }
 
+/* Atomic toolbar content: the badge, budget, and stop button read as whole
+   units, so they must not wrap vertically or shrink into gibberish when the
+   composer toolbar is squeezed (#2874). */
+.computer-use-indicator .badge,
+.computer-use-indicator-budget,
+.computer-use-indicator .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 /* Permission and backend diagnostics under the platform row. */
 .computer-use-status-error {
   margin: 0;

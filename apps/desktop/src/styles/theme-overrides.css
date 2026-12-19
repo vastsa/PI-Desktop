@@ -323,8 +323,10 @@
 
 /* Tone and truncation only. The label-driven chip sets its own padding with
    `!important`, so the inline padding that used to sit here only ever widened
-   the icon-only controls in this row. */
-.composer-right .icon-btn {
+   the icon-only controls in this row. The model/thinking chip is excluded: it
+   is a label-driven trigger with its own max-width formula in
+   composer-menus.css, which this 220px cap would silently override (#2874). */
+.composer-right .icon-btn:not(.composer-model-thinking-chip) {
   max-width: 220px;
   color: var(--ds-text-secondary);
   font-size: var(--text-sm);
