@@ -51,6 +51,8 @@ export type SessionIndexRecord = {
   projectPath?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Inventory branch the row came from; absent means the local desktop host. */
+  source?: string;
 };
 
 export type SessionProjectSeed = {
@@ -110,10 +112,24 @@ export function sessionMatchesQuery(
   );
 }
 
+/**
+ * One project's sessions, by the same rule the sidebar groups them with
+ * (`sidebar-session-groups.ts` `sessionMatchesProject`).
+ *
+ * A remote Host's session never belongs to a local project row: the sidebar
+ * refuses to group it, so the archive must refuse to count it. Counting it here
+ * made the archive show sessions the sidebar could never list, and since a
+ * remote row cannot be deleted from the sidebar either, deleting the local ones
+ * left the archive's list and count unchanged (#parity).
+ */
 export function sessionMatchesIndexProject(
-  session: Pick<SessionIndexRecord, "projectPath">,
+  session: Pick<SessionIndexRecord, "projectPath"> &
+    Partial<Pick<SessionIndexRecord, "id" | "source">>,
   project: Pick<ProjectIndexItem, "roots" | "path">,
 ) {
+  if (session.source === "remote" || session.id?.startsWith("remote:") === true) {
+    return false;
+  }
   const sessionPath = normalizeProjectPath(session.projectPath);
   return Boolean(
     sessionPath &&
