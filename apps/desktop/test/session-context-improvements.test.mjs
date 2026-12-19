@@ -43,12 +43,15 @@ test("standby preload coalesces repeated polling invokes until activation", asyn
     const p2 = pluginViewTransport.invoke("workspace.get", {});
     const p3 = pluginViewTransport.invoke("app.getAppearance", {});
     const p4 = pluginViewTransport.invoke("app.getAppearance", {});
+    const circular = {};
+    circular.self = circular;
+    const p5 = pluginViewTransport.invoke("custom.circular", circular);
     assert.equal(invokes.length, 0, "standby holds invokes before activation");
     assert.equal(p1, p2, "duplicate workspace.get standby calls share one promise");
     assert.equal(p3, p4, "duplicate app.getAppearance standby calls share one promise");
     listeners.get(PLUGIN_VIEW_ACTIVATE)?.();
-    await Promise.all([p1, p2, p3, p4]);
-    assert.equal(invokes.length, 2, "activation emits only one IPC per distinct channel/payload");
+    await Promise.all([p1, p2, p3, p4, p5]);
+    assert.equal(invokes.length, 3, "activation emits one IPC per distinct serializable channel/payload plus unserializable fallback");
   } finally {
     hook.deregister();
     delete globalThis.__standbyListeners;
@@ -155,6 +158,7 @@ test("plugin-context-cards suppresses pi.file-manager/history on isolated worktr
   };
   let selected = { id: "s1", projectPath: "/proj-a", isolatedWorktree: true };
   let workspace = "/proj-a";
+  const refreshes = [];
   const cards = createPluginContextCards({
     plugins: {
       listLoaded: () => [fmPlugin, otherPlugin],
@@ -168,26 +172,38 @@ test("plugin-context-cards suppresses pi.file-manager/history on isolated worktr
     currentWorkspacePath: () => workspace,
     pluginActiveInProject: () => true,
     locale: () => "en",
+    sendRefresh: (sessionId, batch) => refreshes.push({ sessionId, batch }),
   });
 
-  // Isolated worktree: pi.file-manager/history suppressed, peer plugins still run.
+  // Isolated worktree: pi.file-manager/history suppressed on both read and refresh; peer plugins still run.
   let groups = await cards.read("s1", () => true);
   assert.deepEqual(called, ["test.other/tasks"]);
   assert.deepEqual(groups.map(g => g.pluginId), ["test.other"]);
+  cards.refresh(fmPlugin, "history", "s1");
 
-  // Cross-project mismatch: pi.file-manager/history suppressed.
+  // Cross-project mismatch: pi.file-manager/history suppressed on both read and refresh.
   called.length = 0;
   selected = { id: "s2", projectPath: "/proj-b", isolatedWorktree: false };
   workspace = "/proj-a";
+  cards.selectionChanged();
   groups = await cards.read("s2", () => true);
   assert.deepEqual(called, ["test.other/tasks"]);
+  cards.refresh(fmPlugin, "history", "s2");
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(refreshes.length, 0, "suppressed cards do not emit refresh notifications");
 
-  // Aligned non-worktree checkout: both plugins run.
+  // Aligned non-worktree checkout (including mixed separators/casing): both plugins run and refresh fires.
   called.length = 0;
-  workspace = "/proj-b";
+  selected = { id: "s2", projectPath: "C:\\Proj-B\\", isolatedWorktree: false };
+  workspace = "c:/proj-b";
+  cards.selectionChanged();
   groups = await cards.read("s2", () => true);
   assert.deepEqual(called.sort(), ["pi.file-manager/history", "test.other/tasks"]);
   assert.equal(groups.length, 2);
+  cards.refresh(fmPlugin, "history", "s2");
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(refreshes.length, 1);
+  assert.deepEqual(refreshes[0], { sessionId: "s2", batch: [{ pluginId: "pi.file-manager", id: "history" }] });
 });
 
 test("stableContextRows ignores unrelated tools, streaming Bash updates, and delegate thinking frames", async () => {
@@ -309,25 +325,36 @@ test("context-cache enforces LRU bound of 8 and forgets deleted sessions", async
   clearCachedContext();
 });
 
-test("context-card-resize clamps width to bounds and persists globally", async () => {
+test("context-card-resize clamps width, persists globally, ignores bare clicks, and releases capture", async () => {
   const {
     CONTEXT_CARD_MIN_WIDTH,
     CONTEXT_CARD_MAX_WIDTH,
     clampContextCardWidth,
     readSavedContextCardWidth,
     saveContextCardWidth,
+    startContextCardResize,
   } = await import("../src/features/chat/context/context-card-resize.ts");
   assert.equal(clampContextCardWidth(100, 1200), CONTEXT_CARD_MIN_WIDTH);
   assert.equal(clampContextCardWidth(900, 1200), CONTEXT_CARD_MAX_WIDTH);
   assert.equal(clampContextCardWidth(480, 420), 396);
   const store = new Map();
+  const listeners = new Map();
   const origWin = globalThis.window;
+  const origDoc = globalThis.document;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const dataset = {};
+  globalThis.document = { documentElement: { dataset } };
+  globalThis.requestAnimationFrame = (cb) => { cb(0); return 1; };
+  globalThis.cancelAnimationFrame = () => {};
   globalThis.window = {
     localStorage: {
       getItem: k => store.get(k) ?? null,
       setItem: (k, v) => store.set(k, v),
       removeItem: k => store.delete(k),
     },
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    removeEventListener: (type) => listeners.delete(type),
   };
   try {
     assert.equal(readSavedContextCardWidth(), null);
@@ -335,9 +362,70 @@ test("context-card-resize clamps width to bounds and persists globally", async (
     assert.equal(readSavedContextCardWidth(), 385);
     saveContextCardWidth(null);
     assert.equal(readSavedContextCardWidth(), null);
+
+    // Bare click (< 2px delta): does not persist width and releases capture.
+    const widths = [];
+    const ends = [];
+    let released = 0;
+    startContextCardResize({
+      startClientX: 500,
+      startWidth: 320,
+      paneWidth: 1200,
+      rtl: false,
+      onWidth: (w) => widths.push(w),
+      onEnd: (w, cancelled) => ends.push({ w, cancelled }),
+      releaseCapture: () => { released += 1; },
+    });
+    assert.equal(dataset.contextCardResizing, "true");
+    listeners.get("pointermove")?.({ clientX: 499 });
+    listeners.get("pointerup")?.({});
+    assert.deepEqual(widths, []);
+    assert.deepEqual(ends, [{ w: null, cancelled: true }]);
+    assert.equal(released, 1);
+    assert.equal(dataset.contextCardResizing, undefined);
+
+    // Real drag (>= 2px): updates width, commits final width on pointerup, releases capture.
+    widths.length = 0;
+    ends.length = 0;
+    startContextCardResize({
+      startClientX: 500,
+      startWidth: 320,
+      paneWidth: 1200,
+      rtl: false,
+      onWidth: (w) => widths.push(w),
+      onEnd: (w, cancelled) => ends.push({ w, cancelled }),
+      releaseCapture: () => { released += 1; },
+    });
+    listeners.get("pointermove")?.({ clientX: 460 });
+    listeners.get("pointerup")?.({});
+    assert.deepEqual(widths, [360]);
+    assert.deepEqual(ends, [{ w: 360, cancelled: false }]);
+    assert.equal(released, 2);
+
+    // Escape mid-drag cancels without committing and releases capture.
+    ends.length = 0;
+    startContextCardResize({
+      startClientX: 500,
+      startWidth: 320,
+      paneWidth: 1200,
+      rtl: false,
+      onWidth: () => {},
+      onEnd: (w, cancelled) => ends.push({ w, cancelled }),
+      releaseCapture: () => { released += 1; },
+    });
+    listeners.get("pointermove")?.({ clientX: 450 });
+    listeners.get("keydown")?.({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(ends, [{ w: null, cancelled: true }]);
+    assert.equal(released, 3);
   } finally {
     if (origWin === undefined) delete globalThis.window;
     else globalThis.window = origWin;
+    if (origDoc === undefined) delete globalThis.document;
+    else globalThis.document = origDoc;
+    if (origRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = origRaf;
+    if (origCancelRaf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = origCancelRaf;
   }
 });
 

@@ -153,6 +153,7 @@ function createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, onHistoryC
     if (gitBusy.has(ctx.root)) throw error("GIT_BUSY", "Another Git operation is running. Refresh and retry.");
     if (mutate) gitBusy.add(ctx.root);
     let lock;
+    let shouldNotifyHistory = false;
     const cfg = path.join(root, ".git", "config");
     try {
       const state = await inspectRoot(ctx);
@@ -277,12 +278,13 @@ function createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, onHistoryC
         }
       }
       await audit({ op: `git.${a}`, root });
-      if (a === "init" || a === "pull" || a === "pullRebase") onHistoryChanged?.();
-      return { ok: true };
+      shouldNotifyHistory = a === "init" || a === "pull" || a === "pullRebase";
     } finally {
       try { if (lock) { await lock.close(); await fs.unlink(cfg + ".lock"); } }
       finally { if (mutate) { invalidateGitSnapshots(); gitBusy.delete(ctx.root); } }
     }
+    if (shouldNotifyHistory) onHistoryChanged?.(ctx.root);
+    return { ok: true };
   }
   return { "fm.git.syncInfo": p => execute(p, false), "fm.git.syncAction": p => execute(p, true) };
 }

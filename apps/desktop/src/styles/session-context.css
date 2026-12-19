@@ -22,7 +22,7 @@
   /* Use the preferred reading band's true half-gutter without growing faster
      than it; allow user-saved pixel overrides clamped to available width. */
   width: min(calc(100% - 24px), var(--context-card-user-width, var(--context-card-auto-width)));
-  max-height: max(160px, calc(100% - var(--context-top) - var(--composer-dock-height, 168px) - 16px));
+  max-height: calc(100% - var(--context-top) - var(--composer-dock-height, 168px) - 16px);
   display: flex;
   flex-direction: column;
   /* An opaque plate edged by a hairline lift rather than a drawn border, so the

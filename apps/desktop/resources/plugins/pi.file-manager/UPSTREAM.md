@@ -63,12 +63,12 @@ card, external-link gate and editable `.env` behavior are preserved.
 | `LICENSE` | 1067 | `ebaec3ae096498a39f6b86e3ac8017e39818fb5aaff80b452349f94bc275ec0d` |
 | `README.md` | 47376 | `c07ff42845bee7ba9ca5973e2487811dc4660878f9a1811b98e9d6c98922522a` |
 | `git-batch.js` | 2229 | `6fa41b09313a2e7c2140ad6c2dabfc356b5ba8a6392069a410fbb9268e5f4107` |
-| `git-history.js` | 11910 | `2e753135fd08ea5182444ccefbb50feb9394243a3c791c769fd6f842f819db83` |
-| `git-sync.js` | 21948 | `3b12570cf5bc1c14c8524f8df216c1b6546ed8e6cb1fd9401d5b26dc8ac0fb7e` |
-| `main.js` | 162275 | `d85c1f7bca080c460701f21da0573f311692459d22da983054dc8bdeef815b7e` |
+| `git-history.js` | 13044 | `cbd9973c43861b29a86ee9e8f41f3459bcf39c9fb3320cc18a632685cb617c54` |
+| `git-sync.js` | 22038 | `7d77d52cd75c52c6b5820c01227dd86e4b77c481eaa85988f359aeb91b7fb256` |
+| `main.js` | 163196 | `c29b03a9730c73e993d53e097069d0ca5858436345be8cda568aaa6c59633bb6` |
 | `manifest.json` | 5493 | `063fbea9e9c9a179b71b218580f06fb731ae81c727fecde3c7da9f7e6c71f40b` |
 | `package.json` | 25 | `8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a` |
 | `remote-workspace.js` | 4150 | `aa8526fcf30220f58f21b278fc2736de9a1d2abedab9d320462a936add77b79c` |
-| `views/assets/index.js` | 6868808 | `37e4890767b646d275193ecccfb8b0616155920755071ac71ad35057c95e07c2` |
+| `views/assets/index.js` | 6868961 | `120099aa262bb613ecec5b24eedc775066f2a224a4e6cf8407694be41f5ec184` |
 | `views/assets/pdfjs-LICENSES.txt` | 61789 | `a8b04e2e9022721482079ee5c85b9f05ae129e6a2cfd59ea67f2629a3fc23640` |
 | `views/index.html` | 345 | `771fd3d8afdea7fca75ed1f1918c1ce93ad1c87babdb321cfb85e910465cd2c1` |

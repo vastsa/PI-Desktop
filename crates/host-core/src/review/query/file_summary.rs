@@ -127,6 +127,7 @@ pub(super) fn session_files_detached(
 
     let mut meta_stamps: Vec<(PathBuf, Option<FileStamp>)> = Vec::new();
     let mut stamped_paths: HashSet<PathBuf> = HashSet::new();
+    let mut cacheable = true;
     let turns = collect_with_detached(data_dir, indexed, session, |record, _block, raw| {
         let Some(path) = field(raw, "path").filter(|p| !p.is_empty()) else {
             return Ok(None);
@@ -145,12 +146,10 @@ pub(super) fn session_files_detached(
         if additions == 0 && deletions == 0 {
             return Ok(None);
         }
-        if let Ok(dir) = snapshot_dir(data_dir, session, snapshot) {
-            let meta_path = metadata_path(&dir);
-            if stamped_paths.insert(meta_path.clone()) {
-                meta_stamps.push((meta_path.clone(), path_stamp(&meta_path)));
-            }
-        }
+        let meta_path = snapshot_dir(data_dir, session, snapshot)
+            .ok()
+            .map(|dir| metadata_path(&dir));
+        let before_stamp = meta_path.as_deref().and_then(path_stamp);
         let saved_root = match read_meta(data_dir, session, snapshot) {
             Ok(meta) => meta.root,
             Err(e)
@@ -161,6 +160,14 @@ pub(super) fn session_files_detached(
             }
             Err(e) => return Err(e),
         };
+        if let Some(meta_path) = meta_path {
+            let after_stamp = path_stamp(&meta_path);
+            if before_stamp != after_stamp {
+                cacheable = false;
+            } else if stamped_paths.insert(meta_path.clone()) {
+                meta_stamps.push((meta_path, after_stamp));
+            }
+        }
         let root = saved_root.or_else(|| field(raw, "root").map(str::to_owned));
         let identity = root.clone().unwrap_or_else(|| {
             parent(record)
@@ -209,6 +216,8 @@ pub(super) fn session_files_detached(
         }
     }
     let result = json!({ "files": files, "total": seen.len() });
-    store_cache(key, meta_stamps, result.clone());
+    if cacheable {
+        store_cache(key, meta_stamps, result.clone());
+    }
     Ok(result)
 }

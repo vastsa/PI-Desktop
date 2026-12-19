@@ -49,11 +49,13 @@ export type ContextCardResizeSession = {
   rtl: boolean;
   onWidth: (width: number) => void;
   onEnd: (finalWidth: number | null, cancelled: boolean) => void;
+  releaseCapture?: () => void;
 };
 
 /**
  * Starts a pointer-drag resize gesture from the leading edge of the context card.
  * Dragging left widens the card (reversed in RTL), throttled via rAF.
+ * Bare clicks with no drag movement leave auto-sizing intact.
  */
 export function startContextCardResize(session: ContextCardResizeSession): () => void {
   const docEl = document.documentElement;
@@ -61,6 +63,7 @@ export function startContextCardResize(session: ContextCardResizeSession): () =>
   let rafId = 0;
   let pendingWidth: number | null = null;
   let latestWidth = session.startWidth;
+  let moved = false;
   let finished = false;
 
   const flush = () => {
@@ -80,24 +83,27 @@ export function startContextCardResize(session: ContextCardResizeSession): () =>
     window.removeEventListener("pointerup", onUp);
     window.removeEventListener("pointercancel", onCancel);
     window.removeEventListener("keydown", onKeyDown, true);
-    session.onEnd(cancelled ? null : latestWidth, cancelled);
+    session.releaseCapture?.();
+    session.onEnd(cancelled || !moved ? null : latestWidth, cancelled || !moved);
   };
 
   const onMove = (event: PointerEvent) => {
     const delta = session.rtl
       ? event.clientX - session.startClientX
       : session.startClientX - event.clientX;
+    if (Math.abs(delta) < 2) return;
+    moved = true;
     pendingWidth = clampContextCardWidth(session.startWidth + delta, session.paneWidth);
     if (!rafId) rafId = requestAnimationFrame(flush);
   };
 
   const onUp = () => {
-    if (pendingWidth !== null) {
+    if (moved && pendingWidth !== null) {
       latestWidth = pendingWidth;
       pendingWidth = null;
       session.onWidth(latestWidth);
     }
-    cleanup(false);
+    cleanup(!moved);
   };
 
   const onCancel = () => cleanup(true);

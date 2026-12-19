@@ -53,6 +53,7 @@ export const ContextCardSurface = memo(function ContextCardSurface({
   const panel = useRef<HTMLDivElement>(null);
   const activeResizeCancel = useRef<(() => void) | null>(null);
   const [userWidth, setUserWidth] = useState<number | null>(() => readSavedContextCardWidth());
+  const [measuredWidth, setMeasuredWidth] = useState<number>(340);
   const [resizing, setResizing] = useState(false);
 
   // Symmetric exit motion when motion is enabled; instant hide under reduced-motion.
@@ -77,6 +78,19 @@ export const ContextCardSurface = memo(function ContextCardSurface({
   useEffect(() => () => { activeResizeCancel.current?.(); }, []);
 
   useLayoutEffect(() => {
+    const el = panel.current;
+    if (hidden || !el) return;
+    const syncWidth = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setMeasuredWidth(w);
+    };
+    syncWidth();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncWidth) : null;
+    observer?.observe(el);
+    return () => observer?.disconnect();
+  }, [hidden]);
+
+  useLayoutEffect(() => {
     if (focusOnOpen && !hidden && (document.activeElement === trigger.current || document.activeElement === document.body)) {
       panel.current?.focus({ preventScroll: true });
     }
@@ -87,13 +101,17 @@ export const ContextCardSurface = memo(function ContextCardSurface({
     event.preventDefault();
     event.stopPropagation();
     const surfaceEl = panel.current;
+    const handleEl = event.currentTarget;
+    const pointerId = event.pointerId;
     const paneEl = surfaceEl.parentElement;
     const paneWidth = paneEl?.clientWidth ?? window.innerWidth;
     const startWidth = Math.round(surfaceEl.getBoundingClientRect().width);
     const previousWidth = userWidth;
     const rtl = getComputedStyle(surfaceEl).direction === "rtl";
+    let captured = false;
     try {
-      event.currentTarget.setPointerCapture(event.pointerId);
+      handleEl.setPointerCapture(pointerId);
+      captured = true;
     } catch {
       // Synthetic pointer events in tests may not support capture.
     }
@@ -104,6 +122,15 @@ export const ContextCardSurface = memo(function ContextCardSurface({
       startWidth,
       paneWidth,
       rtl,
+      releaseCapture: () => {
+        if (!captured) return;
+        captured = false;
+        try {
+          if (handleEl.hasPointerCapture?.(pointerId)) handleEl.releasePointerCapture(pointerId);
+        } catch {
+          // Ignore already-released capture.
+        }
+      },
       onWidth: next => setUserWidth(next),
       onEnd: (finalWidth, cancelled) => {
         activeResizeCancel.current = null;
@@ -162,6 +189,7 @@ export const ContextCardSurface = memo(function ContextCardSurface({
       data-closing={closing ? "true" : undefined}
       data-resizing={resizing ? "true" : undefined}
       hidden={domHidden}
+      inert={hidden || undefined}
       aria-hidden={hidden || undefined}
       role="dialog"
       aria-labelledby={`${id}-title`}
@@ -199,8 +227,8 @@ export const ContextCardSurface = memo(function ContextCardSurface({
         aria-label={t("chat.contextCard.resize")}
         aria-valuemin={CONTEXT_CARD_MIN_WIDTH}
         aria-valuemax={CONTEXT_CARD_MAX_WIDTH}
-        aria-valuenow={userWidth ?? undefined}
-        tabIndex={domHidden ? -1 : 0}
+        aria-valuenow={userWidth ?? measuredWidth}
+        tabIndex={hidden ? -1 : 0}
         className="session-context-resize"
         onPointerDown={handleResizePointerDown}
         onKeyDown={handleResizeKeyDown}

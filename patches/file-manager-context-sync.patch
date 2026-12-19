@@ -1,5 +1,5 @@
 diff --git a/git-history.js b/git-history.js
-index 05ffde9..49ff548 100644
+index 05ffde9..2a06deb 100644
 --- a/git-history.js
 +++ b/git-history.js
 @@ -5,27 +5,40 @@ const path = require("node:path");
@@ -46,7 +46,7 @@ index 05ffde9..49ff548 100644
      const gd = path.join(ctx.root, ".git");
      const dir = await stat(gd);
      if (!dir) throw fail("GIT_REPO_ROOT", "Select the root of a local Git repository.");
-@@ -37,8 +50,32 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
+@@ -37,8 +50,44 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
      for (const name of ["HEAD", "config", "packed-refs", "objects", "objects/info", "objects/pack", "refs", "refs/heads"]) {
        if ((await stat(path.join(gd, name)))?.isSymbolicLink()) throw layout();
      }
@@ -60,13 +60,25 @@ index 05ffde9..49ff548 100644
 +    try { raw = (await fs.readFile(headPath, "utf8")).trim(); } catch { return null; }
 +    if (!raw.startsWith("ref: refs/heads/")) return null;
 +    const ref = raw.slice(5).trim();
-+    if (!ref || ref.includes("..") || ref.includes("\\") || /[\u0000-\u001f\u007f]/.test(ref)) return null;
-+    const refPath = path.join(gd, ...ref.split("/"));
++    if (!ref || ref.includes("\\") || /[\u0000-\u001f\u007f]/.test(ref)) return null;
++    const segments = ref.split("/");
++    if (segments.length < 3 || segments.some(s => !s || s === "." || s === "..")) return null;
++    // Walk intermediate directories under refs/heads/ to reject symlinks before reading the ref file.
++    let cursor = gd;
++    for (let i = 0; i < segments.length - 1; i++) {
++      cursor = path.join(cursor, segments[i]);
++      const st = await stat(cursor);
++      if (!st) break;
++      if (st.isSymbolicLink() || !st.isDirectory()) return null;
++    }
++    const refPath = path.join(gd, ...segments);
 +    const refMeta = await stampOf(refPath);
 +    if (!refMeta) return null;
 +    const packedMeta = await stampOf(path.join(gd, "packed-refs"));
 +    if (!packedMeta) return null;
-+    return `${headMeta}|${ref}|${refMeta}|${packedMeta}`;
++    const configMeta = await stampOf(path.join(gd, "config"));
++    if (!configMeta) return null;
++    return `${headMeta}|${ref}|${refMeta}|${packedMeta}|${configMeta}`;
 +  }
 +  async function open(payload) {
 +    const ctx = await gitContext(payload);
@@ -79,7 +91,7 @@ index 05ffde9..49ff548 100644
      ctx.options = [`--git-dir=${gd}`, `--work-tree=${ctx.root}`, "-c", "log.showSignature=false", "-c", "color.ui=false"];
      return ctx;
    }
-@@ -57,6 +94,15 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
+@@ -57,6 +106,15 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
      if ((await gitContext(payload)).key !== ctx.key || end.ref !== start.ref || end.head !== start.head) throw stale();
      return { ok: true, ...data };
    }
@@ -95,7 +107,7 @@ index 05ffde9..49ff548 100644
    async function commits(ctx, head, limit) {
      if (!head) return [];
      const fields = (await command(ctx, [...LOG, `-${limit}`, head, "--"])).stdout.toString("utf8").split("\0");
-@@ -125,8 +171,35 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
+@@ -125,8 +183,52 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
      return { kind: "text", text: limited, truncated: limited !== text };
    }
    return {
@@ -110,8 +122,22 @@ index 05ffde9..49ff548 100644
 +      const cacheKey = JSON.stringify([preCtx.key, limit]);
 +      const cached = historyCache.get(cacheKey);
 +      if (cached) {
-+        const gd = await verifyGitDirLayout(preCtx);
-+        const stamp = await headStamp(gd);
++        let gd;
++        try {
++          gd = await verifyGitDirLayout(preCtx);
++        } catch (err) {
++          historyCache.delete(cacheKey);
++          throw err;
++        }
++        if (payload?.signal?.aborted) throw aborted();
++        let stamp;
++        try {
++          stamp = await headStamp(gd);
++        } catch (err) {
++          historyCache.delete(cacheKey);
++          throw err;
++        }
++        if (payload?.signal?.aborted) throw aborted();
 +        if (stamp && stamp === cached.stamp) {
 +          historyCache.delete(cacheKey);
 +          historyCache.set(cacheKey, cached);
@@ -121,11 +147,14 @@ index 05ffde9..49ff548 100644
 +      }
 +      let capturedStamp = null;
 +      const result = await checked(payload, async (ctx, { ref, head }) => {
-+        capturedStamp = ctx.gitDir ? await headStamp(ctx.gitDir) : null;
-+        return {
++        const beforeStamp = ctx.gitDir ? await headStamp(ctx.gitDir) : null;
++        const data = {
 +          branch: clean(ref.slice(11), 256),
 +          commits: (await commits(ctx, head, limit)).map(row => row.commit),
 +        };
++        const afterStamp = beforeStamp && ctx.gitDir ? await headStamp(ctx.gitDir) : null;
++        capturedStamp = beforeStamp && beforeStamp === afterStamp ? afterStamp : null;
++        return data;
 +      });
 +      if (capturedStamp) rememberHistory(cacheKey, capturedStamp, result);
 +      return result;
@@ -134,7 +163,7 @@ index 05ffde9..49ff548 100644
        const { oid } = payload;
        if (typeof oid !== "string" || !OID.test(oid) || !head || oid.length !== head.length ||
 diff --git a/git-sync.js b/git-sync.js
-index 86a18c7..0c3d294 100644
+index 86a18c7..a8cc69c 100644
 --- a/git-sync.js
 +++ b/git-sync.js
 @@ -141,7 +141,7 @@ async function inspectRoot(ctx) {
@@ -146,19 +175,32 @@ index 86a18c7..0c3d294 100644
    const secret = crypto.randomBytes(32);
    async function execute(p, mutate) {
      const ctx = await gitContext(p), a = p.action;
-@@ -276,7 +276,9 @@ function createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, isDenied,
+@@ -153,6 +153,7 @@ function createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, isDenied,
+     if (gitBusy.has(ctx.root)) throw error("GIT_BUSY", "Another Git operation is running. Refresh and retry.");
+     if (mutate) gitBusy.add(ctx.root);
+     let lock;
++    let shouldNotifyHistory = false;
+     const cfg = path.join(root, ".git", "config");
+     try {
+       const state = await inspectRoot(ctx);
+@@ -276,11 +277,14 @@ function createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, isDenied,
            }
          }
        }
 -      await audit({ op: `git.${a}`, root }); return { ok: true };
 +      await audit({ op: `git.${a}`, root });
-+      if (a === "init" || a === "pull" || a === "pullRebase") onHistoryChanged?.();
-+      return { ok: true };
++      shouldNotifyHistory = a === "init" || a === "pull" || a === "pullRebase";
      } finally {
        try { if (lock) { await lock.close(); await fs.unlink(cfg + ".lock"); } }
        finally { if (mutate) { invalidateGitSnapshots(); gitBusy.delete(ctx.root); } }
+     }
++    if (shouldNotifyHistory) onHistoryChanged?.(ctx.root);
++    return { ok: true };
+   }
+   return { "fm.git.syncInfo": p => execute(p, false), "fm.git.syncAction": p => execute(p, true) };
+ }
 diff --git a/main.js b/main.js
-index 012dd9d..a768a69 100644
+index 012dd9d..e65df30 100644
 --- a/main.js
 +++ b/main.js
 @@ -455,11 +455,15 @@ function canonicalPath(target) {
@@ -254,15 +296,27 @@ index 012dd9d..a768a69 100644
    if (result.timedOut || result.truncated) throw fail("GIT_LIMIT", "Git exceeded the time or output limit. Use Git directly for this repository.");
    if (!allowed.includes(result.code)) throw fail("GIT_FAILED", result.stderr.trim().slice(0, 1000) || "Git failed. Check the repository and refresh Changes.");
    return result;
-@@ -1535,6 +1559,7 @@ async function handleGitAction(action, payload) {
+@@ -1489,6 +1513,7 @@ async function handleGitAction(action, payload) {
+     if (gitBusy.has(ctx.root)) throw fail("GIT_BUSY", "A Git operation is running. Refresh and retry.");
+     gitBusy.add(ctx.root);
+   }
++  let committed = false;
+   try {
+     const state = await panelState(ctx);
+     const checkContext = async () => { if ((await gitContext(payload)).key !== ctx.key) throw staleGit(); };
+@@ -1535,8 +1560,10 @@ async function handleGitAction(action, payload) {
      }
      invalidateGitSnapshots();
      await audit({ op: `git.${action}`, root: ctx.root, ...(action === "commit" ? {} : { path: rel }) });
-+    if (action === "commit") notifyHistoryContextCard();
-     return { ok: true };
+-    return { ok: true };
++    committed = action === "commit";
    } finally { if (writesIndex) gitBusy.delete(ctx.root); }
++  if (committed) notifyHistoryContextCard(ctx.root);
++  return { ok: true };
  }
-@@ -3184,6 +3209,9 @@ async function handleMove(payload) {
+ 
+ // ── 文件监听（0.8.0） ───────────────────────────────────────────────────────
+@@ -3184,6 +3211,9 @@ async function handleMove(payload) {
   * 这里，rel 为空就是根。
   */
  async function handleDelete(payload) {
@@ -272,7 +326,19 @@ index 012dd9d..a768a69 100644
    const target = await resolveTarget(payload, "write");
    // 根目录本身绝不能删：右键空白处的菜单也能走到这里。
    if (!target.rel) throw fail("INVALID_PATH", "refusing to delete the project root");
-@@ -3863,9 +3891,14 @@ async function handlePrefsSet(payload) {
+@@ -3854,18 +3884,25 @@ async function handlePrefsSet(payload) {
+   // 搜索会话与 SQLite 句柄——两个 root 下的同名相对路径不是同一个文件）。
+   const touchesRoots = Boolean(partial && typeof partial === "object" && "projectRoots" in partial);
+   let key = null;
++  let workspacePath = null;
+   let previous;
+   if (touchesRoots) {
+     const workspace = await pi.workspace.get().catch(() => null);
+-    key = workspace?.path ? projectKeyOf(workspace) : null;
++    workspacePath = workspace?.path ?? null;
++    key = workspacePath ? projectKeyOf(workspace) : null;
+     if (key) previous = (prefs.projectRoots ?? {})[key];
+   }
  
    prefs = sanitizePrefs(partial);
  
@@ -284,11 +350,11 @@ index 012dd9d..a768a69 100644
 +  }
  
    await pi.plugin.setSettings({ fmPrefs: prefs });
-+  if (rootSwitched) notifyHistoryContextCard();
++  if (rootSwitched) notifyHistoryContextCard(workspacePath);
    return { ok: true, prefs };
  }
  
-@@ -3935,8 +3968,8 @@ const CHANNELS = {
+@@ -3935,8 +3972,8 @@ const CHANNELS = {
    "fm.sqlite.open": handleSqliteOpen,
    "fm.sqlite.rows": handleSqliteRows,
    "fm.sqlite.query": handleSqliteQuery,
@@ -299,18 +365,30 @@ index 012dd9d..a768a69 100644
    "fm.git.batch": require("./git-batch").createGitBatch({ gitContext, panelState, panelCommand, gitFileAllowed, gitCheckIndexPath, gitBusy, staleGit, invalidateGitSnapshots, audit, fail }),
    "fm.git.diff": handleGitDiff,
    "fm.git.changes": handleGitChanges,
-@@ -4010,18 +4043,38 @@ function cardDate(value, locale) {
+@@ -4010,18 +4047,50 @@ function cardDate(value, locale) {
    }
  }
  
 -async function onContextCardItems(input) {
 +/** Notify the host session context card when commits or the selected root change. */
-+function notifyHistoryContextCard() {
++function notifyHistoryContextCard(targetPath) {
 +  if (typeof pi?.ui?.refreshContextCard !== "function" || typeof pi?.session?.getActive !== "function") return;
-+  void Promise.resolve(pi.session.getActive())
-+    .then((active) => {
++  void Promise.all([
++    Promise.resolve(pi.session.getActive()),
++    typeof pi?.workspace?.get === "function" ? Promise.resolve(pi.workspace.get()).catch(() => null) : Promise.resolve(null),
++  ])
++    .then(([active, ws]) => {
 +      const sessionId = typeof active?.sessionId === "string" ? active.sessionId : "";
 +      if (!sessionId) return;
++      if (typeof targetPath === "string" && targetPath) {
++        const activePath = typeof active?.projectPath === "string" && active.projectPath ? active.projectPath : "";
++        const matchesActive = activePath && (samePath(activePath, targetPath) || isInside(activePath, targetPath));
++        const matchesWorkspaceRoot =
++          ws?.path &&
++          (!activePath || samePath(ws.path, activePath)) &&
++          rootsOf(ws).some((entry) => samePath(entry.path, targetPath) || isInside(entry.path, targetPath));
++        if ((activePath || ws?.path) && !matchesActive && !matchesWorkspaceRoot) return;
++      }
 +      return pi.ui.refreshContextCard(HISTORY_CARD, sessionId);
 +    })
 +    .catch(() => {});
@@ -343,30 +421,36 @@ index 012dd9d..a768a69 100644
      if (error?.code === "WORKSPACE_CHANGED") return [];
      throw error;
 diff --git a/views-src/src/lib/appearance.ts b/views-src/src/lib/appearance.ts
-index fdd642b..fd64aa1 100644
+index fdd642b..f6f1c5c 100644
 --- a/views-src/src/lib/appearance.ts
 +++ b/views-src/src/lib/appearance.ts
-@@ -56,17 +56,24 @@ export function watchAppearance(
+@@ -56,17 +56,30 @@ export function watchAppearance(
      onChange(appearance ?? {}, base, locale);
    };
  
 +  let inFlight = false;
 +  let disposed = false;
++  let version = 0;
 +
    const read = () => {
 +    if (inFlight || disposed) return;
 +    inFlight = true;
++    const seq = version;
      invoke<Appearance>("app.getAppearance")
 -      .then(push)
 -      .catch(() => push(null));
-+      .then((value) => { if (!disposed) push(value); })
-+      .catch(() => { if (!disposed) push(null); })
++      .then((value) => { if (!disposed && seq === version) push(value); })
++      .catch(() => { if (!disposed && seq === version) push(null); })
 +      .finally(() => { inFlight = false; });
    };
  
    read();
 -  const unsubscribe = on("appearance:changed", (payload) => push(payload as Appearance));
-+  const unsubscribe = on("appearance:changed", (payload) => { if (!disposed) push(payload as Appearance); });
++  const unsubscribe = on("appearance:changed", (payload) => {
++    if (disposed) return;
++    version += 1;
++    push(payload as Appearance);
++  });
    const timer = window.setInterval(read, POLL_MS);
  
    return () => {
@@ -375,7 +459,7 @@ index fdd642b..fd64aa1 100644
      unsubscribe();
    };
 diff --git a/views-src/src/lib/workspace.ts b/views-src/src/lib/workspace.ts
-index 2d368a6..82e9312 100644
+index 2d368a6..c6c7e7d 100644
 --- a/views-src/src/lib/workspace.ts
 +++ b/views-src/src/lib/workspace.ts
 @@ -1,15 +1,15 @@
@@ -398,12 +482,14 @@ index 2d368a6..82e9312 100644
  import { normalizeRoots, projectKeyOf, type ProjectWorkspace } from "./roots";
  
  export type Workspace = ProjectWorkspace;
-@@ -29,16 +29,41 @@ export function workspaceKey(workspace: Workspace | null): string | null {
+@@ -29,16 +29,58 @@ export function workspaceKey(workspace: Workspace | null): string | null {
  
  export function watchWorkspace(onChange: (workspace: Workspace | null) => void): () => void {
    let last: string | null | undefined;
 +  let inFlight = false;
++  let queued = false;
 +  let disposed = false;
++  let version = 0;
  
 -  const tick = async () => {
 -    const workspace = await getWorkspace();
@@ -415,28 +501,45 @@ index 2d368a6..82e9312 100644
      onChange(workspace);
    };
  
-+  const tick = async () => {
-+    if (inFlight || disposed) return;
+-  void tick();
+-  const timer = window.setInterval(() => void tick(), POLL_MS);
+-  return () => window.clearInterval(timer);
++  const tick = async (requeue = false) => {
++    if (disposed) return;
++    if (inFlight) {
++      if (requeue) queued = true;
++      return;
++    }
 +    inFlight = true;
++    const seq = version;
 +    try {
-+      apply(await getWorkspace());
++      const workspace = await getWorkspace();
++      if (!disposed && seq === version) {
++        apply(workspace);
++      }
 +    } finally {
 +      inFlight = false;
++      if (queued && !disposed) {
++        queued = false;
++        void tick(false);
++      }
 +    }
 +  };
 +
-   void tick();
++  void tick(false);
 +  const unsubscribe = on("workspace:changed", (payload) => {
++    if (disposed) return;
++    version += 1;
 +    // Host broadcasts either a full Workspace payload or a lightweight signal;
 +    // when full workspace fields are present apply directly, otherwise re-read.
 +    if (payload && typeof payload === "object" && "path" in (payload as Record<string, unknown>)) {
++      queued = false;
 +      apply(payload as Workspace);
 +    } else {
-+      void tick();
++      void tick(true);
 +    }
 +  });
-   const timer = window.setInterval(() => void tick(), POLL_MS);
--  return () => window.clearInterval(timer);
++  const timer = window.setInterval(() => void tick(false), POLL_MS);
 +  return () => {
 +    disposed = true;
 +    window.clearInterval(timer);
@@ -444,17 +547,27 @@ index 2d368a6..82e9312 100644
 +  };
  }
 diff --git a/views-src/verify-context-card.mjs b/views-src/verify-context-card.mjs
-index e073d80..b29b999 100644
+index e073d80..095a6dc 100644
 --- a/views-src/verify-context-card.mjs
 +++ b/views-src/verify-context-card.mjs
-@@ -37,10 +37,15 @@ try {
+@@ -2,7 +2,7 @@
+ // then check that the view reads the location they reveal. No user projects or remotes.
+ import assert from "node:assert/strict";
+ import { execFileSync } from "node:child_process";
+-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { dirname, join } from "node:path";
+ import { fileURLToPath, pathToFileURL } from "node:url";
+@@ -37,10 +37,16 @@ try {
    git("config", "user.email", "card@example.invalid");
    let ws = { projectId: "fixture", path: repo, sessionId: "s1", roots: [{ path: repo, primary: true }] };
    const reveals = [];
 +  const refreshes = [];
++  let activeSession = { sessionId: "s1", projectPath: ws.path };
    globalThis.pi = {
      workspace: { get: async () => ws },
-+    session: { getActive: async () => ({ sessionId: "s1", projectPath: ws.path }) },
++    session: { getActive: async () => activeSession },
      plugin: { getSettings: async () => ({}), getDataPath: async () => tmp, setSettings: async () => {} },
 -    ui: { revealView: async (input) => { reveals.push(input); } },
 +    ui: {
@@ -464,7 +577,7 @@ index e073d80..b29b999 100644
    };
    await plugin.onLoad();
    const items = (input = {}) => plugin.onContextCardItems({ id: "history", sessionId: "s1", locale: "en", ...input });
-@@ -59,6 +64,36 @@ try {
+@@ -59,6 +65,76 @@ try {
    assert.ok(rows[0].title.startsWith("长提交") && encoder.encode(rows[0].title).length > 200, "long subjects are cut on a character boundary");
    assert.match(rows[0].detail, new RegExp(`^${head.slice(0, 7)} · Card Tester · `));
    assert.equal(rows[1].title, "Commit 10");
@@ -491,6 +604,46 @@ index e073d80..b29b999 100644
 +  assert.ok(commitRes.ok, JSON.stringify(commitRes));
 +  await new Promise((r) => setTimeout(r, 20));
 +  assert.ok(refreshes.some((entry) => entry.id === "history" && entry.sessionId === "s1"), "commit notifies host context card");
++  // Committing while the active session belongs to a different project must NOT refresh that unrelated session.
++  const otherProj = join(tmp, "other-project");
++  mkdirSync(otherProj);
++  const refreshesBeforeOther = refreshes.length;
++  activeSession = { sessionId: "s-other", projectPath: otherProj };
++  writeFileSync(join(repo, "file.txt"), "15\n");
++  const st2 = await plugin.onPanelInvoke("fm.git.changes", { workspacePath: ws.path, projectId: ws.projectId, rootPath: repo });
++  await plugin.onPanelInvoke("fm.git.stage", { workspacePath: ws.path, projectId: ws.projectId, rootPath: repo, path: "file.txt", revision: st2.revision });
++  const st2Staged = await plugin.onPanelInvoke("fm.git.changes", { workspacePath: ws.path, projectId: ws.projectId, rootPath: repo });
++  const commitOther = await plugin.onPanelInvoke("fm.git.commit", { workspacePath: ws.path, projectId: ws.projectId, rootPath: repo, message: "Background commit", revision: st2Staged.revision });
++  assert.ok(commitOther.ok, JSON.stringify(commitOther));
++  await new Promise((r) => setTimeout(r, 20));
++  assert.equal(refreshes.length, refreshesBeforeOther, "unrelated active session is not refreshed on background commit");
++  activeSession = { sessionId: "s1", projectPath: ws.path };
++  // Changing .git/config (e.g. core.worktree) must invalidate the cached history and re-run layout checks.
++  const preConfigRows = await items();
++  assert.ok(preConfigRows.length > 0);
++  const altWorktree = join(tmp, "alt-worktree");
++  mkdirSync(altWorktree);
++  appendFileSync(join(repo, ".git", "config"), `\n[core]\n\tworktree = ${altWorktree}\n`);
++  assert.deepEqual(await items(), [], "mutating .git/config invalidates history cache and rejects redirected worktree");
++  git("config", "--unset", "core.worktree");
++  assert.ok((await items()).length > 0, "restored .git/config allows history again");
++  // Symlinked intermediate branch directory under refs/heads/ must not hit cache blindly.
++  if (process.platform !== "win32") {
++    git("checkout", "-q", "-b", "nested/topic");
++    const nestedRows = await items();
++    assert.ok(nestedRows.length > 0);
++    const prevHead = git("rev-parse", "HEAD~1");
++    const linkedRefs = join(tmp, "linked-refs");
++    mkdirSync(linkedRefs);
++    writeFileSync(join(linkedRefs, "topic"), `${prevHead}\n`);
++    rmSync(join(repo, ".git", "refs", "heads", "nested"), { recursive: true, force: true });
++    symlinkSync(linkedRefs, join(repo, ".git", "refs", "heads", "nested"));
++    const afterSymlinkRows = await items();
++    assert.notEqual(afterSymlinkRows[0]?.id, nestedRows[0]?.id, "symlinked intermediate ref dir does not return stale cached commit");
++    assert.equal(afterSymlinkRows[0]?.id, prevHead, "symlinked intermediate ref dir bypasses stale cache");
++    rmSync(join(repo, ".git", "refs", "heads", "nested"), { force: true });
++    git("checkout", "-q", "main");
++  }
 +  // External files cannot be deleted via fm.delete.
 +  const extTarget = join(tmp, "external-keep.txt");
 +  writeFileSync(extTarget, "keep");
@@ -501,7 +654,7 @@ index e073d80..b29b999 100644
    assert.deepEqual(await items({ id: "other" }), [], "only the declared group answers");
    assert.deepEqual(await items({ sessionId: "s2" }), [], "another session's checkout is never described");
    assert.deepEqual(await items({ locale: "not a locale" }).then((list) => list.length), 10, "an unusable locale still formats dates");
-@@ -75,7 +110,7 @@ try {
+@@ -75,7 +151,7 @@ try {
    const act = (action, itemId) => plugin.onContextCardAction({ id: "history", sessionId: "s1", locale: "en", action, ...(itemId === undefined ? {} : { itemId }) });
    await act("openHistory");
    await act("openHistory");
@@ -510,32 +663,45 @@ index e073d80..b29b999 100644
    await act("openCommit", "HEAD~1");
    await act("unknown");
    await plugin.onContextCardAction({ id: "other", sessionId: "s1", locale: "en", action: "openHistory" });
-@@ -85,11 +120,44 @@ try {
+@@ -85,11 +161,80 @@ try {
  
    const dir = mkdtempSync(join(tmp, "view-"));
    const entry = join(dir, "entry.ts");
 -  writeFileSync(entry, `export * from ${JSON.stringify(join(here, "src", "lib", "hostOpen.ts"))};\n`);
-+  writeFileSync(entry, `export * from ${JSON.stringify(join(here, "src", "lib", "hostOpen.ts"))};\nexport * from ${JSON.stringify(join(here, "src", "lib", "workspace.ts"))};\n`);
++  writeFileSync(
++    entry,
++    `export * from ${JSON.stringify(join(here, "src", "lib", "hostOpen.ts"))};\nexport * from ${JSON.stringify(join(here, "src", "lib", "workspace.ts"))};\nexport * from ${JSON.stringify(join(here, "src", "lib", "appearance.ts"))};\n`,
++  );
    await build({ entryPoints: [entry], bundle: true, format: "esm", platform: "node", outfile: join(dir, "host-open.mjs"), logLevel: "silent" });
 -  const { readGitHistoryRequest } = await import(pathToFileURL(join(dir, "host-open.mjs")).href);
-+  const { readGitHistoryRequest, watchWorkspace } = await import(pathToFileURL(join(dir, "host-open.mjs")).href);
++  const { readGitHistoryRequest, watchWorkspace, watchAppearance } = await import(pathToFileURL(join(dir, "host-open.mjs")).href);
    assert.deepEqual(readGitHistoryRequest(reveals[0].location), { commit: null });
 -  assert.deepEqual(readGitHistoryRequest(reveals[2].location), { commit: head });
 +  assert.deepEqual(readGitHistoryRequest(reveals[2].location), { commit: headForAction });
-+  // Verify watchWorkspace reacts immediately to workspace:changed and coalesces in-flight polls.
++  // Verify watchWorkspace & watchAppearance discard stale in-flight polls that resolve after a newer push.
 +  const wsListeners = new Map();
 +  let getCount = 0;
 +  let releaseGet;
++  let releaseAppearance;
 +  const observed = [];
++  const observedAppearance = [];
 +  const origWindow = globalThis.window;
++  const origDocument = globalThis.document;
++  globalThis.document = {
++    documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} }, lang: "" },
++  };
 +  globalThis.window = {
 +    setInterval: () => 1,
 +    clearInterval: () => {},
++    matchMedia: () => ({ matches: false }),
 +    pluginBridge: {
 +      invoke: async (ch) => {
 +        if (ch === "workspace.get") {
 +          getCount++;
 +          return new Promise((resolve) => { releaseGet = resolve; });
++        }
++        if (ch === "app.getAppearance") {
++          return new Promise((resolve) => { releaseAppearance = resolve; });
 +        }
 +        return null;
 +      },
@@ -547,13 +713,36 @@ index e073d80..b29b999 100644
 +    assert.equal(getCount, 1);
 +    wsListeners.get("workspace:changed")?.({ path: "/project-b", projectId: "b", roots: [{ path: "/project-b", primary: true }] });
 +    assert.deepEqual(observed, ["/project-b"], "workspace:changed pushes immediately without waiting for poll");
-+    releaseGet({ path: "/project-b", projectId: "b", roots: [{ path: "/project-b", primary: true }] });
++    // Resolve the stale in-flight poll with Project A — must NOT overwrite Project B!
++    releaseGet({ path: "/project-a", projectId: "a", roots: [{ path: "/project-a", primary: true }] });
 +    await new Promise((r) => setTimeout(r, 10));
-+    assert.deepEqual(observed, ["/project-b"], "duplicate workspace from settled poll is ignored");
++    assert.deepEqual(observed, ["/project-b"], "stale workspace poll resolving after newer push is discarded");
++    // Lightweight workspace:changed signal while a poll is in flight queues a fresh re-read.
++    wsListeners.get("workspace:changed")?.(null);
++    assert.equal(getCount, 2);
++    const stalePollRelease = releaseGet;
++    wsListeners.get("workspace:changed")?.(null);
++    stalePollRelease({ path: "/project-stale", projectId: "stale", roots: [{ path: "/project-stale", primary: true }] });
++    await new Promise((r) => setTimeout(r, 10));
++    assert.equal(getCount, 3, "lightweight push during in-flight poll triggers a fresh poll");
++    assert.deepEqual(observed, ["/project-b"], "invalidated in-flight poll result is not applied");
++    releaseGet({ path: "/project-c", projectId: "c", roots: [{ path: "/project-c", primary: true }] });
++    await new Promise((r) => setTimeout(r, 10));
++    assert.deepEqual(observed, ["/project-b", "/project-c"]);
 +    stopWatch();
++
++    const stopAppearance = watchAppearance((_a, base, locale) => observedAppearance.push(`${base}:${locale}`));
++    wsListeners.get("appearance:changed")?.({ base: "light", locale: "zh-CN" });
++    assert.deepEqual(observedAppearance, ["light:zh"]);
++    releaseAppearance({ base: "dark", locale: "en-US" });
++    await new Promise((r) => setTimeout(r, 10));
++    assert.deepEqual(observedAppearance, ["light:zh"], "stale appearance poll resolving after newer push is discarded");
++    stopAppearance();
 +  } finally {
 +    if (origWindow === undefined) delete globalThis.window;
 +    else globalThis.window = origWindow;
++    if (origDocument === undefined) delete globalThis.document;
++    else globalThis.document = origDocument;
 +  }
    assert.deepEqual(readGitHistoryRequest("pi-file-manager:git/history?commit=HEAD"), { commit: null }, "only full object ids select a commit");
    for (const path of ["src/history.ts", "/tmp/pi-file-manager:git/history", "pi-file-manager:git/history-old", "C:\\repo\\a.txt"]) {

@@ -142,6 +142,7 @@ export function useSessionContext(
 
   // Hydrate display-only state from bounded per-session SWR cache (grantsCurrent stays false).
   const initialCache = useMemo(() => readCachedContext(id, cacheKey), [id, cacheKey]);
+  const [liveSettled, setLiveSettled] = useState(false);
 
   const [gitState, setGitState] = useState<{ value: SessionGitContext | null | undefined; failed: boolean; settled: boolean }>(() => ({
     value: initialCache?.git,
@@ -174,19 +175,20 @@ export function useSessionContext(
   }));
 
   // 1. Git checkout context: only read when the card is visible (branch alone
-  //    never shows the entry or triggers auto-reveal). Reuse for unchanged key.
+  //    never shows the entry or triggers auto-reveal). Only record lastGitKeyRef
+  //    after the read succeeds so closing mid-flight never poisons future opens.
   const gitKey = `${attempt}:${focus}:${turnSettledCount}:${shellRevision}:${worktreeRevision}:${session.worktree?.status ?? ""}:${session.worktree?.branch ?? ""}`;
   const lastGitKeyRef = useRef<string | null>(null);
   const gitSerialRef = useRef(0);
   useEffect(() => {
     if (!visible) return;
     if (lastGitKeyRef.current === gitKey && !gitState.failed) return;
-    lastGitKeyRef.current = gitKey;
     const serial = ++gitSerialRef.current;
     let current = true;
     void readSessionGitContext(id).then(
       value => {
         if (!current || gitSerialRef.current !== serial) return;
+        lastGitKeyRef.current = gitKey;
         writeCachedContext(id, { key: cacheKey, git: value, gitFetchedAt: Date.now() });
         setGitState({ value, failed: false, settled: true });
       },
@@ -210,6 +212,7 @@ export function useSessionContext(
         if (!current || filesSerialRef.current !== serial) return;
         writeCachedContext(id, { key: cacheKey, files: value, filesFetchedAt: Date.now() });
         setFilesState({ value, failed: false, settled: true, revision: requestedRevision });
+        setLiveSettled(true);
       },
       () => {
         if (!current || filesSerialRef.current !== serial) return;
@@ -243,6 +246,7 @@ export function useSessionContext(
           grantsCurrent: true,
           hints: consumedHints,
         });
+        setLiveSettled(true);
       },
       () => {
         if (!current || cardsSerialRef.current !== serial) return;
@@ -277,6 +281,7 @@ export function useSessionContext(
   const ready = delegates.length > 0 || filesState.settled || cardsState.settled;
   const failed = gitState.failed || filesState.failed || cardsState.failed;
   const effectiveReviewRevision = filesState.revision ?? reviewRevision;
+  const hydratedFromCache = Boolean(initialCache) && !liveSettled;
 
   return useMemo(() => ({
     git: gitState.value,
@@ -288,6 +293,7 @@ export function useSessionContext(
     hints: cardsState.hints,
     reviewRevision: effectiveReviewRevision,
     grantsCurrent: cardsState.grantsCurrent,
+    hydratedFromCache,
     retry,
   }), [
     gitState.value,
@@ -299,6 +305,7 @@ export function useSessionContext(
     cardsState.hints,
     effectiveReviewRevision,
     cardsState.grantsCurrent,
+    hydratedFromCache,
     retry,
   ]);
 }

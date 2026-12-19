@@ -1513,6 +1513,7 @@ async function handleGitAction(action, payload) {
     if (gitBusy.has(ctx.root)) throw fail("GIT_BUSY", "A Git operation is running. Refresh and retry.");
     gitBusy.add(ctx.root);
   }
+  let committed = false;
   try {
     const state = await panelState(ctx);
     const checkContext = async () => { if ((await gitContext(payload)).key !== ctx.key) throw staleGit(); };
@@ -1559,9 +1560,10 @@ async function handleGitAction(action, payload) {
     }
     invalidateGitSnapshots();
     await audit({ op: `git.${action}`, root: ctx.root, ...(action === "commit" ? {} : { path: rel }) });
-    if (action === "commit") notifyHistoryContextCard();
-    return { ok: true };
+    committed = action === "commit";
   } finally { if (writesIndex) gitBusy.delete(ctx.root); }
+  if (committed) notifyHistoryContextCard(ctx.root);
+  return { ok: true };
 }
 
 // ── 文件监听（0.8.0） ───────────────────────────────────────────────────────
@@ -3882,10 +3884,12 @@ async function handlePrefsSet(payload) {
   // 搜索会话与 SQLite 句柄——两个 root 下的同名相对路径不是同一个文件）。
   const touchesRoots = Boolean(partial && typeof partial === "object" && "projectRoots" in partial);
   let key = null;
+  let workspacePath = null;
   let previous;
   if (touchesRoots) {
     const workspace = await pi.workspace.get().catch(() => null);
-    key = workspace?.path ? projectKeyOf(workspace) : null;
+    workspacePath = workspace?.path ?? null;
+    key = workspacePath ? projectKeyOf(workspace) : null;
     if (key) previous = (prefs.projectRoots ?? {})[key];
   }
 
@@ -3898,7 +3902,7 @@ async function handlePrefsSet(payload) {
   }
 
   await pi.plugin.setSettings({ fmPrefs: prefs });
-  if (rootSwitched) notifyHistoryContextCard();
+  if (rootSwitched) notifyHistoryContextCard(workspacePath);
   return { ok: true, prefs };
 }
 
@@ -4044,12 +4048,24 @@ function cardDate(value, locale) {
 }
 
 /** Notify the host session context card when commits or the selected root change. */
-function notifyHistoryContextCard() {
+function notifyHistoryContextCard(targetPath) {
   if (typeof pi?.ui?.refreshContextCard !== "function" || typeof pi?.session?.getActive !== "function") return;
-  void Promise.resolve(pi.session.getActive())
-    .then((active) => {
+  void Promise.all([
+    Promise.resolve(pi.session.getActive()),
+    typeof pi?.workspace?.get === "function" ? Promise.resolve(pi.workspace.get()).catch(() => null) : Promise.resolve(null),
+  ])
+    .then(([active, ws]) => {
       const sessionId = typeof active?.sessionId === "string" ? active.sessionId : "";
       if (!sessionId) return;
+      if (typeof targetPath === "string" && targetPath) {
+        const activePath = typeof active?.projectPath === "string" && active.projectPath ? active.projectPath : "";
+        const matchesActive = activePath && (samePath(activePath, targetPath) || isInside(activePath, targetPath));
+        const matchesWorkspaceRoot =
+          ws?.path &&
+          (!activePath || samePath(ws.path, activePath)) &&
+          rootsOf(ws).some((entry) => samePath(entry.path, targetPath) || isInside(entry.path, targetPath));
+        if ((activePath || ws?.path) && !matchesActive && !matchesWorkspaceRoot) return;
+      }
       return pi.ui.refreshContextCard(HISTORY_CARD, sessionId);
     })
     .catch(() => {});

@@ -60,13 +60,25 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, onRe
     try { raw = (await fs.readFile(headPath, "utf8")).trim(); } catch { return null; }
     if (!raw.startsWith("ref: refs/heads/")) return null;
     const ref = raw.slice(5).trim();
-    if (!ref || ref.includes("..") || ref.includes("\\") || /[\u0000-\u001f\u007f]/.test(ref)) return null;
-    const refPath = path.join(gd, ...ref.split("/"));
+    if (!ref || ref.includes("\\") || /[\u0000-\u001f\u007f]/.test(ref)) return null;
+    const segments = ref.split("/");
+    if (segments.length < 3 || segments.some(s => !s || s === "." || s === "..")) return null;
+    // Walk intermediate directories under refs/heads/ to reject symlinks before reading the ref file.
+    let cursor = gd;
+    for (let i = 0; i < segments.length - 1; i++) {
+      cursor = path.join(cursor, segments[i]);
+      const st = await stat(cursor);
+      if (!st) break;
+      if (st.isSymbolicLink() || !st.isDirectory()) return null;
+    }
+    const refPath = path.join(gd, ...segments);
     const refMeta = await stampOf(refPath);
     if (!refMeta) return null;
     const packedMeta = await stampOf(path.join(gd, "packed-refs"));
     if (!packedMeta) return null;
-    return `${headMeta}|${ref}|${refMeta}|${packedMeta}`;
+    const configMeta = await stampOf(path.join(gd, "config"));
+    if (!configMeta) return null;
+    return `${headMeta}|${ref}|${refMeta}|${packedMeta}|${configMeta}`;
   }
   async function open(payload) {
     const ctx = await gitContext(payload);
@@ -180,8 +192,22 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, onRe
       const cacheKey = JSON.stringify([preCtx.key, limit]);
       const cached = historyCache.get(cacheKey);
       if (cached) {
-        const gd = await verifyGitDirLayout(preCtx);
-        const stamp = await headStamp(gd);
+        let gd;
+        try {
+          gd = await verifyGitDirLayout(preCtx);
+        } catch (err) {
+          historyCache.delete(cacheKey);
+          throw err;
+        }
+        if (payload?.signal?.aborted) throw aborted();
+        let stamp;
+        try {
+          stamp = await headStamp(gd);
+        } catch (err) {
+          historyCache.delete(cacheKey);
+          throw err;
+        }
+        if (payload?.signal?.aborted) throw aborted();
         if (stamp && stamp === cached.stamp) {
           historyCache.delete(cacheKey);
           historyCache.set(cacheKey, cached);
@@ -191,11 +217,14 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, onRe
       }
       let capturedStamp = null;
       const result = await checked(payload, async (ctx, { ref, head }) => {
-        capturedStamp = ctx.gitDir ? await headStamp(ctx.gitDir) : null;
-        return {
+        const beforeStamp = ctx.gitDir ? await headStamp(ctx.gitDir) : null;
+        const data = {
           branch: clean(ref.slice(11), 256),
           commits: (await commits(ctx, head, limit)).map(row => row.commit),
         };
+        const afterStamp = beforeStamp && ctx.gitDir ? await headStamp(ctx.gitDir) : null;
+        capturedStamp = beforeStamp && beforeStamp === afterStamp ? afterStamp : null;
+        return data;
       });
       if (capturedStamp) rememberHistory(cacheKey, capturedStamp, result);
       return result;

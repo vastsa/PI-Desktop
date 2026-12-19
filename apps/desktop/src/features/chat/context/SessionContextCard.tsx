@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import type { SessionSummary } from "@pi-desktop/shared";
+import { normalizeProjectPath, type SessionSummary } from "@pi-desktop/shared";
 import { IconDiff, IconListChecks, IconPlug } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
 import { selectTranscriptView } from "../../../hooks/use-transcript-view";
@@ -34,7 +34,8 @@ import {
 import { supportsSessionContext, useSessionContext } from "./use-session-context";
 import "../../../styles/session-context.css";
 
-const normalizePath = (value: string) => value.replace(/[\\/]+$/, "");
+const sameProjectPath = (left: string, right: string) =>
+  normalizeProjectPath(left).toLocaleLowerCase() === normalizeProjectPath(right).toLocaleLowerCase();
 
 const selectEligibleSessionId = (state: ReturnType<typeof useAppStore.getState>) =>
   !state.selectingSessionId || state.selectingSessionId === state.activeSessionId
@@ -59,7 +60,7 @@ export const SessionContextToggle = memo(function SessionContextToggle() {
   // Wait for cross-project workspace alignment so we never mount twice or fetch
   // the previous project's commit history into the newly selected session.
   const workspaceAligned = !session?.projectPath || !workspace ||
-    normalizePath(session.projectPath) === normalizePath(workspace);
+    sameProjectPath(session.projectPath, workspace);
   if (!supportsSessionContext(session) || !workspaceAligned || pane?.sessionId !== session.id) {
     return null;
   }
@@ -146,7 +147,9 @@ const OwnedToggle = memo(function OwnedToggle({
       pluginKeys: contributed ? new Map(contributed.map(group => [cardGroupKey(group.pluginId, group.id), group.items.map(item => item.id)])) : previous.current?.pluginKeys ?? new Map(),
       hintedGroups: freshHints,
     };
-    const isInitialRunningFirstTurn = !previous.current && running && next.fileKeys.length > 0 && messages.length <= 6;
+    const rawTranscriptLength = selectTranscriptView(useAppStore.getState(), session.id).length;
+    const isInitialRunningFirstTurn = !previous.current && !context.hydratedFromCache &&
+      running && next.fileKeys.length > 0 && rawTranscriptLength <= 6;
     const added = previous.current ? hasNewContext(previous.current, next) : isInitialRunningFirstTurn;
     previous.current = next;
     if (!hasContent) { setMode("closed"); setUnread(false); return; }
@@ -160,7 +163,7 @@ const OwnedToggle = memo(function OwnedToggle({
     if (canReveal) setMode("auto");
     else setUnread(true);
     autoHandled.current = true;
-  }, [ready, files, contributed, hasContent, hints, reviewRevision, mode, running, messages.length, pane]);
+  }, [ready, files, contributed, hasContent, hints, reviewRevision, mode, running, context.hydratedFromCache, session.id, pane]);
 
   // An error is not content and cannot pop a card. Keep explicit retry available.
   if (!hasContent && !failed) return null;
