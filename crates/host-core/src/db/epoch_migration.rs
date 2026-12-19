@@ -35,6 +35,48 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_expert_confirmations_one_pending
   ON expert_confirmations(session_id) WHERE status = 'pending';
 "#;
 
+pub(crate) const SESSION_EXPERT_KV_SCHEMA: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_sessions_active_task
+  ON sessions(task_kind, task_phase) WHERE task_kind != 'none';
+CREATE TABLE IF NOT EXISTS session_expert_kv (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  key        TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (session_id, key)
+);
+"#;
+
+pub(crate) fn ensure_boot_schema(conn: &Connection) {
+    let _ = conn.execute_batch(SESSION_EXPERT_KV_SCHEMA);
+}
+
+pub(crate) fn reset_interrupted_plan_session(
+    tx: &Transaction<'_>,
+    now: i64,
+    session_id: &str,
+    was_pending: bool,
+    was_executing: bool,
+) -> Result<()> {
+    if was_executing {
+        tx.execute(
+            "UPDATE sessions
+             SET task_kind = 'none', task_phase = NULL, plan_file_path = NULL, updated_at = ?1
+             WHERE id = ?2 AND task_kind != 'goal'",
+            params![now, session_id],
+        )?;
+    } else if was_pending {
+        tx.execute(
+            "UPDATE sessions
+             SET task_phase = 'writing', updated_at = ?1
+             WHERE id = ?2 AND task_kind = 'plan' AND task_phase = 'awaiting_approval'",
+            params![now, session_id],
+        )?;
+    }
+    Ok(())
+}
+
 fn has_column(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool> {
     let mut stmt = tx.prepare(&format!("PRAGMA table_info({table})"))?;
     let mut rows = stmt.query([])?;
@@ -75,6 +117,7 @@ fn add_session_columns(tx: &Transaction<'_>) -> Result<()> {
 pub(crate) fn initialize(tx: &Transaction<'_>) -> Result<()> {
     add_session_columns(tx)?;
     tx.execute_batch(EXPERT_CONFIRMATIONS_SCHEMA)?;
+    tx.execute_batch(SESSION_EXPERT_KV_SCHEMA)?;
     Ok(())
 }
 
@@ -122,6 +165,7 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
 
     add_session_columns(&tx)?;
     tx.execute_batch(EXPERT_CONFIRMATIONS_SCHEMA)?;
+    tx.execute_batch(SESSION_EXPERT_KV_SCHEMA)?;
 
     // Preserve built-in PTC (`mode = 'ptc'` without custom snapshot); move Plan,
     // Goal, and deprecated custom modes to base_mode = 'agent'. Lock historical
@@ -140,7 +184,8 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
              epoch = ?1,
              task_kind = 'none',
              task_phase = NULL,
-             plan_file_path = NULL",
+             plan_file_path = NULL
+         WHERE mode != 'agent' OR mode_snapshot_hash IS NOT NULL",
         params![CURRENT_SESSION_EPOCH],
     )?;
 

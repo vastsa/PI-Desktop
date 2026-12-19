@@ -6,7 +6,7 @@
   "description": "Multi-version Session Expert example demonstrating breaking-upgrade version coexistence (rust-reviewer v1/v2), smooth upgrades (cargo-release), per-role private tools & skills, PTC sandbox projection, ctx.state, beforeTurnFinish, and requestConfirmation.",
   "author": "PI-Desktop",
   "main": "main.js",
-  "permissions": [],
+  "permissions": ["agent.expert"],
   "engines": { "piDesktop": ">=0.25.0-beta.5" },
   "activationEvents": ["onStartup"],
   "contributes": {

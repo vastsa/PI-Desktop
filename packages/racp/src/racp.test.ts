@@ -423,6 +423,12 @@ describe("RACP-WS remote-host profile", () => {
     const { client, link } = await h.connect(OWNER_TOKEN);
     await expect(client.request("turn/start", { sessionId: "s1" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     await expect(client.request("session/attach", { sessionId: 42 })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    await expect(
+      client.request("session/create", { title: "Bad", expert: { pluginId: "p", expertId: "e", boundVersion: "1.0.0" } }),
+    ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    await expect(
+      client.request("session/configure", { sessionId: "s1", mode: "ptc", expert: { pluginId: "p" } }),
+    ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     link().clientSide().send("x".repeat(600));
     await flush();
     const last = JSON.parse(link().toClient.at(-1)!) as { error?: { data?: { code?: string } } };

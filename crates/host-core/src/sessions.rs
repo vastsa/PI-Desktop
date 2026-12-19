@@ -1352,17 +1352,14 @@ fn session_created_at(db: &Database, session_id: &str) -> Result<String> {
         .ok_or_else(|| anyhow!("session not found: {session_id}"))
 }
 
-const SUMMARY_SELECT: &str =
-    "SELECT s.id, s.title, s.last_seq, p.path, s.model_id, s.provider_id, s.mode,
-            s.thinking_level, s.permission_mode, s.updated_at, s.created_at,
-            EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id) AS scheduled_run,
-            s.fast_mode
-     FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
-     WHERE s.deleted_at IS NULL";
+const SUMMARY_SELECT: &str = "SELECT s.id, s.title, s.last_seq, p.path, s.model_id, s.provider_id, s.mode, s.thinking_level, s.permission_mode, s.updated_at, s.created_at, EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id) AS scheduled_run, s.fast_mode, s.epoch, s.base_mode, s.expert_plugin_id, s.expert_id, s.expert_bound_version, s.task_kind, s.task_phase, s.plan_file_path, pa.request_id AS pending_plan_id FROM sessions s LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN plan_approvals pa ON pa.session_id = s.id AND pa.status = 'pending' WHERE s.deleted_at IS NULL";
 
 pub(crate) fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionSummary> {
+    let id: String = row.get(0)?;
+    let (epoch, base_mode, expert, task) =
+        crate::session_experts::hydrate_orthogonal_meta(row, &id)?;
     Ok(SessionSummary {
-        id: row.get(0)?,
+        id,
         title: row.get(1)?,
         message_count: row.get(2)?,
         project_path: row.get(3)?,
@@ -1376,19 +1373,21 @@ pub(crate) fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sess
         scheduled_run: row.get("scheduled_run")?,
         fast_mode: row.get("fast_mode")?,
         worktree: None,
-        epoch: None,
-        base_mode: None,
-        expert: None,
-        task: None,
+        epoch,
+        base_mode,
+        expert,
+        task,
     })
 }
 
 fn attach_worktrees(db: &Database, summaries: &mut [SessionSummary]) -> Result<()> {
     let mut worktrees = crate::session_worktrees::lifecycle::summaries(db)?;
-    for summary in summaries.iter_mut() {
-        summary.worktree = worktrees.remove(&summary.id);
+    if !worktrees.is_empty() {
+        for summary in summaries {
+            summary.worktree = worktrees.remove(&summary.id);
+        }
     }
-    crate::session_experts::attach_session_metadata(db, summaries)
+    Ok(())
 }
 
 // ---- sessions ---------------------------------------------------------------
@@ -1968,7 +1967,7 @@ pub fn fork_session_through(
         transcripts::remove_session_files(db.data_dir(), &id);
         return Err(error);
     }
-    if let Err(error) = crate::session_experts::copy_state_for_fork(db.data_dir(), source_id, &id) {
+    if let Err(error) = crate::session_experts::fork_session_state(db, source_id, &id) {
         let _ = delete_session(db, &id);
         return Err(error);
     }

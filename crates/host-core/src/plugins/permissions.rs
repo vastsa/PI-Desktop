@@ -100,6 +100,9 @@ pub(crate) fn derive_capabilities(manifest: &PluginManifest) -> Vec<String> {
     if has("services") {
         out.push("services".into());
     }
+    if has("experts") {
+        out.push("experts".into());
+    }
     let bus_declared = map
         .and_then(|m| m.get("bus"))
         .and_then(Value::as_object)

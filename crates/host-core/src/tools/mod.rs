@@ -743,18 +743,15 @@ pub struct ToolsExecuteParams {
     #[serde(default)]
     pub yield_after_initial_wait: bool,
     pub timeout_ms: Option<u64>,
-    /// Action names that may run in Plan or Goal mode (ADR 0211). When
-    /// set and non-empty, host-core admits this `plugin_*` tool in
-    /// contract modes even though plugins are otherwise Plan-denied; the
-    /// plugin-runtime still enforces the per-action restriction at
-    /// execute time.
+    /// Action names allowed in contract modes (ADR 0211) for `plugin_*` and
+    /// `expert_*` tools; plugin-runtime enforces per-action gating at execution.
     #[serde(default)]
     pub plan_safe_actions: Option<Vec<String>>,
-    /// A Bash call that runs a staged mode's pending `run` exit gate (ADR
-    /// mode-definitions). host-core verifies it against the run before
-    /// executing and records the exit code for `modes.gateResult`.
+    /// Pending staged-mode `run` exit gate verified before Bash execution.
     #[serde(default)]
     pub mode_gate: Option<ModeGateRef>,
+    #[serde(default)]
+    pub expert_role: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1155,16 +1152,13 @@ fn count_lines_fast(path: &Path) -> std::io::Result<usize> {
     }
 }
 
-/// Tools host-core gates but does not run itself: the plugin bridge and the
-/// user's MCP servers both live in Electron main, so both are forwarded over
-/// `plugins.execute` instead of being executed here.
-///
-/// `mcp_` is treated like `plugin_` for dispatch and read-only-mode purposes.
-/// For risk it matches a plugin tool without a valid declaration (`medium`):
-/// the user configured the server, but its tools and any risk they self-declare
-/// are opaque, so they keep the normal approval path (`permissions.rs`).
+/// Tools host-core gates and forwards over `plugins.execute` to Electron main
+/// (plugins, MCP servers, and expert private tools / private MCP tools).
+/// `mcp_` and `expert_mcp_` ignore self-declared risk and stay `Medium`.
 pub fn is_desktop_dispatched(tool_name: &str) -> bool {
-    tool_name.starts_with("plugin_") || tool_name.starts_with("mcp_")
+    tool_name.starts_with("plugin_")
+        || tool_name.starts_with("mcp_")
+        || tool_name.starts_with("expert_")
 }
 
 /// How long host-core waits for Electron main to answer an approved

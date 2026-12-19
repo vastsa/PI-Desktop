@@ -155,12 +155,123 @@ export type ExpertPrivateToolSpec = {
 
 export type ExpertPrivateMcpSpec = {
   id: string;
+  label?: string;
   transport: "stdio" | "http";
   command?: string;
   args?: string[];
   url?: string;
-  env?: Record<string, string>;
-  headers?: Record<string, string>;
+  env?: Record<string, string | { setting: string }>;
+  headers?: Record<string, string | { setting: string }>;
+};
+
+function fnv1a32Hex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * Stable wire tool name for a tool exposed by an Expert's private MCP server.
+ * Prefixed with `expert_mcp_` so it never collides with global MCP/plugin tools
+ * and remains a valid JS identifier for QuickJS PTC `tools.*` projection.
+ * Names exceeding 64 characters are truncated to 55 chars + `_` + 8-hex hash
+ * to stay within OpenAI/Anthropic function-name limits.
+ */
+export function expertPrivateMcpToolWireName(
+  pluginId: string,
+  expertId: string,
+  serverId: string,
+  toolName: string,
+): string {
+  const norm = (s: string) => s.replace(/[^A-Za-z0-9_]/g, "_");
+  const full = `expert_mcp_${norm(pluginId)}_${norm(expertId)}_${norm(serverId)}_${norm(toolName)}`;
+  if (full.length <= 64) return full;
+  const hash = fnv1a32Hex(`${pluginId}\0${expertId}\0${serverId}\0${toolName}`);
+  return `${full.slice(0, 55)}_${hash}`;
+}
+
+/** Sidecar descriptor for a Session Expert private tool (`expert_*`). */
+export type ExpertPrivateToolDescriptor = {
+  name: string;
+  fullName: string;
+  description: string;
+  risk: "low" | "medium" | "high";
+  planSafeActions?: string[];
+  schema: Record<string, unknown>;
+  ptcBinding?: string;
+  expertPrivate: true;
+};
+
+/** Sidecar descriptor for a tool discovered on an Expert private MCP server (`expert_mcp_*`). */
+export type ExpertPrivateMcpToolDescriptor = {
+  /** Declared private MCP server id from `privateMcpServers`. */
+  serverId: string;
+  /** Original tool name advertised by the private MCP server. */
+  toolName: string;
+  /** Globally scoped wire tool name (`expert_mcp_<plugin>_<expert>_<server>_<tool>`). */
+  fullName: string;
+  /** Human-readable tool description advertised by the private MCP server. */
+  description: string;
+  /** JSON Schema describing tool input parameters. */
+  schema: Record<string, unknown>;
+  /** Optional PTC sandbox binding token anchored to the active Expert instance generation. */
+  ptcBinding?: string;
+  /** Discriminator marking this descriptor as a Session Expert private MCP tool. */
+  expertPrivateMcp: true;
+};
+
+/** Sidecar descriptor for a private skill scoped to an Expert role. */
+export type ExpertSidecarSkillDescriptor = {
+  id: string;
+  name: string;
+  description: string;
+};
+
+/** Per-role private capability grant transferred from Electron Main to `agent-runtime`. */
+export type ExpertSidecarRoleGrant = {
+  tools: ExpertPrivateToolDescriptor[];
+  skills: ExpertSidecarSkillDescriptor[];
+  mcp: string[];
+  /** Discovered private MCP tools granted to this role (`expert_mcp_*`). */
+  mcpTools?: ExpertPrivateMcpToolDescriptor[];
+};
+
+/** Expert-local subagent descriptor transferred from Electron Main to `agent-runtime`. */
+export type ExpertSidecarLocalSubagent = {
+  name: string;
+  description: string;
+  prompt: string;
+  tools?: string[];
+  model?: string;
+  thinkingLevel?: string;
+  expertRole: true;
+};
+
+/**
+ * Strongly typed Session Expert turn-launch payload shared between Electron Main
+ * (`expert-launch.ts`) and `agent-runtime` (`expert-finish-gate.ts` / `runtime.ts`).
+ */
+export type ExpertSidecarPayload = {
+  pluginId: string;
+  expertId: string;
+  label: string;
+  version: string;
+  generation: string;
+  systemPrompt?: string;
+  checks: ExpertCheckSpec[];
+  /** Private tools granted to `"main"` role. */
+  mainPrivateTools: ExpertPrivateToolDescriptor[];
+  /** Private MCP tools granted to `"main"` role (`expert_mcp_*`). */
+  mainPrivateMcpTools?: ExpertPrivateMcpToolDescriptor[];
+  /** Private skills granted to `"main"` role (stays outside QuickJS sandbox in PTC). */
+  mainSkills: ExpertSidecarSkillDescriptor[];
+  /** All private skills, tools, and MCP grants indexed by role name. */
+  roleGrants: Record<string, ExpertSidecarRoleGrant>;
+  inheritGlobalSubagents: boolean;
+  localSubagents: ExpertSidecarLocalSubagent[];
 };
 
 export type ExpertCheckSpec = {

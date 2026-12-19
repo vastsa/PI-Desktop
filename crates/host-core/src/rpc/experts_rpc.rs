@@ -9,6 +9,7 @@ use super::{emit_notification, rpc_err, JsonRpcError};
 use crate::session_experts::{self, CreateConfirmationInput};
 use crate::state::AppState;
 use crate::task_slot;
+use crate::tools::ToolsExecuteParams;
 
 pub(super) fn map_err(err: anyhow::Error) -> JsonRpcError {
     let msg = err.to_string();
@@ -34,67 +35,135 @@ fn require_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, JsonRpcError
         .ok_or_else(|| rpc_err(1002, format!("{key} is required"), "INVALID_ARGUMENT"))
 }
 
+pub(super) fn build_plugin_execute_payload(
+    execution_id: &str,
+    p: &ToolsExecuteParams,
+    session_mode: &str,
+) -> Value {
+    let mut payload = json!({
+        "executionId": execution_id,
+        "sessionId": p.session_id,
+        "turnId": p.turn_id,
+        "toolCallId": p.tool_call_id,
+        "toolName": p.tool_name,
+        "ptcBinding": p.ptc_binding,
+        "args": p.args,
+        "mode": session_mode,
+        "planSafeActions": p.plan_safe_actions,
+    });
+    if let Some(role) = p.expert_role.as_deref() {
+        payload["expertRole"] = json!(role);
+    }
+    payload
+}
+
+async fn handle_state_file_op(
+    state: Arc<Mutex<AppState>>,
+    method: &str,
+    params: Value,
+) -> Result<Value, JsonRpcError> {
+    let sid = require_str(&params, "sessionId")?.to_string();
+    let name = require_str(&params, "name")?.to_string();
+    match method {
+        "experts.state.readFile" => {
+            let data_dir = {
+                let st = state.lock().await;
+                session_experts::ensure_live_session(&st.db, &sid).map_err(map_err)?;
+                st.db.data_dir().to_path_buf()
+            };
+            let content = tokio::task::spawn_blocking(move || {
+                session_experts::state_read_file_raw(&data_dir, &sid, &name)
+            })
+            .await
+            .map_err(|e| rpc_err(1001, format!("INTERNAL: {e}"), "INTERNAL"))?
+            .map_err(map_err)?;
+            Ok(json!({ "content": content }))
+        }
+        "experts.state.writeFile" => {
+            let content = params
+                .get("content")
+                .and_then(Value::as_str)
+                .ok_or_else(|| rpc_err(1002, "content is required", "INVALID_ARGUMENT"))?
+                .to_string();
+            let (data_dir, kv_bytes) = {
+                let st = state.lock().await;
+                session_experts::ensure_live_session(&st.db, &sid).map_err(map_err)?;
+                let kv_bytes = session_experts::state_kv_bytes(&st.db, &sid).map_err(map_err)?;
+                (st.db.data_dir().to_path_buf(), kv_bytes)
+            };
+            tokio::task::spawn_blocking(move || {
+                session_experts::state_write_file_with_kv_bytes(
+                    &data_dir, &sid, &name, &content, kv_bytes,
+                )
+            })
+            .await
+            .map_err(|e| rpc_err(1001, format!("INTERNAL: {e}"), "INTERNAL"))?
+            .map_err(map_err)?;
+            Ok(json!({ "ok": true }))
+        }
+        "experts.state.deleteFile" => {
+            let data_dir = {
+                let st = state.lock().await;
+                session_experts::ensure_live_session(&st.db, &sid).map_err(map_err)?;
+                st.db.data_dir().to_path_buf()
+            };
+            let deleted = tokio::task::spawn_blocking(move || {
+                session_experts::state_delete_file_raw(&data_dir, &sid, &name)
+            })
+            .await
+            .map_err(|e| rpc_err(1001, format!("INTERNAL: {e}"), "INTERNAL"))?
+            .map_err(map_err)?;
+            Ok(json!({ "deleted": deleted }))
+        }
+        _ => Err(rpc_err(
+            -32601,
+            format!("method not found: {method}"),
+            "NOT_FOUND",
+        )),
+    }
+}
+
 pub(super) async fn handle(
     state: Arc<Mutex<AppState>>,
     tx: &mpsc::UnboundedSender<String>,
     method: &str,
     params: Value,
 ) -> Result<Value, JsonRpcError> {
+    if matches!(
+        method,
+        "experts.state.readFile" | "experts.state.writeFile" | "experts.state.deleteFile"
+    ) {
+        return handle_state_file_op(state, method, params).await;
+    }
+
     let mut notify_events: Vec<(&'static str, Value)> = Vec::new();
     let response = {
         let st = state.lock().await;
         match method {
-            // ---- Controlled Session State API ------------------------------
+            // ---- Controlled Session State API (SQLite KV) ------------------
             "experts.state.get" => {
                 let sid = require_str(&params, "sessionId")?;
                 let key = require_str(&params, "key")?;
-                let value =
-                    session_experts::state_get(st.db.data_dir(), sid, key).map_err(map_err)?;
+                let value = session_experts::state_get(&st.db, sid, key).map_err(map_err)?;
                 json!({ "value": value })
             }
             "experts.state.set" => {
                 let sid = require_str(&params, "sessionId")?;
                 let key = require_str(&params, "key")?;
                 let value = params.get("value").cloned().unwrap_or(Value::Null);
-                session_experts::state_set(st.db.data_dir(), sid, key, value).map_err(map_err)?;
+                session_experts::state_set(&st.db, sid, key, value).map_err(map_err)?;
                 json!({ "ok": true })
             }
             "experts.state.delete" => {
                 let sid = require_str(&params, "sessionId")?;
                 let key = require_str(&params, "key")?;
-                let deleted =
-                    session_experts::state_delete(st.db.data_dir(), sid, key).map_err(map_err)?;
+                let deleted = session_experts::state_delete(&st.db, sid, key).map_err(map_err)?;
                 json!({ "deleted": deleted })
             }
             "experts.state.list" => {
                 let sid = require_str(&params, "sessionId")?;
-                let keys = session_experts::state_list(st.db.data_dir(), sid).map_err(map_err)?;
+                let keys = session_experts::state_list(&st.db, sid).map_err(map_err)?;
                 json!({ "keys": keys })
-            }
-            "experts.state.readFile" => {
-                let sid = require_str(&params, "sessionId")?;
-                let name = require_str(&params, "name")?;
-                let content = session_experts::state_read_file(st.db.data_dir(), sid, name)
-                    .map_err(map_err)?;
-                json!({ "content": content })
-            }
-            "experts.state.writeFile" => {
-                let sid = require_str(&params, "sessionId")?;
-                let name = require_str(&params, "name")?;
-                let content = params
-                    .get("content")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| rpc_err(1002, "content is required", "INVALID_ARGUMENT"))?;
-                session_experts::state_write_file(st.db.data_dir(), sid, name, content)
-                    .map_err(map_err)?;
-                json!({ "ok": true })
-            }
-            "experts.state.deleteFile" => {
-                let sid = require_str(&params, "sessionId")?;
-                let name = require_str(&params, "name")?;
-                let deleted = session_experts::state_delete_file(st.db.data_dir(), sid, name)
-                    .map_err(map_err)?;
-                json!({ "deleted": deleted })
             }
             "experts.binding.get" => {
                 let sid = require_str(&params, "sessionId")?;
@@ -163,7 +232,32 @@ pub(super) async fn handle(
             }
             "experts.confirmations.list" => {
                 let sid = require_str(&params, "sessionId")?;
-                let list = session_experts::list_confirmations(&st.db, sid).map_err(map_err)?;
+                let statuses = match params.get("statuses").filter(|v| !v.is_null()) {
+                    Some(raw) => {
+                        let arr = raw.as_array().ok_or_else(|| {
+                            rpc_err(
+                                1002,
+                                "statuses must be an array of strings",
+                                "INVALID_ARGUMENT",
+                            )
+                        })?;
+                        let mut parsed = Vec::with_capacity(arr.len());
+                        for item in arr {
+                            let s = item.as_str().ok_or_else(|| {
+                                rpc_err(
+                                    1002,
+                                    "statuses must be an array of strings",
+                                    "INVALID_ARGUMENT",
+                                )
+                            })?;
+                            parsed.push(s.to_string());
+                        }
+                        Some(parsed)
+                    }
+                    None => None,
+                };
+                let list = session_experts::list_confirmations(&st.db, sid, statuses.as_deref())
+                    .map_err(map_err)?;
                 json!({ "confirmations": list })
             }
             "experts.confirmations.resolve" => {
@@ -256,4 +350,217 @@ pub(super) fn plan_file_modified_response(
         "state": "awaiting_approval",
         "fileModified": detail,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rpc::handle_request;
+
+    #[tokio::test]
+    async fn rpc_state_files_spawn_blocking_project_remove_cleanup_and_lan_precondition() {
+        let dir = tempfile::tempdir().unwrap();
+        let project_dir = dir.path().join("proj");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project_path = project_dir.to_string_lossy().to_string();
+
+        let mut app = AppState::open(&dir.path().join("data")).unwrap();
+        app.handshook = true;
+        let state = Arc::new(Mutex::new(app));
+
+        let created = handle_request(
+            state.clone(),
+            "session.create",
+            json!({
+                "title": "Expert RPC",
+                "projectPath": project_path,
+                "mode": "agent",
+                "providerId": "p1",
+                "modelId": "m1",
+                "expert": {
+                    "pluginId": "acme.rust",
+                    "expertId": "rust-reviewer",
+                    "boundVersion": "1.0.0"
+                }
+            }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        let sid = created["session"]["id"].as_str().unwrap().to_string();
+
+        // LAN bare model precondition must reject Expert-bound sessions with CONFLICT (1008).
+        let err = handle_request(
+            state.clone(),
+            "session.configure",
+            json!({
+                "id": sid,
+                "mode": "agent",
+                "providerId": "p2",
+                "modelId": "m2",
+                "expectedAgentModel": {
+                    "projectPath": created["session"]["projectPath"],
+                    "providerId": "p1",
+                    "modelId": "m1"
+                }
+            }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, 1008);
+
+        // File state RPCs run via spawn_blocking after releasing AppState mutex.
+        handle_request(
+            state.clone(),
+            "experts.state.writeFile",
+            json!({ "sessionId": sid, "name": "notes.md", "content": "hello world" }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        let read = handle_request(
+            state.clone(),
+            "experts.state.readFile",
+            json!({ "sessionId": sid, "name": "notes.md" }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(read["content"], json!("hello world"));
+
+        // projects.remove must clean up orphaned session-experts state directory too.
+        let state_root = {
+            let st = state.lock().await;
+            session_experts::session_root_dir(st.db.data_dir(), &sid).unwrap()
+        };
+        assert!(state_root.exists());
+        handle_request(
+            state.clone(),
+            "projects.remove",
+            json!({ "path": project_path }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        assert!(!state_root.exists());
+    }
+
+    #[tokio::test]
+    async fn goals_rpc_enforces_exclusive_slot_defaults_budget_and_emits_task_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = AppState::open(dir.path()).unwrap();
+        app.handshook = true;
+        let s = crate::sessions::create_session(
+            &app.db,
+            Some("GoalRPC".into()),
+            Some("agent".into()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        task_slot::enter_plan(&app.db, &s.id, Some(".pi/plan/block.md")).unwrap();
+        let state = Arc::new(Mutex::new(app));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        // goals.start rejected while Plan is active.
+        let err = handle_request(
+            state.clone(),
+            "goals.start",
+            json!({ "sessionId": s.id, "objective": "Blocked" }),
+            tx.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, 1009);
+
+        // Exit Plan, then start Goal without budget -> defaults to 256 rounds and emits task.changed.
+        handle_request(
+            state.clone(),
+            "task.exitPlan",
+            json!({ "sessionId": s.id }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        while rx.try_recv().is_ok() {}
+
+        let started = handle_request(
+            state.clone(),
+            "goals.start",
+            json!({ "sessionId": s.id, "objective": "Ship it" }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            started["goal"]["maxTurns"],
+            json!(task_slot::GOAL_DEFAULT_MAX_ROUNDS)
+        );
+        let mut saw_task_changed = false;
+        while let Ok(raw) = rx.try_recv() {
+            if raw.contains("\"method\":\"task.changed\"") {
+                saw_task_changed = true;
+            }
+        }
+        assert!(saw_task_changed, "goals.start must emit task.changed");
+
+        // Pause Goal, then verify goals.start STILL rejects overwriting a paused Goal!
+        let rev = started["goal"]["revision"].as_i64().unwrap();
+        handle_request(
+            state.clone(),
+            "goals.setStatus",
+            json!({ "sessionId": s.id, "status": "paused", "expectedRevision": rev }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        let err = handle_request(
+            state.clone(),
+            "goals.start",
+            json!({ "sessionId": s.id, "objective": "Overwrite paused" }),
+            tx.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, 1009);
+
+        // Clear Goal -> releases slot and emits task.changed.
+        while rx.try_recv().is_ok() {}
+        handle_request(
+            state.clone(),
+            "goals.clear",
+            json!({ "sessionId": s.id }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        let mut saw_clear_task = false;
+        while let Ok(raw) = rx.try_recv() {
+            if raw.contains("\"method\":\"task.changed\"") {
+                saw_clear_task = true;
+            }
+        }
+        assert!(saw_clear_task, "goals.clear must emit task.changed");
+    }
+
+    #[test]
+    fn build_plugin_execute_payload_forwards_expert_role_only_when_present() {
+        let mut params: ToolsExecuteParams = serde_json::from_value(json!({
+            "sessionId": "s1",
+            "turnId": "t1",
+            "toolCallId": "tc1",
+            "toolName": "expert_acme_rust_lint",
+            "args": { "path": "src/lib.rs" },
+            "mode": "agent"
+        }))
+        .unwrap();
+        let without = build_plugin_execute_payload("exec-1", &params, "agent");
+        assert!(without.get("expertRole").is_none());
+
+        params.expert_role = Some("auditor".to_string());
+        let with = build_plugin_execute_payload("exec-2", &params, "agent");
+        assert_eq!(with["expertRole"], json!("auditor"));
+    }
 }

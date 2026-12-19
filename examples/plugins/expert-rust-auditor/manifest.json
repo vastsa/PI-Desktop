@@ -6,7 +6,7 @@
   "description": "Multi-version Session Expert example demonstrating breaking-upgrade version coexistence (rust-reviewer v1/v2), smooth upgrades (cargo-release), per-role private tools & skills, PTC sandbox projection, ctx.state, beforeTurnFinish, and requestConfirmation.",
   "author": "PI-Desktop",
   "main": "main.js",
-  "permissions": [],
+  "permissions": ["agent.expert"],
   "engines": { "piDesktop": ">=0.25.0-beta.5" },
   "activationEvents": ["onStartup"],
   "contributes": {
@@ -15,6 +15,7 @@
         "id": "rust-reviewer",
         "label": "Rust Reviewer",
         "description": "Strict Rust safety reviewer with coexisting v1.0.0 (legacy Agent-only) and v2.0.0 (PTC-ready, FFI subagent, confirmation checks).",
+        "avatar": "assets/rust-reviewer.svg",
         "latest": "2.0.0",
         "versions": {
           "1.0.0": {
@@ -125,6 +126,7 @@
         "id": "cargo-release",
         "label": "Cargo Release",
         "description": "Cargo crate release helper demonstrating smooth single-version auto-upgrade.",
+        "avatar": "assets/cargo-release.svg",
         "latest": "1.0.0",
         "versions": {
           "1.0.0": {

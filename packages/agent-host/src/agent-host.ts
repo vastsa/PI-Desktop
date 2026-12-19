@@ -323,9 +323,8 @@ export class AgentHost {
         return;
       }
       case "expert_confirmation_request": {
-        const turn = turnId ? state.turns.get(turnId) : undefined;
-        if (turn) turn.status = "waiting_input";
-        this.emit(state, "input.requested", { event }, meta2);
+        // Session Experts are local-only in v1; never leak raw Expert confirmation
+        // payloads onto RACP `input.requested` (which strictly uses `RacpInputRequestSchema`).
         return;
       }
       case "expert_confirmation_resolved":

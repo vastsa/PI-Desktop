@@ -62,6 +62,23 @@ pub fn is_plan_active_conn(conn: &Connection, session_id: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// True ONLY while Plan is authoring/reviewing its contract (`writing` or
+/// `awaiting_approval`, or legacy `mode = 'plan'`). Once approved and
+/// executing (`task_phase = 'executing'`), the session gets full Agent tools
+/// while `is_plan_active_conn` keeps the Goal slot excluded until completion.
+pub fn is_plan_contract_active_conn(conn: &Connection, session_id: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT (task_kind = 'plan' AND COALESCE(task_phase, 'writing') != 'executing')
+                    OR mode = 'plan'
+             FROM sessions WHERE id = ?1",
+            params![session_id],
+            |r| r.get::<_, bool>(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
+
 pub fn is_goal_occupying_slot(conn: &Connection, session_id: &str) -> bool {
     let slot_goal: bool = conn
         .query_row(
@@ -152,8 +169,16 @@ pub fn exit_plan_keep_file(db: &Database, session_id: &str) -> Result<SessionTas
         params![now, session_id],
     )?;
     tx.execute(
+        "UPDATE plan_approvals
+         SET execution_state = 'interrupted', updated_at = ?1,
+             error_code = COALESCE(error_code, 'PLAN_EXITED_KEEP_FILE'),
+             version = version + 1
+         WHERE session_id = ?2 AND execution_state IN ('queued', 'running')",
+        params![now, session_id],
+    )?;
+    tx.execute(
         "UPDATE sessions
-         SET task_kind = 'none', task_phase = NULL,
+         SET task_kind = 'none', task_phase = NULL, plan_file_path = NULL,
              mode = base_mode, updated_at = ?1
          WHERE id = ?2 AND (task_kind = 'plan' OR mode = 'plan')",
         params![now, session_id],
@@ -162,9 +187,54 @@ pub fn exit_plan_keep_file(db: &Database, session_id: &str) -> Result<SessionTas
     read_slot(db.conn(), session_id)
 }
 
-/// Start a Goal task with strict mutual exclusion against Plan and any
-/// existing non-terminal Goal (including paused/blocked). Uses DSH-aligned
-/// fixed default budget (256 rounds) when `max_turns` is omitted.
+/// Start a Goal task with strict mutual exclusion against Plan (including
+/// pending/queued/running approvals) and any existing non-terminal Goal
+/// (including paused/blocked), atomically in one SQLite transaction. Uses
+/// DSH-aligned fixed default budget (256 rounds) when `max_turns` is omitted.
+pub fn start_goal_with_budget(
+    db: &Database,
+    session_id: &str,
+    objective: &str,
+    acceptance: Option<&str>,
+    budget: GoalBudget,
+) -> Result<(SessionTaskSlot, session_goals::SessionGoal)> {
+    let tx = db.conn().unchecked_transaction()?;
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1 AND deleted_at IS NULL)",
+        params![session_id],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        bail!("SESSION_NOT_FOUND: session {session_id} not found");
+    }
+    if is_plan_active_conn(&tx, session_id) {
+        bail!("TASK_SLOT_OCCUPIED: finish or exit Plan before starting Goal");
+    }
+    let has_pending_plan: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM plan_approvals WHERE session_id = ?1 AND (status = 'pending' OR execution_state IN ('queued', 'running')))",
+            params![session_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if has_pending_plan {
+        bail!("TASK_SLOT_OCCUPIED: finish or exit Plan before starting Goal");
+    }
+    if is_goal_occupying_slot(&tx, session_id) {
+        bail!("TASK_SLOT_OCCUPIED: a Goal is already active or paused in this session");
+    }
+    let effective_budget = GoalBudget {
+        max_turns: Some(budget.max_turns.unwrap_or(GOAL_DEFAULT_MAX_ROUNDS)),
+        max_tokens: budget.max_tokens,
+    };
+    let goal =
+        session_goals::start_goal_in_tx(&tx, session_id, objective, acceptance, effective_budget)?;
+    sync_goal_phase_conn(&tx, session_id, "active")?;
+    let slot = read_slot(&tx, session_id)?;
+    tx.commit()?;
+    Ok((slot, goal))
+}
+
 pub fn start_goal(
     db: &Database,
     session_id: &str,
@@ -172,77 +242,48 @@ pub fn start_goal(
     acceptance: Option<String>,
     max_turns: Option<i64>,
 ) -> Result<(SessionTaskSlot, session_goals::SessionGoal)> {
-    {
-        let conn = db.conn();
-        if is_plan_active_conn(conn, session_id) {
-            bail!("TASK_SLOT_OCCUPIED: finish or exit Plan before starting Goal");
-        }
-        let has_pending_plan: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM plan_approvals WHERE session_id = ?1 AND (status = 'pending' OR execution_state IN ('queued', 'running')))",
-                params![session_id],
-                |r| r.get(0),
-            )
-            .unwrap_or(false);
-        if has_pending_plan {
-            bail!("TASK_SLOT_OCCUPIED: finish or exit Plan before starting Goal");
-        }
-        if is_goal_occupying_slot(conn, session_id) {
-            bail!("TASK_SLOT_OCCUPIED: a Goal is already active or paused in this session");
-        }
-    }
-
-    let effective_max_turns = Some(max_turns.unwrap_or(GOAL_DEFAULT_MAX_ROUNDS));
-    let goal = session_goals::start_goal(
+    start_goal_with_budget(
         db,
         session_id,
         &objective,
         acceptance.as_deref(),
         GoalBudget {
-            max_turns: effective_max_turns,
+            max_turns,
             max_tokens: None,
         },
-    )?;
-
-    db.conn().execute(
-        "UPDATE sessions
-         SET task_kind = 'goal', task_phase = 'running', updated_at = ?1
-         WHERE id = ?2",
-        params![now_ms(), session_id],
-    )?;
-    let slot = read_slot(db.conn(), session_id)?;
-    Ok((slot, goal))
+    )
 }
 
-/// Synchronize `sessions.task_kind` / `task_phase` when a Goal transitions state.
-/// Paused and blocked Goals KEEP occupying the slot; ONLY `achieved` (Completed)
-/// or `abandoned` (Terminated) releases the slot back to `None`.
-pub fn sync_goal_phase(db: &Database, session_id: &str, status: &str) -> Result<()> {
+/// Synchronize `sessions.task_kind` / `task_phase` on an existing connection or
+/// transaction when a Goal transitions state. Paused and blocked Goals KEEP
+/// occupying the slot; ONLY `achieved` (Completed) or `abandoned` (Terminated)
+/// releases the slot back to `None`.
+pub fn sync_goal_phase_conn(conn: &Connection, session_id: &str, status: &str) -> Result<()> {
     let now = now_ms();
     match status {
         "active" => {
-            db.conn().execute(
+            conn.execute(
                 "UPDATE sessions SET task_kind = 'goal', task_phase = 'running', updated_at = ?1
                  WHERE id = ?2",
                 params![now, session_id],
             )?;
         }
         "paused" => {
-            db.conn().execute(
+            conn.execute(
                 "UPDATE sessions SET task_kind = 'goal', task_phase = 'paused', updated_at = ?1
                  WHERE id = ?2",
                 params![now, session_id],
             )?;
         }
         "blocked" => {
-            db.conn().execute(
+            conn.execute(
                 "UPDATE sessions SET task_kind = 'goal', task_phase = 'blocked', updated_at = ?1
                  WHERE id = ?2",
                 params![now, session_id],
             )?;
         }
         "achieved" | "abandoned" | "completed" | "terminated" => {
-            db.conn().execute(
+            conn.execute(
                 "UPDATE sessions SET task_kind = 'none', task_phase = NULL, updated_at = ?1
                  WHERE id = ?2 AND task_kind = 'goal'",
                 params![now, session_id],
@@ -251,6 +292,11 @@ pub fn sync_goal_phase(db: &Database, session_id: &str, status: &str) -> Result<
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub fn sync_goal_phase(db: &Database, session_id: &str, status: &str) -> Result<()> {
+    sync_goal_phase_conn(db.conn(), session_id, status)
 }
 
 /// Update `sessions.task_kind` / `task_phase` during Plan lifecycle without
@@ -276,7 +322,7 @@ pub fn sync_plan_phase(
         None => {
             conn.execute(
                 "UPDATE sessions
-                 SET task_kind = 'none', task_phase = NULL, updated_at = ?1
+                 SET task_kind = 'none', task_phase = NULL, plan_file_path = NULL, updated_at = ?1
                  WHERE id = ?2 AND task_kind = 'plan'",
                 params![now, session_id],
             )?;
@@ -287,20 +333,26 @@ pub fn sync_plan_phase(
 
 /// Pause any Goal task that was `running` when the host process terminated so
 /// restart never silently resumes autonomous work (D5, D6). Timed checkpoints
-/// (`next_due_at IS NOT NULL`) retain their schedule.
+/// (`next_due_at IS NOT NULL`) retain their schedule and stay in sync.
 pub fn pause_running_goals_on_startup(db: &Database) -> Result<usize> {
     let now = now_ms();
-    let paused_sessions = db.conn().execute(
+    let tx = db.conn().unchecked_transaction()?;
+    let paused_sessions = tx.execute(
         "UPDATE sessions SET task_phase = 'paused', updated_at = ?1
-         WHERE task_kind = 'goal' AND task_phase = 'running'",
+         WHERE task_kind = 'goal' AND task_phase = 'running'
+           AND id IN (
+               SELECT session_id FROM session_goal_state
+               WHERE status = 'active' AND next_due_at IS NULL
+           )",
         params![now],
     )?;
-    let paused_goals = db.conn().execute(
+    let paused_goals = tx.execute(
         "UPDATE session_goal_state
          SET status = 'paused', updated_at = ?1, revision = revision + 1
          WHERE status = 'active' AND next_due_at IS NULL",
         params![now],
     )?;
+    tx.commit()?;
     Ok(paused_sessions.max(paused_goals))
 }
 
@@ -403,5 +455,264 @@ mod tests {
         assert!(matches!(after_slot, SessionTaskSlot::Goal { phase, .. } if phase == "paused"));
         let after_goal = session_goals::read_goal(&db, &s.id).unwrap().unwrap();
         assert_eq!(after_goal.status, GoalStatus::Paused);
+    }
+
+    #[test]
+    fn approved_plan_executing_resolves_agent_policy_while_authoring_resolves_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+        let s = crate::sessions::create_session(
+            &db,
+            Some("PlanExec".into()),
+            Some("agent".into()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        // Writing phase -> ToolPolicy::Contract, SubmitPlan allowed.
+        enter_plan(&db, &s.id, Some(".pi/plan/exec.md")).unwrap();
+        assert_eq!(
+            crate::mode_runs::tool_policy(&db, &s.id).unwrap(),
+            Some(crate::mode_runs::ToolPolicy::Contract)
+        );
+        assert_eq!(
+            crate::plans::PlanManager.active_kind(&db, &s.id).unwrap(),
+            Some("plan")
+        );
+
+        // Awaiting approval -> ToolPolicy::Contract, SubmitPlan kind is plan.
+        sync_plan_phase(db.conn(), &s.id, Some("awaiting_approval"), None).unwrap();
+        assert_eq!(
+            crate::mode_runs::tool_policy(&db, &s.id).unwrap(),
+            Some(crate::mode_runs::ToolPolicy::Contract)
+        );
+
+        // Executing phase -> ToolPolicy::Agent (Write/Edit/Bash allowed!), SubmitPlan disallowed,
+        // while Goal slot remains occupied until completion.
+        sync_plan_phase(db.conn(), &s.id, Some("executing"), None).unwrap();
+        assert_eq!(
+            crate::mode_runs::tool_policy(&db, &s.id).unwrap(),
+            Some(crate::mode_runs::ToolPolicy::Agent)
+        );
+        assert_eq!(
+            crate::plans::PlanManager.active_kind(&db, &s.id).unwrap(),
+            None
+        );
+        let pm = crate::permissions::PermissionManager::default();
+        let auth = crate::mode_runs::authorization(&db, &s.id)
+            .unwrap()
+            .unwrap();
+        for tool in ["Write", "Edit", "Bash"] {
+            assert_eq!(
+                pm.evaluate_auto_with_permission_mode(
+                    &s.id,
+                    tool,
+                    auth.permission_mode(),
+                    "auto",
+                    &std::collections::HashMap::new(),
+                ),
+                Some(crate::permissions::PermissionDecision::AllowOnce),
+                "{tool} must be allowed during approved plan execution"
+            );
+        }
+        assert!(start_goal(&db, &s.id, "Blocked during plan exec".into(), None, None).is_err());
+
+        // Clearing phase releases slot and clears plan_file_path.
+        sync_plan_phase(db.conn(), &s.id, None, None).unwrap();
+        let file_path: Option<String> = db
+            .conn()
+            .query_row(
+                "SELECT plan_file_path FROM sessions WHERE id = ?1",
+                [&s.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(file_path, None);
+    }
+
+    #[test]
+    fn exit_plan_keep_file_interrupts_queued_and_running_plans_and_clears_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+        for exec_state in ["queued", "running"] {
+            let s = crate::sessions::create_session(
+                &db,
+                Some(format!("Plan-{exec_state}")),
+                Some("agent".into()),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            enter_plan(&db, &s.id, Some(".pi/plan/kept.md")).unwrap();
+            sync_plan_phase(db.conn(), &s.id, Some("executing"), None).unwrap();
+            db.conn()
+                .execute(
+                    "INSERT INTO plan_approvals (
+                        request_id, session_id, turn_id, tool_call_id, kind, plan_json,
+                        title, question, status, created_at, updated_at, expires_at, version,
+                        execution_id, execution_state
+                     ) VALUES (?1, ?2, 't1', ?3, 'plan', '# Plan', 'T', 'Q', 'approved', 1, 1, 9999999999999, 1, ?4, ?5)",
+                    params![
+                        format!("req-{exec_state}"),
+                        s.id,
+                        format!("tc-{exec_state}"),
+                        format!("exec-{exec_state}"),
+                        exec_state
+                    ],
+                )
+                .unwrap();
+
+            // Goal blocked while Plan execution is queued/running.
+            assert!(start_goal(&db, &s.id, "Too early".into(), None, None).is_err());
+
+            // Exiting Plan keeping file atomically interrupts queued/running execution,
+            // clears plan_file_path, and releases slot so Goal succeeds.
+            let slot = exit_plan_keep_file(&db, &s.id).unwrap();
+            assert_eq!(slot, SessionTaskSlot::None);
+            let stored_path: Option<String> = db
+                .conn()
+                .query_row(
+                    "SELECT plan_file_path FROM sessions WHERE id = ?1",
+                    [&s.id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(stored_path, None);
+            let stored_exec: String = db
+                .conn()
+                .query_row(
+                    "SELECT execution_state FROM plan_approvals WHERE request_id = ?1",
+                    [format!("req-{exec_state}")],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(stored_exec, "interrupted");
+
+            let (goal_slot, _goal) =
+                start_goal(&db, &s.id, "Now allowed".into(), None, None).unwrap();
+            assert!(matches!(goal_slot, SessionTaskSlot::Goal { .. }));
+        }
+    }
+
+    #[test]
+    fn startup_goal_pause_preserves_timed_checkpoints_and_boot_resets_interrupted_plans() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("pi.sqlite");
+        let db = Database::open(&db_path).unwrap();
+
+        let s_untimed = crate::sessions::create_session(
+            &db,
+            Some("Untimed".into()),
+            Some("agent".into()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let s_timed = crate::sessions::create_session(
+            &db,
+            Some("Timed".into()),
+            Some("agent".into()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        start_goal(&db, &s_untimed.id, "Untimed goal".into(), None, None).unwrap();
+        start_goal(&db, &s_timed.id, "Timed goal".into(), None, None).unwrap();
+        session_goals::set_goal_next_due(&db, &s_timed.id, Some(now_ms() + 60_000)).unwrap();
+
+        assert_eq!(pause_running_goals_on_startup(&db).unwrap(), 1);
+        assert!(matches!(
+            read_slot(db.conn(), &s_untimed.id).unwrap(),
+            SessionTaskSlot::Goal { phase, .. } if phase == "paused"
+        ));
+        assert!(matches!(
+            read_slot(db.conn(), &s_timed.id).unwrap(),
+            SessionTaskSlot::Goal { phase, .. } if phase == "running"
+        ));
+
+        // Seed pending and running plan approvals, then reopen DB to trigger boot_maintenance.
+        let s_pending = crate::sessions::create_session(
+            &db,
+            Some("PendingPlan".into()),
+            Some("agent".into()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        enter_plan(&db, &s_pending.id, Some(".pi/plan/pending.md")).unwrap();
+        sync_plan_phase(db.conn(), &s_pending.id, Some("awaiting_approval"), None).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO plan_approvals (
+                    request_id, session_id, turn_id, tool_call_id, kind, plan_json,
+                    title, question, status, created_at, updated_at, expires_at, version
+                 ) VALUES ('p-pend', ?1, 't1', 'tc-pend', 'plan', '# P', 'T', 'Q', 'pending', 1, 1, 9999999999999, 1)",
+                [&s_pending.id],
+            )
+            .unwrap();
+
+        let s_running = crate::sessions::create_session(
+            &db,
+            Some("RunningPlan".into()),
+            Some("agent".into()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        enter_plan(&db, &s_running.id, Some(".pi/plan/run.md")).unwrap();
+        sync_plan_phase(db.conn(), &s_running.id, Some("executing"), None).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO plan_approvals (
+                    request_id, session_id, turn_id, tool_call_id, kind, plan_json,
+                    title, question, status, created_at, updated_at, expires_at, version,
+                    execution_id, execution_state
+                 ) VALUES ('p-run', ?1, 't1', 'tc-run', 'plan', '# R', 'T', 'Q', 'approved', 1, 1, 9999999999999, 1, 'e-run', 'running')",
+                [&s_running.id],
+            )
+            .unwrap();
+        drop(db);
+
+        let reopened = Database::open(&db_path).unwrap();
+        assert!(matches!(
+            read_slot(reopened.conn(), &s_pending.id).unwrap(),
+            SessionTaskSlot::Plan { phase, .. } if phase == "writing"
+        ));
+        assert_eq!(
+            read_slot(reopened.conn(), &s_running.id).unwrap(),
+            SessionTaskSlot::None
+        );
+
+        // Expiring a pending approval also resets awaiting_approval -> writing.
+        enter_plan(&reopened, &s_running.id, Some(".pi/plan/exp.md")).unwrap();
+        sync_plan_phase(
+            reopened.conn(),
+            &s_running.id,
+            Some("awaiting_approval"),
+            None,
+        )
+        .unwrap();
+        reopened
+            .conn()
+            .execute(
+                "INSERT INTO plan_approvals (
+                    request_id, session_id, turn_id, tool_call_id, kind, plan_json,
+                    title, question, status, created_at, updated_at, expires_at, version
+                 ) VALUES ('p-exp', ?1, 't1', 'tc-exp', 'plan', '# E', 'T', 'Q', 'pending', 1, 1, 1, 1)",
+                [&s_running.id],
+            )
+            .unwrap();
+        crate::plans::expire_pending_approvals(&reopened).unwrap();
+        assert!(matches!(
+            read_slot(reopened.conn(), &s_running.id).unwrap(),
+            SessionTaskSlot::Plan { phase, .. } if phase == "writing"
+        ));
     }
 }

@@ -1,22 +1,32 @@
 //! Session-scoped multi-version Expert bindings, controlled mutable Session
-//! State storage (`<data_dir>/session-experts/<session_id>/state/`), and
-//! persisted business confirmations (`requestConfirmation`).
+//! State storage (SQLite `session_expert_kv` + files under
+//! `<data_dir>/session-experts/<session_id>/state/files/`), and persisted
+//! business confirmations (`requestConfirmation`).
 
 use anyhow::{anyhow, bail, Result};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-use std::collections::HashMap;
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::db::{ms_to_ts, now_ms, Database};
 
+#[path = "session_experts_confirmations.rs"]
+mod confirmations;
+#[cfg(test)]
+pub use confirmations::get_confirmation;
+pub use confirmations::{
+    cancel_confirmations_for_session, create_confirmation, interrupt_pending_on_startup,
+    list_confirmations, resolve_confirmation, CreateConfirmationInput,
+};
+
 /// Hard per-session mutable state budget (10 MiB across KV + files).
 pub const MAX_SESSION_STATE_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_SESSION_STATE_KEYS: usize = 512;
 pub const MAX_SESSION_STATE_KEY_CHARS: usize = 128;
+pub const MAX_SESSION_STATE_FILES: usize = 256;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -44,47 +54,12 @@ pub enum SessionTaskSlot {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExpertConfirmationRecord {
-    pub confirmation_id: String,
-    pub session_id: String,
-    pub turn_id: String,
-    pub check_id: String,
-    pub plugin_id: String,
-    pub expert_id: String,
-    pub expert_label: String,
-    pub expert_version: String,
-    pub kind: String,
-    pub title: String,
-    pub summary: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub preview_file_path: Option<String>,
-    pub actions: Value,
-    pub status: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_action_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    pub created_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resolved_at: Option<String>,
-}
-
-pub struct CreateConfirmationInput<'a> {
-    pub session_id: &'a str,
-    pub turn_id: &'a str,
-    pub check_id: &'a str,
-    pub plugin_id: &'a str,
-    pub expert_id: &'a str,
-    pub expert_label: &'a str,
-    pub expert_version: &'a str,
-    pub kind: &'a str,
-    pub title: &'a str,
-    pub summary: &'a str,
-    pub preview_file_path: Option<&'a str>,
-    pub actions: &'a Value,
-}
+pub type OrthogonalRowMeta = (
+    Option<i64>,
+    Option<String>,
+    Option<SessionExpertBinding>,
+    Option<SessionTaskSlot>,
+);
 
 pub fn normalize_base_mode(value: Option<&str>) -> &'static str {
     match value {
@@ -146,6 +121,9 @@ pub fn bind_created_session(
     session: &mut crate::sessions::SessionSummary,
     binding: Option<&SessionExpertBinding>,
 ) -> Result<()> {
+    if let Some(binding) = binding {
+        validate_binding(binding)?;
+    }
     let base_mode = normalize_base_mode(Some(&session.mode)).to_string();
     db.conn().execute(
         "UPDATE sessions
@@ -178,12 +156,43 @@ pub fn sync_base_mode(db: &Database, session_id: &str, mode: &str) -> Result<()>
     Ok(())
 }
 
+fn is_valid_plugin_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value != "."
+        && value != ".."
+        && !value.ends_with('.')
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+fn is_valid_expert_id(value: &str) -> bool {
+    let mut chars = value.chars();
+    !value.is_empty()
+        && value.len() <= 64
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+}
+
+fn is_valid_bound_version(value: &str) -> bool {
+    let mut chars = value.chars();
+    !value.is_empty()
+        && value.len() <= 64
+        && chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 pub fn validate_binding(binding: &SessionExpertBinding) -> Result<()> {
-    if binding.plugin_id.trim().is_empty()
-        || binding.expert_id.trim().is_empty()
-        || binding.bound_version.trim().is_empty()
-    {
-        bail!("INVALID_ARGUMENT: expert binding requires pluginId, expertId, and boundVersion");
+    if !is_valid_plugin_id(&binding.plugin_id) {
+        bail!("INVALID_ARGUMENT: expert pluginId is invalid");
+    }
+    if !is_valid_expert_id(&binding.expert_id) {
+        bail!("INVALID_ARGUMENT: expert expertId is invalid");
+    }
+    if !is_valid_bound_version(&binding.bound_version) {
+        bail!("INVALID_ARGUMENT: expert boundVersion is invalid");
     }
     Ok(())
 }
@@ -197,8 +206,11 @@ pub fn update_bound_version(
     expert_id: &str,
     new_version: &str,
 ) -> Result<bool> {
-    if new_version.trim().is_empty() {
-        bail!("INVALID_ARGUMENT: newVersion is required");
+    if !is_valid_plugin_id(plugin_id)
+        || !is_valid_expert_id(expert_id)
+        || !is_valid_bound_version(new_version)
+    {
+        bail!("INVALID_ARGUMENT: invalid pluginId, expertId, or version");
     }
     let changed = db.conn().execute(
         "UPDATE sessions
@@ -237,89 +249,42 @@ pub fn read_binding(db: &Database, session_id: &str) -> Result<Option<SessionExp
     })
 }
 
-pub struct SessionOrthogonalMeta {
-    pub epoch: i64,
-    pub base_mode: String,
-    pub expert: Option<SessionExpertBinding>,
-    pub task: SessionTaskSlot,
-}
-
-pub fn read_all_session_meta(db: &Database) -> Result<HashMap<String, SessionOrthogonalMeta>> {
-    let mut stmt = db.conn().prepare_cached(
-        "SELECT s.id, s.epoch, s.base_mode, s.expert_plugin_id, s.expert_id,
-                s.expert_bound_version, s.task_kind, s.task_phase, s.plan_file_path,
-                (SELECT pa.request_id FROM plan_approvals pa
-                 WHERE pa.session_id = s.id AND pa.status = 'pending'
-                 ORDER BY pa.created_at DESC LIMIT 1) AS pending_plan_id
-         FROM sessions s
-         WHERE s.deleted_at IS NULL",
-    )?;
-    let rows = stmt.query_map([], |r| {
-        let id: String = r.get(0)?;
-        let epoch: i64 = r.get(1)?;
-        let base_mode: String = r.get(2)?;
-        let plugin_id: Option<String> = r.get(3)?;
-        let expert_id: Option<String> = r.get(4)?;
-        let bound_version: Option<String> = r.get(5)?;
-        let task_kind: String = r.get(6)?;
-        let task_phase: Option<String> = r.get(7)?;
-        let plan_file_path: Option<String> = r.get(8)?;
-        let pending_plan_id: Option<String> = r.get(9)?;
-        let expert = match (plugin_id, expert_id, bound_version) {
-            (Some(plugin_id), Some(expert_id), Some(bound_version)) => Some(SessionExpertBinding {
-                plugin_id,
-                expert_id,
-                bound_version,
-            }),
-            _ => None,
-        };
-        let task = match task_kind.as_str() {
-            "plan" => SessionTaskSlot::Plan {
-                plan_id: pending_plan_id,
-                file_path: plan_file_path,
-                phase: task_phase.unwrap_or_else(|| "writing".to_string()),
-            },
-            "goal" => SessionTaskSlot::Goal {
-                goal_id: Some(id.clone()),
-                phase: task_phase.unwrap_or_else(|| "running".to_string()),
-            },
-            _ => SessionTaskSlot::None,
-        };
-        Ok((
-            id,
-            SessionOrthogonalMeta {
-                epoch,
-                base_mode,
-                expert,
-                task,
-            },
-        ))
-    })?;
-    let mut map = HashMap::new();
-    for item in rows {
-        let (id, meta) = item?;
-        map.insert(id, meta);
-    }
-    Ok(map)
-}
-
-pub fn attach_session_metadata(
-    db: &Database,
-    summaries: &mut [crate::sessions::SessionSummary],
-) -> Result<()> {
-    if summaries.is_empty() {
-        return Ok(());
-    }
-    let mut meta = read_all_session_meta(db)?;
-    for summary in summaries {
-        if let Some(m) = meta.remove(&summary.id) {
-            summary.epoch = Some(m.epoch);
-            summary.base_mode = Some(m.base_mode);
-            summary.expert = m.expert;
-            summary.task = Some(m.task);
-        }
-    }
-    Ok(())
+/// Hydrate Epoch 2 orthogonal session metadata directly from a `SUMMARY_SELECT`
+/// row (O(1) indexed query with zero secondary full-table scan).
+pub fn hydrate_orthogonal_meta(
+    row: &rusqlite::Row<'_>,
+    session_id: &str,
+) -> rusqlite::Result<OrthogonalRowMeta> {
+    let epoch: i64 = row.get("epoch")?;
+    let base_mode: String = row.get("base_mode")?;
+    let plugin_id: Option<String> = row.get("expert_plugin_id")?;
+    let expert_id: Option<String> = row.get("expert_id")?;
+    let bound_version: Option<String> = row.get("expert_bound_version")?;
+    let task_kind: String = row.get("task_kind")?;
+    let task_phase: Option<String> = row.get("task_phase")?;
+    let plan_file_path: Option<String> = row.get("plan_file_path")?;
+    let pending_plan_id: Option<String> = row.get("pending_plan_id")?;
+    let expert = match (plugin_id, expert_id, bound_version) {
+        (Some(plugin_id), Some(expert_id), Some(bound_version)) => Some(SessionExpertBinding {
+            plugin_id,
+            expert_id,
+            bound_version,
+        }),
+        _ => None,
+    };
+    let task = match task_kind.as_str() {
+        "plan" => SessionTaskSlot::Plan {
+            plan_id: pending_plan_id,
+            file_path: plan_file_path,
+            phase: task_phase.unwrap_or_else(|| "writing".to_string()),
+        },
+        "goal" => SessionTaskSlot::Goal {
+            goal_id: Some(session_id.to_string()),
+            phase: task_phase.unwrap_or_else(|| "running".to_string()),
+        },
+        _ => SessionTaskSlot::None,
+    };
+    Ok((Some(epoch), Some(base_mode), expert, Some(task)))
 }
 
 // ---- Controlled Session State Storage --------------------------------------
@@ -335,14 +300,40 @@ fn safe_session_id(session_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn safe_state_file_name(name: &str) -> Result<()> {
+pub fn ensure_live_session(db: &Database, session_id: &str) -> Result<()> {
+    safe_session_id(session_id)?;
+    let live: bool = db
+        .conn()
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1 AND deleted_at IS NULL)",
+        )?
+        .query_row(params![session_id], |r| r.get(0))?;
+    if !live {
+        bail!("SESSION_NOT_FOUND: session {session_id} not found");
+    }
+    Ok(())
+}
+
+fn is_windows_reserved_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_lowercase();
+    matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || ((stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.len() == 4
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+}
+
+pub fn safe_state_file_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.len() > 128
         || name.contains('/')
         || name.contains('\\')
         || name.contains('\0')
+        || name.chars().any(|c| c.is_control())
         || name == "."
         || name == ".."
+        || name.ends_with('.')
+        || name.ends_with(' ')
+        || is_windows_reserved_device_name(name)
     {
         bail!("INVALID_ARGUMENT: invalid state file name");
     }
@@ -358,7 +349,7 @@ pub fn state_dir(data_dir: &Path, session_id: &str) -> Result<PathBuf> {
     Ok(session_root_dir(data_dir, session_id)?.join("state"))
 }
 
-fn kv_file_path(data_dir: &Path, session_id: &str) -> Result<PathBuf> {
+fn legacy_kv_file_path(data_dir: &Path, session_id: &str) -> Result<PathBuf> {
     Ok(state_dir(data_dir, session_id)?.join("kv.json"))
 }
 
@@ -387,6 +378,20 @@ fn dir_size_bytes(dir: &Path) -> u64 {
     total
 }
 
+fn count_state_files(files_dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(files_dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            fs::symlink_metadata(entry.path())
+                .map(|m| m.is_file() && !m.is_symlink())
+                .unwrap_or(false)
+        })
+        .count()
+}
+
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -397,63 +402,157 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn load_kv_map(data_dir: &Path, session_id: &str) -> Result<Map<String, Value>> {
-    let path = kv_file_path(data_dir, session_id)?;
-    if !path.exists() {
-        return Ok(Map::new());
+/// One-time automatic import of legacy on-disk `kv.json` into `session_expert_kv`.
+fn import_legacy_kv_if_needed(db: &Database, session_id: &str) -> Result<()> {
+    let legacy_path = legacy_kv_file_path(db.data_dir(), session_id)?;
+    if !legacy_path.exists() {
+        return Ok(());
     }
-    let raw = fs::read(&path)?;
-    match serde_json::from_slice::<Value>(&raw)? {
-        Value::Object(map) => Ok(map),
-        _ => Ok(Map::new()),
+    let Ok(meta) = fs::symlink_metadata(&legacy_path) else {
+        return Ok(());
+    };
+    if !meta.is_file() || meta.is_symlink() {
+        return Ok(());
+    }
+    let raw = fs::read(&legacy_path)?;
+    if let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&raw) {
+        let updated_at = ms_to_ts(now_ms());
+        let tx = db.conn().unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT OR IGNORE INTO session_expert_kv
+                 (session_id, key, value_json, size_bytes, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (k, v) in map {
+                if k.is_empty() || k.chars().count() > MAX_SESSION_STATE_KEY_CHARS {
+                    continue;
+                }
+                let encoded = serde_json::to_string(&v)?;
+                let size_bytes = (k.len() + encoded.len()) as i64;
+                stmt.execute(params![session_id, k, encoded, size_bytes, updated_at])?;
+            }
+        }
+        tx.commit()?;
+    }
+    let _ = fs::remove_file(&legacy_path);
+    Ok(())
+}
+
+pub fn state_kv_bytes(db: &Database, session_id: &str) -> Result<u64> {
+    import_legacy_kv_if_needed(db, session_id)?;
+    let sum: i64 = db
+        .conn()
+        .prepare_cached(
+            "SELECT COALESCE(SUM(size_bytes), 0) FROM session_expert_kv WHERE session_id = ?1",
+        )?
+        .query_row(params![session_id], |r| r.get(0))?;
+    Ok(sum.max(0) as u64)
+}
+
+pub fn state_get(db: &Database, session_id: &str, key: &str) -> Result<Option<Value>> {
+    ensure_live_session(db, session_id)?;
+    import_legacy_kv_if_needed(db, session_id)?;
+    let raw: Option<String> = db
+        .conn()
+        .prepare_cached(
+            "SELECT value_json FROM session_expert_kv WHERE session_id = ?1 AND key = ?2",
+        )?
+        .query_row(params![session_id, key], |r| r.get(0))
+        .optional()?;
+    match raw {
+        Some(text) => Ok(Some(serde_json::from_str(&text)?)),
+        None => Ok(None),
     }
 }
 
-pub fn state_get(data_dir: &Path, session_id: &str, key: &str) -> Result<Option<Value>> {
-    let map = load_kv_map(data_dir, session_id)?;
-    Ok(map.get(key).cloned())
-}
-
-pub fn state_list(data_dir: &Path, session_id: &str) -> Result<Vec<String>> {
-    let map = load_kv_map(data_dir, session_id)?;
-    let mut keys: Vec<String> = map.keys().cloned().collect();
-    keys.sort();
+pub fn state_list(db: &Database, session_id: &str) -> Result<Vec<String>> {
+    ensure_live_session(db, session_id)?;
+    import_legacy_kv_if_needed(db, session_id)?;
+    let mut stmt = db.conn().prepare_cached(
+        "SELECT key FROM session_expert_kv WHERE session_id = ?1 ORDER BY key ASC",
+    )?;
+    let rows = stmt.query_map(params![session_id], |r| r.get::<_, String>(0))?;
+    let mut keys = Vec::new();
+    for row in rows {
+        keys.push(row?);
+    }
     Ok(keys)
 }
 
-pub fn state_set(data_dir: &Path, session_id: &str, key: &str, value: Value) -> Result<()> {
+pub fn state_set(db: &Database, session_id: &str, key: &str, value: Value) -> Result<()> {
+    ensure_live_session(db, session_id)?;
     if key.is_empty() || key.chars().count() > MAX_SESSION_STATE_KEY_CHARS {
         bail!("INVALID_ARGUMENT: state key must be 1..={MAX_SESSION_STATE_KEY_CHARS} chars");
     }
-    let mut map = load_kv_map(data_dir, session_id)?;
-    if !map.contains_key(key) && map.len() >= MAX_SESSION_STATE_KEYS {
-        bail!("LIMIT_EXCEEDED: session state key limit ({MAX_SESSION_STATE_KEYS}) reached");
+    import_legacy_kv_if_needed(db, session_id)?;
+    let encoded = serde_json::to_string(&value)?;
+    let new_size = (key.len() + encoded.len()) as u64;
+    let files_bytes = dir_size_bytes(&state_files_dir(db.data_dir(), session_id)?);
+    let updated_at = ms_to_ts(now_ms());
+    let tx = db.conn().unchecked_transaction()?;
+    let old_size: Option<i64> = tx
+        .prepare_cached(
+            "SELECT size_bytes FROM session_expert_kv WHERE session_id = ?1 AND key = ?2",
+        )?
+        .query_row(params![session_id, key], |r| r.get(0))
+        .optional()?;
+    if old_size.is_none() {
+        let count: i64 = tx
+            .prepare_cached("SELECT COUNT(*) FROM session_expert_kv WHERE session_id = ?1")?
+            .query_row(params![session_id], |r| r.get(0))?;
+        if count as usize >= MAX_SESSION_STATE_KEYS {
+            bail!("LIMIT_EXCEEDED: session state key limit ({MAX_SESSION_STATE_KEYS}) reached");
+        }
     }
-    map.insert(key.to_string(), value);
-    let encoded = serde_json::to_vec(&Value::Object(map))?;
-    let base = state_dir(data_dir, session_id)?;
-    let kv_path = kv_file_path(data_dir, session_id)?;
-    let old_kv_len = fs::metadata(&kv_path).map(|m| m.len()).unwrap_or(0);
-    let projected = dir_size_bytes(&base)
-        .saturating_sub(old_kv_len)
-        .saturating_add(encoded.len() as u64);
+    let kv_total: i64 = tx
+        .prepare_cached(
+            "SELECT COALESCE(SUM(size_bytes), 0) FROM session_expert_kv WHERE session_id = ?1",
+        )?
+        .query_row(params![session_id], |r| r.get(0))?;
+    let old_bytes = old_size.unwrap_or(0).max(0) as u64;
+    let projected = (kv_total.max(0) as u64)
+        .saturating_sub(old_bytes)
+        .saturating_add(new_size)
+        .saturating_add(files_bytes);
     if projected > MAX_SESSION_STATE_BYTES {
         bail!("LIMIT_EXCEEDED: session state quota exceeded");
     }
-    atomic_write(&kv_path, &encoded)
+    tx.prepare_cached(
+        "INSERT INTO session_expert_kv (session_id, key, value_json, size_bytes, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(session_id, key) DO UPDATE SET
+           value_json = excluded.value_json,
+           size_bytes = excluded.size_bytes,
+           updated_at = excluded.updated_at",
+    )?
+    .execute(params![
+        session_id,
+        key,
+        encoded,
+        new_size as i64,
+        updated_at
+    ])?;
+    tx.commit()?;
+    Ok(())
 }
 
-pub fn state_delete(data_dir: &Path, session_id: &str, key: &str) -> Result<bool> {
-    let mut map = load_kv_map(data_dir, session_id)?;
-    let removed = map.remove(key).is_some();
-    if removed {
-        let encoded = serde_json::to_vec(&Value::Object(map))?;
-        atomic_write(&kv_file_path(data_dir, session_id)?, &encoded)?;
-    }
-    Ok(removed)
+pub fn state_delete(db: &Database, session_id: &str, key: &str) -> Result<bool> {
+    ensure_live_session(db, session_id)?;
+    import_legacy_kv_if_needed(db, session_id)?;
+    let removed = db
+        .conn()
+        .prepare_cached("DELETE FROM session_expert_kv WHERE session_id = ?1 AND key = ?2")?
+        .execute(params![session_id, key])?;
+    Ok(removed > 0)
 }
 
-pub fn state_read_file(data_dir: &Path, session_id: &str, name: &str) -> Result<Option<String>> {
+pub fn state_read_file_raw(
+    data_dir: &Path,
+    session_id: &str,
+    name: &str,
+) -> Result<Option<String>> {
+    safe_session_id(session_id)?;
     safe_state_file_name(name)?;
     let path = state_files_dir(data_dir, session_id)?.join(name);
     match fs::symlink_metadata(&path) {
@@ -464,18 +563,29 @@ pub fn state_read_file(data_dir: &Path, session_id: &str, name: &str) -> Result<
     }
 }
 
-pub fn state_write_file(
+pub fn state_write_file_with_kv_bytes(
     data_dir: &Path,
     session_id: &str,
     name: &str,
     content: &str,
+    kv_bytes: u64,
 ) -> Result<()> {
+    safe_session_id(session_id)?;
     safe_state_file_name(name)?;
-    let base = state_dir(data_dir, session_id)?;
-    let path = state_files_dir(data_dir, session_id)?.join(name);
-    let old_len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    let projected = dir_size_bytes(&base)
-        .saturating_sub(old_len)
+    let files_dir = state_files_dir(data_dir, session_id)?;
+    let path = files_dir.join(name);
+    let existing_meta = match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() && !meta.is_symlink() => Some(meta),
+        Ok(_) => bail!("INVALID_ARGUMENT: state entry is not a regular file"),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err.into()),
+    };
+    if existing_meta.is_none() && count_state_files(&files_dir) >= MAX_SESSION_STATE_FILES {
+        bail!("LIMIT_EXCEEDED: session state file limit ({MAX_SESSION_STATE_FILES}) reached");
+    }
+    let old_len = existing_meta.map(|m| m.len()).unwrap_or(0);
+    let projected = kv_bytes
+        .saturating_add(dir_size_bytes(&files_dir).saturating_sub(old_len))
         .saturating_add(content.len() as u64);
     if projected > MAX_SESSION_STATE_BYTES {
         bail!("LIMIT_EXCEEDED: session state quota exceeded");
@@ -483,7 +593,8 @@ pub fn state_write_file(
     atomic_write(&path, content.as_bytes())
 }
 
-pub fn state_delete_file(data_dir: &Path, session_id: &str, name: &str) -> Result<bool> {
+pub fn state_delete_file_raw(data_dir: &Path, session_id: &str, name: &str) -> Result<bool> {
+    safe_session_id(session_id)?;
     safe_state_file_name(name)?;
     let path = state_files_dir(data_dir, session_id)?.join(name);
     match fs::remove_file(&path) {
@@ -491,6 +602,25 @@ pub fn state_delete_file(data_dir: &Path, session_id: &str, name: &str) -> Resul
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(err) => Err(err.into()),
     }
+}
+
+#[cfg(test)]
+pub fn state_read_file(db: &Database, session_id: &str, name: &str) -> Result<Option<String>> {
+    ensure_live_session(db, session_id)?;
+    state_read_file_raw(db.data_dir(), session_id, name)
+}
+
+#[cfg(test)]
+pub fn state_write_file(db: &Database, session_id: &str, name: &str, content: &str) -> Result<()> {
+    ensure_live_session(db, session_id)?;
+    let kv_bytes = state_kv_bytes(db, session_id)?;
+    state_write_file_with_kv_bytes(db.data_dir(), session_id, name, content, kv_bytes)
+}
+
+#[cfg(test)]
+pub fn state_delete_file(db: &Database, session_id: &str, name: &str) -> Result<bool> {
+    ensure_live_session(db, session_id)?;
+    state_delete_file_raw(db.data_dir(), session_id, name)
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
@@ -512,14 +642,24 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Full Session State copy used by `session.fork`.
-pub fn copy_state_for_fork(data_dir: &Path, source_id: &str, target_id: &str) -> Result<()> {
-    let src = state_dir(data_dir, source_id)?;
-    if !src.exists() {
-        return Ok(());
+/// Full Session State copy (SQLite `session_expert_kv` + `files/`) used by `session.fork`.
+pub fn fork_session_state(db: &Database, source_id: &str, target_id: &str) -> Result<()> {
+    safe_session_id(source_id)?;
+    safe_session_id(target_id)?;
+    import_legacy_kv_if_needed(db, source_id)?;
+    db.conn().execute(
+        "INSERT INTO session_expert_kv (session_id, key, value_json, size_bytes, updated_at)
+         SELECT ?1, key, value_json, size_bytes, updated_at
+         FROM session_expert_kv
+         WHERE session_id = ?2",
+        params![target_id, source_id],
+    )?;
+    let src_files = state_files_dir(db.data_dir(), source_id)?;
+    if src_files.exists() {
+        let dst_files = state_files_dir(db.data_dir(), target_id)?;
+        copy_dir_recursive(&src_files, &dst_files)?;
     }
-    let dst = state_dir(data_dir, target_id)?;
-    copy_dir_recursive(&src, &dst)
+    Ok(())
 }
 
 /// Hard-delete cleanup ONLY (no age-based expiry sweep).
@@ -533,333 +673,6 @@ pub fn remove_session_state(data_dir: &Path, session_id: &str) {
     }
 }
 
-// ---- Business Confirmations (`requestConfirmation`) ------------------------
-
-fn row_to_confirmation(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExpertConfirmationRecord> {
-    let actions_raw: String = row.get(11)?;
-    let actions = serde_json::from_str(&actions_raw).unwrap_or(Value::Array(vec![]));
-    Ok(ExpertConfirmationRecord {
-        confirmation_id: row.get(0)?,
-        session_id: row.get(1)?,
-        turn_id: row.get(2)?,
-        check_id: row.get(3)?,
-        plugin_id: row.get(4)?,
-        expert_id: row.get(5)?,
-        expert_label: row.get(6)?,
-        expert_version: row.get(7)?,
-        kind: row.get(8)?,
-        title: row.get(9)?,
-        summary: row.get(10)?,
-        preview_file_path: row.get(12)?,
-        actions,
-        status: row.get(13)?,
-        selected_action_id: row.get(14)?,
-        note: row.get(15)?,
-        created_at: ms_to_ts(row.get(16)?),
-        resolved_at: row.get::<_, Option<i64>>(17)?.map(ms_to_ts),
-    })
-}
-
-const CONFIRMATION_SELECT: &str =
-    "SELECT confirmation_id, session_id, turn_id, check_id, plugin_id,
-    expert_id, expert_label, expert_version, kind, title, summary, actions_json,
-    preview_file_path, status, selected_action_id, note, created_at, resolved_at
- FROM expert_confirmations";
-
-pub fn create_confirmation(
-    db: &Database,
-    input: CreateConfirmationInput<'_>,
-) -> Result<ExpertConfirmationRecord> {
-    if !matches!(input.kind, "expert_confirmation" | "revision_loop_guard") {
-        bail!("INVALID_ARGUMENT: invalid confirmation kind");
-    }
-    let id = Uuid::new_v4().to_string();
-    let now = now_ms();
-    let actions_json = serde_json::to_string(input.actions)?;
-    let tx = db.conn().unchecked_transaction()?;
-    tx.execute(
-        "UPDATE expert_confirmations
-         SET status = 'cancelled', resolved_at = ?1
-         WHERE session_id = ?2 AND status = 'pending'",
-        params![now, input.session_id],
-    )?;
-    tx.execute(
-        "INSERT INTO expert_confirmations (
-            confirmation_id, session_id, turn_id, check_id, plugin_id, expert_id,
-            expert_label, expert_version, kind, title, summary, preview_file_path,
-            actions_json, status, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'pending', ?14)",
-        params![
-            id,
-            input.session_id,
-            input.turn_id,
-            input.check_id,
-            input.plugin_id,
-            input.expert_id,
-            input.expert_label,
-            input.expert_version,
-            input.kind,
-            input.title,
-            input.summary,
-            input.preview_file_path,
-            actions_json,
-            now
-        ],
-    )?;
-    tx.commit()?;
-    get_confirmation(db, &id)?.ok_or_else(|| anyhow!("failed to read inserted confirmation"))
-}
-
-pub fn get_confirmation(db: &Database, id: &str) -> Result<Option<ExpertConfirmationRecord>> {
-    let sql = format!("{CONFIRMATION_SELECT} WHERE confirmation_id = ?1");
-    Ok(db
-        .conn()
-        .query_row(&sql, params![id], row_to_confirmation)
-        .optional()?)
-}
-
-pub fn list_confirmations(
-    db: &Database,
-    session_id: &str,
-) -> Result<Vec<ExpertConfirmationRecord>> {
-    let sql =
-        format!("{CONFIRMATION_SELECT} WHERE session_id = ?1 ORDER BY created_at DESC LIMIT 20");
-    let mut stmt = db.conn().prepare_cached(&sql)?;
-    let rows = stmt.query_map(params![session_id], row_to_confirmation)?;
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(row?);
-    }
-    Ok(out)
-}
-
-pub fn resolve_confirmation(
-    db: &Database,
-    confirmation_id: &str,
-    session_id: &str,
-    action_id: &str,
-    note: Option<&str>,
-) -> Result<ExpertConfirmationRecord> {
-    if action_id.trim().is_empty() {
-        bail!("INVALID_ARGUMENT: actionId is required");
-    }
-    let now = now_ms();
-    let changed = db.conn().execute(
-        "UPDATE expert_confirmations
-         SET status = 'resolved', selected_action_id = ?1, note = ?2, resolved_at = ?3
-         WHERE confirmation_id = ?4 AND session_id = ?5 AND status = 'pending'",
-        params![action_id, note, now, confirmation_id, session_id],
-    )?;
-    if changed != 1 {
-        bail!("EXPERT_CONFIRMATION_STALE: confirmation is no longer pending");
-    }
-    get_confirmation(db, confirmation_id)?
-        .ok_or_else(|| anyhow!("EXPERT_CONFIRMATION_STALE: confirmation missing"))
-}
-
-pub fn cancel_confirmations_for_session(db: &Database, session_id: &str) -> Result<usize> {
-    let now = now_ms();
-    let changed = db.conn().execute(
-        "UPDATE expert_confirmations
-         SET status = 'cancelled', resolved_at = ?1
-         WHERE session_id = ?2 AND status = 'pending'",
-        params![now, session_id],
-    )?;
-    Ok(changed)
-}
-
-/// Startup fence: mark any pending business confirmations as `interrupted`
-/// (grayed out, non-clickable) and auto-pause any running Goal in those sessions.
-pub fn interrupt_pending_on_startup(db: &Database) -> Result<usize> {
-    let now = now_ms();
-    let tx = db.conn().unchecked_transaction()?;
-    let affected_sessions: Vec<String> = {
-        let mut stmt = tx.prepare(
-            "SELECT DISTINCT session_id FROM expert_confirmations WHERE status = 'pending'",
-        )?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let changed = tx.execute(
-        "UPDATE expert_confirmations
-         SET status = 'interrupted', resolved_at = ?1
-         WHERE status = 'pending'",
-        params![now],
-    )?;
-    for sid in affected_sessions {
-        tx.execute(
-            "UPDATE sessions SET task_phase = 'paused', updated_at = ?1
-             WHERE id = ?2 AND task_kind = 'goal' AND task_phase = 'running'",
-            params![now, sid],
-        )?;
-        tx.execute(
-            "UPDATE session_goal_state SET status = 'paused', updated_at = ?1
-             WHERE session_id = ?2 AND status = 'active'",
-            params![now, sid],
-        )?;
-    }
-    tx.commit()?;
-    Ok(changed)
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn controlled_session_state_crud_fork_and_hard_delete() {
-        let dir = tempfile::tempdir().unwrap();
-        state_set(dir.path(), "s1", "attempts", json!(3)).unwrap();
-        state_write_file(dir.path(), "s1", "report.md", "# OK").unwrap();
-        assert_eq!(
-            state_get(dir.path(), "s1", "attempts").unwrap(),
-            Some(json!(3))
-        );
-        assert_eq!(
-            state_read_file(dir.path(), "s1", "report.md")
-                .unwrap()
-                .as_deref(),
-            Some("# OK")
-        );
-        assert!(state_write_file(dir.path(), "s1", "../escape.txt", "x").is_err());
-
-        // Fork copies full state independently.
-        copy_state_for_fork(dir.path(), "s1", "s2").unwrap();
-        state_set(dir.path(), "s2", "attempts", json!(4)).unwrap();
-        assert_eq!(
-            state_get(dir.path(), "s1", "attempts").unwrap(),
-            Some(json!(3))
-        );
-        assert_eq!(
-            state_get(dir.path(), "s2", "attempts").unwrap(),
-            Some(json!(4))
-        );
-        assert_eq!(
-            state_read_file(dir.path(), "s2", "report.md")
-                .unwrap()
-                .as_deref(),
-            Some("# OK")
-        );
-
-        // Hard delete removes only deleted session.
-        remove_session_state(dir.path(), "s1");
-        assert_eq!(state_get(dir.path(), "s1", "attempts").unwrap(), None);
-        assert_eq!(
-            state_get(dir.path(), "s2", "attempts").unwrap(),
-            Some(json!(4))
-        );
-    }
-
-    #[test]
-    fn startup_fence_interrupts_pending_confirmations_and_pauses_goal() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
-        crate::sessions::create_session(&db, Some("S".into()), None, None, None, None).unwrap();
-        let sid = crate::sessions::list_sessions(&db).unwrap()[0].id.clone();
-        db.conn()
-            .execute(
-                "UPDATE sessions SET task_kind = 'goal', task_phase = 'running' WHERE id = ?1",
-                [&sid],
-            )
-            .unwrap();
-        let created = create_confirmation(
-            &db,
-            CreateConfirmationInput {
-                session_id: &sid,
-                turn_id: "t1",
-                check_id: "perf",
-                plugin_id: "p",
-                expert_id: "e",
-                expert_label: "Expert",
-                expert_version: "1.0.0",
-                kind: "expert_confirmation",
-                title: "Confirm?",
-                summary: "230ms",
-                preview_file_path: None,
-                actions: &json!([{ "id": "accept", "label": "Accept" }]),
-            },
-        )
-        .unwrap();
-        assert_eq!(created.status, "pending");
-
-        let count = interrupt_pending_on_startup(&db).unwrap();
-        assert_eq!(count, 1);
-
-        let after = get_confirmation(&db, &created.confirmation_id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(after.status, "interrupted");
-        // Resolving an interrupted confirmation must fail.
-        assert!(resolve_confirmation(&db, &created.confirmation_id, &sid, "accept", None).is_err());
-
-        let phase: String = db
-            .conn()
-            .query_row(
-                "SELECT task_phase FROM sessions WHERE id = ?1",
-                [&sid],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(phase, "paused");
-    }
-
-    #[test]
-    fn fork_inherits_expert_copies_state_resets_task_and_delete_cleans_state() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
-        let mut parent = crate::sessions::create_session(
-            &db,
-            Some("Parent".into()),
-            Some("ptc".into()),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-        let binding = SessionExpertBinding {
-            plugin_id: "acme.expert".into(),
-            expert_id: "rust-reviewer".into(),
-            bound_version: "1.2.0".into(),
-        };
-        bind_created_session(&db, &mut parent, Some(&binding)).unwrap();
-        crate::task_slot::enter_plan(&db, &parent.id, Some(".pi/plan/p.md")).unwrap();
-        state_set(db.data_dir(), &parent.id, "cursor", json!(42)).unwrap();
-        state_write_file(db.data_dir(), &parent.id, "notes.md", "hello").unwrap();
-
-        let crate::sessions::ForkSessionResult::Created(forked) =
-            crate::sessions::fork_session_through(&db, &parent.id, None, None).unwrap()
-        else {
-            panic!("expected forked session");
-        };
-        assert_eq!(forked.summary.base_mode.as_deref(), Some("ptc"));
-        assert_eq!(forked.summary.expert, Some(binding.clone()));
-        assert_eq!(forked.summary.task, Some(SessionTaskSlot::None));
-        assert_eq!(
-            read_binding(&db, &forked.summary.id).unwrap(),
-            Some(binding)
-        );
-        assert_eq!(
-            state_get(db.data_dir(), &forked.summary.id, "cursor").unwrap(),
-            Some(json!(42))
-        );
-        assert_eq!(
-            state_read_file(db.data_dir(), &forked.summary.id, "notes.md").unwrap(),
-            Some("hello".into())
-        );
-
-        // Mutating child state does not affect parent, and deleting child cleans only child state.
-        state_set(db.data_dir(), &forked.summary.id, "cursor", json!(99)).unwrap();
-        assert_eq!(
-            state_get(db.data_dir(), &parent.id, "cursor").unwrap(),
-            Some(json!(42))
-        );
-        assert!(crate::sessions::delete_session(&db, &forked.summary.id).unwrap());
-        assert!(!session_root_dir(db.data_dir(), &forked.summary.id)
-            .unwrap()
-            .exists());
-        assert!(session_root_dir(db.data_dir(), &parent.id)
-            .unwrap()
-            .exists());
-    }
-}
+#[path = "session_experts_tests.rs"]
+mod tests;

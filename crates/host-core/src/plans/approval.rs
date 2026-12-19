@@ -33,6 +33,12 @@ pub fn expire_pending_approvals(db: &Database) -> Result<()> {
         params![now],
     )?;
     for (proposal_id, session_id, turn_id, tool_call_id) in expired {
+        tx.execute(
+            "UPDATE sessions
+             SET task_phase = 'writing', updated_at = ?1
+             WHERE id = ?2 AND task_kind = 'plan' AND task_phase = 'awaiting_approval'",
+            params![now, session_id],
+        )?;
         audit::append_tx(
             &tx,
             "plan_approval_expired",
@@ -608,6 +614,12 @@ impl PlanManager {
                     "SELECT session_id FROM plan_approvals WHERE request_id = ?1",
                     params![id],
                     |row| row.get(0),
+                )?;
+                tx.execute(
+                    "UPDATE sessions
+                     SET task_phase = 'writing', updated_at = ?1
+                     WHERE id = ?2 AND task_kind = 'plan' AND task_phase = 'awaiting_approval'",
+                    params![now, session_id_for_audit],
                 )?;
                 audit::append_tx(
                     &tx,

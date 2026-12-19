@@ -1707,6 +1707,7 @@ export const PLUGIN_PERMISSIONS = [
   // (`composer.transform`) rather than with the display-only grants.
   "composer.suggest",
   "agent.extension",
+  "agent.expert",
   // Renderer slots (`docs/plugin-plan/ui/`): the entry module loads into the
   // host renderer's own document, so the surface it can touch is the
   // renderer itself. One umbrella permission, like `agent.extension`.
@@ -1870,6 +1871,9 @@ export function validateManifest(raw: unknown): {
     !(m.permissions ?? []).includes("agent.extension")
   ) {
     return { ok: false, error: "contributes.agentExtensions requires the agent.extension permission" };
+  }
+  if (!contributesError && m.contributes?.experts?.length && !(Array.isArray(m.permissions) && m.permissions.includes("agent.expert"))) {
+    return { ok: false, error: "contributes.experts requires the agent.expert permission" };
   }
   if (
     !contributesError &&

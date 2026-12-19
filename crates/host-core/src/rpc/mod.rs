@@ -1703,22 +1703,8 @@ async fn execute_plugin_tool(
         let mut st = state.lock().await;
         st.plugin_execs.insert(execution_id.clone(), otx);
     }
-    emit_notification(
-        tx,
-        "plugins.execute",
-        json!({
-            "executionId": execution_id,
-            "sessionId": p.session_id,
-            "turnId": p.turn_id,
-            "toolCallId": p.tool_call_id,
-            "toolName": p.tool_name,
-            "ptcBinding": p.ptc_binding,
-            "args": p.args,
-            "mode": session_mode,
-            "planSafeActions": p.plan_safe_actions,
-        }),
-    )
-    .await;
+    let payload = experts_rpc::build_plugin_execute_payload(&execution_id, p, session_mode);
+    emit_notification(tx, "plugins.execute", payload).await;
 
     let outcome = tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), orx).await;
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -4347,21 +4333,10 @@ async fn handle_request(
                             command_shell_id.clone(),
                         )
                     } else {
-                        let reason = if external_path_permission {
-                            "Accesses a path outside the session workspace"
-                        } else {
-                            match p.tool_name.as_str() {
-                                "Write" | "Edit" => "Modifies files in your workspace",
-                                "Bash" => "Runs a shell command in your workspace",
-                                name if name.starts_with("mcp_") => {
-                                    "MCP server tool requires approval"
-                                }
-                                name if name.starts_with("plugin_") => {
-                                    "Plugin-provided tool requires approval"
-                                }
-                                _ => "High-risk tool requires approval",
-                            }
-                        };
+                        let reason = PermissionManager::approval_reason(
+                            &p.tool_name,
+                            external_path_permission,
+                        );
                         let (req, rx) = st.permissions.create_request_with_risk_and_shell(
                             crate::permissions::PermissionRequestParams {
                                 session_id: &p.session_id,
@@ -4472,12 +4447,7 @@ async fn handle_request(
                     } else if sessions::is_contract_mode(authorization.permission_mode())
                         && !PermissionManager::plan_mode_allows(&p.tool_name)
                     {
-                        match p.tool_name.as_str() {
-                            "Write" => "WRITE_DISABLED_IN_PLAN",
-                            "Edit" => "EDIT_DISABLED_IN_PLAN",
-                            name if name.starts_with("plugin_") => "PLUGIN_DISABLED_IN_PLAN",
-                            _ => "TOOL_DISABLED_IN_PLAN",
-                        }
+                        PermissionManager::contract_denial_code(&p.tool_name)
                     } else {
                         "TOOL_DENIED"
                     };

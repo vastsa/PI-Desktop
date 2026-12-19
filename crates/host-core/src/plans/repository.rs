@@ -67,17 +67,15 @@ pub(crate) fn get_proposal(db: &Database, id: &str) -> Result<Option<PlanProposa
 /// A session whose mode is defined by a snapshot (the staged builtin Goal or a
 /// user mode, ADR mode-definitions) never negotiates a contract.
 pub(crate) fn session_submit_kind(db: &Database, session_id: &str) -> Result<Option<&'static str>> {
-    let row: Option<(String, Option<String>, String)> = db
+    let row: Option<(String, Option<String>)> = db
         .conn()
-        .prepare_cached("SELECT mode, mode_snapshot_hash, task_kind FROM sessions WHERE id = ?1")?
-        .query_row(params![session_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
+        .prepare_cached("SELECT mode, mode_snapshot_hash FROM sessions WHERE id = ?1")?
+        .query_row(params![session_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
-    let Some((mode, snapshot_hash, task_kind)) = row else {
+    let Some((mode, snapshot_hash)) = row else {
         return Err(plan_error("PLAN_SESSION_NOT_FOUND"));
     };
-    if task_kind == KIND_PLAN {
+    if crate::task_slot::is_plan_contract_active_conn(db.conn(), session_id)? {
         return Ok(Some(KIND_PLAN));
     }
     if snapshot_hash.is_some() {

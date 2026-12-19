@@ -6,7 +6,7 @@
   "description": "Second independent multi-version Session Expert plugin demonstrating multi-plugin coexistence, Agent-only baseMode enforcement, isolated per-session ctx.state, and blocked pre-completion checks.",
   "author": "PI-Desktop",
   "main": "main.js",
-  "permissions": [],
+  "permissions": ["agent.expert"],
   "engines": { "piDesktop": ">=0.25.0-beta.5" },
   "activationEvents": ["onStartup"],
   "contributes": {
@@ -15,6 +15,7 @@
         "id": "release-checklist",
         "label": "Release Checklist",
         "description": "Agent-only release readiness verifier with coexisting v1.0.0 and v1.2.0.",
+        "avatar": "assets/release-checklist.svg",
         "latest": "1.2.0",
         "versions": {
           "1.0.0": {

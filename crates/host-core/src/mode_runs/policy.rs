@@ -88,7 +88,7 @@ fn resolve(
     mode: &str,
     hash: Option<&str>,
 ) -> Result<ToolPolicy> {
-    if crate::task_slot::is_plan_active_conn(conn, session_id) {
+    if crate::task_slot::is_plan_contract_active_conn(conn, session_id)? {
         return Ok(ToolPolicy::Contract);
     }
     if let Some(run) = repository::open_run(conn, session_id)? {

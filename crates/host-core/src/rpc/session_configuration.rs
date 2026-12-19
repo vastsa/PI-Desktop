@@ -52,6 +52,7 @@ fn check_model_precondition(
     });
     if current.mode != "agent"
         || current.scheduled_run
+        || current.expert.is_some()
         || remote_tools::session_remote_workspace_optional(st, id)?.is_some()
         || expected != &actual
     {
