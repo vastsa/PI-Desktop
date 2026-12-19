@@ -3,6 +3,7 @@ import {
   applyCompletion,
   composeMentionPrompt,
   detectTrigger,
+  removeCompletionToken,
   findAgentMentions,
   findSkillMentions,
   fileReferenceLabel,
@@ -200,6 +201,17 @@ describe("insert formatting", () => {
   it("leaves directories open for continued completion", () => {
     expect(formatFileInsert("src", "dir")).toBe("@src/");
     expect(formatFileInsert("my dir", "dir")).toBe('@"my dir/');
+  });
+});
+
+describe("removeCompletionToken", () => {
+  it("removes an inline task token and its trailing separator without losing surrounding text", () => {
+    const value = "prefix /goal suffix";
+    const trigger = detectTrigger(value, 12)!;
+    expect(removeCompletionToken(value, trigger, true)).toEqual({
+      value: "prefix suffix",
+      cursor: 7,
+    });
   });
 });
 

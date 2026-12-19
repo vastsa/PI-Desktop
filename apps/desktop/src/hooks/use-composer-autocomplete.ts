@@ -8,6 +8,7 @@ import {
   formatFileInsert,
   fuzzyMatchCommand,
   fuzzyMatchPath,
+  removeCompletionToken,
   selectBestMatches,
   type ComposerCommand,
   type ComposerTrigger,
@@ -499,9 +500,10 @@ export function useComposerAutocomplete({
       if (item.kind === "command" && isInlineTaskSlashCommand(item.command)) {
         // Strip the full matched `/plan` or `/goal` token (including mid-token
         // tail when completing `/pl|an`) while keeping surrounding text intact.
+        // A mid-sentence accept also consumes one trailing space so the
+        // original single separator between the surrounding words survives.
         return {
-          value: value.slice(0, trigger.tokenStart) + value.slice(trigger.tokenEnd),
-          cursor: trigger.tokenStart,
+          ...removeCompletionToken(value, trigger, true),
           taskChip: item.command.id === "builtin.task.goal" ? "goal" : "plan",
         };
       }

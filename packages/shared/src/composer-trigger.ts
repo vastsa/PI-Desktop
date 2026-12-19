@@ -457,3 +457,25 @@ export function applyCompletion(
   const after = value.slice(trigger.tokenEnd);
   return { value: before + insert + after, cursor: before.length + insert.length };
 }
+
+/**
+ * Remove a completion token from the draft. Inline task commands optionally
+ * consume one trailing space so accepting mid-sentence preserves the original
+ * separator between the surrounding words.
+ */
+export function removeCompletionToken(
+  value: string,
+  trigger: ComposerTrigger,
+  consumeTrailingSpace = false,
+): { value: string; cursor: number } {
+  const tokenEnd =
+    consumeTrailingSpace &&
+    trigger.tokenEnd < value.length &&
+    /[ \t]/.test(value[trigger.tokenEnd])
+      ? trigger.tokenEnd + 1
+      : trigger.tokenEnd;
+  return {
+    value: value.slice(0, trigger.tokenStart) + value.slice(tokenEnd),
+    cursor: trigger.tokenStart,
+  };
+}
