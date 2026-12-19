@@ -6,22 +6,83 @@ Changing the storage schema does not by itself change the IPC protocol version.
 ### Epoch 2 — Orthogonal Base Modes, Session Experts, and Exclusive Task Slots (Schema v41)
 
 The v40-to-v41 upgrade creates a verified database backup and runs an atomic
-Epoch 2 migration:
+Epoch 2 migration (`crates/host-core/src/db/epoch_migration.rs`):
 
-- Adds `base_mode` (`agent | ptc`), `session_epoch` (`2`), `task_kind`
-  (`none | plan | goal`), `task_phase`, `task_ref_id`, `expert_plugin_id`,
-  `expert_id`, and `expert_bound_version` to `sessions`.
+- Adds the following columns to `sessions`:
+  - `epoch INTEGER NOT NULL DEFAULT 2`
+  - `base_mode TEXT NOT NULL DEFAULT 'agent' CHECK (base_mode IN ('agent', 'ptc'))`
+  - `expert_plugin_id TEXT`
+  - `expert_id TEXT`
+  - `expert_bound_version TEXT`
+  - `task_kind TEXT NOT NULL DEFAULT 'none' CHECK (task_kind IN ('none', 'plan', 'goal'))`
+  - `task_phase TEXT`
+  - `plan_file_path TEXT`
+- Creates `idx_sessions_active_task`:
+
+```sql
+CREATE INDEX IF NOT EXISTS idx_sessions_active_task
+  ON sessions(task_kind, task_phase) WHERE task_kind != 'none';
+```
+
+- Creates `session_expert_kv` for controlled per-session JSON key-value state:
+
+```sql
+CREATE TABLE IF NOT EXISTS session_expert_kv (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  key        TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (session_id, key)
+);
+```
+
 - Creates `expert_confirmations` to persist declarative Expert business
   confirmations (`pending | resolved | interrupted | cancelled`). On host
   startup, any stale `pending` confirmations are marked `interrupted` and any
-  `running` Goals are auto-paused so interrupted turns never auto-resume blindly.
+  `running` Goals are auto-paused so interrupted turns never auto-resume blindly:
+
+```sql
+CREATE TABLE IF NOT EXISTS expert_confirmations (
+  confirmation_id    TEXT PRIMARY KEY,
+  session_id         TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  turn_id            TEXT NOT NULL,
+  check_id           TEXT NOT NULL,
+  plugin_id          TEXT NOT NULL,
+  expert_id          TEXT NOT NULL,
+  expert_label       TEXT NOT NULL DEFAULT '',
+  expert_version     TEXT NOT NULL DEFAULT '',
+  kind               TEXT NOT NULL DEFAULT 'expert_confirmation'
+                     CHECK (kind IN ('expert_confirmation', 'revision_loop_guard')),
+  title              TEXT NOT NULL,
+  summary            TEXT NOT NULL,
+  preview_file_path  TEXT,
+  actions_json       TEXT NOT NULL,
+  status             TEXT NOT NULL
+                     CHECK (status IN ('pending', 'resolved', 'interrupted', 'cancelled')),
+  selected_action_id TEXT,
+  note               TEXT,
+  created_at         INTEGER NOT NULL,
+  resolved_at        INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_expert_confirmations_session
+  ON expert_confirmations(session_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_expert_confirmations_one_pending
+  ON expert_confirmations(session_id) WHERE status = 'pending';
+```
+
 - Preserves all chat history and historical task rows, archives active legacy
   Plan/Goal/`mode_runs` records, resets active `task_kind` to `none`, invalidates
-  pending approvals / Goal auto-resume timers / `turn_queue.start_goal = 1`, and
-  normalizes legacy session modes and `defaultMode` to `agent | ptc`.
-- Controlled per-session mutable Expert state lives under
-  `<dataDir>/session-experts/<sessionId>/state/` (10 MiB cap, copied on Fork,
-  removed on session hard delete; no age-based expiry sweep).
+  pending approvals (`error_code = 'EPOCH_MIGRATED'`) / Goal auto-resume timers /
+  `turn_queue.start_goal = 1`, and normalizes legacy session modes and
+  `defaultMode` to `agent | ptc`.
+- Controlled per-session mutable Expert state combines SQLite
+  `session_expert_kv` rows with flat files under
+  `<dataDir>/session-experts/<sessionId>/state/files/` (10 MiB combined cap,
+  512 keys max, 128-char key/filename limit, 256 files max; deep-copied on
+  `session.fork`; removed on session hard delete or `projects.remove`; no
+  age-based expiry sweep). Legacy `kv.json` files are imported once
+  automatically into `session_expert_kv`.
 
 ### Project path aliases (#2148)
 

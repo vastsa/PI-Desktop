@@ -4380,12 +4380,13 @@ bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
   `docs/adr/session-experts-and-task-slots.md`,
   `docs/spec/04-ux/04-builtin-commands.md`,
   `docs/spec/03-runtime/04-data-storage.md`.
-- **Coverage**: `scripts/e2e-session-experts.mjs` (24 checks),
-  `scripts/e2e-session-experts-subagents.mjs` (19 checks),
-  `scripts/e2e-session-experts-tasks-guards.mjs` (19 checks),
-  `scripts/e2e-session-experts-lifecycle-gates.mjs` (32 checks),
-  `scripts/e2e-session-experts-migration-sending.mjs` (37 checks),
-  `scripts/e2e-session-experts-loop-defense.mjs` (21 checks),
-  `scripts/e2e-session-experts-plan-goal-states.mjs` (28 checks),
-  `scripts/e2e-session-experts-composer-ux.mjs` (29 checks).
-- **Status**: Automated & Passed.
+- **Coverage**: `scripts/e2e-session-experts.mjs` (`test:e2e:session-experts`, 24 checks),
+  `scripts/e2e-session-experts-subagents.mjs` (`test:e2e:session-experts:subagents`, 19 checks),
+  `scripts/e2e-session-experts-tasks-guards.mjs` (`test:e2e:session-experts:tasks-guards`, 19 checks),
+  `scripts/e2e-session-experts-lifecycle-gates.mjs` (`test:e2e:session-experts:lifecycle`, 32 checks),
+  `scripts/e2e-session-experts-migration-sending.mjs` (`test:e2e:session-experts:migration-sending`, 37 checks),
+  `scripts/e2e-session-experts-loop-defense.mjs` (`test:e2e:session-experts:loop-defense`, 21 checks),
+  `scripts/e2e-session-experts-plan-goal-states.mjs` (`test:e2e:session-experts:plan-goal`, 28 checks),
+  `scripts/e2e-session-experts-composer-ux.mjs` (`test:e2e:session-experts:composer-ux`, 29 checks),
+  `scripts/e2e-session-experts-mcp.mjs` (`test:e2e:session-experts:mcp`, 16 checks covering real stdio bare/relative commands, real loopback Streamable HTTP/SSE, remote HTTPS egress/redirects, Host Core `ask`/`auto`/`plan` permissions, PTC QuickJS projection, subagent role isolation, and child PID cleanup).
+- **Status**: Automated & Passed (all 9 scripts present and passing).

@@ -197,6 +197,9 @@ and transient 5xx envelopes retain their existing classifications.
 | `PLAN_EXECUTION_FAILED` | maybe | the approved execution ended in an error |
 | `PLAN_INTERNAL` | maybe | a Plan/Goal host failure with no finer classification |
 | `PLAN_FILE_MODIFIED` | no | a Plan draft file changed on disk between review and approval; re-read before confirming |
+| `PLAN_EXITED_KEEP_FILE` | no | user exited Plan mode via `task.exitPlan` while keeping the `.pi/plan/*.md` file on disk; pending approvals and queued/running executions were closed |
+| `EPOCH_MIGRATED` | no | legacy pre-Epoch-2 pending Plan approval or execution archived by the Schema v40 → v41 migration |
+| `MODES_RETIRED` | no | legacy custom `~/.pi/modes/` write/management IPC channel was invoked; custom modes are retired in favor of Session Experts |
 | `TASK_SLOT_OCCUPIED` | no | the session's exclusive active task slot (`plan` or `goal`) is already held; complete or terminate it before starting another |
 | `WRITE_DISABLED_IN_CHAT` | no | historical (pre-D188 Chat profile); registered for stored transcripts, no longer emitted |
 | `BASH_DISABLED_IN_CHAT` | no | historical (pre-D188 Chat profile); registered for stored transcripts, no longer emitted |
@@ -415,6 +418,8 @@ errors emitted by Electron Main, the agent sidecar, and Rust host-core.
 | `EXPERT_BASE_MODE_RESTRICTED` | no | the bound expert requires a restricted base-mode subset (e.g. `agent`-only) that excludes the requested mode |
 | `EXPERT_BASE_MODE_NOT_ALLOWED` | no | switching to or launching with the requested base mode is forbidden by the bound expert's manifest policy |
 | `EXPERT_CHECK_BLOCKED` | no | an expert `beforeTurnFinish` check explicitly blocked final turn commitment (or the 256-revision loop guard halted the turn) |
+| `EXPERT_CHECK_FAILED` | no | an expert `beforeTurnFinish` check returned a malformed decision or failed strict schema validation (missing/empty fields, oversized text, invalid/duplicate actions, or unsafe `previewFilePath`) |
+| `EXPERT_REVISION_REQUIRED` | yes | an expert `beforeTurnFinish` check rejected the candidate and requested an in-turn revision before committing |
 | `EXPERT_CONFIRMATION_PENDING` | no | the session has an unresolved expert confirmation card; steering and conflicting actions wait until the user responds |
 | `EXPERT_CONFIRMATION_STALE` | no | the confirmation response no longer matches the active session, turn, or confirmation revision |
 
