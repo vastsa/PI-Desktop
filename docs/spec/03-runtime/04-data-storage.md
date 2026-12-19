@@ -1,7 +1,27 @@
-# 04. Data Storage (Schema v40)
+# 04. Data Storage (Schema v41)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
+
+### Epoch 2 — Orthogonal Base Modes, Session Experts, and Exclusive Task Slots (Schema v41)
+
+The v40-to-v41 upgrade creates a verified database backup and runs an atomic
+Epoch 2 migration:
+
+- Adds `base_mode` (`agent | ptc`), `session_epoch` (`2`), `task_kind`
+  (`none | plan | goal`), `task_phase`, `task_ref_id`, `expert_plugin_id`,
+  `expert_id`, and `expert_bound_version` to `sessions`.
+- Creates `expert_confirmations` to persist declarative Expert business
+  confirmations (`pending | resolved | interrupted | cancelled`). On host
+  startup, any stale `pending` confirmations are marked `interrupted` and any
+  `running` Goals are auto-paused so interrupted turns never auto-resume blindly.
+- Preserves all chat history and historical task rows, archives active legacy
+  Plan/Goal/`mode_runs` records, resets active `task_kind` to `none`, invalidates
+  pending approvals / Goal auto-resume timers / `turn_queue.start_goal = 1`, and
+  normalizes legacy session modes and `defaultMode` to `agent | ptc`.
+- Controlled per-session mutable Expert state lives under
+  `<dataDir>/session-experts/<sessionId>/state/` (10 MiB cap, copied on Fork,
+  removed on session hard delete; no age-based expiry sweep).
 
 ### Project path aliases (#2148)
 
