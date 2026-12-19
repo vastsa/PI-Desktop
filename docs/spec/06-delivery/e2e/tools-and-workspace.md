@@ -3129,10 +3129,14 @@ session data is used.
   cancelled without creating the file. In both Agent scripts and PTC, deny
   counts as a denial and Stop requires outcome verification even if the child
   has no final event. Neither increments the failure count. Unlike Agent, PTC never offers direct
-  Read. Both modes support `runInBackground`, but only the opted-in local
-  Agent offers `notifyOnExit`, including after switching back from PTC.
+  Read. Both modes support `runInBackground` without legacy `notifyOnExit` on
+  the model `Bash` schema. Automatic background continuation defaults to `true`
+  for eligible local parent Agent sessions (explicit `false` disables it);
+  yielded finite commands auto-deliver terminal outcomes while explicit daemons
+  auto-deliver only on abnormal failure (`failed`).
   Main refuses a pending automatic turn in PTC without appending a tool result.
-  Host also denies `notifyOnExit` in PTC regardless of the caller's mode hint.
+  Host also denies automatic continuation registration in PTC regardless of the
+  caller's mode hint.
   Bound Agent and PTC calls both deliver `agent` policy to the plugin, not the
   script binding or a fourth plugin policy.
   The worker starts in Agent. The renderer hides raw arguments, shows the last
