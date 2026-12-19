@@ -83,6 +83,7 @@ export function createModeRunCoordinator(deps: {
    * (finish as an ordinary turn of the mode the session returned to).
    */
   notifyTurn: (sessionId: string, turnId: string, input: ModeTurnNotice) => Promise<void>;
+  hasPendingBackgroundWork?: (sessionId: string) => Promise<boolean>;
   logger: { app: (...args: any[]) => void };
   isQuitting: () => boolean;
 }) {
@@ -253,7 +254,12 @@ export function createModeRunCoordinator(deps: {
       const entry = turnRuns.get(turnId);
       if (!entry || entry.sessionId !== sessionId) {
         const { run } = await this.get(sessionId);
-        if (run?.modeId === "goal" && run.state === "running" && !run.activeTurnId) scheduleContinuation(sessionId, "host");
+        if (run && run.state === "running" && !run.activeTurnId) {
+          const stillWaiting =
+            typeof deps.hasPendingBackgroundWork === "function" &&
+            (await deps.hasPendingBackgroundWork(sessionId).catch(() => false));
+          if (!stillWaiting) scheduleContinuation(sessionId, "host");
+        }
         return;
       }
       turnRuns.delete(turnId);
@@ -265,7 +271,13 @@ export function createModeRunCoordinator(deps: {
         outcome: end.reason,
         ...(end.reason === "error" && end.errorCode ? { error: end.errorCode } : {}),
       });
-      if (result.continue) scheduleContinuation(sessionId, "host");
+      if (result.continue) {
+        const deferForBackground =
+          end.reason === "completed" &&
+          typeof deps.hasPendingBackgroundWork === "function" &&
+          (await deps.hasPendingBackgroundWork(sessionId).catch(() => false));
+        if (!deferForBackground) scheduleContinuation(sessionId, "host");
+      }
     },
 
     async get(sessionId: string): Promise<ModeRunResult> {
@@ -325,6 +337,16 @@ export function createModeRunCoordinator(deps: {
      */
     continueResumedGoal(sessionId: string): void {
       scheduleContinuation(sessionId, "host");
+    },
+
+    /** Resume a mode run whose continuation was deferred while waiting on background work. */
+    async resumeIfDeferred(sessionId: string): Promise<void> {
+      const { run } = await this.get(sessionId).catch(() => ({ run: null }));
+      if (!run || run.state !== "running" || run.activeTurnId) return;
+      const stillWaiting =
+        typeof deps.hasPendingBackgroundWork === "function" &&
+        (await deps.hasPendingBackgroundWork(sessionId).catch(() => false));
+      if (!stillWaiting) scheduleContinuation(sessionId, "host");
     },
 
     /**

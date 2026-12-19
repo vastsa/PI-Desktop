@@ -96,11 +96,11 @@ struct JsonRpcResponse {
 }
 
 #[derive(Debug, Serialize)]
-struct JsonRpcError {
-    code: i64,
-    message: String,
+pub(crate) struct JsonRpcError {
+    pub(crate) code: i64,
+    pub(crate) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    data: Option<Value>,
+    pub(crate) data: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -573,7 +573,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
 const RPC_REQUEST_BUDGET_MS: u64 = 135_000;
 
 /// Grace window added on top of a tool's own effective timeout. A
-/// `tools.execute` may legitimately run for hours (Bash allows up to 6h), so
+/// `tools.execute` may legitimately run for hours (Bash allows up to 24h), so
 /// its budget is derived from the tool timeout rather than the fixed budget;
 /// the grace covers host-side bookkeeping around the actual execution.
 const RPC_TOOL_BUDGET_GRACE_MS: u64 = 90_000;
@@ -1947,7 +1947,7 @@ fn check_request_authorization(state: &AppState) -> Result<(), JsonRpcError> {
     Ok(())
 }
 
-async fn handle_request(
+pub(crate) async fn handle_request(
     state: Arc<Mutex<AppState>>,
     method: &str,
     params: Value,
@@ -2493,7 +2493,7 @@ async fn handle_request(
             if settings
                 .get("backgroundJobContinuationEnabled")
                 .and_then(Value::as_bool)
-                != Some(true)
+                == Some(false)
             {
                 st.background_tasks.cancel_continuations(None, None, None);
             }
@@ -3993,46 +3993,11 @@ async fn handle_request(
             }
             Ok(json!({ "tools": definitions }))
         }
-        "backgroundTasks.list" => {
-            let st = state.lock().await;
-            Ok(json!({
-                "tasks": st.background_tasks.summaries(),
-                // The change counter is the single version source: supervisors
-                // bump it on every transition and the renderer re-lists on the
-                // matching notification.
-                "version": background_tasks::change_counter(),
-            }))
-        }
-        "backgroundTasks.output" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            match background_tasks::task_output(&st.background_tasks, id).await {
-                Ok(Some(output)) => Ok(output),
-                // `NOT_FOUND` is the registered, documented code for an unknown
-                // entity id; a dedicated TASK_NOT_FOUND would be a new contract
-                // (ErrorCodes + 08-error-codes) for no behavioural gain.
-                Ok(None) => Err(rpc_err(1007, "task not found", "NOT_FOUND")),
-                Err(message) => Err(rpc_err(1000, message, "INTERNAL")),
-            }
-        }
-        "backgroundTasks.stop" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let mut st = state.lock().await;
-            st.background_tasks
-                .cancel_continuations(None, None, Some(id));
-            // Signalling is enough: the supervisor kills the tree, records the
-            // terminal state, and bumps the change counter, which fans out the
-            // `backgroundTasks.changed` notification for this same task.
-            let found = background_tasks::stop_task(&st.background_tasks, id)
-                .await
-                .map_err(|message| rpc_err(1000, message, "INTERNAL"))?;
-            Ok(json!({ "ok": true, "found": found }))
+        "backgroundTasks.list"
+        | "backgroundTasks.output"
+        | "backgroundTasks.stop"
+        | "backgroundTasks.stopSession" => {
+            background_jobs::handle_background_task(&state, method, &params).await
         }
         "tools.execute" => {
             let call_started = std::time::Instant::now();
@@ -4699,7 +4664,7 @@ async fn handle_request(
                 }
                 let mut bash_options = None;
                 if p.tool_name == "Bash" && remote_workspace.is_none() {
-                    let (shell_id, cancellation) = {
+                    let (shell_id, cancellation, auto_delivery_enabled) = {
                         let st = state.lock().await;
                         let catalog = command_shell_catalog(&st)?;
                         let Some(effective) = catalog.effective.as_ref() else {
@@ -4739,24 +4704,30 @@ async fn handle_request(
                             return serde_json::to_value(result)
                                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
                         }
-                        (effective.id.clone(), cancellation_receiver.clone())
+                        (
+                            effective.id.clone(),
+                            cancellation_receiver.clone(),
+                            background_tasks::continuations::enabled(&st).unwrap_or(false),
+                        )
                     };
+                    let eligible_for_auto_delivery = auto_delivery_enabled
+                        && p.turn_id.is_some()
+                        && p.delegation_id.is_none()
+                        && p.permission_scope.is_none()
+                        && p.mode_gate.is_none()
+                        && remote_workspace.is_none();
                     bash_options = Some(tools::BashExecutionOptions {
                         session_id: p.session_id.clone(),
                         tool_call_id: p.tool_call_id.clone(),
                         command_shell_id: shell_id,
-                        timeout_ms: execution_timeout_ms,
+                        timeout_ms: p.timeout_ms,
                         cancellation,
                         output_tx: Some(tx.clone()),
                         extra_env: worktree_env.clone(),
                         run_in_background: p.run_in_background,
                         yield_after_initial_wait: p.yield_after_initial_wait
-                            && p.turn_id.is_some()
-                            && p.delegation_id.is_none()
-                            && p.permission_scope.is_none()
-                            && p.mode_gate.is_none()
-                            && remote_workspace.is_none(),
-                        continuation_turn_id: if notify_on_exit {
+                            && eligible_for_auto_delivery,
+                        continuation_turn_id: if notify_on_exit || eligible_for_auto_delivery {
                             p.turn_id.clone()
                         } else {
                             None

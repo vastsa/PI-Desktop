@@ -396,6 +396,7 @@ export type BackgroundTaskSummary = {
   sessionId: string;
   command: string;
   commandShellId: string;
+  kind?: "yielded" | "daemon";
   state: "running" | "exited" | "failed" | "stopped";
   elapsedMs: number;
   exitCode?: number;
@@ -409,10 +410,16 @@ export type BackgroundTasksListResult = {
 
 export type BackgroundTaskOutput = {
   id: string;
+  kind?: "yielded" | "daemon";
   state: "running" | "exited" | "failed" | "stopped";
   exitCode?: number;
   stdout: string;
   stderr: string;
+  stdoutOffset?: number;
+  stderrOffset?: number;
+  stdoutReset?: boolean;
+  stderrReset?: boolean;
+  reset?: boolean;
   truncated: boolean;
 };
 
@@ -975,12 +982,50 @@ export const api = {
     invoke<JevKeyCheckResult>(IPC.invoke.jevTest, value),
   backgroundTasksList: () =>
     invoke<BackgroundTasksListResult>(IPC.invoke.backgroundTasksList),
-  backgroundTasksOutput: (id: string) =>
-    invoke<BackgroundTaskOutput>(IPC.invoke.backgroundTasksOutput, { id }),
+  backgroundTasksOutput: (
+    id: string,
+    options?: { stdoutOffset?: number; stderrOffset?: number },
+  ) =>
+    invoke<BackgroundTaskOutput>(IPC.invoke.backgroundTasksOutput, {
+      id,
+      ...(options?.stdoutOffset !== undefined ? { stdoutOffset: options.stdoutOffset } : {}),
+      ...(options?.stderrOffset !== undefined ? { stderrOffset: options.stderrOffset } : {}),
+    }),
   backgroundTasksCancelContinuation: (id: string) =>
     invoke<{ ok: boolean }>(IPC.invoke.backgroundTasksCancelContinuation, { id }),
-  backgroundTasksStop: (id: string) =>
-    invoke<{ ok: boolean; found: boolean }>(IPC.invoke.backgroundTasksStop, { id }),
+  backgroundTasksStop: (id: string, suppressDelivery?: boolean) =>
+    invoke<{ ok: boolean; found: boolean }>(IPC.invoke.backgroundTasksStop, {
+      id,
+      ...(suppressDelivery !== undefined ? { suppressDelivery } : {}),
+    }),
+  backgroundTasksStopSession: (sessionId: string, suppressDelivery = true) =>
+    invoke<{ ok: boolean; stopped: number }>(IPC.invoke.backgroundTasksStopSession, {
+      sessionId,
+      suppressDelivery,
+    }),
+  subagentsList: (sessionId: string) =>
+    invoke<{ subagents: import("@pi-desktop/shared").SubagentLiveSummary[]; pendingDeliveryCount: number }>(
+      IPC.invoke.subagentsList,
+      { sessionId },
+    ),
+  onSubagentsChanged: (
+    listener: (payload: {
+      sessionId: string;
+      subagents: import("@pi-desktop/shared").SubagentLiveSummary[];
+    }) => void,
+  ) => {
+    if (!window.piDesktop?.on) return () => undefined;
+    return window.piDesktop.on(IPC.event.subagentsChanged, (payload) => {
+      if (payload && typeof payload === "object") {
+        listener(
+          payload as {
+            sessionId: string;
+            subagents: import("@pi-desktop/shared").SubagentLiveSummary[];
+          },
+        );
+      }
+    });
+  },
   onBackgroundTasksChanged: (listener: (payload: { version?: number }) => void) => {
     if (!window.piDesktop?.on) return () => undefined;
     return window.piDesktop.on(IPC.event.backgroundTasksChanged, (payload) =>
@@ -1304,8 +1349,12 @@ export const api = {
     invoke<SpeechSynthesizeResult>(IPC.invoke.speechSynthesize, req),
   compact: (req: AgentCompactRequest) =>
     invoke<AgentCompactResponse>(IPC.invoke.agentCompact, req),
-  abort: (sessionId: string) =>
-    invoke(IPC.invoke.agentAbort, { sessionId }),
+  abort: (sessionId: string, options?: { scope?: "turn" | "all"; turnId?: string }) =>
+    invoke(IPC.invoke.agentAbort, {
+      sessionId,
+      ...(options?.scope ? { scope: options.scope } : {}),
+      ...(options?.turnId ? { turnId: options.turnId } : {}),
+    }),
   stopSubagents: (req: AgentStopSubagentsRequest) =>
     invoke<AgentStopSubagentsResponse>(IPC.invoke.agentStopSubagents, req),
   stop: (sessionId: string, turnId?: string) =>

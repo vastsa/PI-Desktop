@@ -53,8 +53,9 @@ pub const CAPTURE_MAX_BYTES: usize = SPILL_MAX_BYTES;
 pub const CAPTURE_MAX_LINES: usize = 200_000;
 pub const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 pub const MIN_BASH_TIMEOUT_MS: u64 = 1_000;
-pub const MAX_BASH_TIMEOUT_MS: u64 = 21_600_000;
+pub const MAX_BASH_TIMEOUT_MS: u64 = 86_400_000;
 pub const DEFAULT_BASH_TIMEOUT_MS: u64 = 60_000;
+pub const YIELDED_BASH_DEFAULT_TIMEOUT_MS: u64 = 1_800_000;
 const BASH_INITIAL_WAIT_MS: u64 = 10_000;
 pub const INTERNAL_TOOL_RUNNER_FLAG: &str = "--internal-tool-runner";
 // Windows inherits the parent process' Job Object unless the child is created
@@ -1000,7 +1001,7 @@ pub fn validate_timeout_ms(timeout_ms: Option<u64>) -> Result<(), (String, Strin
     Ok(())
 }
 
-fn validate_bash_timeout_ms(timeout_ms: u64) -> Result<(), (String, String)> {
+pub(crate) fn validate_bash_timeout_ms(timeout_ms: u64) -> Result<(), (String, String)> {
     validate_timeout_ms(Some(timeout_ms))?;
     if !(MIN_BASH_TIMEOUT_MS..=MAX_BASH_TIMEOUT_MS).contains(&timeout_ms) {
         return Err((
@@ -3284,7 +3285,7 @@ async fn run_foreground_bash(
     scratch: Option<PathBuf>,
     command: String,
     options: BashExecutionOptions,
-    timeout_ms: u64,
+    mut timeout_ms: u64,
     early: oneshot::Sender<Value>,
 ) -> Result<Value, (String, String)> {
     let SpawnedToolRunner {
@@ -3303,6 +3304,7 @@ async fn run_foreground_bash(
     let stderr_task = tokio::spawn(read_pipe(stderr, OutputStream::Stderr, chunk_tx.clone()));
     drop(chunk_tx);
 
+    let explicit_timeout = options.timeout_ms.is_some();
     let started_at = Instant::now();
     let timeout_future = tokio::time::sleep(Duration::from_millis(timeout_ms));
     tokio::pin!(timeout_future);
@@ -3331,7 +3333,7 @@ async fn run_foreground_bash(
                     Err(error) => break BashStop::LifecycleFailed(error),
                 }
             }
-            _ = wait_for_cancellation(&mut cancellation) => {
+            _ = wait_for_cancellation(&mut cancellation), if job.is_none() => {
                 match kill_and_reap(pid, &mut ownership, &mut control, &mut wait_task).await {
                     Ok(()) => break BashStop::Aborted,
                     Err(error) => break BashStop::LifecycleFailed(error),
@@ -3350,15 +3352,13 @@ async fn run_foreground_bash(
                 match crate::background_tasks::yielded::register_yielded_task(
                     state, &options.session_id, &command, &options.command_shell_id,
                     started_at, cancellation.as_ref(), [stdout.result(), stderr.result()],
+                    options.continuation_turn_id.as_deref(),
                 ).await {
-                    Ok(Some((task, stop_rx, mut result))) => {
-                        // The foreground result interpreter expects exitCode only on completion.
-                        if let Some(fields) = result.as_object_mut() {
-                            fields.remove("exitCode");
+                    Ok(Some((task, stop_rx, result))) => {
+                        if !explicit_timeout {
+                            timeout_ms = YIELDED_BASH_DEFAULT_TIMEOUT_MS;
+                            timeout_future.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(timeout_ms));
                         }
-                        result["backgroundTaskId"] = json!(task.id);
-                        result["commandShellId"] = json!(options.command_shell_id);
-                        result["message"] = json!("Bash is still running. Use TaskWait with its job reference before relying on the result.");
                         background_stop = Some(stop_rx);
                         job = Some(task);
                         notifier.finish();
