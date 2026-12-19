@@ -719,8 +719,8 @@ pub struct ToolsExecuteParams {
     pub file_batch_ticket: Option<String>,
     #[serde(rename = "mode")]
     pub _mode: String,
-    #[serde(default)]
     pub declared_risk: Option<String>,
+    pub ptc_binding: Option<String>,
     /// Permission scope of a subagent's tool call (ADR 0089): when present,
     /// the call resolves under this mode instead of the session's effective
     /// permission mode. `inherit` and absent behave identically.

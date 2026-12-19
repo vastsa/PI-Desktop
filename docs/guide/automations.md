@@ -51,11 +51,17 @@ Existing data stays readable; old cadence-only records do not start automaticall
 
 ## Manage tasks in a conversation
 
-In Agent mode, ask to create, list, update or delete scheduled tasks in the
+In Agent or [PTC](ptc.md) mode, ask to create, list, update or delete scheduled tasks in the
 conversation's project. For example: “Change the project review to 15:30.”
 The AI uses ScheduledTaskList/Create/Update/Delete through the normal tool
 permission pipeline; Ask mode requests approval for mutations. Plan/Goal
 cannot use these tools. Tasks from another project are not visible or writable.
+
+The conversation manages the schedule, not the task's execution mode. For
+example, asking PTC to “List this project's tasks and pause the nightly review”
+does not change how that review runs. New tasks default to Agent. Only tasks
+explicitly saved with PTC use scripts for ordinary work, both on **Run now**
+and when due. Neither the task form nor the conversation tools select that mode.
 
 An exact time set by AI appears as Custom in the form. Editing the name or
 prompt preserves it; selecting a period explicitly replaces it with that

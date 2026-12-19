@@ -304,7 +304,7 @@ const CORE_TOOL_SPECS = [
     objectSchema({
       title: stringSchema(),
       projectPath: stringSchema(),
-      mode: { type: "string", enum: ["agent", "plan", "goal"] },
+      mode: { type: "string", enum: ["agent", "ptc", "plan", "goal"] },
       providerId: stringSchema(),
       modelId: stringSchema(),
       thinkingLevel: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
@@ -350,7 +350,7 @@ const CORE_TOOL_SPECS = [
     "Configure a session for its next turn, including permission mode. Set confirm=true; this can enable Auto tool approval.",
     objectSchema({
       id: stringSchema("Session id."),
-      mode: { type: "string", enum: ["agent", "plan", "goal"] },
+      mode: { type: "string", enum: ["agent", "ptc", "plan", "goal"] },
       providerId: stringSchema(),
       modelId: stringSchema(),
       thinkingLevel: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },

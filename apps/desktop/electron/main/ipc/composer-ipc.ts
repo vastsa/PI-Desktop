@@ -30,7 +30,7 @@ export type ComposerIpcDependencies = {
    * so a same-named skill from another mode, a plugin or the global catalog is a
    * different entry and a disabled or moved one is simply absent.
    */
-  modeSkills?: (mode: string) => Promise<Array<{
+  modeSkills?: (mode: string, sessionId?: string) => Promise<Array<{
     id: string;
     name: string;
     description?: string;
@@ -56,6 +56,8 @@ export type ComposerCommandOptions = {
   mode?: string;
   /** A user Skill catalog the caller already holds, used instead of reading a fresh one. */
   userSkills?: ReadonlyArray<Pick<UserSkillRecord, "id" | "name" | "description">>;
+  /** Session whose saved PTC resources scope the mode-private Skills. */
+  sessionId?: string;
 };
 
 /** Where a running turn's user Skills come from (ADR remote-project-skills). */
@@ -89,9 +91,9 @@ export function createComposerCommandService({
    * nothing: the menu is a convenience here, and the send-time resolver refuses
    * the stale id on its own (`loadModeSkillDocument`), so hiding is enough.
    */
-  const loadModeSkillCommands = async (mode: string | undefined): Promise<ComposerCommand[]> => {
+  const loadModeSkillCommands = async (mode: string | undefined, sessionId?: string): Promise<ComposerCommand[]> => {
     if (!mode) return [];
-    const skills = await modeSkills?.(mode).catch(() => []);
+    const skills = await modeSkills?.(mode, sessionId).catch(() => []);
     return (skills ?? []).flatMap((skill) => skill.id
       ? [{
           name: `skill:${skill.id}`,
@@ -105,7 +107,7 @@ export function createComposerCommandService({
   const loadComposerSkillCommands = async (
     root: string | null,
     remoteProjectPath: string | undefined,
-    { remote = false, remoteWorkspace, mode, userSkills: snapshot }: ComposerCommandOptions,
+    { remote = false, remoteWorkspace, mode, sessionId, userSkills: snapshot }: ComposerCommandOptions,
   ): Promise<ComposerCommand[]> => {
     const builtins = builtinSkills({
       workspacePath: root,
@@ -142,7 +144,7 @@ export function createComposerCommandService({
     });
     // Mode-private entries come last and carry a mode-scoped id, so they never
     // collide with a builtin, plugin or global skill of the same local name.
-    return [...entries, ...(await loadModeSkillCommands(mode))];
+    return [...entries, ...(await loadModeSkillCommands(mode, sessionId))];
   };
 
   const buildComposerCommands = async (
@@ -309,8 +311,9 @@ export function registerComposerIpc({
     // the window workspace the send path also expands templates against.
     const root = isRemoteProjectSession(session) ? composerProject(session) : await optionalWorkspaceRoot();
     const mode = typeof query?.mode === "string" && query.mode ? query.mode : undefined;
+    const sessionId = mode === "ptc" && typeof query?.sessionId === "string" ? query.sessionId : undefined;
     return {
-      commands: await service.buildComposerCommands(root, { mode, remoteWorkspace: session?.remoteWorkspace }),
+      commands: await service.buildComposerCommands(root, { mode, sessionId, remoteWorkspace: session?.remoteWorkspace }),
     };
   });
   return service;

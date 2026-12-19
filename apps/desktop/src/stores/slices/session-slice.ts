@@ -1,3 +1,4 @@
+import { configureSessionModel } from "../runtime/session-model-selection";
 import i18n from "i18next";
 import type {
   Mode,
@@ -189,7 +190,7 @@ export function createSessionSlice({
   const refreshSessionList = createRefreshCoordinator(async () => {
     const result = await api.listSessions();
     set((state) => {
-      const sessions = reconcileSessionList(result.sessions, state);
+      const sessions = reconcileSessionList(result.sessions, state, runtime);
       return sessions === state.sessions ? state : { sessions };
     });
     if (get().settings?.sessionAutoArchiveDays) get().scanSessionAutoArchive({ runningSessionIds: result.runningSessionIds });
@@ -874,32 +875,46 @@ export function createSessionSlice({
       }
     },
 
-    configureActiveSession: async (config) => {
-      const sessionId = get().activeSessionId;
+    configureActiveSession: async (config, targetSessionId) => {
+      const sessionId = targetSessionId === undefined ? get().activeSessionId : targetSessionId;
       if (!sessionId) {
         set((state) => ({
           draftConfiguration: {
             mode: config.mode,
             thinkingLevel: config.thinkingLevel,
-            providerId:
-              config.providerId ?? state.draftConfiguration?.providerId,
+            providerId: config.providerId ?? state.draftConfiguration?.providerId,
             modelId: config.modelId ?? state.draftConfiguration?.modelId,
-            permissionMode:
-              config.permissionMode ?? state.draftConfiguration?.permissionMode,
+            permissionMode: config.permissionMode ?? state.draftConfiguration?.permissionMode,
             fastMode: config.fastMode ?? state.draftConfiguration?.fastMode,
           },
         }));
         return;
       }
-      if (!sessionAllows(get().sessions.find((session) => session.id === sessionId), "canConfigureModel")) return;
+      const session = get().sessions.find((candidate) => candidate.id === sessionId);
+      if (!sessionAllows(session, "canConfigureModel")) return;
+      const changingMode = config.mode !== session?.mode;
+      if (changingMode && get().runningSessions[sessionId] && (session?.mode === "ptc" || config.mode === "ptc")) {
+        throw new Error(i18n.t("chat.ptcModeBusy"));
+      }
       if (get().pendingPlans[sessionId]?.status === "pending") return;
-      if (config.mode !== get().sessions.find((session) => session.id === sessionId)?.mode) {
+      // Only a running turn (or a save still settling) needs live delivery.
+      // An idle pin keeps the generic route that never resolves credentials.
+      if (
+        (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) &&
+        !changingMode && !isRemoteSession(session) &&
+        session.source !== "pi-native" && !sessionId.startsWith("native-pi:") &&
+        config.permissionMode === undefined && config.fastMode === undefined &&
+        config.providerId && config.modelId
+      ) {
+        await configureSessionModel({ get, set, runtime, flushPendingSessionConfiguration }, sessionId, {
+          providerId: config.providerId, modelId: config.modelId, thinkingLevel: config.thinkingLevel,
+        });
+        return;
+      }
+      if (changingMode) {
         runtime.sessionModeSelections.set(sessionId, (runtime.sessionModeSelections.get(sessionId) ?? 0) + 1);
       }
-      if (
-        get().runningSessions[sessionId] ||
-        runtime.sessionConfigurationFlushes.has(sessionId)
-      ) {
+      if (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) {
         runtime.pendingSessionConfigurations.set(
           sessionId,
           runtime.mergeSessionConfiguration(

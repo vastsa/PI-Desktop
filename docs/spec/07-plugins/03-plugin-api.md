@@ -696,6 +696,7 @@ sandbox (ADR 0211).
 type ToolExecContext = {
  sessionId: string
  turnId?: string
+ mode?: "agent" | "plan" | "goal"
  /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
  modelKey?: string
  thinkingLevel?: ThinkingLevel
@@ -706,6 +707,13 @@ type ToolExecContext = {
 
 `turnId` is populated for host-driven turns and matches the `turnId` of the
 corresponding `session:turnEnded` event (§5).
+
+`PluginToolExecContext.mode` is the Host-resolved plugin policy, not the
+Composer selection. Agent and built-in PTC both deliver `agent`; PTC changes
+how the call is made, not the plugin's privileges. A contract call gets `plan`
+or `goal`, including `plan` for a custom contract. A plugin cannot infer that
+a call was direct from `mode === "agent"`. Host approval, project scope and
+the plugin's own authorization checks still apply to every call.
 
 ### models (requires `models.list`)
 ```ts
@@ -1113,6 +1121,10 @@ Semantics:
   as `null`.
 - A missing or malformed `usage_json` yields zero cache/reasoning counters —
   never a partial row.
+- `providerId`/`modelId` name the model the turn was admitted with. Token
+  counters cover the whole turn, so a turn whose model was switched at a
+  request boundary (or that ran subagents on other models) still reports its
+  admission model; per-model shares are therefore approximate for such turns.
 
 ### session collaboration (requires `desktop.control`)
 

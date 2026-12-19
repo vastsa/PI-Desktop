@@ -37,6 +37,7 @@ import {
   parseModeTurnNotice,
 } from "./modes/mode-params.js";
 import {
+  acceptsCodemodePreference,
   isCommandShellOption,
   normalizeNetworkProxy,
   OAUTH_AUTH_KIND,
@@ -135,9 +136,7 @@ type RuntimeParams = {
   fastMode?: boolean;
   /** Opt-in TypeSafe classifier credential resolved by Electron main. */
   jevApiKey?: string;
-  /** Set by main only for Agent sessions with computer use switched on. */
   computerUseEnabled?: boolean;
-  /** Set by main only for Agent sessions with codemode switched on. */
   codemodeEnabled?: boolean;
   provider: RuntimeProviderConfig;
   commandShell: CommandShellOption;
@@ -272,7 +271,7 @@ async function runtimeFor(
     subagentModelKeys,
     jevApiKey: params.jevApiKey,
     computerUseEnabled: params.computerUseEnabled === true,
-    codemodeEnabled: params.codemodeEnabled === true,
+    codemodeEnabled: mode === "ptc" ? !modeDefinition?.legacyPtc : acceptsCodemodePreference(mode) && params.codemodeEnabled === true,
     projectInstructions: params.projectInstructions,
     customSystemPrompt: params.customSystemPrompt,
     projectMemory: params.projectMemory,
@@ -361,6 +360,9 @@ async function runtimeFor(
         ? params.visualizationsDir
         : undefined,
     onEvent: (envelope: AgentEventEnvelope) => notify("agent.event", envelope),
+    onModelBindings: (providerIds, target) => {
+      if (target) notify("agent.modelBindings", { sessionId, providerIds, ...target });
+    },
     onDiagnostic: (diagnostic) => notify("agent.diagnostic", diagnostic),
   });
   runtimes.set(sessionId, runtime);
@@ -509,6 +511,15 @@ async function handle(method: string, params: any): Promise<unknown> {
         for (const runtime of runtimes.values()) runtime.invalidateCacheWarming(params.providerId);
       }
       return { ok: true };
+    }
+    case "agent.configureModel": {
+      const runtime = runtimes.get(String(params?.sessionId ?? ""));
+      if (!runtime || !params?.provider || typeof params.turnId !== "string") {
+        throw new Error("Active Desktop runtime and model binding required");
+      }
+      return runtime.queueModelSelection({ turnId: params.turnId, version: params.version,
+        provider: withVendorAuth(runtime.sessionId, params.provider),
+        thinkingLevel: normalizeThinkingLevel(params.thinkingLevel), fastMode: params.fastMode === true });
     }
     case "agent.prompt": {
       const sessionId = String(params.sessionId);

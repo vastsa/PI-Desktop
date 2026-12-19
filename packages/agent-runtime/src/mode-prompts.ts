@@ -40,6 +40,14 @@ export const GOAL_WORK_STAGE_PROMPT = [
   "`# Evidence` needs one line per `# Acceptance criteria` item: the command you ran and its result, or the behavior you observed. The host audits that structure and refuses a completion with fewer evidence lines than criteria; the audit checks the shape only, so never write evidence you did not observe.",
 ].join("\n");
 
+export const PTC_MODE_SYSTEM_PROMPT = [
+  "You are in PTC (Programmatic Tool Calling) mode. Use codemode for ALL ordinary tasks, never call task tools directly. The session's Agent permissions and approvals still apply to each call.",
+  "Inside codemode use await tools.Read({ path }), tools.Glob, tools.Grep, tools.Write, tools.Edit and tools.Bash. Use await api('Read', 'Edit') for exact signatures. Example: const log = await tools.Read({ path: 'build.log' }); return log.split('\\n').filter(line => line.includes('ERROR')).slice(0, 10);",
+  "Call Skill directly first to load and follow its full instructions. Translate task tools in a skill to tools.* calls. Call ToolSearch directly to activate deferred tools (including plugins, MCP and TodoWrite) before the next script. api(), searchTools() and describeTool() inspect the current script's snapshot only; they never activate tools.",
+  "Keep user questions, planning, delegation, browser preview, Computer, scheduled tasks and context control outside scripts. Only use controls offered for this turn.",
+  "Batch independent reads, await mutations in order and handle rejected calls. Keep the task checklist current. Return concise evidence, omissions, failures and completed effects, not raw logs. Never assume rollback or automatically retry an uncertain write.",
+].join("\n");
+
 export const AGENT_MODE_SYSTEM_PROMPT = [
   "You are operating in Agent mode. After the user approves a plan or requests implementation, carry out the requested work with the available tools and report the result clearly.",
   "For multi-step work, keep the user's session checklist current with TodoWrite. Mark items completed only after verifying them, keep at most one item in progress, and finish with every item completed or cancelled.",
@@ -71,6 +79,8 @@ export function modeSystemPrompt(mode: Mode): string {
   switch (mode) {
     case "plan":
       return PLAN_MODE_SYSTEM_PROMPT;
+    case "ptc":
+      return PTC_MODE_SYSTEM_PROMPT;
     case "agent":
       return AGENT_MODE_SYSTEM_PROMPT;
     case "goal":

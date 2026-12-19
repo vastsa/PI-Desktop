@@ -52,7 +52,7 @@ function run(overrides = {}) {
   };
 }
 
-function fixture({ open = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition } = {}) {
+function fixture({ open = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition, ptcSnapshot } = {}) {
   const calls = [];
   const continuations = [];
   const aborts = [];
@@ -60,10 +60,10 @@ function fixture({ open = null, claim, settle = { run: null, continue: false }, 
   const host = {
     async call(method, params) {
       calls.push({ method, params });
-      if (method === "modes.get") return { run: open };
+      if (method === "modes.get") return { run: open, ...(params.includePtcSnapshot && ptcSnapshot ? { ptcSnapshot } : {}) };
 
       if (method === "modes.start" || method === "modes.claimTurn") {
-        const answer = claim ?? { claimed: true, run: run({ activeTurnId: params.turnId }), enteredStage: method === "modes.start", definition: staged };
+        const answer = claim ?? { claimed: true, run: run({ activeTurnId: params.turnId }), enteredStage: method === "modes.start", definition: { ...staged, returnTo: featureReturnTo } };
         return answer.run?.modeId === "goal" ? { ...answer, goalAcceptance: "Tests pass", goalAcceptanceRevision: 2 } : answer;
       }
       if (method === "modes.startGoal") return { claimed: true, run: run({ modeId: "goal", activeTurnId: params.turnId }), enteredStage: true, definition: params.modeSnapshot };
@@ -179,6 +179,30 @@ test("an open run keeps its snapshot when its catalog definition is removed or m
     assert.equal(prepared.modeTurn.runId, "run1");
     assert.deepEqual(calls.map(call => call.method), ["modes.get", "modes.claimTurn"]);
   }
+});
+
+test("a saved ptc session uses its original policy and claims any existing stage before a user turn", async () => {
+  const input = { sessionId: "s1", turnId: "t2", sessionMode: "ptc", content: "more", origin: "user" };
+  const snapshot = { ...staged, id: "ptc" };
+  const open = run({ modeId: "ptc" });
+  const claim = { claimed: true, run: open, enteredStage: false, definition: snapshot };
+  const resumed = fixture({ open, claim, ptcSnapshot: snapshot });
+  const prepared = await resumed.coordinator.prepareTurn(input);
+  assert.equal(prepared?.modeTurn?.runId, open.id);
+  assert.deepEqual(prepared.definition, { ...snapshot, legacyPtc: true });
+  const simple = { ...snapshot, permission: "contract", stages: [] };
+  const saved = fixture({ ptcSnapshot: simple });
+  assert.deepEqual(await saved.coordinator.prepareTurn(input), { definition: { ...simple, legacyPtc: true } });
+  const starting = fixture({ ptcSnapshot: snapshot, claim });
+  assert.equal((await starting.coordinator.prepareTurn(input)).definition.legacyPtc, true);
+  assert.equal(starting.calls[1].method, "modes.start");
+  const invalid = fixture({ ptcSnapshot: { ...simple, id: "agent" } });
+  await assert.rejects(invalid.coordinator.prepareTurn(input), { errorCode: "MODE_SNAPSHOT_INVALID" });
+  const fresh = fixture();
+  assert.equal(await fresh.coordinator.prepareTurn(input), undefined);
+  assert.equal(fresh.coordinator.claimedTurns().size, 0);
+  const refused = fixture({ open, ptcSnapshot: snapshot, claim: { claimed: false, run: open } });
+  await assert.rejects(refused.coordinator.prepareTurn(input), { errorCode: "MODE_CLAIM_REJECTED" });
 });
 
 test("a rejected claim runs a user turn plainly but refuses a continuation", async () => {
@@ -322,13 +346,54 @@ test("a saved Agent prompt override reaches sidecar validation and restore remov
   }
 });
 
+test("PTC never edits or resets a pre-upgrade mode, including a bundle shadowing mode.md", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-ptc-mode-upgrade-"));
+  try {
+    const catalog = createModeCatalogService({ dir });
+    const shipped = await catalog.read("ptc");
+    const folder = join(dir, "ptc");
+    await mkdir(folder);
+    const legacy = "---\nname: ptc\npermission: agent\n---\nLegacy instructions.";
+    const manifest = "name: ptc\npromptFile: prompt.md\n";
+    const bundle = { source: `builtinOverride: ptc\n${manifest}`, prompt: "New instructions.", agents: {} };
+    await writeFile(join(folder, "mode.md"), legacy);
+    for (const file of ["mode.md", "mode.yaml"]) {
+      if (file === "mode.yaml") {
+        await writeFile(join(folder, file), manifest);
+        await writeFile(join(folder, "prompt.md"), "Old instructions.");
+      }
+      const state = await catalog.refresh();
+      assert.equal(state.modes.find(mode => mode.reserved)?.filePath, join(folder, file));
+      assert.equal((await catalog.definition("ptc")).source, "builtin");
+      await assert.rejects(catalog.read("ptc"), /rename/i);
+      await assert.rejects(catalog.write("ptc", shipped.source), /rename/i);
+      await assert.rejects(catalog.writeBundle("ptc", bundle), /rename/i);
+      await assert.rejects(catalog.remove("ptc"), /rename/i);
+      assert.equal(await readFile(join(folder, "mode.md"), "utf8"), legacy);
+    }
+    assert.equal(await readFile(join(folder, "mode.yaml"), "utf8"), manifest);
+    assert.equal(await readFile(join(folder, "prompt.md"), "utf8"), "Old instructions.");
+    await rm(folder, { recursive: true });
+    await catalog.write("ptc", `${shipped.source}\nAdded instructions.`);
+    assert.match((await catalog.definition("ptc")).prompt, /Added instructions/);
+    await catalog.remove("ptc");
+    await assert.rejects(catalog.writeBundle("ptc", { ...bundle, source: manifest }), /builtinOverride/);
+    await catalog.writeBundle("ptc", bundle);
+    assert.equal((await catalog.definition("ptc")).prompt, bundle.prompt);
+    await catalog.remove("ptc");
+    assert.deepEqual(await catalog.read("ptc"), shipped);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("the catalog reads, validates, writes and deletes user modes in its own directory", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-modes-"));
   try {
     const changes = [];
     const catalog = createModeCatalogService({ dir, onChanged: (next) => changes.push(next) });
     const initial = await catalog.catalog();
-    assert.deepEqual(initial.modes.slice(0, 3).map((mode) => mode.id), ["agent", "plan", "goal"]);
+    assert.deepEqual(initial.modes.slice(0, 4).map((mode) => mode.id), ["agent", "ptc", "plan", "goal"]);
     assert.equal(initial.directory, dir);
 
     const source = "---\nname: review\nlabel: Review\npermission: contract\n---\nReview only.\n";
@@ -407,6 +472,17 @@ test("an open run or a settled session asks the Host nothing more (#2204)", asyn
   const settled = fixture();
   assert.equal(await settled.coordinator.settleReturn("s1", run({ state: "finished" })), false);
   assert.equal(settled.calls.length, 1);
+});
+
+test("remove uses the claimed return target even when the source file now points at builtin PTC", async () => {
+  const { coordinator, notices } = fixture({
+    open: run(), featureReturnTo: "ptc",
+    claim: { claimed: true, run: run({ activeTurnId: "t1" }), definition: { ...staged, returnTo: "plan" } },
+    settle: { run: run({ state: "stopped", revision: 4, finishedAt: "t" }), continue: false },
+  });
+  await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });
+  await coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "remove" });
+  assert.deepEqual(notices, [{ sessionId: "s1", turnId: "t1", runId: "run1", action: "release", mode: "plan" }]);
 });
 
 test("remove releases the turn to agent when the return mode was deleted (#2204)", async () => {

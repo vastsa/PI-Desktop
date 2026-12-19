@@ -17,6 +17,7 @@
 
 import {
   BUILTIN_MODE_IDS,
+  isAgentLikeMode,
   MODE_LIMITS,
   parseModeDefinition,
   type ModeCatalogEntry,
@@ -36,6 +37,7 @@ import {
   GOAL_MODE_SYSTEM_PROMPT,
   GOAL_WORK_STAGE_PROMPT,
   PLAN_MODE_SYSTEM_PROMPT,
+  PTC_MODE_SYSTEM_PROMPT,
 } from "./mode-prompts.js";
 
 /** User modes beyond this many are reported, not loaded. */
@@ -102,6 +104,16 @@ permission: agent
 ---
 
 ${AGENT_MODE_SYSTEM_PROMPT}
+`,
+  ptc: `---
+name: ptc
+builtinOverride: ptc
+label: PTC
+description: Run task tools through sandboxed JavaScript with Agent permissions
+permission: agent
+---
+
+${PTC_MODE_SYSTEM_PROMPT}
 `,
   plan: `---
 name: plan
@@ -255,6 +267,15 @@ export function modeDocumentPath(document: UserModeDocument): string {
   return document.bundle?.filePath ?? document.filePath;
 }
 
+function isExplicitPtcOverride(document: UserModeDocument): boolean {
+  const split = document.bundle ? undefined : splitModeDocument(document.source);
+  const header = document.bundle ? document.bundle.source : split?.ok ? split.frontmatter : undefined;
+  if (!header) return false;
+  const parsed = parseStrictModeYaml(header);
+  return parsed.ok && typeof parsed.value === "object" && parsed.value !== null &&
+    "builtinOverride" in parsed.value && parsed.value.builtinOverride === "ptc";
+}
+
 /**
  * What an override must keep from its builtin. Agent and Plan stay simple
  * modes at their permission level, and Goal stays a staged mode that returns
@@ -269,7 +290,7 @@ export function builtinOverrideProblems(id: string, definition: ModeDefinition):
     if (definition.returnTo !== "agent") errors.push(`returnTo: the builtin "goal" mode must return to "agent"`);
     return errors;
   }
-  const permission = id === "agent" ? "agent" : "contract";
+  const permission = isAgentLikeMode(id) ? "agent" : "contract";
   if (definition.stages.length > 0) errors.push(`stages: the builtin "${id}" mode cannot declare stages`);
   if (definition.permission !== permission) errors.push(`permission: the builtin "${id}" mode must keep "${permission}"`);
   return errors;
@@ -323,6 +344,16 @@ export function loadModeDefinitions(options: { userDocuments: readonly UserModeD
   for (const document of options.userDocuments) {
     const { dirName } = document;
     const filePath = modeDocumentPath(document);
+    if (dirName === "ptc" && !isExplicitPtcOverride(document)) {
+      userCatalog.push(unavailableEntry(dirName, filePath, { reserved: true }));
+      diagnostics.push({
+        modeId: dirName,
+        filePath,
+        errors: ['The "ptc" id is now reserved. Rename the folder and its name field to keep the custom mode.'],
+        warnings: [],
+      });
+      continue;
+    }
     if (isBuiltinModeId(dirName)) {
       applyBuiltinOverride(builtins.get(dirName), document, diagnostics);
       continue;

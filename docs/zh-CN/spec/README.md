@@ -11,10 +11,10 @@
 > 堆栈：Electron + **Rust 主机核心** + pi Agent 线束 + 用户可安装的插件
 
 基线是一个冻结的决策工件，而不是每个的完整列表
-当前应用程序中的功能。当前的实现添加了 Goal 合约，
+当前应用程序中的功能。当前的实现添加了 PTC 和分阶段运行的 Goal，
 独立 MCP/Skills/Subagents、插件市场和启动器流程、会话
 导入、计划任务和下一轮输入框配置。主机线材
-协议为 v11；存储架构为 v15（见 `00-baseline.md`）。
+协议为 v11；存储架构为 [v40](/spec/03-runtime/04-data-storage)。
 
 ## 快速进入
 
@@ -87,14 +87,14 @@ docs/spec/
 4. Node sidecar 中的 pi 代理引擎
 5. 主机 RPC = stdio JSON-RPC NDJSON
 6. SQLite 仅由 Rust 拥有
-7. 默认模式=Agent；操作选择器 = Agent | Plan | Goal。 Plan 和 Goal
-   是相同 Agent 的合约状态，并且不是严格的只读安全性
-   配置文件，因为 Bash 遵循所选的权限模式
+7. 默认模式为 Agent；内置模式为 Agent | PTC | Plan | Goal。
+   Agent 和 [PTC](/adr/ptc-mode) 共用 Agent 工具权限策略，PTC 通过脚本执行普通任务。
+   Plan 使用合约策略，提交计划后等待审批。用户选择 Goal 后启动分阶段任务，权限由当前阶段决定。
 8. SubmitPlan 将精确的 Markdown 字节写入新的主机拥有的
    `.pi/plan/*.md`神器； title/question 保持结构化
    `plan_approvals`，批准打开工件，仅限 approve/reject，并且
    `PLAN_APPROVAL_TIMEOUT` 在 30 绝对分钟后过期
-9. 协议 v11 和存储架构 v15 对 Plan/Goal 检查点、
+9. 协议 v11 和存储架构 v40 对 Plan/Goal 检查点、
    `plan_approvals` 执行字段、启动中断和外壳身份具有权威性。
    v11 撤回 v10 添加的 A2A 方法域。
 10、本地权限确认无自动截止时间；Bash 超时默认 60 秒

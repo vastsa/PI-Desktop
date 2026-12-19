@@ -267,15 +267,15 @@ pub(crate) fn migrate_and_validate_top_level_mode(
     let Some(item) = object.get_mut(key) else {
         return Ok(());
     };
-    let mode = item
-        .as_str()
-        .ok_or_else(|| anyhow!("{context}.{key} must be the string 'agent', 'plan' or 'goal'"))?;
+    let mode = item.as_str().ok_or_else(|| {
+        anyhow!("{context}.{key} must be the string 'agent', 'ptc', 'plan' or 'goal'")
+    })?;
     match mode {
         "chat" => *item = Value::String("plan".into()),
-        "agent" | "plan" | "goal" => {}
+        value if crate::sessions::is_builtin_mode(value) => {}
         other => {
             return Err(anyhow!(
-                "{context}.{key} has invalid mode '{other}'; expected 'agent', 'plan' or 'goal'"
+                "{context}.{key} has invalid mode '{other}'; expected 'agent', 'ptc', 'plan' or 'goal'"
             ));
         }
     }
@@ -286,7 +286,7 @@ pub(crate) fn validate_session_modes(tx: &rusqlite::Transaction<'_>) -> Result<(
     let invalid: Option<(String, String)> = tx
         .query_row(
             "SELECT id, mode FROM sessions
-             WHERE mode NOT IN ('agent', 'plan', 'goal')
+             WHERE mode NOT IN ('agent', 'ptc', 'plan', 'goal')
              LIMIT 1",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -294,7 +294,7 @@ pub(crate) fn validate_session_modes(tx: &rusqlite::Transaction<'_>) -> Result<(
         .optional()?;
     if let Some((id, mode)) = invalid {
         return Err(anyhow!(
-            "session '{id}' has invalid mode '{mode}'; expected 'agent', 'plan' or 'goal'"
+            "session '{id}' has invalid mode '{mode}'; expected 'agent', 'ptc', 'plan' or 'goal'"
         ));
     }
     Ok(())

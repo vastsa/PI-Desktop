@@ -415,6 +415,10 @@ export type PluginUsageTurn = {
   sessionId: string;
   sessionTitle: string | null;
   projectId: number | null;
+  /**
+   * Model the turn was admitted with. Counters cover the whole turn, which may
+   * include requests after a mid-turn model switch or subagents on other models.
+   */
   providerId: string | null;
   modelId: string | null;
   startedAt: number;
@@ -935,7 +939,6 @@ export type PluginTool = {
 export type PluginToolExecContext = {
   sessionId?: string;
   turnId?: string;
-  /** Durable session operating mode. Host-core is authoritative (ADR 0211). */
   mode?: "agent" | "plan" | "goal";
   /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
   modelKey?: string;

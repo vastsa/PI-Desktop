@@ -39,12 +39,12 @@ const PREWARM_MAX_ATTEMPTS = 10;
  * (issue #2544 §3: the stale selection can never be offered again).
  */
 type CommandTarget = { sessionId?: string; remote: boolean };
-type CommandCache = { key: string; mode: string; at: number; commands: ComposerCommand[] };
+type CommandCache = { key: string; at: number; commands: ComposerCommand[] };
 
 let cache: CommandCache | null = null;
 
-export function cachedSkillTitle(key: string, mode: string, skillId: string): string | undefined {
-  if (cache?.key !== key || cache.mode !== mode) return undefined;
+export function cachedSkillTitle(key: string, mode: string, skillId: string, sessionId?: string): string | undefined {
+  if (cache?.key !== cacheKey(key, mode, sessionId)) return undefined;
   return cache.commands.find(command => command.kind === "skill" && command.skillId === skillId)?.title;
 }
 
@@ -52,7 +52,8 @@ let inFlight: { key: string; promise: Promise<ComposerCommand[]> } | null = null
 /** Read order of the last cache write, so a late answer cannot win. */
 let cacheWriteSeq = 0;
 
-const cacheKey = (key: string, mode: string): string => (mode ? `${key}\u0000${mode}` : key);
+const cacheKey = (key: string, mode: string, sessionId?: string): string =>
+  JSON.stringify([key, mode, mode === "ptc" ? sessionId : undefined]);
 
 /**
  * The warm list for `key`, or `null` when the cache is cold, holds another
@@ -63,8 +64,9 @@ export function readComposerCommandsCache(
   key: string,
   now = Date.now(),
   mode = "",
+  sessionId?: string,
 ): ComposerCommand[] | null {
-  if (!cache || cache.key !== key || cache.mode !== mode || now - cache.at >= SOURCE_TTL_MS) {
+  if (!cache || cache.key !== cacheKey(key, mode, sessionId) || now - cache.at >= SOURCE_TTL_MS) {
     return null;
   }
   return cache.commands;
@@ -79,9 +81,10 @@ export function readComposerCommandsCache(
 export function fetchComposerCommands(key: string, mode = "", target?: CommandTarget): Promise<ComposerCommand[]> {
   // A remote Host can disconnect, reconnect or change its catalog without a
   // renderer event. Share overlapping requests only, never a settled result.
-  const cached = target?.remote ? null : readComposerCommandsCache(key, Date.now(), mode);
+  const cached = target?.remote ? null : readComposerCommandsCache(key, Date.now(), mode, target?.sessionId);
   if (cached) return Promise.resolve(cached);
-  const identity = JSON.stringify([cacheKey(key, mode), target?.sessionId, target?.remote]);
+  const entry = cacheKey(key, mode, target?.sessionId);
+  const identity = JSON.stringify([entry, target?.sessionId, target?.remote]);
   if (inFlight && inFlight.key === identity) return inFlight.promise;
   const seq = ++cacheWriteSeq;
   const tracked = api
@@ -90,7 +93,7 @@ export function fetchComposerCommands(key: string, mode = "", target?: CommandTa
       // A read that started later owns the cache: a late answer for a previous
       // workspace or mode must not re-cold the current one.
       if (!target?.remote && cacheWriteSeq === seq) {
-        cache = { key, mode, at: Date.now(), commands: res.commands };
+        cache = { key: entry, at: Date.now(), commands: res.commands };
       }
       return res.commands;
     })
@@ -128,7 +131,7 @@ export function prewarmComposerCommands(key: string, mode = "", target?: Command
       timer = setTimeout(attempt, PREWARM_RETRY_MS);
     });
   };
-  if (!readComposerCommandsCache(key, Date.now(), mode)) attempt();
+  if (!readComposerCommandsCache(key, Date.now(), mode, target?.sessionId)) attempt();
   return () => {
     cancelled = true;
     if (timer !== null) clearTimeout(timer);

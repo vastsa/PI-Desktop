@@ -17,11 +17,13 @@ mod history_mutations;
 pub use history_mutations::{
     activate_message_revision_canonical, delete_message, retract_pending_prompt, running_turn,
 };
+mod model_configuration;
 mod model_system;
+pub use model_configuration::configure_model;
 mod usage;
 pub use usage::{record_usage, session_usage_cost};
 
-pub const MODES: [&str; 3] = ["plan", "goal", "agent"];
+pub const MODES: [&str; 4] = ["agent", "ptc", "plan", "goal"];
 
 /// Maximum number of Unicode scalar values accepted for a user-defined title.
 pub const MAX_SESSION_TITLE_CHARS: usize = 80;
@@ -52,12 +54,10 @@ pub fn normalize_mode(mode: Option<&str>) -> String {
     }
 }
 
-/// Builtin-only normalization for surfaces that never carry a custom mode
-/// (scheduled tasks): unknown ids read as `agent`.
 pub fn normalize_builtin_mode(mode: Option<&str>) -> String {
     match mode {
-        Some("plan") | Some("chat") => "plan".into(),
-        Some("goal") => "goal".into(),
+        Some("chat") => "plan".into(),
+        Some(id) if is_builtin_mode(id) => id.into(),
         _ => "agent".into(),
     }
 }
@@ -71,9 +71,9 @@ pub fn is_builtin_mode(mode: &str) -> bool {
     MODES.contains(&mode)
 }
 
-/// Plan and Goal negotiate a contract before executing (D198), so they share one
-/// tool allowlist and one hard deny. Agent is the only executing mode. This
-/// names the builtin modes only; authorization uses `tool_policy`.
+pub fn is_agent_like_mode(mode: &str) -> bool {
+    matches!(mode, "agent" | "ptc")
+}
 pub fn is_contract_mode(mode: &str) -> bool {
     matches!(mode, "plan" | "goal")
 }

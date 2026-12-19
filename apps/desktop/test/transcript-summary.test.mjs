@@ -9,6 +9,7 @@ const {
   buildTranscriptEntries,
 } = await import("../src/lib/assistant-turns.ts");
 const { getAssistantTurnSummary, getAssistantTurnContent, messageContentFacts, reuseReferences } = await import("../src/lib/transcript-summary.ts");
+const { summarizeModelCalls } = await import("@pi-desktop/shared");
 const { processContainsMessage, projectTurnProcess } = await import("../src/lib/turn-process.ts");
 const { activitySummary, visibleActivityItems } = await import("../src/lib/activity-summary.ts");
 const { cachedActivitySummary, cachedVisibleActivityItems, cachedVisibleProcessSteps, activityTimingInputs } = await import("../src/lib/transcript-activity-summary.ts");
@@ -118,6 +119,411 @@ test("tail text updates do not read historical assistant content", () => {
   assert.equal(reads, 0);
   assert.equal(getAssistantTurnContent(second), [...old.map((_, index) => `progress ${index}`), "ab"].join("\n\n"));
   assert.equal(reads, 0, "copy uses cached per-message text");
+});
+
+test("thinking-only intermediate replies keep their usage in the turn totals", () => {
+  const call = (reason, outputTokens) => ({
+    operationId: `op-${outputTokens}`,
+    aggregation: "operation",
+    inputTokens: 10,
+    outputTokens,
+    totalTokens: 10 + outputTokens,
+    modelCall: { durationMs: 1000, firstTokenMs: 100, stopReason: reason },
+  });
+  const { entries } = buildTranscriptEntries([
+    message("user", "Investigate", { role: "user" }),
+    message("step-1", "", { thinking: "Look first", usage: call("toolUse", 1), status: "complete", responseDurationMs: 1000, responseOutputTokens: 1 }),
+    message("call-1", "", { role: "tool", toolName: "Read", toolCallId: "c1" }),
+    message("step-2", "", { thinking: "Look again", usage: call("toolUse", 2), status: "complete", responseDurationMs: 1000, responseOutputTokens: 2 }),
+    message("call-2", "", { role: "tool", toolName: "Read", toolCallId: "c2" }),
+    message("answer", "Done", { usage: call("stop", 3), status: "complete", responseDurationMs: 1000, responseOutputTokens: 3 }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  // Only the answer has prose; the two reasoning-only steps are activity rows.
+  assert.deepEqual(summary.messages.map((row) => row.id), ["answer"]);
+  assert.equal(summary.usage?.outputTokens, 6);
+  assert.equal(summary.usage?.inputTokens, 30);
+  assert.equal(summary.responseOutputTokens, 6);
+  assert.equal(summary.responseDurationMs, 3000);
+  assert.equal(assistantTurnUsage(turn)?.outputTokens, 6);
+  assert.equal(assistantTurnResponseOutputTokens(turn), 6);
+  assert.equal(assistantTurnResponseDuration(turn), 3000);
+  const calls = summarizeModelCalls(summary.usage);
+  assert.equal(calls?.count, 3);
+  assert.equal(calls?.complete, true);
+  assert.deepEqual(Object.fromEntries(calls.reasons), { toolUse: 2, stop: 1 });
+  assert.equal(calls.latency?.count, 3);
+  assert.equal(calls.latency?.earliest, 100);
+  assert.equal(summary.metaMessage?.id, "answer");
+});
+
+test("one assistant message spanning thinking and prose is counted once", () => {
+  const usage = { operationId: "op-1", aggregation: "operation", inputTokens: 4, outputTokens: 5, totalTokens: 9 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Answer", { role: "user" }),
+    message("reply", "Written", { thinking: "Reasoned", usage, status: "complete" }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 5);
+  assert.equal(summary.responseOutputTokens, 5);
+});
+
+test("a turn with only reasoning rows still exposes its turn meta", () => {
+  const usage = {
+    operationId: "op-only",
+    aggregation: "operation",
+    inputTokens: 3,
+    outputTokens: 4,
+    totalTokens: 7,
+    modelCall: { durationMs: 500, firstTokenMs: 120, stopReason: "stop" },
+  };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Think it over", { role: "user" }),
+    message("think-only", "", { thinking: "Reasoning", usage, modelId: "model-a", status: "complete" }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.deepEqual(summary.messages, []);
+  assert.equal(summary.metaMessage?.id, "think-only");
+  assert.equal(summary.latestUsageMessage?.id, "think-only");
+  assert.equal(summary.usage?.outputTokens, 4);
+});
+
+test("filtered placeholder-thinking replies still count in turn usage and timing (#2999)", () => {
+  const placeholder = "[reasoning not retained for this turn]";
+  const call = (id, reason, outputTokens, durationMs) => ({
+    operationId: id,
+    aggregation: "operation",
+    inputTokens: 100,
+    outputTokens,
+    totalTokens: 100 + outputTokens,
+    modelCall: { durationMs, firstTokenMs: 100, stopReason: reason },
+  });
+  const { entries, visible } = buildTranscriptEntries([
+    message("user", "Investigate", { role: "user" }),
+    message("hidden-1", "", {
+      thinking: placeholder,
+      modelId: "model-a",
+      usage: call("op-1", "toolUse", 331, 1234),
+      responseDurationMs: 1234,
+      status: "complete",
+    }),
+    message("call-1", "", { role: "tool", toolName: "Read", toolCallId: "c1" }),
+    message("hidden-2", "", {
+      thinking: placeholder,
+      modelId: "model-a",
+      usage: call("op-2", "toolUse", 169, 766),
+      responseDurationMs: 766,
+      status: "complete",
+    }),
+    message("call-2", "", { role: "tool", toolName: "Edit", toolCallId: "c2" }),
+    message("answer", "Done", {
+      modelId: "model-b",
+      usage: call("op-3", "stop", 50, 500),
+      responseDurationMs: 500,
+      status: "complete",
+    }),
+  ]);
+  assert.deepEqual(visible.map((row) => row.id), ["user", "call-1", "call-2", "answer"]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  assert.ok(turn);
+  assert.equal(JSON.stringify(turn.parts).includes("hidden-1"), false);
+  assert.equal(JSON.stringify(turn.parts).includes("hidden-2"), false);
+  const summary = getAssistantTurnSummary(turn);
+  assert.deepEqual(summary.messages.map((row) => row.id), ["answer"]);
+  assert.equal(summary.usage?.outputTokens, 550);
+  assert.equal(summary.usage?.inputTokens, 300);
+  assert.equal(summary.responseOutputTokens, 550);
+  assert.equal(summary.responseDurationMs, 2500);
+  assert.equal(assistantTurnUsage(turn)?.outputTokens, 550);
+  assert.equal(assistantTurnResponseOutputTokens(turn), 550);
+  assert.equal(assistantTurnResponseDuration(turn), 2500);
+  const calls = summarizeModelCalls(summary.usage);
+  assert.equal(calls?.count, 3);
+  assert.deepEqual(Object.fromEntries(calls.reasons), { toolUse: 2, stop: 1 });
+  assert.equal(summary.metaMessage?.id, "answer");
+  assert.equal(summary.latestUsageMessage?.id, "answer");
+});
+
+test("a turn with only filtered placeholder-thinking replies exposes turn meta and usage (#2999)", () => {
+  const placeholder = "[reasoning not retained for this turn]";
+  const usage = {
+    operationId: "op-hidden-only",
+    aggregation: "operation",
+    inputTokens: 40,
+    outputTokens: 331,
+    totalTokens: 371,
+    modelCall: { durationMs: 1234, firstTokenMs: 200, stopReason: "stop" },
+  };
+  const { entries, visible } = buildTranscriptEntries([
+    message("user", "Run silently", { role: "user" }),
+    message("hidden-only", "", {
+      thinking: placeholder,
+      modelId: "deepseek-v4.1-flash",
+      usage,
+      responseDurationMs: 1234,
+      status: "complete",
+    }),
+  ]);
+  assert.deepEqual(visible.map((row) => row.id), ["user"]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  assert.ok(turn);
+  assert.deepEqual(turn.parts, []);
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.metaMessage?.id, "hidden-only");
+  assert.equal(summary.latestUsageMessage?.id, "hidden-only");
+  assert.equal(summary.usage?.outputTokens, 331);
+  assert.equal(summary.responseDurationMs, 1234);
+  assert.equal(summary.responseOutputTokens, 331);
+});
+
+test("empty placeholder replies without usage or timing stay omitted (#2999)", () => {
+  const { entries, visible } = buildTranscriptEntries([
+    message("user", "Hello", { role: "user" }),
+    message("stub", "", {
+      thinking: "[reasoning not retained for this turn]",
+      modelId: "deepseek-v4.1-flash",
+      status: "streaming",
+    }),
+  ]);
+  assert.deepEqual(visible.map((row) => row.id), ["user"]);
+  assert.equal(entries.filter((candidate) => candidate.kind === "assistant-turn").length, 0);
+});
+
+test("hidden replies preserve stream order for latest meta, gate streaming, and exclude nested rows (#2999)", () => {
+  const placeholder = "[reasoning not retained for this turn]";
+  const usage = (id, outputTokens) => ({
+    operationId: id,
+    aggregation: "operation",
+    inputTokens: 10,
+    outputTokens,
+    totalTokens: 10 + outputTokens,
+  });
+  const { entries } = buildTranscriptEntries([
+    message("user", "Work", { role: "user" }),
+    message("answer", "First", {
+      modelId: "model-first",
+      usage: usage("op-1", 10),
+      responseDurationMs: 400,
+      status: "complete",
+    }),
+    message("tool", "", { role: "tool", toolName: "Read", toolCallId: "t1" }),
+    message("hidden-child", "", {
+      thinking: placeholder,
+      parentToolCallId: "t1",
+      usage: usage("op-child", 999),
+      responseDurationMs: 9999,
+      status: "complete",
+    }),
+    message("hidden-nested", "", {
+      thinking: placeholder,
+      nestedParentToolCallId: "t1",
+      usage: usage("op-nested", 888),
+      responseDurationMs: 8888,
+      status: "complete",
+    }),
+    message("hidden-trailing", "", {
+      thinking: placeholder,
+      modelId: "model-last",
+      usage: usage("op-2", 25),
+      responseDurationMs: 600,
+      status: "complete",
+    }),
+    message("hidden-streaming", "", {
+      thinking: placeholder,
+      usage: usage("op-live", 777),
+      responseDurationMs: 7777,
+      status: "streaming",
+    }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  assert.ok(turn);
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 35);
+  assert.equal(summary.responseDurationMs, 1000);
+  assert.equal(summary.responseOutputTokens, 35);
+  assert.equal(summary.streaming, true);
+  assert.equal(summary.metaMessage?.id, "hidden-streaming");
+  assert.equal(summary.latestUsageMessage?.id, "hidden-streaming");
+  // When only settled hidden rows exist, the trailing hidden row is the latest meta.
+  const settledOnly = buildTranscriptEntries([
+    message("user", "Work", { role: "user" }),
+    message("answer", "First", { modelId: "model-first", usage: usage("op-1", 10), status: "complete" }),
+    message("tool", "", { role: "tool", toolName: "Read", toolCallId: "t1" }),
+    message("hidden-trailing", "", {
+      thinking: placeholder,
+      modelId: "model-last",
+      usage: usage("op-2", 25),
+      status: "complete",
+    }),
+  ]).entries.find((candidate) => candidate.kind === "assistant-turn");
+  const settledSummary = getAssistantTurnSummary(settledOnly);
+  assert.equal(settledSummary.metaMessage?.id, "hidden-trailing");
+  assert.equal(settledSummary.latestUsageMessage?.id, "hidden-trailing");
+  // Summary cache invalidates when modelMessages changes even if parts stays identical.
+  const updatedHidden = {
+    ...settledOnly.modelMessages[1],
+    usage: usage("op-2", 40),
+  };
+  const updatedTurn = {
+    ...settledOnly,
+    modelMessages: [settledOnly.modelMessages[0], updatedHidden],
+  };
+  assert.equal(getAssistantTurnSummary({ ...settledOnly }), settledSummary);
+  assert.equal(getAssistantTurnSummary(updatedTurn).usage?.outputTokens, 50);
+  assert.equal(getAssistantTurnSummary(settledOnly).usage?.outputTokens, 35);
+});
+
+test("hosted search rounds count one message once and tool rows stay out of turn usage", () => {
+  const usage = { operationId: "op-search", aggregation: "operation", inputTokens: 5, outputTokens: 6, totalTokens: 11 };
+  const toolUsage = { operationId: "op-tool", aggregation: "operation", inputTokens: 900, outputTokens: 900, totalTokens: 1800 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Search", { role: "user" }),
+    message("search", "", {
+      hostedSearch: { rounds: [{ id: "a", status: "completed" }, { id: "b", status: "completed" }] },
+      usage, responseDurationMs: 400, status: "complete",
+    }),
+    message("tool", "", { role: "tool", toolName: "Bash", toolCallId: "t1", usage: toolUsage }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.activityItems.filter((item) => item.kind === "hostedSearch").length, 2);
+  assert.equal(summary.usage?.outputTokens, 6);
+  assert.equal(summary.usage?.inputTokens, 5);
+  assert.equal(summary.responseOutputTokens, 6);
+  assert.equal(summary.responseDurationMs, 400);
+});
+
+test("streaming reasoning-only rows stay out of the settled usage totals", () => {
+  const settled = { operationId: "op-done", aggregation: "operation", inputTokens: 2, outputTokens: 3, totalTokens: 5 };
+  const live = { operationId: "op-live", aggregation: "operation", inputTokens: 7, outputTokens: 8, totalTokens: 15 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Answer", { role: "user" }),
+    message("answer", "Done", { usage: settled, status: "complete", responseDurationMs: 1_000, responseOutputTokens: 3 }),
+    message("live", "", { thinking: "Still reasoning", usage: live, status: "streaming", responseDurationMs: 5_000, responseOutputTokens: 8 }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 3);
+  assert.equal(summary.responseOutputTokens, 3);
+  assert.equal(summary.responseDurationMs, 1_000);
+  assert.equal(assistantTurnUsage(turn)?.outputTokens, 3);
+  assert.equal(assistantTurnResponseOutputTokens(turn), 3);
+  assert.equal(assistantTurnResponseDuration(turn), 1_000);
+});
+
+test("an activity-only streaming reply marks the turn as streaming", () => {
+  const usage = { operationId: "op-live", aggregation: "operation", inputTokens: 1, outputTokens: 2, totalTokens: 3 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Go", { role: "user" }),
+    message("live", "", { thinking: "Still reasoning", usage, status: "streaming" }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.deepEqual(summary.messages, []);
+  assert.equal(summary.streaming, true);
+  assert.equal(summary.hasError, false);
+});
+
+test("an activity-only errored item marks the turn as errored", () => {
+  const errored = message("failed", "", {
+    thinking: "Tried", status: "error", error: { code: "INTERNAL", message: "offline" },
+  });
+  const turn = {
+    kind: "assistant-turn",
+    id: "turn",
+    parts: [{ kind: "activity", items: [{ kind: "thinking", message: errored }] }],
+  };
+  const summary = getAssistantTurnSummary(turn);
+  assert.deepEqual(summary.messages, []);
+  assert.equal(summary.hasError, true);
+});
+
+test("a settled aborted reasoning-only row still counts in the turn totals", () => {
+  const usage = { operationId: "op-aborted", aggregation: "operation", inputTokens: 2, outputTokens: 2, totalTokens: 4 };
+  const { entries } = buildTranscriptEntries([
+    message("user", "Stop midway", { role: "user" }),
+    message("stopped", "", { thinking: "Cut short", usage, status: "aborted", responseDurationMs: 900, responseOutputTokens: 2 }),
+  ]);
+  const turn = entries.find((candidate) => candidate.kind === "assistant-turn");
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 2);
+  assert.equal(summary.responseOutputTokens, 2);
+  assert.equal(summary.responseDurationMs, 900);
+});
+
+test("a replaced copy of the same message id is counted once", () => {
+  const usage = { operationId: "op-same", aggregation: "operation", inputTokens: 4, outputTokens: 5, totalTokens: 9 };
+  const original = message("same", "", { thinking: "Reasoned", usage, status: "complete", responseDurationMs: 700, responseOutputTokens: 5 });
+  const turn = {
+    kind: "assistant-turn",
+    id: "turn",
+    parts: [
+      { kind: "activity", items: [{ kind: "thinking", message: original }] },
+      { kind: "message", message: { ...original } },
+    ],
+  };
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 5);
+  assert.equal(summary.responseOutputTokens, 5);
+  assert.equal(summary.responseDurationMs, 700);
+  assert.equal(assistantTurnUsage(turn).outputTokens, 5);
+});
+
+test("delegate and nested usage stays out of the parent turn totals", () => {
+  const parentUsage = { operationId: "op-parent", aggregation: "operation", inputTokens: 2, outputTokens: 3, totalTokens: 5 };
+  const childUsage = { operationId: "op-child", aggregation: "operation", inputTokens: 90, outputTokens: 80, totalTokens: 170 };
+  const nestedUsage = { operationId: "op-nested", aggregation: "operation", inputTokens: 40, outputTokens: 30, totalTokens: 70 };
+  const turn = {
+    kind: "assistant-turn",
+    id: "turn",
+    parts: [
+      {
+        kind: "activity",
+        items: [{
+          kind: "tool",
+          message: message("task", "", { role: "tool", toolName: "Task", toolCallId: "t1" }),
+          delegate: {
+            items: [{
+              kind: "answer",
+              message: message("child", "delegated", { usage: childUsage, responseDurationMs: 2_000, responseOutputTokens: 80 }),
+            }],
+          },
+        }],
+      },
+      {
+        kind: "activity",
+        items: [{ kind: "thinking", message: message("step", "", { thinking: "Reason", usage: parentUsage, responseDurationMs: 500, responseOutputTokens: 3 }) }],
+      },
+      {
+        kind: "activity",
+        items: [{
+          kind: "thinking",
+          message: message("nested-think", "", {
+            thinking: "Nested", nestedParentToolCallId: "delegate", usage: nestedUsage, responseDurationMs: 700, responseOutputTokens: 30,
+          }),
+        }],
+      },
+      {
+        kind: "activity",
+        items: [{
+          kind: "tool",
+          message: message("script", "", { role: "tool", toolName: "codemode", toolCallId: "t2" }),
+          nested: [message("nested-reply", "", { usage: nestedUsage })],
+        }],
+      },
+    ],
+  };
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summary.usage?.outputTokens, 3);
+  assert.equal(summary.usage?.inputTokens, 2);
+  assert.equal(summary.responseOutputTokens, 3);
+  assert.equal(summary.responseDurationMs, 500);
+  assert.equal(assistantTurnUsage(turn)?.outputTokens, 3);
+  assert.equal(assistantTurnResponseDuration(turn), 500);
+  assert.equal(assistantTurnResponseOutputTokens(turn), 3);
 });
 
 test("cached turn aggregates and process topology match legacy helpers", () => {
@@ -243,6 +649,15 @@ test("text and delegate-child changes keep tool inputs stable; cross-part TaskWa
   assert.equal(collectDelegationStatuses(getAssistantTurnSummary(first).toolItems, { turnLive: false }).get("d"), "aborted");
 });
 
+test("script activity counts the actual operations without double counting the wrapper", () => {
+  const script = { kind: "tool", message: message("parent", "", { toolName: "codemode" }), nested: [
+    message("one", "", { toolName: "Read" }), message("two", "", { toolName: "Read" }), message("three", "", { toolName: "Write" }),
+  ] };
+  const result = cachedActivitySummary([script]);
+  assert.equal(result.tools, 3);
+  assert.deepEqual(result.buckets.filter(bucket => bucket.count), [{ id: "read", count: 2 }, { id: "write", count: 1 }]);
+});
+
 test("cached activity timing exactly preserves invalid timestamps and fallback durations", () => {
   const sets = [[], [message("a", "")], [message("bad", "", { createdAt: "invalid", toolDurationMs: 300 })],
     [message("epoch", "", { createdAt: "1970-01-01T00:00:00Z", toolDurationMs: -300 }), message("a", "", { toolCompletedAt: "2026-09-17T00:00:02Z" })]];
@@ -283,6 +698,11 @@ test("memo boundaries check scalar changes before identity and skip stable child
     assert.equal(AssistantTurn.compare(props, { ...props, runtimeActivity: { phase: "starting", since: 0 } }), false);
     assert.equal(AssistantTurn.compare(props, { ...props, entry: { ...turn, anchorId: "new" } }), false);
     assert.equal(AssistantTurn.compare(props, { ...props, entry: { ...turn } }), true);
+    const hiddenMsg = message("hidden", "", { usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } });
+    const turnWithHidden = { ...turn, modelMessages: [hiddenMsg] };
+    assert.equal(AssistantTurn.compare({ ...props, entry: turnWithHidden }, { ...props, entry: { ...turnWithHidden } }), true);
+    assert.equal(AssistantTurn.compare({ ...props, entry: turnWithHidden }, { ...props, entry: { ...turnWithHidden, modelMessages: [{ ...hiddenMsg }] } }), false);
+    assert.equal(AssistantTurn.compare(props, { ...props, entry: turnWithHidden }), false);
     assert.equal(AssistantTurn.compare({ ...props, entry: { ...turn, parts: [part] } }, { ...props, entry: { ...turn, parts: [part] } }), true);
     const history = { entries: noScan([turn]), isRunning: true };
     assert.equal(TranscriptHistory.compare(history, { ...history }), true);
@@ -296,10 +716,67 @@ test("memo boundaries check scalar changes before identity and skip stable child
     assert.equal(ActivityGroup.compare(group, { ...group, endedAt: "now" }), false);
     const opaque = new Proxy(item, { get() { throw new Error("stable item was inspected"); } });
     assert.equal(activityItemsEqual(opaque, opaque), true);
+    const running = { kind: "tool", message: message("code", "", { toolName: "codemode" }), nested: [message("child", "")] };
+    assert.equal(activityItemsEqual(running, { ...running, nested: [message("child", "done")] }), false);
     const taskItems = [{ ...item, message: { ...item.message, toolName: "Task" } }];
     const taskGroup = { ...group, items: taskItems, turnDelegationStatuses: new Map([["d", "running"]]) };
     assert.equal(ActivityGroup.compare(taskGroup, { ...taskGroup, turnDelegationStatuses: new Map([["d", "completed"]]) }), false);
     assert.equal(ActivityGroup.compare(taskGroup, { ...taskGroup, turnDelegationTimings: new Map([["d", { completedAt: 6000 }]]) }), false);
+    // User-path render: a completed turn containing only a filtered placeholder-thinking
+    // reply with usage still renders its model badge and turn usage capsule (#2999).
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { createInstance } = await import("i18next");
+    const { I18nextProvider } = await import("react-i18next");
+    const { catalogs, flattenCatalog } = await import("@pi-desktop/i18n");
+    const { SlotSessionProvider } = await server.ssrLoadModule("/src/plugins/renderer-slots/use-slots.tsx");
+    const i18n = createInstance();
+    await i18n.init({
+      lng: "en",
+      keySeparator: false,
+      resources: { en: { translation: flattenCatalog(catalogs.en) } },
+    });
+    const hiddenOnlyEntries = buildTranscriptEntries([
+      message("user", "Run", { role: "user" }),
+      message("hidden-only", "", {
+        thinking: "[reasoning not retained for this turn]",
+        modelId: "deepseek-v4.1-flash",
+        responseDurationMs: 1234,
+        status: "complete",
+        usage: {
+          operationId: "op-render",
+          aggregation: "operation",
+          inputTokens: 100,
+          outputTokens: 331,
+          totalTokens: 431,
+          modelCall: { durationMs: 1234, firstTokenMs: 120, stopReason: "stop" },
+        },
+      }),
+    ]).entries;
+    const hiddenOnlyTurn = hiddenOnlyEntries.find((candidate) => candidate.kind === "assistant-turn");
+    const html = renderToStaticMarkup(createElement(
+      I18nextProvider,
+      { i18n },
+      createElement(
+        SlotSessionProvider,
+        { sessionId: "fixture" },
+        createElement(AssistantTurn, { entry: hiddenOnlyTurn, isActive: false }),
+      ),
+    ));
+    assert.match(html, /message-meta-chip model/);
+    assert.match(html, /deepseek-v4\.1-flash/);
+    assert.match(html, /turn-usage-capsule/);
+    assert.match(html, /431/);
+    const activeHtml = renderToStaticMarkup(createElement(
+      I18nextProvider,
+      { i18n },
+      createElement(
+        SlotSessionProvider,
+        { sessionId: "fixture" },
+        createElement(AssistantTurn, { entry: hiddenOnlyTurn, isActive: true }),
+      ),
+    ));
+    assert.equal(activeHtml, "");
   } finally {
     await server.close();
   }

@@ -79,8 +79,7 @@ import {
   createProviderCatalogRuntime,
 } from "./runtime/provider-catalog";
 import { createSessionLaunchRuntime } from "./runtime/session-launch";
-import { currentModeBundle } from "./runtime/mode-subagents";
-import { createModeSkillRuntime, enabledModeSkillsOrNone } from "./runtime/mode-skills";
+import { createModeSkillRuntime } from "./runtime/mode-skills";
 import { createSessionCoordination } from "./runtime/session-coordination";
 import { createScheduledRuntime } from "./runtime/scheduled";
 import { createDesktopServices } from "./services/desktop-services";
@@ -395,8 +394,7 @@ const {
 } = providerCatalogRuntime;
 
 const createdSessionLaunchRuntime = createSessionLaunchRuntime({
-  getModeBundle: (mode) => currentModeBundle(modeServices.catalog, mode),
-  getModeSkills: (mode) => enabledModeSkillsOrNone(modeServices.catalog, mode),
+  getModeCatalog: () => modeServices.catalog,
   runtimeState,
   logger,
   userMcp,
@@ -1024,6 +1022,7 @@ function registerIpc() {
     dataDir,
     activeTurns,
     completionNoticeTurns,
+    getTurnFinalization: (id: string, turn: string) => sessionCoordination.turnFinalizations.get(sessionCoordination.planSubmissionTurnKey(id, turn)),
     isTurnDispatchable,
     sessionProjects,
     skillScopes: createdSessionLaunchRuntime.skillScopes,
@@ -1088,6 +1087,7 @@ function registerIpc() {
     approvedExecutionIdsBySession,
     claimedExecutionSessions,
     resolveAgentRuntimeLaunch,
+    resolveSessionModel: createdSessionLaunchRuntime.resolveSessionModel,
     finishTurn,
     lockAbortReason,
     finishApprovedExecution,

@@ -6,8 +6,9 @@ import { IPC } from "../../../packages/shared/src/protocol.ts";
 // Exercise the actual handlers without loading Electron or opening a native picker.
 const stubs = new Map([
   ["electron", "export const app = {}, dialog = {}, shell = {}"],
-  ["@pi-desktop/shared", `export const IPC = ${JSON.stringify(IPC)}, ErrorCodes = {}, isModeRunOpen = null, modePermissionFor = null`],
+  ["@pi-desktop/shared", `export const IPC = ${JSON.stringify(IPC)}, ErrorCodes = {}, isAgentLikeMode = null, isModeRunOpen = null, modePermissionFor = null`],
   ["@pi-desktop/agent-runtime", "export const loadSubagentDefinitions = null"],
+  ["../runtime/legacy-ptc", "export const legacyPtcResources = null"],
   ["../runtime/mode-subagents", "export const currentModeBundle = null, sessionSubagents = null"],
   ["../builtin-skills", "export const builtinSkillCatalog = null"],
   ["../skill-market-scan", "export const skillMarketFailureDetail = null"],
