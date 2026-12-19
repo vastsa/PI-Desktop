@@ -1,4 +1,5 @@
 import { transcriptHasLayout } from "./transcript-scroll";
+import { transcriptBookmarkWindow } from "./transcript-window";
 
 export type TranscriptReadingPosition = {
   pinned: boolean;
@@ -69,7 +70,8 @@ export function captureTranscriptReadingPosition(
   windowSize: number,
 ): TranscriptReadingPosition | undefined {
   if (!transcriptHasLayout(scroller)) return;
-  if (pinned) return { pinned, offset: 0, scrollTop: scroller.scrollTop, windowSize };
+  if (pinned) return { pinned, offset: 0, scrollTop: scroller.scrollTop,
+    windowSize: transcriptBookmarkWindow(pinned, windowSize) };
   const viewport = scroller.getBoundingClientRect();
   // Answer groups can acquire an earlier first message when a page is prepended.
   // Anchor the visible message itself, whose identity and local offset survive
