@@ -57,14 +57,15 @@ export function ComposerStatus({
               item.draft.fileReferences.map((reference) => reference.name).join(", ") ||
               t("chat.queuedPromptEmpty");
             const promoted = isPromotedQueuedPrompt(item);
+            const deliveryUncertain = item.deliveryUncertain === true;
             const pending = isPendingQueuedPrompt(item);
             const actionsLocked = promoted || pending;
             const sendNowLocked = approvalPending || actionsLocked;
             // Pending rows have no Host id. Promoted rows keep their order,
-            // but remain cancellable until the Host starts delivery.
+            // and the Host decides whether cancellation wins delivery.
             const actionLabel = (action: string) =>
               promoted
-                ? `${action} · ${t("chat.sendNowPending")}`
+                ? `${action} · ${t(deliveryUncertain ? "chat.sendNowUncertain" : "chat.sendNowPending")}`
                 : pending
                   ? `${action} · ${t("common.saving")}`
                   : action;
@@ -111,7 +112,7 @@ export function ComposerStatus({
                   onClick={() => void sendQueuedNow(item.id)}
                 >
                   {promoted
-                    ? t("chat.sendNowPending")
+                    ? t(deliveryUncertain ? "chat.sendNowUncertain" : "chat.sendNowPending")
                     : pending
                       ? t("common.saving")
                       : t("chat.sendNow")}

@@ -257,6 +257,7 @@ describe("host ports", () => {
                 permissionMode: "auto",
                 position: 1,
                 priority: 2,
+                steerAttempted: true,
                 createdAt: "2026-09-18T00:00:00.000Z",
               },
             ],
@@ -273,6 +274,7 @@ describe("host ports", () => {
       principalSubject: "phone",
       effectivePermissionMode: "auto",
       priority: 2,
+      steerAttempted: true,
     });
     expect(record?.createdAt).toBe(Date.parse("2026-09-18T00:00:00.000Z"));
     await store.push({
@@ -286,6 +288,11 @@ describe("host ports", () => {
     });
     expect(await store.remove("q1")).toBe(true);
     expect(await store.reorder!("q1", "up")).toBe(false);
+    await store.markSteering!("q1", false);
+    expect(calls.at(-1)).toMatchObject({
+      method: "session.queueSteerAttempt",
+      params: { id: "q1", attempted: false },
+    });
     expect(
       fromHostQueueEntry({
         id: "q",
@@ -329,7 +336,7 @@ describe("host ports", () => {
 
   it("fails closed when the host is gone", async () => {
     const store = createHostQueueStore(() => null);
-    expect(await store.listAll()).toEqual([]);
+    await expect(store.listAll()).rejects.toMatchObject({ code: "AGENT_UNAVAILABLE" });
     await expect(store.remove("q1")).rejects.toMatchObject({
       code: "AGENT_UNAVAILABLE",
     });

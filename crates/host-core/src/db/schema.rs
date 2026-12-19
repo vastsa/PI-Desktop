@@ -165,6 +165,7 @@ CREATE TABLE turn_queue (
   permission_mode  TEXT NOT NULL,
   position         INTEGER NOT NULL,
   priority         INTEGER,
+  steer_attempted  INTEGER,
   voice_origin_json TEXT,
   created_at       INTEGER NOT NULL
 );

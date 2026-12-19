@@ -283,10 +283,10 @@ if (legacyBinary) {
     });
     assert.ifError(refused.error);
     assert.notEqual(refused.status, 0);
-    assert.ok(refused.stderr.includes(`database schema version 40 is newer than supported ${legacyVersion}`));
-    for (let version = legacyVersion; version <= 40; version += 1) {
+    assert.ok(refused.stderr.includes(`database schema version 41 is newer than supported ${legacyVersion}`));
+    for (let version = legacyVersion; version <= 41; version += 1) {
       const before = version < 40;
-      const source = before ? `${file}.v${version}.bak` : copy;
+      const source = version < 41 ? `${file}.v${version}.bak` : copy;
       const check = new DatabaseSync(source, { readOnly: true });
       try {
         assert.equal(check.prepare("PRAGMA user_version").get().user_version, version);
@@ -330,7 +330,7 @@ if (legacyBinary) {
       assert.equal((await restored.call("modes.get", { sessionId: returning.sessionId })).run.id, returning.id);
     } finally { await restored.stop(); }
     assert.equal(digest(backup), checksum);
-    console.log(`PASS v${legacyVersion} to v40: legacy PTC, JSON import, context cache, isolated damage, backup restore, restart and downgrade refusal.`);
+    console.log(`PASS v${legacyVersion} to v41: legacy PTC, JSON import, context cache, isolated damage, backup restore, restart and downgrade refusal.`);
   } finally {
     await legacy.stop();
     await current.stop();

@@ -1040,9 +1040,14 @@ of their own targets.
   steering input into the active turn. Local foreground shell and read calls
   receive cancellation; an active `TaskWait` returns without stopping delegates.
   The turn waits for tool settlement before delivering the input.
-  An idle Send now dispatches immediately. Refused input or an input admitted
+  An idle Send now dispatches immediately. If promotion races the Host's first
+  active-turn event or steering is temporarily refused, the Host retries at the
+  next top-level message/tool boundary. Input still unavailable or admitted
   under a different permission mode stays queued for the next turn. Promoted
-  rows retain Remove until delivery and show Waiting to send. Removal
+  rows retain Remove until persistence confirms delivery and show Waiting to send.
+  A restored promoted row without a matching transcript id stays held and shows
+  Check before resending.
+  Removal
   waits for Host acknowledgement; if delivery wins the race, report that the
   message has already started and direct the user to Stop. With the composer
   empty, the steering shortcut in §3.5 promotes the first waiting row the same

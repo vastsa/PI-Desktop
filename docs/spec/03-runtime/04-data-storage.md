@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v40)
+# 04. Data Storage (Schema v41)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
@@ -1056,7 +1056,8 @@ CREATE TABLE turn_queue (
   voice_origin_json TEXT,
   created_at       INTEGER NOT NULL,
   start_goal       INTEGER NOT NULL DEFAULT 0 CHECK (start_goal IN (0, 1)),
-  permission_ceiling TEXT CHECK (permission_ceiling IN ('ask', 'accept-edits', 'auto'))
+  permission_ceiling TEXT CHECK (permission_ceiling IN ('ask', 'accept-edits', 'auto')),
+  steer_attempted  INTEGER
 );
 CREATE INDEX idx_turn_queue_session ON turn_queue(session_id, position);
 CREATE UNIQUE INDEX idx_turn_queue_idempotency
@@ -1066,8 +1067,9 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
 
 - One row per prompt admitted behind an active turn (D375 / ADR 0213). The
   headless Agent Host module is the only writer through `session.queuePush`,
-  `session.queueList`, `session.queueRemove`, `session.queuePrioritize`, and
-  `session.queueReorder`; the store never starts a turn.
+  `session.queueList`, `session.queueRemove`, `session.queuePrioritize`,
+  `session.queueReorder`, and `session.queueSteerAttempt`; the store never
+  starts a turn.
 - `position` is per session and only grows, so a removed entry never
   reorders the rest. `principal` plus `idempotency_key` make a retried push
   return the same row; a reused key with a different `input_hash` fails with
@@ -1077,10 +1079,16 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
   promoted entries are delivered first in click order and the remaining entries
   keep their `position` order. `queueReorder` swaps two adjacent non-promoted
   `position` values and refuses a promoted entry.
-- `user_message_id` and `voice_origin_json` (schema v20) retain the stable
-  user-message identity and optional Live Voice operation provenance across
-  restart. They are metadata only: queue recovery still does not replay work.
-  `IDEMPOTENCY_CONFLICT`. A session holds at most eight entries.
+- `user_message_id` and `voice_origin_json` (schema v20) retain the client
+  message identity and optional Live Voice operation provenance across restart.
+  Promoted steering persists its queue row id as the transcript message id, so
+  the client id remains metadata; pre-v41 promoted rows reconcile through their
+  stored valid user-message id. Queue recovery still does not replay work.
+- `steer_attempted` (schema v41) distinguishes a promoted entry that entered
+  steering from one still waiting at a turn boundary. New rows start `0`; a
+  promotion of any row sets `0`, steering sets `1`, and an explicit refusal
+  clears it back to `0`. Rows stored before schema v41 stay `NULL`, so restart
+  recovery keeps the conservative existing rule for their unknown history.
 - `attachments_json` keeps the prompt's attachment references; bytes stay in
   the session scratch or project root like any other prompt attachment.
 - After a restart the module lists every entry, holds each session's queue
@@ -1963,6 +1971,12 @@ limit, may exceed the targets. No cache eviction changes durable history.
   and timestamps intact. On failure retain v39. Do not repeat this step on
   reopen: new builtin PTC rows deliberately have no snapshot. Older binaries
   reject v40; [rollback requires an earlier profile](../../guide/ptc.md#upgrading-and-going-back).
+- **Schema v41** adds nullable `turn_queue.steer_attempted`. After a verified
+  `pi.sqlite.v40.bak`, existing rows keep `NULL` (their steering history is
+  unknown); new rows and rows promoted after the upgrade record `0` until
+  steering begins, `1` once it starts, and `0` after an explicit refusal.
+  Queue positions, identities, and transcript content stay unchanged. Older
+  binaries reject v41; rollback requires restoring the v40 backup.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded

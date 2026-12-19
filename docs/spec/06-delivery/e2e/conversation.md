@@ -331,18 +331,23 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Host startup because known-folder lookup does not honor that isolation.
 - **Steps:** Start two background delegates and let the parent enter TaskWait.
   Submit ordinary FIFO input and a correction, then choose Send now on the
-  correction. Hold both delegate responses until the parent answers the
-  correction. Release both responses and observe report delivery and FIFO drain.
+  correction. Hold the transcript append confirmation, verify the correction
+  remains in both queues, then release it. Hold both delegate responses until
+  the parent answers the correction. Release both responses and observe report
+  delivery and FIFO drain.
 - **Expected:** The correction reaches the same durable turn, TaskWait returns
   interrupted, and neither delegate is aborted. The correction appears once
-  in history and leaves the durable queue only after acceptance. Ordinary
-  input remains queued until parent settlement. Both reports reach the parent
-  and the remaining FIFO input runs once. No graceful stop is requested.
-  In rendered Electron, expand the earlier process after the steering reply:
-  both delegate nodes remain running with Stop controls, then become completed
-  after their reports arrive; the ordinary queued row remains until settlement.
+  in history and leaves both the in-memory and durable queues only after its
+  transcript append is confirmed. Ordinary input remains queued until parent
+  settlement. Both reports reach the parent and the remaining FIFO input runs
+  once. No graceful stop is requested. In rendered Electron, expand the earlier
+  process after the steering reply: both delegate nodes remain running with
+  Stop controls, then become completed after their reports arrive; the
+  ordinary queued row remains until settlement.
 - **Coverage:** `pnpm test:e2e:send-now-subagents` runs the headless process
-  journey; append `-- --auto` to repeat with the session in auto mode.
+  journey, holding the steering append until both queues are inspected and
+  asserting the row leaves only after confirmation; append `-- --auto` to
+  repeat with the session in auto mode.
   `queue-pending-actions.test.mjs` covers normal send followed by Send
   now through the production renderer service. AgentHost tests cover click
   order, concurrent delivery/cancellation, stale targets, and permission-mode
@@ -1316,7 +1321,13 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (`⌥/Alt+Enter`): verify the first row is promoted, press it again to promote
   the second, then repeat with only a saving row present. 14) Repeat with a
   draft in the composer and confirm the shortcut steers the draft and leaves
-  both rows waiting.
+  both rows waiting. 15) Queue two rows, choose Send now on one, withhold its
+  transcript append confirmation, and restart the Host. Reopen A and verify the
+  promoted row shows "Check before resending" and the queue stays paused; attach
+  after the queue row id appears in the transcript and observe reconciliation,
+  then remove an unresolved row and observe the remaining row continue.
+  16) Repeat Send now during a turn that has already ended and observe the
+  refusal clear to a boundary delivery.
 - **Expected**: The single submit slot contains exactly one button in every
   state: disabled Send while idle and empty, enabled Send while running with
   content (which queues the prompt), and Stop while running with an empty
@@ -1345,7 +1356,12 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   the rejected composer draft; retry can queue normally. With an empty composer
   the steering shortcut promotes the first waiting row exactly as its Send now
   action does, skipping rows that are saving or already promoted; with a draft
-  present it steers the draft and leaves the queue untouched.
+  present it steers the draft and leaves the queue untouched. A Send now row
+  stays visible in both queues until its transcript append is confirmed. After
+  a restart with an unconfirmed append, the row restores as "Check before
+  resending" and keeps the queue paused across attach; a matching transcript
+  message reconciles it, explicit removal resumes remaining rows, and a refused
+  steering attempt clears the marker so the row runs at the boundary.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` (§5.6),
   `04-ux/08-component-spec.md` (§11),
   `04-ux/09-interaction-patterns.md` (§3.4), ADR 0118, ADR 0213, ADR 0265
@@ -1355,41 +1371,30 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Agent Host integration covered (`queued-turn-finalization.test.mjs`);
   promotion, reorder, and edit contracts covered at source level
   (`composer-send-state.test.mjs`); the empty-composer send-now shortcut is
-  covered by `composer-queued-send-now-shortcut.test.mjs`; full UI scenario Draft
+  covered by `composer-queued-send-now-shortcut.test.mjs`; pending append,
+  marked and legacy reconciliation, and refused versus unknown steering are
+  covered in `agent-host.test.ts`, and the headless Send now E2E holds the
+  transcript append until confirmation; full UI scenario Draft
 
 ## E2E-QUEUE-promote-orders-delivery-by-click: Two Send now clicks deliver in click order
 
 - **Preconditions**: Provider configured; session A is running a turn with at
-  least one completed tool batch; three prompts are queued behind it.
-  the first queued row. 3) Confirm the promoted block orders third → first, that
-  both rows lock their move/edit actions, and that the remaining row is
-  still editable. 4) Observe steering delivery at the next model request.
-- **Expected**: The first click is delivered first and the second second — the
-  click order is the delivery order, not "last click wins" and not the original
-  queue order. Both rows appear as user messages in the same active turn;
-  the queue no longer lists either accepted promoted row. Both
-  promoted rows show as waiting and cannot be edited or reordered. Removal
-  remains available until delivery. Refused steering retains the row for the
-  next turn and leaves it cancelable. If cancellation wins admission,
-  the input never executes; if delivery wins, cancellation reports that it
-  already started. The row disappears only after Host acknowledgement.
-  A stalled steering delivery does not block admission or cancellation of other
-  queued inputs. Failed durable removal after acceptance reports an error and
-  rejects cancellation; a subsequent drain retries cleanup without re-executing
-  the accepted input in the live Host. The waiting row keeps its actions and is not delivered before
-  either promoted row.
+  least one completed tool batch; prompts A, B, and C are queued behind it.
+- **Steps**: 1) Choose Send now for B. 2) Choose Send now for A. 3) Confirm
+  the promoted block orders B then A, both rows lock their move/edit actions,
+  and C remains editable. 4) Observe steering delivery at the next model
+  request.
+- **Expected**: Both rows appear as user messages in the active turn in B then
+  A order. C remains queued until both promoted rows are delivered. Promoted
+  rows lock move/edit and show Waiting to send; Remove remains available until
+  the Host confirms delivery, and a lost cancellation race reports that the
+  message has already started.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` (§5.6),
   `04-ux/08-component-spec.md` (§11), ADR 0265
 - **Acceptance**: C (chat, stream)
 - **Milestone**: M6+
-- **Status**: Draft; ordering and the adjacent delivery are covered by
-  `turn_queue`, `turn-queue`, and `agent-host` unit tests
-- **Specs linked**: `03-runtime/01-ipc-protocol.md` (§5.6),
-  `04-ux/08-component-spec.md` (§11), ADR 0265
-- **Acceptance**: C (chat, stream)
-- **Milestone**: M6+
-- **Status**: Draft; underlying ordering covered by `turn_queue`,
-  `turn-queue`, and `agent-host` unit tests
+- **Status**: AgentHost tests cover click order, refusal, uncertain recovery
+  and identifier reconciliation; full UI scenario Draft
 
 ## E2E-QUEUE-reorder-moves-plain-neighbours: Move up/down reorders the waiting queue
 

@@ -201,8 +201,8 @@ test("agentQueuePush queues with the local content, since RACP turns carry none"
   assert.equal(client.calls[0].params.idempotencyKey, "k1");
 });
 
-test("agentQueueList reads the snapshot and renders entries without a prompt text", async () => {
-  const { backend } = makeBackend({
+test("agentQueueList reads the snapshot without resuming an inactive queue", async () => {
+  const { backend, client } = makeBackend({
     "session/attach": () => ({
       session: makeRacpSession(),
       snapshot: makeRacpSnapshot({
@@ -224,6 +224,63 @@ test("agentQueueList reads the snapshot and renders entries without a prompt tex
   assert.equal(result.entries[0].position, 1);
   // A missing queuePosition falls back to index + 1.
   assert.equal(result.entries[1].position, 2);
+  assert.equal(client.calls[0].params.role, "viewer");
+
+  await backend.invoke(IPC.invoke.agentQueueList, [
+    { sessionId: REMOTE_SESSION_ID, attach: true },
+  ]);
+  assert.equal(client.calls[1].params.role, "owner");
+});
+
+test("agentQueueList falls back to the device role when owner attach is forbidden", async () => {
+  const { backend, client } = makeBackend({
+    "session/attach": (params) => {
+      if (params.role === "owner") {
+        throw Object.assign(new Error("principal does not hold the owner role"), { code: "FORBIDDEN" });
+      }
+      return {
+        session: makeRacpSession(),
+        snapshot: makeRacpSnapshot({
+          queuedTurns: [makeRacpTurn({ id: "q1", admission: "queue", queuePosition: 1 })],
+        }),
+      };
+    },
+  });
+  const result = await backend.invoke(IPC.invoke.agentQueueList, [
+    { sessionId: REMOTE_SESSION_ID, attach: true },
+  ]);
+
+  assert.equal(result.entries.length, 1);
+  assert.equal(result.entries[0].id, "q1");
+  assert.deepEqual(
+    client.calls.map((call) => [call.method, call.params.role]),
+    [["session/attach", "owner"], ["session/attach", undefined]],
+  );
+});
+
+test("agentQueueList falls back when a Host rejects the viewer role", async () => {
+  const { backend, client } = makeBackend({
+    "session/attach": (params) => {
+      if (params.role === "viewer") {
+        throw Object.assign(new Error("principal does not hold the viewer role"), { code: "FORBIDDEN" });
+      }
+      return {
+        session: makeRacpSession(),
+        snapshot: makeRacpSnapshot({
+          queuedTurns: [makeRacpTurn({ id: "q1", admission: "queue", queuePosition: 1 })],
+        }),
+      };
+    },
+  });
+  const result = await backend.invoke(IPC.invoke.agentQueueList, [
+    { sessionId: REMOTE_SESSION_ID },
+  ]);
+
+  assert.equal(result.entries.length, 1);
+  assert.deepEqual(
+    client.calls.map((call) => [call.method, call.params.role]),
+    [["session/attach", "viewer"], ["session/attach", undefined]],
+  );
 });
 
 test("agentStop resolves the active turn when the renderer omits turnId", async () => {

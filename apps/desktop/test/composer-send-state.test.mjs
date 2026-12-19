@@ -147,9 +147,11 @@ test("running prompts use a removable per-session queue with priority actions", 
   // Promotion fixes ordering and editing; removal remains available until delivery.
   assert.match(composer, /data-priority=\{promoted \? "true" : "false"\}/);
   assert.match(composer, /disabled=\{sendNowLocked\}/);
+  // Promotion does not lock Remove; the Host arbitrates delivery races.
+  assert.match(composer, /disabled=\{pending\}/);
   assert.match(
     composer,
-    /\{promoted\s*\? t\("chat\.sendNowPending"\)\s*: pending\s*\? t\("common\.saving"\)\s*: t\("chat\.sendNow"\)\}/,
+    /\{promoted\s*\? t\(deliveryUncertain \? "chat\.sendNowUncertain" : "chat\.sendNowPending"\)\s*: pending\s*\? t\("common\.saving"\)\s*: t\("chat\.sendNow"\)\}/,
   );
   assert.equal(
     (composer.match(/disabled=\{actionsLocked\}/g) ?? []).length,
@@ -410,7 +412,7 @@ test("the user row is inserted before the host round trip and echoed under the s
   // The host persists and echoes under the renderer's id when it is a fresh UUID.
   assert.match(
     main,
-    /id: durableUserMessageId\(\s*req\.messageId,\s*Array\.isArray\(session\.messages\)\s*\?\s*session\.messages\s*:\s*\[\],\s*\)/,
+    /let userMessageId = agentHostMessageId \?\? durableUserMessageId\(\s*req\.messageId,\s*Array\.isArray\(session\.messages\)\s*\?\s*session\.messages\s*:\s*\[\],\s*\)/,
   );
   assert.match(attachments, /export function durableUserMessageId\([\s\S]*?UUID_PATTERN\.test\(requested\)[\s\S]*?!existing\.some\(\(message\) => message\?\.id === requested\)/);
 });

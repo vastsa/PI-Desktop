@@ -29,6 +29,7 @@ test("slash source lists only ready MCP servers in the current project without c
 
 const { expandMcpInvocation } = await import("../electron/main/composer-mcp.ts");
 const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
+const { STEERING_OUTCOME_UNKNOWN, TRUSTED_STEERING_DELIVERY } = await import("../electron/main/agent-host-bridge.ts");
 const { findSkillMentions, formatCommandInsert, IPC } = await import("@pi-desktop/shared");
 
 test("selection uses stable encoded IDs even when labels match", async () => {
@@ -50,7 +51,7 @@ test("selection uses stable encoded IDs even when labels match", async () => {
   assert.equal(expandMcpInvocation("/mcp:docs template text", [{ name: "mcp:docs", kind: "template" }]), null);
 });
 
-function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
+function promptFixture(commandService, projectPath = "/repo", remoteWorkspace, options = {}) {
   const handlers = new Map();
   const calls = [];
   const sidecarCalls = [];
@@ -58,7 +59,7 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
   const host = { async call(method, params) {
     calls.push({ method, params });
     if (method === "settings.get") return {};
-    if (method === "session.get") return { session: { id: "target", projectPath, remoteWorkspace, messages: [] } };
+    if (method === "session.get") return { session: { id: "target", projectPath, remoteWorkspace, messages: options.messages ?? [] } };
     if (method === "session.beginTurn") return { turnId: "turn-1" };
     if (method === "session.appendMessage") return {};
     assert.fail(`unexpected RPC ${method}`);
@@ -70,10 +71,11 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
     getSidecar: () => ({ setProjectInstructionRoot() {}, async call(method, params) {
       sidecarCalls.push({ method, params });
       if (method === "agent.steeringContext") return { projectPath, remoteWorkspace, supportsVision: false };
+      if (method === "agent.steer" && options.steerError) throw options.steerError;
       return { accepted: true, turnId: "turn-1" };
     } }),
     getAgentHostBridge: () => null,
-    isTurnDispatchable: () => true,
+    isTurnDispatchable: options.isTurnDispatchable ?? (() => true),
     logger: { app() {} }, vendorOAuth: {}, agentExtensions: {}, cancelSessionTools() {},
     persistenceOutbox: {}, dataDir: "/unused-for-no-attachments",
     activeTurns: new Map(), activeTurnUsages: new Map(), approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
@@ -197,6 +199,36 @@ test("steering uses the same MCP expansion and preserves typed text", async () =
   assert.match(sent.content, /Documentation/);
   assert.deepEqual(sent.mcpServerIds, ["docs"]);
   assert.equal(sent.message.content, sent.content);
+});
+
+test("trusted queue steering uses the queue row id when the client message id is already in history", async () => {
+  const clientMessageId = "550e8400-e29b-41d4-a716-4466554400c1";
+  const fixture = promptFixture(service([], []), "/repo", undefined, {
+    messages: [{ id: clientMessageId, role: "user", content: "existing", createdAt: "2026-09-10T00:00:00.000Z", status: "complete" }],
+  });
+  await fixture.steer("hello", {
+    messageId: clientMessageId,
+    [TRUSTED_STEERING_DELIVERY]: "queued-turn-1",
+  });
+  const sent = fixture.sidecarCalls.find(call => call.method === "agent.steer").params;
+  assert.equal(sent.message.id, "queued-turn-1");
+});
+
+test("steer failures identify whether the runtime RPC may have accepted input", async () => {
+  const timeout = new Error("steer response timeout");
+  const lost = promptFixture(service([], []), "/repo", undefined, { steerError: timeout });
+  await assert.rejects(lost.steer("hello"), (error) =>
+    error === timeout && error[STEERING_OUTCOME_UNKNOWN] === true);
+
+  const ended = Object.assign(new Error("The target turn has ended"), { errorCode: "TURN_NOT_FOUND" });
+  const refused = promptFixture(service([], []), "/repo", undefined, { steerError: ended });
+  await assert.rejects(refused.steer("hello"), (error) =>
+    error === ended && error[STEERING_OUTCOME_UNKNOWN] === undefined);
+
+  const preSteer = promptFixture(service([], []), "/repo", undefined, { isTurnDispatchable: () => false });
+  await assert.rejects(preSteer.steer("hello"), (error) =>
+    error?.errorCode === "TURN_NOT_FOUND" && error[STEERING_OUTCOME_UNKNOWN] === undefined);
+  assert.equal(preSteer.sidecarCalls.some(call => call.method === "agent.steer"), false);
 });
 
 test("unavailable selection rejects before regenerating history", async () => {
