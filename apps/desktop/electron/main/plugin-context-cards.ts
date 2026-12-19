@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { parseContextCardItems, resolvePluginLocalizedString } from "@pi-desktop/plugin-sdk";
-import type { ContextCardActionRequest, ContextCardGroup } from "@pi-desktop/shared";
+import { normalizeProjectPath, type ContextCardActionRequest, type ContextCardGroup } from "@pi-desktop/shared";
 import type { PluginRuntime } from "./plugin-runtime";
 
-type SelectedSession = { id: string; projectPath: string | null };
+type SelectedSession = { id: string; projectPath: string | null; isolatedWorktree?: boolean };
 type Dependencies = {
   plugins: Pick<PluginRuntime, "listLoaded" | "getLoaded" | "callContextCard">;
   selection: () => SelectedSession | null;
@@ -24,6 +24,30 @@ type Snapshot = {
 };
 const MAX_GROUPS = 32;
 const MAX_BYTES = 256 * 1024;
+const FILE_MANAGER_PLUGIN_ID = "pi.file-manager";
+const FILE_MANAGER_HISTORY_CARD_ID = "history";
+export function sameProjectPath(
+  left: string,
+  right: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const a = normalizeProjectPath(left);
+  const b = normalizeProjectPath(right);
+  if (a === b) return true;
+  if (platform === "win32" || platform === "darwin") {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return false;
+}
+const suppressesCard = (
+  pluginId: string,
+  cardId: string,
+  session: SelectedSession,
+  workspace: string | null,
+) =>
+  pluginId === FILE_MANAGER_PLUGIN_ID &&
+  cardId === FILE_MANAGER_HISTORY_CARD_ID &&
+  Boolean(session.isolatedWorktree || (session.projectPath && workspace && !sameProjectPath(session.projectPath, workspace)));
 const localId = (id: unknown): id is string => typeof id === "string" &&
   /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id) && !/^(?:remote|remote-project|native-pi):/.test(id);
 const error = (errorCode: string, message: string) => Object.assign(new Error(message), { errorCode });
@@ -93,7 +117,8 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
     const session = selection();
     const workspace = currentWorkspacePath();
     if (!session || session.id !== sessionId || session.projectPath?.startsWith("remote-project:") ||
-        workspace?.startsWith("remote-project:") || !eligible(plugin, session)) return;
+        workspace?.startsWith("remote-project:") || !eligible(plugin, session) ||
+        suppressesCard(plugin.manifest.id, id, session, workspace)) return;
     const key = JSON.stringify([plugin.manifest.id, id]);
     if (pending.size < MAX_GROUPS || pending.has(key)) pending.set(key, { plugin, id, revision: scopeVersion(plugin) });
     refreshTimer ??= setTimeout(() => {
@@ -121,7 +146,12 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
     current = state;
     const candidates = plugins.listLoaded()
       .filter(plugin => plugin.manifest.id.length <= 128 && eligible(plugin, session))
-      .flatMap(plugin => (plugin.manifest.contributes?.contextCards ?? []).map(card => ({ plugin, card, revision: scopeVersion(plugin) })))
+      .flatMap(plugin => (plugin.manifest.contributes?.contextCards ?? [])
+        // File Manager's commit history reads the parent checkout via workspace.get().
+        // Suppress it when the session runs in an isolated worktree (its header branch
+        // belongs to the worktree) or while a cross-project workspace switch is mid-flight.
+        .filter(card => !suppressesCard(plugin.manifest.id, card.id, session, workspace))
+        .map(card => ({ plugin, card, revision: scopeVersion(plugin) })))
       .sort((a, b) => (a.card.order ?? 0) - (b.card.order ?? 0) ||
         a.plugin.manifest.id.localeCompare(b.plugin.manifest.id) || a.card.id.localeCompare(b.card.id))
       .slice(0, MAX_GROUPS);

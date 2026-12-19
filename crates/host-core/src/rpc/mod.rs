@@ -15,6 +15,7 @@ mod project_remove_rpc;
 mod remote_tools;
 mod response_limits;
 mod review_actions_rpc;
+mod review_query_rpc;
 mod scheduled_rpc;
 mod scheduled_tools;
 mod session_configuration;
@@ -2373,19 +2374,7 @@ pub(crate) async fn handle_request(
             Ok(json!({ "ok": true }))
         }
         "review.turns" | "review.changes" | "review.context" | "review.sessionFiles" => {
-            let request = review::query::Request::parse(method, params)
-                .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            if remote_tools::session_remote_workspace(&st, &request.session_id)?.is_some() {
-                return Err(rpc_err(
-                    1002,
-                    "remote workspace review is unavailable",
-                    "CAPABILITY_UNAVAILABLE",
-                ));
-            }
-            let root = resolve_tool_workspace(&st, &request.session_id)?;
-            review::query::execute(&st.db, method, request, root.as_deref().map(Path::new))
-                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))
+            review_query_rpc::handle(&state, method, params).await
         }
         "review.fileTarget" | "review.rollbackFile" => {
             review_actions_rpc::handle(&state, method, params).await

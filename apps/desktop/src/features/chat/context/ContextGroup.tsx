@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { memo, useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconArrowUpRight, IconChevronRight } from "../../../components/icons";
 import { Button } from "../../../components/ui";
@@ -27,20 +27,21 @@ export type Group = {
 };
 
 /** Both preview and full list use exactly the same row actions and semantics. */
-export function ContextRows({ rows, busy, full }: { rows: readonly ContextRow[]; busy?: boolean; full?: boolean }) {
+export const ContextRows = memo(function ContextRows({ rows, busy, full }: { rows: readonly ContextRow[]; busy?: boolean; full?: boolean }) {
   return <>{rows.map(row => {
     const detail = (full && row.description) || row.detail;
+    const tooltip = row.hint || [row.title, detail].filter(Boolean).join(" — ") || undefined;
     const content = <><span className="session-context-text"><span dir="auto">{row.title}</span>
       {detail && <small dir="auto">{detail}</small>}</span>
       {row.meta && <span className="session-context-meta">{row.meta}</span>}</>;
     return <li key={row.id}>{row.onSelect
-      ? <Button variant="ghost" type="button" className="session-context-row" title={row.hint} disabled={busy} onClick={row.onSelect}>{content}</Button>
-      : <div className="session-context-row" title={row.hint}>{content}</div>}</li>;
+      ? <Button variant="ghost" type="button" className="session-context-row" title={tooltip} disabled={busy} onClick={row.onSelect}>{content}</Button>
+      : <div className="session-context-row" title={tooltip}>{content}</div>}</li>;
   })}</>;
-}
+});
 
 /** The disclosure title every card group shares; `aside` holds its trailing control. */
-export function ContextGroupFrame({ title, icon, aside, className, children }: {
+export const ContextGroupFrame = memo(function ContextGroupFrame({ title, icon, aside, className, children }: {
   title: string;
   icon: ReactNode;
   aside?: ReactNode;
@@ -59,11 +60,15 @@ export function ContextGroupFrame({ title, icon, aside, className, children }: {
       </Button></h3>
       {aside}
     </header>
-    {children(id, expanded)}
+    <div className="session-context-disclosure" data-expanded={expanded ? "true" : "false"}>
+      <div className="session-context-disclosure-inner">
+        {children(id, expanded)}
+      </div>
+    </div>
   </section>;
-}
+});
 
-export function ContextGroup({ group }: { group: Group }) {
+export const ContextGroup = memo(function ContextGroup({ group }: { group: Group }) {
   const { t } = useTranslation();
   const { rows, title, previewCount = 3, total = rows.length } = group;
   return <ContextGroupFrame title={title} icon={group.icon} aside={
@@ -76,4 +81,4 @@ export function ContextGroup({ group }: { group: Group }) {
       {expanded && <ContextRows busy={group.busy} rows={rows.slice(0, previewCount)} />}
     </ul>}
   </ContextGroupFrame>;
-}
+});
