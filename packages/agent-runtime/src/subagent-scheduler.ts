@@ -76,6 +76,7 @@ export type SubagentSchedulerOptions = {
 
 export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegation> {
   private readonly sessions = new Map<string, SessionBucket<T>>();
+  private readonly tombstones = new Map<string, Set<SessionBucket<T>>>();
   private readonly disposedSessions = new Set<string>();
   private readonly hooks: SubagentSchedulerHooks;
   private readonly deliveryLeaseMs: number;
@@ -88,6 +89,7 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
   }
 
   private bucket(sessionId: string): SessionBucket<T> {
+    this.detachDisposingBucket(sessionId);
     let entry = this.sessions.get(sessionId);
     if (!entry) {
       this.disposedSessions.delete(sessionId);
@@ -102,28 +104,52 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
     return entry;
   }
 
+  private detachDisposingBucket(sessionId: string): void {
+    const existing = this.sessions.get(sessionId);
+    if (!existing?.disposing) return;
+    const tombstones = this.tombstones.get(sessionId) ?? new Set<SessionBucket<T>>();
+    tombstones.add(existing);
+    this.tombstones.set(sessionId, tombstones);
+    this.sessions.delete(sessionId);
+  }
+
+  private sessionBuckets(sessionId: string): SessionBucket<T>[] {
+    const buckets: SessionBucket<T>[] = [];
+    const current = this.sessions.get(sessionId);
+    if (current) buckets.push(current);
+    for (const tombstone of this.tombstones.get(sessionId) ?? []) buckets.push(tombstone);
+    return buckets;
+  }
+
+  private findTombstone(sessionId: string, delegationId: string): SessionBucket<T> | undefined {
+    for (const entry of this.tombstones.get(sessionId) ?? []) {
+      if (entry.delegations.has(delegationId)) return entry;
+    }
+    return undefined;
+  }
+
   /** Shared per-session delegation map preserved across `DesktopAgentRuntime` rebuilds. */
   sessionDelegations(sessionId: string): Map<string, T> {
     return this.bucket(sessionId).delegations;
   }
 
   activeCount(sessionId: string): number {
-    const entry = this.sessions.get(sessionId);
-    if (!entry) return 0;
     let count = 0;
-    for (const record of entry.delegations.values()) {
-      if (record.status === "running") count += 1;
+    for (const entry of this.sessionBuckets(sessionId)) {
+      for (const record of entry.delegations.values()) {
+        if (record.status === "running") count += 1;
+      }
     }
     return count;
   }
 
   hasActiveOrPending(sessionId: string): boolean {
-    const entry = this.sessions.get(sessionId);
-    if (!entry) return false;
-    this.sweepExpiredLeases(sessionId, entry);
-    if (entry.pendingDeliveries.size > 0 || entry.inFlight.size > 0) return true;
-    for (const record of entry.delegations.values()) {
-      if (record.status === "running") return true;
+    for (const entry of this.sessionBuckets(sessionId)) {
+      this.sweepExpiredLeases(sessionId, entry);
+      if (entry.pendingDeliveries.size > 0 || entry.inFlight.size > 0) return true;
+      for (const record of entry.delegations.values()) {
+        if (record.status === "running") return true;
+      }
     }
     return false;
   }
@@ -166,6 +192,13 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
    * truncation), queues a delivery payload and wakes the continuation coordinator.
    */
   recordSettled(sessionId: string, record: T): void {
+    const tombstone = this.findTombstone(sessionId, record.delegationId);
+    if (tombstone) {
+      tombstone.delegations.delete(record.delegationId);
+      tombstone.suppressedIds.delete(record.delegationId);
+      this.finalizeTombstone(sessionId, tombstone);
+      return;
+    }
     const existing = this.sessions.get(sessionId);
     if (!existing && this.disposedSessions.has(sessionId)) return;
     const entry = existing ?? this.bucket(sessionId);
@@ -285,12 +318,19 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
    */
   ackDeliveries(sessionId: string, ids?: readonly string[]): string[] {
     const entry = this.sessions.get(sessionId);
-    if (!entry) return [];
-    const targets = ids && ids.length > 0 ? ids : [...entry.inFlight.keys()];
+    const requested = ids && ids.length > 0 ? [...ids] : undefined;
+    if (!entry) return requested ?? [];
+    const targets = requested ?? [...entry.inFlight.keys()];
     const acknowledged: string[] = [];
     for (const id of targets) {
+      const hadInFlight = entry.inFlight.delete(id);
+      const hadPending = entry.pendingDeliveries.delete(id);
       entry.suppressedIds.delete(id);
-      if (!entry.inFlight.delete(id)) continue;
+      if (hadInFlight || hadPending) {
+        const record = entry.delegations.get(id);
+        if (record) record.reportDelivered = true;
+      }
+      // Idempotent: already acknowledged or lease-requeued IDs are consumed too.
       acknowledged.push(id);
     }
     this.scheduleLeaseTimer(sessionId, entry);
@@ -301,12 +341,16 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
   suppressPendingDeliveries(sessionId: string): void {
     const entry = this.sessions.get(sessionId);
     if (!entry) return;
+    this.suppressBucketDeliveries(entry);
+    this.scheduleLeaseTimer(sessionId, entry);
+  }
+
+  private suppressBucketDeliveries(entry: SessionBucket<T>): void {
     for (const id of entry.inFlight.keys()) {
       entry.suppressedIds.add(id);
     }
     entry.inFlight.clear();
     entry.pendingDeliveries.clear();
-    this.scheduleLeaseTimer(sessionId, entry);
   }
 
   private scheduleLeaseTimer(sessionId: string, entry: SessionBucket<T>): void {
@@ -347,12 +391,12 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
     if (requeued && !entry.disposing) this.hooks.onDeliveriesReady?.(sessionId);
   }
 
-  private finalizeDisposedSession(sessionId: string, entry: SessionBucket<T>): boolean {
-    if (!entry.disposing) return false;
-    if ([...entry.delegations.values()].some((record) => record.status === "running")) {
-      return false;
-    }
+  private settledBucket(entry: SessionBucket<T>): boolean {
     if (entry.pendingDeliveries.size > 0 || entry.inFlight.size > 0) return false;
+    return ![...entry.delegations.values()].some((record) => record.status === "running");
+  }
+
+  private clearBucket(entry: SessionBucket<T>): void {
     if (entry.leaseTimer) clearTimeout(entry.leaseTimer);
     if (entry.disposeTimer) clearTimeout(entry.disposeTimer);
     entry.leaseTimer = undefined;
@@ -361,8 +405,23 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
     entry.pendingDeliveries.clear();
     entry.inFlight.clear();
     entry.suppressedIds.clear();
-    this.sessions.delete(sessionId);
+  }
+
+  private finalizeDisposedSession(sessionId: string, entry: SessionBucket<T>): boolean {
+    if (!entry.disposing || !this.settledBucket(entry)) return false;
+    this.clearBucket(entry);
+    if (this.sessions.get(sessionId) === entry) this.sessions.delete(sessionId);
     this.disposedSessions.add(sessionId);
+    return true;
+  }
+
+  private finalizeTombstone(sessionId: string, entry: SessionBucket<T>): boolean {
+    if (!entry.disposing || !this.settledBucket(entry)) return false;
+    this.clearBucket(entry);
+    const tombstones = this.tombstones.get(sessionId);
+    tombstones?.delete(entry);
+    if (tombstones && tombstones.size === 0) this.tombstones.delete(sessionId);
+    if (!this.sessions.has(sessionId)) this.disposedSessions.add(sessionId);
     return true;
   }
 
@@ -370,15 +429,20 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
     if (entry.disposeTimer || (entry.disposeAttempts ?? 0) >= SUBAGENT_DISPOSE_RETRY_LIMIT) return;
     entry.disposeTimer = setTimeout(() => {
       entry.disposeTimer = undefined;
-      const current = this.sessions.get(sessionId);
-      if (!current?.disposing) return;
-      current.disposeAttempts = (current.disposeAttempts ?? 0) + 1;
-      void this.stop(sessionId, undefined, { suppressDelivery: true }).then(() => {
-        const latest = this.sessions.get(sessionId);
-        if (!latest?.disposing) return;
-        if (this.finalizeDisposedSession(sessionId, latest)) return;
-        this.scheduleDisposeRetry(sessionId, latest);
-      });
+      if (!entry.disposing) return;
+      const isCurrent = this.sessions.get(sessionId) === entry;
+      const isTombstone = this.tombstones.get(sessionId)?.has(entry) ?? false;
+      if (!isCurrent && !isTombstone) return;
+      entry.disposeAttempts = (entry.disposeAttempts ?? 0) + 1;
+      void this.stopEntry(sessionId, entry, undefined, true)
+        .then(() => {
+          if (!entry.disposing) return;
+          const finalized = this.sessions.get(sessionId) === entry
+            ? this.finalizeDisposedSession(sessionId, entry)
+            : this.finalizeTombstone(sessionId, entry);
+          if (!finalized) this.scheduleDisposeRetry(sessionId, entry);
+        })
+        .catch(() => this.scheduleDisposeRetry(sessionId, entry));
     }, SUBAGENT_STOP_SETTLE_MS);
     entry.disposeTimer.unref?.();
   }
@@ -400,12 +464,24 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
     notFound: string[];
   }> {
     const entry = this.sessions.get(sessionId);
-    const suppress = options.suppressDelivery === true;
     if (!entry) {
       return { stopped: [], stopPending: [], notFound: delegationIds ? [...delegationIds] : [] };
     }
+    return this.stopEntry(sessionId, entry, delegationIds, options.suppressDelivery === true);
+  }
+
+  private async stopEntry(
+    sessionId: string,
+    entry: SessionBucket<T>,
+    delegationIds: readonly string[] | undefined,
+    suppress: boolean,
+  ): Promise<{
+    stopped: string[];
+    stopPending: Array<{ delegationId: string; status: string }>;
+    notFound: string[];
+  }> {
     if (suppress && (!delegationIds || delegationIds.length === 0)) {
-      this.suppressPendingDeliveries(sessionId);
+      this.suppressBucketDeliveries(entry);
     }
 
     const targets: T[] = [];
@@ -458,20 +534,30 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
       }
     }
 
-    this.notifyStatusChanged(sessionId);
+    if (!entry.disposing && this.sessions.get(sessionId) === entry) {
+      this.notifyStatusChanged(sessionId);
+    }
     return { stopped, stopPending, notFound };
   }
 
   /** Permanently tear down all subagents for a deleted or closed session. */
   async disposeSession(sessionId: string): Promise<void> {
-    const entry = this.sessions.get(sessionId);
-    if (!entry) return;
-    entry.disposing = true;
-    await this.stop(sessionId, undefined, { suppressDelivery: true });
-    if (this.finalizeDisposedSession(sessionId, entry)) return;
-    // Cooperative abort did not settle every delegate yet. Keep a disposing
-    // tombstone that still tracks and retries the stop, and finalizes when the
-    // last running record settles; late settlements must not resurrect a bucket.
-    this.scheduleDisposeRetry(sessionId, entry);
+    const current = this.sessions.get(sessionId);
+    if (current) {
+      current.disposing = true;
+      // Hide the closing session immediately; late settlements never re-emit it.
+      this.notifyStatusChanged(sessionId);
+      await this.stopEntry(sessionId, current, undefined, true);
+      // Cooperative abort did not settle every delegate yet. Keep a disposing
+      // tombstone that still tracks and retries the stop, and finalizes when the
+      // last running record settles; late settlements must not resurrect a bucket.
+      if (!this.finalizeDisposedSession(sessionId, current)) {
+        this.scheduleDisposeRetry(sessionId, current);
+      }
+    }
+    for (const tombstone of [...(this.tombstones.get(sessionId) ?? [])]) {
+      tombstone.disposing = true;
+      this.scheduleDisposeRetry(sessionId, tombstone);
+    }
   }
 }

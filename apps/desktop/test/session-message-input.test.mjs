@@ -56,7 +56,9 @@ function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = ()
   } };
   const sidecar = { setProjectInstructionRoot() {}, clearProjectInstructionRoot() {}, clearVendorAuthBindings() {}, async call(method, params) {
     sidecarCalls.push({ method, params: structuredClone(params) });
-    if (method === "agent.stopSubagents" && stopSubagents) return stopSubagents(params);
+    if (method === "agent.stopSubagents") {
+      return stopSubagents ? stopSubagents(params) : { pending: [] };
+    }
     return dispatch(method, params);
   } };
   registerAgentIpc({
@@ -232,6 +234,9 @@ test("transcript rewrite aborts before truncation when background work cannot be
       stopSubagents: async () => {
         throw Object.assign(new Error("stop refused"), { errorCode: "AGENT_BUSY" });
       },
+    },
+    {
+      stopSubagents: async () => ({ pending: ["still-running-delegate"] }),
     },
     {
       cancelContinuations: async () => {

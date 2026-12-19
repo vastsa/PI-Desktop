@@ -344,19 +344,26 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   In rendered Electron, both delegate nodes remain running with Stop controls
   (including cross-turn after the parent ends), then become completed after
   their reports arrive; the ordinary queued row remains until settlement.
-- **Coverage:** `pnpm test:e2e:send-now-subagents` is the **legacy headless
-  steering fixture** and does not cover the current cross-turn scheduling path:
-  its SSE fixture still scripts the removed `TaskWait` tool and is pending
-  migration. Do not cite it as evidence for current automatic delivery.
-  `queue-pending-actions.test.mjs` covers normal send followed by Send now
-  through the production renderer service. AgentHost tests cover click order,
-  concurrent delivery/cancellation, stale targets, and permission-mode
+- **Coverage:** `pnpm test:e2e:async-scheduling` is the **current scheduling
+  Electron E2E** against built Desktop, real Main/sidecar/Host, and a local
+  deterministic provider: it starts two non-blocking delegates, ends the parent
+  turn, releases both reports, and verifies one batched automatic `TaskReport`
+  continuation persisted to session history. It also asserts the sidecar
+  acknowledgement routes through the dispatch layer with
+  `pendingDeliveryCount === 0` and no duplicate continuation, then exercises
+  Composer **Stop all** while delegates are running to confirm abort and
+  pending-delivery suppression. `pnpm test:e2e:send-now-subagents` remains the
+  **legacy headless steering fixture** and must not be cited as current
+  scheduling coverage: its SSE fixture still scripts the removed `TaskWait`
+  tool. `queue-pending-actions.test.mjs` covers normal send followed by Send
+  now through the production renderer service. AgentHost tests cover click
+  order, concurrent delivery/cancellation, stale targets, and permission-mode
   preservation; `subagent-scheduler.test.ts` and
   `async-scheduling-coordinators.test.mjs` cover cross-turn delivery, batching,
-  and stop/dispose behavior. `send-now-subagent-rendering.test.mjs` covers the
-  steering transcript path, parent settlement, ordinary-turn boundaries,
-  compaction, and terminal Task snapshots through the real React rendering.
-  The headless command does not replace the rendered Electron check above.
+  acknowledgement retries and stop/dispose behavior. `send-now-subagent-rendering.test.mjs`
+  covers the steering transcript path, parent settlement, ordinary-turn
+  boundaries, compaction, and terminal Task snapshots through the real React
+  rendering. The Electron E2E does not replace the rendered Send now check above.
 
 ## E2E-CHAT-fork-completed-reply-while-running
 
@@ -5138,8 +5145,8 @@ renderer's durable transcript reads. No real model or provider is contacted.
   pending auto-deliveries are suppressed.
 - Terminal cards remove their Stop controls and persisted Task snapshots record
   `stopped`. An empty explicit ID list is rejected rather than stopping all.
-- **Automated E2E coverage:** `node scripts/e2e-subagent-stop.mjs` covers two delegates, detail/header single-item and session-wide subagent stops, parent/turn preservation, partial output, persisted `stopped` snapshots, and an immediate follow-up prompt. It does **not** exercise Composer Stop (`scope: "turn"`) vs Stop all (`scope: "all"`), background Bash stopping/suppression, or pending-delivery suppression.
-- **Renderer/runtime coverage for those remaining steps:** Composer Stop vs Stop all is covered by `taskdock-and-context-ui.test.mjs` (renderer interaction with mocked IPC/abort), not by the Electron E2E script. Background Bash stop/suppression and continuation cancellation are covered by host-core Rust tests and `background-continuations.test.mjs` / `async-scheduling-coordinators.test.mjs`. Uncooperative cancellation remaining pending, lease reclaim, and in-flight requeue suppression are covered by `subagent-scheduler.test.ts` and `async-scheduling-coordinators.test.mjs`.
+- **Automated E2E coverage:** `node scripts/e2e-subagent-stop.mjs` covers two delegates, detail/header single-item and session-wide subagent stops, parent/turn preservation, partial output, persisted `stopped` snapshots, and an immediate follow-up prompt. `pnpm test:e2e:async-scheduling` exercises Composer **Stop all** (`scope: "all"`) against the real built Desktop/Main/sidecar/Host while delegates run, verifying delegate aborts, no automatic `TaskReport` continuation and suppression of pending deliveries; it also covers current cross-turn automatic delivery and sidecar acknowledgement. Background Bash stopping/suppression is not part of the Electron E2E scripts.
+- **Renderer/runtime coverage for the remaining steps:** Composer Stop (`scope: "turn"`) vs Stop all renderer click wiring is covered by `taskdock-and-context-ui.test.mjs` (renderer interaction with mocked IPC/abort). Background Bash stop/suppression and continuation cancellation are covered by host-core Rust tests and `background-continuations.test.mjs` / `async-scheduling-coordinators.test.mjs`. Uncooperative cancellation remaining pending, lease reclaim, and in-flight requeue suppression are covered by `subagent-scheduler.test.ts` and `async-scheduling-coordinators.test.mjs`.
 
 ## Regenerate archival during quit
 

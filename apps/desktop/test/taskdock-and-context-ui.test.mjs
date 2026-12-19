@@ -179,6 +179,7 @@ before(async () => {
     useModesStore: modesStoreMod.useModesStore,
     useLiveSubagentsStore: liveSubagentsMod.useLiveSubagentsStore,
     loadLiveSubagents: liveSubagentsMod.loadLiveSubagents,
+    syncLiveBackgroundTasks: liveSubagentsMod.syncLiveBackgroundTasks,
     ensureLiveSubagentsSubscribed: liveSubagentsMod.ensureLiveSubagentsSubscribed,
     useStops: subagentStopsMod.useStops,
     toolDisplay: toolDisplayMod,
@@ -1085,6 +1086,57 @@ describe("live subagents store initial load", () => {
       modules.loadLiveSubagents("sess-load-cache", { force: true });
       await new Promise((resolve) => setTimeout(resolve, 0));
       assert.equal(calls.filter((channel) => channel === IPC.invoke.subagentsList).length, 2);
+    } finally {
+      globalThis.window.piDesktop = saved;
+    }
+  });
+
+  test("retries transient initial subagent and background count failures", async () => {
+    const saved = globalThis.window.piDesktop;
+    let subagentCalls = 0;
+    let backgroundCalls = 0;
+    const make = (delegationId) => ({
+      delegationId, sessionId: "sess-load-retry", agentName: "explorer",
+      status: "running", modelId: "model", thinkingLevel: "off",
+      turns: 0, toolCalls: 0, startedAt: 1,
+    });
+    globalThis.window.piDesktop = {
+      ...saved,
+      on: () => () => {},
+      invoke: (channel) => {
+        if (channel === IPC.invoke.subagentsList) {
+          subagentCalls += 1;
+          if (subagentCalls === 1) {
+            return Promise.resolve({ ok: false, error: { code: "TEMPORARY", message: "fixture busy" } });
+          }
+          return Promise.resolve({
+            ok: true,
+            data: { subagents: [make("d-retry")], pendingDeliveryCount: 0 },
+          });
+        }
+        if (channel === IPC.invoke.backgroundTasksList) {
+          backgroundCalls += 1;
+          if (backgroundCalls === 1) return Promise.reject(new Error("transient background failure"));
+          return Promise.resolve({
+            ok: true,
+            data: { tasks: [{ id: "bg-retry", sessionId: "sess-load-retry", state: "running" }] },
+          });
+        }
+        return Promise.resolve({ ok: true, data: {} });
+      },
+    };
+    try {
+      modules.useLiveSubagentsStore.setState({ bySession: {}, runningBashBySession: {} });
+      modules.loadLiveSubagents("sess-load-retry");
+      modules.syncLiveBackgroundTasks();
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      assert.deepEqual(
+        modules.useLiveSubagentsStore.getState().bySession["sess-load-retry"].map((item) => item.delegationId),
+        ["d-retry"],
+      );
+      assert.equal(modules.useLiveSubagentsStore.getState().runningBashBySession["sess-load-retry"], 1);
+      assert.ok(subagentCalls >= 2, `expected subagent retry, got ${subagentCalls}`);
+      assert.ok(backgroundCalls >= 2, `expected background retry, got ${backgroundCalls}`);
     } finally {
       globalThis.window.piDesktop = saved;
     }

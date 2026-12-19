@@ -235,21 +235,23 @@ test("background output polling is serialized with request sequencing and recove
   assert.match(controller, /const seq = \+\+requestSeq;/);
   assert.match(controller, /seq < appliedSeq \|\| seq !== requestSeq/);
   assert.match(controller, /current\.collapsed === collapsed \? current : \{\s*\.\.\.current, collapsed \}/);
-  assert.match(controller, /current === "output" \? current : null/);
-  assert.match(controller, /current === "stop" \? null : current/);
+  assert.match(controller, /current === "load" \? null : current/);
+  assert.match(controller, /current === "stop" \|\| current === "remove" \? null : current/);
   assert.match(controller, /current === "remove" \? null : current/);
 });
 
 test("passive live subagent surfaces load the initial snapshot once and ignore stale loads", () => {
-  assert.match(liveSubagents, /function syncBackgroundTasks\(\): void \{/);
-  assert.match(liveSubagents, /syncBackgroundTasks\(\);/);
+  assert.match(liveSubagents, /export function syncLiveBackgroundTasks\(\): void \{/);
+  assert.match(liveSubagents, /function scheduleLoadRetry\(sessionId: string\): void \{/);
+  assert.match(liveSubagents, /function scheduleBackgroundRetry\(\): void \{/);
+  assert.match(liveSubagents, /const LOAD_RETRY_LIMIT = 5;/);
   assert.match(liveSubagents, /export function loadLiveSubagents\(sessionId: string, options: \{ force\?: boolean \} = \{\}\): void/);
   assert.match(liveSubagents, /if \(!options\.force && loadedSessions\.has\(sessionId\)\) return;/);
   assert.match(liveSubagents, /if \(loadsInFlight\.has\(sessionId\)\) return;/);
   assert.match(liveSubagents, /if \(\(sessionEpochs\.get\(sessionId\) \?\? 0\) !== epoch\) return;/);
   assert.match(
     liveSubagents,
-    /export function useLiveSubagentsBootstrap\(sessionId:[\s\S]*?ensureLiveSubagentsSubscribed\(\);[\s\S]*?syncBackgroundTasks\(\);[\s\S]*?loadLiveSubagents\(sessionId\);/,
+    /export function useLiveSubagentsBootstrap\(sessionId:[\s\S]*?ensureLiveSubagentsSubscribed\(\);[\s\S]*?syncLiveBackgroundTasks\(\);[\s\S]*?loadLiveSubagents\(sessionId\);/,
   );
   assert.match(liveSubagents, /export function useLiveSubagentsPassive\(sessionId:[\s\S]*?ensureLiveSubagentsSubscribed\(\);/);
 });

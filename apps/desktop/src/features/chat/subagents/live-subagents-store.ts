@@ -46,9 +46,15 @@ export const useLiveSubagentsStore = create<LiveSubagentsState>((set) => ({
 
 let subscribed = false;
 let backgroundTasksRequest = 0;
+let backgroundRetryTimer: ReturnType<typeof setTimeout> | undefined;
+let backgroundRetryAttempts = 0;
+const LOAD_RETRY_LIMIT = 5;
+const LOAD_RETRY_BASE_MS = 500;
 const loadedSessions = new Set<string>();
 const sessionEpochs = new Map<string, number>();
 const loadsInFlight = new Map<string, Promise<void>>();
+const loadRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const loadRetryAttempts = new Map<string, number>();
 
 function bumpSessionEpoch(sessionId: string): number {
   const next = (sessionEpochs.get(sessionId) ?? 0) + 1;
@@ -56,15 +62,59 @@ function bumpSessionEpoch(sessionId: string): number {
   return next;
 }
 
-function syncBackgroundTasks(): void {
+function clearLoadRetry(sessionId: string): void {
+  const timer = loadRetryTimers.get(sessionId);
+  if (timer) clearTimeout(timer);
+  loadRetryTimers.delete(sessionId);
+  loadRetryAttempts.delete(sessionId);
+}
+
+function scheduleLoadRetry(sessionId: string): void {
+  if (loadRetryTimers.has(sessionId)) return;
+  const attempts = loadRetryAttempts.get(sessionId) ?? 0;
+  if (attempts >= LOAD_RETRY_LIMIT) return;
+  const delay = Math.min(30_000, LOAD_RETRY_BASE_MS * 2 ** attempts);
+  loadRetryAttempts.set(sessionId, attempts + 1);
+  loadRetryTimers.set(
+    sessionId,
+    setTimeout(() => {
+      loadRetryTimers.delete(sessionId);
+      loadLiveSubagents(sessionId, { force: true });
+    }, delay),
+  );
+}
+
+function scheduleBackgroundRetry(): void {
+  if (backgroundRetryTimer || backgroundRetryAttempts >= LOAD_RETRY_LIMIT) return;
+  const delay = Math.min(30_000, LOAD_RETRY_BASE_MS * 2 ** backgroundRetryAttempts);
+  backgroundRetryAttempts += 1;
+  backgroundRetryTimer = setTimeout(() => {
+    backgroundRetryTimer = undefined;
+    syncLiveBackgroundTasks();
+  }, delay);
+}
+
+/** Refresh running Bash counts for every session; transient failures retry with bounded backoff. */
+export function syncLiveBackgroundTasks(): void {
+  if (backgroundRetryTimer) {
+    clearTimeout(backgroundRetryTimer);
+    backgroundRetryTimer = undefined;
+  }
   const request = ++backgroundTasksRequest;
   void api
     .backgroundTasksList()
     .then((res) => {
-      if (request !== backgroundTasksRequest || !Array.isArray(res?.tasks)) return;
+      if (request !== backgroundTasksRequest) return;
+      if (!Array.isArray(res?.tasks)) {
+        scheduleBackgroundRetry();
+        return;
+      }
+      backgroundRetryAttempts = 0;
       useLiveSubagentsStore.getState().syncRunningBashTasks(res.tasks);
     })
-    .catch(() => undefined);
+    .catch(() => {
+      if (request === backgroundTasksRequest) scheduleBackgroundRetry();
+    });
 }
 
 export function ensureLiveSubagentsSubscribed(): void {
@@ -74,29 +124,42 @@ export function ensureLiveSubagentsSubscribed(): void {
     if (!sessionId || !Array.isArray(subagents)) return;
     bumpSessionEpoch(sessionId);
     loadedSessions.add(sessionId);
+    clearLoadRetry(sessionId);
     useLiveSubagentsStore.getState().setSessionSubagents(sessionId, subagents);
   });
-  api.onBackgroundTasksChanged(syncBackgroundTasks);
+  api.onBackgroundTasksChanged(syncLiveBackgroundTasks);
 }
 
 /**
- * Fetch a session's live subagent snapshot once; concurrent consumers share
- * one request and any push or newer request invalidates the older response.
+ * Fetch a session's live subagent snapshot on a cache miss; concurrent consumers
+ * share one request, failures retry with bounded backoff, and any push or newer
+ * request invalidates an older response.
  */
 export function loadLiveSubagents(sessionId: string, options: { force?: boolean } = {}): void {
   if (!sessionId) return;
   if (!options.force && loadedSessions.has(sessionId)) return;
   if (loadsInFlight.has(sessionId)) return;
+  if (options.force) {
+    const pendingRetry = loadRetryTimers.get(sessionId);
+    if (pendingRetry) clearTimeout(pendingRetry);
+    loadRetryTimers.delete(sessionId);
+  }
   const epoch = bumpSessionEpoch(sessionId);
   const request = api
     .subagentsList(sessionId)
     .then((res) => {
-      if (!Array.isArray(res?.subagents)) return;
       if ((sessionEpochs.get(sessionId) ?? 0) !== epoch) return;
+      if (!Array.isArray(res?.subagents)) {
+        scheduleLoadRetry(sessionId);
+        return;
+      }
       loadedSessions.add(sessionId);
+      clearLoadRetry(sessionId);
       useLiveSubagentsStore.getState().setSessionSubagents(sessionId, res.subagents);
     })
-    .catch(() => undefined)
+    .catch(() => {
+      if ((sessionEpochs.get(sessionId) ?? 0) === epoch) scheduleLoadRetry(sessionId);
+    })
     .finally(() => {
       if (loadsInFlight.get(sessionId) === request) loadsInFlight.delete(sessionId);
     });
@@ -145,7 +208,7 @@ export function useLiveSubagentsPassive(sessionId: string | null | undefined): S
 export function useLiveSubagentsBootstrap(sessionId: string | null | undefined): void {
   useEffect(() => {
     ensureLiveSubagentsSubscribed();
-    syncBackgroundTasks();
+    syncLiveBackgroundTasks();
     if (sessionId) loadLiveSubagents(sessionId);
   }, [sessionId]);
 }

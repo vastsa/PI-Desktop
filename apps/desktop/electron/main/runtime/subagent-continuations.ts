@@ -40,27 +40,38 @@ function isPermanentSubagentError(code: unknown): boolean {
 }
 
 const RETRY_BACKOFF_MAX_MS = 30_000;
+const ACK_BATCH_SIZE = 100;
 
 async function acknowledgeSubagentDeliveries(
   sidecar: RpcClient,
   sessionId: string,
   ids: readonly string[],
 ): Promise<boolean> {
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    try {
-      const result = await sidecar.call<{ ok?: boolean }>("agent.ackSubagentDeliveries", {
-        sessionId,
-        ids: [...ids],
-      });
-      if (result?.ok !== false) return true;
-    } catch {
-      // Transient transport failure: retry below before relying on lease recovery.
+  for (let offset = 0; offset < ids.length; offset += ACK_BATCH_SIZE) {
+    const chunk = ids.slice(offset, offset + ACK_BATCH_SIZE);
+    let acknowledged = false;
+    for (let attempt = 0; attempt < 4 && !acknowledged; attempt += 1) {
+      try {
+        const result = await sidecar.call<{ ok?: boolean; acknowledged?: unknown }>(
+          "agent.ackSubagentDeliveries",
+          { sessionId, ids: [...chunk] },
+        );
+        if (result?.ok !== false && Array.isArray(result.acknowledged)) {
+          const covered = new Set(
+            result.acknowledged.filter((id): id is string => typeof id === "string"),
+          );
+          acknowledged = chunk.every((id) => covered.has(id));
+        }
+      } catch {
+        // Transient transport failure: retry below before relying on lease recovery.
+      }
+      if (!acknowledged && attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, 50 * 2 ** attempt));
+      }
     }
-    if (attempt < 3) {
-      await new Promise((resolve) => setTimeout(resolve, 50 * 2 ** attempt));
-    }
+    if (!acknowledged) return false;
   }
-  return false;
+  return true;
 }
 
 export function createSubagentContinuationCoordinator(deps: {
@@ -99,8 +110,29 @@ export function createSubagentContinuationCoordinator(deps: {
   let retryDelay = 1000;
   let readFailures = 0;
   let dispatchFailures = 0;
+  const pendingAcks = new Map<string, Set<string>>();
   const backoff = (attempt: number) =>
     Math.min(RETRY_BACKOFF_MAX_MS, 1000 * 2 ** Math.min(attempt, 5));
+
+  function rememberPendingAck(sessionId: string, ids: readonly string[]): void {
+    const pending = pendingAcks.get(sessionId) ?? new Set<string>();
+    for (const id of ids) pending.add(id);
+    pendingAcks.set(sessionId, pending);
+  }
+
+  async function flushPendingAcks(sidecar: RpcClient): Promise<boolean> {
+    let allAcknowledged = true;
+    for (const [sessionId, ids] of [...pendingAcks]) {
+      const acknowledged = await acknowledgeSubagentDeliveries(sidecar, sessionId, [...ids]);
+      if (!acknowledged) {
+        allAcknowledged = false;
+        continue;
+      }
+      for (const id of ids) notifiedIds.delete(id);
+      pendingAcks.delete(sessionId);
+    }
+    return allAcknowledged;
+  }
 
   async function drain() {
     if (running || disposed || deps.isQuitting()) return;
@@ -111,6 +143,16 @@ export function createSubagentContinuationCoordinator(deps: {
     const host = deps.getHost();
     try {
       if (!sidecar || !host) return;
+      if (pendingAcks.size > 0) {
+        const flushed = await flushPendingAcks(sidecar);
+        if (!flushed) {
+          retry = true;
+          retryDelay = Math.max(retryDelay, backoff(dispatchFailures));
+          dispatchFailures += 1;
+          return;
+        }
+        dispatchFailures = 0;
+      }
       const { sessions } = await sidecar.call<{
         sessions: Array<{ sessionId: string; ids: string[] }>;
       }>("agent.listPendingSubagentDeliveries", {});
@@ -188,16 +230,27 @@ export function createSubagentContinuationCoordinator(deps: {
             deliveries,
             host,
           });
+          const acknowledgedIds = deliveries.map((d) => d.delegationId);
           const acknowledged = await acknowledgeSubagentDeliveries(
             sidecar,
             entry.sessionId,
-            deliveries.map((d) => d.delegationId),
+            acknowledgedIds,
           );
-          if (!acknowledged) {
-            deps.log("Subagent delivery acknowledgement failed", new Error("acknowledgement rejected"));
+          if (acknowledged) {
+            for (const id of acknowledgedIds) notifiedIds.delete(id);
+            dispatchFailures = 0;
+          } else {
+            // Keep the delivered marker until every ID is acknowledged; the
+            // pending-ack flush runs before any new claim on the next drain.
+            rememberPendingAck(entry.sessionId, acknowledgedIds);
+            retry = true;
+            retryDelay = Math.max(retryDelay, backoff(dispatchFailures));
+            dispatchFailures += 1;
+            deps.log(
+              "Subagent delivery acknowledgement pending; will retry",
+              new Error("acknowledgement incomplete"),
+            );
           }
-          for (const d of deliveries) notifiedIds.delete(d.delegationId);
-          dispatchFailures = 0;
           deps.circuitBreaker?.recordContinuation(entry.sessionId, failureSignature);
         } catch (error) {
           const code = errorCode(error);
@@ -207,15 +260,21 @@ export function createSubagentContinuationCoordinator(deps: {
               entry.sessionId,
               String(code ?? failureSignature ?? "ERROR"),
             );
+            const acknowledgedIds = deliveries.map((d) => d.delegationId);
             const acknowledged = await acknowledgeSubagentDeliveries(
               sidecar,
               entry.sessionId,
-              deliveries.map((d) => d.delegationId),
+              acknowledgedIds,
             );
-            if (!acknowledged) {
-              deps.log("Subagent delivery acknowledgement failed", error);
+            if (acknowledged) {
+              for (const id of acknowledgedIds) notifiedIds.delete(id);
+            } else {
+              rememberPendingAck(entry.sessionId, acknowledgedIds);
+              retry = true;
+              retryDelay = Math.max(retryDelay, backoff(dispatchFailures));
+              dispatchFailures += 1;
+              deps.log("Subagent delivery acknowledgement pending after rejection", error);
             }
-            for (const d of deliveries) notifiedIds.delete(d.delegationId);
             deps.onSessionSettledWithoutStart?.(entry.sessionId);
             continue;
           }
@@ -277,6 +336,7 @@ export function createSubagentContinuationCoordinator(deps: {
       clearTimeout(timer);
       timer = undefined;
       notifiedIds.clear();
+      pendingAcks.clear();
     },
   };
 }
@@ -290,19 +350,25 @@ export async function sessionHasPendingBackgroundWork(
   let uncertain = false;
   const sidecar = getSidecar();
   if (sidecar) {
-    let info: { subagents?: Array<{ status?: string }>; pendingDeliveryCount?: number } | null = null;
+    let info: {
+      subagents?: Array<{ status?: string }>;
+      pendingDeliveryCount?: number;
+      hasActiveOrPending?: boolean;
+    } | null = null;
     try {
-      info = await sidecar.call<{ subagents?: Array<{ status?: string }>; pendingDeliveryCount?: number }>(
-        "agent.listSubagents",
-        { sessionId },
-      );
+      info = await sidecar.call<{
+        subagents?: Array<{ status?: string }>;
+        pendingDeliveryCount?: number;
+        hasActiveOrPending?: boolean;
+      }>("agent.listSubagents", { sessionId });
     } catch {
       // A failed query is not proof that background work drained.
       uncertain = true;
     }
     if (
       info &&
-      ((info.pendingDeliveryCount ?? 0) > 0 ||
+      (info.hasActiveOrPending === true ||
+        (info.pendingDeliveryCount ?? 0) > 0 ||
         info.subagents?.some((item) => item.status === "running"))
     ) {
       return true;

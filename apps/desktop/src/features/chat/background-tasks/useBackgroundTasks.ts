@@ -68,9 +68,9 @@ export function useBackgroundTasks(
         const result = await api.backgroundTasksList();
         if (disposed) return;
         setAllTasks(result.tasks);
-        // A successful poll recovers load/stop/remove errors; an output error
-        // clears only when its own incremental read succeeds.
-        setError((current) => (current === "output" ? current : null));
+        // List polling only recovers a failed list load; stop errors clear on a
+        // successful stop or when the task settles, and remove errors likewise.
+        setError((current) => (current === "load" ? null : current));
         pollAgain = result.tasks.some((task) => task.state === "running");
       } catch (failure) {
         if (disposed) return;
@@ -121,6 +121,13 @@ export function useBackgroundTasks(
       return changed ? next : current;
     });
   }, [allTasks]);
+
+  // A failed stop/dismiss can recover once no task is still running (settled
+  // externally or dismissed after finishing); list polling never clears them.
+  useEffect(() => {
+    if (!sessionId || sessionTasks.some((task) => task.state === "running")) return;
+    setError((current) => (current === "stop" || current === "remove" ? null : current));
+  }, [sessionId, sessionTasks]);
 
   useEffect(() => {
     const live = new Set(allTasks.map((task) => task.sessionId));
