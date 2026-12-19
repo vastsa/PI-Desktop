@@ -514,6 +514,36 @@ browser milestones are scheduled.
 - **Status**: Candidate implementation; real SSH release validation remains the
   separately provisioned E2E-231 scenario.
 
+## Remote project Skills (E2E-231 companion)
+
+1. Pair a matching Host, choose a directory for a Desktop-owned project and
+   create a session. Place a single-file and a directory Skill under the remote
+   `.agents/skills`, plus a different local global document with the same ID.
+2. Verify Settings shows the remote directory and read-only rows, and `/`
+   offers each active entry once. Select and send a Skill; also invoke it from
+   an ordinary model turn. Verify metadata alone is advertised, both loads
+   return the remote body, and references point to its remote location.
+3. Switch to another host with the same path and IDs. Delay the first reply;
+   neither the menu nor the active turn may receive the other host's document.
+4. Disconnect, retry, reconnect, then remove the document. Confirm no stale
+   local fallback or lost project activation. Check empty and inaccessible
+   directories separately and verify the upgrade hint against an older Host;
+   its sessions still offer and load local global Skills. An oversized document
+   is skipped while the project's other Skills stay listed.
+5. Repeat with an escaping symlink and a non-owner device; neither may read
+   the target. Recheck ordinary local project and global Skills. A failed
+   `Skill` load on a legacy remote session, whose stored project path is the
+   remote directory, lists only the locally activated global Skill IDs and
+   never a same-named local project's documents.
+6. While a turn runs, add a same-ID remote Skill that shadows a global one and
+   steer with it: the steer is refused and the turn keeps loading the global
+   body. Send a second prompt while the catalog read fails: it is refused as
+   busy and the running turn still loads its remote Skill.
+
+`test:e2e:remote-host`, `test:e2e:remote-mvp` and `test:e2e:remote-mvp-ui`
+exercise isolated parts of this path. Real SSH transport and installation
+require a separately authorized target; loopback is not that acceptance.
+
 ## E2E-231: The desktop drives a remote Host over an SSH tunnel
 
 - **Preconditions**: A Linux test machine runs `sshd` and holds a project

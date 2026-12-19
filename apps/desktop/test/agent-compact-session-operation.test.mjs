@@ -65,6 +65,7 @@ function buildHarness({ hostCall, sidecarCall }) {
       isGlobalPermissionMode: () => false,
       isRpcTimeoutError: () => false,
     },
+    "./composer-ipc": {},
     "../composer-mcp": { expandMcpInvocation: () => null },
     "../runtime/mode-runs": { modeContinuationOrigin: () => undefined },
     "../runtime/mode-sidecar-definition": load("../electron/main/runtime/mode-sidecar-definition.ts", {}),

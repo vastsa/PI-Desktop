@@ -378,7 +378,9 @@ export function createQueueSlice({
         get().showToast(
           failure.code === "TURN_NOT_FOUND"
             ? i18n.t("chat.steeringUnavailable")
-            : failure.message,
+            : failure.code === "SKILL_SOURCE_CHANGED"
+              ? i18n.t("chat.steeringSkillChanged")
+              : failure.message,
           { variant: "error" },
         );
         return false;

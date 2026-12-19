@@ -1829,7 +1829,7 @@ export const api = {
   composerCommands: (query?: { mode?: string; sessionId?: string }) =>
     invoke<{ commands: ComposerCommand[] }>(
       IPC.invoke.composerCommands,
-      query?.mode ? { mode: query.mode, ...(query.sessionId ? { sessionId: query.sessionId } : {}) } : undefined,
+      query,
     ),
   setWorkPanelReservation: (width: number) =>
     invoke<{ requested: number; reserved: number }>(
