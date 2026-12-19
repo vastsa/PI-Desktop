@@ -2,6 +2,19 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "0.25.1",
+    date: "2026-12-20",
+    highlights: [
+      "Background Bash tasks and subagents keep working across turns without blocking the current turn, and their results return automatically in a new turn.",
+      "If background work cannot be confirmed stopped when rewriting a conversation, the rewrite now stops with an error instead of truncating the transcript while results may still arrive.",
+      "Task, subagent and background-task Stop controls share one busy state across TaskDock, detail views and the composer, and failed stop notices stay with their conversation.",
+      "Session context cards switch conversations faster, resize with less layout shift, and open automatically only when new context arrives.",
+      "The bundled File Manager adds left or right sidebar docking and Markdown previews.",
+      "Computer use on Windows recognizes elevated windows by integrity level, so windows at the same elevation work while higher-integrity windows and password fields stay protected.",
+      "Automatic compaction now counts projected system and tool-schema updates before deciding to compact, preventing oversized requests.",
+    ],
+  },
+  {
     version: "0.25.0",
     date: "2026-12-19",
     highlights: [
