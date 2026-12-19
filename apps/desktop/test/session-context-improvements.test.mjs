@@ -376,6 +376,10 @@ test("context visibility handles idle empty composer, active draft, WorkPanel cr
     assert.equal(vis.canAutoRevealContext(makeDoc(idleComposerEl), { now: 5000 }), true, "idle empty composer allows auto-reveal");
     vis.setLastComposerInputAtForTest(4500);
     assert.equal(vis.canAutoRevealContext(makeDoc(idleComposerEl), { now: 5000 }), false, "recently typed empty composer suppresses auto-reveal");
+    // A submitted prompt clears the editor without an input event; recent
+    // typing must not suppress the post-submit auto-reveal.
+    vis.forgetComposerTypingActivity();
+    assert.equal(vis.canAutoRevealContext(makeDoc(idleComposerEl), { now: 5000 }), true, "submitting clears the recent typing idle guard");
     vis.setLastComposerInputAtForTest(0);
     assert.equal(vis.canAutoRevealContext(makeDoc(draftComposerEl), { now: 5000 }), false, "non-empty composer draft suppresses auto-reveal");
     assert.equal(vis.canAutoRevealContext(makeDoc(standaloneTextarea), { now: 5000 }), false, "standalone textarea suppresses auto-reveal");

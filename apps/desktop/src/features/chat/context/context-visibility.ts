@@ -38,6 +38,13 @@ export function setLastComposerInputAtForTest(timestamp: number): void {
   lastComposerInputAt = timestamp;
 }
 
+/** A submitted prompt clears the editor programmatically, so no native input
+ * event records the change. Treat the emptied composer as idle so the post-submit
+ * auto reveal is not consumed as if the user were still typing. */
+export function forgetComposerTypingActivity(): void {
+  lastComposerInputAt = 0;
+}
+
 export const cardGroupKey = (pluginId: string, id: string) => JSON.stringify([pluginId, id]);
 
 export function hasNewContext(previous: RevealSnapshot, next: RevealSnapshot): boolean {

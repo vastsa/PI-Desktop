@@ -60,7 +60,7 @@ test('session context: native and contributed navigation, layout, focus and sess
             ...(type === 'keyDown' && name === 'Enter' ? { text: String.fromCharCode(13) } : {}) });
         };
         for (const [name, screenshot] of [['begin', 'before'], ['wide', 'wide'], ['delegates', 'delegates'], ['streamingQuiet'], ['collaboration', 'collaboration'], ['contributions'],
-          ['reviewAndDelegate'], ['narrowBaseline'], ['narrow', 'compact'], ['dismissal'], ['externalPanel'], ['widePanel'], ['ownership'], ['autoReveal'], ['switchClose'], ['maximizeSwitch']]) {
+          ['reviewAndDelegate'], ['narrowBaseline'], ['narrow', 'compact'], ['dismissal'], ['externalPanel'], ['widePanel'], ['ownership'], ['autoReveal'], ['switchClose'], ['maximizeSwitch'], ['composerSubmit']]) {
           phase = name;
           if (name === 'narrowBaseline') window.setContentSize(720, 560);
           if (name === 'widePanel') window.setContentSize(1480, 720);

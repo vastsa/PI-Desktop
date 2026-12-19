@@ -14,6 +14,7 @@ import { SubagentTranscriptTab } from "../../src/components/workpanel/SubagentTr
 import { currentReviewFocusRequest } from "../../src/lib/review-focus-request";
 import { useAppStore } from "../../src/stores/app-store";
 import { setContextWorkPanelMaximized } from "../../src/features/chat/context/context-pane";
+import { setEditorCaret } from "../../src/features/chat/composer/editor";
 
 const demo = "demo-session", empty = "empty-session";
 const when = "2026-10-12T10:12:00Z";
@@ -140,6 +141,7 @@ Object.defineProperty(window, "piDesktop", { value: { on: (channel: string, call
     case IPC.invoke.workspaceReviewContext: return ok({ hunks });
     case IPC.invoke.backgroundTasksList: return ok({ tasks: [] });
     case IPC.invoke.todosGet: return ok({ sessionId: id, revision: 0, updatedAt: 0, todos: [] });
+    case IPC.invoke.agentPrompt: return ok({ accepted: true, turnId: "fixture-turn" });
     default: return failure();
   }
 } } });
@@ -650,4 +652,42 @@ async function maximizeSwitch() {
   check(!focused?.closest(".session-context-surface") && !dialog(), "The old card does not steal focus on return");
   check(!useAppStore.getState().workPanelOpen && !first(".demo-dock"), "The panel closes with the session that owned it");
 }
-Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, streamingQuiet, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, externalPanel, widePanel, maximizeSwitch, ownership, autoReveal, switchClose } });
+/** Typing a prompt and submitting it through the real Composer must not consume
+ * the one-shot auto reveal: the cleared editor is idle, not still being typed. */
+async function composerSubmit() {
+  newNote = false;
+  // A ready model lets the real Composer accept Enter and clear its draft.
+  flushSync(() => useAppStore.setState({
+    providers: [{ id: "demo-provider", name: "Demo", enabled: true, authKind: "none", hasSecret: false, hasOauth: false,
+      models: [{ id: "demo-model", contextWindow: 128_000, maxTokens: 8_192, thinkingLevels: [], defaultThinkingLevel: null }] }],
+  }));
+  // Re-read the baseline without the new item so the reveal snapshot is current.
+  const baseline = generation;
+  contextListener?.({ sessionId: demo, cards: [{ pluginId: notes.pluginId, id: notes.id }] });
+  await until(() => generation !== baseline, "The baseline context snapshot reads before the submit");
+  await tick(); await tick();
+  const editor = first(".composer-input");
+  check(editor && trigger() && retainedSurface(), "The real Composer and the context entry are mounted");
+  check(!surface() && retainedSurface()?.hidden, "The card is closed before the composer submit");
+  editor.focus();
+  editor.textContent = "ship the fix";
+  setEditorCaret(editor, "ship the fix".length);
+  editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "ship the fix" }));
+  check(document.activeElement === editor && editor.textContent?.includes("ship the fix"), "Typing leaves a focused draft in the real Composer");
+  // Enter and the context arrival stay in the same task as typing, so the whole
+  // sequence runs inside the Composer's two-second typing idle window.
+  const enter = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true });
+  editor.dispatchEvent(enter);
+  check(enter.defaultPrevented, "The Composer claims Enter as a prompt submission");
+  const cleared = (editor.textContent ?? "").trim() === "" && document.activeElement === editor;
+  newNote = true;
+  contextListener?.({ sessionId: demo, cards: [{ pluginId: notes.pluginId, id: notes.id }] });
+  check(cleared, "The submitted prompt cleared the still-focused Composer");
+  await until(() => surface() && !surface()!.hidden, "A context arrival right after submitting still opens the card");
+  check(cardOpen(), "Submitting a typed prompt does not consume the one-shot auto reveal");
+  newNote = false;
+  refreshPlugins();
+  flushSync(() => useAppStore.setState({ providers: [] }));
+  await tick();
+}
+Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, streamingQuiet, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, externalPanel, widePanel, maximizeSwitch, composerSubmit, ownership, autoReveal, switchClose } });

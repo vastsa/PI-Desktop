@@ -62,6 +62,13 @@
 - Before opening any work panel, check eligible bundled Files and Browser chrome
   prewarm without attachment, a session, location or access to workspace data.
   Open two files and revisit one; preserve editor drafts and view identity.
+  Disabled/out-of-scope plugins stay inactive and slow loads cannot pop back.
+- Renderer path: `apps/desktop/test/session-context-user-path.test.mjs`.
+- Prewarm path: `apps/desktop/test/builtin-view-warmup.test.mjs` (eligibility)
+  and `apps/desktop/test/plugin-standby-user-path.test.mjs` (sandbox inertness,
+  two opens, retained draft, unload cleanup, cold load).
+- Plugin history routing: File Manager's `tests/electron/verify-history-location.cjs`.
+- Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
 
 Status: Automated (unit / component / Electron E2E):
 `apps/desktop/test/session-context-default.test.mjs`,
@@ -71,13 +78,6 @@ Status: Automated (unit / component / Electron E2E):
 `apps/desktop/test/plugin-context-cards.test.mjs`,
 `apps/desktop/test/file-manager-position-location-user-path.e2e.mjs`,
 `crates/host-core/src/rpc/review_rpc_tests.rs`.
-  Disabled/out-of-scope plugins stay inactive and slow loads cannot pop back.
-- Renderer path: `apps/desktop/test/session-context-user-path.test.mjs`.
-- Prewarm path: `apps/desktop/test/builtin-view-warmup.test.mjs` (eligibility)
-  and `apps/desktop/test/plugin-standby-user-path.test.mjs` (sandbox inertness,
-  two opens, retained draft, unload cleanup, cold load).
-- Plugin history routing: File Manager's `tests/electron/verify-history-location.cjs`.
-- Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
 
 ## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#2607)
 
