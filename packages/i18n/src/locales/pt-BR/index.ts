@@ -332,6 +332,7 @@ export const ptBR = {
     timeGroupOlder14d: "Últimos 14 dias",
     timeGroupArchived: "Mais antigos",
     loadMoreCount: "Carregar mais {{count}}…",
+    resizeRecentSessions: "Ajustar a altura das conversas recentes",
     hoverCardSpace: "Espaço de trabalho",
     hoverCardUpdatedAt: "Atualizado {{when}}",
     hoverCardTemporarySpace: "Temporário",
@@ -1256,8 +1257,6 @@ export const ptBR = {
     sidebarRunningIndicatorsDesc: "Marca na barra lateral os projetos com trabalho em andamento, inclusive quando o projeto está recolhido.",
     sidebarRunningBadge: "Selo de contagem",
     sidebarSessionTime: "Horário da sessão",
-    sidebarRecentSessionsPageSize: "Conversas recentes por página",
-    sidebarRecentSessionsPageSizeDesc: "Quantas sessões a lista de conversas recentes mostra antes de carregar mais. Padrão: 10.",
     sidebarModules: "Módulos da barra lateral",
     sidebarModule: {
       newTask: "Nova tarefa",

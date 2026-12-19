@@ -8,8 +8,12 @@ import {
   selectRecentSessions,
 } from "../src/lib/sidebar-recent-sessions.ts";
 import {
-  normalizeRecentSessionsPreferences,
-} from "../src/lib/sidebar-recent-sessions-settings.ts";
+  clampRecentListHeight,
+  normalizeSidebarRecentLayout,
+  RECENT_LIST_HEIGHT_DEFAULT,
+  RECENT_LIST_HEIGHT_MAX,
+  RECENT_LIST_HEIGHT_MIN,
+} from "../src/lib/sidebar-recent-layout.ts";
 
 const at = (minutes) => new Date(Date.UTC(2026, 0, 1, 0, minutes)).toISOString();
 test("recent sessions merge project and temporary chats newest first, without pins", () => {
@@ -78,52 +82,18 @@ test("recent sessions start with ten roots and grow by ten per Load more by defa
   assert.equal(getVisibleRecentSessions(ids.slice(0, 12), 10).nextPageCount, 2);
 });
 
-test("a configured page size sets the first page and every Load more step (#2714)", () => {
-  const ids = Array.from({ length: 12 }, (_, index) => `s-${index}`);
-
-  let limit = 3;
-  let page = getVisibleRecentSessions(ids, limit, 3);
-  assert.deepEqual(page.visibleSessions, ids.slice(0, 3));
-  assert.equal(page.nextPageCount, 3);
-
-  limit = nextRecentSessionsLimit(limit, 3);
-  page = getVisibleRecentSessions(ids, limit, 3);
-  assert.deepEqual(page.visibleSessions, ids.slice(0, 6));
-  assert.equal(page.nextPageCount, 3);
-
-  // The last page never advertises more rows than are left.
-  page = getVisibleRecentSessions(ids, 12, 3);
-  assert.equal(page.visibleSessions.length, 12);
-  assert.equal(page.nextPageCount, 0);
-  assert.equal(getVisibleRecentSessions(ids, 9, 3).nextPageCount, 3);
-
-  const wide = getVisibleRecentSessions(ids, 5, 5);
-  assert.equal(wide.visibleSessions.length, 5);
-  assert.equal(wide.nextPageCount, 5);
-  assert.equal(nextRecentSessionsLimit(5, 5), 10);
-});
-
-test("an unusable page size falls back to the released ten-row page", () => {
-  const ids = Array.from({ length: 30 }, (_, index) => `s-${index}`);
-
-  for (const unusable of [undefined, null, "12", Number.NaN, Infinity, 0, 2, 51, -5]) {
-    const page = getVisibleRecentSessions(ids, 10, unusable);
-    assert.equal(page.nextPageCount, RECENT_SESSIONS_PAGE_SIZE, String(unusable));
-    assert.equal(nextRecentSessionsLimit(10, unusable), 20, String(unusable));
+test("the remembered Recent layout reads safely from any stored value", () => {
+  for (const raw of [undefined, null, "x", [], {}, { height: "300" }, { height: Number.NaN }]) {
+    assert.deepEqual(normalizeSidebarRecentLayout(raw), {
+      height: RECENT_LIST_HEIGHT_DEFAULT,
+      collapsed: false,
+    }, JSON.stringify(raw));
   }
-
-  // In-range fractional values round instead of falling back.
-  assert.equal(getVisibleRecentSessions(ids, 4, 4.4).nextPageCount, 4);
-  assert.equal(nextRecentSessionsLimit(0, 4.6), 5);
-});
-
-test("the recent sessions normalizer reads page size without restoring the obsolete permission", () => {
-  for (const settings of [null, {}, { recentSessionsPageSize: 4000 }]) {
-    assert.deepEqual(normalizeRecentSessionsPreferences(settings), {
-      recentSessionsPageSize: RECENT_SESSIONS_PAGE_SIZE,
-    });
-  }
-  assert.deepEqual(normalizeRecentSessionsPreferences({
-    recentSessionsPageSize: 12, sidebarRecentSessionsFoldable: false,
-  }), { recentSessionsPageSize: 12 });
+  assert.deepEqual(normalizeSidebarRecentLayout({ height: 412.4, collapsed: true }), {
+    height: 412,
+    collapsed: true,
+  });
+  assert.equal(normalizeSidebarRecentLayout({ collapsed: "true" }).collapsed, false);
+  assert.equal(clampRecentListHeight(1), RECENT_LIST_HEIGHT_MIN);
+  assert.equal(clampRecentListHeight(1e6), RECENT_LIST_HEIGHT_MAX);
 });

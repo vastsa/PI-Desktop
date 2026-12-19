@@ -5,6 +5,7 @@ const retiredKeys = [
   "autoCollapseSettledGroups",
   "smoothStreaming",
   "scheduledTasksEnabled",
+  "recentSessionsPageSize",
 ] as const;
 
 export function withoutRetiredSettings<T extends object>(settings: T): T {

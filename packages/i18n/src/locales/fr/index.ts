@@ -333,6 +333,7 @@ export const fr = {
     "timeGroupOlder14d": "Précédent 14 jours",
     "timeGroupArchived": "Plus ancien",
     "loadMoreCount": "Charger {{count}} plus…",
+    "resizeRecentSessions": "Redimensionner les sessions récentes",
     "hoverCardSpace": "Espace de travail",
     "hoverCardUpdatedAt": "{{when}} mis à jour",
     "hoverCardTemporarySpace": "Temporaire",
@@ -1258,8 +1259,6 @@ export const fr = {
     "sidebarRunningIndicatorsDesc": "Signale dans la barre latérale les projets ayant du travail en cours, même lorsque le projet est replié.",
     "sidebarRunningBadge": "Pastille de nombre",
     sidebarSessionTime: "Heure des sessions",
-    sidebarRecentSessionsPageSize: "Sessions récentes par page",
-    sidebarRecentSessionsPageSizeDesc: "Nombre de sessions affichées dans la liste des sessions récentes avant « Afficher plus ». 10 par défaut.",
     sidebarModules: "Modules de la barre latérale",
     sidebarModule: {
       newTask: "Nouvelle tâche",

@@ -342,6 +342,7 @@ export const ko = {
     timeGroupOlder14d: "최근 14일",
     timeGroupArchived: "이전",
     loadMoreCount: "{{count}}개 더 불러오기…",
+    resizeRecentSessions: "최근 세션 높이 조절",
     hoverCardSpace: "작업 공간",
     hoverCardUpdatedAt: "{{when}} 업데이트됨",
     hoverCardTemporarySpace: "임시",
@@ -1264,8 +1265,6 @@ export const ko = {
     sidebarRunningIndicatorsDesc: "작업이 진행 중인 프로젝트를 사이드바에 표시하며, 프로젝트를 접었을 때도 보입니다.",
     sidebarRunningBadge: "개수 배지",
     sidebarSessionTime: "세션 시간",
-    sidebarRecentSessionsPageSize: "페이지당 최근 세션 수",
-    sidebarRecentSessionsPageSizeDesc: "최근 세션 목록이 더 보기 전에 표시하는 세션 수입니다. 기본값 10.",
     sidebarModules: "사이드바 모듈",
     sidebarModule: {
       newTask: "새 작업",

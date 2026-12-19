@@ -333,6 +333,7 @@ export const de = {
     "timeGroupOlder14d": "Vorherige 14 Tage",
     "timeGroupArchived": "Älter",
     "loadMoreCount": "{{count}} mehr laden…",
+    "resizeRecentSessions": "Höhe der letzten Sitzungen anpassen",
     "hoverCardSpace": "Arbeitsbereich",
     "hoverCardUpdatedAt": "Aktualisiert {{when}}",
     "hoverCardTemporarySpace": "Temporär",
@@ -1258,8 +1259,6 @@ export const de = {
     "sidebarRunningIndicatorsDesc": "Markiert Projekte mit laufender Arbeit in der Seitenleiste, auch wenn das Projekt eingeklappt ist.",
     "sidebarRunningBadge": "Anzahl-Badge",
     sidebarSessionTime: "Sitzungszeit",
-    sidebarRecentSessionsPageSize: "Letzte Sitzungen pro Seite",
-    sidebarRecentSessionsPageSizeDesc: "Wie viele Sitzungen die Liste der letzten Sitzungen zeigt, bevor „Mehr laden“ erscheint. Standard: 10.",
     sidebarModules: "Seitenleistenmodule",
     sidebarModule: {
       newTask: "Neue Aufgabe",

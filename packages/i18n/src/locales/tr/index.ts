@@ -342,6 +342,7 @@ export const tr = {
     timeGroupOlder14d: "Önceki 14 gün",
     timeGroupArchived: "Daha eski",
     loadMoreCount: "{{count}} tane daha yükle…",
+    resizeRecentSessions: "Son oturumların yüksekliğini ayarla",
     hoverCardSpace: "Çalışma alanı",
     hoverCardUpdatedAt: "Güncellendi {{when}}",
     hoverCardTemporarySpace: "Geçici",
@@ -1265,8 +1266,6 @@ export const tr = {
     sidebarRunningIndicatorsDesc: "Çalışması süren projeleri kenar çubuğunda işaretler; proje daraltılmışken de görünür.",
     sidebarRunningBadge: "Sayı rozeti",
     sidebarSessionTime: "Oturum saati",
-    sidebarRecentSessionsPageSize: "Sayfa başına son oturum",
-    sidebarRecentSessionsPageSizeDesc: "Son oturumlar listesinin daha fazla yüklemeden önce gösterdiği oturum sayısı. Varsayılan 10.",
     sidebarModules: "Kenar çubuğu modülleri",
     sidebarModule: {
       newTask: "Yeni görev",

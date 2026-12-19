@@ -317,8 +317,8 @@ test("cards that carry switches write the real settings", async () => {
   );
   assert.match(previews, /import \{ SettingsToggle \} from "\.\.\/\.\.\/components\/ui"/);
 
-  assert.match(previews, /writeSettings\(\{ recentSessionsPageSize: next \}\)/);
-  assert.match(previews, /t\("nav\.loadMoreCount"/);
+  assert.doesNotMatch(previews, /recentSessionsPageSize/);
+  assert.match(previews, /t\("nav\.resizeRecentSessions"\)/);
 
   // A running turn turns the composer's send affordance into the stop button.
   assert.match(previews, /update-card-composer-send\$\{running \? " is-stop" : ""\}/);

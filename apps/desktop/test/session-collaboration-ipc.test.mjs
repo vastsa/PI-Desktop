@@ -113,11 +113,6 @@ function rendererApi(invoke) {
     "./session-auto-archive.ts": load("../src/lib/session-auto-archive.ts", {}),
     "./retired-settings.ts": load("../src/lib/retired-settings.ts", {}),
     "./transcript-display-mode.ts": load("../src/lib/transcript-display-mode.ts", {}),
-    // Pure resolver for the recent-session preferences: no IPC surface.
-    "./sidebar-recent-sessions-settings.ts": load(
-      "../src/lib/sidebar-recent-sessions-settings.ts",
-      {},
-    ),
   }, {
     window: { piDesktop: bridge },
   });
