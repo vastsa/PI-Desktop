@@ -2,6 +2,7 @@
  * Unified factory for Electron Main Session Expert services.
  * Keeps `apps/desktop/electron/main/index.ts` thin while wiring:
  * - `registry`: multi-version Expert discovery & resolution
+ * - `mcp`: per-session Expert-private MCP server runtime
  * - `instances`: on-demand activation, idle release, private tool & check execution
  * - `confirmations`: durable `requestConfirmation` & 256-revision loop guard broker
  * - `sidecarBridge`: reverse-RPC handler plugged into `AgentSidecar.setExpertBridge`
@@ -18,7 +19,10 @@ import type { Logger } from "../logger";
 import type { PluginRuntime } from "../plugin-runtime";
 import { createExpertConfirmationBroker } from "./expert-confirmation-broker";
 import { createExpertInstanceManager } from "./expert-instance-manager";
+import { createExpertMcpManager } from "./expert-mcp-manager";
 import { createExpertRegistry } from "./expert-registry";
+
+const MAX_EXPERT_STATE_PAYLOAD_BYTES = 10 * 1024 * 1024;
 
 export type ExpertServicesDeps = {
   plugins: PluginRuntime;
@@ -26,7 +30,33 @@ export type ExpertServicesDeps = {
   pluginActiveInProject: (pluginId: string, projectPath: string | null | undefined) => boolean;
   emitAgentEvent: (envelope: AgentEventEnvelope) => void;
   logger: Logger;
+  dataDir?: string;
+  onExpertsChanged?: (payload: {
+    reason: string;
+    sessionId?: string;
+    pluginId?: string;
+    expertId?: string;
+    version?: string;
+  }) => void;
+  audit?: (entry: Record<string, unknown>) => void;
 };
+
+function extractStateToken(api: string, args: unknown[]): string {
+  switch (api) {
+    case "experts.state.list":
+      return typeof args[1] === "string" ? args[1] : "";
+    case "experts.state.get":
+    case "experts.state.delete":
+    case "experts.state.readFile":
+    case "experts.state.deleteFile":
+      return typeof args[2] === "string" ? args[2] : "";
+    case "experts.state.set":
+    case "experts.state.writeFile":
+      return typeof args[3] === "string" ? args[3] : "";
+    default:
+      return "";
+  }
+}
 
 export function createExpertServices(deps: ExpertServicesDeps) {
   const registry = createExpertRegistry({
@@ -41,15 +71,35 @@ export function createExpertServices(deps: ExpertServicesDeps) {
     },
   });
 
-  const instances = createExpertInstanceManager({
-    callPluginExpert: (pluginId, method, payload, timeoutMs, signal) =>
-      deps.plugins.callExpertMethod(pluginId, method, payload, timeoutMs, signal),
+  const mcp = createExpertMcpManager({
     logger: deps.logger,
+    audit: deps.audit,
   });
 
   const confirmations = createExpertConfirmationBroker({
     getHost: deps.getHost,
     emitAgentEvent: deps.emitAgentEvent,
+  });
+
+  const instances = createExpertInstanceManager({
+    callPluginExpert: (pluginId, method, payload, timeoutMs, signal) =>
+      deps.plugins.callExpertMethod(pluginId, method, payload, timeoutMs, signal),
+    mcp,
+    getPluginSettings: async (pluginId: string) => {
+      try {
+        const defs = await deps.plugins.getPluginSettings(pluginId);
+        const record: Record<string, unknown> = {};
+        for (const def of defs) record[def.key] = def.value;
+        return record;
+      } catch {
+        return {};
+      }
+    },
+    onSessionEvicted: (sessionId) => {
+      void confirmations.cancelForSession(sessionId).catch(() => undefined);
+    },
+    dataDir: deps.dataDir,
+    logger: deps.logger,
   });
 
   const sidecarBridge: ExpertSidecarBridge = {
@@ -75,6 +125,10 @@ export function createExpertServices(deps: ExpertServicesDeps) {
         actions: Array.isArray(params.actions) ? (params.actions as ExpertConfirmationAction[]) : [],
       });
     },
+    cancelConfirmation: async (params) => {
+      await confirmations.cancelForSession(params.sessionId, params.confirmationId);
+      return { ok: true };
+    },
     executePrivateTool: async (params) =>
       instances.executePrivateTool({
         sessionId: String(params.sessionId ?? ""),
@@ -82,6 +136,8 @@ export function createExpertServices(deps: ExpertServicesDeps) {
         args: (params.args ?? {}) as Record<string, unknown>,
         ...(typeof params.role === "string" ? { role: params.role } : {}),
         ...(typeof params.ptcBinding === "string" ? { ptcBinding: params.ptcBinding } : {}),
+        ...(typeof params.mode === "string" ? { mode: params.mode } : {}),
+        bound: params.ptcBinding !== undefined,
       }),
   };
 
@@ -93,11 +149,17 @@ export function createExpertServices(deps: ExpertServicesDeps) {
   ): Promise<unknown> {
     const host = deps.getHost();
     if (!host) throw Object.assign(new Error("Host unavailable"), { code: "HOST_UNAVAILABLE" });
-    const sessionId = String(args[0] ?? "").trim();
-    const active = instances.getActive(sessionId);
-    // Strict session isolation: plugin may only access state for a session where IT is the active Expert.
-    if (!active || active.pluginId !== pluginId) {
-      throw Object.assign(new Error("Plugin does not own this session's Expert state"), {
+    const loaded = deps.plugins.getLoaded(pluginId);
+    if (!loaded || loaded.disposing || !loaded.ready || !loaded.permissions.has("agent.expert")) {
+      throw Object.assign(new Error("Plugin does not hold agent.expert permission"), {
+        code: "PERMISSION_DENIED",
+      });
+    }
+    const claimedSessionId = String(args[0] ?? "").trim();
+    const stateToken = extractStateToken(api, args);
+    const sessionId = instances.verifyStateInvocation(pluginId, stateToken, claimedSessionId);
+    if (!sessionId) {
+      throw Object.assign(new Error("Plugin does not own an active Expert invocation for this session"), {
         code: "PERMISSION_DENIED",
       });
     }
@@ -109,12 +171,26 @@ export function createExpertServices(deps: ExpertServicesDeps) {
         });
         return res.value ?? undefined;
       }
-      case "experts.state.set":
+      case "experts.state.set": {
+        let serialized: string;
+        try {
+          serialized = JSON.stringify(args[2] ?? null);
+        } catch {
+          throw Object.assign(new Error("Expert state value must be JSON-serializable"), {
+            code: "INVALID_ARGUMENT",
+          });
+        }
+        if (serialized === undefined || Buffer.byteLength(serialized, "utf8") > MAX_EXPERT_STATE_PAYLOAD_BYTES) {
+          throw Object.assign(new Error("Expert state payload exceeds 10 MiB limit"), {
+            code: "LIMIT_EXCEEDED",
+          });
+        }
         return host.call("experts.state.set", {
           sessionId,
           key: String(args[1] ?? ""),
           value: args[2],
         });
+      }
       case "experts.state.delete":
         return host.call("experts.state.delete", {
           sessionId,
@@ -131,12 +207,19 @@ export function createExpertServices(deps: ExpertServicesDeps) {
         });
         return res.content ?? undefined;
       }
-      case "experts.state.writeFile":
+      case "experts.state.writeFile": {
+        const content = String(args[2] ?? "");
+        if (Buffer.byteLength(content, "utf8") > MAX_EXPERT_STATE_PAYLOAD_BYTES) {
+          throw Object.assign(new Error("Expert state file exceeds 10 MiB limit"), {
+            code: "LIMIT_EXCEEDED",
+          });
+        }
         return host.call("experts.state.writeFile", {
           sessionId,
           name: String(args[1] ?? ""),
-          content: String(args[2] ?? ""),
+          content,
         });
+      }
       case "experts.state.deleteFile":
         return host.call("experts.state.deleteFile", {
           sessionId,
@@ -149,17 +232,38 @@ export function createExpertServices(deps: ExpertServicesDeps) {
     }
   }
 
+  async function dispose(): Promise<void> {
+    confirmations.dispose();
+    await instances.disposeAll();
+    mcp.dispose();
+  }
+
   return {
     registry,
+    mcp,
     instances,
     confirmations,
     sidecarBridge,
     handleStateBrokerCall,
+    onExpertsChanged: deps.onExpertsChanged,
+    dispose,
   };
 }
 
 export type ExpertServices = ReturnType<typeof createExpertServices>;
-export { prepareExpertForTurnLaunch, type ExpertSidecarPayload } from "./expert-launch";
+export {
+  prepareExpertForTurnLaunch,
+  validateSessionCreateExpert,
+  validateSessionBaseModeSwitch,
+  type ExpertSidecarPayload,
+} from "./expert-launch";
+export {
+  createExpertMcpManager,
+  expertMcpToolPtcBinding,
+  type ExpertMcpClient,
+  type ExpertMcpManager,
+  type ExpertMcpSessionSnapshot,
+} from "./expert-mcp-manager";
 export {
   createExpertRegistry,
   expertPrivateToolWireName,

@@ -4,25 +4,53 @@
  * Loads a specific Expert version's `entry` module inside the isolated plugin
  * process and builds the controlled `ExpertRuntimeContext`:
  * - `ctx.state`: proxied via broker to Host Core `experts.state.*` (strictly
- *   scoped to `sessionId`, 10 MiB limit, no credentials).
- * - `ctx.readWorkspaceFile`: bounded read-only workspace helper when workspacePath exists.
+ *   scoped to host-authoritative `sessionId` via invocation token, 10 MiB limit, no credentials).
+ * - `ctx.readWorkspaceFile`: bounded (<= 1 MiB) read-only workspace helper with
+ *   `realpathSync` containment that refuses reading inside `dataDir`.
  * - Never grants `startTurn`, Goal state writes, or credentials.
  */
-import { readFile } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const MAX_WORKSPACE_READ_BYTES = 1024 * 1024;
 const loadedExpertModules = new Map();
 
 function resolveSafePath(rootDir, relativePath) {
+  if (typeof relativePath !== "string" || !relativePath.trim() || relativePath.includes("\0")) {
+    const error = new Error(`Invalid relative path: ${String(relativePath)}`);
+    error.code = "INVALID_ARGUMENT";
+    throw error;
+  }
   const root = resolve(rootDir);
   const target = resolve(root, relativePath);
-  if (target !== root && !target.startsWith(root + sep)) {
+  if (target === root || !target.startsWith(root + sep)) {
     const error = new Error(`Path escapes root directory: ${relativePath}`);
     error.code = "INVALID_ARGUMENT";
     throw error;
   }
-  return target;
+  const realRoot = realpathSync(root);
+  const realTarget = realpathSync(target);
+  const rel = relative(realRoot, realTarget);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+    const error = new Error(`Path escapes root directory via symlink: ${relativePath}`);
+    error.code = "INVALID_ARGUMENT";
+    throw error;
+  }
+  return realTarget;
+}
+
+function isInsideDir(targetRealPath, dirPath) {
+  if (typeof dirPath !== "string" || !dirPath.trim()) return false;
+  let dirRealPath;
+  try {
+    dirRealPath = realpathSync(dirPath.trim());
+  } catch {
+    dirRealPath = resolve(dirPath.trim());
+  }
+  const rel = relative(dirRealPath, targetRealPath);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
 async function loadExpertModule(pluginPath, entryRelativePath, fallbackPluginModule) {
@@ -38,28 +66,34 @@ async function loadExpertModule(pluginPath, entryRelativePath, fallbackPluginMod
 
 function buildExpertRuntimeContext(payload, callBroker, signal) {
   const sessionId = String(payload?.sessionId ?? "");
+  const stateToken = typeof payload?.stateToken === "string" ? payload.stateToken : "";
   const pluginId = String(payload?.pluginId ?? "");
   const expertId = String(payload?.expertId ?? "");
   const version = String(payload?.version ?? "");
-  const workspacePath = typeof payload?.workspacePath === "string" && payload.workspacePath.trim()
-    ? payload.workspacePath.trim()
-    : undefined;
+  const workspacePath =
+    typeof payload?.workspacePath === "string" && payload.workspacePath.trim()
+      ? payload.workspacePath.trim()
+      : undefined;
+  const dataDir =
+    typeof payload?.dataDir === "string" && payload.dataDir.trim()
+      ? payload.dataDir.trim()
+      : process.env.PI_DATA_DIR;
 
   const state = {
-    get: (key) => callBroker("experts.state.get", [sessionId, String(key)]),
+    get: (key) => callBroker("experts.state.get", [sessionId, String(key), stateToken]),
     set: async (key, value) => {
-      await callBroker("experts.state.set", [sessionId, String(key), value]);
+      await callBroker("experts.state.set", [sessionId, String(key), value, stateToken]);
     },
     delete: async (key) => {
-      await callBroker("experts.state.delete", [sessionId, String(key)]);
+      await callBroker("experts.state.delete", [sessionId, String(key), stateToken]);
     },
-    list: () => callBroker("experts.state.list", [sessionId]),
-    readFile: (name) => callBroker("experts.state.readFile", [sessionId, String(name)]),
+    list: () => callBroker("experts.state.list", [sessionId, stateToken]),
+    readFile: (name) => callBroker("experts.state.readFile", [sessionId, String(name), stateToken]),
     writeFile: async (name, content) => {
-      await callBroker("experts.state.writeFile", [sessionId, String(name), String(content)]);
+      await callBroker("experts.state.writeFile", [sessionId, String(name), String(content), stateToken]);
     },
     deleteFile: async (name) => {
-      await callBroker("experts.state.deleteFile", [sessionId, String(name)]);
+      await callBroker("experts.state.deleteFile", [sessionId, String(name), stateToken]);
     },
   };
 
@@ -75,7 +109,29 @@ function buildExpertRuntimeContext(payload, callBroker, signal) {
       ? async (relativePath) => {
           try {
             const target = resolveSafePath(workspacePath, String(relativePath));
-            return await readFile(target, "utf8");
+            if (isInsideDir(target, dataDir)) {
+              const error = new Error("Workspace read inside application data directory is denied");
+              error.code = "PERMISSION_DENIED";
+              throw error;
+            }
+            const st = await stat(target);
+            if (!st.isFile()) {
+              const error = new Error("Workspace target is not a regular file");
+              error.code = "INVALID_ARGUMENT";
+              throw error;
+            }
+            if (st.size > MAX_WORKSPACE_READ_BYTES) {
+              const error = new Error(`Workspace file exceeds ${MAX_WORKSPACE_READ_BYTES} byte limit`);
+              error.code = "LIMIT_EXCEEDED";
+              throw error;
+            }
+            const buf = await readFile(target);
+            if (buf.byteLength > MAX_WORKSPACE_READ_BYTES) {
+              const error = new Error(`Workspace file exceeds ${MAX_WORKSPACE_READ_BYTES} byte limit`);
+              error.code = "LIMIT_EXCEEDED";
+              throw error;
+            }
+            return buf.toString("utf8");
           } catch (error) {
             if (error?.code === "ENOENT") return undefined;
             throw error;
@@ -111,7 +167,11 @@ export async function handleExpertParentCall({
     }
     case "expert.executeTool": {
       const toolName = String(payload?.toolName ?? "");
-      const handler = expertMod?.tools?.[toolName];
+      const toolsObj = expertMod?.tools;
+      const handler =
+        toolsObj && typeof toolsObj === "object" && Object.hasOwn(toolsObj, toolName)
+          ? toolsObj[toolName]
+          : undefined;
       if (typeof handler !== "function") {
         const error = new Error(`Expert private tool handler not found: ${toolName}`);
         error.code = "TOOL_NOT_FOUND";
@@ -121,7 +181,13 @@ export async function handleExpertParentCall({
     }
     case "expert.beforeTurnFinish": {
       const checkId = String(payload?.context?.checkId ?? "");
-      const handler = expertMod?.checks?.[checkId] ?? expertMod?.beforeTurnFinish;
+      const checksObj = expertMod?.checks;
+      const handler =
+        checksObj && typeof checksObj === "object" && Object.hasOwn(checksObj, checkId)
+          ? checksObj[checkId]
+          : typeof expertMod?.beforeTurnFinish === "function"
+            ? expertMod.beforeTurnFinish
+            : undefined;
       if (typeof handler !== "function") {
         return { action: "accept" };
       }

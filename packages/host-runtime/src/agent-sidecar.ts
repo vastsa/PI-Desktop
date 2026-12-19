@@ -91,6 +91,7 @@ const HOST_PROXY_ALLOWED = new Set([
   // Session Expert pre-completion checks, business confirmations, and private tools.
   "experts.beforeTurnFinish",
   "experts.confirmations.request",
+  "experts.confirmations.cancel",
   "experts.privateTool.execute",
   // Trusted extensions (D387): answered by the embedding host, plus the
   // session methods the ExtensionAPI reaches (spec 16 §10.1).
@@ -109,6 +110,7 @@ const HOST_PROXY_ALLOWED = new Set([
 export type ExpertSidecarBridge = {
   beforeTurnFinish: (params: Record<string, unknown>) => Promise<unknown>;
   requestConfirmation: (params: Record<string, unknown>) => Promise<unknown>;
+  cancelConfirmation?: (params: { sessionId: string; confirmationId?: string }) => Promise<unknown>;
   executePrivateTool: (params: Record<string, unknown>) => Promise<unknown>;
 };
 
@@ -634,12 +636,12 @@ export class AgentSidecar {
           this.writeToChild(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
           return;
         }
-        if (method === "experts.beforeTurnFinish" || method === "experts.confirmations.request" || method === "experts.privateTool.execute") {
+        if (method === "experts.beforeTurnFinish" || method === "experts.confirmations.request" || method === "experts.confirmations.cancel" || method === "experts.privateTool.execute") {
           if (!this.expertBridge) throw Object.assign(new Error("expert bridge unavailable"), { code: -32000, data: { errorCode: "EXPERT_UNAVAILABLE" } });
-          const result = method === "experts.beforeTurnFinish"
-            ? await this.expertBridge.beforeTurnFinish(params)
-            : method === "experts.confirmations.request"
-              ? await this.expertBridge.requestConfirmation(params)
+          const result = method === "experts.beforeTurnFinish" ? await this.expertBridge.beforeTurnFinish(params)
+            : method === "experts.confirmations.request" ? await this.expertBridge.requestConfirmation(params)
+            : method === "experts.confirmations.cancel"
+              ? await this.expertBridge.cancelConfirmation?.({ sessionId: String(params.sessionId ?? ""), ...(typeof params.confirmationId === "string" && params.confirmationId.trim() ? { confirmationId: params.confirmationId.trim() } : {}) }) ?? { ok: true }
               : await this.expertBridge.executePrivateTool(params);
           this.writeToChild(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
           return;

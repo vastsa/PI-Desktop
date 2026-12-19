@@ -29,7 +29,16 @@ afterEach(() => {
   }
 });
 
-function fakeLoadedPlugin(dir: string, overrides?: { versions?: Record<string, any>; latest?: string; expertId?: string }): LoadedPlugin {
+function fakeLoadedPlugin(
+  dir: string,
+  overrides?: {
+    versions?: Record<string, any>;
+    latest?: string;
+    expertId?: string;
+    permissions?: Set<string>;
+    netDomains?: string[];
+  },
+): LoadedPlugin {
   const expertId = overrides?.expertId ?? "rust-reviewer";
   const latest = overrides?.latest ?? "2.0.0";
   const versions = overrides?.versions ?? {
@@ -45,7 +54,7 @@ function fakeLoadedPlugin(dir: string, overrides?: { versions?: Record<string, a
       baseModes: { allowed: ["agent", "ptc"], preferred: "ptc" },
       skills: ["skills/audit.md"],
       privateTools: [
-        { name: "lint_check", description: "Run v2 lint" },
+        { name: "lint_check", description: "Run v2 lint", planSafeActions: ["inspect"] },
         { name: "secret_audit", description: "Deep audit" },
       ],
       subagents: {
@@ -74,6 +83,7 @@ function fakeLoadedPlugin(dir: string, overrides?: { versions?: Record<string, a
       version: "2.0.0",
       main: "index.mjs",
       schemaVersion: 1,
+      ...(overrides?.netDomains ? { net: { domains: overrides.netDomains } } : {}),
       contributes: {
         experts: [
           {
@@ -89,7 +99,7 @@ function fakeLoadedPlugin(dir: string, overrides?: { versions?: Record<string, a
     runtimeId: "rt-1",
     path: dir,
     development: false,
-    permissions: new Set(),
+    permissions: overrides?.permissions ?? new Set(["agent.expert"]),
     fsPolicy: {} as any,
     legacyFs: [],
     deletes: [],
@@ -333,19 +343,30 @@ describe("Expert Instance Manager, Role Grants, PTC Binding & Lazy Upgrade (D2, 
     }
   });
 
-  it("registers session ownership BEFORE onActivate so ctx.state calls succeed during activation", async () => {
+  it("registers session ownership BEFORE onActivate and detaches synchronously BEFORE onDeactivate", async () => {
     const dir = makePluginDir();
     const loaded = fakeLoadedPlugin(dir);
     const registry = createExpertRegistry({
-      plugins: { getAllLoaded: () => [loaded], getLoaded: (id: string) => (id === "acme.rust" ? loaded : undefined) } as any,
+      plugins: { listLoaded: () => [loaded], getLoaded: (id: string) => (id === "acme.rust" ? loaded : undefined) } as any,
       pluginActiveInProject: () => true,
     });
     let ownerDuringActivate: string | undefined;
     let ownerDuringDeactivate: string | undefined;
+    let tokenValidDuringActivate = false;
+    let tokenValidDuringDeactivate = false;
+    let capturedToken = "";
     const instances = createExpertInstanceManager({
-      callPluginExpert: async (_pluginId, method) => {
-        if (method === "expert.activate") ownerDuringActivate = instances.getActive("s-own")?.pluginId;
-        if (method === "expert.deactivate") ownerDuringDeactivate = instances.getActive("s-own")?.pluginId;
+      callPluginExpert: async (_pluginId, method, payload) => {
+        const token = String(payload.stateToken ?? "");
+        if (method === "expert.activate") {
+          ownerDuringActivate = instances.getActive("s-own")?.pluginId;
+          tokenValidDuringActivate = instances.verifyStateInvocation("acme.rust", token, "s-own") === "s-own";
+          capturedToken = token;
+        }
+        if (method === "expert.deactivate") {
+          ownerDuringDeactivate = instances.getActive("s-own")?.pluginId;
+          tokenValidDuringDeactivate = instances.verifyStateInvocation("acme.rust", token, "s-own") === "s-own";
+        }
         return { ok: true };
       },
     });
@@ -356,11 +377,17 @@ describe("Expert Instance Manager, Role Grants, PTC Binding & Lazy Upgrade (D2, 
     });
     if (!resolved.ok) throw new Error("expected ok");
     await instances.activateForSession("s-own", resolved.resolved, (gen) =>
-      registry.assembleExpertResources(resolved.resolved, gen, false),
+      registry.assembleExpertResources(resolved.resolved, gen, true),
     );
     expect(ownerDuringActivate).toBe("acme.rust");
+    expect(tokenValidDuringActivate).toBe(true);
+    // Once activate finishes, the invocation token is immediately revoked.
+    expect(instances.verifyStateInvocation("acme.rust", capturedToken, "s-own")).toBeNull();
     await instances.deactivateSession("s-own");
-    expect(ownerDuringDeactivate).toBe("acme.rust");
+    // Detached synchronously BEFORE awaiting onDeactivate (eliminates race with concurrent activation)
+    expect(ownerDuringDeactivate).toBeUndefined();
+    // Yet stateToken remains authorized during onDeactivate so cleanup state writes succeed
+    expect(tokenValidDuringDeactivate).toBe(true);
     expect(instances.getActive("s-own")).toBeUndefined();
   });
 });
@@ -677,16 +704,20 @@ describe("LAN WebUI v1 Expert Read-Only Gate (D9)", () => {
     expect(plainRow?.readOnlyReason).toBeUndefined();
   });
 
-  it("re-activates Expert with fresh generation/ptcBinding when switching Agent ↔ PTC and cancels in-flight checks", async () => {
+  it("warm-switches Agent ↔ PTC without re-activating Expert while toggling ptcBinding and cancelling in-flight checks (M4)", async () => {
     const dir = makePluginDir();
     const loaded = fakeLoadedPlugin(dir);
     const registry = createExpertRegistry({
-      plugins: { getAllLoaded: () => [loaded], getLoaded: (id: string) => (id === "acme.rust" ? loaded : undefined) } as any,
+      plugins: { listLoaded: () => [loaded], getLoaded: (id: string) => (id === "acme.rust" ? loaded : undefined) } as any,
       pluginActiveInProject: () => true,
     });
     let observedSignal: AbortSignal | undefined;
+    let activateCount = 0;
+    let deactivateCount = 0;
     const instances = createExpertInstanceManager({
       callPluginExpert: async (_pluginId, method, _payload, _timeoutMs, signal) => {
+        if (method === "expert.activate") activateCount += 1;
+        if (method === "expert.deactivate") deactivateCount += 1;
         if (method === "expert.beforeTurnFinish") {
           observedSignal = signal;
           return await new Promise((_resolve, reject) => {
@@ -718,7 +749,10 @@ describe("LAN WebUI v1 Expert Read-Only Gate (D9)", () => {
       registry,
       instances,
     });
-    expect(ptcPayload.generation).not.toBe(agentPayload.generation);
+    // M4: warm switch keeps the same instance generation without deactivate/re-activate
+    expect(ptcPayload.generation).toBe(agentPayload.generation);
+    expect(activateCount).toBe(1);
+    expect(deactivateCount).toBe(0);
     expect(ptcPayload.mainPrivateTools[0].ptcBinding).toContain(ptcPayload.generation);
 
     const pendingCheck = instances.runBeforeTurnFinish({

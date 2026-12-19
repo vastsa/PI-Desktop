@@ -641,6 +641,8 @@ async function handleInit(message) {
 
 // Even a hook that ignores a host timeout cannot accumulate unbounded calls.
 let pendingCardHooks = 0;
+const MAX_CONCURRENT_EXPERT_CALLS = 16;
+let pendingExpertCalls = 0;
 
 async function handleParentCall(method, payload, invocationId, callId) {
   switch (method) {
@@ -827,6 +829,12 @@ async function handleParentCall(method, payload, invocationId, callId) {
     case "expert.deactivate":
     case "expert.executeTool":
     case "expert.beforeTurnFinish": {
+      if (pendingExpertCalls >= MAX_CONCURRENT_EXPERT_CALLS) {
+        const error = new Error(`Too many concurrent expert calls (limit ${MAX_CONCURRENT_EXPERT_CALLS})`);
+        error.code = "LIMIT_EXCEEDED";
+        throw error;
+      }
+      pendingExpertCalls += 1;
       const controller = new AbortController();
       parentCallControllers.set(callId, controller);
       const release = () => parentCallControllers.delete(callId);
@@ -834,6 +842,7 @@ async function handleParentCall(method, payload, invocationId, callId) {
       try {
         return await handleExpertParentCall({ method, payload, pluginPath, pluginModule, callBroker: call, signal: controller.signal });
       } finally {
+        pendingExpertCalls = Math.max(0, pendingExpertCalls - 1);
         release();
       }
     }

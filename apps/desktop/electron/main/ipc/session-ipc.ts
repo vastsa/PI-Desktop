@@ -32,7 +32,7 @@ import { localNativeProjectPaths, searchSessionsAcrossSources } from "../service
 import type { IpcRegistrar } from "./types";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts.js";
 import type { ExpertServices } from "../experts";
-import { validateSessionBaseModeSwitch } from "../experts/expert-launch";
+import { validateSessionBaseModeSwitch, validateSessionCreateExpert } from "../experts/expert-launch";
 
 type RuntimeSession = {
   id?: string;
@@ -266,12 +266,10 @@ export function registerSessionIpc({
     }
     const currentHost = host;
     const mode = input.mode ?? "agent";
+    validateSessionCreateExpert({ expert: input.expert, projectPath: typeof input.projectPath === "string" ? input.projectPath : null, mode, registry: getExpertServices?.()?.registry });
     const modeSnapshot = await modeCatalog.snapshotFor(mode);
     const { providers, defaults } = await sessionCapabilityContext();
-    const res = await currentHost.call<{ session?: (RuntimeSession & { id?: string }) | null }>(
-      "session.create",
-      { ...input, mode, modeSnapshot },
-    );
+    const res = await currentHost.call<{ session?: (RuntimeSession & { id?: string }) | null }>("session.create", { ...input, mode, modeSnapshot });
     logger.app("session", "info", "session created", { sessionId: res.session?.id });
     if (!res.session) return res;
     return { ...res, session: enrichSession(res.session, providers, defaults) };

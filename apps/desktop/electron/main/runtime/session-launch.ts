@@ -642,11 +642,14 @@ export function createSessionLaunchRuntime({
         sessionId,
         binding: expertBinding,
         baseMode: normalizeBaseMode(session.baseMode ?? mode),
+        projectPath: projectPath ?? null,
         workspacePath: workspaceRoot ?? projectPath,
         remoteWorkspace: Boolean(remoteWorkspace),
         host: runtimeState.host!,
         registry: expertSvc.registry,
         instances: expertSvc.instances,
+        mcp: expertSvc.mcp,
+        onExpertsChanged: expertSvc.onExpertsChanged,
       });
     }
     let jevApiKey: string | undefined;
@@ -743,6 +746,12 @@ export function createSessionLaunchRuntime({
           ...(expertPayload?.mainPrivateTools ?? []).map((tool) => ({
             ...tool,
             name: tool.fullName,
+            parameters: tool.schema,
+          })),
+          ...(expertPayload?.mainPrivateMcpTools ?? []).map((tool) => ({
+            ...tool,
+            name: tool.fullName,
+            mcpServerId: tool.serverId,
             parameters: tool.schema,
           })),
         ],

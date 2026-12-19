@@ -364,8 +364,7 @@ const pluginServices = createPluginServices({
   vendorOAuth,
 });
 const {
-  plugins,
-  userMcp,
+  plugins, userMcp,
   mcpOAuth,
   pluginScopes,
   sessionProjects,
@@ -781,6 +780,8 @@ const planRuntime = createPlanRuntime({
     try { await sessionCollaboration.settle(sessionId, turnId); } finally { backgroundContinuations.wake(); }
   },
   onTurnEnded: (sessionId, turnId, end) => modeServices.runs.settleTurn(sessionId, turnId, end),
+  onTurnStarted: (sessionId, turnId) => expertServices?.instances.markTurnStarted(sessionId, turnId),
+  onTurnFinalized: (sessionId, turnId) => expertServices?.instances.markTurnEnded(sessionId, turnId),
 });
 const {
   finishTurn,
@@ -867,11 +868,11 @@ const sidecarRuntime = createSidecarRuntime({
   getExpertServices: () => expertServices,
 });
 emitAgentEvent = sidecarRuntime.emitAgentEvent;
-expertServices = createExpertServices({ plugins, getHost, pluginActiveInProject, emitAgentEvent, logger });
-pluginServices.setExpertHooks({
-  handleStateCall: expertServices.handleStateBrokerCall,
-  onPluginUnload: (pluginId) => { void expertServices?.instances.evictPlugin(pluginId); },
+expertServices = createExpertServices({
+  plugins, getHost, pluginActiveInProject, emitAgentEvent, logger, dataDir,
+  onExpertsChanged: (payload) => sendToRenderer(IPC.event.expertsChanged, payload),
 });
+pluginServices.setExpertHooks({ handleStateCall: expertServices.handleStateBrokerCall, onPluginUnload: (pluginId) => { void expertServices?.instances.evictPlugin(pluginId); } });
 const { startSidecar } = sidecarRuntime;
 
 const { startHost } = createHostRuntime({
@@ -883,8 +884,7 @@ const { startHost } = createHostRuntime({
   activeToolCalls,
   activeToolCallKey,
   sessionProjects,
-  plugins,
-  userMcp,
+  plugins, userMcp, expertServices,
   pluginActiveInProject,
   sendToRenderer,
   settleModeReturn: (sessionId, run) => modeServices.runs.settleReturn(sessionId, run),
@@ -1160,8 +1160,7 @@ void app.whenReady().then(() => {
 // The widget is chrome for a call this window owns; it must never outlive the app.
 app.once("will-quit", () => {
   liveVoiceWidget.close();
-  expertServices?.confirmations.dispose();
-  void expertServices?.instances.disposeAll();
+  void expertServices?.dispose();
 });
 
 /** Due autonomous goals (issue #1995), resumed through host-core admission. */
@@ -1228,8 +1227,7 @@ registerShutdownHandlers({
   inflightCheckpointer,
   flushEventPersistence: eventPersistence.flush,
   pluginPanels,
-  plugins,
-  userMcp,
+  plugins, userMcp,
   mcpOAuth,
   browserHost,
   pluginViews,

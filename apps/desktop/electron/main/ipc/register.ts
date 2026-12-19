@@ -328,6 +328,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     onSessionDeleted: (sessionId) => {
       pluginViews.closeContext({ sessionId });
       getAgentHostBridge()?.agentHost.forgetSession(sessionId);
+      void dependencies.expertServices?.instances.deactivateSession(sessionId).catch(() => undefined);
+      void dependencies.expertServices?.confirmations.cancelForSession(sessionId).catch(() => undefined);
     },
   });
   registerSettingsIpc({
@@ -502,6 +504,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     cancelSessionTools: (sessionId: string, reason?: string) => {
       plugins.cancelSessionTools(sessionId, reason);
       userMcp.cancelSessionCalls(sessionId);
+      dependencies.expertServices?.mcp.cancelSessionCalls(sessionId);
     },
     logger,
     agentExtensions,

@@ -298,8 +298,8 @@ import type { ProjectInstructions } from "./project-instructions.js";
 import { matchesCacheWarmingInstructions } from "./cache-warming-instructions.js";
 import { projectInstructionsPrompt } from "./project-instructions-prompt.js";
 import { ProjectInstructionUpdates } from "./project-instruction-updates.js";
-import { ExpertFinishGate, type RuntimeExpertConfig, type RuntimeExpertToolSpec } from "./expert-finish-gate.js";
-import { assembleExpertSubagentTools, buildExpertPrivateAgentTool, evaluateExpertToolCommitGate, expertRoleSkillGuidance, extractLatestAssistantText, filterNonExpertToolNames, runExpertDeliveryLoop } from "./expert-runtime-bridge.js";
+import { ExpertFinishGate, type RuntimeExpertConfig } from "./expert-finish-gate.js";
+import { appendExpertCompactionReminder, assembleExpertSubagentTools, createRuntimeExpertFinishGate, evaluateExpertToolCommitGate, expertRoleSkillGuidance, extractLatestAssistantText, filterNonExpertToolNames, isPlanSafeToolDef, mergeMainExpertPluginTools, runExpertDeliveryLoop } from "./expert-runtime-bridge.js";
 import type { CustomSystemPrompt } from "./custom-system-prompt.js";
 import { projectMemoryPrompt } from "./project-memory-prompt.js";
 import {
@@ -1082,6 +1082,7 @@ export type PluginToolDef = {
   ptcBinding?: string;
   mcpServerId?: string;
   expertPrivate?: true;
+  expertPrivateMcp?: true;
   name: string;
   description?: string;
   parameters?: unknown;
@@ -2013,6 +2014,7 @@ export class DesktopAgentRuntime {
   private expertGateSettledTurn = false;
   private planTaskActive = false;
   private skillTool?: AgentTool;
+  private execPluginToolDef?: (def: PluginToolDef) => AgentTool;
   private compactionDiagnosticBudget?: {
     hardLimit: number;
     outputBudget: number;
@@ -2047,21 +2049,14 @@ export class DesktopAgentRuntime {
     this.pluginTools = opts.pluginTools ?? [];
     this.pluginSkills = [...(opts.pluginSkills ?? [])].sort((left, right) => left.id.localeCompare(right.id));
     this.expert = opts.expert;
-    if (this.expert) {
-      const label = this.expert.label;
-      this.expertFinishGate = new ExpertFinishGate(this.sessionId, this.host, this.expert, {
-        onPhase: (phase, detail) => {
-          if (phase === "expert-checking") {
-            this.setAgentActivity({ phase, since: Date.now(), expertLabel: label, revisionCount: detail?.revisionCount });
-          } else if (phase === "expert-revising") {
-            this.setAgentActivity({ phase, since: Date.now(), expertLabel: label, revisionCount: detail?.revisionCount ?? 1, ...(detail?.reason ? { reason: detail.reason } : {}) });
-          }
-        },
-        getUsage: () => ({ inputTokens: 0, outputTokens: 0, elapsedMs: this.requestStartedAt ? Date.now() - this.requestStartedAt : 0 }),
-        isAborted: () => this.runCancelled || this.disposed,
-        hasPendingSteering: () => this.pendingSteering.size > 0,
-      });
-    }
+    this.expertFinishGate = createRuntimeExpertFinishGate({
+      sessionId: this.sessionId, host: this.host, expert: this.expert,
+      getElapsedMs: () => (this.requestStartedAt ? Date.now() - this.requestStartedAt : 0),
+      isAborted: () => this.runCancelled || this.disposed,
+      hasPendingSteering: () => this.pendingSteering.size > 0,
+      setActivity: (activity) => this.setAgentActivity(activity),
+      clearExpertActivity: () => { if (this.agentActivity?.phase === "expert-checking" || this.agentActivity?.phase === "expert-revising") this.clearAgentActivity(); },
+    });
     this.trustedExtensionSpecs = opts.trustedExtensions ?? [];
     this.subagents = opts.subagents ?? [];
     this.subagentProviders = opts.subagentProviders ?? {};
@@ -2528,17 +2523,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * another Agent. Only the builtin Plan negotiates a proposal (D198); every
    * other mode's capabilities follow its tool policy level.
    */
-  setMode(mode: Mode, definition?: ModeDefinition): void {
+  setMode(mode: Mode, definition?: ModeDefinition, forceRebuild = false): void {
     if (this.disposed) throw new Error("runtime disposed");
     const kind = proposalKindForMode(mode);
     const previousMode = this.mode;
     const planningState: PlanningState = kind || this.planTaskActive ? "planning" : "inactive";
     const details = kind ? { kind } : this.planTaskActive ? { kind: "plan" as const } : {};
-    if (!this.modeState.setMode(mode, definition)) {
+    if (!this.modeState.setMode(mode, definition) && !forceRebuild) {
       this.setPlanningState(planningState, details);
       return;
     }
-    if (this.mode !== previousMode || !this.modeState.isAgentLevel()) this.abortRunningDelegations();
+    if (this.mode !== previousMode || !this.isEffectiveAgentLevel()) this.abortRunningDelegations();
     this.activeDeferredToolNames.clear();
     this.rebuildToolCatalog();
     this.restoreDeferredToolsFromContext();
@@ -2758,16 +2753,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private composeSystemPrompt(): string {
     const projectPrompt = projectInstructionsPrompt(this.projectInstructions);
     const memoryPrompt = projectMemoryPrompt(this.projectMemory);
-    const optional = optionalToolsPrompt(this.toolCatalog, this.deferredToolNames, this.modeState.usesPtc());
+    const optional = optionalToolsPrompt(this.toolCatalog, this.deferredToolNames, this.isEffectiveAgentLevel() && this.modeState.usesPtc());
     this.composedSections = {
       runtime: this.baseSystemPrompt,
       ...(this.trackToolActivation && this.declarationPolicy ? {
         [TOOL_ACTIVATION_SECTION]: toolActivationSection(this.declarationPolicy.key, this.activeDeferredToolNames),
       } : {}),
       ...pluginSkillsPromptSections(this.pluginSkills),
-      context: composeModeSystemPrompt(this.mode, [
+      context: composeModeSystemPrompt(this.planTaskActive ? "plan" : this.mode, [
         ...(this.expert?.systemPrompt ? [this.expert.systemPrompt] : []),
-        ...(this.expertFinishGate?.compactionReminderNotice() ? [this.expertFinishGate.compactionReminderNotice()!] : []),
         ...(this.customSystemPrompt?.append ? [this.customSystemPrompt.append] : []),
         ...(optional ? [optional] : []),
         ...(projectPrompt ? [projectPrompt] : []),
@@ -2775,7 +2769,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         ...(this.scratchDir ? [
           `Your scratch directory for this session is \`${formatScratchDirForShell(this.commandShell, this.scratchDir)}\` (in Bash: ${shellScratchVariable(this.commandShell)}).`,
         ] : []),
-      ].join("\n\n"), this.modeState.instructions()),
+      ].join("\n\n"), this.planTaskActive && this.mode !== "plan" ? undefined : this.modeState.instructions()),
     };
     const composed = Object.values(this.composedSections).filter(Boolean).join("\n\n");
     this.composedSystemPrompt = composed;
@@ -2916,7 +2910,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
     if (!transition) {
       if (!this.isToolAllowedInMode(context.toolCall.name)) {
-        return { block: true, reason: modeToolDenial(context.toolCall.name, this.mode) };
+        return { block: true, reason: modeToolDenial(context.toolCall.name, this.effectiveToolMode()) };
       }
       const blocked = await this.extensionToolCall(context);
       if (blocked?.block) return blocked;
@@ -2942,7 +2936,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         reason: `${context.toolCall.name} is no longer available. Goal mode is selected by the user and runs as a staged mode; continue in the current mode.`,
       };
     }
-    if (enterKind && !this.modeState.offersAgentModeOnlyTools()) {
+    if (enterKind && (!this.isEffectiveAgentLevel() || !this.modeState.offersAgentModeOnlyTools())) {
       return {
         block: true,
         reason: `${context.toolCall.name} is available only in Agent or PTC mode.`,
@@ -3986,7 +3980,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               toolCallId,
               toolName,
               args: params,
-              ...(plugin?.ptcBinding && (scripted || this.mode === "ptc") ? { ptcBinding: plugin.ptcBinding } : {}),
+              ...(plugin?.ptcBinding && (scripted || this.mode === "ptc" || plugin.expertPrivate || plugin.expertPrivateMcp) ? { ptcBinding: plugin.ptcBinding } : {}),
               ...(this.fileLineReadCalls.has(toolCallId) ? { workspaceOnly: true } : {}),
               ...(this.batchPlanner.ticket(toolCallId) ? { fileBatchTicket: this.batchPlanner.ticket(toolCallId) } : {}),
               mode: this.mode,
@@ -4007,14 +4001,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                       : {}),
                   }
                 : {}),
-              ...(toolName.startsWith("plugin_") ? {
+              ...(toolName.startsWith("plugin_") || (toolName.startsWith("expert_") && !toolName.startsWith("expert_mcp_")) ? {
                 declaredRisk: plugin?.risk,
                 ...(Array.isArray(plugin?.planSafeActions) && plugin.planSafeActions.length > 0
                   ? { planSafeActions: [...plugin.planSafeActions] } : {}),
               } : {}),
               ...(delegate && delegate.permission !== DEFAULT_SUBAGENT_PERMISSION ? { permissionScope: delegate.permission } : {}),
               ...(delegate?.worktreeKey ? { delegationId: delegate.worktreeKey } : {}),
-              ...(toolName === SKILL_TOOL_NAME ? { expertRole: delegate?.agentName ?? "main" } : {}),
+              ...(toolName === SKILL_TOOL_NAME || toolName.startsWith("expert_") ? { expertRole: delegate?.agentName ?? "main" } : {}),
               ...scopedWriteMetadata(toolName, delegate?.writeScope),
             });
           // #1767: read-only host work must not keep the user-facing turn open
@@ -4361,52 +4355,47 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       },
     };
 
-    const agentLevel = this.modeState.isAgentLevel();
-    const tools = agentLevel
+    const effectiveAgentLevel = this.isEffectiveAgentLevel();
+    const tools = effectiveAgentLevel
       ? ["Read", "Bash", "Edit", "Write", "Glob", "Grep", "BrowserPreview", "PluginCheck", "TodoWrite"]
-      : ["Read", "Glob", "Grep", "BrowserPreview", "Bash", "Write", "Edit"];
-    if (agentLevel) tools.push("PluginScaffold", "PluginPack", "GenerateImages");
-    if (agentLevel && this.modeState.offersAgentModeOnlyTools()) {
+      : this.planTaskActive ? ["Read", "Glob", "Grep", "BrowserPreview", "Bash"] : ["Read", "Glob", "Grep", "BrowserPreview", "Bash", "Write", "Edit"];
+    if (effectiveAgentLevel) tools.push("PluginScaffold", "PluginPack", "GenerateImages");
+    if (effectiveAgentLevel && this.modeState.offersAgentModeOnlyTools()) {
       tools.push(...Object.keys(scheduledToolParameters));
       if (this.computerUseEnabled) tools.push("Computer");
     }
     const builtins = tools.map(exec);
     for (const tool of builtins) this.builtinTools.add(tool);
     const jevTools: AgentTool[] =
-      agentLevel && this.jevApiKey && !this.modeState.definition?.legacyPtc
+      effectiveAgentLevel && this.jevApiKey && !this.modeState.definition?.legacyPtc
         ? [createJevClassifierTool(this.jevApiKey)]
         : [];
     const codemodeTools: AgentTool[] =
-      agentLevel && (this.modeState.usesPtc() || (acceptsCodemodePreference(this.mode) && this.codemodeEnabled)) ? [this.buildCodemodeTool()] : [];
+      effectiveAgentLevel && (this.modeState.usesPtc() || (acceptsCodemodePreference(this.mode) && this.codemodeEnabled)) ? [this.buildCodemodeTool()] : [];
 
-    const visiblePluginTools = agentLevel
-      ? this.pluginTools
-      : this.pluginTools.filter((def) => Array.isArray(def.planSafeActions) && def.planSafeActions.length > 0);
-    const pluginTools: AgentTool[] = visiblePluginTools.map((def) => {
-      if (def.expertPrivate) {
-        return buildExpertPrivateAgentTool(def as unknown as RuntimeExpertToolSpec, this.sessionId, this.host, "main");
-      }
+    this.execPluginToolDef = (def: PluginToolDef): AgentTool => {
       const baseDescription = def.description || `${def.name} plugin tool`;
-      const description =
-        !agentLevel && Array.isArray(def.planSafeActions) && def.planSafeActions.length > 0
-          ? `${baseDescription} (${this.mode} mode: only ${def.planSafeActions.join(", ")} actions)`
-          : baseDescription;
+      const description = !this.isEffectiveAgentLevel() && isPlanSafeToolDef(def)
+        ? `${baseDescription} (${this.effectiveToolMode()} mode: only ${def.planSafeActions!.join(", ")} actions)` : baseDescription;
       return {
         name: def.name, label: def.name, description,
         parameters: (def.parameters ?? Type.Object({})) as AgentTool["parameters"],
         executionMode: "sequential" as const,
         execute: exec(def).execute,
       };
-    });
+    };
+    const allPluginTools = mergeMainExpertPluginTools(this.pluginTools, this.expert);
+    const visiblePluginTools = effectiveAgentLevel ? allPluginTools : allPluginTools.filter(isPlanSafeToolDef);
+    const pluginTools: AgentTool[] = visiblePluginTools.map(this.execPluginToolDef);
     this.skillTool = {
       name: SKILL_TOOL_NAME, label: "Skill",
       description: "Load the full instructions of one skill listed in the Skills section of your system prompt. Pass its exact id (for example \"demo.hello/release-notes\"). Returns the skill document; follow it for the current task.",
       parameters: Type.Object({ id: Type.String({ description: "Skill id exactly as listed in the Skills section." }) }),
       execute: exec(SKILL_TOOL_NAME).execute,
     };
-    const skillTools: AgentTool[] = agentLevel && this.pluginSkills.length ? [this.skillTool] : [];
+    const skillTools: AgentTool[] = effectiveAgentLevel && this.pluginSkills.length ? [this.skillTool] : [];
     const modeTools = [
-      ...(this.modeState.offersAgentModeOnlyTools() ? [this.buildEnterModeTool("plan")] : []),
+      ...(effectiveAgentLevel && this.modeState.offersAgentModeOnlyTools() ? [this.buildEnterModeTool("plan")] : []),
       ...(this.mode === "plan" || this.planTaskActive ? [this.buildSubmitTool("plan")] : []),
       ...(this.modeState.modeTurn ? [this.buildCompleteStageTool()] : []),
       // Only the builtin Goal may park its own run: the checkpoint pauses the
@@ -4417,7 +4406,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     ];
     // Job controls are available without subagents. Contract modes retain
     // declarations for history but reject execution before these handlers.
-    const subagentTools = [
+    const subagentTools = this.planTaskActive ? [] : [
       ...(this.subagents.length ? [this.buildSubagentTool(), this.buildSubagentSendTool()] : []),
       ...buildJobTools({
         wait: this.buildSubagentWaitTool(),
@@ -4457,7 +4446,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // Trusted extension tools are non-core: the per-mode allowlist and
     // ToolSearch deferral treat them like plugin tools (spec 16 §7).
     const extensionTools = this.extensionRunner?.getAgentTools() ?? [];
-    this.directTools = this.modeState.usesPtc()
+    this.directTools = effectiveAgentLevel && this.modeState.usesPtc()
       ? ptcControls(builtins, [...codemodeTools, askTool, ...skillTools, ...modeTools, ...subagentTools, ...contextTools], TOOL_SEARCH_NAME)
       : undefined;
     const ordinary = (tool: AgentTool) => !this.directTools?.has(tool.name);
@@ -4518,7 +4507,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private rebuildToolCatalog(): void {
     const catalog = new Map<string, AgentTool>();
-    const ptc = this.modeState.usesPtc();
+    const ptc = this.isEffectiveAgentLevel() && this.modeState.usesPtc();
     for (const tool of this.buildToolDefinitions()) {
       if (!this.isToolAllowedInMode(tool.name) && !retainModeToolDeclaration(tool.name)) continue;
       // The execution mode is decided here, in one place, so no tool can grow
@@ -4536,7 +4525,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           ...tool,
           executionMode: builtin ? toolExecutionMode(tool.name, this.batchPlanner.supported) : "sequential",
         }),
-        () => ptc === this.modeState.usesPtc() && this.isToolAllowedInMode(tool.name) ? undefined : modeToolDenial(tool.name, this.mode),
+        () => ptc === (this.isEffectiveAgentLevel() && this.modeState.usesPtc()) && this.isToolAllowedInMode(tool.name) ? undefined : modeToolDenial(tool.name, this.effectiveToolMode()),
       );
       // Batch ordering wraps the mode guard: a call the guard rejects must
       // still release the calls ordered behind it in its batch.
@@ -4591,17 +4580,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return direct ? [...this.toolCatalog.values()].filter(tool => direct.has(tool.name)) : this.activeTools();
   }
 
+  private isEffectiveAgentLevel(): boolean { return this.modeState.isAgentLevel() && !this.planTaskActive; }
+  private effectiveToolMode(): Mode { return this.planTaskActive ? "plan" : this.mode; }
   private isPlanSafePluginTool(name: string): boolean {
-    return this.pluginTools.some(
-      (def) =>
-        def.name === name &&
-        Array.isArray(def.planSafeActions) &&
-        def.planSafeActions.length > 0,
-    );
+    return mergeMainExpertPluginTools(this.pluginTools, this.expert).some((def) => def.name === name && isPlanSafeToolDef(def));
   }
 
   private isToolAllowedInMode(name: string): boolean {
-    if (this.modeState.isAgentLevel()) return true;
+    if (this.isEffectiveAgentLevel()) return true;
     // The contract level is read-only (Plan's hard deny, ADR mode-definitions
     // for every other contract mode or stage): inspection tools, plan-safe
     // plugin actions (ADR 0211), Plan's own submit tool, and CompleteStage
@@ -4632,7 +4618,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       name === GOAL_CHECKPOINT_TOOL_NAME ||
       // Codemode is opt-in; once enabled it is declared up front.
       name === CODEMODE_TOOL_NAME ||
-      (this.modeState.isAgentLevel()
+      (this.isEffectiveAgentLevel()
         ? AGENT_CORE_TOOL_NAMES.has(name)
         : CONTRACT_CORE_TOOL_NAMES.has(name) || this.isPlanSafePluginTool(name))
     );
@@ -5337,12 +5323,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const expertOverlay = assembleExpertSubagentTools({
           expert: this.expert, roleName: definition.name, sessionId: this.sessionId,
           host: this.host, baseTools: tools, skillTool: this.skillTool,
+          turnId: this.turnId, mode: this.mode, contractMode: !this.isEffectiveAgentLevel(), execTool: this.execPluginToolDef,
         });
         const declaredToolNames = expertOverlay.declaredToolNames;
         const policy: DelegationPolicy = {
           mode: launchMode, roleHash,
           workspaceHash: delegationPolicyHash([this.projectPath, this.workspaceRoot, this.remoteWorkspace]),
-          toolHash: delegationPolicyHash([...expertOverlay.delegateTools, ...expertOverlay.rolePrivateTools].map((tool) => [tool.name, this.builtinTools.has(tool), tool.parameters])),
+          toolHash: delegationPolicyHash(expertOverlay.delegateTools.map((tool) => [tool.name, this.builtinTools.has(tool), tool.parameters])),
           toolNames: declaredToolNames,
           ...(writeScope ? { writeScope } : {}),
         };
@@ -5556,10 +5543,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             subagentRun.setSystemPrompt(delegatePrompt(instructions));
           };
           const builtinToolNames = new Set(tools.filter((tool) => this.builtinTools.has(tool)).map((tool) => tool.name));
-          const scopedTools = [
-            ...this.scopeDelegateTools(expertOverlay.delegateTools, definition, delegationId, worktreeKey, applyInstructions, writeScope),
-            ...expertOverlay.rolePrivateTools,
-          ];
+          const scopedTools = this.scopeDelegateTools(expertOverlay.delegateTools, definition, delegationId, worktreeKey, applyInstructions, writeScope);
           subagentRun = new SubagentRun({
             definition,
             sessionId: this.sessionId,
@@ -7948,7 +7932,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   ): ContextCompactionRecord {
     return {
       id: randomUUID(),
-      summary,
+      summary: appendExpertCompactionReminder(summary, this.expertFinishGate),
       firstKeptMessageId: preparation.firstKeptEntryId,
       throughMessageId,
       tokensBefore: preparation.tokensBefore,
@@ -9271,9 +9255,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       });
     }
     this.invalidateCacheWarming();
-    return this.trackTurnOperation(durableTurnId, () =>
-      this.executeApprovedPlanTurn(execution, durableTurnId),
-    );
+    return this.trackTurnOperation(durableTurnId, async () => {
+      try { return await this.executeApprovedPlanTurn(execution, durableTurnId); }
+      finally { this.suppressExpertCheckRunEnd = false; this.expertGateSettledTurn = false; }
+    });
   }
 
   private async executeApprovedPlanTurn(
@@ -9295,14 +9280,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.gracefulStopRequested = false;
     this.runCancelled = false;
     this.resetRunRecoveryState();
+    this.beginExpertTurn();
     this.turnEpoch += 1;
     this.abortDelegationsFromPreviousTurns();
     this.currentAssistant = undefined;
     this.liveCommentary = undefined;
     this.requestStartedAt = Date.now();
     // An approved plan runs as a plain Agent turn, never as a mode run turn.
+    const planTaskCleared = this.planTaskActive;
+    this.planTaskActive = false;
     this.modeState.clearTurn();
-    this.setMode("agent");
+    this.setMode("agent", undefined, planTaskCleared);
     this.autonomousExecution = true;
 
     const kind = execution.kind === "goal" ? "goal" : "plan";
@@ -9362,6 +9350,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       return { turnId: this.turnId };
     }
     await this.resumeAfterDelegations();
+    await this.runExpertDeliveryCheck();
     return { turnId: this.turnId };
   }
 
@@ -9382,6 +9371,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       const result = await this.trackTurnOperation(turnId, async () => {
         try { return await this.promptTurn(input, userMessageId, turnId); }
         finally {
+          this.suppressExpertCheckRunEnd = false;
+          this.expertGateSettledTurn = false;
           // The run claim belongs to this turn only.
           this.modeState.endTurn();
           await this.batchPlanner.drain();
@@ -9484,9 +9475,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.delegationPrompt = () => source ??= readDelegationUserPrompt(this.host, this.sessionId, userMessageId);
     }
     this.resetRunRecoveryState();
-    this.expertFinishGate?.beginTurn();
-    this.expertGateSettledTurn = false;
-    this.suppressExpertCheckRunEnd = Boolean(this.expertFinishGate?.hasChecksFor("delivery"));
+    this.beginExpertTurn();
     this.autonomousExecution = false;
     const recovered = recoverMalformedToolCalls(this.agent.state.messages);
     if (recovered !== this.agent.state.messages) this.setAgentMessages(recovered);
@@ -9588,6 +9577,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return { turnId: this.turnId };
   }
 
+  private beginExpertTurn(): void {
+    this.expertFinishGate?.beginTurn();
+    this.expertGateSettledTurn = false;
+    this.suppressExpertCheckRunEnd = Boolean(this.expertFinishGate?.hasChecksFor("delivery"));
+  }
+
   private async runExpertDeliveryCheck(): Promise<void> {
     if (!this.suppressExpertCheckRunEnd) return;
     let shouldEmitEnd = false;
@@ -9607,7 +9602,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           },
           continueWithRevision: async (rev, feedback) => {
             this.appendLiveEntry(`expert-revise:${this.turnId}:${rev}`, feedback);
-            this.setAgentSystemPrompt(this.composeSystemPrompt());
             this.setAgentMessages(this.liveSessionContext().messages);
             await this.prepareUpcomingModelRequest("active_turn");
             await this.agent.continue();
@@ -9617,7 +9611,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             await this.resumeAfterDelegations();
             return !this.runCancelled && !this.turnHadError && !this.disposed;
           },
-          onBlocked: (error) => { this.terminateParentTurn(); this.finalizeCurrentAssistant("error", error); this.emit({ type: "error", error }); },
+          onBlocked: (error) => { this.terminateParentTurn(); this.clearAgentActivity(); this.finalizeCurrentAssistant("error", error); this.emit({ type: "error", error }); },
         });
       }
     } finally {
@@ -9927,6 +9921,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.archiveLoad = undefined;
     this.acceptingSteering = false;
     this.runCancelled = true;
+    this.suppressExpertCheckRunEnd = false;
+    this.expertFinishGate?.invalidateInFlight();
     this.pendingModelCompaction = false;
     this.steeringWaitAbort?.abort();
     this.resolvePendingAskTools();

@@ -24,48 +24,111 @@ import {
   type ExpertCheckSurface,
   type ExpertConfirmationAction,
   type ExpertConfirmationSpec,
+  type ExpertPrivateMcpToolDescriptor,
+  type ExpertPrivateToolDescriptor,
+  type ExpertSidecarPayload,
+  type ExpertSidecarRoleGrant,
 } from "@pi-desktop/shared";
 
-export type RuntimeExpertToolSpec = {
-  name: string;
-  fullName: string;
-  description: string;
-  risk: "low" | "medium" | "high";
-  planSafeActions?: string[];
-  schema: Record<string, unknown>;
-  ptcBinding?: string;
-  expertPrivate: true;
-};
+export type RuntimeExpertToolSpec = ExpertPrivateToolDescriptor;
+export type RuntimeExpertMcpToolSpec = ExpertPrivateMcpToolDescriptor;
+export type RuntimeExpertRoleGrant = ExpertSidecarRoleGrant;
+export type RuntimeExpertConfig = ExpertSidecarPayload;
 
-export type RuntimeExpertConfig = {
-  pluginId: string;
-  expertId: string;
-  label: string;
-  version: string;
-  generation: string;
-  systemPrompt?: string;
-  checks: ExpertCheckSpec[];
-  mainPrivateTools: RuntimeExpertToolSpec[];
-  mainSkills: Array<{ id: string; name: string; description: string }>;
-  roleGrants: Record<
-    string,
-    {
-      tools: RuntimeExpertToolSpec[];
-      skills: Array<{ id: string; name: string; description: string }>;
-      mcp: string[];
+export const MAX_EXPERT_HISTORY_ENTRIES = 32;
+export const MAX_EXPERT_HISTORY_FIELD_CHARS = 512;
+export const MAX_EXPERT_CONFIRMATION_ROUNDS = 8;
+
+function truncateHistoryField(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  return value.length <= MAX_EXPERT_HISTORY_FIELD_CHARS
+    ? value
+    : value.slice(0, MAX_EXPERT_HISTORY_FIELD_CHARS);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isValidConfirmationSpec(value: unknown): value is ExpertConfirmationSpec {
+  if (!isPlainRecord(value)) return false;
+  if (typeof value.title !== "string" || value.title.trim().length === 0) return false;
+  if (typeof value.summary !== "string") return false;
+  if (!Array.isArray(value.actions) || value.actions.length === 0) return false;
+  return value.actions.every(
+    (action) =>
+      isPlainRecord(action) &&
+      typeof action.id === "string" &&
+      action.id.trim().length > 0 &&
+      typeof action.label === "string" &&
+      action.label.trim().length > 0,
+  );
+}
+
+function validateBeforeTurnFinishDecision(
+  raw: unknown,
+): { ok: true; decision: BeforeTurnFinishDecision } | { ok: false; reason: string } {
+  if (!isPlainRecord(raw)) {
+    return { ok: false, reason: "Malformed Expert decision: expected object" };
+  }
+  const action = raw.action;
+  if (action === "accept") {
+    return {
+      ok: true,
+      decision: {
+        action: "accept",
+        ...(typeof raw.summary === "string" ? { summary: raw.summary } : {}),
+        ...(typeof raw.evidence === "string" ? { evidence: raw.evidence } : {}),
+      },
+    };
+  }
+  if (action === "revise") {
+    if (typeof raw.message !== "string" || raw.message.trim().length === 0) {
+      return { ok: false, reason: "Malformed Expert revise decision: missing message" };
     }
-  >;
-  inheritGlobalSubagents: boolean;
-  localSubagents: Array<{
-    name: string;
-    description: string;
-    prompt: string;
-    tools?: string[];
-    model?: string;
-    thinkingLevel?: string;
-    expertRole: true;
-  }>;
-};
+    return {
+      ok: true,
+      decision: {
+        action: "revise",
+        message: raw.message,
+        ...(typeof raw.reason === "string" ? { reason: raw.reason } : {}),
+        ...(typeof raw.evidence === "string" ? { evidence: raw.evidence } : {}),
+      },
+    };
+  }
+  if (action === "blocked") {
+    if (typeof raw.reason !== "string" || raw.reason.trim().length === 0) {
+      return { ok: false, reason: "Malformed Expert blocked decision: missing reason" };
+    }
+    return {
+      ok: true,
+      decision: {
+        action: "blocked",
+        reason: raw.reason,
+        ...(typeof raw.details === "string" ? { details: raw.details } : {}),
+      },
+    };
+  }
+  if (action === "requestConfirmation") {
+    if (!isValidConfirmationSpec(raw.confirmation)) {
+      return {
+        ok: false,
+        reason: "Malformed Expert requestConfirmation decision: invalid confirmation spec",
+      };
+    }
+    return {
+      ok: true,
+      decision: {
+        action: "requestConfirmation",
+        confirmation: raw.confirmation,
+      },
+    };
+  }
+  return {
+    ok: false,
+    reason: `Malformed Expert decision: unknown action "${String(action)}"`,
+  };
+}
 
 export type ExpertHostCaller = {
   call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
@@ -107,9 +170,11 @@ export function candidateDigestOf(surface: ExpertCheckSurface, candidate: Before
 export class ExpertFinishGate {
   private revisionCount = 0;
   private history: ExpertCheckAttemptSummary[] = [];
+  private historyAttemptSeq = 0;
   private verifiedDigests = new Map<string, string>();
   private activeRevisionNotice: { checkId: string; message: string; reason?: string } | undefined;
   private awaitingConfirmation = false;
+  private activeConfirmationSeq = 0;
   private checkGeneration = 0;
   private invalidationWaiters = new Set<() => void>();
   private readonly loopGuardThreshold: number;
@@ -128,18 +193,46 @@ export class ExpertFinishGate {
   beginTurn(): void {
     this.revisionCount = 0;
     this.history = [];
+    this.historyAttemptSeq = 0;
     this.verifiedDigests.clear();
     this.activeRevisionNotice = undefined;
-    this.awaitingConfirmation = false;
-    this.checkGeneration += 1;
-    this.notifyInvalidation();
+    this.invalidateInFlight();
   }
 
-  /** Invalidates any in-flight check callback (called on User Stop or accepted Steer). */
+  /** Invalidates any in-flight check callback (called on User Stop, accepted Steer, or Dispose). */
   invalidateInFlight(): void {
+    const hadConfirmation = this.awaitingConfirmation;
     this.checkGeneration += 1;
     this.awaitingConfirmation = false;
+    this.activeConfirmationSeq += 1;
     this.notifyInvalidation();
+    if (hadConfirmation) {
+      void this.host
+        .call("experts.confirmations.cancel", { sessionId: this.sessionId })
+        .catch(() => undefined);
+    }
+  }
+
+  private recordHistory(entry: {
+    checkId: string;
+    action: ExpertCheckAttemptSummary["action"];
+    reason?: string;
+    evidence?: string;
+  }): void {
+    this.historyAttemptSeq += 1;
+    const reason = truncateHistoryField(entry.reason);
+    const evidence = truncateHistoryField(entry.evidence);
+    this.history.push({
+      attempt: this.historyAttemptSeq,
+      checkId: entry.checkId,
+      action: entry.action,
+      ...(reason !== undefined ? { reason } : {}),
+      ...(evidence !== undefined ? { evidence } : {}),
+      timestamp: Date.now(),
+    });
+    if (this.history.length > MAX_EXPERT_HISTORY_ENTRIES) {
+      this.history.splice(0, this.history.length - MAX_EXPERT_HISTORY_ENTRIES);
+    }
   }
 
   private notifyInvalidation(): void {
@@ -220,14 +313,21 @@ export class ExpertFinishGate {
       this.callbacks.hasPendingSteering?.() === true;
 
     for (const check of checks) {
-      if (stale()) return { outcome: "aborted" };
+      if (stale()) {
+        this.callbacks.onPhase?.("idle");
+        return { outcome: "aborted" };
+      }
       const cacheKey = `${surface}:${check.id}`;
       if (this.verifiedDigests.get(cacheKey) === digest) continue;
 
       let confirmationReply: BeforeTurnFinishContext["confirmationReply"];
+      let accepted = false;
       // Loop handles requestConfirmation -> user reply -> re-enter same check.
-      for (let confirmRound = 0; confirmRound < 8; confirmRound += 1) {
-        if (stale()) return { outcome: "aborted" };
+      for (let confirmRound = 0; confirmRound < MAX_EXPERT_CONFIRMATION_ROUNDS; confirmRound += 1) {
+        if (stale()) {
+          this.callbacks.onPhase?.("idle");
+          return { outcome: "aborted" };
+        }
         this.callbacks.onPhase?.("expert-checking", { checkId: check.id, revisionCount: this.revisionCount });
 
         const usage = this.callbacks.getUsage?.() ?? { inputTokens: 0, outputTokens: 0, elapsedMs: 0 };
@@ -243,48 +343,78 @@ export class ExpertFinishGate {
           ...(confirmationReply ? { confirmationReply } : {}),
         };
 
-        let decision: BeforeTurnFinishDecision;
+        let rawDecision: unknown;
         try {
           const raced = await this.raceInvalidation(
             gen,
-            this.host.call<BeforeTurnFinishDecision>("experts.beforeTurnFinish", {
+            this.host.call<unknown>("experts.beforeTurnFinish", {
               sessionId: this.sessionId,
               context,
             }),
           );
-          if (raced.invalidated) return { outcome: "aborted" };
-          decision = raced.value;
+          if (raced.invalidated) {
+            this.callbacks.onPhase?.("idle");
+            return { outcome: "aborted" };
+          }
+          rawDecision = raced.value;
         } catch (error) {
-          if (stale()) return { outcome: "aborted" };
+          if (stale()) {
+            this.callbacks.onPhase?.("idle");
+            return { outcome: "aborted" };
+          }
           const msg = error instanceof Error ? error.message : String(error);
           if (check.required !== false) {
+            this.activeRevisionNotice = undefined;
+            this.callbacks.onPhase?.("idle");
             return { outcome: "blocked", checkId: check.id, reason: `Expert check "${check.id}" failed: ${msg}` };
           }
-          decision = { action: "accept" };
+          rawDecision = { action: "accept" };
         }
 
-        if (stale()) return { outcome: "aborted" };
+        if (stale()) {
+          this.callbacks.onPhase?.("idle");
+          return { outcome: "aborted" };
+        }
+
+        const validated = validateBeforeTurnFinishDecision(rawDecision);
+        let decision: BeforeTurnFinishDecision;
+        if (!validated.ok) {
+          if (check.required !== false) {
+            this.recordHistory({
+              checkId: check.id,
+              action: "blocked",
+              reason: validated.reason,
+            });
+            this.activeRevisionNotice = undefined;
+            this.callbacks.onPhase?.("idle");
+            return {
+              outcome: "blocked",
+              checkId: check.id,
+              reason: `Expert check "${check.id}" failed: ${validated.reason}`,
+            };
+          }
+          decision = { action: "accept" };
+        } else {
+          decision = validated.decision;
+        }
 
         if (decision.action === "accept") {
-          this.history.push({
-            attempt: this.history.length + 1,
+          this.recordHistory({
             checkId: check.id,
             action: "accept",
             ...(decision.evidence ? { evidence: decision.evidence } : {}),
-            timestamp: Date.now(),
           });
           this.verifiedDigests.set(cacheKey, digest);
           this.activeRevisionNotice = undefined;
+          accepted = true;
           break;
         }
 
         if (decision.action === "blocked") {
-          this.history.push({
-            attempt: this.history.length + 1,
+          this.recordHistory({
             checkId: check.id,
             action: "blocked",
             reason: decision.reason,
-            timestamp: Date.now(),
           });
           this.activeRevisionNotice = undefined;
           this.callbacks.onPhase?.("idle");
@@ -297,19 +427,27 @@ export class ExpertFinishGate {
         }
 
         if (decision.action === "requestConfirmation") {
-          this.history.push({
-            attempt: this.history.length + 1,
+          this.recordHistory({
             checkId: check.id,
             action: "requestConfirmation",
             reason: decision.confirmation.title,
-            timestamp: Date.now(),
           });
           const racedReply = await this.raceInvalidation(
             gen,
             this.askConfirmation(turnId, check.id, "expert_confirmation", decision.confirmation),
           );
           if (racedReply.invalidated || stale() || racedReply.value.status === "cancelled") {
+            this.callbacks.onPhase?.("idle");
             return { outcome: "aborted" };
+          }
+          if (racedReply.value.status !== "resolved") {
+            this.activeRevisionNotice = undefined;
+            this.callbacks.onPhase?.("idle");
+            return {
+              outcome: "blocked",
+              checkId: check.id,
+              reason: `Expert confirmation ended with unexpected status "${String((racedReply.value as { status?: unknown }).status)}".`,
+            };
           }
           const reply = racedReply.value;
           confirmationReply = {
@@ -322,13 +460,11 @@ export class ExpertFinishGate {
 
         if (decision.action === "revise") {
           this.revisionCount += 1;
-          this.history.push({
-            attempt: this.history.length + 1,
+          this.recordHistory({
             checkId: check.id,
             action: "revise",
             ...(decision.reason ? { reason: decision.reason } : {}),
             ...(decision.evidence ? { evidence: decision.evidence } : {}),
-            timestamp: Date.now(),
           });
 
           // High-threshold suspected-loop soft guard (every multiple of 256 revisions).
@@ -352,16 +488,17 @@ export class ExpertFinishGate {
               }),
             );
             if (racedLoop.invalidated || stale() || racedLoop.value.status === "cancelled") {
+              this.callbacks.onPhase?.("idle");
               return { outcome: "aborted" };
             }
             const loopReply = racedLoop.value;
-            if (loopReply.actionId === "stop") {
+            if (loopReply.status !== "resolved" || loopReply.actionId !== "continue") {
               this.activeRevisionNotice = undefined;
               this.callbacks.onPhase?.("idle");
               return {
                 outcome: "blocked",
                 checkId: check.id,
-                reason: `Stopped by user at revision loop guard (${this.revisionCount} revisions).`,
+                reason: `Stopped at revision loop guard (${this.revisionCount} revisions).`,
               };
             }
           }
@@ -381,6 +518,16 @@ export class ExpertFinishGate {
           };
         }
       }
+
+      if (!accepted) {
+        this.activeRevisionNotice = undefined;
+        this.callbacks.onPhase?.("idle");
+        return {
+          outcome: "blocked",
+          checkId: check.id,
+          reason: "Confirmation rounds exceeded limit",
+        };
+      }
     }
 
     this.callbacks.onPhase?.("idle");
@@ -396,6 +543,7 @@ export class ExpertFinishGate {
     | { status: "resolved"; confirmationId: string; actionId: string; note?: string }
     | { status: "cancelled"; confirmationId: string }
   > {
+    const seq = ++this.activeConfirmationSeq;
     this.awaitingConfirmation = true;
     try {
       return await this.host.call("experts.confirmations.request", {
@@ -413,9 +561,23 @@ export class ExpertFinishGate {
         actions: spec.actions,
       });
     } finally {
-      this.awaitingConfirmation = false;
+      if (this.activeConfirmationSeq === seq) {
+        this.awaitingConfirmation = false;
+      }
     }
   }
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeFeedbackBody(value: string): string {
+  return value.replace(/<\/expert-check-feedback\s*>/gi, "&lt;/expert-check-feedback&gt;");
 }
 
 /** Format an Expert revision feedback message (attributed to Expert, never a fake user message). */
@@ -426,10 +588,15 @@ export function formatExpertRevisionMessage(
   message: string,
   reason?: string,
 ): string {
+  const safeLabel = escapeXmlAttr(expertLabel);
+  const safeVersion = escapeXmlAttr(version);
+  const safeCheckId = escapeXmlAttr(checkId);
+  const safeReason = reason ? escapeXmlAttr(reason) : undefined;
+  const safeMessage = escapeFeedbackBody(message);
   return [
-    `<expert-check-feedback expert="${expertLabel}" version="${version}" check="${checkId}">`,
-    ...(reason ? [`Reason: ${reason}`] : []),
-    message,
+    `<expert-check-feedback expert="${safeLabel}" version="${safeVersion}" check="${safeCheckId}"${safeReason ? ` reason="${safeReason}"` : ""}>`,
+    ...(safeReason ? [`Reason: ${safeReason}`] : []),
+    safeMessage,
     "</expert-check-feedback>",
     "Address the Expert check feedback above within this same turn before finishing.",
   ].join("\n");

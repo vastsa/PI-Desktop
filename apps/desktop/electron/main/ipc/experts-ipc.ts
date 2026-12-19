@@ -41,24 +41,49 @@ export function registerExpertsIpc({
     return { experts: registry.listLatestExperts(projectPath) };
   });
 
-  registrar.handle(IPC.invoke.expertsResolve, async (req: { sessionId?: string; binding?: SessionExpertBinding }) => {
-    let binding: SessionExpertBinding | null | undefined = req?.binding;
-    if (!binding && typeof req?.sessionId === "string" && req.sessionId.trim()) {
-      const host = getHost();
-      if (!host) throw Object.assign(new Error("Host unavailable"), { errorCode: ErrorCodes.HOST_UNAVAILABLE });
-      const res = await host.call<{ expert?: SessionExpertBinding | null }>("experts.binding.get", {
-        sessionId: req.sessionId.trim(),
-      });
-      binding = res.expert;
-    }
-    if (!binding) return { resolution: null };
-    const resolved = await registry.resolveSessionExpert(binding);
-    return {
-      resolution: resolved.ok ? resolved.resolved.resolution : resolved.status,
-    };
-  });
+  registrar.handle(
+    IPC.invoke.expertsResolve,
+    async (req: { sessionId?: string; binding?: SessionExpertBinding; projectPath?: string | null }) => {
+      let binding: SessionExpertBinding | null | undefined = req?.binding;
+      let projectPath: string | null | undefined =
+        typeof req?.projectPath === "string"
+          ? req.projectPath
+          : req?.projectPath === null
+            ? null
+            : undefined;
+      if (typeof req?.sessionId === "string" && req.sessionId.trim() && (!binding || projectPath === undefined)) {
+        const host = getHost();
+        if (!host) throw Object.assign(new Error("Host unavailable"), { errorCode: ErrorCodes.HOST_UNAVAILABLE });
+        const sid = req.sessionId.trim();
+        if (projectPath === undefined) {
+          const detail = await host
+            .call<{ session?: { projectPath?: string | null; expert?: SessionExpertBinding | null } | null }>(
+              "session.get",
+              { id: sid, messageLimit: 1, contentLimit: 1 },
+            )
+            .catch(() => null);
+          if (detail?.session) {
+            projectPath = detail.session.projectPath ?? null;
+            if (!binding) binding = detail.session.expert;
+          }
+        }
+        if (!binding) {
+          const res = await host.call<{ expert?: SessionExpertBinding | null }>("experts.binding.get", {
+            sessionId: sid,
+          });
+          binding = res.expert;
+        }
+      }
+      if (!binding) return { resolution: null };
+      const resolved = await registry.resolveSessionExpert(binding, projectPath);
+      return {
+        resolution: resolved.ok ? resolved.resolved.resolution : resolved.status,
+      };
+    },
+  );
 
-  registrar.handle(IPC.invoke.expertsConfirmResolve, async (req: ExpertConfirmationResolution) => {
+  registrar.handleWithEvent(IPC.invoke.expertsConfirmResolve, async (event, req: ExpertConfirmationResolution) => {
+    registrar.assertMainWindowSender(event);
     const confirmationId = requireNonEmptyString(req?.confirmationId, "confirmationId");
     const sessionId = requireNonEmptyString(req?.sessionId, "sessionId");
     const actionId = requireNonEmptyString(req?.actionId, "actionId");
@@ -78,7 +103,8 @@ export function registerExpertsIpc({
     return { confirmations: list };
   });
 
-  registrar.handle(IPC.invoke.taskEnterPlan, async (req: { sessionId: string; filePath?: string }) => {
+  registrar.handleWithEvent(IPC.invoke.taskEnterPlan, async (event, req: { sessionId: string; filePath?: string }) => {
+    registrar.assertMainWindowSender(event);
     const host = getHost();
     if (!host) throw Object.assign(new Error("Host unavailable"), { errorCode: ErrorCodes.HOST_UNAVAILABLE });
     const sessionId = requireNonEmptyString(req?.sessionId, "sessionId");
@@ -88,16 +114,18 @@ export function registerExpertsIpc({
     });
   });
 
-  registrar.handle(IPC.invoke.taskExitPlan, async (req: { sessionId: string }) => {
+  registrar.handleWithEvent(IPC.invoke.taskExitPlan, async (event, req: { sessionId: string }) => {
+    registrar.assertMainWindowSender(event);
     const host = getHost();
     if (!host) throw Object.assign(new Error("Host unavailable"), { errorCode: ErrorCodes.HOST_UNAVAILABLE });
     const sessionId = requireNonEmptyString(req?.sessionId, "sessionId");
     return host.call<{ ok: true; task: SessionTaskSlot }>("task.exitPlan", { sessionId });
   });
 
-  registrar.handle(
+  registrar.handleWithEvent(
     IPC.invoke.taskStartGoal,
-    async (req: { sessionId: string; objective: string; acceptance?: string; maxTurns?: number }) => {
+    async (event, req: { sessionId: string; objective: string; acceptance?: string; maxTurns?: number }) => {
+      registrar.assertMainWindowSender(event);
       const host = getHost();
       if (!host) throw Object.assign(new Error("Host unavailable"), { errorCode: ErrorCodes.HOST_UNAVAILABLE });
       const sessionId = requireNonEmptyString(req?.sessionId, "sessionId");

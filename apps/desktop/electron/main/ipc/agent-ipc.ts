@@ -205,7 +205,7 @@ export function registerAgentIpc({
         ...(attachment.message.inlinePath ? { inlinePath: attachment.message.inlinePath } : {}),
       })),
     });
-    if (steerRes.accepted) expertServices?.instances.cancelInFlight(req.sessionId);
+    if (steerRes.accepted) expertServices?.instances.cancelChecks(req.sessionId);
     return steerRes;
   });
 
@@ -423,7 +423,7 @@ export function registerAgentIpc({
     }
     activeTurns.set(req.sessionId, durableTurnId);
     recordTurnStart(req.sessionId, durableTurnId);
-    expertServices?.instances.markTurnStarted(req.sessionId);
+    expertServices?.instances.markTurnStarted(req.sessionId, durableTurnId);
     activeTurnUsages.delete(req.sessionId);
     let sessionMessage: TurnClaim["sessionMessage"];
     try {
@@ -447,6 +447,7 @@ export function registerAgentIpc({
         content: sessionMessage?.content ?? req.content,
         origin: modeOrigin ?? "user",
         startGoal: req.startGoal,
+        activeGoalTask: session.task?.kind === "goal" && session.task.phase !== "completed" && session.task.phase !== "terminated",
       });
       modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
     } catch (error) {
@@ -859,7 +860,6 @@ export function registerAgentIpc({
         ...(abortedTurnId ? { turnId: abortedTurnId } : {}),
       });
     } finally {
-      expertServices?.instances.markTurnEnded(req.sessionId);
       if (abortedTurnId) {
         await finishTurn(req.sessionId, "aborted", "TURN_ABORTED", {
           turnId: abortedTurnId,

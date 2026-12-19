@@ -9,9 +9,9 @@
  *   3. Plugin uninstalled/disabled or `expertId` removed -> `unavailable`.
  * - Zero package copying / zero backup pool.
  */
-import { readFileSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { basename, extname, join, resolve, sep } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import {
   EXPERT_AVATAR_MAX_BYTES,
   isValidExpertAvatarPath,
@@ -94,25 +94,153 @@ const AVATAR_MIME_BY_EXT: Record<string, string> = {
   ".svg": "image/svg+xml",
 };
 
+export const MAX_PROMPT_BYTES = 256 * 1024;
 const AVATAR_CACHE_LIMIT = 128;
 const avatarDataUrlCache = new Map<string, string | null>();
 
+const SVG_FORBIDDEN_SUBSTRINGS = [
+  "<script",
+  ":script",
+  "foreignobject",
+  "<iframe",
+  "<object",
+  "<embed",
+  "<animate",
+  "<set",
+  "javascript:",
+  "vbscript:",
+  "data:text/html",
+] as const;
+
+const SVG_EVENT_HANDLER_RE = /\bon[a-z]+\s*=/i;
+const SVG_SCRIPT_ENTITY_RE = /(?:<\s*[^>\s]*&#|script[^<>]*&#|&#[x0-9a-f;]+[^<>]*script)/i;
+const SVG_HREF_RE = /(?:^|[\s<])(?:[a-z0-9_-]+:)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/gi;
+
+function isSafeSvgAvatar(buf: Buffer): boolean {
+  const svgText = buf.toString("utf8");
+  const lower = svgText.toLowerCase();
+  if (!lower.includes("<svg")) return false;
+  for (const forbidden of SVG_FORBIDDEN_SUBSTRINGS) {
+    if (lower.includes(forbidden)) return false;
+  }
+  if (SVG_EVENT_HANDLER_RE.test(svgText)) return false;
+  if (SVG_SCRIPT_ENTITY_RE.test(svgText)) return false;
+  SVG_HREF_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SVG_HREF_RE.exec(svgText)) !== null) {
+    const rawVal = match[1] ?? match[2] ?? match[3] ?? "";
+    if (rawVal.includes("&#")) return false;
+    const compact = rawVal.replace(/[\x00-\x20\x7f]/g, "").toLowerCase();
+    if (
+      compact.startsWith("http://") ||
+      compact.startsWith("https://") ||
+      compact.startsWith("//") ||
+      compact.startsWith("javascript:") ||
+      compact.startsWith("vbscript:") ||
+      compact.startsWith("data:text/html")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasValidAvatarBytes(ext: string, buf: Buffer): boolean {
+  switch (ext) {
+    case ".png":
+      return (
+        buf.length >= 8 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47 &&
+        buf[4] === 0x0d &&
+        buf[5] === 0x0a &&
+        buf[6] === 0x1a &&
+        buf[7] === 0x0a
+      );
+    case ".jpg":
+    case ".jpeg":
+      return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    case ".gif": {
+      if (buf.length < 6) return false;
+      const head = buf.subarray(0, 6).toString("ascii");
+      return head === "GIF87a" || head === "GIF89a";
+    }
+    case ".webp":
+      return (
+        buf.length >= 12 &&
+        buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+        buf.subarray(8, 12).toString("ascii") === "WEBP"
+      );
+    case ".svg":
+      return isSafeSvgAvatar(buf);
+    default:
+      return false;
+  }
+}
+
+function cacheSetLru(key: string, value: string | null): void {
+  if (avatarDataUrlCache.has(key)) {
+    avatarDataUrlCache.delete(key);
+  } else if (avatarDataUrlCache.size >= AVATAR_CACHE_LIMIT) {
+    const oldest = avatarDataUrlCache.keys().next().value;
+    if (oldest !== undefined) avatarDataUrlCache.delete(oldest);
+  }
+  avatarDataUrlCache.set(key, value);
+}
+
 function resolveSafePluginPath(pluginRoot: string, relativePath: string): string {
+  if (typeof relativePath !== "string" || !relativePath.trim() || relativePath.includes("\0")) {
+    throw Object.assign(new Error(`Invalid Expert asset path: ${String(relativePath)}`), {
+      errorCode: "INVALID_ARGUMENT",
+    });
+  }
   const root = resolve(pluginRoot);
   const target = resolve(root, relativePath);
-  if (target !== root && !target.startsWith(root + sep)) {
+  if (target === root || !target.startsWith(root + sep)) {
     throw Object.assign(new Error(`Expert asset path escapes plugin directory: ${relativePath}`), {
       errorCode: "INVALID_ARGUMENT",
     });
   }
-  return target;
+  const realRoot = realpathSync(root);
+  const realTarget = realpathSync(target);
+  const rel = relative(realRoot, realTarget);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+    throw Object.assign(new Error(`Expert asset path escapes plugin directory via symlink: ${relativePath}`), {
+      errorCode: "INVALID_ARGUMENT",
+    });
+  }
+  return realTarget;
+}
+
+export async function readBoundedUtf8File(filePath: string, maxBytes = MAX_PROMPT_BYTES): Promise<string> {
+  const st = await stat(filePath);
+  if (!st.isFile()) {
+    throw Object.assign(new Error(`Expert asset is not a regular file: ${filePath}`), {
+      errorCode: "INVALID_ARGUMENT",
+    });
+  }
+  if (st.size > maxBytes) {
+    throw Object.assign(new Error(`Expert asset exceeds ${maxBytes} byte limit`), {
+      errorCode: "LIMIT_EXCEEDED",
+    });
+  }
+  const buf = await readFile(filePath);
+  if (buf.byteLength > maxBytes) {
+    throw Object.assign(new Error(`Expert asset exceeds ${maxBytes} byte limit`), {
+      errorCode: "LIMIT_EXCEEDED",
+    });
+  }
+  return buf.toString("utf8");
 }
 
 /**
  * Load a plugin-packaged Expert avatar image into a safe `data:<mime>;base64,...`
- * URI. Rejects path traversal, remote URLs, unsupported extensions, oversized
- * files (>256 KiB), and active scripts inside SVGs. Returns `undefined` on any
- * error so the UI falls back cleanly to the Expert monogram.
+ * URI. Rejects path traversal, symlinks escaping the plugin root, remote URLs,
+ * unsupported extensions, oversized files (>256 KiB), magic-byte mismatches,
+ * and active/external SVG content. Returns `undefined` on any error so the UI
+ * falls back cleanly to the Expert monogram.
  */
 export function loadSafeExpertAvatarDataUrl(
   pluginRoot: string,
@@ -129,20 +257,17 @@ export function loadSafeExpertAvatarDataUrl(
     if (!st.isFile() || st.size <= 0 || st.size > EXPERT_AVATAR_MAX_BYTES) return undefined;
     const cacheKey = `${filePath}:${st.mtimeMs}:${st.size}`;
     if (avatarDataUrlCache.has(cacheKey)) {
-      return avatarDataUrlCache.get(cacheKey) ?? undefined;
+      const cached = avatarDataUrlCache.get(cacheKey) ?? null;
+      cacheSetLru(cacheKey, cached);
+      return cached ?? undefined;
     }
     const buf = readFileSync(filePath);
-    if (ext === ".svg") {
-      const svgText = buf.toString("utf8");
-      if (/<script[\s>]/i.test(svgText) || /\bon[a-z]+\s*=/i.test(svgText) || /javascript:/i.test(svgText)) {
-        if (avatarDataUrlCache.size >= AVATAR_CACHE_LIMIT) avatarDataUrlCache.clear();
-        avatarDataUrlCache.set(cacheKey, null);
-        return undefined;
-      }
+    if (buf.byteLength <= 0 || buf.byteLength > EXPERT_AVATAR_MAX_BYTES || !hasValidAvatarBytes(ext, buf)) {
+      cacheSetLru(cacheKey, null);
+      return undefined;
     }
     const dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
-    if (avatarDataUrlCache.size >= AVATAR_CACHE_LIMIT) avatarDataUrlCache.clear();
-    avatarDataUrlCache.set(cacheKey, dataUrl);
+    cacheSetLru(cacheKey, dataUrl);
     return dataUrl;
   } catch {
     return undefined;
@@ -188,7 +313,10 @@ function resolveRoleGrant(
   const declaredMcp = new Set((versionSpec.privateMcpServers ?? []).map((m) => m.id));
   const declaredSkills = new Set(versionSpec.skills ?? []);
 
-  const explicit: PluginExpertRoleGrant | undefined = versionSpec.roles?.[roleName];
+  const explicit: PluginExpertRoleGrant | undefined =
+    versionSpec.roles && Object.hasOwn(versionSpec.roles, roleName)
+      ? versionSpec.roles[roleName]
+      : undefined;
   const hasAnyRolesMap = Boolean(versionSpec.roles && Object.keys(versionSpec.roles).length > 0);
 
   // For "main": if no `roles` block is declared at all, default to granting declared
@@ -260,10 +388,13 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
     }
     const entries: ExpertCatalogEntry[] = [];
     for (const loaded of deps.plugins.listLoaded()) {
-      if (loaded.disposing || !loaded.ready) continue;
+      if (loaded.disposing || !loaded.ready || !loaded.permissions.has("agent.expert")) continue;
       if (!deps.pluginActiveInProject(loaded.manifest.id, projectPath)) continue;
       for (const contrib of expertContribsOf(loaded)) {
-        const latestSpec = contrib.versions?.[contrib.latest];
+        const latestSpec =
+          contrib.versions && Object.hasOwn(contrib.versions, contrib.latest)
+            ? contrib.versions[contrib.latest]
+            : undefined;
         if (!latestSpec) continue;
         const avatarUrl = loadSafeExpertAvatarDataUrl(loaded.path, contrib.avatar);
         entries.push({
@@ -285,6 +416,8 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
 
   async function resolveSessionExpert(
     binding: SessionExpertBinding,
+    projectPath?: string | null,
+    options?: { skipAvatar?: boolean },
   ): Promise<
     | { ok: true; resolved: ResolvedExpertDefinition }
     | { ok: false; status: Extract<ExpertResolutionStatus, { status: "unavailable" }> }
@@ -304,8 +437,21 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
       };
     }
 
+    if (!loaded.permissions.has("agent.expert") || !deps.pluginActiveInProject(binding.pluginId, projectPath)) {
+      return {
+        ok: false,
+        status: {
+          status: "unavailable",
+          pluginId: binding.pluginId,
+          expertId: binding.expertId,
+          boundVersion: binding.boundVersion,
+          reason: "plugin_disabled",
+        },
+      };
+    }
+
     const contrib = expertContribsOf(loaded).find((e) => e.id === binding.expertId);
-    if (!contrib || !contrib.versions || !contrib.versions[contrib.latest]) {
+    if (!contrib || !contrib.versions || !Object.hasOwn(contrib.versions, contrib.latest)) {
       return {
         ok: false,
         status: {
@@ -323,7 +469,9 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
       contrib.latest,
       binding.boundVersion,
     );
-    const versionSpec = contrib.versions[picked.version];
+    const versionSpec = Object.hasOwn(contrib.versions, picked.version)
+      ? contrib.versions[picked.version]
+      : undefined;
     if (!versionSpec) {
       return {
         ok: false,
@@ -339,7 +487,7 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
 
     const baseModes = normalizeExpertBaseModes(versionSpec.baseModes);
     const label = contrib.label || contrib.id;
-    const avatarUrl = loadSafeExpertAvatarDataUrl(loaded.path, contrib.avatar);
+    const avatarUrl = options?.skipAvatar ? undefined : loadSafeExpertAvatarDataUrl(loaded.path, contrib.avatar);
     const meta = {
       pluginName: loaded.manifest.name,
       ...(contrib.description ? { description: contrib.description } : {}),
@@ -376,22 +524,22 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
   async function assembleExpertResources(
     resolved: ResolvedExpertDefinition,
     generation: string,
-    includePtcBindings: boolean,
+    includePtcBindings = true,
   ): Promise<AssembledExpertResources> {
-    const { plugin, contrib, versionSpec, resolution } = resolved;
+    const { plugin, versionSpec, resolution } = resolved;
     const pluginRoot = plugin.path;
 
     let systemPrompt = versionSpec.prompt?.trim() || "";
     if (versionSpec.promptFile) {
       const promptPath = resolveSafePluginPath(pluginRoot, versionSpec.promptFile);
-      const fromFile = (await readFile(promptPath, "utf8")).trim();
+      const fromFile = (await readBoundedUtf8File(promptPath, MAX_PROMPT_BYTES)).trim();
       systemPrompt = systemPrompt ? `${systemPrompt}\n\n${fromFile}` : fromFile;
     }
 
     const skills: AssembledExpertSkill[] = [];
     for (const rel of versionSpec.skills ?? []) {
       const filePath = resolveSafePluginPath(pluginRoot, rel);
-      const markdown = await readFile(filePath, "utf8");
+      const markdown = await readBoundedUtf8File(filePath, MAX_PROMPT_BYTES);
       const { name, description } = parseSkillHeading(markdown, rel);
       skills.push({
         id: expertSkillWireId(resolution.pluginId, resolution.expertId, rel),
@@ -411,7 +559,7 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
       let prompt = sub.prompt?.trim() || "";
       if (sub.promptFile) {
         const subPath = resolveSafePluginPath(pluginRoot, sub.promptFile);
-        const fromFile = (await readFile(subPath, "utf8")).trim();
+        const fromFile = (await readBoundedUtf8File(subPath, MAX_PROMPT_BYTES)).trim();
         prompt = prompt ? `${prompt}\n\n${fromFile}` : fromFile;
       }
       const roleGrant = resolveRoleGrant(sub.name, versionSpec, sub);

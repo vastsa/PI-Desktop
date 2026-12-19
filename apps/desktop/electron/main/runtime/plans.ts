@@ -74,6 +74,9 @@ export type PlanRuntimeDependencies = {
    * release their claim here so a failed persistence cannot strand a run.
    */
   onTurnEnded?: (sessionId: string, turnId: string, end: { reason: TurnEndReason; usage?: MessageUsage; errorCode?: string }) => Promise<void>;
+  /** Single-owner hooks keeping Expert turn tracking aligned with every turn start/finalization. */
+  onTurnStarted?: (sessionId: string, turnId: string) => void;
+  onTurnFinalized?: (sessionId: string, turnId: string) => void;
 };
 
 export function createPlanRuntime({
@@ -101,6 +104,8 @@ export function createPlanRuntime({
   isQuitting,
   onTurnSettled,
   onTurnEnded,
+  onTurnStarted,
+  onTurnFinalized,
 }: PlanRuntimeDependencies): {
   finishTurn: FinishTurn;
   finishApprovedExecution: (executionId: string, status: PlanExecutionFinishStatus, errorCode?: string) => Promise<void>;
@@ -190,6 +195,7 @@ function finishTurn(
   if (!isActiveTurn(id, turnId)) {
     planSubmissionTurnIds.delete(finalizationKey);
     releaseTurnClaims(id, turnId);
+    onTurnFinalized?.(id, turnId);
     return Promise.resolve();
   }
 
@@ -303,6 +309,7 @@ function finishTurn(
       // has settled. Ownership is checked by identity, so this teardown can
       // never release a newer turn.
       if (activeTurns.get(id) === turnId) activeTurns.delete(id);
+      onTurnFinalized?.(id, turnId);
       planSubmissionTurnIds.delete(finalizationKey);
       // A host tool can finish shortly after the turn is aborted. Keep metadata
       // long enough for a late tool_end to persist a readable historical row,
@@ -518,6 +525,7 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
     if (!turnId) throw new Error("execution turn was not created");
     activeTurns.set(execution.sessionId, turnId);
     coordination.recordTurnStart(execution.sessionId, turnId);
+    onTurnStarted?.(execution.sessionId, turnId);
     activeTurnUsages.delete(execution.sessionId);
     approvedExecutionIdsBySession.set(execution.sessionId, execution.id);
     approvedExecutionTurns.set(execution.id, {

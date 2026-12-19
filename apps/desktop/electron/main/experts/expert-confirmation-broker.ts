@@ -5,9 +5,9 @@
  * and Plan approval (`plans.*`).
  * - Persists every pending confirmation in Host SQLite (`expert_confirmations`)
  *   so app restart reliably marks it `interrupted` (grayed out, non-clickable).
- * - Blocks Steer (`hasPendingConfirmation`) while awaiting user action.
- * - Cancels immediately on User Stop (Abort) or sidecar exit.
- * - Enforces at-most-once resolution.
+ * - Blocks Steer (`hasPendingConfirmation`) synchronously BEFORE awaiting DB create.
+ * - Cancels immediately on User Stop (Abort), sidecar exit, or plugin eviction.
+ * - Enforces at-most-once resolution using DB-validated `selectedActionId` & `note`.
  */
 import type {
   AgentEventEnvelope,
@@ -45,6 +45,11 @@ type PendingEntry = {
   cleanupAbort?: () => void;
 };
 
+type CreatingSentinel = {
+  cancelled: boolean;
+  turnId: string;
+};
+
 export type ExpertConfirmationBrokerDeps = {
   getHost: () => HostProcess | null;
   emitAgentEvent: (envelope: AgentEventEnvelope) => void;
@@ -53,9 +58,10 @@ export type ExpertConfirmationBrokerDeps = {
 export function createExpertConfirmationBroker(deps: ExpertConfirmationBrokerDeps) {
   const pendingById = new Map<string, PendingEntry>();
   const pendingIdBySession = new Map<string, string>();
+  const creatingBySession = new Map<string, CreatingSentinel>();
 
   function hasPendingConfirmation(sessionId: string): boolean {
-    return pendingIdBySession.has(sessionId);
+    return pendingIdBySession.has(sessionId) || creatingBySession.has(sessionId);
   }
 
   function removePending(confirmationId: string): PendingEntry | undefined {
@@ -83,28 +89,62 @@ export function createExpertConfirmationBroker(deps: ExpertConfirmationBrokerDep
     }
 
     // Cancel any stale pending confirmation for this session before opening a new one.
-    if (pendingIdBySession.has(input.sessionId)) {
+    if (pendingIdBySession.has(input.sessionId) || creatingBySession.has(input.sessionId)) {
       await cancelForSession(input.sessionId);
     }
 
-    const created = await host.call<{ confirmation: ExpertConfirmationRequest }>(
-      "experts.confirmations.create",
-      {
+    // Install synchronous per-session pending sentinel BEFORE awaiting DB create
+    // so concurrent Steer is blocked immediately and concurrent cancel/abort is observed.
+    const sentinel: CreatingSentinel = { cancelled: false, turnId: input.turnId };
+    creatingBySession.set(input.sessionId, sentinel);
+    const onPreCreateAbort = () => {
+      sentinel.cancelled = true;
+    };
+    input.signal?.addEventListener("abort", onPreCreateAbort, { once: true });
+
+    let record: ExpertConfirmationRequest;
+    try {
+      const created = await host.call<{ confirmation: ExpertConfirmationRequest }>(
+        "experts.confirmations.create",
+        {
+          sessionId: input.sessionId,
+          turnId: input.turnId,
+          checkId: input.checkId,
+          pluginId: input.pluginId,
+          expertId: input.expertId,
+          expertLabel: input.expertLabel,
+          expertVersion: input.expertVersion,
+          kind: input.kind ?? "expert_confirmation",
+          title: input.title,
+          summary: input.summary,
+          ...(input.previewFilePath ? { previewFilePath: input.previewFilePath } : {}),
+          actions: input.actions,
+        },
+      );
+      record = created.confirmation;
+    } finally {
+      input.signal?.removeEventListener("abort", onPreCreateAbort);
+      if (creatingBySession.get(input.sessionId) === sentinel) {
+        creatingBySession.delete(input.sessionId);
+      }
+    }
+
+    if (sentinel.cancelled || input.signal?.aborted) {
+      await host
+        .call("experts.confirmations.cancel", { sessionId: input.sessionId })
+        .catch(() => undefined);
+      deps.emitAgentEvent({
         sessionId: input.sessionId,
         turnId: input.turnId,
-        checkId: input.checkId,
-        pluginId: input.pluginId,
-        expertId: input.expertId,
-        expertLabel: input.expertLabel,
-        expertVersion: input.expertVersion,
-        kind: input.kind ?? "expert_confirmation",
-        title: input.title,
-        summary: input.summary,
-        ...(input.previewFilePath ? { previewFilePath: input.previewFilePath } : {}),
-        actions: input.actions,
-      },
-    );
-    const record = created.confirmation;
+        ts: Date.now(),
+        event: {
+          type: "expert_confirmation_resolved",
+          confirmationId: record.confirmationId,
+          status: "cancelled",
+        },
+      });
+      return { status: "cancelled", confirmationId: record.confirmationId };
+    }
 
     deps.emitAgentEvent({
       sessionId: input.sessionId,
@@ -125,7 +165,7 @@ export function createExpertConfirmationBroker(deps: ExpertConfirmationBrokerDep
       };
       if (input.signal) {
         const onAbort = () => {
-          void cancelForSession(input.sessionId);
+          void cancelForSession(input.sessionId, record.confirmationId);
         };
         input.signal.addEventListener("abort", onAbort, { once: true });
         entry.cleanupAbort = () => input.signal?.removeEventListener("abort", onAbort);
@@ -153,6 +193,10 @@ export function createExpertConfirmationBroker(deps: ExpertConfirmationBrokerDep
     );
     const record = result.confirmation;
     const entry = removePending(record.confirmationId);
+    const validatedActionId =
+      typeof record.selectedActionId === "string" && record.selectedActionId
+        ? record.selectedActionId
+        : "";
 
     deps.emitAgentEvent({
       sessionId: record.sessionId,
@@ -162,7 +206,7 @@ export function createExpertConfirmationBroker(deps: ExpertConfirmationBrokerDep
         type: "expert_confirmation_resolved",
         confirmationId: record.confirmationId,
         status: "resolved",
-        ...(record.selectedActionId ? { actionId: record.selectedActionId } : {}),
+        ...(validatedActionId ? { actionId: validatedActionId } : {}),
         ...(record.note !== undefined ? { note: record.note } : {}),
       },
     });
@@ -170,21 +214,35 @@ export function createExpertConfirmationBroker(deps: ExpertConfirmationBrokerDep
     entry?.resolve({
       status: "resolved",
       confirmationId: record.confirmationId,
-      actionId: req.actionId,
-      ...(req.note !== undefined ? { note: req.note } : {}),
+      actionId: validatedActionId,
+      ...(record.note !== undefined ? { note: record.note } : {}),
     });
 
     return record;
   }
 
-  async function cancelForSession(sessionId: string): Promise<void> {
+  async function cancelForSession(sessionId: string, confirmationId?: string): Promise<void> {
     const host = deps.getHost();
+    const targetId = confirmationId?.trim() || undefined;
     const activeId = pendingIdBySession.get(sessionId);
+
+    // If a specific confirmationId was named, never cancel a different newer confirmation.
+    if (targetId) {
+      if (activeId && activeId !== targetId) return;
+      if (!activeId && creatingBySession.has(sessionId)) return;
+    } else {
+      const sentinel = creatingBySession.get(sessionId);
+      if (sentinel) sentinel.cancelled = true;
+    }
+
     const entry = activeId ? removePending(activeId) : undefined;
 
     if (host) {
       await host
-        .call("experts.confirmations.cancel", { sessionId })
+        .call("experts.confirmations.cancel", {
+          sessionId,
+          ...(targetId ? { confirmationId: targetId } : {}),
+        })
         .catch(() => undefined);
     }
 
@@ -214,6 +272,10 @@ export function createExpertConfirmationBroker(deps: ExpertConfirmationBrokerDep
   }
 
   function dispose(): void {
+    for (const sentinel of creatingBySession.values()) {
+      sentinel.cancelled = true;
+    }
+    creatingBySession.clear();
     for (const [id, entry] of [...pendingById.entries()]) {
       removePending(id);
       entry.resolve({ status: "cancelled", confirmationId: id });

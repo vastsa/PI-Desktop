@@ -132,9 +132,6 @@ export function createSidecarRuntime({
     // the current turn's state in Agent Host or the renderer. Persistence is a
     // separate call, so dropping it here still archives it as history.
     if (isStaleTerminalEvent(envelope)) return;
-    if (envelope.event.type === "agent_end" && !envelope.parentToolCallId) {
-      getExpertServices?.()?.instances.markTurnEnded(envelope.sessionId);
-    }
     runtimeState.agentHostBridge?.ingest(envelope);
     sendToRenderer(IPC.event.agentMessage, envelope);
     publishLanAgentEvent(envelope);
@@ -183,8 +180,8 @@ export function createSidecarRuntime({
     agentExtensions.cancelPrompts(sessionId);
     plugins.cancelSessionTools(sessionId, "Agent sidecar exited unexpectedly");
     const expertSvc = getExpertServices?.();
+    expertSvc?.instances.cancelInFlight(sessionId);
     await expertSvc?.confirmations.cancelForSession(sessionId).catch(() => undefined);
-    expertSvc?.instances.markTurnEnded(sessionId);
     if (runtimeState.host) {
       await runtimeState.host.call("plans.abort", { sessionId }).catch(() => undefined);
     }
@@ -415,6 +412,13 @@ export function createSidecarRuntime({
       const svc = getExpertServices?.();
       if (!svc) throw Object.assign(new Error("expert bridge unavailable"), { errorCode: "EXPERT_UNAVAILABLE" });
       return svc.sidecarBridge.requestConfirmation(params);
+    },
+    cancelConfirmation: (params) => {
+      const svc = getExpertServices?.();
+      if (!svc) return Promise.resolve({ ok: true });
+      return svc.confirmations
+        .cancelForSession(params.sessionId, params.confirmationId)
+        .then(() => ({ ok: true }));
     },
     executePrivateTool: (params) => {
       const svc = getExpertServices?.();
