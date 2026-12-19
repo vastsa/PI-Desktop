@@ -187,12 +187,17 @@ export function useAutomaticDisclosure(
 
   // Completion must not hide keyboard focus or an active text selection. The
   // reader can arrive without the pointer/focus events above (find in page,
-  // restored selection), so the transition checks the DOM itself.
+  // restored selection), so the transition checks the DOM itself. The check
+  // runs during render, before the commit drops the content: an automatic
+  // close unmounts what it hides, so a post-commit check would already have
+  // lost the focused node.
   const previousDerived = useRef(derivedOpen);
+  if (!choice && previousDerived.current && !derivedOpen && !reading && ownsReading()) {
+    setReading(true);
+  }
   useLayoutEffect(() => {
-    if (!choice && previousDerived.current && !derivedOpen && ownsReading()) setReading(true);
     previousDerived.current = derivedOpen;
-  }, [choice, derivedOpen, ownsReading]);
+  }, [derivedOpen]);
 
   const setManualOpen = useCallback((next: boolean) => {
     scope.claim();
