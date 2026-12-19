@@ -240,6 +240,13 @@ test("background output polling is serialized with request sequencing and recove
   assert.match(controller, /current === "remove" \? null : current/);
 });
 
+test("a stop or remove failure clears when switching to another session", () => {
+  assert.match(
+    controller,
+    /useEffect\(\(\) => \{\s*setError\(\(current\) => \(current === "stop" \|\| current === "remove" \? null : current\)\);\s*\}, \[sessionId\]\);/,
+  );
+});
+
 test("passive live subagent surfaces load the initial snapshot once and ignore stale loads", () => {
   assert.match(liveSubagents, /export function syncLiveBackgroundTasks\(\): void \{/);
   assert.match(liveSubagents, /function scheduleLoadRetry\(sessionId: string\): void \{/);

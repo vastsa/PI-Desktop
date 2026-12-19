@@ -122,6 +122,12 @@ export function useBackgroundTasks(
     });
   }, [allTasks]);
 
+  // A stop/dismiss failure belongs to the session where it happened; switching
+  // sessions must not carry the notice into another conversation.
+  useEffect(() => {
+    setError((current) => (current === "stop" || current === "remove" ? null : current));
+  }, [sessionId]);
+
   // A failed stop/dismiss can recover once no task is still running (settled
   // externally or dismissed after finishing); list polling never clears them.
   useEffect(() => {
