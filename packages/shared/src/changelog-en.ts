@@ -3,8 +3,12 @@ import type { ChangelogEntry } from "./changelog.js";
 export const enEntries: ChangelogEntry[] = [
   {
     version: "0.25.0",
-    date: "2026-12-03",
+    date: "2026-12-19",
     highlights: [
+      "Change the model or thinking level while a task runs: the next model request in the same turn uses your new choice, without restarting the work.",
+      "Scheduled tasks offer ready-made templates, such as a weekly worktree cleanup, weekly project report and daily GitHub digest, that fill in the create form.",
+      "Drag the bottom edge of Recent sessions in the sidebar to set its height. The height and folded state are remembered, and more sessions load as you scroll.",
+      "In the composer, Enter or a click attaches a folder as a removable card, and file and folder cards can be copied and pasted within a draft.",
       "If you turned off scheduled tasks globally, enabled tasks resume after the update. Hiding them in the sidebar does not stop them. Pause each task you want to stop.",
       "Choose pi-desktop or Codex-style compression for all conversations, or select a strategy from a trusted plugin.",
       "Choose PTC in the composer or type /ptc-mode to group tool calls in a sandboxed script. Each call still follows your permission settings.",
