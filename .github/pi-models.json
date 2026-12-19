@@ -14,6 +14,9 @@
     "security":       { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
     "data":           { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
     "docs":           { "provider": "custom",   "model": "hy4-flash",           "thinking": "max" },
+    "shard":          { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
+    "verify":         { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
+    "delta":          { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
     "summary":        { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" }
   }
 }
