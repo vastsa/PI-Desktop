@@ -43,7 +43,7 @@ test('session context: native and contributed navigation, layout, focus and sess
       app.disableHardwareAcceleration();
       app.setPath('userData', join(__dirname, 'profile'));
       let phase = 'Electron readiness';
-      const deadline = setTimeout(() => { console.error('Timed out: ' + phase); app.exit(1); }, 60_000);
+      const deadline = setTimeout(() => { console.error('Timed out: ' + phase); app.exit(1); }, 150_000);
       app.whenReady().then(async () => {
         const window = new BrowserWindow({ show: false, width: 1480, height: 720, useContentSize: true,
           webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
@@ -60,9 +60,10 @@ test('session context: native and contributed navigation, layout, focus and sess
             ...(type === 'keyDown' && name === 'Enter' ? { text: String.fromCharCode(13) } : {}) });
         };
         for (const [name, screenshot] of [['begin', 'before'], ['wide', 'wide'], ['delegates', 'delegates'], ['streamingQuiet'], ['collaboration', 'collaboration'], ['contributions'],
-          ['reviewAndDelegate'], ['narrowBaseline'], ['narrow', 'compact'], ['dismissal'], ['ownership'], ['autoReveal'], ['switchClose']]) {
+          ['reviewAndDelegate'], ['narrowBaseline'], ['narrow', 'compact'], ['dismissal'], ['externalPanel'], ['widePanel'], ['ownership'], ['autoReveal'], ['switchClose'], ['maximizeSwitch']]) {
           phase = name;
           if (name === 'narrowBaseline') window.setContentSize(720, 560);
+          if (name === 'widePanel') window.setContentSize(1480, 720);
           if (name === 'wide' || name === 'narrow') await key('Enter', 'Enter', 13);
           if (name === 'dismissal') await key('Tab', 'Tab', 9);
           console.log('PHASE ' + name);
@@ -83,7 +84,7 @@ test('session context: native and contributed navigation, layout, focus and sess
     `);
     const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
     const binary=env.PI_TEST_ELECTRON || resolveElectronBinary(root).electronBinary;
-    const {stdout}=await promisify(execFile)(binary,['.',`--user-data-dir=${join(temp,'profile')}`],{cwd:temp,env,timeout:75_000,maxBuffer:500000})
+    const {stdout}=await promisify(execFile)(binary,['.',`--user-data-dir=${join(temp,'profile')}`],{cwd:temp,env,timeout:170_000,maxBuffer:500000})
       .catch(error=>{ throw new Error([error.message,error.stdout,error.stderr].filter(Boolean).join('\n')); });
     assert.match(stdout,/PASS SESSION CONTEXT/);
     if(evidence) console.log(`Session context screenshots: ${process.env.PI_SCRATCH_DIR}`);

@@ -1,4 +1,4 @@
-import { Profiler } from "react";
+import { Profiler, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import i18n from "i18next";
@@ -13,6 +13,7 @@ import { ReviewTab } from "../../src/components/workpanel/ReviewTab";
 import { SubagentTranscriptTab } from "../../src/components/workpanel/SubagentTranscriptTab";
 import { currentReviewFocusRequest } from "../../src/lib/review-focus-request";
 import { useAppStore } from "../../src/stores/app-store";
+import { setContextWorkPanelMaximized } from "../../src/features/chat/context/context-pane";
 
 const demo = "demo-session", empty = "empty-session";
 const when = "2026-10-12T10:12:00Z";
@@ -154,19 +155,31 @@ function select(id: string) {
 }
 /** Commits of the header and the context card it portals (profiling build). */
 let headerCommits = 0;
+/** Drives the maximize preview the way AppShell does: the main pane is absent
+ * while the panel takes its width, and closing the panel restores it. */
+let setHarnessMaximized: ((value: boolean) => void) | null = null;
 function Harness() {
   const ids = useAppStore(s => s.retainedSessionIds);
   const chat = useAppStore(s => s.page === "chat");
   const open = useAppStore(s => s.workPanelOpen);
   const tab = useAppStore(s => s.workPanelTabs.find(item => item.id === s.activeWorkPanelTabId));
-  return chat ? <div className="demo-workspace"><main className="main-pane">
-    <Profiler id="header" onRender={() => { headerCommits++; }}>
-      <ConversationTopbar sidebarCollapsed={false} onToggleSidebar={() => {}} onNewTask={() => {}} onOpenSearch={() => {}} />
-    </Profiler>
-    <div className="chat-surface"><ConversationWidthHandles /><div className="session-panes">{ids.map((id, n) => <SessionPane key={id} sessionId={id} visible={n === 0} />)}</div><Composer variant="docked" /></div>
-    </main>{open && <aside className="demo-dock"><button id="close-dock" onClick={() => useAppStore.getState().collapseWorkPanel()}>Close panel</button>
+  const [maximized, setMaximized] = useState(false);
+  setHarnessMaximized = setMaximized;
+  useLayoutEffect(() => { setContextWorkPanelMaximized(maximized); }, [maximized]);
+  useEffect(() => { if ((!open || !chat) && maximized) setMaximized(false); }, [open, chat, maximized]);
+  return chat ? <div className="demo-workspace">
+    {!maximized && <main className="main-pane">
+      <Profiler id="header" onRender={() => { headerCommits++; }}>
+        <ConversationTopbar sidebarCollapsed={false} onToggleSidebar={() => {}} onNewTask={() => {}} onOpenSearch={() => {}} />
+      </Profiler>
+      <div className="chat-surface"><ConversationWidthHandles /><div className="session-panes">{ids.map((id, n) => <SessionPane key={id} sessionId={id} visible={n === 0} />)}</div><Composer variant="docked" /></div>
+    </main>}
+    {open && <aside className="demo-dock">
+      <button id="maximize-dock" onClick={() => setMaximized(value => !value)}>{maximized ? "Restore panel" : "Maximize panel"}</button>
+      <button id="close-dock" onClick={() => useAppStore.getState().collapseWorkPanel()}>Close panel</button>
       {tab?.kind === "review" ? <ReviewTab /> : tab?.kind === "subagent" && tab.resource ? <SubagentTranscriptTab delegationId={tab.resource} /> : null}
-    </aside>}</div> : null;
+    </aside>}
+  </div> : null;
 }
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
 const first = (selector: string) => document.querySelector<HTMLElement>(selector);
@@ -568,4 +581,73 @@ async function switchClose() {
   await until(() => toggle.dataset.newContent === "true", "New content is flagged unread after the switch");
   check(!surface() && retainedSurface()?.hidden, "Toolbar focus does not replay a manually closed card");
 }
-Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, streamingQuiet, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership, autoReveal, switchClose } });
+/** Sidebar switch that keeps the maximized preview mounted: the new session
+ * inherits the open panel, so the main pane has not remounted yet. */
+function switchSessionWhileMaximized(id: string) {
+  const ids = [id, id === demo ? empty : demo];
+  flushSync(() => useAppStore.setState({ activeSessionId: id, selectingSessionId: undefined, retainedSessionIds: ids,
+    sessions: ids.map(value => ({ id: value, title: "Search index", createdAt: when, updatedAt: when, mode: "agent", messageCount: 4,
+      thinkingLevel: "off", permissionMode: "inherit", projectPath: "/demo/project" })),
+    messages: id === demo ? demoMessages : talk, workPanelOpen: true }));
+}
+
+/** A Work panel opened from the toolbar, menu or shortcut must fold a narrow
+ * pane's card exactly like the card's own actions. */
+async function externalPanel() {
+  await until(() => trigger() && retainedSurface(), "Narrow session context is ready");
+  check(!surface() && retainedSurface()?.hidden, "The card stays collapsed before the external entry");
+  press(trigger());
+  await until(() => surface() && !surface()!.hidden, "The toggle opens the card on the narrow pane");
+  // The same store action as the toolbar toggle and toggleWorkPanel shortcut.
+  flushSync(() => useAppStore.getState().toggleWorkPanel());
+  await until(() => first(".demo-dock") && retainedSurface()?.hidden && !cardOpen(),
+    "An external Work panel open folds the card once the narrow layout settles");
+  check(useAppStore.getState().workPanelOpen && !surface(), "The Work panel stays open while only the card folds");
+  press(first("#close-dock"));
+  await until(() => !useAppStore.getState().workPanelOpen && !first(".demo-dock"), "The panel closes from its own control");
+  check(!surface() && retainedSurface()?.hidden, "Closing the panel does not reopen the folded card");
+}
+
+/** The same external entry on a wide pane keeps an open card in place. */
+async function widePanel() {
+  await until(() => first(".main-pane") && first(".main-pane")!.clientWidth >= 900, "The wide main pane is laid out");
+  await until(() => trigger() && retainedSurface(), "Wide session context is ready");
+  if (trigger()?.getAttribute("aria-expanded") !== "true") press(trigger());
+  await until(() => surface() && !surface()!.hidden, "The card opens on the wide pane");
+  flushSync(() => useAppStore.getState().toggleWorkPanel());
+  await until(() => first(".demo-dock") && useAppStore.getState().workPanelOpen, "The wide Work panel opened");
+  await tick(); await tick(); await tick();
+  check(surface() && !surface()!.hidden && cardOpen(), "A wide main pane keeps the card open when Work panel opens externally");
+  press(first("#close-dock"));
+  await until(() => !useAppStore.getState().workPanelOpen, "The wide panel closed");
+  check(surface() && !surface()!.hidden, "Closing the wide panel leaves the open card untouched");
+  press(trigger());
+  await until(() => retainedSurface()?.hidden && !cardOpen(), "The card is collapsed before the maximize phase");
+}
+
+/** Switching sessions while maximized must discard the old card, not restore it
+ * when that session is visited again later. */
+async function maximizeSwitch() {
+  select(demo);
+  await until(() => trigger() && retainedSurface(), "Demo context is ready before maximize");
+  press(trigger());
+  await until(() => surface() && !surface()!.hidden, "The card is manually open before maximize");
+  flushSync(() => useAppStore.getState().toggleWorkPanel());
+  await until(() => first(".demo-dock") && useAppStore.getState().workPanelOpen, "The Work panel opened before maximize");
+  press(first("#maximize-dock"));
+  await until(() => !first(".main-pane"), "Maximize unmounts the main pane preview");
+  switchSessionWhileMaximized(empty);
+  await until(() => useAppStore.getState().activeSessionId === empty, "The sidebar selected another session during maximize");
+  check(!first(".main-pane") && useAppStore.getState().workPanelOpen, "The preview stays maximized while the selection moves");
+  press(first("#maximize-dock"));
+  await until(() => first(".main-pane") && useAppStore.getState().activeSessionId === empty && !trigger(), "Restoring the preview mounts the new session");
+  check(useAppStore.getState().workPanelOpen, "The Work panel is still open after restore");
+  select(demo);
+  await until(() => trigger() && retainedSurface(), "The old session remounts after the round trip");
+  await tick(); await tick();
+  check(!surface() && retainedSurface()?.hidden && !cardOpen(), "Returning after a switch during maximize does not restore the old card");
+  const focused = document.activeElement as HTMLElement | null;
+  check(!focused?.closest(".session-context-surface") && !dialog(), "The old card does not steal focus on return");
+  check(!useAppStore.getState().workPanelOpen && !first(".demo-dock"), "The panel closes with the session that owned it");
+}
+Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, streamingQuiet, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, externalPanel, widePanel, maximizeSwitch, ownership, autoReveal, switchClose } });

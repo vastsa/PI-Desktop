@@ -148,6 +148,22 @@ const OwnedToggle = memo(function OwnedToggle({
     });
   }, [cancelPendingFold, pane]);
 
+  // A Work panel opened from the toolbar, menu, or shortcut must fold the card
+  // on a narrow pane exactly like the card's own actions. Skip the mount pass so
+  // a maximize restore keeps an explicitly opened card untouched.
+  const workPanelOpen = useAppStore(state => state.workPanelOpen);
+  const activeWorkPanelTabId = useAppStore(state => state.activeWorkPanelTabId);
+  const previousWorkPanel = useRef({ open: workPanelOpen, tab: activeWorkPanelTabId });
+  useEffect(() => {
+    const previous = previousWorkPanel.current;
+    previousWorkPanel.current = { open: workPanelOpen, tab: activeWorkPanelTabId };
+    if (!workPanelOpen) {
+      cancelPendingFold();
+      return;
+    }
+    if (!previous.open || previous.tab !== activeWorkPanelTabId) foldForWorkPanel();
+  }, [workPanelOpen, activeWorkPanelTabId, foldForWorkPanel, cancelPendingFold]);
+
   const toggle = useCallback(() => {
     if (visible) {
       close(true);

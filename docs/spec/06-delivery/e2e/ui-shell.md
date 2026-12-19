@@ -33,7 +33,10 @@
   action opens the session's right-side Review tab without a modal. The card
   remains open on wide panes and auto-folds when opening a Work panel view
   narrows the main pane below 860px; transient Work panel maximize/restore
-  preserves an explicitly opened card. A file opens its latest recorded snapshots.
+  preserves an explicitly opened card. Opening the Work panel from the toolbar,
+  menu, or shortcut applies the same narrow-pane fold; switching sessions or
+  leaving chat while maximized never restores the old session's card. A file
+  opens its latest recorded snapshots.
 - Seed seven subagents with running, failed and completed outcomes. Verify
   distinct avatars and a running ring that stops animating with reduced motion.
   Each row shows its model and recorded elapsed time, total tokens and output

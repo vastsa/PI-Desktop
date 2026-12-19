@@ -155,6 +155,11 @@ export const consumeMaximizedOpen = (sessionId: string): boolean => {
   return true;
 };
 
+/** A maximize-driven unmount records ownership for the moment the Work panel is
+ * restored. Switching sessions or leaving chat invalidates every pending record
+ * so a later return never resurrects a surface its old owner already left. */
+export const forgetMaximizedOpens = () => { maximizedOpen.clear(); };
+
 export const forgetSessionContextVisibility = (sessionId: string) => {
   manuallyClosed.delete(sessionId);
   maximizedOpen.delete(sessionId);

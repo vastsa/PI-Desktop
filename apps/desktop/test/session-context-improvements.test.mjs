@@ -397,6 +397,11 @@ test("context visibility handles idle empty composer, active draft, WorkPanel cr
   vis.forgetSessionContextVisibility("s-del");
   assert.equal(vis.hasManualClose("s-del"), false);
   assert.equal(vis.consumeMaximizedOpen("s-del"), false);
+  // Switching sessions or leaving chat invalidates every pending maximize
+  // restore, so returning to an old session never reopens its card.
+  vis.rememberMaximizedOpen("s-stale");
+  vis.forgetMaximizedOpens();
+  assert.equal(vis.consumeMaximizedOpen("s-stale"), false);
 });
 
 test("scheduleWorkPanelAutoCollapse measures post-open width and skips closed/cancelled panels", async () => {

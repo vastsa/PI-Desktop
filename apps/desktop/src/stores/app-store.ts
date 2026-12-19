@@ -15,6 +15,7 @@ import {
   RETAINED_SESSION_PANE_LIMIT,
   clearSessionPanes,
 } from "../lib/session-panes";
+import { forgetMaximizedOpens } from "../features/chat/context/context-visibility";
 import {
   latestSessionOutcomes,
 } from "../lib/sidebar-session-status";
@@ -469,6 +470,15 @@ export const useAppStore = create<AppState>((set, get) => {
 useAppStore.subscribe((state, previous) => {
   transcriptReading.reconcile(state, previous);
   sessionRuntime.syncTranscriptProjection(state, previous);
+});
+
+// A maximize-restore card record belongs to the visit that opened it. Leaving the
+// session or chat discards it, so returning later never restores the old owner's
+// surface with focus.
+useAppStore.subscribe((state, previous) => {
+  if (state.activeSessionId !== previous.activeSessionId || state.page !== previous.page) {
+    forgetMaximizedOpens();
+  }
 });
 
 export async function materializeDraftSession(
