@@ -137,7 +137,8 @@ test("the previews are slices of the real surfaces", async () => {
       assert.match(recent, /update-card-recent-row/, "the real 28px rows are there");
       assert.match(recent, /update-card-recent-disclosure" aria-expanded="true"/);
       assert.doesNotMatch(recent, /role="switch"/);
-      assert.match(recent, /settings-menu-select/, "a page-size control");
+      assert.doesNotMatch(recent, /settings-menu-select/, "the retired page-size control is gone");
+      assert.match(recent, /class="update-card-recent-resizer" role="separator"/, "a drag handle");
       // The roomy card asks the stage for the taller crop.
       assert.match(recent, /update-card-stage is-roomy/);
     }

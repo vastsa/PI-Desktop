@@ -26,6 +26,7 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
+| desktop-request-boundary-model-switching | [Desktop model selection at request boundaries](desktop-request-boundary-model-switching.md) | Accepted |
 | lan-webui-code-pairing | [A one-time code pairs a LAN WebUI device directly](lan-webui-code-pairing.md) | Accepted |
 | lan-webui-project-access | [Device confirmation grants access to all local LAN WebUI projects](lan-webui-project-access.md) | Superseded |
 | lan-webui-session-model-selection | [Paired LAN WebUI devices can select a session model](lan-webui-session-model-selection.md) | Accepted |
@@ -454,4 +455,5 @@ git history.
 | project-instruction-updates | [Deliver mid-session project instructions with tool results](project-instruction-updates.md) | Accepted (#2795; amends 0037) |
 | task-thinking-override | [Per-delegation thinking override on Task](task-thinking-override.md) | Accepted |
 | ci-review-git-objects | [Read pinned Git objects during automated PR inspection](ci-review-git-objects.md) | Accepted |
+| stateful-sharded-pr-review | [Stateful incremental and sharded automated PR reviews](stateful-sharded-pr-review.md) | Accepted |
 | global-context-strategies | [One global context strategy, host-owned correctness](global-context-strategies.md) | Implemented candidate |

@@ -26,7 +26,6 @@ import {
 } from "../models-dev-catalog";
 import { rejectRetiredSettings, withoutRetiredSettings } from "../../../src/lib/retired-settings.ts";
 import { isTranscriptDisplayMode } from "../../../src/lib/transcript-display-mode.ts";
-import { normalizeRecentSessionsPreferences } from "../../../src/lib/sidebar-recent-sessions-settings.ts";
 import { resolveSessionAutoArchiveDays } from "../../../src/lib/session-auto-archive.ts";
 
 const ErrorCodes = {
@@ -193,10 +192,6 @@ export function createProviderCatalogRuntime({
       autoCollapseThinking:
         (value as T & { autoCollapseThinking?: unknown }).autoCollapseThinking !== false,
       sessionContextDefaultOpen: (value as T & { sessionContextDefaultOpen?: unknown }).sessionContextDefaultOpen !== false,
-      // Sidebar Recent-sessions preferences (#2714, #2706 / #2811). The same
-      // shared rule the renderer reads with, so an unusable value falls back to
-      // the shipped default instead of failing the whole settings read.
-      ...normalizeRecentSessionsPreferences(value),
       sessionAutoArchiveDays: resolveSessionAutoArchiveDays((value as T & { sessionAutoArchiveDays?: unknown }).sessionAutoArchiveDays),
       ...(Object.prototype.hasOwnProperty.call(value, "sidebarModules")
         ? {

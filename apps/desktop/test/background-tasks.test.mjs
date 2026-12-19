@@ -201,15 +201,16 @@ test("deleting a session signals its tasks from the shared cleanup path only", (
   // the one place a stop is issued. There is no archive RPC: archiving is a
   // renderer flag, which is what keeps it from killing live processes.
   const cleanup = rpcSources.match(
-    /fn drop_session_side_data\(st: &AppState, id: &str\) \{([\s\S]*?)\n\}/,
+    /fn drop_session_side_data\(st: &mut AppState, id: &str\) \{([\s\S]*?)\n\}/,
   );
   assert.ok(cleanup, "the shared per-session cleanup must exist");
   assert.match(cleanup[1], /st\.background_tasks\.stop_session_running\(id\);/);
+  assert.equal(rpcSources.match(/st\.background_tasks\.stop_session_running\(id\);/g)?.length, 1,
+    "only the shared deletion cleanup signals background tasks");
   // Deleting is the only caller of that cleanup, and no archive method exists.
   // Project removal lives in its own RPC module, so count both sources.
   assert.equal(
-    (rpcSources + projectRemoveRpcSources).match(/drop_session_side_data\(&st, id\);/g)
-      ?.length,
+    (rpcSources + projectRemoveRpcSources).match(/drop_session_side_data\(&mut st, id\);/g)?.length,
     2,
     "both deletion paths reach the shared cleanup",
   );

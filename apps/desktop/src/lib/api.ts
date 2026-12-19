@@ -10,7 +10,6 @@ import { guardRemoteInvocation } from "./remote-ipc-safety";
 import { isRemoteSession, safeSessionSummary } from "./remote-session-safety";
 import { rejectRetiredSettings, withoutRetiredSettings } from "./retired-settings.ts";
 import { isTranscriptDisplayMode } from "./transcript-display-mode.ts";
-import { normalizeRecentSessionsPreferences } from "./sidebar-recent-sessions-settings.ts";
 import { resolveSessionAutoArchiveDays } from "./session-auto-archive.ts";
 import type {
   ConfigSyncTestInput,
@@ -471,7 +470,6 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       : "fully-folded",
     autoCollapseThinking: settings.autoCollapseThinking !== false,
     sessionContextDefaultOpen: settings.sessionContextDefaultOpen !== false,
-    ...normalizeRecentSessionsPreferences(settings),
     sessionAutoArchiveDays: resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays),
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
@@ -919,6 +917,10 @@ export const api = {
       sessionId,
       projectPath,
     }).then((result) => ({ ...result, session: normalizeSession(result.session) })),
+  configureSessionModel: (id: string, config: import("@pi-desktop/shared").SessionModelConfiguration) =>
+    invoke<{ session: SessionSummary; modelSwitch?: import("@pi-desktop/shared").ModelSwitchStatus }>(
+      IPC.invoke.sessionConfigureModel, id, config,
+    ).then(result => ({ ...result, session: normalizeSession(result.session) })),
   configureSession: (
     id: string,
     config: Pick<SessionSummary, "mode" | "providerId" | "modelId"> &

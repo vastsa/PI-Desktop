@@ -1829,16 +1829,20 @@ by current eligibility.
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with one page —
-  ten roots unless Appearance → Sidebar sets another page size (3–50) — and
-  Load more appends that same number of roots per click. The section header is
-  always a fold control and starts expanded; a folded section renders no rows at all,
-  and its sessions stay reachable from their project groups. In Recent and
+  a temporary conversation appears only in Recent. Recent opens with ten roots
+  and appends ten more whenever the Load more row at its end scrolls into view
+  (or is clicked). The section header (label first, trailing chevron) is always
+  a fold control; a folded section renders no rows and reserves no height, and
+  its sessions stay reachable from their project groups. Below the list a
+  `role="separator"` handle resizes it by drag or ArrowUp/ArrowDown (one row per
+  step); double-click, Home or Enter restores the 146px (five-row) default. Height
+  (59–1600px) and fold are remembered in renderer-local storage
+  (`pi.desktop.sidebarRecentSessions`), never in host settings. In Recent and
   each project, group eligible reciprocal creator/worker links before
   pagination: all children of
   a visible creator share its single slot, folded or expanded. Pinned, archived,
   orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
-  shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions
+  shown, Recent sessions grows to its remembered height (five rows, 146px, by default), and both Recent and Pinned sessions
   shrink into independently scrolling lists when the sidebar runs out of room.
   The Projects list uses the remaining height and reserves room for a project
   header and one conversation row. When the minimum sizes exceed the
@@ -3605,7 +3609,7 @@ reasoning-level control.
 | Home/new-session initialization | textarea and mode/model × reasoning/permission triggers remain available while the durable empty session is loading; the session row is already present and the first configuration selection applies to that session | Configure the session, then send |
 | New session (reasoning model) | Combined model × reasoning chip shows the model and its binding default thinking level; an unmatched model starts at Off while keeping the manual ladder available | User may select any level enabled in the model binding, or any canonical level for an unmatched model |
 | New session / switch while another session is running | textarea active, send button enabled for the destination session's own run state | Send active, Stop hidden unless the destination session itself is running with an empty draft |
-| Running | textarea and mode/model × reasoning/permission controls remain editable for the next turn; the single submit slot shows Stop only with an empty draft | Send queues text or attachments; Stop when both are empty |
+| Running | draft and mode/permission remain editable for the next turn; Desktop model × reasoning saves immediately for the next normal request; the single submit slot shows Stop only with an empty draft | Send queues text or attachments; Stop when both are empty |
 | Context checkpoint | Same as Running until checkpoint completion; intermediate `turn_end` does not reactivate controls. Failure stops the request without a fallback checkpoint. | Same single-slot Stop/Send behavior as Running |
 | Permission pending | textarea disabled (per [03-permission-ux.md](03-permission-ux.md) §7) | Send disabled; Stop remains active whenever the running empty-draft condition is met |
 | Plan / Goal / planning | textarea active while idle; contract badge and permission chip visible; mode chip pulses while the live turn projects `planning` | inspect, send, or submit a contract |
@@ -3734,23 +3738,26 @@ reasoning-level control.
   permission, and mode triggers in the Composer use compact line-height rather
   than `leading-none` under overflow. The Composer model label ellipsizes long
   IDs.
-- Mode, provider/model, thinking, and permission changes update the active
-  session immediately while idle. During a turn, the renderer applies the
-  latest selection optimistically as a next-turn choice and persists it only
-  after `agent_end` or `error`; the host never mutates the running turn's pinned
-  configuration. Refreshing the session list (including opening the command
-  palette or refreshing providers) keeps the staged choices for a running,
-  configurable session without masking fresh metadata or restoring capabilities
-  from another model. Switching into or out of PTC is idle-only: refuse the
-  selection without staging it, keep the current mode and draft, and prompt
-  the user to stop or wait before retrying. Same-mode model, thinking and
-  permission edits still stage normally. An optimistic model or thinking pin
-  must not keep capability fields computed for an unpinned or previous model.
-  The Composer falls back to
-  the selected model's catalog/binding levels whenever the session snapshot has
-  no usable thinking menu (`supportsReasoning: false`, a missing level list, or
-  an empty list), so changing a level during a turn cannot collapse the submenu
-  to Off-only. An active pending Plan or Goal approval still disables these
+- Mode and permission changes update the active session immediately while idle;
+  during a turn they retain the latest deferred next-turn choice. Switching
+  into or out of PTC is idle-only: refuse the mode change without staging it,
+  keep the current mode and draft, and prompt the user to stop or wait. Refreshing
+  the session list, including from the command palette or provider refresh,
+  preserves staged choices without masking fresh metadata. In the same mode,
+  Desktop model and thinking changes save immediately through model-only
+  configuration and take effect on the next normal request. The current request/retries and already-started
+  tools continue. Show a compact `role=status` Queued label with the
+  request-boundary tooltip until actual adapter dispatch. A local preparation
+  failure for the matching queued selection shows the failed label with the
+  error code in its tooltip while preserving the saved preference. Unknown delivery stays visible as unknown. Applied state
+  removes the indicator. Late ACKs cannot restore a finalized, superseded or
+  different turn. Model changes remove stale deferred model fields so policy
+  flushes cannot overwrite the accepted selection. An optimistic selection must
+  not reuse capabilities from the previous model. If the session snapshot has no
+  usable thinking menu (`supportsReasoning: false` or a missing or empty level
+  list), the Composer falls back to the thinking levels in the selected model's
+  catalog entry or binding. Changing a level during a turn must not collapse
+  the submenu to Off-only. An active pending Plan or Goal approval still disables these
   controls. Approval actions are the exception while awaiting approval. The
   Composer-left Agent/PTC/Plan/Goal chip is the sole mode
   control and opens the mode menu on click. The Composer-right
@@ -4257,7 +4264,7 @@ there is no separate top-bar model selector.
 |---|---|
 | Configured | shows the current model and reasoning level, clickable from the Composer |
 | No provider | muted model text with a settings entry in the Composer menu |
-| Running | remains available for next-turn configuration |
+| Running | Desktop-owned model selection saves for the next normal request; other engines retain their existing capabilities |
 | Dropdown open | model and reasoning entries open in-place submenus |
 
 ### 12.4 Interactions

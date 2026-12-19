@@ -3,8 +3,12 @@ import type { ChangelogEntry } from "./changelog.js";
 export const esEntries: ChangelogEntry[] = [
   {
     version: "0.25.0",
-    date: "2026-12-03",
+    date: "2026-12-19",
     highlights: [
+      "Cambia el modelo o el nivel de razonamiento mientras se ejecuta una tarea: la siguiente solicitud al modelo en el mismo turno usa tu nueva elección sin reiniciar el trabajo.",
+      "Las tareas programadas ofrecen plantillas listas, como limpieza semanal de worktrees, informe semanal del proyecto y resumen diario de GitHub, que rellenan el formulario de creación.",
+      "Arrastra el borde inferior de Sesiones recientes en la barra lateral para ajustar su altura. La altura y el estado plegado se recuerdan, y se cargan más sesiones al desplazarte.",
+      "En el cuadro de redacción, Intro o un clic adjunta una carpeta como tarjeta extraíble, y las tarjetas de archivos y carpetas se pueden copiar y pegar dentro de un borrador.",
       "Si desactivaste las tareas programadas de forma global, las que sigan activas se reanudarán tras la actualización. Ocultarlas en la barra lateral no las detiene. Pausa cada tarea que quieras detener.",
       "Elige la compresión de pi-desktop, el estilo Codex o una estrategia de un complemento de confianza para todas las conversaciones.",
       "Elige PTC en el cuadro de texto o escribe /ptc-mode para agrupar llamadas a herramientas en un script aislado. Cada llamada respeta tus permisos.",

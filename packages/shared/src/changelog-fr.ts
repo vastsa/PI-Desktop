@@ -3,8 +3,12 @@ import type { ChangelogEntry } from "./changelog.js";
 export const frEntries: ChangelogEntry[] = [
   {
     version: "0.25.0",
-    date: "2026-12-03",
+    date: "2026-12-19",
     highlights: [
+      "Changez de modèle ou de niveau de réflexion pendant qu’une tâche s’exécute : la requête suivante du même tour utilise votre nouveau choix, sans relancer le travail.",
+      "Les tâches planifiées proposent des modèles prêts à l’emploi, comme le nettoyage hebdomadaire des worktrees, un rapport de projet hebdomadaire et un résumé GitHub quotidien, qui remplissent le formulaire de création.",
+      "Faites glisser le bord inférieur de Sessions récentes dans la barre latérale pour régler sa hauteur. La hauteur et l’état replié sont mémorisés, et d’autres sessions se chargent au défilement.",
+      "Dans la zone de saisie, Entrée ou un clic joint un dossier sous forme de carte amovible, et les cartes de fichiers et de dossiers peuvent être copiées et collées dans un brouillon.",
       "Si vous aviez désactivé toutes les tâches planifiées dans les paramètres généraux, les tâches actives reprendront après la mise à jour. Les masquer dans la barre latérale ne les arrête pas. Mettez-les en pause individuellement.",
       "Choisissez la compression pi-desktop, le style Codex ou la stratégie d’un plugin de confiance pour toutes les conversations.",
       "Choisissez PTC dans la zone de saisie ou tapez /ptc-mode pour regrouper les appels d’outils dans un script isolé. Chaque appel respecte vos autorisations.",

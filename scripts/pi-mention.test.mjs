@@ -317,6 +317,26 @@ test("PR analysis uses the head for source links without fetching review logs", 
   assert.deepEqual(state.downloads, []);
 });
 
+test("PR review directives never invoke the implementation coding agent or model, while ordinary dismiss requests still work", async () => {
+  for (const body of ["@pi full-review", "@pi full review", "@pi dismiss F-01 accepted tradeoff", "Please @PI DISMISS F-02"]) {
+    const state = fixture(body);
+    await state.prepare();
+    assert.equal(state.outputs.model, undefined, body);
+    assert.equal(state.outputs.pi_args, undefined, body);
+    assert.ok(["full-review", "dismiss"].includes(state.outputs.stage), body);
+  }
+  for (const body of ["@pi dismiss the modal on Escape", "> @pi full-review\n@pi review this"]) {
+    const state = fixture(body);
+    await state.prepare();
+    assert.ok(state.outputs.model, body);
+    assert.equal(state.outputs.stage, body.includes("@pi review") ? "analysis" : "implementation", body);
+  }
+  const issueDismiss = fixture("@pi dismiss F-01");
+  delete issueDismiss.context.payload.issue.pull_request;
+  await issueDismiss.prepare();
+  assert.equal(issueDismiss.outputs.stage, "implementation");
+});
+
 test("the mention workflow uses trusted preparation and passes only its generated CLI arguments", async () => {
   const workflow = await readFile(new URL("../.github/workflows/pi.yml", import.meta.url), "utf8");
   assert.match(workflow, /require\('\.\/scripts\/pi-mention\.cjs'\)\.prepare/);

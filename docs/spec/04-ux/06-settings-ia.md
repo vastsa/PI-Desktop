@@ -205,8 +205,8 @@ D684.
   gates the nested **Count badge** (`sidebarRunningBadge`). Both default on.
   Disabling the master preserves the badge choice; disabling only the badge
   substitutes compact counts on local and remote project headers. Session time
-  and Recent sessions page size remain independent. Recent sessions always
-  starts expanded and can be collapsed without changing the saved settings.
+  remains independent. Recent sessions has no page-size setting; its height and
+  fold are dragged and toggled in the sidebar and remembered per device.
 - **Sidebar modules** card: one switch per hideable sidebar module, in sidebar
   order — **New task**, **Scheduled**, **Plugin marketplace**, **Pinned
   sessions**, **Sessions** (nested: **Sort button**, **New session button**),

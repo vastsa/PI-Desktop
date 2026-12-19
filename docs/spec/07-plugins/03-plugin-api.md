@@ -1121,6 +1121,10 @@ Semantics:
   as `null`.
 - A missing or malformed `usage_json` yields zero cache/reasoning counters —
   never a partial row.
+- `providerId`/`modelId` name the model the turn was admitted with. Token
+  counters cover the whole turn, so a turn whose model was switched at a
+  request boundary (or that ran subagents on other models) still reports its
+  admission model; per-model shares are therefore approximate for such turns.
 
 ### session collaboration (requires `desktop.control`)
 
