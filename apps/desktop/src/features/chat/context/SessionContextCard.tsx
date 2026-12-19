@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { SessionSummary } from "@pi-desktop/shared";
 import { IconDiff, IconListChecks, IconPlug } from "../../../components/icons";
+import { TodoTimeline } from "../../../components/TodoTimeline";
 import { TooltipButton } from "../../../components/ui";
 import { selectTranscriptView } from "../../../hooks/use-transcript-view";
 import { reviewFilePathLabel } from "../../../lib/review-history";
@@ -12,7 +13,7 @@ import { runContextCardAction, type ContextCardGroup } from "../../../plugins/co
 import { useAppStore } from "../../../stores/app-store";
 import { ContextCardSurface } from "./ContextCardSurface";
 import { ContextReadError } from "./ContextDialog";
-import { ContextGroup, type Group } from "./ContextGroup";
+import { ContextGroup, ContextGroupFrame, type Group } from "./ContextGroup";
 import { ContextGroupDialog } from "./ContextGroupDialog";
 import { DelegateGroup } from "./DelegateGroup";
 import { InlineContextGroup, isOfficialCollaborationGroup } from "./InlineContextGroup";
@@ -50,9 +51,12 @@ function OwnedToggle({ session, pane }: { session: SessionSummary; pane: HTMLEle
   const messages = useAppStore(useMemo(() => stableContextRows(
     (state: ReturnType<typeof useAppStore.getState>) => selectTranscriptView(state, session.id)), [session.id]));
   const running = useAppStore(state => !!state.runningSessions[session.id]);
+  const todos = useAppStore(state => state.sessionTodos[session.id]?.todos);
   const context = useSessionContext(session, messages, running);
   const { files, contributed, delegates, ready, failed, hints, reviewRevision } = context;
-  const hasContent = !!(files?.files.length || delegates.length || contributed?.some(group => group.items.length));
+  // Todos count as viewable content when the card is opened, but are deliberately
+  // excluded from RevealSnapshot / hasNewContext so TodoWrite never auto-pops the card.
+  const hasContent = !!(todos?.length || files?.files.length || delegates.length || contributed?.some(group => group.items.length));
   const close = useCallback((restore: boolean) => {
     autoHandled.current = true;
     rememberManualClose(session.id);
@@ -97,6 +101,8 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
   const { t } = useTranslation();
   const [list, setList] = useState<string | null>(null);
   useEffect(() => { if (!visible) setList(null); }, [visible]);
+  const todos = useAppStore(state => state.sessionTodos[session.id]?.todos);
+  const running = useAppStore(state => !!state.runningSessions[session.id]);
   const { git, files, contributed, grantsCurrent, delegates, ready, failed, retry } = context;
   const mounted = useRef(false);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -170,9 +176,27 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
   });
 
   const branch = git?.branch || (git?.head ? t("chat.contextCard.detached") : undefined);
-  const empty = !changes && !delegates.length && !contributedGroups.length;
+  const hasTodos = Boolean(todos && todos.length > 0);
+  const todoDone = todos ? todos.filter((item) => item.status === "completed").length : 0;
+  const todoCancelled = todos ? todos.filter((item) => item.status === "cancelled").length : 0;
+  const todoTotal = todos ? Math.max(0, todos.length - todoCancelled) : 0;
+  const empty = !hasTodos && !changes && !delegates.length && !contributedGroups.length;
   return <><ContextCardSurface id={id} trigger={trigger} branch={branch} onClose={onClose}
     hidden={!visible} focusOnOpen={focusOnOpen}>
+    {hasTodos && todos ? (
+      <ContextGroupFrame
+        title={t("taskDock.tabTodo")}
+        icon={<IconListChecks size={14} />}
+        className="session-context-todos"
+        aside={<span className="session-context-count">{`${todoDone}/${todoTotal}`}</span>}
+      >
+        {(groupId, expanded) => (
+          <div id={groupId} className="session-context-todo-body" hidden={!expanded}>
+            {expanded ? <TodoTimeline todos={todos} animate={running && visible} compact /> : null}
+          </div>
+        )}
+      </ContextGroupFrame>
+    ) : null}
     {changes && <ContextGroup group={changes} />}
     {delegates.length > 0 && <DelegateGroup delegates={delegates} visible={visible}
       onOpen={item => showPanel(() => useAppStore.getState().openSubagentTab(item.id, item.agent || undefined))} />}

@@ -54,7 +54,7 @@ const i18nEn = await readFile(
 
 test("the Bash schema advertises runInBackground and the tool description explains when to use it", () => {
   assert.match(runtime, /runInBackground: Type\.Optional\(\s*Type\.Boolean/);
-  assert.match(runtime, /runInBackground: true for long-lived processes/);
+  assert.match(runtime, /runInBackground: true for long-lived/);
 });
 
 test("the runtime forwards runInBackground on a Bash tools.execute call", () => {
@@ -175,7 +175,7 @@ test("the container shows only live work: a finished row leaves as soon as it en
   assert.match(controller, /useEffect\(\(\) => \{\n    setExpandedId\(null\);\n  \}, \[sessionId\]\)/);
   // Removal is refused for a live task in the state layer, not just by hiding
   // the control.
-  assert.match(controller, /if \(!task \|\| task\.state === "running" \|\| task\.continuation === "pending"\)/);
+  assert.match(controller, /if \(!task \|\| task\.state === "running"\)/);
   // A finished row offers removal instead of stopping.
   assert.match(bar, /\{t\("backgroundTasks\.dismiss"\)\}/);
   assert.match(bar, /onClick=\{\(\) => onRemove\(task\.id\)\}/);

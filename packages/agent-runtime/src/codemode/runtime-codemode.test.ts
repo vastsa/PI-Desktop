@@ -192,7 +192,7 @@ describe("codemode through the session runtime", () => {
     ]);
   });
 
-  it("keeps automatic background continuation out of PTC when reusing an opted-in Agent", async () => {
+  it("exposes decoupled Bash controls without TaskWait or notifyOnExit across Agent and PTC", async () => {
     const modes = ["agent", "ptc", "agent"] as const;
     const model = await fixtureModel(modes.flatMap((mode, index) => [
       { call: { id: `inspect-${index}`, name: "codemode", args: { code: 'return await api("Bash");' } } },
@@ -205,10 +205,13 @@ describe("codemode through the session runtime", () => {
       await runtime.prompt("Check the Bash signature", `check-${index}`, `turn-${index}`);
       const request = model.requests.at(-1);
       const output = request?.input.filter(item => item.type === "function_call_output").at(-1)?.output;
-      expect(request?.tools?.map(tool => tool.name)).toContain("TaskWait");
+      const toolNames = request?.tools?.map(tool => tool.name) ?? [];
+      expect(toolNames).not.toContain("TaskWait");
+      expect(toolNames).toContain("BashOutput");
+      expect(toolNames).toContain("BashList");
+      expect(toolNames).toContain("BashStop");
       expect(output).toContain("runInBackground?: boolean");
-      if (mode === "agent") expect(output).toContain("notifyOnExit?: boolean");
-      else expect(output).not.toContain("notifyOnExit?: boolean");
+      expect(output).not.toContain("notifyOnExit?: boolean");
     }
   });
 

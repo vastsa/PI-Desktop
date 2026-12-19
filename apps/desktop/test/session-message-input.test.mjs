@@ -220,6 +220,6 @@ test("abort waits for prompt admission before dispatching to the sidecar", async
   await Promise.all([prompt, abort]);
   assert.equal(f.rows[0].sessionMessage, undefined);
   assert.deepEqual(f.observed, [{ sessionId: "target", turnId: "turn-1", messageId: f.rows[0].id }]);
-  assert.deepEqual(f.sidecarCalls[1], { method: "agent.abort", params: { sessionId: "target", turnId: "turn-1" } });
+  assert.deepEqual(f.sidecarCalls[1], { method: "agent.abort", params: { sessionId: "target", scope: "turn", turnId: "turn-1" } });
   assert.deepEqual(f.finished, [["target", "aborted", "TURN_ABORTED", { turnId: "turn-1" }]]);
 });

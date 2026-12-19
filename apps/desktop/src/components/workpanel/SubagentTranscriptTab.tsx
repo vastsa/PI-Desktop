@@ -15,6 +15,7 @@ import { buildSubagentTranscript } from "../../lib/subagent-transcript";
 import { TranscriptSearchContext } from "../../lib/transcript-search-context";
 import { SlotSessionProvider } from "../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../stores/app-store";
+import { useLiveSubagentsPassive } from "../../features/chat/subagents/live-subagents-store";
 import { IconArrowDown } from "../icons";
 import { TooltipButton } from "../ui";
 
@@ -34,17 +35,34 @@ function SubagentTranscriptSurface({ sessionId, delegationId }: { sessionId: str
   const { t } = useTranslation();
   const { messages, focus } = useTranscriptView(sessionId);
   const parentRunning = useAppStore((state) => state.runningSessions[sessionId] ?? false);
+  const liveSubagents = useLiveSubagentsPassive(sessionId);
   const transcriptResult = useMemo(
     () => buildSubagentTranscript(messages, delegationId),
     [messages, delegationId],
   );
+  const latest = transcriptResult?.turns.at(-1)?.call;
+  const latestDelegationId = latest ? delegationIdForMessage(latest) : delegationId;
+  const liveMatch = useMemo(
+    () =>
+      liveSubagents.find(
+        (item) => item.delegationId === latestDelegationId || item.delegationId === delegationId,
+      ),
+    [liveSubagents, latestDelegationId, delegationId],
+  );
+  const liveRunning = liveMatch?.status === "running";
   const statuses = useMemo(() => collectDelegationStatuses(
     messages.filter((message) => message.role === "tool").map((message) => ({ kind: "tool", message })),
-    { turnLive: parentRunning },
-  ), [messages, parentRunning]);
-  const latest = transcriptResult?.turns.at(-1)?.call;
-  const running = Boolean(latest && parentRunning && subagentOutcome(latest, statuses) === "running");
-  const stopId = latest && running && !delegationIsCreating(latest) ? delegationIdForMessage(latest) : undefined;
+    {
+      turnLive: parentRunning || liveRunning,
+      liveDelegationIds: liveRunning && liveMatch ? new Set([liveMatch.delegationId]) : undefined,
+    },
+  ), [messages, parentRunning, liveRunning, liveMatch]);
+  const running = Boolean(
+    liveRunning || (latest && parentRunning && subagentOutcome(latest, statuses) === "running"),
+  );
+  const stopId = running && (!latest || !delegationIsCreating(latest))
+    ? (latest ? delegationIdForMessage(latest) : delegationId)
+    : undefined;
   const modelId = latest ? delegateModelId(latest) : "";
   const thinkingLevel = latest ? delegateThinkingLevel(latest) : undefined;
   const modelDetails = [
@@ -152,7 +170,12 @@ function SubagentTranscriptSurface({ sessionId, delegationId }: { sessionId: str
                     </span>
                   ) : null}
                   {stopId ? (
-                    <SubagentStopButton delegationId={stopId} name={transcriptResult?.agentName} running compact />
+                    <SubagentStopButton
+                      delegationId={stopId}
+                      name={transcriptResult?.agentName ?? liveMatch?.agentName}
+                      running
+                      compact
+                    />
                   ) : null}
                 </div>
               ) : null}

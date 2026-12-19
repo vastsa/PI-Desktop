@@ -19,9 +19,59 @@ function backgroundTaskId(payload: unknown): { id: string } {
   return { id: candidate };
 }
 
+function backgroundTaskOutputParams(payload: unknown): {
+  id: string;
+  stdoutOffset?: number;
+  stderrOffset?: number;
+} {
+  const { id } = backgroundTaskId(payload);
+  if (typeof payload !== "object" || payload === null) return { id };
+  const record = payload as { stdoutOffset?: unknown; stderrOffset?: unknown };
+  const stdoutOffset =
+    typeof record.stdoutOffset === "number" && Number.isFinite(record.stdoutOffset) && record.stdoutOffset >= 0
+      ? Math.floor(record.stdoutOffset)
+      : undefined;
+  const stderrOffset =
+    typeof record.stderrOffset === "number" && Number.isFinite(record.stderrOffset) && record.stderrOffset >= 0
+      ? Math.floor(record.stderrOffset)
+      : undefined;
+  return {
+    id,
+    ...(stdoutOffset !== undefined ? { stdoutOffset } : {}),
+    ...(stderrOffset !== undefined ? { stderrOffset } : {}),
+  };
+}
+
+function backgroundTaskStopParams(payload: unknown): {
+  id: string;
+  suppressDelivery?: boolean;
+} {
+  const { id } = backgroundTaskId(payload);
+  if (typeof payload === "object" && payload !== null) {
+    const suppress = (payload as { suppressDelivery?: unknown }).suppressDelivery;
+    if (typeof suppress === "boolean") return { id, suppressDelivery: suppress };
+  }
+  return { id };
+}
+
+function backgroundTasksStopSessionParams(payload: unknown): {
+  sessionId: string;
+  suppressDelivery?: boolean;
+} {
+  const record = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
+  const sessionId = typeof payload === "string" ? payload : record.sessionId;
+  if (typeof sessionId !== "string" || sessionId.trim().length === 0) {
+    throw new Error("sessionId required");
+  }
+  return {
+    sessionId: sessionId.trim(),
+    suppressDelivery: record.suppressDelivery !== false,
+  };
+}
+
 /**
  * Chat-started background tasks (dev servers, watchers) live in host-core.
- * Main only relays the three calls; the lifecycle — including app-exit
+ * Main only relays the calls; the lifecycle — including app-exit
  * cleanup — is host-owned so a renderer reload never kills a running server.
  */
 export function registerBackgroundTasksIpc({
@@ -40,12 +90,15 @@ export function registerBackgroundTasksIpc({
     callHost("backgroundTasks.list"),
   );
   registrar.handle(IPC.invoke.backgroundTasksOutput, (payload: unknown) =>
-    callHost("backgroundTasks.output", backgroundTaskId(payload)),
+    callHost("backgroundTasks.output", backgroundTaskOutputParams(payload)),
   );
   registrar.handle(IPC.invoke.backgroundTasksCancelContinuation, (payload: unknown) =>
     callHost("backgroundContinuations.cancel", backgroundTaskId(payload)),
   );
   registrar.handle(IPC.invoke.backgroundTasksStop, (payload: unknown) =>
-    callHost("backgroundTasks.stop", backgroundTaskId(payload)),
+    callHost("backgroundTasks.stop", backgroundTaskStopParams(payload)),
+  );
+  registrar.handle(IPC.invoke.backgroundTasksStopSession, (payload: unknown) =>
+    callHost("backgroundTasks.stopSession", backgroundTasksStopSessionParams(payload)),
   );
 }
