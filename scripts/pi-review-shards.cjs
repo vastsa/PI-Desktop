@@ -120,6 +120,14 @@ function splitBucket(bucket) {
   }));
 }
 
+function shardLines(files) {
+  return files.reduce((sum, file) => sum + (file.changes ?? 0), 0);
+}
+
+function shardWeight(shard) {
+  return shard.files.length * 100 + shardLines(shard.files);
+}
+
 function buildCodeShards(codeFiles, maxShards = MAX_CODE_SHARDS) {
   const buckets = new Map();
   for (const file of codeFiles) {
@@ -133,22 +141,28 @@ function buildCodeShards(codeFiles, maxShards = MAX_CODE_SHARDS) {
     shards.push(...splitBucket(bucket));
   }
 
-  // Cap total code shards by merging the smallest shards together so matrix fan-out stays bounded.
+  // Cap total code shards by merging the two shards with the smallest combined weight
+  // (files + line changes), keeping heavy E2E/test shards from crowding out production domains.
   while (shards.length > maxShards) {
-    shards.sort((a, b) => a.files.length - b.files.length);
-    const smallest = shards.shift();
-    const next = shards.shift();
-    const sameDomain = next.domainId === smallest.domainId;
-    const focus = sameDomain || next.focus.includes(smallest.focus)
-      ? next.focus
-      : `${next.focus} Also cover: ${smallest.focus}`;
+    shards.sort((a, b) => shardWeight(a) - shardWeight(b));
+    const a = shards.shift();
+    const b = shards.shift();
+    // Prefer a concrete domain ID over the generic "other" bucket, otherwise keep the heavier shard's ID.
+    const primary = a.domainId === "other" && b.domainId !== "other" ? b :
+      b.domainId === "other" && a.domainId !== "other" ? a :
+      shardWeight(b) >= shardWeight(a) ? b : a;
+    const secondary = primary === a ? b : a;
+    const sameDomain = primary.domainId === secondary.domainId;
+    const focus = sameDomain || primary.focus.includes(secondary.focus)
+      ? primary.focus
+      : `${primary.focus} Also cover: ${secondary.focus}`;
     shards.push({
-      id: sameDomain ? `shard-${next.domainId}` : next.id,
-      domainId: next.domainId,
-      label: sameDomain ? next.label : `${next.label} + ${smallest.label}`,
-      labelZh: sameDomain ? next.labelZh : `${next.labelZh} + ${smallest.labelZh}`,
+      id: sameDomain ? `shard-${primary.domainId}` : primary.id,
+      domainId: primary.domainId,
+      label: sameDomain ? primary.label : `${primary.label} + ${secondary.label}`,
+      labelZh: sameDomain ? primary.labelZh : `${primary.labelZh} + ${secondary.labelZh}`,
       focus,
-      files: [...next.files, ...smallest.files],
+      files: [...primary.files, ...secondary.files],
     });
   }
 

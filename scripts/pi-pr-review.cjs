@@ -168,6 +168,12 @@ async function requirements({ github, context }, body) {
   }));
 }
 
+const LOW_PRIORITY_PATCH_RE = /(?:^|\/)(?:__tests__|tests?|fixtures?|examples?|locales?)\/|\.(?:test|spec)\.[a-z0-9]+$|^scripts\/e2e/i;
+
+function isLowPriorityPatch(filename) {
+  return typeof filename === "string" && LOW_PRIORITY_PATCH_RE.test(filename);
+}
+
 function buildReviewPrompt({ rules, description, pr, files, isRestrictedPath, extraUntrustedLines = [], patchCap = 81000 }) {
   const contextText = JSON.stringify(description);
   const maxContextBytes = extraUntrustedLines.length ? 24000 : 48000;
@@ -190,7 +196,9 @@ function buildReviewPrompt({ rules, description, pr, files, isRestrictedPath, ex
     prompt += entry;
   }
   const incomplete = [];
-  for (const { filename, previous_filename, patch, changes } of files) {
+  // Emit production source patches ahead of tests, E2E suites, examples, and locales so the 81 KB cap prioritizes runtime code.
+  const orderedForPatches = [...files].sort((a, b) => Number(isLowPriorityPatch(a.filename)) - Number(isLowPriorityPatch(b.filename)));
+  for (const { filename, previous_filename, patch, changes } of orderedForPatches) {
     if (isRestrictedPath(filename) || isRestrictedPath(previous_filename)) {
       incomplete.push(filename);
       continue;

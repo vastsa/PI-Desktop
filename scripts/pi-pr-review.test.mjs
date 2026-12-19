@@ -1278,3 +1278,46 @@ test("audit regressions: per-stage budget wiring, max-size ledger round-trip, fa
   const proseMention = "The script strips inline ```pi-findings tags safely.\n\nKeep this second paragraph.";
   assert.equal(reviewState.stripControlBlocks(proseMention), proseMention);
 });
+
+test("PR #3009 stress regressions: weight-aware shard merging isolates heavy E2E scripts and prioritizes production patches", async (t) => {
+  // 1. Heavy 12,000-line scripts shard must NOT merge into a heavy electron shard when lighter domains exist; "other" yields its ID to concrete domains.
+  const files = [
+    ...Array.from({ length: 30 }, (_, i) => ({ filename: `crates/host-core/src/h${i}.rs`, changes: 90 })),
+    ...Array.from({ length: 30 }, (_, i) => ({ filename: `apps/desktop/electron/main/e${i}.ts`, changes: 120 })),
+    ...Array.from({ length: 35 }, (_, i) => ({ filename: `apps/desktop/src/features/a/r${i}.tsx`, changes: 80 })),
+    ...Array.from({ length: 34 }, (_, i) => ({ filename: `apps/desktop/src/features/b/r${i}.tsx`, changes: 70 })),
+    ...Array.from({ length: 25 }, (_, i) => ({ filename: `packages/shared/src/c${i}.ts`, changes: 70 })),
+    ...Array.from({ length: 10 }, (_, i) => ({ filename: `packages/agent-runtime/src/a${i}.ts`, changes: 100 })),
+    ...Array.from({ length: 12 }, (_, i) => ({ filename: `examples/plugins/p${i}/index.js`, changes: 60 })),
+    ...Array.from({ length: 11 }, (_, i) => ({ filename: `scripts/e2e-suite-${i}.mjs`, changes: 1100 })),
+  ];
+  const shards = reviewShards.buildCodeShards(files);
+  assert.equal(shards.length, 6);
+  const scriptsShard = shards.find((s) => s.id === "shard-scripts");
+  assert.ok(scriptsShard, "heavy E2E scripts shard should stay isolated");
+  assert.equal(scriptsShard.files.length, 11);
+  assert.ok(!shards.some((s) => s.id === "shard-other"), "concrete domain ID must win over generic other on merge");
+
+  // 2. Production source patches must pack into the 81 KB prompt ahead of large test/locale/e2e files.
+  const s = await fixture(t);
+  s.files = [
+    ...Array.from({ length: 40 }, (_, i) => ({
+      filename: `apps/desktop/test/huge-${i}.test.mjs`,
+      sha: `${i}`.padStart(40, "a"),
+      status: "added",
+      changes: 50,
+      patch: "+" + "x".repeat(2500),
+    })),
+    {
+      filename: "apps/desktop/electron/main/security-gate.ts",
+      sha: "f".repeat(40),
+      status: "modified",
+      changes: 1,
+      patch: "+enforceAuthBoundary()",
+    },
+  ];
+  s.pr.changed_files = s.files.length;
+  await s.prepare();
+  const prompt = await s.prompt();
+  assert.ok(prompt.includes("+enforceAuthBoundary()"), "production patch must not be crowded out by earlier test files");
+});
