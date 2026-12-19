@@ -213,7 +213,7 @@ export function GoalBarPanel({ goal, run, defaultExpanded = false }: { goal: Ses
                 disabled={busy}
                 onClick={() => {
                   setEditing(true);
-                  setExpanded(true);
+                  setExpanded(false);
                 }}
               >
                 <Pencil size={14} aria-hidden="true" />
@@ -226,7 +226,7 @@ export function GoalBarPanel({ goal, run, defaultExpanded = false }: { goal: Ses
                 aria-expanded={expanded}
                 aria-controls={detailsId}
                 disabled={busy}
-                onClick={() => setExpanded((current) => !current)}
+                onClick={() => { setEditing(false); setExpanded((current) => !current); }}
               >
                 {expanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
               </TooltipButton>

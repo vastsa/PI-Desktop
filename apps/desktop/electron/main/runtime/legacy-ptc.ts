@@ -8,7 +8,7 @@ export function hasSavedPtcMode({ run, ptcSnapshot }: ModeRunResult): boolean {
       ptcSnapshot.source !== "user" || !Array.isArray(ptcSnapshot.stages))) {
     throw Object.assign(new Error("Invalid saved PTC mode"), { errorCode: "MODE_SNAPSHOT_INVALID" });
   }
-  return ptcSnapshot !== undefined || run?.modeId === "ptc";
+  return ptcSnapshot !== undefined || (run?.modeId === "ptc" && !run.composition);
 }
 
 type LegacyResources = {
@@ -26,6 +26,12 @@ export async function legacyPtcResources(
   if (mode !== "ptc" || !sessionId) return undefined;
   if (!host) throw new Error("Host unavailable while resolving the saved PTC mode");
   const state = await host.call<ModeRunResult>("modes.get", { sessionId, includePtcSnapshot: true });
+  return savedPtcResources(state, catalog);
+}
+
+export async function savedPtcResources(
+  state: ModeRunResult, catalog: ModeSkillCatalog | undefined,
+): Promise<LegacyResources | undefined> {
   if (!hasSavedPtcMode(state)) return undefined;
   const saved = state.ptcSnapshot;
   if (saved && saved.bundle === undefined) return { state, bundle: undefined };

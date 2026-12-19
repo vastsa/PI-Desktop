@@ -1,5 +1,9 @@
 import {
+  BUILTIN_MODE_IDS,
+  type BuiltinOverrideInfo,
+  type ModeBudget,
   IPC,
+  MODE_ICONS,
   type ModeBundleContents,
   type ModeBundleSettingsRequest,
   type ModeBundleWriteRequest,
@@ -12,6 +16,8 @@ import {
   type ModeDocumentValidation,
   type ModeDocumentWriteRequest,
   type ModeResolveRequest,
+  type ModeReviewArtifactRequest,
+  type ModeReviewArtifactResult,
   type ModeRun,
   type ModeSkillsResult,
   type ModesChangedEvent,
@@ -52,6 +58,25 @@ function record(value: unknown): Record<string, unknown> | null {
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
+function readBudget(value: unknown): ModeBudget | undefined {
+  const budget = record(value);
+  const valid = (n: unknown): n is number | null => n === null || (typeof n === "number" && Number.isSafeInteger(n) && n > 0);
+  return budget && valid(budget.maxTurns) && valid(budget.maxTokens)
+    ? { maxTurns: budget.maxTurns, maxTokens: budget.maxTokens } : undefined;
+}
+
+function readOverride(value: unknown): BuiltinOverrideInfo | undefined {
+  const info = record(value);
+  if (!info || (info.selection !== "legacy" && info.selection !== "builtin") ||
+    (info.status !== "valid" && info.status !== "invalid") || typeof info.notice !== "boolean" ||
+    typeof info.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(info.fingerprint)) return undefined;
+  const builtin = readBudget(info.builtin);
+  const legacy = readBudget(info.legacy);
+  if (!builtin || (info.status === "valid" && !legacy)) return undefined;
+  return { selection: info.selection, status: info.status, notice: info.notice, fingerprint: info.fingerprint,
+    builtin, ...(legacy ? { legacy } : {}) };
+}
+
 
 /** A pushed catalog has the wire shape the renderer reads, or is dropped. */
 export function parseModeCatalog(value: unknown): ModeCatalog | null {
@@ -69,13 +94,23 @@ export function parseModeCatalog(value: unknown): ModeCatalog | null {
     ) {
       continue;
     }
+    const icon = MODE_ICONS.find((value) => value === mode.icon);
+    const override = mode.source === "builtin" && BUILTIN_MODE_IDS.some(id => id === mode.id)
+      ? readOverride(mode.override) : undefined;
+    const stageCount = mode.stageCount;
     modes.push({
+      ...(override ? { override } : {}),
       id: mode.id,
       label: mode.label,
       description: typeof mode.description === "string" ? mode.description : "",
       source: mode.source,
       staged: mode.staged === true,
+      ...(typeof stageCount === "number" && Number.isSafeInteger(stageCount) && stageCount >= 0 ? { stageCount } : {}),
+      ...(mode.hasStageTransition === true ? { hasStageTransition: true } : {}),
       available: mode.available,
+      enabled: mode.enabled === true,
+      ...(mode.source === "builtin" && mode.readOnly === true ? { readOnly: true } : {}),
+      ...(icon ? { icon } : {}),
       ...(mode.reserved === true ? { reserved: true } : {}),
       ...(mode.customized === true ? { customized: true } : {}),
       ...(typeof mode.filePath === "string" ? { filePath: mode.filePath } : {}),
@@ -124,12 +159,20 @@ function runResult(value: { run?: unknown; continue?: unknown } | null | undefin
   return { run: parseModeRun(value?.run), continue: value?.continue === true };
 }
 
+type ModeSourceRequest = ModeDocumentWriteRequest & { format?: "legacy" };
+
 export const modesApi = {
   catalog: () => invoke<unknown>(IPC.invoke.modesCatalog).then(parseModeCatalog),
+  setEnabled: (id: string, enabled: boolean) => invoke<unknown>(IPC.invoke.modesSetEnabled, id, enabled).then(parseModeCatalog),
+  async selectBuiltin(id: string, selection: BuiltinOverrideInfo["selection"], fingerprint: string): Promise<ModeCatalog> {
+    const catalog = parseModeCatalog(await invoke<unknown>(IPC.invoke.modesSelectBuiltin, id, selection, fingerprint));
+    if (!catalog) throw new Error("Invalid builtin selection response");
+    return catalog;
+  },
   read: (id: string) => invoke<ModeDocumentReadResult>(IPC.invoke.modesRead, id),
-  validate: (request: ModeDocumentWriteRequest) =>
+  validate: (request: ModeSourceRequest | ModeBundleWriteRequest) =>
     invoke<ModeDocumentValidation>(IPC.invoke.modesValidate, request),
-  write: (request: ModeDocumentWriteRequest) =>
+  write: (request: ModeSourceRequest) =>
     invoke<unknown>(IPC.invoke.modesWrite, request).then(parseModeCatalog),
   remove: (id: string) => invoke<unknown>(IPC.invoke.modesDelete, id).then(parseModeCatalog),
   /**
@@ -149,12 +192,16 @@ export const modesApi = {
     invoke<{ directory: string }>(IPC.invoke.modesSkillsOpen, id),
   getRun: (sessionId: string) =>
     invoke<{ run?: unknown }>(IPC.invoke.modesRunGet, sessionId).then((result) => parseModeRun(result?.run)),
+  listOpen: (sessionId: string) => invoke<{ runs: unknown[] }>(IPC.invoke.modesRunListOpen, sessionId)
+    .then(({ runs }) => runs.map(parseModeRun).filter((run): run is ModeRun => run?.sessionId === sessionId)),
   controlRun: (request: ModeControlRequest) =>
     invoke<{ run?: unknown; continue?: unknown }>(IPC.invoke.modesRunControl, request).then(runResult),
   updateRun: (request: ModeUpdateRequest) =>
     invoke<{ run?: unknown; continue?: unknown }>(IPC.invoke.modesRunUpdate, request).then(runResult),
   resolveRun: (request: ModeResolveRequest) =>
     invoke<{ run?: unknown; continue?: unknown }>(IPC.invoke.modesRunResolve, request).then(runResult),
+  reviewArtifact: (request: ModeReviewArtifactRequest) =>
+    invoke<ModeReviewArtifactResult>(IPC.invoke.modesRunReviewArtifact, request),
   onCatalogChanged: (listener: (catalog: ModeCatalog) => void): (() => void) => {
     const bridge = window.piDesktop;
     if (!bridge?.on) return () => undefined;

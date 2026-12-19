@@ -54,6 +54,7 @@ import type {
   DraftSessionConfiguration,
   SessionHistoryWindow,
 } from "../app-state";
+import { commitSessionConfiguration } from "../runtime/session-coordination";
 import {
   type SessionRuntime,
 } from "../runtime/session-runtime";
@@ -188,9 +189,19 @@ export function createSessionSlice({
   const pendingInteractiveRestoreGenerations = new Map<string, number>();
 
   const refreshSessionList = createRefreshCoordinator(async () => {
+    const modeRevision = runtime.modeSelectionLock.revision();
     const result = await api.listSessions();
     set((state) => {
-      const sessions = reconcileSessionList(result.sessions, state, runtime);
+      let incoming = result.sessions;
+      if (runtime.modeSelectionLock.revision() !== modeRevision) {
+        const currentModes = new Map(state.sessions.map(({ id, mode }) => [id, mode]));
+        incoming = incoming.map((session) => {
+          const mode = currentModes.get(session.id);
+          return mode && runtime.modeSelectionLock.acknowledgedAfter(session.id, modeRevision)
+            ? { ...session, mode } : session;
+        });
+      }
+      const sessions = reconcileSessionList(incoming, state, runtime);
       return sessions === state.sessions ? state : { sessions };
     });
     if (get().settings?.sessionAutoArchiveDays) get().scanSessionAutoArchive({ runningSessionIds: result.runningSessionIds });
@@ -198,6 +209,7 @@ export function createSessionSlice({
   });
 
   return {
+
     refreshSessions: async (options) => {
       const previousSessions = get().sessions;
       const sessions = await refreshSessionList();
@@ -211,6 +223,7 @@ export function createSessionSlice({
     restorePendingPlan: async (sessionId) => {
       if (!sessionId) return "unavailable";
       const generation = runtime.nextPlanSyncGeneration(sessionId);
+      const modeRevision = runtime.modeSelectionLock.revision();
       try {
         const result = await api.pendingPlans(sessionId);
         if (generation !== runtime.planSyncGeneration(sessionId)) return "unavailable";
@@ -268,7 +281,7 @@ export function createSessionSlice({
               ? executionActive
               : state.isRunning,
           sessions: state.sessions.map((session) =>
-            session.id === sessionId
+            session.id === sessionId && !runtime.modeSelectionLock.acknowledgedAfter(sessionId, modeRevision)
               ? {
                   ...session,
                   mode: modeAfterPlanningUpdate(durableMode, hostState, () =>
@@ -480,6 +493,7 @@ export function createSessionSlice({
       try {
         if (!runtime.navigationIntentIsCurrent(intent)) return;
         const summary = get().sessions.find((session) => session.id === id);
+        const modeRevision = runtime.modeSelectionLock.revision();
         const detailPromise = runtime.loadSessionDetail(id, {
           messageLimit: 100,
           contentLimit: 64 * 1024,
@@ -610,9 +624,14 @@ export function createSessionSlice({
         if (detail.session) {
           if (isRemoteSession(detail.session)) {
           const { messages: _messages, ...summary } = detail.session;
-          set((state) => ({ sessions: decorateSessions([
-            safeSessionSummary(summary), ...state.sessions.filter((session) => session.id !== id),
-          ], state.sessionMeta, state.sessions) }));
+          set((state) => {
+            const mode = state.sessions.find((session) => session.id === id)?.mode;
+            return { sessions: decorateSessions([
+              safeSessionSummary(mode && runtime.modeSelectionLock.acknowledgedAfter(id, modeRevision)
+                ? { ...summary, mode } : summary),
+              ...state.sessions.filter((session) => session.id !== id),
+            ], state.sessionMeta, state.sessions) };
+          });
           }
           if (!transcriptMovedWhileReading) {
             runtime.cacheSessionTranscript(id, selectedMessages, historyWindow);
@@ -639,6 +658,7 @@ export function createSessionSlice({
           selected &&
           sessionAllows(selected, "canConfigureModel") &&
           sessionNeedsModelPin(selected) &&
+          !runtime.modeSelectionLock.mode(id) &&
           get().pendingPlans[id]?.status !== "pending"
         ) {
           const pin = pinnedSessionModelBinding({
@@ -875,8 +895,10 @@ export function createSessionSlice({
       }
     },
 
-    configureActiveSession: async (config, targetSessionId) => {
-      const sessionId = targetSessionId === undefined ? get().activeSessionId : targetSessionId;
+    configureActiveSession: async (config, targetOrOptions) => {
+      const options = typeof targetOrOptions === "object" ? targetOrOptions : undefined;
+      const sessionId = typeof targetOrOptions === "string" || targetOrOptions === null
+        ? targetOrOptions : get().activeSessionId;
       if (!sessionId) {
         set((state) => ({
           draftConfiguration: {
@@ -890,19 +912,20 @@ export function createSessionSlice({
         }));
         return;
       }
-      const session = get().sessions.find((candidate) => candidate.id === sessionId);
-      if (!sessionAllows(session, "canConfigureModel")) return;
-      const changingMode = config.mode !== session?.mode;
-      if (changingMode && get().runningSessions[sessionId] && (session?.mode === "ptc" || config.mode === "ptc")) {
-        throw new Error(i18n.t("chat.ptcModeBusy"));
+      const target = get().sessions.find((session) => session.id === sessionId);
+      if (!sessionAllows(target, "canConfigureModel") || get().pendingPlans[sessionId]?.status === "pending") {
+        if (options?.confirmMode) throw new Error(i18n.t("modes.picker.unavailable"));
+        return;
       }
-      if (get().pendingPlans[sessionId]?.status === "pending") return;
+      const lock = runtime.modeSelectionLock;
+      const pendingMode = lock.mode(sessionId);
+      const changesMode = config.mode !== (pendingMode ?? target?.mode);
       // Only a running turn (or a save still settling) needs live delivery.
       // An idle pin keeps the generic route that never resolves credentials.
       if (
         (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) &&
-        !changingMode && !isRemoteSession(session) &&
-        session.source !== "pi-native" && !sessionId.startsWith("native-pi:") &&
+        !changesMode && !options?.confirmMode && target && !isRemoteSession(target) &&
+        target.source !== "pi-native" && !sessionId.startsWith("native-pi:") &&
         config.permissionMode === undefined && config.fastMode === undefined &&
         config.providerId && config.modelId
       ) {
@@ -911,55 +934,54 @@ export function createSessionSlice({
         });
         return;
       }
-      if (changingMode) {
+      const transition = changesMode ? lock.begin(sessionId, config.mode) : undefined;
+      const confirmation = options?.confirmMode ? lock.pending(sessionId) : undefined;
+      let deferred = false;
+      let confirmed = false;
+      if (changesMode) {
         runtime.sessionModeSelections.set(sessionId, (runtime.sessionModeSelections.get(sessionId) ?? 0) + 1);
       }
-      if (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) {
-        runtime.pendingSessionConfigurations.set(
-          sessionId,
-          runtime.mergeSessionConfiguration(
-            runtime.pendingSessionConfigurations.get(sessionId),
-            config,
-          ),
-        );
-        set((state) => ({
-          sessions: state.sessions.map((session) =>
-            session.id === sessionId
-              ? applyOptimisticSessionConfiguration(session, config)
-              : session,
-          ),
-        }));
-        return;
-      }
-      const payload = runtime.mergeSessionConfiguration(
-        runtime.pendingSessionConfigurations.get(sessionId),
-        config,
-      );
-      runtime.pendingSessionConfigurations.delete(sessionId);
-      const write = api.configureSession(sessionId, payload).then((result) => set((state) => ({
-        sessions: state.sessions.map((session) =>
-          session.id === sessionId
-            ? {
-                ...result.session,
-                pinned: sessionIsPinned(sessionId, state.sessionMeta),
-                archived: sessionIsArchived(sessionId, state.sessionMeta),
-              }
-            : session,
-        ),
-        planningStates: {
-          ...state.planningStates,
-          [sessionId]: result.session.mode === "plan" ? "planning" : "inactive",
-        },
-      })));
-      runtime.sessionConfigurationFlushes.set(sessionId, write);
-      try {
-        await write;
-      } finally {
-        if (runtime.sessionConfigurationFlushes.get(sessionId) === write) {
-          runtime.sessionConfigurationFlushes.delete(sessionId);
+      const configure = async () => {
+        if (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) {
+          runtime.pendingSessionConfigurations.set(sessionId, runtime.mergeSessionConfiguration(
+            runtime.pendingSessionConfigurations.get(sessionId), config,
+          ));
+          deferred = true;
+          transition?.defer();
+          set((state) => ({
+            sessions: state.sessions.map((session) => session.id === sessionId
+              ? applyOptimisticSessionConfiguration(session, { ...config, mode: session.mode }) : session),
+          }));
+          return;
         }
-        await flushPendingSessionConfiguration(sessionId);
+        const payload = runtime.mergeSessionConfiguration(runtime.pendingSessionConfigurations.get(sessionId), config);
+        runtime.pendingSessionConfigurations.delete(sessionId);
+        const confirmDeferredMode = lock.deferred(sessionId, payload.mode);
+        const write = api.configureSession(sessionId, payload).then((result) => {
+          confirmed = result.session.mode === config.mode;
+          commitSessionConfiguration(set, runtime, sessionId, result.session);
+          confirmDeferredMode?.(result.session.mode);
+        }, (error: unknown) => {
+          confirmDeferredMode?.();
+          throw error;
+        });
+        runtime.sessionConfigurationFlushes.set(sessionId, write);
+        try {
+          await write;
+        } finally {
+          if (runtime.sessionConfigurationFlushes.get(sessionId) === write) runtime.sessionConfigurationFlushes.delete(sessionId);
+          await flushPendingSessionConfiguration(sessionId);
+        }
+      };
+      try {
+        await configure();
+      } finally {
+        if (!deferred) transition?.finish(confirmed);
       }
+      if (options?.confirmMode && (
+        (confirmation && !await confirmation) ||
+        get().sessions.find((session) => session.id === sessionId)?.mode !== config.mode
+      )) throw new Error(i18n.t("modes.picker.unavailable"));
     },
 
     /** Abort one session's running turn, whether or not it is the visible one. */
@@ -971,6 +993,7 @@ export function createSessionSlice({
           state.activeSessionId === sessionId ? false : state.isRunning,
         runningSessions: { ...state.runningSessions, [sessionId]: false },
       }));
+      void flushPendingSessionConfiguration(sessionId);
     },
   };
 }

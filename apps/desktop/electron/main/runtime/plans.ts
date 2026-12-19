@@ -16,6 +16,7 @@ import type {
  */
 export type FinishTurnOptions = {
   turnId: string;
+  workflowHandoff?: string;
   createNotification?: boolean;
   recoverInflight?: boolean;
   interruptionError?: AppError;
@@ -67,13 +68,14 @@ export type PlanRuntimeDependencies = {
   persistInterruptionMessage: (sessionId: string, turnId: string, message: UiMessage) => Promise<void>;
   acquireSessionOperation: (sessionId: string) => Promise<() => void>;
   resolveAgentRuntimeLaunch: (...args: any[]) => Promise<any>;
+  assertModeEnabled: (id: string) => Promise<void>;
   isQuitting: () => boolean;
   onTurnSettled?: (sessionId: string, turnId: string) => Promise<void>;
   /**
    * Every finalized turn, whether or not its durable end persisted. Mode runs
    * release their claim here so a failed persistence cannot strand a run.
    */
-  onTurnEnded?: (sessionId: string, turnId: string, end: { reason: TurnEndReason; usage?: MessageUsage; errorCode?: string }) => Promise<void>;
+  onTurnEnded?: (sessionId: string, turnId: string, end: { reason: TurnEndReason; usage?: MessageUsage; errorCode?: string; workflowHandoff?: string }) => Promise<void>;
 };
 
 export function createPlanRuntime({
@@ -98,6 +100,7 @@ export function createPlanRuntime({
   persistInterruptionMessage,
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
+  assertModeEnabled,
   isQuitting,
   onTurnSettled,
   onTurnEnded,
@@ -324,6 +327,7 @@ function finishTurn(
           reason,
           ...(turnUsage ? { usage: turnUsage } : {}),
           ...(errorCode ? { errorCode } : {}),
+          ...(reason === "completed" && options.workflowHandoff ? { workflowHandoff: options.workflowHandoff } : {}),
         });
       } catch (error) {
         logger.app("session", "warn", "mode run settlement failed", { sessionId: id, data: String(error) });
@@ -473,6 +477,7 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       retry.unref();
       return;
     }
+    await assertModeEnabled("agent"); // Approved legacy plans launch a new Agent turn.
     const claimResponse = await runtimeState.host.call("plans.claimExecution", {
       executionId: initial.id,
     });

@@ -134,6 +134,7 @@ export function assistantTurnMenuItems({
   answer,
   selectTarget,
   complete,
+  regenerateDisabled,
   actions,
   onRegenerate,
   onBranch,
@@ -143,6 +144,7 @@ export function assistantTurnMenuItems({
   selectTarget: HTMLElement | null;
   /** Idle, error-free, and backed by an answer message. */
   complete: boolean;
+  regenerateDisabled?: boolean;
   actions: MenuItemActions;
   onRegenerate: () => void;
   onBranch: () => void;
@@ -167,6 +169,7 @@ export function assistantTurnMenuItems({
       id: "regenerate",
       label: t("chat.retry"),
       icon: regenerateIcon(),
+      disabled: regenerateDisabled,
       separatorBefore: items.length > 0,
       onSelect: onRegenerate,
     });

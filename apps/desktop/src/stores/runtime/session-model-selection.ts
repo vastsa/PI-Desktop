@@ -71,6 +71,8 @@ export async function configureSessionModel(
           const saved = {
             ...result.session,
             ...policy,
+            // The mode picker owns the pending selection until the policy flush.
+            mode: result.session.mode,
             pinned: sessionIsPinned(sessionId, state.sessionMeta),
             archived: sessionIsArchived(sessionId, state.sessionMeta),
           };

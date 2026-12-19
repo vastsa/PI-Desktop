@@ -59,7 +59,7 @@ export function ComposerStatus({
             const promoted = isPromotedQueuedPrompt(item);
             const pending = isPendingQueuedPrompt(item);
             const actionsLocked = promoted || pending;
-            const sendNowLocked = approvalPending || actionsLocked;
+            const sendNowLocked = approvalPending || actionsLocked || item.queuedStaged === true;
             // Pending rows have no Host id. Promoted rows keep their order,
             // but remain cancellable until the Host starts delivery.
             const actionLabel = (action: string) =>
@@ -68,6 +68,8 @@ export function ComposerStatus({
                 : pending
                   ? `${action} · ${t("common.saving")}`
                   : action;
+            const sendNowLabel = actionLabel(t(item.queuedStaged && !actionsLocked
+              ? "chat.sendNowStagedUnavailable" : "chat.sendNow"));
             return (
               <div
                 key={item.id}
@@ -104,8 +106,8 @@ export function ComposerStatus({
                 <TooltipButton
                   type="button"
                   className="composer-queued-prompt-send-now"
-                  tooltip={actionLabel(t("chat.sendNow"))}
-                  ariaLabel={actionLabel(t("chat.sendNow"))}
+                  tooltip={sendNowLabel}
+                  ariaLabel={sendNowLabel}
                   disabled={sendNowLocked}
                   aria-disabled={sendNowLocked}
                   onClick={() => void sendQueuedNow(item.id)}

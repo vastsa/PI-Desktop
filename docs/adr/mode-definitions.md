@@ -9,6 +9,39 @@
 - Date: 2026-11-07
 - Related: D198, D202, ADR 0053, ADR 0211
 
+Local Desktop turns default to shipped composed recipes for the three builtin
+IDs. The existing settings and picker IDs
+are not aliases. Main passes the shipped Agent or Plan snapshot into the
+existing claim path; Host verifies the selected ID and enforces that Plan work
+depends on an approved snapshot. The shipped Plan advances on artifact approval
+without a separate Start decision; recipes that explicitly set `approval: manual`
+and previously frozen snapshots keep their authored behavior. A decision for
+the foreground composed run and the Host continuation it authorizes are
+independent of the Composer's input preference. Ordinary user claims still
+require the selected mode, and the exact active claim determines tool policy.
+Versioned user bundles cannot claim builtin IDs. Each builtin has one effective
+definition: its read-only shipped composition or a pre-existing, shape-checked
+unversioned override in the official folder. A valid override wins by default so
+an upgrade cannot silently turn a two-round Goal into a twenty-round Goal.
+The original execution engine remains available without inventing a second ID.
+
+Main stores a per-ID source preference separately from enablement. The renderer
+submits only the ID, selection and reviewed fingerprint through `modesSelectBuiltin`.
+Main checks the active file set before switching; changing sources never deletes
+or translates documents, activates disabled modes or rewrites a pending run.
+Using a single catalog slot preserves session references. The manifest version
+dispatches source parsing; frozen execution snapshots govern existing runs.
+Keeping the legacy path available also covers remote sessions and existing runs
+without creating a second execution path for the same claimed turn.
+
+The composed Goal integration keeps one execution authority. An objective
+binding uses the run input, retaining the immutable original request separately;
+new composed runs do not create session Goal rows. A session-level mirror would
+give objective edits and budgets two owners, especially with a parked run.
+Appointments belong to the run and are consumed only by a matching Host claim;
+neither timers nor view overlays override budget, permissions, or decisions.
+The migration preserves legacy Goal records and their original execution path.
+
 ## Context
 
 Plan, Goal and Agent are closed, hard-coded modes whose behavior is spread over the
@@ -38,16 +71,13 @@ is still supported when there is no YAML manifest.
 `~/.pi/modes/<name>/mode.md` holds YAML frontmatter and a Markdown body that is the
 shared system prompt, with optional artifact templates in `templates/`; builtins
 `agent`, `ptc`, `plan` and `goal` use the same format. A document in a builtin's own folder
-(`~/.pi/modes/goal/mode.md`) overrides that builtin: Settings → Modes edits it in
-place and Restore default deletes the file. An override must keep the shape the
-builtin's id-keyed behavior relies on (Agent and [PTC](ptc-mode.md) stay simple
-at `agent`, Plan stays simple at `contract`, Goal stays staged and returns to
-`agent`); an invalid one is reported and
-the shipped definition stays in effect. Since `ptc` used to be available to
-custom modes, a PTC override must also declare `builtinOverride: ptc` in the
-entry document. Without it the file is reserved, not edited or reset as an
-override. Any other document that claims a builtin id
-is reported and not loaded. Discovery is global only, and settings re-read the
+(`~/.pi/modes/goal/mode.md`) can override that builtin. Settings edits an active
+legacy override in place. In composed Desktop, selecting shipped defaults preserves
+the file. A legacy override must keep the shape its ID requires: Agent/PTC and Plan
+stay simple at `agent` and `contract`; Goal stays staged and returns to `agent`.
+Invalid active overrides block new work until corrected or explicitly deselected.
+PTC overrides require `builtinOverride: ptc`; unmarked files are reserved, never edited or reset.
+Other documents claiming a builtin ID cannot replace it. Settings re-read the
 directory on each catalog load. A simple mode is a prompt and a
 permission level, without stages or a run:
 
@@ -128,6 +158,15 @@ run) and `{{artifacts.<id>.path}}`, substituted as text only.
   a run is active asks the user to stop it first, and selecting a simple mode leaves the
   run paused.
 
+**Local preview decision: park the Goal, not a second executor.** An explicitly
+requested composed Plan may share a session with its settled, paused composed
+builtin Goal. Keep the two immutable run identities, budgets and controls;
+only one can execute. Closing the Goal and recreating it later loses accounting
+and frozen input, while running both would make turn ownership ambiguous.
+Schema 38 preserves existing rows and backs up the old database; return to a
+schema-37 Host using the pre-upgrade backup, not by lowering the version marker.
+The Goal overlay is presentation and is never an eligibility or authority check.
+
 ### 4. Actions
 
 | Action | Where | Effect | Authority |
@@ -192,6 +231,9 @@ stage, gate index, action, result, evidence and timestamp, and existing
 
 ### 9. Builtins and compatibility
 
+The following describes the unversioned official execution path, not the shipped
+compositions selected by default for new installations.
+
 - `agent`: a simple mode. Agent and Plan prompts come from the runtime builtins unless
   an override is in effect, in which case its definition is sent with the turn; the
   Host never needs a snapshot for either. The sidecar accepts the builtin
@@ -215,6 +257,73 @@ stage, gate index, action, result, evidence and timestamp, and existing
   Agent without changing the run, its snapshot or its claim.
 - IPC / RACP `mode` stays a string, so old clients sending `plan`, `goal` or `agent`
   keep working; builtin labels are localized and user labels are shown as written.
+
+### 10. Composition boundary (#2701)
+
+Versioned YAML uses the same staged engine, not a second Agent, Plan or Goal
+implementation. An explicit manifest version is independent of the persisted
+snapshot version: authored manifests v1 through v3 compile to snapshot v2.
+Only the official unversioned format has separate authoring semantics. A
+rulesVersion marker distinguishes newly compiled compositions from immutable
+pre-upgrade snapshots, not from earlier user-authored version numbers. This
+avoids rewriting user files or changing an in-flight approval. New composition
+sources use ordered gate verdicts and explicit reply output. Snapshot v2 has an optional
+stage `onInterrupt`, checked and interpreted by Host only for Composer Stop;
+its absence preserves prior cancellation. This does not rewrite stored runs or
+change workflow-round/approval semantics. Explicit Stop run and Remove remain
+separate controls. Legacy Markdown and unversioned YAML compile to snapshot v1.
+A present invalid manifest never falls back to neighboring Markdown resources.
+
+Versioned approval is a decision on one immutable Host-owned submission, not
+permission to run a tool. A separately declared manual start is a second
+decision even if a previous submission was approved. The database keeps the
+original request, workflow decisions and per-turn handoffs separate from the
+editable run input. Tool permissions and dispatch still belong to the existing
+Host authorization and claim paths; UI icon and overlays are presentation only.
+
+The first gate with an explicit matching ID selects its branch; without a
+match, only unanimous outcomes select an aggregate destination. This keeps
+an early failed check distinct from rejection of a later approval. A mixed
+result terminates without authorizing the all-pass destination. Sequential
+evaluation and immutable approval binding are Host responsibilities. The
+editor simulates outcomes only and cannot mint claims or approve a revision.
+
+### One staged child per session
+
+A mode name cannot identify the suspended owner: a parent and its child may
+use the same recipe. Schema 43 binds them by run ID and records whether the
+parent yielded automatically. Keep the old parked Goal flag for compatible
+reads instead of rebuilding historical run tables. A temporary single-stage
+insertion has its own claim and budget, not another staged nesting level.
+
+Persist the selected ID and staged classification on queued Desktop input;
+a mutable picker cannot stand in for the choice made at admission. Limit the
+queue to ten per session and reserve the staged slot at enqueue, not dispatch.
+An immediate append has no new workflow identity. A restart does not execute
+queued work automatically. Older Hosts require a pre-upgrade backup.
+
+### Previous storage decisions
+
+Schema 42 adds nullable stage accounting and pending gate verdicts to the
+existing run and workflow records. Persisting them in the Host transaction
+keeps token attribution, decisions and revisions together across restarts.
+Old runs have neither field populated. Preserve the v41 backup if downgrading;
+the previous Host cannot open a migrated database.
+
+Schema 37 adds workflow rows keyed to the existing run and extends the gate
+audit action vocabulary. Upgrading from schema 36 backs up the database and
+preserves existing runs and gate records. Older Hosts reject the newer schema;
+the pre-upgrade backup remains the downgrade boundary. No definition files
+or legacy approvals are converted by the database migration.
+The desktop previews legacy compatibility without changing the compiler result
+or the directory. Workflow authoring uses a separate ID instead of guessing
+equivalence for shell gates, generic asks, or legacy retry cycles.
+
+Workflow turns have durable ownership separate from the bounded settlement
+cache, so a closed workflow's turn cannot inherit the next mode's tool policy.
+The approved text travels only with a live claim or an explicit review; change
+notifications expose revision/decision metadata and frozen presentation only.
+The sidecar completion channel cannot approve revisions or start work.
 
 ## Consequences
 

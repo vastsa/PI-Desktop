@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { api } from "../lib/api";
 import { listableSessions } from "../lib/session-origin";
 import { runPaletteCommand } from "../lib/commands";
+import { modeCommandAllowed } from "../features/modes/mode-picker-model";
+import { useModesStore } from "../features/modes/modes-store";
 import { isDefaultSessionTitle, useAppStore } from "../stores/app-store";
 import { normalizeProjectPath } from "../lib/sidebar-session-groups";
 import { searchSettings, type SettingsSearchHit } from "../lib/settings-search";
@@ -101,7 +103,8 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
     query: string;
     hits: CommandItem[];
   }>({ query: "", hits: [] });
-  const commandHits = commandResult.query === query ? commandResult.hits : [];
+  const catalog = useModesStore((state) => state.catalog);
+  const commandHits = commandResult.query === query ? commandResult.hits.filter((cmd) => modeCommandAllowed(catalog, cmd.id)) : [];
 
   useEffect(() => {
     if (!open) return;

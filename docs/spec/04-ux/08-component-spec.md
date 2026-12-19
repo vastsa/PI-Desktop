@@ -3433,10 +3433,11 @@ reasoning-level control.
   second status row parked above the composer; a staged mode choice still
   updates the chip immediately and does not start that pulse until the
   in-flight turn actually projects `planning`.
-- The permission chip remains visible in Agent, PTC, Plan, and Goal for a stable
-  toolbar rhythm. Agent, PTC, and Plan expose the effective selectable permission;
-  Goal displays the localized Auto label as a disabled, non-opening chip.
-  The label does not override the Host's stage and session policy.
+- Agent, PTC, Plan, and Goal show the effective session permission in the Composer.
+  The menu changes only this session's Ask / Accept edits / Auto preference.
+  Selecting Goal does not select Auto. Where available, the approval card is
+  another entry point for choosing execution policy. Neither control overrides
+  Host tool policy, stage restrictions, or the turn's permission ceiling.
   The permission menu stays 120px wide; its Chinese Composer short label for
   Accept edits is `允许编辑` / `允許編輯` so the option remains single-line
   beside its selection indicator.
@@ -3739,9 +3740,8 @@ reasoning-level control.
   than `leading-none` under overflow. The Composer model label ellipsizes long
   IDs.
 - Mode and permission changes update the active session immediately while idle;
-  during a turn they retain the latest deferred next-turn choice. Switching
-  into or out of PTC is idle-only: refuse the mode change without staging it,
-  keep the current mode and draft, and prompt the user to stop or wait. Refreshing
+  during a turn they retain the latest deferred next-turn choice. This includes PTC in both directions.
+  Immediate appends keep the live tool surface. Refreshing
   the session list, including from the command palette or provider refresh,
   preserves staged choices without masking fresh metadata. In the same mode,
   Desktop model and thinking changes save immediately through model-only
@@ -3854,10 +3854,9 @@ reasoning-level control.
 - The combined menu closes on outside mousedown or Escape. In a submenu,
   Up/Down moves the highlighted row, Enter selects from the model search/list,
   and Left returns to the root.
-- The permission chip remains visible beside the mode selector. Agent, PTC, and Plan
-  show the effective Ask / Accept edits / Auto posture. Goal keeps the same
-  geometry but is fixed to the localized Auto label and cannot open a menu.
-  New Goal input starts a staged run rather than opening a proposal card.
+- The permission chip remains visible beside the mode selector. Agent, PTC, Plan,
+  and Goal show the session's effective Ask / Accept edits / Auto choice.
+  Choosing a different permission changes this session, not the global default.
   The control does not imply that Write/Edit/plugin tools are available.
 - Legacy Goal approvals share the Plan surface (D198). The bar reads its copy from the
   proposal's `kind`, so a goal contract shows the matching approval label and

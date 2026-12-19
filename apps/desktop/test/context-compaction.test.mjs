@@ -257,7 +257,8 @@ test("compaction runs inline and only successful checkpoints reach persistence",
   assert.doesNotMatch(runtime, /pendingBackgroundCheckpoint/);
   assert.doesNotMatch(runtime, /BACKGROUND_COMPACTION_LIMIT_RATIO/);
   assert.doesNotMatch(runtime, /phase: "background"/);
-  assert.match(runtime, /prepareNextTurnWithContext: async \(turn, signal\) => \{\s*await this\.prepareUpcomingModelRequest\([\s\S]*?return \{ context: this\.rebuiltAgentContext\(\) \}/);
+  const nextTurn = runtime.slice(runtime.indexOf("prepareNextTurnWithContext: async"), runtime.indexOf("afterToolCall: async (context) =>"));
+  assert.match(nextTurn, /await this\.refreshPlanEntry\(\)[\s\S]*?this\.setAgentTools\(\)[\s\S]*?await this\.prepareUpcomingModelRequest\([\s\S]*?return \{ context: this\.rebuiltAgentContext\(\) \}/);
   const preparation = runtime.slice(runtime.indexOf("  private async prepareUpcomingModelRequest("),
     runtime.indexOf("  private checkFirstRequestBudget("));
   assert.match(preparation, /const binding = this\.modelSwitch\.preview\(/);

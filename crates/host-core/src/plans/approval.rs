@@ -160,6 +160,10 @@ impl PlanManager {
                  WHERE id = ?3 AND session_id = ?2 AND status = 'running'
                )
                AND NOT EXISTS (
+                 SELECT 1 FROM mode_workflow_turns t JOIN mode_runs r ON r.id=t.run_id
+                 WHERE r.session_id = ?2 AND t.turn_id = ?3
+               )
+               AND NOT EXISTS (
                  SELECT 1 FROM plan_approvals
                  WHERE session_id = ?2 AND execution_state IN ('queued', 'running')
                )",

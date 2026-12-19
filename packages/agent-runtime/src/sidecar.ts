@@ -83,6 +83,7 @@ const idleRuntimes = new IdleRuntimes(runtimes, {
   log: (message) => console.error(message),
 });
 setInterval(() => void idleRuntimes.release(), IDLE_RUNTIME_SWEEP_MS).unref();
+
 const hostProxy = new ParentHostProxy();
 const testRuntimeIds = new WeakMap<DesktopAgentRuntime, string>();
 function testRuntimeIdentity(sessionId: string) {
@@ -252,6 +253,9 @@ async function runtimeFor(
   }
 
   const existing = runtimes.get(sessionId);
+  if (idleRuntimes.isDisposing(sessionId)) {
+    throw Object.assign(new Error("Session runtime cleanup is pending"), { rpcCode: -32000, errorCode: "AGENT_BUSY" });
+  }
   if (existing?.getStatus().isRunning) {
     throw Object.assign(new Error("session already has an active turn"), {
       rpcCode: -32000,
@@ -271,7 +275,7 @@ async function runtimeFor(
     subagentModelKeys,
     jevApiKey: params.jevApiKey,
     computerUseEnabled: params.computerUseEnabled === true,
-    codemodeEnabled: mode === "ptc" ? !modeDefinition?.legacyPtc : acceptsCodemodePreference(mode) && params.codemodeEnabled === true,
+    codemodeEnabled: acceptsCodemodePreference(mode) && params.codemodeEnabled === true,
     projectInstructions: params.projectInstructions,
     customSystemPrompt: params.customSystemPrompt,
     projectMemory: params.projectMemory,
@@ -540,7 +544,12 @@ async function handle(method: string, params: any): Promise<unknown> {
         : undefined;
       // Trusted run context from Electron main; a malformed one rejects the
       // prompt before any runtime is touched (ADR mode-definitions).
-      const modeTurn = parseModePromptTurn(params.modeTurn, parseModeLaunchParams(params));
+      const launch = parseModeLaunchParams(params);
+      const modeTurn = parseModePromptTurn(params.modeTurn, launch);
+      const planInterlude = params.planInterlude === true;
+      if (planInterlude && (launch.modeDefinition || modeTurn || params.backgroundCompletion || params.sessionMessage || params.remoteWorkspace)) {
+        throw Object.assign(new Error("invalid stage queue interlude"), { errorCode: "MODE_TURN_INVALID" });
+      }
       const runtime = await idleRuntimes.during(sessionId, () => runtimeFor(params, content, modeTurn));
       const userMessageId =
         typeof params.userMessageId === "string" && params.userMessageId
@@ -551,7 +560,8 @@ async function handle(method: string, params: any): Promise<unknown> {
       // runtime carries no copy of it.
       const prompt: RuntimePrompt = {
         text: content,
-        cacheWarmingEligible: params.cacheWarmingEligible === true,
+        cacheWarmingEligible: !planInterlude && params.cacheWarmingEligible === true,
+        ...(planInterlude ? { planInterlude } : {}),
         ...(params.backgroundCompletion ? { backgroundCompletion: params.backgroundCompletion } : {}),
         mcpServerIds: parseMcpServerIds(params.mcpServerIds),
         mcpToolNames: parseMcpToolNames(params.mcpToolNames),
@@ -717,11 +727,10 @@ async function handle(method: string, params: any): Promise<unknown> {
         (await getNativePiService()).dispose(sessionId);
         return { ok: true };
       }
-      const runtime = runtimes.get(sessionId);
-      if (runtime) {
-        await runtime.dispose();
-        runtimes.delete(sessionId);
-      } else cleanupSessionResources(sessionId); // An idle release kept the provider state.
+      await idleRuntimes.disposeSession(sessionId, async runtime => {
+        if (runtime) await runtime.dispose();
+        else cleanupSessionResources(sessionId); // An idle release kept provider state.
+      });
       return { ok: true };
     }
     default:

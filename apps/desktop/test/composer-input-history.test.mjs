@@ -333,8 +333,11 @@ test("sendPrompt returns the accepted session for Home history recording", async
 
 test("history is recorded across the accepted composer paths", async () => {
   const source = await readComposerModule("hooks/useComposerSubmit.ts");
+  const mode = source.slice(source.indexOf("if (!commandBody)"), source.indexOf("await runExtensionCommand"));
+  assert.match(mode, /if \(!commandBody\) \{[^}]*remember\(\);\s*return;/);
+  assert.match(mode, /if \(accepted\) remember\(\);/);
   const recordCalls = source.match(/remember\(\);/g) ?? [];
-  assert.equal(recordCalls.length, 4, "mode, extension, palette, and prompt paths record");
+  assert.equal(recordCalls.length, 5, "mode switch, mode prompt, extension, palette and ordinary prompt");
 });
 
 test("the composer wires recall, its exits, and the record point (AC3)", async () => {

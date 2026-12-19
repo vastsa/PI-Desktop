@@ -60,7 +60,7 @@ export async function toggleSessionFastMode(): Promise<void> {
 
   if (activeSession) {
     await store.configureActiveSession({
-      mode: activeSession.mode,
+      mode: store.pendingSessionModes[activeSession.id] ?? activeSession.mode,
       providerId: activeSession.providerId,
       modelId: activeSession.modelId,
       thinkingLevel: activeSession.thinkingLevel,

@@ -1,0 +1,11 @@
+version: 3
+id: human-review
+label: Read-only review
+ui: {icon: search, overlays: []}
+entry: inspect
+stages:
+  inspect:
+    permission: inspect
+    prompt: Inspect only the requested material. Report findings and sources without modifying files.
+    output: reply
+    next: finish

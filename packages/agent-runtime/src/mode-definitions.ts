@@ -19,8 +19,9 @@ import {
   BUILTIN_MODE_IDS,
   isAgentLikeMode,
   MODE_LIMITS,
+  hasModeStageTransition,
   parseModeDefinition,
-  type ModeCatalogEntry,
+  type ModeCatalogEntry as DesktopModeCatalogEntry,
   type ModeDefinition,
   type ModeDiagnostic,
 } from "@pi-desktop/shared";
@@ -39,6 +40,7 @@ import {
   PLAN_MODE_SYSTEM_PROMPT,
   PTC_MODE_SYSTEM_PROMPT,
 } from "./mode-prompts.js";
+import { composedBuiltin } from "./builtin-composed-modes.js";
 
 /** User modes beyond this many are reported, not loaded. */
 export const MAX_USER_MODES = 32;
@@ -156,8 +158,8 @@ function isBuiltinModeId(id: string): id is (typeof BUILTIN_MODE_IDS)[number] {
 }
 
 /** Shipped Markdown source of a builtin mode; undefined otherwise. */
-export function builtinModeSource(id: string): string | undefined {
-  return isBuiltinModeId(id) ? BUILTIN_MODE_SOURCES[id] : undefined;
+export function builtinModeSource(id: string, composed = false): string | undefined {
+  return isBuiltinModeId(id) ? (composed ? composedBuiltin(id).source : BUILTIN_MODE_SOURCES[id]) : undefined;
 }
 
 type ParsedDocument =
@@ -296,6 +298,9 @@ export function builtinOverrideProblems(id: string, definition: ModeDefinition):
   return errors;
 }
 
+// Electron main owns per-user availability; the loader only describes documents.
+type ModeCatalogEntry = Omit<DesktopModeCatalogEntry, "enabled">;
+
 function catalogEntry(definition: ModeDefinition, filePath?: string): ModeCatalogEntry {
   return {
     id: definition.id,
@@ -303,7 +308,10 @@ function catalogEntry(definition: ModeDefinition, filePath?: string): ModeCatalo
     description: definition.description,
     source: definition.source,
     staged: definition.stages.length > 0,
+    stageCount: definition.stages.length,
+    ...(hasModeStageTransition(definition) ? { hasStageTransition: true } : {}),
     available: true,
+    ...(definition.composition ? { icon: definition.composition.ui.icon } : {}),
     ...(filePath ? { filePath } : {}),
   };
 }
@@ -323,14 +331,15 @@ type BuiltinSlot = {
  * not cost the user their other modes, and a broken override never costs
  * the user the builtin itself.
  */
-export function loadModeDefinitions(options: { userDocuments: readonly UserModeDocument[] }): LoadedModeDefinitions {
+export function loadModeDefinitions(options: { userDocuments: readonly UserModeDocument[]; composedBuiltins?: boolean }): LoadedModeDefinitions {
   const userDefinitions: ModeDefinition[] = [];
   const userCatalog: ModeCatalogEntry[] = [];
   const diagnostics: ModeDiagnostic[] = [];
   const builtins = new Map<string, BuiltinSlot>();
 
   for (const id of BUILTIN_MODE_IDS) {
-    const parsed = parseModeDocument(BUILTIN_MODE_SOURCES[id], { source: "builtin", fallbackName: id });
+    const parsed = options.composedBuiltins ? composedBuiltin(id)
+      : parseModeDocument(BUILTIN_MODE_SOURCES[id], { source: "builtin", fallbackName: id });
     if (parsed.ok) {
       builtins.set(id, { definition: parsed.definition, entry: catalogEntry(parsed.definition) });
     } else {
@@ -355,6 +364,7 @@ export function loadModeDefinitions(options: { userDocuments: readonly UserModeD
       continue;
     }
     if (isBuiltinModeId(dirName)) {
+      if (options.composedBuiltins) continue;
       applyBuiltinOverride(builtins.get(dirName), document, diagnostics);
       continue;
     }
@@ -373,18 +383,21 @@ export function loadModeDefinitions(options: { userDocuments: readonly UserModeD
     const parsed = parseUserModeDocument(document, { source: "user", fallbackName: dirName });
     const id = parsed.ok ? parsed.definition.id : parsed.declaredName ?? dirName;
     if (isBuiltinModeId(id)) {
-      userCatalog.push(unavailableEntry(id, filePath, {
+      if (!options.composedBuiltins) userCatalog.push(unavailableEntry(id, filePath, {
         reserved: true,
         ...(parsed.ok ? {
           label: parsed.definition.label,
           description: parsed.definition.description,
           staged: parsed.definition.stages.length > 0,
+          stageCount: parsed.definition.stages.length,
         } : {}),
       }));
       diagnostics.push({
         modeId: id,
         filePath,
-        errors: [`name: "${id}" is a builtin mode; edit it in ~/.pi/modes/${id}/mode.md or copy it under another name`],
+        errors: [options.composedBuiltins
+          ? `name: "${id}" is a built-in mode; choose another id`
+          : `name: "${id}" is a builtin mode; edit it in ~/.pi/modes/${id}/mode.md or copy it under another name`],
         warnings: [],
       });
       continue;

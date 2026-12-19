@@ -115,3 +115,34 @@ describe("idle runtime release", () => {
     expect(h.logs.at(-1)).toBe("[runtime] releasing s1 failed: extension close failed");
   });
 });
+
+describe("explicit session disposal", () => {
+  it("joins a late retry, blocks the idle sweep and never removes a replacement", async () => {
+    const h = harness();
+    const original = await h.open("same");
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const calls: Array<FakeRuntime | undefined> = [];
+    const dispose = (runtime?: FakeRuntime) => { calls.push(runtime); return pending; };
+    const first = h.idle.disposeSession("same", dispose);
+    const retry = h.idle.disposeSession("same", dispose);
+    expect(h.idle.isDisposing("same")).toBe(true);
+    expect(h.idle.isDisposing("other")).toBe(false);
+    expect(await h.idle.release(0)).toEqual([]);
+    expect(calls).toEqual([original]);
+    const replacement = await h.open("same");
+    finish();
+    await Promise.all([first, retry]);
+    expect(h.idle.isDisposing("same")).toBe(false);
+    expect(h.runtimes.get("same")).toBe(replacement);
+  });
+
+  it("drops a failed runtime and permits a retry to finish provider cleanup", async () => {
+    const h = harness();
+    await h.open("same");
+    await expect(h.idle.disposeSession("same", async () => { throw new Error("dispose failed"); }))
+      .rejects.toThrow("dispose failed");
+    expect(h.runtimes.has("same")).toBe(false);
+    await h.idle.disposeSession("same", async runtime => { expect(runtime).toBeUndefined(); });
+  });
+});

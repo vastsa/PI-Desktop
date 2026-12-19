@@ -29,6 +29,10 @@ import {
   subagentModelSelectValue,
 } from "../../components/settings/subagent-models";
 import { useAppStore } from "../../stores/app-store";
+import { ModePromptFields } from "./ModePromptFields";
+import { ModeYamlEditor } from "./ModeYamlEditor";
+import { ModeDiagnostics } from "./ModeDiagnostics";
+import type { ModeDocumentValidation } from "@pi-desktop/shared";
 import {
   addRoleReference,
   bundleList,
@@ -80,15 +84,33 @@ export function ModeTab({
   draft,
   setDraft,
   section,
+  validation,
+  pending,
+  legacy,
+  onEditorBlur,
+  versioned,
+  workflowLocked,
   disabled,
 }: {
   draft: ModeBundleDraft;
   setDraft: (next: ModeBundleDraft) => void;
   section: "mode" | "prompt";
+  validation: ModeDocumentValidation | null;
+  pending: boolean;
+  legacy: boolean;
+  onEditorBlur: () => void;
+  versioned: boolean;
+  workflowLocked: boolean;
   disabled: boolean;
 }) {
   const { t } = useTranslation();
+  const diagnosticsId = useId();
+  const invalid = !!validation?.errors.length;
+  const hasDiagnostics = legacy || pending || !!validation;
   const includeGlobals = includeGlobalSubagents(draft.source);
+  if (section === "prompt" && versioned) {
+    return <ModePromptFields draft={draft} disabled={disabled} setDraft={setDraft} onEditorBlur={onEditorBlur} />;
+  }
   return section === "mode" ? (
       <SettingsCard title={t("modes.settings.modeMap")}>
         <SettingsRow
@@ -97,7 +119,7 @@ export function ModeTab({
           <SettingsToggle
             checked={includeGlobals}
             label={t("modes.settings.includeGlobalSubagents")}
-            disabled={disabled}
+            disabled={disabled || workflowLocked}
             onChange={() =>
               setDraft({
                 ...draft,
@@ -107,17 +129,21 @@ export function ModeTab({
           />
         </SettingsRow>
         <div className="modes-settings-tab-field">
-            <Textarea
-              className="modes-settings-source"
-              value={draft.source}
-              aria-label={t("modes.settings.modeMap")}
-              disabled={disabled}
-              onChange={(event) => setDraft({ ...draft, source: event.target.value })}
-            />
+          <ModeYamlEditor
+            value={draft.source}
+            label={t("modes.settings.modeMap")}
+            describedBy={hasDiagnostics ? diagnosticsId : undefined}
+            invalid={invalid}
+            complete={versioned}
+            disabled={disabled || workflowLocked}
+            onChange={(source) => setDraft({ ...draft, source })}
+            onBlur={onEditorBlur}
+          />
+          <ModeDiagnostics id={diagnosticsId} validation={validation} legacy={legacy} pending={pending} />
         </div>
       </SettingsCard>
   ) : (
-      <SettingsCard title={t("modes.settings.promptTitle")}>
+      <SettingsCard title={t("modes.settings.promptTitle")} caption={t("modes.settings.modePromptsScope")}>
         <div className="modes-settings-tab-field">
           <Textarea
             className="modes-settings-source"
@@ -125,6 +151,7 @@ export function ModeTab({
             aria-label={t("modes.settings.promptTitle")}
             disabled={disabled}
             onChange={(event) => setDraft({ ...draft, prompt: event.target.value })}
+            onBlur={onEditorBlur}
           />
         </div>
       </SettingsCard>

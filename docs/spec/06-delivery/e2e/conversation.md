@@ -1552,8 +1552,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Steps**:
   1. Open the Composer mode chip, choose PTC and read back the session. Send a
      file-read prompt. Inspect the provider request and the expanded script.
-     While the script is running, try Plan in the picker and submit
-     `/agent-mode read notes`. Stop the turn and retry the draft.
+     While the script runs, select Agent, append a clarification with Send now,
+     and queue a separate request. Repeat from Agent to PTC.
   2. During the Agent reply, select Plan in the command palette, then reopen
      the palette (which refreshes the session list) and try PTC.
      Finish the reply and wait for the configuration to settle.
@@ -1564,16 +1564,12 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Expected**:
   1. **Automated (Host, sidecar and component tests):** The saved mode is `ptc`.
      The provider gets `codemode`, not direct Read, Write, Edit or Bash. Read is
-     nested under the script. A busy switch cannot configure or queue a prompt.
-     The slash draft survives; after Stop it sends once under Agent, which again
-     offers direct Read. **Desktop check:** Select PTC in the picker, compare the
-     chip with the saved mode, expand the read, and verify the stop-or-wait notice
-     and unchanged chip during both busy attempts. No top-bar picker appears.
-  2. **Automated (palette and store):** Selecting Plan during the Agent reply
-     stages it without changing the active turn. Session and provider refreshes
-     preserve the staged Plan. PTC is rejected; only Plan is persisted at turn
-     end. **Desktop check:** Verify the staged chip and the
-     rejection notice while the same reply streams.
+     nested under the script. Select Agent while PTC runs. Send now appends
+     without enabling direct Read; normal queued Agent input starts with direct
+     Read after settlement. Verify the reverse direction too.
+  2. **Automated (palette and store):** Select Plan and then PTC during an Agent
+     reply. Refresh sessions and providers. The latest selection survives but
+     the live reply still uses Agent tools.
   3. **Automated (Host, palette and store):** Plan denies Write/Edit. A rejected
      PTC command leaves the pending proposal intact and writes no configuration.
      Sending a Goal requests a staged run and resets only the input to Agent.

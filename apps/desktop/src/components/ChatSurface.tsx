@@ -12,6 +12,7 @@ import { TooltipButton } from "./ui";
 import { SessionPane } from "./SessionPane";
 import { ConversationWidthHandles } from "./ConversationWidthHandles";
 import { useAppStore } from "../stores/app-store";
+import { useHistoryMutationDecision } from "../features/modes/modes-store";
 import { headPermission } from "../lib/pending-permissions";
 import { headAsk } from "../lib/pending-asks";
 
@@ -51,6 +52,7 @@ export const ChatSurface = memo(function ChatSurface({
 }) {
   const { t } = useTranslation();
   const activeSessionId = useAppStore((state) => state.activeSessionId);
+  const historyDecision = useHistoryMutationDecision(activeSessionId);
   const selectingSessionId = useAppStore((state) => state.selectingSessionId);
   const retainedSessionIds = useAppStore((state) => state.retainedSessionIds);
   const messages = useAppStore((state) => state.messages);
@@ -255,6 +257,9 @@ export const ChatSurface = memo(function ChatSurface({
               <button
                 type="button"
                 className="chat-error-action"
+                disabled={Boolean(historyDecision)}
+                title={historyDecision === "start" ? t("modes.run.waitingStart")
+                  : historyDecision === "approval" ? t("modes.run.states.waitingApproval") : undefined}
                 onClick={() =>
                   void useAppStore.getState().retryLastPrompt()
                 }

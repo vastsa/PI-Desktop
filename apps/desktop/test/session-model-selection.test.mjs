@@ -165,7 +165,8 @@ test("a model save retains the pending Plan projection and leaves live planning 
 
   assert.equal(backend.durable().mode, "agent");
   assert.equal(backend.durable().modelId, "B");
-  assert.equal(f.get().sessions[0].mode, "plan");
+  assert.equal(f.get().sessions[0].mode, "agent");
+  assert.equal(f.get().pendingSessionModes.session, "plan");
   assert.equal(f.get().sessions[0].permissionMode, "ask");
   assert.equal(f.get().sessions[0].providerId, "B");
   assert.equal(f.get().sessions[0].thinkingLevel, "low");
@@ -180,6 +181,28 @@ test("a model save retains the pending Plan projection and leaves live planning 
   assert.equal(backend.durable().modelId, "B");
   assert.equal(f.get().planningStates.session, "planning");
 });
+
+for (const [live, selected] of [["agent", "ptc"], ["ptc", "agent"]]) {
+  test(`hot model selection preserves busy ${live} until ${selected} is confirmed`, async t => {
+    const f = fixture();
+    f.get().sessions[0].mode = live;
+    const backend = savedSessionFixture(t, f);
+    const confirmation = f.slice.configureActiveSession({ ...modelA, mode: selected }, { confirmMode: true });
+    const pick = f.slice.configureActiveSession({ ...config, mode: selected }, "session");
+    await backend.saved.promise;
+    backend.ack.resolve();
+    await pick;
+    assert.equal(f.get().sessions[0].mode, live);
+    assert.equal(f.get().pendingSessionModes.session, selected);
+    assert.equal(f.get().sessions[0].modelId, "B");
+    f.finish();
+    await f.flush();
+    await confirmation;
+    assert.equal(f.get().pendingSessionModes.session, undefined);
+    assert.equal(f.get().sessions[0].mode, selected);
+    assert.equal(backend.durable().modelId, "B");
+  });
+}
 
 test("a policy edit during model acknowledgement retains the latest pending mode, permission and fast mode", async t => {
   const f = fixture();

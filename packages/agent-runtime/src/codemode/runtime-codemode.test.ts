@@ -2,7 +2,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentEventEnvelope, UiMessage } from "@pi-desktop/shared";
 import { DesktopAgentRuntime, type PluginToolDef } from "../runtime.js";
-import { builtinModeDefinition } from "../mode-definitions.js";
+import { builtinModeDefinition, loadModeDefinitions } from "../mode-definitions.js";
 import type { RuntimeProviderConfig } from "../provider-binding.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -92,6 +92,7 @@ function runtimeFixture(
       if (method === "tools.fileBatchCapabilities") return { version: 1, supported: options.fileBatches === true } as T;
       if (method === "tools.fileBatchRegister") return { ticket: `ticket:${(params as { toolCallId: string }).toolCallId}` } as T;
       if (["tools.fileBatchSeal", "tools.fileBatchAbandon", "tools.fileBatchClose"].includes(method)) return undefined as T;
+      if (method === "plans.entryAvailable") return { enabled: true } as T;
       if (method === "session.appendMessage") return undefined as T;
       if (method === "project.instructions.resolve") return undefined as T;
       if (method === "tools.abort") {
@@ -132,6 +133,38 @@ return { lines: text.split("\\n").length, blocked, listed, summary: summary.text
 `;
 
 describe("codemode through the session runtime", () => {
+  it("routes each frozen stage independently without elevating a custom inspect script", async () => {
+    const model = await fixtureModel([
+      { call: { id: "inspect", name: "codemode", args: { code: `
+        try { await tools.Write({ path: "bad", content: "bad" }); } catch {}
+        return await tools.Read({ path: "notes.txt" });
+      ` } } },
+      { text: "Inspected" }, { text: "Direct" }, { text: "Legacy" }, { text: "Script" },
+    ]);
+    const fixture = runtimeFixture(model.provider, { codemodeEnabled: true, withControls: true });
+    const source = loadModeDefinitions({ userDocuments: [], composedBuiltins: true }).definitions.find(d => d.id === "agent")!;
+    const work = source.stages[0];
+    fixture.runtime.setMode("review", { ...source, id: "review", source: "user", stages: [
+      { ...work, id: "inspect", permission: "contract", execution: "ptc" },
+      { ...work, id: "direct", execution: "direct" }, work, { ...work, id: "script", execution: "ptc" },
+    ] });
+    const prompt = async (stageId: string) => {
+      await fixture.runtime.prompt({ text: stageId, modeTurn: {
+        runId: "review", stageId, enteredStage: true, origin: "user", input: "Review", artifactPaths: {},
+      } }, `message-${stageId}`, `turn-${stageId}`);
+      return model.requests.at(-1)?.tools?.map(tool => tool.name);
+    };
+    expect((await prompt("inspect"))?.sort()).toEqual(["CompleteStage", "codemode"]);
+    expect(fixture.executed.map(call => call.toolName)).toEqual(["Read"]);
+    const direct = await prompt("direct");
+    expect(direct).toContain("Read");
+    expect(direct).not.toContain("codemode");
+    expect(await prompt("work")).toEqual(expect.arrayContaining(["Read", "codemode"]));
+    const scripted = await prompt("script");
+    expect(scripted).toEqual(expect.arrayContaining(["CompleteStage", "codemode", "ToolSearch"]));
+    for (const name of ["Read", "Write", "Computer", "ScheduledTaskList", "EnterPlanMode"]) expect(scripted).not.toContain(name);
+  });
+
   it.each(["agent", "ptc"] as const)("%s scripts pin plugin and MCP registrations without exposing them", async mode => {
     const model = await fixtureModel([
       { call: { id: "find-plugin", name: "ToolSearch", args: { query: "plugin_alpha" } } },

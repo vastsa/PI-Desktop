@@ -108,10 +108,7 @@ pub(super) async fn handle(
         // session rows, project rows, project memory) atomically in one
         // transaction so a mid-delete failure rolls back cleanly and leaves the
         // group retryable from its original path.
-        let tx = st
-            .db
-            .conn()
-            .unchecked_transaction()
+        let mut tx = crate::mode_runs::SessionDeletion::begin(&st.db)
             .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
 
         let mut group_deleted = false;
@@ -135,9 +132,8 @@ pub(super) async fn handle(
 
         let mut deleted_session_ids = Vec::new();
         for id in &all_session_ids {
-            if st
-                .db
-                .delete_session_row(id)
+            if tx
+                .delete(id, || st.db.delete_session_row(id))
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
             {
                 deleted_session_ids.push(id.clone());

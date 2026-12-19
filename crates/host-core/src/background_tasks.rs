@@ -277,9 +277,9 @@ pub(crate) async fn spawn_background_task_with_continuation(
             "cannot start a background task for a session that no longer exists".into(),
         ));
     }
-    if let Some(turn_id) = source_turn {
-        continuations::authorize_registration(&st, session_id, turn_id)?;
-    }
+    let continuation = source_turn
+        .map(|turn_id| continuations::Continuation::register(&st, session_id, turn_id))
+        .transpose()?;
     let running_here = st.background_tasks.running_count_for(session_id);
     if running_here >= MAX_RUNNING_TASKS_PER_SESSION {
         // Runner dropped here kills its process tree (kill-on-drop / job close).
@@ -312,14 +312,10 @@ pub(crate) async fn spawn_background_task_with_continuation(
         runner,
         on_changed,
     );
-    if let Some(turn_id) = source_turn {
-        st.background_tasks.continuations.insert(
-            task.id.clone(),
-            continuations::Continuation {
-                source_turn_id: turn_id.to_owned(),
-                state: continuations::ContinuationState::Pending,
-            },
-        );
+    if let Some(continuation) = continuation {
+        st.background_tasks
+            .continuations
+            .insert(task.id.clone(), continuation);
     }
     // A start is a state change too. Without this bump the renderer would only
     // learn about the task once it finished, so the running-tasks bar would stay

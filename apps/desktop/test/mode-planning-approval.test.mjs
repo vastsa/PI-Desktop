@@ -5,6 +5,7 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { createSessionSlice } = await import("../src/stores/slices/session-slice.ts");
 const { createEventsSlice } = await import("../src/stores/slices/events-slice.ts");
 const { api } = await import("../src/lib/api.ts");
+const { createModeSelectionLock } = await import("../src/stores/runtime/mode-selection-lock.ts");
 
 function harness(mode, proposal) {
   let state = {
@@ -18,6 +19,7 @@ function harness(mode, proposal) {
     get: () => state,
     set: update => { state = { ...state, ...(typeof update === "function" ? update(state) : update) }; },
     runtime: {
+      modeSelectionLock: createModeSelectionLock(),
       nextPlanSyncGeneration: () => ++generation, planSyncGeneration: () => generation,
       liveSessionTranscripts: new Set(), sessionTranscriptCache: new Map(),
     },

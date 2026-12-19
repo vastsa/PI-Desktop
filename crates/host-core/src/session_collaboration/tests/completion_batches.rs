@@ -337,8 +337,8 @@ fn overflow_starts_an_ordered_batch_without_dropping_an_oversized_report() {
     }
     assert_eq!(pending(&db, &p).len(), 2);
     // The ledger inbox counts executable units, not original receipts.
-    // Two pending batches leave six of the eight ordinary delivery slots.
-    for _ in 0..6 {
+    // Each pending batch occupies one delivery slot, regardless of receipt count.
+    for _ in 2..turn_queue::MAX_QUEUED_TURNS_PER_SESSION {
         task(&db, &w, &p, "plugin");
     }
     assert!(send_record(

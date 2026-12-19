@@ -4,8 +4,8 @@
  * run state machine; this tool hands it the progress note and, optionally, the
  * delay after which the Host may resume the goal on its own, then ends the turn.
  *
- * It is registered only while this turn holds a claim of the builtin Goal mode,
- * so no other mode can park a run through it.
+ * It is offered for builtin legacy Goal claims and eligible work turns of
+ * objective-bound workflows. The Host still verifies the live run claim.
  */
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";

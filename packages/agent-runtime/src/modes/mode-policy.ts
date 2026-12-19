@@ -6,7 +6,15 @@
  * else the builtin mapping. Any id without a definition other than `agent` or `ptc`
  * fails closed to `contract`, the Plan hard deny.
  */
-import { isAgentLikeMode, modeStage, type Mode, type ModeDefinition, type ModePermission, type ModeTurnContext } from "@pi-desktop/shared";
+import { isAgentLikeMode, modeStage, type Mode, type ModeDefinition, type ModePermission, type ModeStage, type ModeTurnContext } from "@pi-desktop/shared";
+
+/** Only the historical simple PTC mode infers execution from the id. */
+export function modeExecution({ modeId, definition, modeTurn }: ModePolicyInput): ModeStage["execution"] {
+  const own = ownModeDefinition(modeId, definition);
+  if (own?.legacyPtc) return "direct";
+  if (own?.composition) return modeTurn ? modeStage(own, modeTurn.stageId)?.execution : undefined;
+  return modeId === "ptc" && !own?.stages.length ? "ptc" : undefined;
+}
 
 export type ModePolicyInput = {
   modeId: Mode;
@@ -34,4 +42,10 @@ export function modePolicyLevel({ modeId, definition, modeTurn }: ModePolicyInpu
  */
 export function offersAgentModeOnlyTools(modeId: Mode): boolean {
   return isAgentLikeMode(modeId);
+}
+
+/** Clarification is an in-turn interaction, not a workspace operation or an approval. */
+export function canClarifyDraft(stage: ModeStage | undefined): boolean {
+  return stage?.permission === "contract" && stage.composition?.output.reply !== undefined
+    && stage.exit.some(gate => gate.kind === "approve");
 }

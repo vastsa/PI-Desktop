@@ -1337,18 +1337,23 @@ pub fn delete(
     // The ownership predicate is the scope's job; the statement must not embed a
     // second copy of it or an `All` delete would match zero rows.
     let changed = if mode == "purge" {
-        match scope {
-            SessionScope::Own => db.conn().execute(
-                "DELETE FROM sessions WHERE id = ?1 AND EXISTS (
+        let mut tx = crate::mode_runs::SessionDeletion::begin(db)?;
+        let deleted = tx.delete(&session_id, || {
+            Ok(match scope {
+                SessionScope::Own => db.conn().execute(
+                    "DELETE FROM sessions WHERE id = ?1 AND EXISTS (
                     SELECT 1 FROM session_import_origins
                     WHERE session_id = ?1 AND plugin_id = ?2
                  )",
-                params![session_id, plugin_id],
-            )?,
-            SessionScope::All => db
-                .conn()
-                .execute("DELETE FROM sessions WHERE id = ?1", params![session_id])?,
-        }
+                    params![session_id, plugin_id],
+                )?,
+                SessionScope::All => db
+                    .conn()
+                    .execute("DELETE FROM sessions WHERE id = ?1", params![session_id])?,
+            } > 0)
+        })?;
+        tx.commit()?;
+        usize::from(deleted)
     } else {
         match scope {
             SessionScope::Own => db.conn().execute(

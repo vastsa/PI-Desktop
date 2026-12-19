@@ -14,6 +14,7 @@ inspectable while still making everyday coding work feel direct.
 | If you want to… | Start with |
 |---|---|
 | See what the app looks like | [Screens](/guide/screenshots) |
+| Write a composed mode | [Mode YAML authoring guide](mode-yaml-authoring.md) |
 | Run recurring local tasks | [Scheduled tasks](/guide/automations) |
 | Batch tool calls in a sandbox | [PTC mode](/guide/ptc) |
 | Add an MCP catalog and its key | [MCP market](/guide/mcp-market) |

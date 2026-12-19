@@ -447,7 +447,8 @@ mod tests {
 
     #[test]
     fn an_old_guard_cannot_remove_the_next_install() {
-        let owner = 1;
+        // The parallel cancellation test probes owners 0 and 1 in the same registry.
+        let owner = 2;
         let id = "demo.hello";
         let old = arm_active_cancel(owner, id, &CancelToken::default());
         let token = CancelToken::default();

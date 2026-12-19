@@ -1,6 +1,7 @@
 import type { RecentModel } from "../lib/recent-models";
 import type { RemoteProjectTarget } from "../lib/remote-project-session";
 import type {
+  ModeInterruptTarget,
   AgentEventEnvelope,
   BrowserState,
   AgentQueueChangedEvent,
@@ -246,6 +247,8 @@ export type AppState = {
   }) => Promise<void>;
   forkSession: (id: string) => Promise<void>;
   forkAssistantMessage: (messageId: string) => Promise<void>;
+  /** Proposed Composer input mode until the Host confirms the setting. */
+  pendingSessionModes: Partial<Record<string, Mode>>;
   configureActiveSession: (config: {
     mode: Mode;
     providerId?: string;
@@ -253,7 +256,7 @@ export type AppState = {
     thinkingLevel: SessionThinkingLevel;
     permissionMode?: PermissionMode;
     fastMode?: boolean;
-  }, targetSessionId?: string | null) => Promise<void>;
+  }, targetOrOptions?: string | null | { confirmMode?: boolean }) => Promise<void>;
   /** Returns true once accepted unless concurrent smart Stop restores it. */
   sendPrompt: (
     content: string,
@@ -298,7 +301,7 @@ export type AppState = {
     messageId: string,
     snapshotId: string,
   ) => Promise<ReviewRollbackResult | null>;
-  abort: () => Promise<void>;
+  abort: (modeInterrupt?: ModeInterruptTarget) => Promise<void>;
   openProject: (options?: { remoteHostKey?: string }) => Promise<void>;
   closeProjectDialog: () => void;
   createProjectFromRemote: (input: {

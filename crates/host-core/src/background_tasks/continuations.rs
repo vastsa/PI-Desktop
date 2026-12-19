@@ -17,7 +17,132 @@ pub enum ContinuationState {
 #[derive(Debug)]
 pub struct Continuation {
     pub source_turn_id: String,
+    source_run_id: Option<String>,
     pub state: ContinuationState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Readiness {
+    Pending,
+    Busy,
+    Revoked,
+    Ready,
+}
+
+impl Continuation {
+    pub(super) fn register(
+        st: &AppState,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<Self, (String, String)> {
+        authorize_registration(st, session_id, turn_id)?;
+        let internal = |e: rusqlite::Error| ("INTERNAL".to_owned(), e.to_string());
+        // A handoff can leave two historical links for one turn. Pin its owner
+        // now so a later handoff cannot transfer an already registered intent.
+        let mut statement = st
+            .db
+            .conn()
+            .prepare_cached(
+                "SELECT r.id, r.active_turn_id IS ?2 AS owns_turn
+             FROM mode_workflow_turns t JOIN mode_runs r ON r.id=t.run_id
+             WHERE r.session_id=?1 AND t.turn_id=?2 ORDER BY owns_turn DESC LIMIT 2",
+            )
+            .map_err(internal)?;
+        let mut rows = statement
+            .query(rusqlite::params![session_id, turn_id])
+            .map_err(internal)?;
+        let source_run_id = if let Some(row) = rows.next().map_err(internal)? {
+            let id = row.get(0).map_err(internal)?;
+            let owns_turn: bool = row.get(1).map_err(internal)?;
+            if let Some(other) = rows.next().map_err(internal)? {
+                let other_owns_turn: bool = other.get(1).map_err(internal)?;
+                if !owns_turn || other_owns_turn {
+                    return Err((
+                        "PERMISSION_DENIED".into(),
+                        "The originating workflow is ambiguous; use TaskWait instead".into(),
+                    ));
+                }
+            }
+            Some(id)
+        } else {
+            None
+        };
+        Ok(Self {
+            source_turn_id: turn_id.into(),
+            source_run_id,
+            state: ContinuationState::Pending,
+        })
+    }
+
+    pub(crate) fn readiness(
+        &self,
+        st: &AppState,
+        task: &BackgroundTask,
+        destination_turn: Option<&str>,
+    ) -> Result<Readiness, String> {
+        let internal = |e: rusqlite::Error| e.to_string();
+        let session_id = &task.session_id;
+        let status = turn_status(st, session_id, &self.source_turn_id)?;
+        if *task.stop.borrow()
+            || status
+                .as_deref()
+                .is_none_or(|status| matches!(status, "aborted" | "error"))
+            || !agent_session(st, session_id)?
+        {
+            return Ok(Readiness::Revoked);
+        }
+        if let Some(run_id) = &self.source_run_id {
+            let source_run: Option<(String, bool, bool)> = st
+                .db
+                .conn()
+                .query_row(
+                    "SELECT r.state, r.active_turn_id IS NOT NULL, r.last_error IS NOT NULL
+                 FROM mode_workflow_turns t JOIN mode_runs r ON r.id=t.run_id
+                 WHERE r.session_id=?1 AND t.turn_id=?2 AND r.id=?3",
+                    rusqlite::params![session_id, self.source_turn_id, run_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()
+                .map_err(internal)?;
+            match source_run
+                .as_ref()
+                .map(|(state, active, failed)| (state.as_str(), *active, *failed))
+            {
+                Some(("finished", false, false)) => {}
+                Some(("running", _, _) | ("finished", true, false)) => {
+                    return Ok(Readiness::Busy);
+                }
+                _ => return Ok(Readiness::Revoked),
+            }
+        }
+        // Desktop may already have a claim on the destination turn. Only a
+        // fresh Agent run for that exact turn can be the independent receipt.
+        let busy: bool = st.db.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND status='running' AND id IS NOT ?2)
+                 OR EXISTS(SELECT 1 FROM mode_runs r WHERE r.session_id=?1
+                   AND (r.state='running' OR r.active_turn_id IS NOT NULL)
+                   AND NOT (r.state='running' AND r.mode_id='agent' AND r.active_turn_id IS ?2
+                            AND EXISTS(SELECT 1 FROM mode_workflow_turns WHERE run_id=r.id AND turn_id=?2)
+                            AND NOT EXISTS(SELECT 1 FROM mode_workflow_turns WHERE run_id=r.id AND turn_id<>?2)))",
+            rusqlite::params![session_id, destination_turn],
+            |row| row.get(0),
+        ).map_err(internal)?;
+        if busy {
+            return Ok(Readiness::Busy);
+        }
+        if crate::sessions::tool_policy(&st.db, session_id).map_err(|e| e.to_string())?
+            != Some(crate::sessions::ToolPolicy::Agent)
+        {
+            return Ok(Readiness::Revoked);
+        }
+        Ok(
+            if status.as_deref() == Some("completed") && task.settled.borrow().is_some() {
+                Readiness::Ready
+            } else {
+                Readiness::Pending
+            },
+        )
+    }
 }
 
 pub fn enabled(st: &AppState) -> Result<bool, String> {

@@ -58,6 +58,7 @@ async function promptFixture({ enabled = true, mode = "agent", failClaim = false
   const host = { async call(method, params) {
     if (method === "settings.get") return { backgroundJobContinuationEnabled: enabled };
     if (method === "session.get") return { session: { id: "s", mode, messages: [] } };
+    if (method === "modes.get") return { run: null };
     if (method === "session.beginTurn") return { turnId: "next" };
     if (method === "backgroundContinuations.claim") { if (failClaim) throw new Error("revoked before dispatch"); return { job: { kind: "bash", id: "j" }, state: "exited", exitCode: 1, stderr: "assertion failed" }; }
     if (method === "backgroundContinuations.fail") return {};
@@ -67,7 +68,7 @@ async function promptFixture({ enabled = true, mode = "agent", failClaim = false
   const sidecar = { setProjectInstructionRoot() {}, async call(method, params) { assert.equal(method, "agent.prompt"); prompts.push(params); return { accepted: true, turnId: "next" }; } };
   registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
-    modeRuns: { definitionForPrompt: async () => undefined, prepareTurn: async () => undefined },
+    modeRuns: { assertEnabled: async () => {}, definitionForPrompt: async () => undefined, prepareTurn: async () => undefined },
     getHost: () => host, getSidecar: () => sidecar, getAgentHostBridge: () => null,
     logger: { app() {} }, persistenceOutbox: {}, dataDir: "/unused-no-attachments",
     activeTurns: new Map(), activeTurnUsages: new Map(), completionNoticeTurns: new Set(),

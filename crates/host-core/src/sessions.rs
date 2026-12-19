@@ -2132,16 +2132,15 @@ pub fn configure_session_with_mode_snapshot(
 }
 
 pub fn delete_session(db: &Database, id: &str) -> Result<bool> {
-    let n = db
-        .conn()
-        .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
-        .execute(params![id])?;
-    if n > 0 {
+    let mut tx = crate::mode_runs::SessionDeletion::begin(db)?;
+    let deleted = tx.delete(id, || db.delete_session_row(id))?;
+    tx.commit()?;
+    if deleted {
         // Here rather than in the RPC handler so every deletion path (UI,
         // failed scheduled-run cleanup) also drops the transcript files.
         transcripts::remove_session_files(db.data_dir(), id);
     }
-    Ok(n > 0)
+    Ok(deleted)
 }
 
 pub fn normalize_session_title(title: &str) -> Result<String> {
@@ -3012,6 +3011,7 @@ fn dropped_revision_roots(
 /// Rewrite a session's whole transcript from `messages`, leaving every
 /// regenerate family the rewrite would drop stored in full.
 pub fn replace_messages(db: &Database, session_id: &str, messages: &[UiMessage]) -> Result<()> {
+    history_mutations::gate_workflow_history_mutation(db, session_id)?;
     rewrite_transcript(db, session_id, messages, &[])
 }
 
@@ -3117,6 +3117,7 @@ pub fn truncate_from(
     from_message_id: Option<&str>,
     truncate_before: Option<i64>,
 ) -> Result<TruncateFromResult> {
+    history_mutations::gate_workflow_history_mutation(db, session_id)?;
     let Some(detail) = get_session(db, session_id)? else {
         return Err(anyhow!("NOT_FOUND: session not found"));
     };
@@ -3337,6 +3338,7 @@ pub fn save_message_revision(
     messages: &[UiMessage],
     make_active: bool,
 ) -> Result<MessageRevisionSummary> {
+    history_mutations::gate_workflow_history_mutation(db, session_id)?;
     if root_user_id.trim().is_empty() {
         return Err(anyhow!("rootUserId required"));
     }
@@ -3442,6 +3444,7 @@ pub fn refresh_message_revision(
     revision_index: i64,
     messages: &[UiMessage],
 ) -> Result<MessageRevisionSummary> {
+    history_mutations::gate_workflow_history_mutation(db, session_id)?;
     if messages.is_empty() {
         return Err(anyhow!("messages required"));
     }
@@ -3836,6 +3839,7 @@ fn activate_message_revision_with_prefix(
     revision_index: i64,
     prefix: Option<&[UiMessage]>,
 ) -> Result<Vec<UiMessage>> {
+    history_mutations::gate_workflow_history_mutation(db, session_id)?;
     let session_created = session_created_at(db, session_id)?;
     {
         let conn = db.conn();

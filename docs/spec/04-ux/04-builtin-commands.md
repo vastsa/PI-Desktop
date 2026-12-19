@@ -52,9 +52,8 @@ builtin command contracts.
 - Mode commands use the same active-session configuration path as the Composer
   Agent/PTC/Plan/Goal chip. They update an idle session immediately. With no active
   session, they update the persisted default for the next session. Commands
-  never reconfigure a running turn or pending approval. A switch into or out
-  of PTC during a turn fails locally: tell the user to stop or wait, retain
-  the entire slash draft and do not enqueue its body or the mode change.
+  never reconfigure a running turn or pending approval. A PTC switch during
+  a turn selects the mode for subsequent input, following normal queue rules.
 - `Toggle Fast mode` flips the session's persisted `fastMode` through the same
   configuration path (ADR 0334). With no active session it records the switch on
   the new-task draft, and the created session starts with it. The selected

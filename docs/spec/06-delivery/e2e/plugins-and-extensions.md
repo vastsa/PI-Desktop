@@ -1209,9 +1209,8 @@ window; opening a normal panel afterward must still work.
     relevance first. Escape and focus loss hide it without closing the main
     application.
   - No running turn observes the staged mode/model/thinking/permission change,
-    and a second prompt cannot be sent concurrently. Switching into or out of
-    PTC requires an idle session. The rejected command neither writes PTC to
-    the session nor replaces the staged choice (E2E-088).
+    and a second prompt cannot be sent concurrently. A PTC selection applies
+    only to subsequent input (E2E-088).
   - Changing Thinking during a stream keeps the selected model's enabled levels
     visible. The submenu never collapses to Off-only, including for unpinned
     sessions that inherit the app default model.

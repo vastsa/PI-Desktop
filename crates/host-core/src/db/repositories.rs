@@ -152,7 +152,9 @@ impl Database {
                 super::completion_report_migration::initialize(&tx)?;
                 super::turn_permission_ceiling_migration::initialize(&tx)?;
                 super::session_collaboration_migration::initialize_batches(&tx)?;
-                tx.execute_batch(super::SESSION_GOAL_SCHEMA)?;
+                super::mode_goal_schema_migration::initialize(&tx)?;
+                super::mode_stage_usage_migration::initialize(&tx)?;
+                super::mode_nested_migration::initialize(&tx)?;
                 tx.execute_batch(super::context_strategy_migration::SCHEMA)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
@@ -223,7 +225,7 @@ impl Database {
             26 => {
                 migrate_v26_to_v27(&conn, path)?;
             }
-            27..=39 => {}
+            27..=44 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -324,14 +326,8 @@ impl Database {
             super::session_collaboration_migration::migrate_batches(&conn, path)?;
         }
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (36..=37).contains(&version) {
-            super::session_goal_migration::migrate(&conn, path)?;
-        }
-        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 38 {
-            super::context_strategy_migration::migrate(&conn, path)?;
-        }
-        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 39 {
-            super::ptc_migration::migrate(&conn, path)?;
+        if (36..=44).contains(&version) {
+            super::mode_goal_schema_migration::migrate(&conn, path, version)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;

@@ -211,13 +211,25 @@ export function createSessionCoordination({
   const planSubmissionTurnKey = (sessionId: string, turnId: string) =>
     sessionId + ":" + turnId;
 
-  function waitForTurnSettlement(sessionId: string, turnId: string): Promise<void> {
-    if (activeTurns.get(sessionId) !== turnId) return Promise.resolve();
+  function waitForTurnSettlement(sessionId: string, turnId: string, signal?: AbortSignal): Promise<void> {
     const key = planSubmissionTurnKey(sessionId, turnId);
+    // Main drops activeTurns before mode accounting completes. Join the finalizer
+    // during that window rather than racing the previous modes.settleTurn.
+    const finalizing = turnFinalizations.get(key);
+    if (finalizing) return finalizing;
+    if (activeTurns.get(sessionId) !== turnId) return Promise.resolve();
     return new Promise((resolve) => {
       const waiters = turnSettlements.get(key) ?? new Set<() => void>();
-      waiters.add(resolve);
+      const done = () => {
+        signal?.removeEventListener("abort", done);
+        waiters.delete(done);
+        if (!waiters.size && turnSettlements.get(key) === waiters) turnSettlements.delete(key);
+        resolve();
+      };
+      waiters.add(done);
       turnSettlements.set(key, waiters);
+      signal?.addEventListener("abort", done, { once: true });
+      if (signal?.aborted) done();
     });
   }
 
@@ -372,6 +384,12 @@ export function createSessionCoordination({
     activeToolCallKey,
     planSubmissionTurnKey,
     waitForTurnSettlement,
+    async waitForSessionFinalization(sessionId: string): Promise<void> {
+      const prefix = sessionId.trim() + ":";
+      for (const [key, record] of turnFinalizations) {
+        if (key.startsWith(prefix)) await record;
+      }
+    },
     shouldCreateTaskNotification,
     isActiveTurn,
     lockAbortReason,

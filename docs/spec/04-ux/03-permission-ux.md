@@ -25,14 +25,11 @@ permission checks; approving a tool does not approve the program.
 Plan is not strictly read-only: Bash can mutate
 workspace or scratch state under Auto. Auto cannot remove Plan's hard denies.
 
-Goal shows a disabled Auto label. The Host checks the current stage and the
-session permission, not the label. The shipped `work` stage uses Agent
-policy; a contract stage retains Plan restrictions. See the
-[Host policy matrix](../03-runtime/03-tools-and-permissions.md) and
-[mode definitions](../../adr/mode-definitions.md).
-
-Decision sources: D003/D189/D190/D195 (ADR 0057), D694 and
-[PTC mode](../../adr/ptc-mode.md).
+Plan and Goal show the effective session permission in the Composer, resolving
+`inherit` through the global setting. Selecting Goal does not select Auto.
+Choosing Auto in the permission menu sets this session's preference only;
+it does not override the Host's tool policy, stage restrictions, or turn ceiling.
+PTC uses the same session permission and checks each nested call separately.
 
 ## 3. Decision types
 

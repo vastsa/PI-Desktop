@@ -24,6 +24,7 @@ import { mountSuggestionControls } from "../chat/composer/plugins/suggestion-con
 import { usePluginBrowseState } from "../plugins/browse-state";
 import { subscribeRemoteInteractions } from "../../lib/remote-interactions";
 import { startModesSync } from "../modes/modes-sync";
+import { useModesStore } from "../modes/modes-store";
 import { startGoalsSync } from "../goals/goals-sync";
 import { playNotificationChime } from "../../lib/notification-sound";
 import {
@@ -685,6 +686,13 @@ export function useAppShellRuntime() {
   // Mode catalog (Electron main) and run pushes (host-core) for the picker,
   // the run status bar and Settings → Modes (ADR mode-definitions).
   useEffect(() => startModesSync(), []);
+  const pendingOverride = useModesStore(state => state.catalog?.modes.some(entry => entry.override?.notice));
+  const overrideNotified = useRef(false);
+  useEffect(() => {
+    if (!ready || !pendingOverride || overrideNotified.current) return;
+    overrideNotified.current = true;
+    showToast(t("modes.override.startup"));
+  }, [pendingOverride, ready, showToast, t]);
 
   // The session's durable goal (issue #1995) is pushed by host-core; the
   // composer's goal bar follows it for whichever session is on screen.
@@ -707,7 +715,11 @@ export function useAppShellRuntime() {
       useAppStore.getState().applyTodosChanged(snapshot),
     );
     // Host-pushed toasts (plugin runtime etc.) are informational.
-    const offToast = api.onToast((message) => showToast(message));
+    const offToast = api.onToast((message) => {
+      if (typeof message === "string") showToast(message);
+      else if (message.exhausted) showToast(t("modes.run.continuationExhausted", message), { variant: "error", duration: 8_000 });
+      else showToast(t("modes.run.queueModeUnavailable", message), { variant: "warning", duration: 8_000 });
+    });
     const offNotificationSound = api.onNotificationSound(playNotificationChime);
     // The first plaintext hop to an endpoint the user typed. The shell owns the
     // wording, and recording `insecureNoticeAcknowledged` keeps it to once; a

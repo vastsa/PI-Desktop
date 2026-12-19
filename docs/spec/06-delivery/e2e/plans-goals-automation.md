@@ -3,6 +3,130 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Plan mode, goals, user-defined modes, and scheduled tasks.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-MODE-goal-acceptance
+
+- **Preconditions**: Use a new composed Goal and a populated schema-39 upgrade fixture.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Data storage](../../03-runtime/04-data-storage.md).
+- **Acceptance criterion**: C / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — Host state and migration tests; check the Details layout in Desktop.
+- **Expected**: Only the initial live claim may initialize criteria. User edits survive reopening and upgrades do not reopen initialization.
+- **Steps**: Run `cargo test -p host-core --locked goal_acceptance`, then check editing and upgrade behavior in Desktop.
+
+1. Open a composed Goal. Edit opens only the editor; Details opens a read-only panel with literal criteria and both budget limits on one row.
+2. Verify that the first live claim can initialize criteria once. Edit and save acceptance text, reopen Details, and read back the new text. Verify that a duplicate or later initialization cannot overwrite it.
+3. Upgrade a populated schema-39 database. Existing objectives remain intact and are not granted a new model initialization window.
+
+## E2E-MODE-output-recovery
+
+- **Preconditions**: Use an isolated writable workspace with hard links and a fresh Host database.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Data storage](../../03-runtime/04-data-storage.md).
+- **Acceptance criterion**: D / F / Quality
+- **Milestone**: M6+
+- **Status**: Automated — Rust Host subprocess and restart tests; not a power-loss simulation.
+- **Expected**: Rollback frees revision 1 for retry. A committed revision survives cleanup; ambiguous edits and offline workspaces retain recovery state.
+- **Steps**: Run `cargo test -p host-core --locked publication_tests`. The suite exercises these cases:
+  1. Exit after publishing only the working file, then repeat with revision 1 also published. Reopen before retrying and check that prior bytes or absence are restored and revision 1 can be submitted again.
+  2. Exit after commit but before cleanup. Edit the working file, reopen twice and check that the new revision and user edits survive.
+  3. Take the workspace offline, run another workflow and restore access. Separately edit or replace an uncommitted file and verify that recovery preserves it and its backup.
+  4. Move the output directory after interruption. Check the recovery hint, restore the directory and retry without losing the original intent.
+  5. Permanently delete a session after an interrupted publication. Check that only its registered temporary and backup files disappear, without a prompt. Repeat offline and reopen after reconnecting. Check that user edits, unrelated files and other sessions survive, and a failed delete leaves recovery intact.
+
+## E2E-MODE-composed-handoff
+
+- **Preconditions**: Prepare a paused Goal in a schema-37 fixture, a current Goal and a manual-start Plan recipe.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Data storage](../../03-runtime/04-data-storage.md).
+- **Acceptance criterion**: C / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — Host handoff and migration tests plus the Electron queue suite; inspect the picker and overlay layout manually.
+- **Expected**: Runs retain separate identities and budgets. Only one turn can execute, and approval does not replace a required Start.
+- **Steps**: Run `cargo test -p host-core --locked handoff_tests` and `node scripts/e2e-composed-plan-queue.mjs`, then check the following transitions.
+
+1. Open an existing schema-37 database with a paused Goal. Upgrade with a backup and verify that its ID, objective, completed rounds and token count survive reopening.
+2. With Goal running, open the picker. Verify one ordinary Plan entry and no timed handoff actions. Selecting Plan must leave the active Goal turn and revision unchanged. Explicitly pause Goal before starting an independent Plan. Show both progress panels only if their respective recipes enable them.
+3. For a legacy parked Goal/Plan pair, verify the existing explicit resume behavior. For a new nested pair, refuse a parent claim while its child is executing. A manually paused parent remains paused after child completion.
+4. For a custom Plan recipe with `approval: manual`, approve the last budgeted draft. Increasing the run budget must not start work or change the approved revision; a separate Start is still required. Abandoning implementation must preserve the transcript.
+5. While Goal runs, enqueue staged `aaa`, then attempt another staged send. Expect a notice, unchanged draft and one staged entry. Change the picker before dispatch. Verify that the original Goal yields to `aaa` after settlement. Repeat with a custom parent and a self-transition.
+6. During `aaa`, reject another staged send, but allow a single-stage recipe between its turns. Check separate claims and counters, then automatic return to the same Goal only on normal completion. Stop or fail the child and verify there is no automatic return. Restart with pending work: retain IDs, input and order without replay.
+7. Queue ten mixed entries in session A. Refuse entry eleven without losing the draft. Session B remains independent. Removing the queued staged entry releases its reservation.
+8. Lose the abort acknowledgement during explicit resume. Verify one continuation after confirmed settlement. Fail or hang interruption instead: verify bounded retries, a silent stop by revision and one queue-head dispatch after old ownership ends. A late reply cannot resume or stop newer work.
+
+## E2E-MODE-composed-plan-queue
+
+- **Preconditions**: Build Desktop, Host and Sidecar. Use isolated sessions, a loopback provider and a Plan with a manual-start variant.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Host RPC](../../03-runtime/06-host-rpc-protocol.md).
+- **Acceptance criterion**: C / E / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — Electron queue suite, renderer interaction tests and Sidecar lifecycle tests cover separate boundaries.
+- **Expected**: A queued reply cannot bypass approval or Start, spend the parent budget or run twice. A failed reset blocks only the affected session.
+- **Steps**: Exercise each queue boundary in a separate run. Use the Electron command below for end-to-end dispatch.
+
+- Ask a clarifying question in a live Plan draft. Verify that the answer
+  stays in the original turn and only submission creates an approval card.
+  An ordinary reply without submission waits. Reject four revisions, then
+  approve the fifth and verify implementation. In a separate run reject the
+  fifth and verify no sixth draft is scheduled. Custom limits remain editable.
+- Queue a transcript rewrite behind a session operation and replace the Sidecar.
+  Only the current owner may be invalidated. A failed disposal after commit must
+  never replay old events. Retry before reuse; failed retries block only that
+  session, and a late disposal cannot evict a replacement.
+
+- In a new custom workflow, finish the drafting model turn and verify its round
+  stays at zero while approval is pending, even though token usage has settled.
+  Select Agent, Plan, Goal, and another custom mode, and verify ordinary sends
+  queue and Send now warns without promoting an input. Do not start another
+  model turn or change the exact decision. Approve or reject to resolve the
+  branch and count exactly one round. A required manual Start keeps the input
+  queued and must not count that round again. Repeat with an approval stage
+  whose destination is terminal, and verify a pause/reopen never counts an
+  uncompleted round.
+
+- During approval and manual Start, attempt edit, regeneration, deletion and version switching. Check that history and decision revision survive. Fail or stop an interlude and verify only an explicit Start continues the approved revision. Disable a queued mode and check one notice and exactly one delivery of the next eligible message.
+- Delay mode selection in A, switch to B and verify independent selection and dispatch. Fail selection in A and retain its draft. Deliver a late background result for A while a different run is paused and verify no unrelated wakeup. Restart interrupted work and verify old timers cannot resume it.
+- Attempt first save with an existing ID, then save a bundle with an unreadable file. Verify the error identifies the conflict or file and existing bytes are unchanged.
+
+- Run `node scripts/e2e-composed-plan-queue.mjs` after building Desktop and Host. It uses the loopback provider and isolated Desktop, Host, and sidecar.
+- Queue an ordinary message during a busy Agent turn. Verify queue admission, dispatch after settlement, and one persisted user row.
+- After approval, fail launch preparation before `session.beginTurn`. Check
+  the initial attempt and retries at cumulative 1, 4 and 9 seconds with
+  `node --test apps/desktop/test/mode-continuation-retry.test.mjs`. Verify a
+  temporary failure starts the approved stage once. On exhaustion, observe
+  one stop, one error notice and delivery of the next queued item without
+  charging extra rounds or tokens. Repeat with a live interlude, a manual
+  pause, a replaced owner and an uncertain dispatch; none may be retried
+  or stopped by the old timer.
+- Queue during Plan draft. Before approval (and before a required Start), verify the queue is unchanged and the destination has not claimed a turn. Then verify that a bound reply uses its own tools and budget, not the parent’s. Approval continues to the exact approved implementation; rejection returns to draft with feedback and requires approval of the new revision. Test a stale Start revision and a decision with an empty queue.
+
+## E2E-MODE-default-recipes-and-prompt-declarations
+
+- **Preconditions**: Use the shipped recipes, a fresh editable Plan starter and the Delivery fixture in an isolated profile.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Host RPC](../../03-runtime/06-host-rpc-protocol.md).
+- **Acceptance criterion**: C / E / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — Settings renderer tests and loopback Sidecar tests; verify focus and modal dismissal in Desktop.
+- **Expected**: Only the approved revision reaches implementation. Evidence checks reject incomplete structure, and unassigned prompt fields survive a save without changing stage bindings.
+- **Steps**: Test revision binding and evidence checks before editing a fresh starter in Settings.
+
+- With the shipped Plan or a fresh Plan starter, reject revision 1 and approve
+  revision 2. A stale approval fails, and approval of revision 2 schedules work
+  against those exact bytes without a Start card. The custom Delivery fixture
+  still requires an explicit, revision-bound Start.
+- Complete the default Goal with `Objective`, `Acceptance criteria`, and `Evidence`
+  headings, a nonempty acceptance list, and a substantive evidence line per
+  criterion. Verify the retry branch for a headings-only submission, an empty
+  acceptance list, or too few evidence lines. Verify English descriptions for
+  shipped recipes and a fresh Plan starter in Settings.
+- In a new Plan's **Mode prompts** tab, add a named field without choosing a
+  stage. Save and reopen it. The declaration survives while both stage prompt
+  lists remain unchanged. Use `mode-definitions-user-path` for the real editor
+  and `e2e-mode-composition-sidecar.mjs` for Host and Runtime settlement.
+- Change a saved mode without saving it and return to the catalog. The themed
+  confirmation appears above Settings with **Cancel** focused. Cancel or press
+  Escape, then continue typing in the same draft. Confirm on the next attempt:
+  the catalog opens without saving the changes. For a dirty copy, only confirm
+  dispatches a copy of the saved bundle. Close Settings and type in the chat
+  composer. No native confirmation or inactive modal remains.
+
 ## E2E-MODE-bundle-team-and-skills
 
 1. In an isolated modes directory, create two YAML modes with the same role
@@ -13,6 +137,16 @@
 3. Duplicate a mode, remove its original and reload. The copy keeps its relative
    references and the original's unmanaged files are untouched. A broken YAML
    manifest reports its error without activating a neighboring `mode.md`.
+   Run `node --test apps/desktop/test/mode-bundle-recovery.test.mjs` in an
+   isolated environment. Interrupt an update and a removal with a legacy
+   shadow and an unrelated file present. Reopen the catalog: a pending change
+   restores the previous managed files, a settled change stays applied, and
+   the unrelated file is unchanged. Edit a managed file before recovery and
+   verify the catalog reports a conflict instead of overwriting that edit.
+   Interrupt a duplicate during file publication and immediately before the
+   final directory rename. Reopen and retry the same name without manual
+   cleanup. After the rename, reopening must keep the entire copy. Verify
+   unrelated directories, concurrent user files and the source stay intact.
 4. From Agent and from a bundle, delegate a multiline expert request with a path
    restriction, append an instruction while running, then cancel. Verify the
    original request, separate coordinator context, write boundary and delivery
@@ -26,6 +160,7 @@
    Remove an active run whose return mode is a YAML mode. The running turn
    releases its run context and applies the return mode's execution definition;
    the Host retains the full return-mode snapshot, including bundle metadata.
+   In the Modes list, switch off Plan and one custom mode. Both disappear from chat choices; Agent remains selectable. Reopen Settings and re-enable only Plan; the custom switch remains off. A stale send targeting the disabled mode must be rejected before replacing history or starting a run.
 7. In Settings → Modes, open an item from the built-in or custom group. The
    detail replaces the catalog. Definition, Prompt, Subagents and Skills
    switch the working pane without clearing the draft. Open a role; its
@@ -718,6 +853,13 @@ with `PI_SCRATCH_DIR` set to an isolated test directory. No model API is called.
 6. Execute the exact command through `tools.execute`; consume the Host-recorded
    result and observe finished, no open run, and session mode Agent.
 
+In Settings → Modes, check that builtin and custom enable switches sit to the
+right of their row content. A truncated switch file must show a read error and block selection until explicitly repaired. Toggle a custom mode without opening its editor.
+Verify that the Staged badge appears for builtin Plan and a two-stage custom
+mode, not for builtin Agent or Goal, a single-stage mode, or a definition with
+an empty or absent `stages` field. The `mode-definitions-user-path` Electron
+test covers the catalog and switch interaction.
+
 Companion tests: `mode_runs::*` and `rpc::modes_rpc::tests::*` cover migration,
 recovery, CAS, budget and permission caps; desktop `mode-definitions-user-path`,
 `mode-definitions-renderer` and `mode-runs-main` cover source editing, selection,
@@ -748,7 +890,9 @@ compaction injection.
   with exactly one ASCII space after each number, including `0 s`, in both
   languages. Resume/Pause/Edit/Remove are icon-only with localized accessible
   names; native clicks still resume/pause, open/cancel editing and arm/cancel
-  removal. Stop retains its text and confirmation. Timer lifecycle is unchanged.
+  removal. An ordinary composed run without Goal progress has no control bar.
+  With Todo and background enabled, both artifact review and manual start appear
+  above the task dock only while pending; resolving the decision preserves the task list.
   It never attaches to the user's app.
 - Rust elapsed tests cover all frozen states, deterministic clock rollback,
   pause/resume, duplicate settlement, offline recovery and populated v29 upgrade.
@@ -874,7 +1018,44 @@ plan-history fixture proves renderer routing and fallback only. Request/store
 and IPC contract tests additionally cover proposal restoration, late receipts,
 invalid identity metadata and absent-plugin fallback.
 
+## E2E-MODE-builtin-source-selection
+
+- **Preconditions**: Prepare isolated profiles with and without a legacy two-round Goal override and a built Desktop, Host and Sidecar.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Host RPC](../../03-runtime/06-host-rpc-protocol.md).
+- **Acceptance criterion**: C / E / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — Host, IPC, renderer and runtime tests; compare the two Desktop layouts manually.
+- **Expected**: One definition is active per ID. Switching affects new runs only, preserves legacy bytes and never authorizes stale tools.
+- **Steps**: Switch from the legacy definition to the shipped recipe and back. Verify the following boundaries separately.
+
+- **Host and coordinator**: run `node scripts/e2e-builtin-overrides.mjs` with an
+  isolated scratch root and candidate Host. Check one catalog entry, a two-round
+  legacy Goal, a fresh 20-round shipped Goal, then the restored two-round limit.
+  Neither switch rewrites a live snapshot or the file. A waiting composed Plan
+  keeps its claim path. A versioned Agent cannot replace the shipped definition.
+- **Desktop**: run `node scripts/e2e-composed-plan-queue.mjs` with the binaries
+  described below. Verify the localized startup toast, the same round trip over
+  IPC, refusal of writes to the shipped recipe, and unchanged legacy bytes.
+  Run `mode-definitions-user-path.test.mjs` for Settings, including Compare,
+  confirmation, restoration, invalid legacy files and no reminder on clean profiles.
+  `builtin-source-selection.test.mjs` covers stale fingerprints and disabled IDs.
+- **Cold-start tool restoration**: in the fixed-declaration runtime fixture,
+  activate one deferred tool and leave a second inactive. Restart with the same
+  Plan availability, using both full history and a checkpoint. Only the first
+  tool may execute. Repeat with Plan unavailable throughout, then change its
+  availability across restart and verify that the old activation no longer
+  admits a call. See `fixed-tool-runtime.test.ts` and
+  `system-transcript-runtime.test.ts` in `packages/agent-runtime/src`.
+- **Visual comparison**: in isolated profiles with the same legacy Goal and
+  checklist, submit a Plan for review. At 1280 × 840 compare Settings → Modes,
+  pending approval and the expanded TaskDock. At 780 × 820 check that approval,
+  rejection, the checklist and Composer controls remain reachable. In the new
+  build also compare the two Goal limits before switching.
+
 ## E2E-MODE-agent-prompt-override
+
+This fixture explicitly uses the **legacy** catalog. It does not authorize
+editing a shipped composed recipe in Desktop.
 
 - **Preconditions**: An isolated Host session in Agent mode, a temporary mode
   catalog, the production Node sidecar, and a deterministic HTTP/SSE model
@@ -899,3 +1080,88 @@ invalid identity metadata and absent-plugin fallback.
   real production sidecar, isolated Host, and loopback-only HTTP fixture; runtime
   positive/negative parsing and desktop catalog/coordinator coverage are also
   automated.
+
+## E2E-MODE-COMPOSITION
+
+- **Preconditions**: Build JavaScript packages and the candidate Host. Use a test-only agents directory and separate scratch data for each run.
+- **Specs linked**: [Mode composition](../../03-runtime/mode-composition.md), [Host RPC](../../03-runtime/06-host-rpc-protocol.md).
+- **Acceptance criterion**: C / E / F / Quality
+- **Milestone**: M6+
+- **Status**: Partially automated — catalog and Host, loopback Sidecar, renderer and Electron suites below; verify visual authoring behavior separately.
+
+- **Command**: Build the JavaScript dependencies and current Host. Set
+  `PI_SCRATCH_DIR`, `PI_DESKTOP_HOST_BIN` and a test-only `PI_DESKTOP_AGENTS_DIR`,
+  then run `node scripts/e2e-mode-composition.mjs`. No model is used.
+- **Steps**: Save, copy, reopen and start Agent, Plan, Goal, read-only review,
+  and approved delivery recipes through the real catalog and Host. Reject plan r1 with feedback;
+  verify the revision claim receives r1 and the feedback, then preview, approve,
+  and start r2. Fail one evidence gate, continue, and complete
+  it. Run the read-only review to its limit. In the delivery recipe, reject r1,
+  approve r2, confirm start on r2, and submit insufficient proof. Retry and
+  finish the same run without replaying approval.
+- **Expected**: Agent finishes in one turn; inspect denies writes; approval
+  and explicit start are separate and bind the same immutable revision. A
+  missing or wrong revision cannot start approved work. Retries use new turn
+  IDs in the same run; both delivery claims see the exact bytes of r2. Usage,
+  budgets and declared handoffs survive stage transitions.
+- **Companion contract tests**: A normal round without a submission can repeat or take its configured onUnmet branch without approving an artifact. A failed submission takes onUnmet, not repeat. Both token and turn exhaustion prevent another automatic claim. Verify that Plan can reply before submitting revision one and that Goal's handoff reminder appears only on a turn with granted history.
+  New definitions that specify both on the same stage fail validation. Ending a run or waiting
+  for manual start on the unmet branch does not publish a success reply.
+- **Settings and skill scope:** Type new keys into the prompt and guidance arrays, fill their fields,
+  save and reopen. Verify an invalid reference has a red diagnostic under the YAML and is not persisted.
+  In two isolated projects, exercise the model-facing Skill loader with global-only, project-only and
+  mode-only skills. The mode folder does not filter the global catalog or authorize other projects.
+- **Offline Sidecar E2E**: Run `pnpm --filter @pi-desktop/agent-runtime bundle`,
+  then `node scripts/e2e-mode-composition-sidecar.mjs` with `PI_SCRATCH_DIR` and
+  `PI_DESKTOP_HOST_BIN`. Optionally set `PI_DESKTOP_SIDECAR_ENTRY` to the
+  candidate bundle. The script creates isolated Host data and an empty agents
+  directory. All five recipes run through real Host claims, Sidecar, Main
+  event persistence, and settlement. The loopback model receives only the
+  declared workflow data and sees exactly one request per turn. With the
+  --builtin flag, verify the English Agent prompt, only the active Plan phase,
+  and only eligible Goal reminders. Seed obsolete preview-only prompt overlays
+  and confirm the model does not receive them. A rejected revision must not be described as approved. Inspect
+  cannot use `Write`. The Plan and delivery flows review r1, return feedback,
+  approve r2, and authorize r2 to start separately. Evidence retries keep the
+  run and approved version while claiming a fresh turn. Review stops at its
+  round limit. Explicit summaries supply declared handoffs; a normal reply
+  supplies one when no summary was submitted. A summary-only completion
+  persists exactly one assistant reply without creating another handoff.
+- **Settings interaction**: `apps/desktop/test/mode-definitions-user-path.test.mjs`
+  runs the real settings renderer, preload, Main IPC and mode storage against
+  a simulated run-state service. It selects and saves a template, opens the
+  exact review, rejects with feedback, approves a revision and starts it
+  independently. It also covers legacy copy, skills and private resources.
+  Compatibility previews identify legacy fields without rewriting files;
+  changing the format of an existing bundle does not enable Save.
+- **Stage transitions**: In Settings, verify Plan and the single-stage Goal with an `onUnmet` self-transition show the Staged badge, but terminal Agent does not. In the Host handoff test, pause and settle that Goal, start Plan, and verify both runs remain distinct. A paused Goal with only terminal destinations cannot enter that handoff.
+- **In-turn Plan entry and stage queue**: `node scripts/e2e-composed-plan-queue.mjs` uses the built Desktop, `PI_DESKTOP_HOST_BIN`, `PI_DESKTOP_ELECTRON_BIN`, and an isolated `PI_SCRATCH_DIR`. From Agent, issue `EnterPlanMode` alongside writes. Verify the durable turn ID does not change, the draft receives the bound objective and only read-only tools, neither write executes, and approved implementation receives the original request. With Plan disabled, Agent still replies without exposing the tool. Queue messages behind a built-in Plan and a custom draft; exercise approval, rejection to the same draft, and separately authorized manual Start. Verify FIFO replies before the authorized destination, exact artifact revisions, and unchanged parent budget during the independent reply.
+  For detached approvals, queue ordinary input during drafting, change the Composer to Agent before deciding, and verify Approve, Reject and manual Start still target the original run and exact revision. The queued reply uses its own mode and implementation or revision uses the frozen stage; the Composer stays on Agent.
+  For Send now, hold a live model request. With single-stage modes selected, verify that the plain message joins the original turn without replacing it. Repeat from a queued row and a running Goal. After the prior workflow settles, verify that one new turn starts in the mode captured at the click. For an ended reply whose Plan still awaits approval, verify the warning result, the exact decision revision, no extra model request, and the unchanged queue order.
+  Hold a real model reply after approving or rejecting an exact artifact revision, then click Composer Stop in both built-in and custom strict Plan. Expect no open Plan, unchanged chat history, no further Plan request, and a successful switch to Goal in the same chat. Exercise a Goal with a held reply: Composer Stop leaves the same run paused, Resume reuses it, Remove allows closeout, and the separate Stop run confirmation terminates directly. Host tests also cover cancellation after the target reply has settled, pending decisions, and stale run, stage or turn IDs.
+  Race a budget update with one Composer Stop click on a held reply. If the update wins, the same turn must still pause or stop as configured without a conflict toast. Check that replacement turns, changed stages and new decisions never receive the old click, and a second conflict does not loop.
+- **Composition authoring**: Reject undeclared gate IDs, default branches, unknown checks, repeat/context and cycles without an exit. Verify both short and structured inputs and both custom and generated paths. Confirm an objective on a self-loop warns without blocking save. Switch themes, complete a YAML token and open Simulate beside Save without writing the draft. Verify no model or tool requests.
+- **Ordered routes**: Both ID outcomes short-circuit on a match. Without a match, a failed check still reaches later gates. After pending approval, test all-pass, all-fail and mixed results; mixed ends without another claim. Reject and revise a snapshot before work, then check the precise revision in two turns, per-stage and global counters, and the unchanged request. With no reply output, verify neither the live transcript nor reopened history exposes ordinary assistant text.
+- **Unavailable queued mode**: in the composed Plan queue E2E disable a queued
+  Goal before dispatch. Check the warning names the session and mode, explains
+  non-execution and removal, and suggests Up for possible recall. The skipped
+  message must not enter the transcript. The next eligible item runs once.
+- **Rewrite cleanup**: in `session-rewrite-sidecar.test.mjs` hold or fail a
+  disposal acknowledgement. Prompts, extension commands and foreground cache
+  warming for that session wait for one reset and fail closed on rejection.
+  Other sessions continue. A later retry can restore service without rolling
+  back the committed transcript.
+- **Mode selection lock**: In the isolated Desktop select Plan and click send in the same renderer event before configuration resolves; the loopback provider must receive only a Plan draft. Repeat while holding an existing Agent reply and changing to Plan; assert no queued request starts in Agent and a single Plan draft runs after the reply settles and the new mode is confirmed.
+- **Dock interaction**: After building Desktop, run
+  `node scripts/e2e-goal-layout.mjs` with `PI_SCRATCH_DIR` and an isolated
+  Electron executable (`PI_DESKTOP_ELECTRON_BIN` if not locally installed).
+  It mounts the production Composer dock, Goal bar and shared TaskDock with
+  built CSS and a fixture transcript. At four widths in English and Chinese,
+  both bars contribute to the measured transcript reserve without overlap.
+  Expand progress, switch Todo and task tabs, open task logs, switch sessions
+  and toggle overlays; no collapse, hide or switch sends cancellation IPC.
+- **Named prompt fields**: Add, edit, delete, save and reopen custom fields in Settings; keep identically named fields independent across modes. Builtin rows have only a switch, and direct writes, deletes, and changes to private resources are refused.
+- **Leaving an editor**: Blur an invalid unsaved source. Expect a field-specific toast and inline diagnostics, no write, and no stale popup after switching modes. A valid but inactive history or last-turn condition is advisory, not a save refusal. Switch to Mode prompts without saving: verify a Chinese unused field, edit its text, rename a referenced field, and confirm the YAML references and reopened content. The global instructions writer must not be called.
+- **Write boundaries**: Check the final expanded bundle at 262,144 and 262,145 UTF-8 bytes; a refused update preserves the saved source. At both pending review and pending Start, try editing or regenerating an earlier turn: active messages, branch revisions and the pending decision must be unchanged; a direct Host truncate cannot bypass the guard.
+- **Companion model tests**: The three overlay flags are independent, and only
+  an active running turn advances the displayed round.

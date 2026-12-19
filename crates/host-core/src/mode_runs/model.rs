@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use super::stage_usage::{StageAccounting, StageUsage};
 use crate::db::ms_to_ts;
 
 pub const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -118,7 +119,13 @@ impl Origin {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModeRun {
+    pub workflow_decision: Option<super::workflow_store::Decision>,
+    pub composition: Option<Value>,
+    pub details: Option<Value>,
     pub id: String,
+    pub(super) parent_run_id: Option<String>,
+    pub(super) nested_kind: Option<NestedKind>,
+    pub(super) independent_input: bool,
     pub session_id: String,
     pub mode_id: String,
     pub snapshot_hash: String,
@@ -134,10 +141,13 @@ pub struct ModeRun {
     pub advanced_in_turn: bool,
     pub pending_gate: Option<i64>,
     pub retry_counts: BTreeMap<String, i64>,
+    /// Existing workflows keep the accounting policy they started with.
+    pub logical_rounds: bool,
     pub rounds_completed: i64,
     pub tokens_used: i64,
     pub max_turns: Option<i64>,
     pub max_tokens: Option<i64>,
+    pub(super) stage_accounting: Option<StageAccounting>,
     pub artifact_paths: BTreeMap<String, String>,
     pub settled_turns: Vec<String>,
     /// Model evidence only; never an independent Host gate verdict.
@@ -156,6 +166,19 @@ impl ModeRun {
     pub fn wire(&self) -> Value {
         let mut out = Map::new();
         out.insert("id".into(), json!(self.id));
+        if let Some(parent) = &self.parent_run_id {
+            out.insert("parentRunId".into(), json!(parent));
+        }
+        if let Some(kind) = self.nested_kind {
+            out.insert(
+                "nestedKind".into(),
+                json!(if kind == NestedKind::Legacy {
+                    "staged"
+                } else {
+                    kind.as_str()
+                }),
+            );
+        }
         out.insert("sessionId".into(), json!(self.session_id));
         out.insert("modeId".into(), json!(self.mode_id));
         out.insert("snapshotHash".into(), json!(self.snapshot_hash));
@@ -164,6 +187,15 @@ impl ModeRun {
         out.insert("state".into(), json!(self.state.as_str()));
         if let Some(reason) = self.wait_reason {
             out.insert("waitReason".into(), json!(reason.as_str()));
+        }
+        if let Some(decision) = &self.workflow_decision {
+            out.insert("workflowDecision".into(), json!(decision));
+        }
+        if let Some(details) = &self.details {
+            out.insert("details".into(), details.clone());
+        }
+        if let Some(composition) = &self.composition {
+            out.insert("composition".into(), composition.clone());
         }
         if let Some(error) = &self.last_error {
             out.insert("lastError".into(), json!(error));
@@ -176,7 +208,24 @@ impl ModeRun {
             out.insert("activeOrigin".into(), json!(origin.as_str()));
         }
         out.insert("roundsCompleted".into(), json!(self.rounds_completed));
+        if self.logical_rounds {
+            let working = self.state == RunState::Running
+                && self.active_turn_id.is_some()
+                && !self.advanced_in_turn;
+            let waiting = self.state == RunState::Waiting
+                && !matches!(
+                    self.workflow_decision,
+                    Some(super::workflow_store::Decision::Start { .. })
+                );
+            out.insert(
+                "currentRound".into(),
+                json!((working || waiting).then(|| self.rounds_completed.saturating_add(1))),
+            );
+        }
         out.insert("tokensUsed".into(), json!(self.tokens_used));
+        if let Some(usage) = self.stage_usage() {
+            out.insert("stageUsage".into(), json!(usage));
+        }
         out.insert("elapsedMs".into(), json!(self.elapsed_ms));
         if let Some(since) = self.active_since_ms {
             out.insert("activeSinceMs".into(), json!(since));
@@ -195,12 +244,29 @@ impl ModeRun {
         Value::Object(out)
     }
 
+    pub(super) fn settle_workflow_round(&mut self) {
+        if self.logical_rounds {
+            self.rounds_completed = self
+                .rounds_completed
+                .saturating_add(1)
+                .min(MAX_SAFE_INTEGER);
+            if let Some(accounting) = &mut self.stage_accounting {
+                accounting.settle_round(&self.stage_id);
+            }
+        }
+    }
+
+    pub(super) fn stage_usage(&self) -> Option<StageUsage> {
+        self.stage_accounting.as_ref()?.usage(&self.stage_id)
+    }
+
     pub fn budget_exhausted(&self) -> bool {
         self.max_turns
             .is_some_and(|limit| self.rounds_completed >= limit)
             || self
                 .max_tokens
                 .is_some_and(|limit| self.tokens_used >= limit)
+            || self.stage_usage().is_some_and(StageUsage::budget_exhausted)
     }
 
     pub fn claimed_by(&self, turn_id: &str) -> bool {
@@ -254,6 +320,39 @@ pub struct StartParams {
     pub turn_id: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NestedKind {
+    Staged,
+    Single,
+    #[serde(skip)]
+    Legacy,
+}
+
+impl NestedKind {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Staged => "staged",
+            Self::Single => "single",
+            Self::Legacy => "legacy",
+        }
+    }
+
+    pub(super) fn parse(value: &str) -> Option<Self> {
+        [Self::Staged, Self::Single, Self::Legacy]
+            .into_iter()
+            .find(|kind| kind.as_str() == value)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HandoffParams {
+    pub parent_run_id: String,
+    pub expected_revision: i64,
+    pub kind: NestedKind,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaimParams {
@@ -303,6 +402,7 @@ pub struct GateResultParams {
 pub enum ResolveAction {
     Approve,
     Reject,
+    Start,
 }
 
 #[derive(Debug, Deserialize)]
@@ -312,6 +412,8 @@ pub struct ResolveParams {
     pub run_id: String,
     pub expected_revision: i64,
     pub action: ResolveAction,
+    pub artifact_revision: Option<i64>,
+    pub feedback: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -333,15 +435,21 @@ pub struct SettleParams {
     pub outcome: TurnOutcome,
     #[serde(default)]
     pub error: Option<String>,
+    pub handoff: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ControlAction {
     Pause,
+    #[serde(rename = "pauseAfterTurn")]
+    PauseAfterTurn,
+    Interrupt,
     Resume,
     /// End the run and interrupt its active turn.
     Stop,
+    /// Retire the active run for new input without resetting the selected mode.
+    Replace,
     /// End the run without interrupting its active turn, which finishes as
     /// an ordinary turn of the mode the session returns to.
     Remove,
@@ -354,6 +462,16 @@ pub struct ControlParams {
     pub run_id: String,
     pub expected_revision: i64,
     pub action: ControlAction,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InterruptStageParams {
+    pub session_id: String,
+    pub run_id: String,
+    pub stage_id: String,
+    pub expected_revision: i64,
+    pub turn_id: Option<String>,
 }
 
 /// `modes.update`: the user edits an open run. The input (the objective) and
@@ -369,6 +487,8 @@ pub struct UpdateParams {
     pub input: Option<String>,
     #[serde(default)]
     pub budget: Option<super::budget::RunBudget>,
+    #[serde(default)]
+    pub acceptance: Option<String>,
 }
 
 /// `ModeClaimResult`. `changed` is Host-internal: a committed state change
@@ -379,6 +499,7 @@ pub struct ClaimResult {
     pub run: ModeRun,
     pub entered_stage: bool,
     pub definition: Option<Value>,
+    pub workflow_inputs: Option<Value>,
     pub changed: bool,
     pub goal_acceptance: Option<String>,
     pub goal_acceptance_revision: Option<i64>,
@@ -399,6 +520,9 @@ impl ClaimResult {
         }
         if let Some(revision) = self.goal_acceptance_revision {
             out["goalAcceptanceRevision"] = json!(revision);
+        }
+        if let Some(inputs) = &self.workflow_inputs {
+            out["workflowInputs"] = inputs.clone();
         }
         out
     }
@@ -428,6 +552,12 @@ pub enum StageStatus {
         message: String,
     },
     Finished,
+    FinishedUnmet {
+        message: String,
+    },
+    AwaitingStartUnmet {
+        message: String,
+    },
 }
 
 /// `ModeStageOutcome`.
@@ -470,6 +600,12 @@ impl StageOutcome {
             } => json!({ "status": "goto", "nextStageId": next_stage_id, "message": message }),
             StageStatus::Blocked { message } => json!({ "status": "blocked", "message": message }),
             StageStatus::Finished => json!({ "status": "finished" }),
+            StageStatus::FinishedUnmet { message } => {
+                json!({ "status": "finished", "unmetReason": message })
+            }
+            StageStatus::AwaitingStartUnmet { message } => {
+                json!({ "status": "awaiting_approval", "unmetReason": message })
+            }
         };
         out["run"] = self.run.wire();
         out
@@ -480,13 +616,26 @@ impl StageOutcome {
 #[derive(Debug, Clone)]
 pub struct ContinueResult {
     pub run: ModeRun,
+    pub resumed_parent: Option<ModeRun>,
+    pub interrupt_turn_id: Option<String>,
     pub continue_run: bool,
     pub changed: bool,
 }
 
 impl ContinueResult {
     pub fn wire(&self) -> Value {
-        json!({ "run": self.run.wire(), "continue": self.continue_run })
+        let mut result = json!({ "run": self.run.wire(), "continue": self.continue_run });
+        if let Some(parent) = &self.resumed_parent {
+            result["resumedParent"] = parent.wire();
+        }
+        let continuation = self.resumed_parent.as_ref().unwrap_or(&self.run);
+        if self.continue_run && continuation.composition.is_some() && continuation.stage_entered {
+            result["stageTransition"] = json!(true);
+        }
+        if let Some(turn) = &self.interrupt_turn_id {
+            result["interruptTurnId"] = json!(turn);
+        }
+        result
     }
 }
 

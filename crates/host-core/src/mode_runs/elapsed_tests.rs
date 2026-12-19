@@ -29,7 +29,13 @@ fn clock_run(db: &Database, id: &str, state: RunState) -> ModeRun {
         )
         .unwrap();
     let run = ModeRun {
+        workflow_decision: None,
+        composition: None,
+        details: None,
         id: id.into(),
+        parent_run_id: None,
+        nested_kind: None,
+        independent_input: false,
         session_id: id.into(),
         mode_id: "goal".into(),
         snapshot_hash: "clock".into(),
@@ -45,8 +51,10 @@ fn clock_run(db: &Database, id: &str, state: RunState) -> ModeRun {
         advanced_in_turn: false,
         pending_gate: None,
         retry_counts: BTreeMap::new(),
+        logical_rounds: false,
         rounds_completed: 0,
         tokens_used: 0,
+        stage_accounting: None,
         max_turns: Some(20),
         max_tokens: None,
         artifact_paths: BTreeMap::new(),

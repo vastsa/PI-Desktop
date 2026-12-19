@@ -56,7 +56,16 @@ try {
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
   const binary = process.argv[2] ? resolve(process.argv[2]) : resolveHostBinary();
-  await withScenario("agent-prompt-override", async ({ host, dataDir, workspace, scenarioRoot }) => {
+  await withScenario("agent-prompt-override", async (scenario) => {
+    try {
+      await checkOverride(scenario);
+    } finally {
+      // The child owns the workspace as its cwd. Release it before fixture cleanup.
+      await sidecar?.dispose();
+    }
+  }, binary, temp);
+
+  async function checkOverride({ host, dataDir, workspace, scenarioRoot }) {
     const session = await createSession(host, workspace, "Agent prompt override");
     const catalog = createModeCatalogService({ dir: join(dataDir, "modes") });
     const original = await catalog.read("agent");
@@ -146,9 +155,8 @@ try {
     assert.deepEqual(fixtureErrors, []);
     assert.equal(requests.length, 2);
     console.log("PASS saved Agent override -> coordinator -> production sidecar -> loopback model; restored default reaches next request");
-  }, binary, temp);
+  }
 } finally {
-  await sidecar?.dispose();
   await new Promise((resolve) => server.close(resolve));
   await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

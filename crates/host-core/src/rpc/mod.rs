@@ -3115,7 +3115,7 @@ async fn handle_request(
                         } else if message.starts_with("INVALID_PARAMS") {
                             rpc_err(1002, message, "INVALID_PARAMS")
                         } else {
-                            rpc_err(1000, message, "INTERNAL")
+                            modes_rpc::error(e)
                         }
                     })?;
             serde_json::to_value(truncated).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
@@ -3441,6 +3441,14 @@ async fn handle_request(
                 let message = e.to_string();
                 if message == "QUEUE_FULL" {
                     rpc_err(1008, message, "AGENT_BUSY")
+                } else if message == turn_queue::STAGED_QUEUED {
+                    JsonRpcError {
+                        code: 1008,
+                        message: "the session already has a staged task queued or open".into(),
+                        data: Some(json!({
+                            "errorCode": "AGENT_BUSY", "details": { "stagedQueued": true }
+                        })),
+                    }
                 } else if message == "IDEMPOTENCY_CONFLICT" {
                     rpc_err(1008, message, "IDEMPOTENCY_CONFLICT")
                 } else if message.starts_with("session not found") {
@@ -3474,10 +3482,17 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
             let st = state.lock().await;
-            let entry = turn_queue::prioritize(&st.db, id)
+            let plain_input = params
+                .get("plainInput")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let entry = turn_queue::prioritize_input(&st.db, id, plain_input)
                 .map_err(|e| {
                     let message = e.to_string();
-                    if message == "ALREADY_PRIORITIZED" {
+                    if matches!(
+                        message.as_str(),
+                        "ALREADY_PRIORITIZED" | "QUEUE_INPUT_NOT_EDITABLE"
+                    ) {
                         rpc_err(1008, message, "CONFLICT")
                     } else {
                         rpc_err(1000, message, "INTERNAL")
@@ -4174,6 +4189,14 @@ async fn handle_request(
                 let authorization = crate::mode_runs::authorization(&st.db, &p.session_id)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                     .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?;
+                crate::mode_runs::authorize_workflow_tool(
+                    &st.db,
+                    &authorization,
+                    &p.session_id,
+                    p.turn_id.as_deref(),
+                    &p.tool_name,
+                )
+                .map_err(modes_rpc::error)?;
                 modes_rpc::verify_gate_call(&st, &p, remote_workspace.is_some())?;
                 authorization
             };
@@ -4583,6 +4606,18 @@ async fn handle_request(
                         return Ok(result);
                     }
                 };
+
+                {
+                    let st = state.lock().await;
+                    crate::mode_runs::authorize_workflow_tool(
+                        &st.db,
+                        &authorization,
+                        &p.session_id,
+                        p.turn_id.as_deref(),
+                        &p.tool_name,
+                    )
+                    .map_err(modes_rpc::error)?;
+                }
 
                 let ws_path = workspace_path.map(PathBuf::from);
                 tracing::debug!(tool = %p.tool_name, admission_wait_ms = tool_permit.wait_ms,
@@ -5016,6 +5051,14 @@ async fn handle_request(
             else {
                 return Err(rpc_err(1007, "session not found", "SESSION_NOT_FOUND"));
             };
+            crate::mode_runs::authorize_workflow_tool(
+                &st.db,
+                &authorization,
+                session_id,
+                params.get("turnId").and_then(Value::as_str),
+                tool_name,
+            )
+            .map_err(modes_rpc::error)?;
             let effective_pm = turn_permissions::effective_tool_mode(
                 &st.db,
                 session_id,

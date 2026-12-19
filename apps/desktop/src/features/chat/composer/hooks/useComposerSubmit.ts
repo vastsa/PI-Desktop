@@ -12,7 +12,7 @@ import {
   resolveSlashDispatch,
 } from "../slash-dispatch";
 import { readEditorValue, type ComposerFileReference } from "../editor";
-import { nextSendableQueuedPrompt, type QueuedPrompt } from "../../../../lib/queued-prompts";
+import { isPendingQueuedPrompt, nextSendableQueuedPrompt, type QueuedPrompt } from "../../../../lib/queued-prompts";
 import type { ComposerDraftSnapshot } from "../../../../lib/composer-smart-stop";
 import type { ComposerDraftController } from "./useComposerDraft";
 import { submitWithLatestDraftRestore } from "./submit-with-latest-draft-restore.mjs";
@@ -89,6 +89,9 @@ export function useComposerSubmit({
     if (!serializedContent) {
       const waiting = steering && !sendBlocked ? nextSendableQueuedPrompt(queuedPrompts) : undefined;
       if (waiting) await sendQueuedNow(waiting.id);
+      else if (steering && !sendBlocked && queuedPrompts.some((item) => item.queuedStaged && !isPendingQueuedPrompt(item))) {
+        showToast(t("chat.sendNowStagedUnavailable"), { variant: "warning" });
+      }
       return;
     }
     if (sendBlocked || (steering && !steeringAllowed)) {
@@ -117,11 +120,29 @@ export function useComposerSubmit({
     // prove `/compact` is not a builtin, so it refuses the submission and keeps
     // the text out of the model's input (issue #795).
     if (!steering && localCommandsAllowed) {
+      const workspacePath = useAppStore.getState().workspace?.path;
+      const stillInOrigin = (state = useAppStore.getState()) => {
+        return (state.activeSessionId ?? null) === (activeSessionId ?? null) &&
+          (!state.selectingSessionId || state.selectingSessionId === activeSessionId) &&
+          state.workspace?.path === workspacePath;
+      };
+      const trackOrigin = async <T>(action: () => Promise<T>) => {
+        let left = !stillInOrigin();
+        const unsubscribe = useAppStore.subscribe((state) => {
+          if (!stillInOrigin(state)) { left = true; unsubscribe(); }
+        });
+        try {
+          const result = await action();
+          return { result, left };
+        } finally {
+          unsubscribe();
+        }
+      };
       const slashSubmission = parseSlashSubmission(serializedContent);
-      const resolution = slashSubmission
-        ? await resolveComposerCommand(slashSubmission.name)
+      const lookup = slashSubmission
+        ? await trackOrigin(() => resolveComposerCommand(slashSubmission.name))
         : null;
-      const dispatch = resolveSlashDispatch(slashSubmission, resolution);
+      const dispatch = resolveSlashDispatch(slashSubmission, lookup?.result ?? null);
       if (dispatch.action === "blocked") {
         showToast(t("chat.slashCommandSourceUnavailable"), {
           variant: "error",
@@ -136,9 +157,18 @@ export function useComposerSubmit({
           command.id === "builtin.mode.ptc" ||
           command.id === "builtin.mode.plan" ||
           command.id === "builtin.mode.goal";
-        if (isModeCommand && commandBody) {
+        if (isModeCommand) {
+          if (lookup?.left || !stillInOrigin()) return;
           try {
-            await runPaletteCommand(command.id);
+            const { left } = await trackOrigin(() => runPaletteCommand(command.id, {
+              sessionId: activeSessionId ?? null, withPrompt: Boolean(commandBody),
+            }));
+            if (left || !stillInOrigin()) return;
+            if (!commandBody) {
+              draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+              remember();
+              return;
+            }
             const visibleDraft = rawText.trim();
             const visibleCommandEnd = visibleDraft.search(/\s/);
             const visibleCommandBody =

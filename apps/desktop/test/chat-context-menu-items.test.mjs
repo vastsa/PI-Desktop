@@ -118,6 +118,21 @@ test("a completed assistant turn offers copy, select, regenerate, and branch", (
   assert.equal(items.find((item) => item.id === "regenerate").separatorBefore, true);
 });
 
+test("workflow review disables regeneration but not copying or forking a completed response", () => {
+  const items = assistantTurnMenuItems({
+    t,
+    answer: "A proposal is ready.",
+    selectTarget: null,
+    complete: true,
+    regenerateDisabled: true,
+    actions,
+    onRegenerate: noop,
+    onBranch: noop,
+  });
+  assert.deepEqual(ids(items.filter((item) => item.disabled)), ["regenerate"]);
+  assert.deepEqual(ids(items.filter((item) => !item.disabled)), ["copy", "select-text", "branch"]);
+});
+
 test("a streaming assistant turn without a settled answer offers no items", () => {
   const items = assistantTurnMenuItems({
     t,

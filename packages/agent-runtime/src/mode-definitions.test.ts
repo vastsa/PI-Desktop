@@ -51,6 +51,16 @@ Prepare a release.
 `;
 
 describe("loadModeDefinitions", () => {
+  it("uses stage destinations instead of stage count for the composed catalog badge", () => {
+    const { catalog } = loadModeDefinitions({ userDocuments: [], composedBuiltins: true });
+    expect(catalog.map(({ id, stageCount, hasStageTransition }) => [id, stageCount, hasStageTransition === true])).toEqual([
+      ["agent", 1, false],
+      ["ptc", 1, false],
+      ["plan", 2, true],
+      ["goal", 1, true],
+    ]);
+  });
+
   it("loads the builtins first with their historical prompts", () => {
     const result = loadModeDefinitions({ userDocuments: [] });
 
@@ -98,6 +108,7 @@ describe("loadModeDefinitions", () => {
       description: "Review without changing anything",
       source: "user",
       staged: false,
+      stageCount: 0,
       available: true,
       filePath: "/home/user/.pi/modes/reviewer/mode.md",
     });

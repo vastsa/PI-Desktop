@@ -171,12 +171,5 @@ export async function saveModeBundleSettings(
   if (!hasBundleSettingsPatch(patch)) {
     throw settingError("INVALID_ARGUMENT", "nothing to update");
   }
-  const bundle = await catalog.readBundle(modeId);
-  const source = applyModeBundleSettings(bundle.source, patch);
-  if (source === bundle.source) return catalog.catalog();
-  return catalog.writeBundle(modeId, {
-    source,
-    prompt: bundle.prompt,
-    agents: bundle.agents,
-  });
+  return catalog.editBundle(modeId, (source) => applyModeBundleSettings(source, patch));
 }

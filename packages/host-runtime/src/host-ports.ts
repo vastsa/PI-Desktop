@@ -8,7 +8,7 @@ import type {
   SessionPort,
   SessionSummary,
 } from "@pi-desktop/agent-host";
-import { RacpError } from "@pi-desktop/agent-host";
+import { RacpError, stagedQueuedError } from "@pi-desktop/agent-host";
 import { ErrorCodes, normalizeBuiltinMode } from "@pi-desktop/shared";
 import type {
   RacpItemSummary,
@@ -207,6 +207,8 @@ export type HostQueueEntry = {
   inputHash: string;
   content: string;
   startGoal?: boolean;
+  queuedModeId?: string;
+  queuedStaged?: boolean;
   sessionMessageId?: string;
   userMessageId?: string;
   voiceOrigin?: VoiceOrigin;
@@ -229,6 +231,8 @@ export function fromHostQueueEntry(entry: HostQueueEntry): QueuedTurnRecord {
     principalSubject: entry.principal,
     content: entry.content,
     startGoal: entry.startGoal === true,
+    ...(typeof entry.queuedModeId === "string" ? { queuedModeId: entry.queuedModeId } : {}),
+    ...(typeof entry.queuedStaged === "boolean" ? { queuedStaged: entry.queuedStaged } : {}),
     ...(entry.sessionMessageId
       ? { sessionMessageId: entry.sessionMessageId }
       : {}),
@@ -273,6 +277,8 @@ export function createHostQueueStore(
         inputHash: record.inputHash,
         content: record.content,
         ...(record.startGoal ? { startGoal: true } : {}),
+        ...(record.queuedModeId === undefined ? {} : { queuedModeId: record.queuedModeId }),
+        ...(record.queuedStaged === undefined ? {} : { queuedStaged: record.queuedStaged }),
         ...(record.sessionMessageId
           ? { sessionMessageId: record.sessionMessageId }
           : {}),
@@ -283,6 +289,12 @@ export function createHostQueueStore(
         ...(record.attachments ? { attachments: record.attachments } : {}),
         permissionMode: record.effectivePermissionMode,
         ...(record.permissionCeiling ? { permissionCeiling: record.permissionCeiling } : {}),
+      }).catch((error: unknown) => {
+        const failure = error as { data?: { errorCode?: unknown; details?: { stagedQueued?: unknown } } } | null;
+        if (failure?.data?.errorCode === "AGENT_BUSY" && failure.data.details?.stagedQueued === true) {
+          throw stagedQueuedError();
+        }
+        throw error;
       });
       if (record.sessionMessageId) return fromHostQueueEntry(entry);
     },
@@ -293,8 +305,8 @@ export function createHostQueueStore(
       );
       return result.removed === true;
     },
-    async prioritize(id) {
-      await requireHostRpc(getHost).call("session.queuePrioritize", { id });
+    async prioritize(id, plainInput) {
+      await requireHostRpc(getHost).call("session.queuePrioritize", plainInput ? { id, plainInput } : { id });
     },
     async reorder(id, direction) {
       const result = await requireHostRpc(getHost).call<{ moved?: boolean }>(

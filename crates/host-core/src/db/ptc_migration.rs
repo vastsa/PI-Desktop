@@ -1,4 +1,4 @@
-use super::{create_migration_backup, Connection, Context, Path, Result};
+use super::Result;
 use serde_json::Value;
 
 fn preserve_scheduled_modes(tx: &rusqlite::Transaction<'_>) -> Result<()> {
@@ -31,9 +31,7 @@ fn preserve_scheduled_modes(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
-    let backup = create_migration_backup(conn, path, 39)?;
-    let tx = conn.unchecked_transaction()?;
+pub(super) fn migrate(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     tx.execute(
         "UPDATE sessions SET mode_snapshot_hash = run.snapshot_hash FROM mode_runs AS run
          WHERE sessions.mode = 'ptc' AND sessions.id = run.session_id AND run.mode_id = 'ptc'
@@ -49,21 +47,14 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
          )",
         [],
     )?;
-    crate::mode_runs::migrate_ptc_returns(&tx)?;
+    crate::mode_runs::migrate_ptc_returns(tx)?;
     tx.execute(
         "UPDATE kv SET value_json = json_set(value_json, '$.defaultMode', 'agent')
          WHERE ns = 'app' AND key = 'app'
            AND json_extract(CASE WHEN json_valid(value_json) THEN value_json END, '$.defaultMode') = 'ptc'",
         [],
     )?;
-    preserve_scheduled_modes(&tx)?;
-    tx.pragma_update(None, "user_version", 40)?;
-    tx.commit().with_context(|| {
-        format!(
-            "commit schema v39 to v40 PTC migration; backup {} remains",
-            backup.display()
-        )
-    })
+    preserve_scheduled_modes(tx)
 }
 
 #[cfg(test)]
@@ -154,8 +145,8 @@ mod tests {
         assert!(Database::open(&path)
             .err()
             .unwrap()
-            .to_string()
-            .contains("locked mode"));
+            .chain()
+            .any(|cause| cause.to_string().contains("locked mode")));
         let conn = Connection::open(&path).unwrap();
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))

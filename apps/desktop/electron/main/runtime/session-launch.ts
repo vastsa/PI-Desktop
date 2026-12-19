@@ -485,7 +485,10 @@ export function createSessionLaunchRuntime({
     // entry and a disabled or moved document is simply absent (issue #2544 §3).
     const mode = normalizeMode(overrides.mode ?? session.mode ?? settings.defaultMode ?? "agent");
     const catalog = getModeCatalog?.();
-    const legacy = await legacyPtcResources(runtimeState.host, catalog, mode, sessionId);
+    // A queued selection is not the persisted session mode. Host only permits
+    // legacy snapshot reads for sessions already in PTC.
+    const legacy = overrides.mode === "ptc" && session.mode !== "ptc" ? undefined
+      : await legacyPtcResources(runtimeState.host, catalog, mode, sessionId);
     const modeSkillEntries = await enabledModeSkillsOrNone(legacy ? legacy.skills : catalog, mode);
     const pluginSkills = [
       ...builtinSkills({
@@ -688,7 +691,14 @@ export function createSessionLaunchRuntime({
         });
       }
     }
+    // Capture registration identities before the Host claim. Only a claimed
+    // PTC stage or an existing script-capable launch receives the bindings.
+    const scriptTools = runtimeToolDefinitions(
+      plugins.getTools().filter(tool => pluginActiveInProject(tool.pluginId, projectPath)),
+      userMcpTools, projectPath, true,
+    );
     return {
+      scriptTools,
       providerId: provider.id,
       modelId,
       projectPath,
@@ -743,10 +753,7 @@ export function createSessionLaunchRuntime({
           supportedThinkingLevels: [...thinkingCapabilities.supportedThinkingLevels],
           ...(modelConfig ? { modelConfig } : {}),
         },
-        pluginTools: runtimeToolDefinitions(
-          plugins.getTools().filter(tool => pluginActiveInProject(tool.pluginId, projectPath)),
-          userMcpTools, projectPath, codemodeEnabled || mode === "ptc",
-        ),
+        pluginTools: codemodeEnabled || mode === "ptc" ? scriptTools : scriptTools.map(({ ptcBinding: _binding, ...tool }) => tool),
         // Plugin skills (D174): only the catalog crosses to the sidecar; the
         // document body is fetched on demand through the local `Skill` tool.
         pluginSkills,

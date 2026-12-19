@@ -1,4 +1,16 @@
+import type { ModeCatalog, SessionSummary } from "@pi-desktop/shared";
 import type { ComposerDraftSnapshot } from "./composer-smart-stop";
+import { isRemoteSession } from "./remote-session-safety";
+
+/** Only the local Desktop catalog can classify a staged queue reservation. */
+export function isStagedQueueMode(
+  session: Pick<SessionSummary, "id" | "source"> | undefined,
+  modeId: string | undefined,
+  catalog: ModeCatalog | null | undefined,
+): boolean {
+  if (!session || session.source === "pi-native" || isRemoteSession(session)) return false;
+  return catalog?.modes.some(mode => mode.id === modeId && mode.hasStageTransition === true) ?? false;
+}
 
 export type QueuedPrompt = {
   id: string;
@@ -6,6 +18,8 @@ export type QueuedPrompt = {
   content: string;
   draft: ComposerDraftSnapshot;
   createdAt: number;
+  queuedModeId?: string;
+  queuedStaged?: boolean;
   /**
    * Set once the row was promoted with Send now. Promoted rows form the head
    * of the queue in ascending priority (click) order; they start next and stay
@@ -63,15 +77,14 @@ export function isPromotedQueuedPrompt(
 }
 
 /**
- * The row Send now can still move: not awaiting Host admission, not already
- * promoted. The queue mirrors delivery order, so this is the row that would
- * start next anyway.
+ * The first ordinary row that Send now can move. Staged rows must use the
+ * normal queue even when the keyboard shortcut requests immediate delivery.
  */
 export function nextSendableQueuedPrompt(
   queue: readonly QueuedPrompt[],
 ): QueuedPrompt | undefined {
   return queue.find(
-    (item) => !isPendingQueuedPrompt(item) && !isPromotedQueuedPrompt(item),
+    (item) => !item.queuedStaged && !isPendingQueuedPrompt(item) && !isPromotedQueuedPrompt(item),
   );
 }
 

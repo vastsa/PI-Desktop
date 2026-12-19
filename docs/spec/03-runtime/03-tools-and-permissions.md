@@ -285,8 +285,8 @@ cancelled and leaves a later turn alone. This applies to both script modes.
 
 Changing the runtime mode or its definition cancels an active script and its
 pending Host or model calls. Switching back does not revive it. A next-turn
-Composer selection is not a runtime mode change. Desktop refuses to stage
-switches into or out of PTC until the session is idle.
+Composer selection is not a runtime mode change. It may cross the PTC boundary;
+only a new claim uses the next stage’s execution policy.
 
 In both PTC and legacy Agent scripts, awaiting foreground `tools.Bash` waits
 for completion or failure. The Host must not automatically turn that call into

@@ -1,0 +1,163 @@
+/* Native textarea editing with a color-only, noninteractive YAML mirror. */
+.mode-yaml-editor {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  background: var(--ds-tile-hover);
+  direction: ltr;
+}
+
+.mode-yaml-editor:focus-within {
+  background: var(--ds-raised);
+}
+
+.mode-yaml-editor .mode-yaml-field,
+.mode-yaml-mirror,
+.mode-yaml-measure {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--text-xs-plus, 13px);
+  line-height: var(--leading-relaxed, 1.5);
+  font-variant-ligatures: none;
+  letter-spacing: normal;
+  tab-size: 2;
+  white-space: pre;
+}
+
+.mode-yaml-editor .mode-yaml-field,
+.mode-yaml-mirror {
+  padding: 9px 11px;
+}
+
+.mode-yaml-editor .mode-yaml-field {
+  position: relative;
+  display: block;
+  overflow: auto;
+  resize: vertical;
+  background: transparent;
+  caret-color: var(--ds-text-primary);
+}
+
+.mode-yaml-editor[data-highlighted="true"] .mode-yaml-field {
+  color: transparent;
+}
+
+.mode-yaml-editor .mode-yaml-field::selection {
+  background: var(--ds-accent);
+  color: var(--ds-accent-foreground);
+}
+
+.mode-yaml-mirror {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  color: var(--ds-text-primary);
+  pointer-events: none;
+  user-select: none;
+}
+
+.mode-yaml-mirror > span {
+  display: block;
+}
+
+.mode-yaml-measure {
+  position: absolute;
+  inset: 0 auto auto 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.mode-yaml-completions {
+  position: absolute;
+  z-index: 1;
+  max-width: 100%;
+  min-width: min(12rem, 100%);
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--ds-raised);
+  color: var(--ds-text-primary);
+  box-shadow: var(--ds-shadow-composer);
+  list-style: none;
+  font: var(--text-xs-plus)/var(--leading-compact) var(--font-mono);
+}
+
+.mode-yaml-completions li {
+  overflow: hidden;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mode-yaml-completions li:hover,
+.mode-yaml-completions li[aria-selected="true"] {
+  background: var(--ds-bg-active);
+}
+
+@media (forced-colors: active) {
+  .mode-yaml-editor[data-highlighted="true"] .mode-yaml-field { color: CanvasText; }
+  .mode-yaml-mirror { display: none; }
+  .mode-yaml-completions li[aria-selected="true"] { outline: 1px solid Highlight; }
+}
+
+.mode-diagnostics {
+  box-sizing: border-box;
+  min-height: 2.5rem;
+  max-height: min(14rem, 32vh);
+  overflow: auto;
+  resize: vertical;
+  padding: 5px 9px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--ds-tile);
+  font-size: var(--text-xs-plus);
+  line-height: var(--leading-compact);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.mode-diagnostics:has(li:nth-child(3)) { height: 5rem; }
+.mode-diagnostics strong { color: var(--ds-text-secondary); }
+.mode-diagnostics p, .mode-diagnostics ul { margin: 2px 0; }
+.mode-diagnostics ul { padding-inline-start: 16px; list-style: disc; }
+.mode-diagnostics div + div { margin-block-start: 3px; }
+
+.mode-simulation-dialog {
+  display: grid;
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.mode-simulation-dialog h2,
+.mode-simulation-dialog h3,
+.mode-simulation-dialog p { margin: 0; }
+.mode-simulation-dialog p { color: var(--ds-text-secondary); }
+
+.mode-simulation-state {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.mode-simulation-state dt { color: var(--ds-text-secondary); }
+.mode-simulation-state dd { margin: 0; white-space: pre-wrap; }
+.mode-simulation-trace {
+  max-height: min(12rem, 24vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-tile);
+  user-select: text;
+}
+.mode-simulation-trace ol { margin: 4px 0 0; padding-inline-start: 1.5em; list-style: decimal; }
+.mode-simulation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }

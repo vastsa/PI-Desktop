@@ -12,6 +12,8 @@ import type { BackendRouter, RemoteBackend } from "../remote/backend-router";
 import type { RemoteHostsBoot } from "../bootstrap/remote-hosts";
 import type { LiveWorkPort, WorkSnapshot } from "@pi-desktop/host-runtime";
 import { localNativeProjectPaths } from "../services/session-search";
+import { modeDefinitionsDir } from "../runtime/mode-catalog";
+import { modeEnablement } from "../runtime/mode-enablement";
 
 export type LiveWorkSessionRecord = {
   id: string;
@@ -246,6 +248,7 @@ export function createLiveWorkBackendPort(input: LiveWorkBackendPortOptions): Pi
         if (record.canPrompt !== true) throw workError("LIVE_WORK_BACKEND_UNSUPPORTED", record.readOnlyReason ?? "This Native Pi session is read-only.");
         const sidecar = input.getSidecar();
         if (!sidecar) throw workError("LIVE_WORK_NOT_READY", "Native Pi runtime is unavailable.");
+        await modeEnablement(modeDefinitionsDir()).assertEnabled(record.mode);
         const result = await sidecar.call<{ accepted?: unknown; turnId?: unknown }>("agent.prompt", {
           sessionId: request.sessionId,
           content: request.text,
@@ -290,6 +293,7 @@ export function createLiveWorkBackendPort(input: LiveWorkBackendPortOptions): Pi
       const scope = input.requireCallScope(request.voiceOrigin.callId, request.sessionId);
       const record = await input.requireSelectedSession(request.sessionId, request.voiceOrigin.callId);
       if (record.source === "pi-native") throw workError("LIVE_WORK_BACKEND_UNSUPPORTED", "Native Pi sessions do not support a Host queue.");
+      await modeEnablement(modeDefinitionsDir()).assertEnabled(record.mode);
       if (record.source === "desktop") {
         const bridge = input.getAgentHostBridge();
         if (!bridge) throw workError("LIVE_WORK_NOT_READY", "Agent Host is unavailable.");

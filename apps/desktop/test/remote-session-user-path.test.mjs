@@ -42,7 +42,7 @@ function fixture() {
       }
     },
   };
-  const backend = createRemoteBackend({ hostKey: "h1", hostLabel: "Linux host", client, onSnapshot: (value) => snapshots.push(value) });
+  const backend = createRemoteBackend({ hostKey: "h1", hostLabel: "Linux host", client, assertModeEnabled: async () => {}, onSnapshot: (value) => snapshots.push(value) });
   const host = { hostKey: "h1", label: "Linux host", client, connection: {
     async ensureSession(id) { router.registerBackend(`remote:h1:${id}`, backend); },
   } };

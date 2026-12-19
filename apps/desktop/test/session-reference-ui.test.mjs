@@ -42,6 +42,7 @@ const t = (key, values) => {
 /** The chip reads the live conversation title from the store, like the app. */
 const store = { selectSession: async () => {}, sessions: [] };
 const useAppStore = (selector) => selector(store);
+let historyDecision;
 
 const Icon = () => React.createElement("svg", { "aria-hidden": true });
 
@@ -136,6 +137,7 @@ const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.
     safeSessionSummary,
     sessionAllows,
   },
+  "../../modes/modes-store": { useHistoryMutationDecision: () => historyDecision },
   "../../../plugins/renderer-slots/use-slots": {
     useSlotSessionId: () => "local-session",
     useHasMessageEntries: () => false,
@@ -193,6 +195,26 @@ const renderChip = () =>
   renderToStaticMarkup(React.createElement(shared.SessionLinkChip, { sessionId: "session-a" }));
 const renderRow = (message) =>
   renderToStaticMarkup(React.createElement(MessageRow, { message, isRunning: false }));
+
+test("an idle reviewed transcript disables the edit, delete and revision controls", () => {
+  locale = "en";
+  const message = { ...userMessage, revisionCount: 3, activeRevision: 2 };
+  const labels = ["editMessage", "deleteMessage", "revisionPrev", "revisionNext"]
+    .map((key) => t(`chat.${key}`));
+  const disabled = (markup) => Array.from(markup.matchAll(/<button\b[^>]*\bdisabled=""[^>]*>/g))
+    .map(([button]) => button.match(/aria-label="([^"]*)"/)?.[1]);
+  try {
+    for (const kind of ["approval", "start"]) {
+      historyDecision = kind;
+      const markup = renderRow(message);
+      assert.deepEqual(disabled(markup).sort(), labels.sort());
+      assert.match(markup, /aria-label="Copy"/);
+    }
+  } finally {
+    historyDecision = undefined;
+  }
+  assert.deepEqual(disabled(renderRow(message)), []);
+});
 
 test("a referenced conversation renders as a chip naming its own target", () => {
   locale = "en";

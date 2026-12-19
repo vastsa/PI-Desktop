@@ -44,7 +44,7 @@ async function wireFixture(calls: Call[], beforeReply?: () => Promise<void>) {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   } };
 }
-function runtimeFixture(history: UiMessage[] = [], tools = pluginTools, provider = flashProvider(), denied = false, mode: "agent" | "plan" = "agent") {
+function runtimeFixture(history: UiMessage[] = [], tools = pluginTools, provider = flashProvider(), denied = false, mode: "agent" | "plan" = "agent", planEnabled = true) {
   const rows = structuredClone(history);
   const executed: string[] = [];
   const errors: unknown[] = [];
@@ -53,6 +53,7 @@ function runtimeFixture(history: UiMessage[] = [], tools = pluginTools, provider
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
     host: { call: async <T>(method: string, params?: unknown): Promise<T> => {
       if (method === "tools.fileBatchCapabilities") return { version: 1, supported: false } as T;
+      if (method === "plans.entryAvailable") return { enabled: planEnabled } as T;
       if (method === "session.appendMessage") rows.push((params as { message: UiMessage }).message);
       else if (method === "tools.execute") {
         executed.push((params as { toolName: string }).toolName);
@@ -95,9 +96,13 @@ describe("fixed Flash declarations through runtime and HTTP/SSE", () => {
     } finally { await f.runtime.dispose(); await wire.close(); }
   });
 
-  it.each([false, true])("restores only activated tools after restart (checkpoint=%s)", async (checkpoint) => {
+  it.each([
+    { checkpoint: false, planEnabled: true }, { checkpoint: true, planEnabled: true },
+    { checkpoint: false, planEnabled: false }, { checkpoint: true, planEnabled: false },
+  ])("restores only activated tools after restart (checkpoint=$checkpoint, Plan=$planEnabled)", async ({ checkpoint, planEnabled }) => {
+    const start = (rows: UiMessage[] = []) => runtimeFixture(rows, pluginTools, flashProvider(), false, "agent", planEnabled);
     const wire = await wireFixture([{ name: "ToolSearch", args: { query: "plugin_alpha" } }]);
-    const f = runtimeFixture();
+    const f = start();
     let history: UiMessage[];
     let declared: Payload["tools"];
     try {
@@ -113,7 +118,7 @@ describe("fixed Flash declarations through runtime and HTTP/SSE", () => {
       }
     } finally { await f.runtime.dispose(); await wire.close(); }
     const resumed = await wireFixture([{ name: "plugin_alpha" }, { name: "plugin_beta" }]);
-    const restored = runtimeFixture(history!);
+    const restored = start(history!);
     try {
       await restored.prompt("restored-user");
       expect(restored.errors).toEqual([]);
@@ -123,7 +128,7 @@ describe("fixed Flash declarations through runtime and HTTP/SSE", () => {
     } finally { await restored.runtime.dispose(); await resumed.close(); }
   });
 
-  it.each(["schema", "removed", "route"])("does not revive activation after a %s change", async (change) => {
+  it.each(["schema", "removed", "route", "Plan availability"])("does not revive activation after a %s change", async (change) => {
     const wire = await wireFixture([{ name: "ToolSearch", args: { query: "plugin_alpha" } }]);
     const f = runtimeFixture();
     let history: UiMessage[];
@@ -133,7 +138,7 @@ describe("fixed Flash declarations through runtime and HTTP/SSE", () => {
       ? [{ ...pluginTools[0], description: "Changed schema epoch" }, pluginTools[1]] : pluginTools;
     const provider = change === "route" ? { ...flashProvider(), baseUrl: "https://relay.invalid/v1" } : flashProvider();
     const resumed = await wireFixture([{ name: "plugin_alpha" }]);
-    const restored = runtimeFixture(history!, tools, provider);
+    const restored = runtimeFixture(history!, tools, provider, false, "agent", change !== "Plan availability");
     try {
       await restored.prompt("changed-user");
       expect(restored.errors).toEqual([]);

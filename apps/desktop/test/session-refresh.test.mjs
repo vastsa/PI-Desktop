@@ -175,8 +175,8 @@ test("a palette refresh already in flight keeps the latest staged mode and fresh
   await harness.configure({ mode: "plan", thinkingLevel: "off" });
   harness.host.requests[0].resolve({ sessions: [{ ...parent, title: "Renamed" }] });
   await refreshing;
-  await assert.rejects(harness.configure({ mode: "ptc", thinkingLevel: "off" }));
-  assert.equal(harness.state.sessions[0].mode, "plan");
+  assert.equal(harness.state.sessions[0].mode, "agent");
+  assert.equal(harness.state.pendingSessionModes.parent, "plan");
   assert.equal(harness.state.sessions[0].title, "Renamed");
 });
 

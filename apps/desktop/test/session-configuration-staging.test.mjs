@@ -29,16 +29,16 @@ test("staged next-turn configuration merges per field instead of replacing", () 
   assert.match(merge, /if \(value !== undefined\) merged\[key\] = value;/);
   assert.match(
     sessionSlice,
-    /runtime\.pendingSessionConfigurations\.set\(\n\s*sessionId,\n\s*runtime\.mergeSessionConfiguration\(\n\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\n\s*config,\n\s*\),\n\s*\)/,
+    /runtime\.pendingSessionConfigurations\.set\(\s*sessionId,\s*runtime\.mergeSessionConfiguration\(\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\s*config,?\s*\),?\s*\)/,
   );
   // The direct (idle) path folds a leftover staged entry under the new fields.
   assert.match(
     sessionSlice,
-    /const payload = runtime\.mergeSessionConfiguration\(\n\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\n\s*config,\n\s*\);\n\s*runtime\.pendingSessionConfigurations\.delete\(sessionId\);\n\s*const write = api\.configureSession\(sessionId, payload\)/,
+    /const payload = runtime\.mergeSessionConfiguration\(\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\s*config,?\s*\);\s*runtime\.pendingSessionConfigurations\.delete\(sessionId\);[\s\S]*?const write = api\.configureSession\(sessionId, payload\)/,
   );
 });
 
-test("a failed flush keeps the staged configuration instead of dropping it", () => {
+test("a failed flush retains only configuration not tied to a refused mode selection", () => {
   const flush = between(
     sessionCoordination,
     "function flushPendingSessionConfiguration(",
@@ -55,6 +55,6 @@ test("a failed flush keeps the staged configuration instead of dropping it", () 
   );
   // On failure the loop exits rather than retrying the same payload blind, and
   // the settle handler does not immediately re-enter the flush.
-  assert.match(flush, /catch \(error\) \{[\s\S]*?failed = true;\n\s*break;/);
+  assert.match(flush, /catch \(error\) \{[\s\S]*?failed = true;[\s\S]*?if \(confirmMode\) \{\s*runtime\.pendingSessionConfigurations\.delete\(sessionId\);\s*confirmMode\(\);\s*\}\s*break;/);
   assert.match(flush, /!failed &&\n\s*runtime\.pendingSessionConfigurations\.has\(sessionId\)/);
 });

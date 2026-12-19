@@ -31,6 +31,7 @@ export type SessionCodemodeBindings = {
   settleBatch(message: AssistantMessage): void;
   provider(): RuntimeProviderConfig;
   jevApiKey?: string;
+  inspectOnly?: boolean;
 };
 
 const ZERO_USAGE = {
@@ -81,7 +82,7 @@ export function createSessionCodemodeTool(bindings: SessionCodemodeBindings): Ag
     runner: new NestedToolRunner(host),
     callableTools: () =>
       bindings.active().filter((tool) => tool.name !== CODEMODE_TOOL_NAME && !bindings.excluded.has(tool.name)),
-    models: createRuntimeModelHost({
+    models: bindings.inspectOnly ? undefined : createRuntimeModelHost({
       provider: bindings.provider,
       sessionId: bindings.sessionId,
       ...(bindings.jevApiKey ? { jevApiKey: bindings.jevApiKey } : {}),

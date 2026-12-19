@@ -177,7 +177,7 @@ export function decorateSessions(
 export function reconcileSessionList(
   sessions: SessionSummary[],
   state: Pick<AppState, "sessions" | "sessionMeta" | "activeSessionId" | "runningSessions">,
-  runtime: Pick<SessionRuntime, "pendingSessionConfigurations">,
+  runtime: Pick<SessionRuntime, "pendingSessionConfigurations" | "modeSelectionLock">,
 ): SessionSummary[] {
   const next = sessions.map(summary => {
     const session = safeSessionSummary(summary);
@@ -185,7 +185,8 @@ export function reconcileSessionList(
     const pending = runtime.pendingSessionConfigurations.get(session.id);
     if (!pending) return session;
     return applyOptimisticSessionConfiguration(session, {
-      mode: pending.mode,
+      // A deferred selection belongs to the picker, unlike the acknowledged Goal reset.
+      mode: runtime.modeSelectionLock.mode(session.id) ? session.mode : pending.mode,
       providerId: pending.providerId ?? session.providerId,
       modelId: pending.modelId ?? session.modelId,
       thinkingLevel: pending.thinkingLevel ?? session.thinkingLevel,

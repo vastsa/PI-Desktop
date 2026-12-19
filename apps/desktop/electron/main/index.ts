@@ -733,6 +733,7 @@ const backgroundContinuations = createBackgroundContinuationCoordinator({
 
 const modeServices = createModeServices({
   getHost,
+  waitForTurnSettlement: sessionCoordination.waitForTurnSettlement,
   getAgentHostBridge: () => mainState.agentHostBridge,
   getSidecar,
   sendToRenderer,
@@ -774,6 +775,7 @@ const planRuntime = createPlanRuntime({
     eventPersistence.persistInterruptionMessage(sessionId, turnId, message),
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
+  assertModeEnabled: modeServices.catalog.assertEnabled,
   isQuitting: () => mainState.quitting,
   onTurnSettled: async (sessionId, turnId) => {
     try { await sessionCollaboration.settle(sessionId, turnId); } finally { backgroundContinuations.wake(); }
@@ -884,6 +886,7 @@ const { startHost } = createHostRuntime({
   pluginActiveInProject,
   sendToRenderer,
   settleModeReturn: (sessionId, run) => modeServices.runs.settleReturn(sessionId, run),
+  observeModeClaimTransfer: (sessionId, turnId, runId) => modeServices.runs.observeClaimTransfer(sessionId, turnId, runId),
   emitAgentEvent,
   togglePluginLauncher,
   finishTurn,
@@ -1034,6 +1037,7 @@ function registerIpc() {
     acquireSessionOperation,
     beginTranscriptRewrite: eventPersistence.beginTranscriptRewrite,
     forgetTranscriptRewriteHistory: sessionCoordination.forgetTranscriptRewriteHistory,
+    waitForSessionFinalization: sessionCoordination.waitForSessionFinalization,
     recordTurnStart,
     observePersistedUserMessage,
     stripWinLongPrefix,
@@ -1166,6 +1170,11 @@ app.once("will-quit", () => liveVoiceWidget.close());
  * scheduled runner's tick so the app keeps a single timer.
  */
 const goalResumptions = createGoalResumptions({
+  startDeferredContinuation: (sessionId, resume) => {
+    const bridge = mainState.agentHostBridge;
+    if (!bridge) throw Object.assign(new Error("Agent Host unavailable"), { errorCode: "AGENT_UNAVAILABLE" });
+    return bridge.startModeContinuation(sessionId, "host", GOAL_RESUME_CONTENT, false, resume);
+  },
   getHost,
   startContinuation: async (sessionId) => {
     const bridge = mainState.agentHostBridge;
@@ -1185,6 +1194,8 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
+  queuedTurnDisposition: modeServices.runs.queuedTurnDisposition.bind(modeServices.runs),
+  assertQueuedModeAvailable: modeServices.assertQueuedModeAvailable,
   getHost,
   getMainWindow,
   sendToRenderer,

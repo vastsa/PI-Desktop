@@ -5,7 +5,7 @@
  * mode part of the system prompt; the runtime itself only wires it in.
  */
 import { modeStage, type Mode, type ModeDefinition, type ModePermission, type ModeTurnContext } from "@pi-desktop/shared";
-import { modePolicyLevel, offersAgentModeOnlyTools, ownModeDefinition } from "./mode-policy.js";
+import { canClarifyDraft, modeExecution, modePolicyLevel, offersAgentModeOnlyTools, ownModeDefinition } from "./mode-policy.js";
 import { composeModeInstructions, resolveModeInjects, type ModeArtifactReader } from "./stage-brief.js";
 
 /** Sidecar `agent.modeTurnNotice` from Electron main for the running turn. */
@@ -41,8 +41,17 @@ export class RuntimeModeState {
   private currentDefinition?: ModeDefinition;
   private scripts = new AbortController();
   private turn?: ModeTurnContext;
+  private queueInterlude = false;
+
+  get isQueueInterlude(): boolean {
+    return this.queueInterlude;
+  }
   /** Whether the claimed turn is still running (CompleteStage, injects). */
   private turnActive = false;
+  // Release may clear the claimed stage while its provider response is still streaming.
+  private suppressReply = false;
+  private workflowReply?: string;
+  private acceptedWorkflowSummary?: string;
   private enterInjects: string[] = [];
   private compactionInjects: string[] = [];
   /** The context window was compacted at least once (restored or live). */
@@ -88,12 +97,31 @@ export class RuntimeModeState {
     return this.level() === "agent";
   }
 
+  isWorkflowInspect(): boolean {
+    return this.currentDefinition?.composition !== undefined && this.level() === "contract";
+  }
+
+  canClarifyDraft(): boolean {
+    const turn = this.activeTurn;
+    return Boolean(turn && this.currentDefinition && !this.closingOut
+      && canClarifyDraft(modeStage(this.currentDefinition, turn.stageId)));
+  }
+
   offersAgentModeOnlyTools(): boolean {
     return !this.currentDefinition?.legacyPtc && offersAgentModeOnlyTools(this.currentModeId);
   }
 
+  execution() {
+    return modeExecution({ modeId: this.currentModeId, definition: this.currentDefinition, modeTurn: this.turn });
+  }
+
   usesPtc(): boolean {
-    return this.currentModeId === "ptc" && !this.currentDefinition?.legacyPtc;
+    return this.execution() === "ptc";
+  }
+
+  private revokeScripts(): void {
+    this.scripts.abort();
+    this.scripts = new AbortController();
   }
 
   get scriptSignal(): AbortSignal {
@@ -108,8 +136,7 @@ export class RuntimeModeState {
   setMode(modeId: Mode, definition?: ModeDefinition): boolean {
     const own = ownModeDefinition(modeId, definition);
     if (modeId === this.currentModeId && sameDefinition(own, this.currentDefinition)) return false;
-    this.scripts.abort();
-    this.scripts = new AbortController();
+    this.revokeScripts();
     if (modeId !== this.currentModeId) this.dropTurn();
     this.currentModeId = modeId;
     this.currentDefinition = own;
@@ -122,12 +149,17 @@ export class RuntimeModeState {
    * the `on.compaction` injects when the context window was compacted.
    * Returns whether the prompt must be recomposed.
    */
-  async beginTurn(turn: ModeTurnContext | undefined, read: ModeArtifactReader): Promise<boolean> {
-    const hadPromptState = Boolean(this.turn);
+  async beginTurn(turn: ModeTurnContext | undefined, read: ModeArtifactReader, queueInterlude = false): Promise<boolean> {
+    if (turn || this.turn) this.revokeScripts();
+    const hadPromptState = Boolean(this.turn) || this.queueInterlude;
+    this.queueInterlude = queueInterlude;
+    this.workflowReply = undefined;
+    this.acceptedWorkflowSummary = undefined;
     this.epoch += 1;
     const epoch = this.epoch;
     this.turn = turn && this.currentDefinition ? turn : undefined;
     this.turnActive = Boolean(this.turn);
+    this.suppressReply = this.activeComposition()?.output.reply === false;
     this.closeoutRequests = undefined;
     this.inputEdited = Boolean(
       this.turn && this.lastRunInput?.runId === this.turn.runId && this.lastRunInput.input !== this.turn.input,
@@ -144,13 +176,44 @@ export class RuntimeModeState {
       this.enterInjects = enter;
       this.compactionInjects = compaction;
     }
-    return hadPromptState || Boolean(this.turn);
+    return hadPromptState || Boolean(this.turn) || this.queueInterlude;
   }
 
   /** The prompt's turn settled; CompleteStage and injects no longer apply. */
   endTurn(): void {
+    if (this.turn) this.revokeScripts();
     this.turnActive = false;
+    this.suppressReply = false;
     this.closeoutRequests = undefined;
+    this.workflowReply = undefined;
+    this.acceptedWorkflowSummary = undefined;
+  }
+
+  recordWorkflowReply(text: string): void {
+    if (this.activeComposition() && text.trim()) this.workflowReply = Array.from(text).slice(-8192).join("");
+  }
+
+  workflowHandoff(): string | undefined {
+    return this.activeComposition()?.output.history ? this.workflowReply : undefined;
+  }
+
+  get suppressesWorkflowReply(): boolean {
+    return this.suppressReply;
+  }
+
+  acceptWorkflowSummary(summary: string): void {
+    if (!this.suppressesWorkflowReply && this.activeComposition()?.roundReplyFallback && !this.closingOut) this.acceptedWorkflowSummary = summary;
+  }
+
+  takeWorkflowReplyFallback(): string | undefined {
+    const summary = this.acceptedWorkflowSummary;
+    this.acceptedWorkflowSummary = undefined;
+    return this.activeTurn && !this.suppressesWorkflowReply && !this.closingOut && !this.workflowReply ? summary : undefined;
+  }
+
+  private activeComposition() {
+    const turn = this.activeTurn;
+    return turn && this.currentDefinition ? modeStage(this.currentDefinition, turn.stageId)?.composition : undefined;
   }
 
   /**
@@ -181,6 +244,7 @@ export class RuntimeModeState {
   /** Forget the run context (approved-plan execution, mode change). */
   clearTurn(): boolean {
     const had = Boolean(this.turn);
+    if (had) this.revokeScripts();
     this.dropTurn();
     return had;
   }
@@ -205,6 +269,9 @@ export class RuntimeModeState {
 
   /** The mode part of the system prompt. */
   instructions(): string {
+    if (this.queueInterlude) {
+      return "Answer the queued user message from the conversation without tools. The existing Plan will continue separately. Do not implement, resubmit, or change its approval in this reply.";
+    }
     const instructions = composeModeInstructions({
       modeId: this.currentModeId,
       definition: this.currentDefinition,
@@ -215,7 +282,9 @@ export class RuntimeModeState {
     return [
       instructions,
       ...(this.inputEdited && this.turn ? [MODE_INPUT_EDITED_PROMPT] : []),
-      ...(this.closingOut ? [MODE_CLOSEOUT_PROMPT] : []),
+      ...(this.closingOut ? [this.suppressesWorkflowReply
+        ? "# Run paused\nThe user paused the run. Do not start new work or call CompleteStage. Finish the tool call in progress only if required for a consistent state, then stop without a chat reply."
+        : MODE_CLOSEOUT_PROMPT] : []),
     ].join("\n\n");
   }
 
@@ -225,6 +294,8 @@ export class RuntimeModeState {
     this.inputEdited = false;
     this.turn = undefined;
     this.turnActive = false;
+    this.workflowReply = undefined;
+    this.acceptedWorkflowSummary = undefined;
     this.enterInjects = [];
     this.compactionInjects = [];
   }
