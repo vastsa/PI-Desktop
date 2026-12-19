@@ -112,11 +112,16 @@ mod live {
     /// A fully elevated desktop has every process at our own level, and the
     /// token's elevation flag would refuse all of them.
     #[test]
-    fn only_a_read_or_higher_level_is_refused_as_elevated() {
-        let verdict = |value| elevated_refusal(value);
-        assert!(!verdict(super::integrity::Verdict::Allowed));
-        assert!(verdict(super::integrity::Verdict::Blocked(0x2000, 0x3000)));
-        assert!(verdict(super::integrity::Verdict::Unknown));
+    fn only_an_unreadable_or_higher_level_is_refused_as_elevated() {
+        assert!(!super::integrity::elevated_refusal(
+            super::integrity::Verdict::Allowed
+        ));
+        assert!(super::integrity::elevated_refusal(
+            super::integrity::Verdict::Blocked(0x2000, 0x3000)
+        ));
+        assert!(super::integrity::elevated_refusal(
+            super::integrity::Verdict::Unknown
+        ));
     }
 
     /// Our own process is the one target whose integrity level is known to
@@ -133,7 +138,7 @@ mod live {
             super::integrity::Verdict::Allowed,
             "a process at our own integrity level is not above us"
         );
-        assert!(!elevated_refusal(own));
+        assert!(!super::integrity::elevated_refusal(own));
     }
 }
 
@@ -201,22 +206,26 @@ mod live_tests {
         let desktop = WindowsDesktop::new();
         let targets = desktop.list_targets().expect("enumerate");
         assert!(!targets.is_empty(), "a desktop with no windows at all");
+        let mut checked = 0;
         for target in &targets {
             let pid = target.target.pid as u32;
             // A process that exited since the enumeration, or whose token
             // cannot be read now, says nothing about the list's comparison.
-            if super::integrity::process_integrity_rid(pid).is_none() {
+            let verdict = super::integrity::verdict(pid);
+            if matches!(verdict, super::integrity::Verdict::Unknown) {
                 continue;
             }
-            let out_of_reach = !matches!(
-                super::integrity::verdict(pid),
-                super::integrity::Verdict::Allowed
-            );
+            let out_of_reach = !matches!(verdict, super::integrity::Verdict::Allowed);
             assert_eq!(
                 target.elevated, out_of_reach,
                 "the window list and the action path disagree about pid {pid}"
             );
+            checked += 1;
         }
+        assert!(
+            checked > 0,
+            "no window's integrity verdict could be checked"
+        );
     }
 
     /// The list's elevation flag is the raw integrity comparison, not the
@@ -303,9 +312,19 @@ mod physical_live_tests {
                         "refused as elevated without an integrity gap"
                     );
                 }
-                // A window that cannot be focused or whose tree is unreadable is
-                // a different refusal, not evidence about the integrity check.
-                Err(DesktopError::NotActionable | DesktopError::TargetGone) => continue,
+                // A window that cannot be focused, has a focused password box,
+                // or whose tree is unreadable is a different refusal, not
+                // evidence about the integrity check.
+                Err(
+                    DesktopError::NotActionable
+                    | DesktopError::TargetGone
+                    | DesktopError::SecureInput,
+                ) => continue,
+                Err(DesktopError::Failed(_))
+                    if super::integrity::verdict(pid) == super::integrity::Verdict::Unknown =>
+                {
+                    continue;
+                }
                 Err(other) => panic!("unexpected refusal: {other:?}"),
             }
             exercised += 1;
@@ -584,9 +603,10 @@ mod native_validation {
     }
 
     /// A password box refuses both ways of typing into it: the value action
-    /// asked for by uid, and a key chord while it holds the keyboard. The
+    /// asked for by uid, and a key chord while it holds the keyboard (including
+    /// a multi-chord sequence that tabs into the password field first). The
     /// advertised action set already withholds `set_value`; this proves the
-    /// dispatch refuses it too instead of trusting the caller.
+    /// dispatch refuses it too with `SecureInput` instead of trusting the caller.
     #[test]
     #[ignore = "opens an isolated WinForms password window on the live desktop"]
     fn a_password_box_refuses_value_and_keys() {
@@ -598,13 +618,18 @@ mod native_validation {
                     "$f = New-Object System.Windows.Forms.Form;",
                     "$f.Text = 'PI password validation';",
                     "$f.Width = 360; $f.Height = 180;",
+                    "$u = New-Object System.Windows.Forms.TextBox;",
+                    "$u.Name = 'Username'; $u.AccessibleName = 'Username';",
+                    "$u.Location = New-Object System.Drawing.Point(10, 10);",
+                    "$u.Width = 240; $u.TabIndex = 0;",
                     "$t = New-Object System.Windows.Forms.TextBox;",
-                    "$t.Location = New-Object System.Drawing.Point(10, 10);",
-                    "$t.Width = 240;",
+                    "$t.Name = 'Password'; $t.AccessibleName = 'Password';",
+                    "$t.Location = New-Object System.Drawing.Point(10, 46);",
+                    "$t.Width = 240; $t.TabIndex = 1;",
                     "$t.UseSystemPasswordChar = $true;",
                     "$t.Add_GotFocus({ $f.Text = 'PWlen=' + $t.Text.Length });",
                     "$t.Add_TextChanged({ $f.Text = 'PWlen=' + $t.Text.Length });",
-                    "$f.Controls.Add($t);",
+                    "$f.Controls.Add($u); $f.Controls.Add($t);",
                     "[System.Windows.Forms.Application]::Run($f)",
                 );
                 Self(
@@ -637,14 +662,22 @@ mod native_validation {
             if let Some(found) = found {
                 break found;
             }
-            assert!(Instant::now() < deadline, "the password window appears");
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for the password window"
+            );
             std::thread::sleep(Duration::from_millis(100));
         };
         let tree = desktop.inspect(&raw.target, 64).expect("inspect");
+        let username = tree
+            .nodes
+            .iter()
+            .find(|node| node.role == "edit" && node.label.as_deref() == Some("Username"))
+            .expect("a username box");
         let password = tree
             .nodes
             .iter()
-            .find(|node| node.role == "edit")
+            .find(|node| node.role == "edit" && node.label.as_deref() == Some("Password"))
             .expect("a password box");
         assert!(
             !password.actions.contains(&ActionKind::SetValue),
@@ -661,22 +694,33 @@ mod native_validation {
         assert!(
             matches!(
                 desktop.perform(&raw.target, Some(&password.uid), &set),
-                Err(DesktopError::NotActionable)
+                Err(DesktopError::SecureInput)
             ),
-            "set_value asked for by uid must be refused"
+            "set_value asked for by uid must be refused as secure input"
         );
 
-        // Put the keyboard in the box, then try to type into it. A double
-        // click is physical, so it lands on the text box instead of going
-        // through the pattern path that leaves focus where it was.
-        let focus = Action {
+        // Put the keyboard in the username box, then try to tab into the
+        // password box and type in one multi-chord request.
+        let focus_user = Action {
             kind: Some(ActionKind::DoubleClick),
-            uid: Some(password.uid.clone()),
+            uid: Some(username.uid.clone()),
             ..Default::default()
         };
         desktop
-            .perform(&raw.target, Some(&password.uid), &focus)
-            .expect("focus the password box");
+            .perform(&raw.target, Some(&username.uid), &focus_user)
+            .expect("focus the username box");
+        let tab_then_type = Action {
+            kind: Some(ActionKind::PressKeys),
+            keys: Some(vec!["tab".into(), "a".into()]),
+            ..Default::default()
+        };
+        assert!(
+            matches!(
+                desktop.perform(&raw.target, None, &tab_then_type),
+                Err(DesktopError::SecureInput)
+            ),
+            "a multi-chord sequence that tabs into a password box must stop before typing"
+        );
         let focused = wait_title(&desktop, &raw.target, |title| title == "PWlen=0");
         assert_eq!(focused, "PWlen=0", "the password box never took focus");
 
@@ -689,9 +733,9 @@ mod native_validation {
         assert!(
             matches!(
                 desktop.perform(&raw.target, Some(&password.uid), &keys),
-                Err(DesktopError::NotActionable)
+                Err(DesktopError::SecureInput)
             ),
-            "a key chord into a focused password box must be refused"
+            "a key chord into a focused password box must be refused as secure input"
         );
         std::thread::sleep(Duration::from_millis(300));
         let after = desktop.measure(&raw.target).expect("measure").title;

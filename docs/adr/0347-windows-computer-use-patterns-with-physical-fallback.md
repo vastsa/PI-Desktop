@@ -86,8 +86,9 @@ the two happened on every dispatch.
    processes run elevated. A process whose token cannot be read is unknown and refused — the
    action reports that its level could not be read, and the window list, which has no
    separate reason, lists it as elevated. A password field's value is never read and the
-   field advertises no `SetValue`, so the model can see that a password box exists but
-   cannot fill it.
+   field advertises no `SetValue`; direct `SetValue` / `LongPress` on a password element and
+   `PressKeys` while a password field holds focus (re-checked before every chord in a
+   sequence) are refused as `COMPUTER_SECURE_INPUT_REFUSED`.
 6. **A hung provider fails as a timeout.** UI Automation is created through the
    `CUIAutomation8` coclass and cast to `IUIAutomation2`, whose `ConnectionTimeout` (2 s) and
    `TransactionTimeout` (5 s) turn a call into a non-responding window into `UIA_E_TIMEOUT` /

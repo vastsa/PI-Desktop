@@ -1,9 +1,9 @@
 //! The Win32 and UI Automation surface the Windows backend is built on.
 //!
-//! Only the calls that decide *which* windows exist, *how* a call is bounded,
-//! and *whether* a target is out of reach live here; what is refused and what a
-//! tree looks like are in `mod.rs`, so a review of "what can this process do to
-//! another app" reads both in one place.
+//! Only the calls that decide *which* windows exist and *how* a call is
+//! bounded live here; integrity comparisons live in `integrity.rs`, and what
+//! is refused and what a tree looks like are in `mod.rs`, so a review of "what
+//! can this process do to another app" reads them together.
 //!
 //! Two binding sets are in use, and the split is deliberate. The `windows` crate
 //! is imported because UI Automation is a COM interface: the connection and
