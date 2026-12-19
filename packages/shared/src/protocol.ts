@@ -1,5 +1,5 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 40 as const;
+export const SCHEMA_VERSION = 41 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
 export const APP_VERSION = "0.25.0";
@@ -525,6 +525,13 @@ export const IPC = {
     workPanelTabMenu: "pi-desktop/workPanel/tabMenu",
     traySetSessionPreferences: "pi-desktop/tray/setSessionPreferences",
     nativeMenuAction: "pi-desktop/menu/nativeAction",
+    expertsList: "pi-desktop/experts/list",
+    expertsResolve: "pi-desktop/experts/resolve",
+    expertsConfirmResolve: "pi-desktop/experts/confirmResolve",
+    expertsPendingConfirmations: "pi-desktop/experts/pendingConfirmations",
+    taskEnterPlan: "pi-desktop/task/enterPlan",
+    taskExitPlan: "pi-desktop/task/exitPlan",
+    taskStartGoal: "pi-desktop/task/startGoal",
   },
   event: {
     lanWebUiCatalogChanged: "pi-desktop/lan-webui/catalogChanged",
@@ -587,6 +594,8 @@ export const IPC = {
     modesChanged: "pi-desktop/modes/event/changed",
     goalsChanged: "pi-desktop/goals/event/changed",
     modesCatalogChanged: "pi-desktop/modes/event/catalogChanged",
+    expertsChanged: "pi-desktop/experts/event/changed",
+    sessionTaskChanged: "pi-desktop/task/event/changed",
     todosChanged: "pi-desktop/todos/event/changed",
     providersOauth: "pi-desktop/providers/oauth/event",
     mcpOauth: "pi-desktop/mcp/oauth/event",

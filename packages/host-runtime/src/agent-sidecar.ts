@@ -21,6 +21,7 @@ export type LocalToolHandler = (input: {
   sessionId: string;
   toolCallId: string;
   args: unknown;
+  expertRole?: string;
   signal: AbortSignal;
 }) => Promise<LocalToolResult>;
 
@@ -87,6 +88,10 @@ const HOST_PROXY_ALLOWED = new Set([
   "delegation.validateRole",
   "app.health",
   "plugins.modelContext.read",
+  // Session Expert pre-completion checks, business confirmations, and private tools.
+  "experts.beforeTurnFinish",
+  "experts.confirmations.request",
+  "experts.privateTool.execute",
   // Trusted extensions (D387): answered by the embedding host, plus the
   // session methods the ExtensionAPI reaches (spec 16 §10.1).
   "extensions.commands.publish",
@@ -99,6 +104,13 @@ const HOST_PROXY_ALLOWED = new Set([
   "session.queuePush",
   "session.queuePrioritize",
 ]);
+
+/** Host-side answers for Session Expert reverse-RPC methods from the sidecar. */
+export type ExpertSidecarBridge = {
+  beforeTurnFinish: (params: Record<string, unknown>) => Promise<unknown>;
+  requestConfirmation: (params: Record<string, unknown>) => Promise<unknown>;
+  executePrivateTool: (params: Record<string, unknown>) => Promise<unknown>;
+};
 
 /** Host-side answers for the `extensions.*` proxy methods. */
 export type TrustedExtensionSidecarBridge = {
@@ -176,9 +188,14 @@ export class AgentSidecar {
   private vendorAuthResolver: VendorAuthResolver | null = null;
   private trustedExtensionBridge: TrustedExtensionSidecarBridge | null = null;
   private pluginModelContextReader?: (params: Record<string, unknown>) => Promise<unknown>;
+  private expertBridge?: ExpertSidecarBridge;
 
   setPluginModelContextReader(reader: (params: Record<string, unknown>) => Promise<unknown>): void {
     this.pluginModelContextReader = reader;
+  }
+
+  setExpertBridge(bridge: ExpertSidecarBridge | undefined): void {
+    this.expertBridge = bridge;
   }
   // Vendor-account rows this session was launched with. The sidecar can only
   // ask for auth it is already using, and a session that never bound an OAuth
@@ -617,6 +634,16 @@ export class AgentSidecar {
           this.writeToChild(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
           return;
         }
+        if (method === "experts.beforeTurnFinish" || method === "experts.confirmations.request" || method === "experts.privateTool.execute") {
+          if (!this.expertBridge) throw Object.assign(new Error("expert bridge unavailable"), { code: -32000, data: { errorCode: "EXPERT_UNAVAILABLE" } });
+          const result = method === "experts.beforeTurnFinish"
+            ? await this.expertBridge.beforeTurnFinish(params)
+            : method === "experts.confirmations.request"
+              ? await this.expertBridge.requestConfirmation(params)
+              : await this.expertBridge.executePrivateTool(params);
+          this.writeToChild(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
+          return;
+        }
         if (method.startsWith("extensions.") || method === "session.queuePush" || method === "session.queuePrioritize") {
           const bridge = this.trustedExtensionBridge;
           if (!bridge) throw new Error("trusted extension bridge unavailable");
@@ -656,6 +683,7 @@ export class AgentSidecar {
                   sessionId: String(params.sessionId ?? ""),
                   toolCallId: String(params.toolCallId ?? ""),
                   args: params.args,
+                  ...(typeof params.expertRole === "string" ? { expertRole: params.expertRole } : {}),
                 }, params);
           this.writeToChild(
             JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n",

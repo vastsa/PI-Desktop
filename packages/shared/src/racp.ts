@@ -770,10 +770,13 @@ export function racpKindForAgentEvent(
     case "compaction_end":
       return { kind: "item.completed", durable: true, itemType: "compaction" };
     case "planning_state":
+    case "expert_confirmation_resolved":
+    case "session_task_changed":
       return { kind: "session.changed", durable: true };
     case "tool_permission_request":
       return { kind: "approval.requested", durable: true };
     case "asktool_request":
+    case "expert_confirmation_request":
       return { kind: "input.requested", durable: true };
     default: {
       const exhaustive: never = type;
@@ -799,6 +802,9 @@ export const LOCAL_AGENT_EVENT_TYPES: readonly AgentEvent["type"][] = [
   "planning_state",
   "tool_permission_request",
   "asktool_request",
+  "expert_confirmation_request",
+  "expert_confirmation_resolved",
+  "session_task_changed",
   "compaction_start",
   "compaction_end",
   "error",

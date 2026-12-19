@@ -12,6 +12,7 @@ import { restoreSessionHistory } from "./session-history-restore.js";
 import { IDLE_RUNTIME_SWEEP_MS, IdleRuntimes } from "./idle-runtimes.js";
 import { classifyAgentError } from "./agent-errors.js";
 import { readLocalRequestErrorDetails } from "./local-request-errors.js";
+import type { RuntimeExpertConfig } from "./expert-finish-gate.js";
 import {
   DesktopAgentRuntime,
   type PluginToolDef,
@@ -142,7 +143,8 @@ type RuntimeParams = {
   commandShell: CommandShellOption;
   pluginTools?: PluginToolDef[];
   pluginSkills?: PluginSkillDef[];
-  /** Trusted extensions enabled for this session (D387). */
+  expert?: RuntimeExpertConfig;
+  planTaskActive?: boolean;
   trustedExtensions?: TrustedExtensionSpec[];
   /** Delegates this session may spawn through `Task` (ADR 0062). */
   subagents?: SubagentDefinition[];
@@ -260,11 +262,13 @@ async function runtimeFor(
   }
   const config = {
     mode,
+    planTaskActive: params.planTaskActive === true,
     contextStrategy: params.contextStrategy,
     provider,
     thinkingLevel,
     pluginTools,
     pluginSkills,
+    expert: params.expert,
     trustedExtensions,
     subagents,
     subagentProviders,
@@ -322,6 +326,7 @@ async function runtimeFor(
     } : {}),
     sessionId,
     mode,
+    planTaskActive: config.planTaskActive,
     modeDefinition,
     turnId: params.turnId,
     provider,
@@ -341,6 +346,7 @@ async function runtimeFor(
     contextStrategy: config.contextStrategy,
     pluginTools,
     pluginSkills,
+    expert: params.expert,
     trustedExtensions,
     subagents,
     subagentProviders,
