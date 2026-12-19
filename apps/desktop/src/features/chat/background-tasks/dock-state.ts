@@ -1,25 +1,19 @@
 import type { BackgroundTaskSummary } from "../../../lib/api";
-import type { SessionTodo } from "@pi-desktop/shared";
+import type { SessionTodo, SubagentLiveSummary } from "@pi-desktop/shared";
 
 /**
- * View state for the shared Todo/background-task container.
+ * View state for the shared Todo / Subagents / Background-tasks container.
  *
  * Everything here is renderer memory: never persisted and never sent to the
  * host. The registry stays the source of truth for the processes themselves, so
  * switching a tab or collapsing the container cannot affect them.
- *
- * Reading follows the container's lifetime, not the session's, because the
- * container is one surface the user configures once: the tab choice is
- * remembered per session, while the collapse is one container-wide condition
- * that survives switching sessions. Anything else would reopen a container the
- * user had closed the moment they looked at another session.
  */
-export type DockTab = "todo" | "tasks";
+export type DockTab = "todo" | "subagents" | "tasks";
 
 export type DockSessionState = {
   /** Tab the user last chose, or `null` while nothing was chosen yet. */
   readonly chosenTab: DockTab | null;
-  /** Container-wide collapse; both tabs share it. */
+  /** Container-wide collapse; all tabs share it. */
   readonly collapsed: boolean;
 };
 
@@ -69,9 +63,9 @@ function withSession(
 /**
  * Which tab the container shows.
  *
- * A remembered choice wins while its side still has content; otherwise the
- * content decides (running work first, then an in-progress todo). A tab whose
- * side is empty is never selected, so the caller never renders an empty panel.
+ * A remembered choice wins while its side still has content; otherwise live
+ * work decides (running tasks/subagents first, then an in-progress todo, then
+ * any available side). A tab whose side is empty is never selected.
  */
 export function resolveDockTab(
   state: DockSessionState,
@@ -79,45 +73,53 @@ export function resolveDockTab(
   hasTasks: boolean,
   runningTasks: number,
   inProgressTodos: number,
+  hasSubagents = false,
+  runningSubagents = 0,
 ): DockTab {
-  if (hasTodo && hasTasks) {
-    if (state.chosenTab === "todo") return "todo";
-    if (state.chosenTab === "tasks") return "tasks";
-    if (runningTasks > 0) return "tasks";
-    if (inProgressTodos > 0) return "todo";
-    return "todo";
-  }
+  if (state.chosenTab === "todo" && hasTodo) return "todo";
+  if (state.chosenTab === "subagents" && hasSubagents) return "subagents";
+  if (state.chosenTab === "tasks" && hasTasks) return "tasks";
+
+  if (runningTasks > 0 && hasTasks) return "tasks";
+  if (runningSubagents > 0 && hasSubagents) return "subagents";
+  if (inProgressTodos > 0 && hasTodo) return "todo";
+  if (hasTodo) return "todo";
+  if (hasSubagents) return "subagents";
   if (hasTasks) return "tasks";
   return "todo";
 }
 
-/** Both sides of the container, as the tab rule needs to see them. */
+/** All three sides of the container, as the tab rule needs to see them. */
 export type DockSides = {
   hasTodo: boolean;
+  hasSubagents: boolean;
   hasTasks: boolean;
+  runningSubagents: number;
   runningTasks: number;
   inProgressTodos: number;
 };
 
 /**
- * Both sides of the container, described the way the tab rule expects.
- *
- * The task side describes the rows the container can render, and the todo side
- * comes from the caller, which owns that read. The render rule and the badge
- * rule consume this one description, so they cannot disagree about which tasks
- * are live in the session.
+ * All sides of the container, described the way the tab rule expects.
  */
 export function sidesFor(
   rows: readonly BackgroundTaskSummary[],
   todos: readonly SessionTodo[],
+  subagents: readonly SubagentLiveSummary[] = [],
 ): DockSides {
   let runningTasks = 0;
   for (const task of rows) {
     if (task.state === "running") runningTasks += 1;
   }
+  let runningSubagents = 0;
+  for (const subagent of subagents) {
+    if (subagent.status === "running") runningSubagents += 1;
+  }
   return {
     hasTodo: todos.length > 0,
+    hasSubagents: subagents.length > 0,
     hasTasks: rows.length > 0,
+    runningSubagents,
     runningTasks,
     inProgressTodos: todos.filter((todo) => todo.status === "in_progress").length,
   };
@@ -130,6 +132,8 @@ export function resolveDockTabFor(state: DockSessionState, sides: DockSides): Do
     sides.hasTasks,
     sides.runningTasks,
     sides.inProgressTodos,
+    sides.hasSubagents,
+    sides.runningSubagents,
   );
 }
 
@@ -137,9 +141,7 @@ export function resolveDockTabFor(state: DockSessionState, sides: DockSides): Do
  * The tab actually on screen.
  *
  * A row being read keeps the tasks panel on screen: the auto tab rule does not
- * switch to Todo underneath an open preview, so the last running task ending
- * mid-read does not pull the panel away. A user tab choice still decides —
- * choosing Todo is what ends a read (#2634).
+ * switch away underneath an open output viewport.
  */
 export function visibleDockTab(
   state: DockSessionState,
@@ -153,12 +155,6 @@ export function visibleDockTab(
 /**
  * Whether the output preview is on screen: a row is open, the container is
  * expanded, and the panel on screen is Tasks.
- *
- * The resolved panel, not the remembered choice, decides: choosing Todo ends a
- * read only while the Todo side still has content, so clearing every todo —
- * which falls back to Tasks without changing the choice — leaves the read
- * alive (#2634). A tab the container chose on its own never interrupts the
- * read either, because `visibleDockTab` keeps Tasks on screen for it.
  */
 export function isReading(
   state: DockSessionState,
@@ -169,10 +165,7 @@ export function isReading(
   return resolveDockTabFor(state, sides) === "tasks" || state.chosenTab === null;
 }
 
-/**
- * The user picked a tab. Only this writes the remembered choice, so a tab the
- * container chose on its own never overwrites what the user wanted.
- */
+/** The user picked a tab. Only this writes the remembered choice. */
 export function chooseTab(
   view: DockViewState,
   sessionId: string,
@@ -183,10 +176,7 @@ export function chooseTab(
 
 /**
  * The user clicked a tab in the header.
- *
- * Clicking a tab while collapsed also expands the container — otherwise the
- * click would only swap an invisible panel and appear to do nothing — so this
- * is the one user action that writes both the tab and the collapse.
+ * Clicking a tab while collapsed also expands the container.
  */
 export function selectTab(
   view: DockViewState,
@@ -196,11 +186,7 @@ export function selectTab(
   return withSession({ ...view, collapsed: false }, sessionId, { chosenTab: tab });
 }
 
-/**
- * Flip the container's collapse. It belongs to the container, not to the
- * session on screen, so the answer the user gave is reused everywhere and kept
- * when they switch sessions.
- */
+/** Flip the container's collapse. */
 export function toggleCollapsed(view: DockViewState): DockViewState {
   return { ...view, collapsed: !view.collapsed };
 }

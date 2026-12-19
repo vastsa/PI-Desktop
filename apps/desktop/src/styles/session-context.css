@@ -279,6 +279,7 @@
 .session-context-dialog-scroll { min-height: 0; margin-top: 12px; padding: 2px; overflow-y: auto; overscroll-behavior: contain; }
 .session-context-surface :is(button, .session-context-body, .session-context-preview, .session-context-roster):focus-visible,
 .session-context-dialog :is(button, .session-context-dialog-scroll):focus-visible { outline-offset: -2px; }
+.session-context-todo-body { padding: 2px 4px 4px 12px; }
 .session-context-open:active, .session-context-more:active { background: var(--ds-bg-active); }
 @media (prefers-reduced-motion: reduce) {
   .session-context-surface, .session-context-surface[data-closing="true"],
