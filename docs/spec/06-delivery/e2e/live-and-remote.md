@@ -531,7 +531,10 @@ browser milestones are scheduled.
    its sessions still offer and load local global Skills. An oversized document
    is skipped while the project's other Skills stay listed.
 5. Repeat with an escaping symlink and a non-owner device; neither may read
-   the target. Recheck ordinary local project and global Skills.
+   the target. Recheck ordinary local project and global Skills. A failed
+   `Skill` load on a legacy remote session, whose stored project path is the
+   remote directory, lists only the locally activated global Skill IDs and
+   never a same-named local project's documents.
 6. While a turn runs, add a same-ID remote Skill that shadows a global one and
    steer with it: the steer is refused and the turn keeps loading the global
    body. Send a second prompt while the catalog read fails: it is refused as

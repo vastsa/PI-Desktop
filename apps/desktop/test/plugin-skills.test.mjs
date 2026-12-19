@@ -126,7 +126,7 @@ test("the built-in skill body loads through the same Skill tool", () => {
     mainSrc,
     /loadBuiltinSkillBody\(id\) \?\?\s*\(await loadUserSkillBody\(id, projectPath, sessionId\)\) \?\?\s*plugins\.loadSkillBody\(id\)/,
   );
-  assert.match(mainSrc, /const userIds = \(await activeUserSkills/);
+  assert.match(desktopSidecarSrc, /userSkillsForSkillFailure\(/);
   assert.match(desktopSidecarSrc, /formatSkillToolContent\(skill\)/);
   assert.match(desktopSidecarSrc, /await assertBuiltinSkillEnabled\(id, disabledBuiltinSkills\)/);
   assert.match(builtinSrc, /location: raw\.path/);
