@@ -27,6 +27,7 @@ const PERMANENT_DISPATCH_ERRORS = new Set([
   "PERMISSION_DENIED",
   "INVALID_ARGUMENT",
   "INVALID_PARAMS",
+  "MODE_CONTINUATION_SKIPPED",
 ]);
 
 function errorCode(error: unknown): unknown {
@@ -34,10 +35,32 @@ function errorCode(error: unknown): unknown {
   return value?.errorCode ?? value?.code ?? value?.data?.errorCode;
 }
 
-function isRetryableSubagentError(code: unknown): boolean {
-  if (code === "AGENT_BUSY") return true;
-  if (typeof code === "string" && PERMANENT_DISPATCH_ERRORS.has(code)) return false;
-  return code === "HOST_UNAVAILABLE" || code === "SIDECAR_UNAVAILABLE" || code === "TIMEOUT";
+function isPermanentSubagentError(code: unknown): boolean {
+  return typeof code === "string" && PERMANENT_DISPATCH_ERRORS.has(code);
+}
+
+const RETRY_BACKOFF_MAX_MS = 30_000;
+
+async function acknowledgeSubagentDeliveries(
+  sidecar: RpcClient,
+  sessionId: string,
+  ids: readonly string[],
+): Promise<boolean> {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      const result = await sidecar.call<{ ok?: boolean }>("agent.ackSubagentDeliveries", {
+        sessionId,
+        ids: [...ids],
+      });
+      if (result?.ok !== false) return true;
+    } catch {
+      // Transient transport failure: retry below before relying on lease recovery.
+    }
+    if (attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 50 * 2 ** attempt));
+    }
+  }
+  return false;
 }
 
 export function createSubagentContinuationCoordinator(deps: {
@@ -72,10 +95,18 @@ export function createSubagentContinuationCoordinator(deps: {
     }, debounceMs);
   }
 
+  let retry = false;
+  let retryDelay = 1000;
+  let readFailures = 0;
+  let dispatchFailures = 0;
+  const backoff = (attempt: number) =>
+    Math.min(RETRY_BACKOFF_MAX_MS, 1000 * 2 ** Math.min(attempt, 5));
+
   async function drain() {
     if (running || disposed || deps.isQuitting()) return;
     running = true;
-    let retry = false;
+    retry = false;
+    retryDelay = 1000;
     const sidecar = deps.getSidecar();
     const host = deps.getHost();
     try {
@@ -83,6 +114,7 @@ export function createSubagentContinuationCoordinator(deps: {
       const { sessions } = await sidecar.call<{
         sessions: Array<{ sessionId: string; ids: string[] }>;
       }>("agent.listPendingSubagentDeliveries", {});
+      readFailures = 0;
 
       const liveIds = new Set(sessions.flatMap((entry) => entry.ids));
       for (const id of notifiedIds) {
@@ -96,11 +128,37 @@ export function createSubagentContinuationCoordinator(deps: {
         if (entry.ids.length === 0) continue;
 
         if (deps.circuitBreaker && !deps.circuitBreaker.canContinue(entry.sessionId)) {
+          let suppressed = false;
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            if (disposed || deps.isQuitting() || deps.getSidecar() !== sidecar) break;
+            try {
+              const result = await sidecar.call<{ ok?: boolean }>(
+                "agent.suppressSubagentDeliveries",
+                { sessionId: entry.sessionId },
+              );
+              if (result?.ok !== false) {
+                suppressed = true;
+                break;
+              }
+              deps.log("Subagent delivery suppression was rejected", result);
+            } catch (suppressionError) {
+              deps.log("Subagent delivery suppression failed", suppressionError);
+            }
+            if (attempt < 2) {
+              await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
+            }
+          }
+          if (!suppressed) {
+            // Leave the notified state and pending work intact; retry the
+            // suppression with backoff instead of declaring the session drained.
+            retry = true;
+            retryDelay = Math.max(retryDelay, backoff(dispatchFailures));
+            dispatchFailures += 1;
+            continue;
+          }
+          dispatchFailures = 0;
           deps.onCircuitBreakerTripped?.(entry.sessionId);
           for (const id of entry.ids) notifiedIds.delete(id);
-          await sidecar
-            .call("agent.suppressSubagentDeliveries", { sessionId: entry.sessionId })
-            .catch(() => undefined);
           deps.onSessionSettledWithoutStart?.(entry.sessionId);
           continue;
         }
@@ -130,28 +188,61 @@ export function createSubagentContinuationCoordinator(deps: {
             deliveries,
             host,
           });
+          const acknowledged = await acknowledgeSubagentDeliveries(
+            sidecar,
+            entry.sessionId,
+            deliveries.map((d) => d.delegationId),
+          );
+          if (!acknowledged) {
+            deps.log("Subagent delivery acknowledgement failed", new Error("acknowledgement rejected"));
+          }
           for (const d of deliveries) notifiedIds.delete(d.delegationId);
+          dispatchFailures = 0;
           deps.circuitBreaker?.recordContinuation(entry.sessionId, failureSignature);
         } catch (error) {
           const code = errorCode(error);
-          if (isRetryableSubagentError(code)) {
-            retry = true;
-            await sidecar
-              .call("agent.requeueSubagentDeliveries", {
-                sessionId: entry.sessionId,
-                deliveries,
-              })
-              .catch((requeueErr) =>
-                deps.log("Subagent delivery requeue failed", requeueErr),
-              );
-          } else {
-            for (const d of deliveries) notifiedIds.delete(d.delegationId);
-            deps.log("Subagent continuation was not started", error);
+          if (isPermanentSubagentError(code)) {
+            deps.log("Subagent continuation was permanently rejected", error);
             deps.circuitBreaker?.recordContinuation(
               entry.sessionId,
               String(code ?? failureSignature ?? "ERROR"),
             );
+            const acknowledged = await acknowledgeSubagentDeliveries(
+              sidecar,
+              entry.sessionId,
+              deliveries.map((d) => d.delegationId),
+            );
+            if (!acknowledged) {
+              deps.log("Subagent delivery acknowledgement failed", error);
+            }
+            for (const d of deliveries) notifiedIds.delete(d.delegationId);
             deps.onSessionSettledWithoutStart?.(entry.sessionId);
+            continue;
+          }
+
+          if (code !== "AGENT_BUSY") {
+            deps.log("Subagent continuation could not start; requeueing", error);
+          }
+          let requeued = false;
+          try {
+            const result = await sidecar.call<{ ok?: boolean }>(
+              "agent.requeueSubagentDeliveries",
+              { sessionId: entry.sessionId, deliveries },
+            );
+            requeued = result?.ok !== false;
+            if (!requeued) deps.log("Subagent delivery requeue was rejected", result);
+          } catch (requeueError) {
+            deps.log("Subagent delivery requeue failed", requeueError);
+          }
+          retry = true;
+          if (code !== "AGENT_BUSY") {
+            retryDelay = Math.max(retryDelay, backoff(dispatchFailures));
+            dispatchFailures += 1;
+          }
+          if (!requeued) {
+            // The scheduler still tracks the unacknowledged claim; its lease
+            // requeues the deliveries and wakes this coordinator on expiry.
+            deps.log("Subagent delivery will retry after its claim lease", error);
           }
         }
       }
@@ -159,6 +250,11 @@ export function createSubagentContinuationCoordinator(deps: {
       const code = errorCode(error);
       if (code !== "METHOD_NOT_FOUND" && code !== -32601) {
         deps.log("Subagent continuation check failed", error);
+        if (sidecar && deps.getSidecar() === sidecar && !disposed && !deps.isQuitting()) {
+          retry = true;
+          retryDelay = Math.max(retryDelay, backoff(readFailures));
+          readFailures += 1;
+        }
       }
     } finally {
       running = false;
@@ -168,7 +264,7 @@ export function createSubagentContinuationCoordinator(deps: {
           timer = setTimeout(() => {
             timer = undefined;
             void drain();
-          }, retry ? 1000 : debounceMs);
+          }, retry ? retryDelay : debounceMs);
         }
       }
     }
@@ -191,14 +287,19 @@ export async function sessionHasPendingBackgroundWork(
   getSidecar: () => RpcClient | null,
   getHost: () => RpcClient | null,
 ): Promise<boolean> {
+  let uncertain = false;
   const sidecar = getSidecar();
   if (sidecar) {
-    const info = await sidecar
-      .call<{ subagents?: Array<{ status?: string }>; pendingDeliveryCount?: number }>(
+    let info: { subagents?: Array<{ status?: string }>; pendingDeliveryCount?: number } | null = null;
+    try {
+      info = await sidecar.call<{ subagents?: Array<{ status?: string }>; pendingDeliveryCount?: number }>(
         "agent.listSubagents",
         { sessionId },
-      )
-      .catch(() => null);
+      );
+    } catch {
+      // A failed query is not proof that background work drained.
+      uncertain = true;
+    }
     if (
       info &&
       ((info.pendingDeliveryCount ?? 0) > 0 ||
@@ -209,16 +310,17 @@ export async function sessionHasPendingBackgroundWork(
   }
   const host = getHost();
   if (host) {
-    const [list, pendingContinuations] = await Promise.all([
-      host
-        .call<{ tasks?: Array<{ sessionId?: string; state?: string; kind?: string }> }>(
-          "backgroundTasks.list",
-        )
-        .catch(() => null),
-      host
-        .call<{ tasks?: Array<{ sessionId?: string }> }>("backgroundContinuations.list", {})
-        .catch(() => null),
+    const [listResult, pendingResult] = await Promise.allSettled([
+      host.call<{ tasks?: Array<{ sessionId?: string; state?: string; kind?: string }> }>(
+        "backgroundTasks.list",
+      ),
+      host.call<{ tasks?: Array<{ sessionId?: string }> }>("backgroundContinuations.list", {}),
     ]);
+    if (listResult.status === "rejected" || pendingResult.status === "rejected") {
+      uncertain = true;
+    }
+    const list = listResult.status === "fulfilled" ? listResult.value : null;
+    const pendingContinuations = pendingResult.status === "fulfilled" ? pendingResult.value : null;
     if (
       list?.tasks?.some(
         (task) =>
@@ -233,7 +335,7 @@ export async function sessionHasPendingBackgroundWork(
       return true;
     }
   }
-  return false;
+  return uncertain;
 }
 
 function formatTemplate(template: string, params: Record<string, string | number>): string {

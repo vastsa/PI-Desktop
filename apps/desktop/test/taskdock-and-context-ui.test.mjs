@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { catalogs } from "@pi-desktop/i18n";
+import { IPC } from "@pi-desktop/shared";
 import { build } from "esbuild";
 import { createServer } from "vite";
 import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
@@ -177,6 +178,8 @@ before(async () => {
     useAppStore: appStoreMod.useAppStore,
     useModesStore: modesStoreMod.useModesStore,
     useLiveSubagentsStore: liveSubagentsMod.useLiveSubagentsStore,
+    loadLiveSubagents: liveSubagentsMod.loadLiveSubagents,
+    ensureLiveSubagentsSubscribed: liveSubagentsMod.ensureLiveSubagentsSubscribed,
     useStops: subagentStopsMod.useStops,
     toolDisplay: toolDisplayMod,
     topology: topologyMod,
@@ -257,6 +260,12 @@ function renderTaskDock(fixture = {}, locale = "en") {
     bySession: fixture.subagents ? { [SESSION_ID]: fixture.subagents } : {},
     runningBashBySession: {},
   });
+  if (fixture.busyStops || fixture.pendingStops) {
+    Object.assign(modules.useStops.getInitialState(), {
+      busy: fixture.busyStops ?? {},
+      pending: fixture.pendingStops ?? {},
+    });
+  }
   globalThis.__piTaskDockUiFixture = fixture;
   return renderWithLocale(createElement(modules.TaskDock, { sessionId: SESSION_ID }), locale);
 }
@@ -739,6 +748,53 @@ describe("TaskDock 3-tab rendering & product invariants", () => {
     assert.equal((html.match(/>Stop<\/button>/g) ?? []).length, 1);
   });
 
+  test("TaskDock Stop follows the shared stop coordinator busy and pending state", () => {
+    const subagents = [makeSubagent("run-shared", "running", { agentName: "researcher" })];
+    const pendingHtml = renderTaskDock({
+      subagents,
+      activeTab: "subagents",
+      collapsed: false,
+      pendingStops: { [SESSION_ID]: ["run-shared"] },
+    });
+    assert.match(pendingHtml, /<button[^>]*class="[^"]*task-action is-stop[^"]*"[^>]*disabled/);
+    assert.match(pendingHtml, />Stopping…<\/button>/);
+
+    const busyHtml = renderTaskDock({
+      subagents,
+      activeTab: "subagents",
+      collapsed: false,
+      busyStops: { [SESSION_ID]: { ids: ["run-shared"] } },
+    });
+    assert.match(busyHtml, /<button[^>]*class="[^"]*task-action is-stop[^"]*"[^>]*disabled/);
+    assert.match(busyHtml, />Stopping…<\/button>/);
+
+    const sessionStopHtml = renderTaskDock({
+      subagents,
+      activeTab: "subagents",
+      collapsed: false,
+      busyStops: { [SESSION_ID]: {} },
+    });
+    assert.match(sessionStopHtml, /<button[^>]*class="[^"]*task-action is-stop[^"]*"[^>]*disabled/);
+  });
+
+  test("single-panel TaskDock exposes a labeled region without dangling tab references", () => {
+    const cases = [
+      [{ todos: [{ content: "Only plan", status: "in_progress", priority: "high" }] }, "Todo"],
+      [{ subagents: [makeSubagent("solo-region", "running")], activeTab: "subagents" }, "Subagents"],
+      [{ tasks: [makeTask("solo-task", "running")], activeTab: "tasks" }, "Background tasks"],
+    ];
+    for (const [fixture, label] of cases) {
+      const html = renderTaskDock({ ...fixture, collapsed: false });
+      assert.doesNotMatch(html, /role="tabpanel"/, `${label}: no dangling tabpanel`);
+      assert.doesNotMatch(html, /aria-labelledby="[^"]*-tab"/, `${label}: no dangling tab id`);
+      assert.match(
+        html,
+        new RegExp(`role="region"[^>]*aria-label="${label}"`),
+        `${label}: labeled region`,
+      );
+    }
+  });
+
   test("Tasks tab renders flush task-output-wrap, role=log output, and Stop/Dismiss buttons", () => {
     const runningTask = makeTask("bg-1", "running", { command: "pnpm --filter desktop test" });
     const exitedTask = makeTask("bg-2", "exited", { exitCode: 0, command: "echo done" });
@@ -990,6 +1046,96 @@ describe("SubagentTranscriptTab cross-turn running & ComposerToolbar StopAllButt
 });
 
 // ---------------------------------------------------------------------------
+// 5b. Live subagents store initial load / race handling
+// ---------------------------------------------------------------------------
+describe("live subagents store initial load", () => {
+  test("loads a session once on cache miss, coalesces concurrent loads, and force-refreshes", async () => {
+    const saved = globalThis.window.piDesktop;
+    const calls = [];
+    let release;
+    const pending = new Promise((resolve) => { release = resolve; });
+    const subagent = {
+      delegationId: "d-load", sessionId: "sess-load-cache", agentName: "explorer",
+      status: "running", modelId: "model", thinkingLevel: "off",
+      turns: 0, toolCalls: 0, startedAt: 1,
+    };
+    globalThis.window.piDesktop = {
+      ...saved,
+      on: () => () => {},
+      invoke: (channel) => {
+        calls.push(channel);
+        if (channel === IPC.invoke.subagentsList) return pending;
+        return Promise.resolve({ ok: true, data: { tasks: [] } });
+      },
+    };
+    try {
+      modules.useLiveSubagentsStore.setState({ bySession: {}, runningBashBySession: {} });
+      modules.loadLiveSubagents("sess-load-cache");
+      modules.loadLiveSubagents("sess-load-cache");
+      assert.equal(calls.filter((channel) => channel === IPC.invoke.subagentsList).length, 1);
+      release({ ok: true, data: { subagents: [subagent], pendingDeliveryCount: 0 } });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.deepEqual(modules.useLiveSubagentsStore.getState().bySession["sess-load-cache"], [subagent]);
+
+      modules.loadLiveSubagents("sess-load-cache");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.equal(calls.filter((channel) => channel === IPC.invoke.subagentsList).length, 1);
+
+      modules.loadLiveSubagents("sess-load-cache", { force: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.equal(calls.filter((channel) => channel === IPC.invoke.subagentsList).length, 2);
+    } finally {
+      globalThis.window.piDesktop = saved;
+    }
+  });
+
+  test("a pushed snapshot wins over an in-flight initial load", async () => {
+    const saved = globalThis.window.piDesktop;
+    const handlers = new Map();
+    let resolveList;
+    const make = (delegationId) => ({
+      delegationId, sessionId: "sess-load-race", agentName: "explorer",
+      status: "running", modelId: "model", thinkingLevel: "off",
+      turns: 0, toolCalls: 0, startedAt: 1,
+    });
+    globalThis.window.piDesktop = {
+      ...saved,
+      on: (channel, callback) => {
+        handlers.set(channel, callback);
+        return () => {};
+      },
+      invoke: (channel) => {
+        if (channel === IPC.invoke.subagentsList) {
+          return new Promise((resolve) => { resolveList = resolve; });
+        }
+        return Promise.resolve({ ok: true, data: { tasks: [] } });
+      },
+    };
+    try {
+      modules.useLiveSubagentsStore.setState({ bySession: {}, runningBashBySession: {} });
+      modules.ensureLiveSubagentsSubscribed();
+      const push = handlers.get(IPC.event.subagentsChanged);
+      assert.equal(typeof push, "function");
+      modules.loadLiveSubagents("sess-load-race");
+      push({ sessionId: "sess-load-race", subagents: [make("d-fresh")] });
+      resolveList({
+        ok: true,
+        data: { subagents: [make("d-stale")], pendingDeliveryCount: 0 },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.deepEqual(
+        modules.useLiveSubagentsStore.getState().bySession["sess-load-race"].map((item) => item.delegationId),
+        ["d-fresh"],
+      );
+    } finally {
+      globalThis.window.piDesktop = saved;
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 6. Interactive real-DOM verification (Electron renderer)
 //    Covers SessionContextCard Todo sync & no-auto-reveal, TaskDock clicks,
 //    SubagentTranscriptTab cross-turn Stop click, and ComposerToolbar abort("all") vs abort("turn").
@@ -1127,7 +1273,7 @@ window.piDesktop = {
       case IPC.invoke.subagentsList:
         return { ok: true, data: { subagents: mockSubagents, pendingDeliveryCount: 0 } };
       case IPC.invoke.agentStopSubagents:
-        return { ok: true, data: { pending: args?.delegationIds ?? [] } };
+        return { ok: true, data: { pending: [] } };
       default:
         return { ok: true, data: {} };
     }

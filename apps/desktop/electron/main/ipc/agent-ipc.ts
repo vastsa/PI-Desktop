@@ -4,6 +4,7 @@ import {
   subagentBatchCompletionMessage,
   type ContinuationCircuitBreaker,
 } from "../runtime/background-continuations";
+import { stopBackgroundWorkForTranscriptRewrite } from "../runtime/background-stop";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
 import { modePermissionFor } from "@pi-desktop/shared";
@@ -350,11 +351,22 @@ export function registerAgentIpc({
     let revisionMeta: { rootUserId: string; revisionCount: number; activeRevision: number } | undefined;
     if (truncateFromMessageId || truncateBefore !== undefined) {
       cancelSessionTools(req.sessionId, "Session turn was replaced");
-      // Stop any running subagents and suppress pending background deliveries on transcript rewrite.
-      await Promise.allSettled([
-        sidecar.call("agent.stopSubagents", { sessionId: req.sessionId, suppressDelivery: true }),
-        host.call("backgroundContinuations.cancel", { sessionId: req.sessionId }),
-      ]);
+      // Fail closed: never truncate while background work may still append.
+      const backgroundStop = await stopBackgroundWorkForTranscriptRewrite({
+        sidecar,
+        host,
+        sessionId: req.sessionId,
+      });
+      if (!backgroundStop.ok) {
+        logger.app("session", "warn", "background work stop before transcript rewrite failed", {
+          sessionId: req.sessionId,
+          data: String(backgroundStop.reason),
+        });
+        throw Object.assign(
+          new Error("Could not stop background work before rewriting the transcript"),
+          { errorCode: "BACKGROUND_STOP_FAILED" },
+        );
+      }
       // Host-owned cut: the kept prefix never crosses the JSON-RPC pipe
       // (issue #211). Abort any leftover running turn first so beginTurn
       // cannot see AGENT_BUSY after a timed-out retry.

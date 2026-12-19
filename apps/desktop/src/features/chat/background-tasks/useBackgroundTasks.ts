@@ -11,7 +11,6 @@ import {
   selectTab,
   sessionDockState,
   sidesFor,
-  toggleCollapsed,
   visibleDockTab,
 } from "./dock-state";
 import type { SessionTodo, SubagentLiveSummary } from "@pi-desktop/shared";
@@ -69,7 +68,9 @@ export function useBackgroundTasks(
         const result = await api.backgroundTasksList();
         if (disposed) return;
         setAllTasks(result.tasks);
-        setError((current) => (current === "load" ? null : current));
+        // A successful poll recovers load/stop/remove errors; an output error
+        // clears only when its own incremental read succeeds.
+        setError((current) => (current === "output" ? current : null));
         pollAgain = result.tasks.some((task) => task.state === "running");
       } catch (failure) {
         if (disposed) return;
@@ -145,6 +146,10 @@ export function useBackgroundTasks(
     if (!expandedId || !sessionId) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight = false;
+    let queued = false;
+    let requestSeq = 0;
+    let appliedSeq = 0;
     let stdoutOffset: number | undefined;
     let stderrOffset: number | undefined;
     let accStdout = "";
@@ -154,14 +159,21 @@ export function useBackgroundTasks(
     const refresh = async () => {
       clearTimeout(timer);
       timer = undefined;
+      if (disposed) return;
+      if (inFlight) {
+        queued = true;
+        return;
+      }
+      inFlight = true;
+      const seq = ++requestSeq;
+      const requestOffsets =
+        stdoutOffset !== undefined || stderrOffset !== undefined
+          ? { stdoutOffset, stderrOffset }
+          : undefined;
       try {
-        const result = await api.backgroundTasksOutput(
-          expandedId,
-          stdoutOffset !== undefined || stderrOffset !== undefined
-            ? { stdoutOffset, stderrOffset }
-            : undefined,
-        );
-        if (disposed) return;
+        const result = await api.backgroundTasksOutput(expandedId, requestOffsets);
+        if (disposed || seq < appliedSeq || seq !== requestSeq) return;
+        appliedSeq = seq;
         const supportsOffsets =
           typeof result.stdoutOffset === "number" && typeof result.stderrOffset === "number";
         if (supportsOffsets) {
@@ -187,16 +199,21 @@ export function useBackgroundTasks(
         }
         setError((current) => (current === "output" ? null : current));
       } catch (failure) {
-        if (disposed) return;
+        if (disposed || seq !== requestSeq) return;
         console.error("Background task output failed", failure);
         setError("output");
       } finally {
-        if (
-          !disposed &&
-          selectedStateRef.current === "running" &&
-          sessionIdRef.current === sessionAtRequest
-        ) {
-          timer = setTimeout(() => void refresh(), OUTPUT_REFRESH_MS);
+        inFlight = false;
+        if (!disposed) {
+          if (queued) {
+            queued = false;
+            void refresh();
+          } else if (
+            selectedStateRef.current === "running" &&
+            sessionIdRef.current === sessionAtRequest
+          ) {
+            timer = setTimeout(() => void refresh(), OUTPUT_REFRESH_MS);
+          }
         }
       }
     };
@@ -236,9 +253,7 @@ export function useBackgroundTasks(
   }, [sessionId]);
 
   const setCollapsed = useCallback((collapsed: boolean) => {
-    setDockView((current) =>
-      current.collapsed === collapsed ? current : toggleCollapsed(current),
-    );
+    setDockView((current) => (current.collapsed === collapsed ? current : { ...current, collapsed }));
   }, []);
 
   const remove = useCallback(
@@ -249,6 +264,7 @@ export function useBackgroundTasks(
         return false;
       }
       setExpandedId((current) => (current === id ? null : current));
+      setError((current) => (current === "remove" ? null : current));
       setDismissedIds((current) => {
         const next = new Set(current);
         next.add(id);
@@ -266,7 +282,10 @@ export function useBackgroundTasks(
     setError(null);
     try {
       await api.backgroundTasksStop(id);
-      if (mounted.current) refreshList.current?.();
+      if (mounted.current) {
+        setError((current) => (current === "stop" ? null : current));
+        refreshList.current?.();
+      }
     } catch (failure) {
       if (mounted.current) {
         console.error("Background task stop failed", failure);

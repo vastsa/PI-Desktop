@@ -9,6 +9,7 @@ import {
   SubagentScheduler,
   type ScheduledDelegation,
 } from "./subagent-scheduler.js";
+import { handleSubagentSchedulerRpc } from "./sidecar-subagent-rpc.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -184,6 +185,8 @@ describe("SubagentScheduler", () => {
       status: "completed",
       report: "Subagent survived rebuild.",
     });
+    expect(scheduler.hasActiveOrPending("sess-rebuild")).toBe(true);
+    expect(scheduler.ackDeliveries("sess-rebuild", [claimed[0].delegationId])).toEqual([delegationId]);
     expect(scheduler.hasActiveOrPending("sess-rebuild")).toBe(false);
   });
 
@@ -226,9 +229,18 @@ describe("SubagentScheduler", () => {
     expect(await idleRuntimes.release(1000)).toEqual([]);
     expect(runtimes.has("sess-pin")).toBe(true);
 
-    // Claim delivery -> unpinned, idle sweep can now release runtime.
+    // Claimed delivery stays pinned until acknowledged.
     expect(scheduler.claimDeliveries("sess-pin")).toHaveLength(1);
+    expect(scheduler.hasActiveOrPending("sess-pin")).toBe(true);
+    expect(scheduler.outstandingDeliveryCount("sess-pin")).toBe(1);
+    now += 60_000;
+    expect(await idleRuntimes.release(1000)).toEqual([]);
+    expect(runtimes.has("sess-pin")).toBe(true);
+
+    // Acknowledged claim -> unpinned, idle sweep can now release runtime.
+    expect(scheduler.ackDeliveries("sess-pin", ["del-pin"])).toEqual(["del-pin"]);
     expect(scheduler.hasActiveOrPending("sess-pin")).toBe(false);
+    expect(scheduler.outstandingDeliveryCount("sess-pin")).toBe(0);
     now += 60_000;
     expect(await idleRuntimes.release(1000)).toEqual(["sess-pin"]);
     expect(disposeSpy).toHaveBeenCalledWith({ keepProviderState: true });
@@ -481,7 +493,7 @@ describe("SubagentScheduler", () => {
     expect(d1.record.reportDelivered).toBe(true);
     expect(d2.record.reportDelivered).toBe(true);
     expect(scheduler.claimDeliveries("sess-1")).toEqual([]);
-    expect(scheduler.hasActiveOrPending("sess-1")).toBe(false);
+    expect(scheduler.hasActiveOrPending("sess-1")).toBe(true);
 
     // Requeue on AGENT_BUSY preserves order and notifies listeners.
     readySessions.length = 0;
@@ -634,5 +646,121 @@ describe("SubagentScheduler", () => {
     await scheduler.stop("sess-order", undefined, { suppressDelivery: true });
     scheduler.requeueDeliveries("sess-order", claimedAgain);
     expect(scheduler.listPendingDeliveries("sess-order")).toEqual([]);
+  });
+
+  it("requeues unacknowledged claims after the delivery lease and wakes Main", () => {
+    vi.useFakeTimers();
+    const ready: string[] = [];
+    const scheduler = new SubagentScheduler(
+      { onDeliveriesReady: (sessionId) => ready.push(sessionId) },
+      { deliveryLeaseMs: 5_000 },
+    );
+    const { record } = makeDelegation({
+      delegationId: "d-lease",
+      status: "completed",
+      result: { status: "completed", report: "report" },
+    });
+    scheduler.sessionDelegations("sess-lease").set(record.delegationId, record);
+    scheduler.recordSettled("sess-lease", record);
+    expect(ready).toEqual(["sess-lease"]);
+
+    const claimed = scheduler.claimDeliveries("sess-lease");
+    expect(claimed.map((item) => item.delegationId)).toEqual(["d-lease"]);
+    expect(scheduler.hasActiveOrPending("sess-lease")).toBe(true);
+    expect(scheduler.outstandingDeliveryCount("sess-lease")).toBe(1);
+    expect(scheduler.listPendingDeliveries("sess-lease")).toEqual([]);
+    expect(record.reportDelivered).toBe(true);
+
+    vi.advanceTimersByTime(5_000);
+    expect(scheduler.listPendingDeliveries("sess-lease")).toEqual([
+      { sessionId: "sess-lease", ids: ["d-lease"] },
+    ]);
+    expect(ready).toEqual(["sess-lease", "sess-lease"]);
+    expect(record.reportDelivered).toBe(false);
+
+    const reclaimed = scheduler.claimDeliveries("sess-lease");
+    expect(reclaimed).toHaveLength(1);
+    expect(scheduler.ackDeliveries("sess-lease", ["d-lease"])).toEqual(["d-lease"]);
+    expect(scheduler.hasActiveOrPending("sess-lease")).toBe(false);
+    expect(scheduler.outstandingDeliveryCount("sess-lease")).toBe(0);
+  });
+
+  it("keeps a disposing tombstone, retries abort, and finalizes after an uncooperative delegate settles", async () => {
+    vi.useFakeTimers();
+    const statusEvents: Array<{ sessionId: string; summaries: SubagentLiveSummary[] }> = [];
+    const ready: string[] = [];
+    const scheduler = new SubagentScheduler({
+      onStatusChanged: (sessionId, summaries) => statusEvents.push({ sessionId, summaries }),
+      onDeliveriesReady: (sessionId) => ready.push(sessionId),
+    });
+    const stuck = makeDelegation({ delegationId: "d-stuck" });
+    scheduler.sessionDelegations("sess-dispose").set("d-stuck", stuck.record);
+
+    const disposing = scheduler.disposeSession("sess-dispose");
+    expect(stuck.abortSpy).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await disposing;
+    expect(scheduler.listSummaries("sess-dispose")).toEqual([]);
+    expect(scheduler.activeCount("sess-dispose")).toBe(1);
+    expect(scheduler.hasActiveOrPending("sess-dispose")).toBe(true);
+    expect(statusEvents.at(-1)).toEqual({ sessionId: "sess-dispose", summaries: [] });
+
+    // The uncooperative stop is retried while the tombstone lives.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(stuck.abortSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    // Once the delegate settles, the tombstone finalizes without queueing delivery.
+    stuck.record.status = "stopped";
+    stuck.record.completedAt = Date.now();
+    stuck.resolveCompletion();
+    scheduler.recordSettled("sess-dispose", stuck.record);
+    expect(scheduler.hasActiveOrPending("sess-dispose")).toBe(false);
+    expect(scheduler.activeCount("sess-dispose")).toBe(0);
+    expect(scheduler.listPendingDeliveries("sess-dispose")).toEqual([]);
+    expect(ready).toEqual([]);
+
+    // A late settlement for an already disposed session must not recreate state.
+    scheduler.recordSettled("sess-dispose", stuck.record);
+    expect(scheduler.hasActiveOrPending("sess-dispose")).toBe(false);
+    expect(scheduler.listPendingDeliveries("sess-dispose")).toEqual([]);
+  });
+
+  it("sidecar RPC acknowledges claims, counts unacknowledged deliveries, and rejects malformed ack ids", async () => {
+    const scheduler = new SubagentScheduler();
+    const { record } = makeDelegation({
+      delegationId: "d-rpc",
+      status: "completed",
+      completedAt: 2_000,
+      result: { status: "completed", report: "rpc report" },
+    });
+    scheduler.sessionDelegations("sess-rpc").set(record.delegationId, record);
+    scheduler.recordSettled("sess-rpc", record);
+    const claimed = await handleSubagentSchedulerRpc(
+      "agent.claimSubagentDeliveries",
+      { sessionId: "sess-rpc", ids: ["d-rpc"] },
+      scheduler,
+    );
+    expect(claimed).toMatchObject({ handled: true });
+    const list = await handleSubagentSchedulerRpc(
+      "agent.listSubagents",
+      { sessionId: "sess-rpc" },
+      scheduler,
+    );
+    expect(list).toMatchObject({ handled: true, result: { pendingDeliveryCount: 1 } });
+    expect(scheduler.hasActiveOrPending("sess-rpc")).toBe(true);
+    const ack = await handleSubagentSchedulerRpc(
+      "agent.ackSubagentDeliveries",
+      { sessionId: "sess-rpc", ids: ["d-rpc"] },
+      scheduler,
+    );
+    expect(ack).toEqual({ handled: true, result: { ok: true, acknowledged: ["d-rpc"] } });
+    expect(scheduler.hasActiveOrPending("sess-rpc")).toBe(false);
+    await expect(
+      handleSubagentSchedulerRpc(
+        "agent.ackSubagentDeliveries",
+        { sessionId: "sess-rpc", ids: [] },
+        scheduler,
+      ),
+    ).rejects.toThrow("Invalid delegation IDs");
   });
 });
