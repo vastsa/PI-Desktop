@@ -1,4 +1,6 @@
 import { forgetTranscriptReadingState } from "../../lib/transcript-reading-position";
+import { forgetCachedContext } from "../../features/chat/context/context-cache";
+import { forgetSessionContextVisibility } from "../../features/chat/context/context-visibility";
 import { useExpertsStore } from "../../features/experts/experts-store";
 import { releaseSessionPane } from "../../lib/session-panes";
 import { clearSessionAsks, dropSessionAskDrafts } from "../../lib/pending-asks";
@@ -140,6 +142,8 @@ export function clearLocalSessionState(
   id: string,
 ): void {
   forgetTranscriptReadingState(id);
+  forgetCachedContext(id);
+  forgetSessionContextVisibility(id);
   runtime.pendingSessionConfigurations.delete(id);
   runtime.sessionPreviews.forget(id);
   runtime.sessionTranscriptCache.delete(id);

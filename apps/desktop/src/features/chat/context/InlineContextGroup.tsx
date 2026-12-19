@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { memo, useMemo, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContextCardGroup } from "@pi-desktop/shared";
 import { IconActivity, IconArrowUpRight, IconBranch, IconCheck, IconDiff, IconKey, IconListChecks, IconPlug, IconX } from "../../../components/icons";
@@ -8,7 +8,7 @@ import { ContextGroupFrame } from "./ContextGroup";
 
 type Item = ContextCardGroup["items"][number];
 type RowStyle = NonNullable<ContextCardGroup["rowStyle"]>;
-type GroupProps = { group: ContextCardGroup; busy: boolean; onAction: (id?: string) => void };
+type GroupProps = { group: ContextCardGroup; busy: boolean; visible: boolean; onAction: (id?: string) => void };
 
 const styleIcons = {
   compact: IconPlug, collaboration: IconBranch, fileChange: IconDiff,
@@ -19,29 +19,41 @@ export function isOfficialCollaborationGroup(group: ContextCardGroup) {
   return group.pluginId === "pi.session-orchestrator" && group.id === "collaborators";
 }
 
-export function InlineContextGroup(props: GroupProps) {
-  return isOfficialCollaborationGroup(props.group) ? <OfficialCollaborationGroup {...props} /> : <InlineGroup {...props} />;
-}
+export const InlineContextGroup = memo(function InlineContextGroup(props: GroupProps) {
+  if (!isOfficialCollaborationGroup(props.group)) return <InlineGroup {...props} />;
+  // Avoid subscribing to global runningSessions / pendingPermissions while the card is hidden.
+  return props.visible ? <OfficialCollaborationGroup {...props} /> : <InlineGroup {...props} official />;
+});
 
 /** Only the official roster's item IDs are interpreted as host session IDs. */
-function OfficialCollaborationGroup(props: GroupProps) {
+const OfficialCollaborationGroup = memo(function OfficialCollaborationGroup(props: GroupProps) {
   const running = useAppStore(state => state.runningSessions);
   const pending = useAppStore(state => state.pendingPermissions);
-  const statusOf = (item: Item) => pending[item.id]?.length ? "waiting_permission" : running[item.id] === true ? "running"
-    : running[item.id] === false && item.status === "running" ? undefined : item.status;
+  const statusOf = useMemo(
+    () => (item: Item) => pending[item.id]?.length ? "waiting_permission" : running[item.id] === true ? "running"
+      : running[item.id] === false && item.status === "running" ? undefined : item.status,
+    [running, pending],
+  );
   return <InlineGroup {...props} official statusOf={statusOf} />;
-}
+});
 
-function InlineGroup({ group, busy, onAction, official, statusOf = item => item.status }: GroupProps & {
+const InlineGroup = memo(function InlineGroup({ group, busy, onAction, official, statusOf }: GroupProps & {
   official?: boolean;
   statusOf?: (item: Item) => Item["status"];
 }) {
   const { t } = useTranslation();
-  const listStyle: CSSProperties & { "--context-visible-rows"?: number } = { "--context-visible-rows": group.maxVisibleRows };
+  const listStyle: CSSProperties & { "--context-visible-rows"?: number } = useMemo(
+    () => ({ "--context-visible-rows": group.maxVisibleRows }),
+    [group.maxVisibleRows],
+  );
   const rowStyle = group.rowStyle ?? (official ? "collaboration" : "compact");
   const GroupIcon = styleIcons[rowStyle];
-  const rows = group.items.map(item => ({ item, status: statusOf(item) }))
-    .sort((a, b) => Number(b.status === "running") - Number(a.status === "running"));
+  const rows = useMemo(() => {
+    const resolveStatus = statusOf ?? ((item: Item) => item.status);
+    return group.items
+      .map(item => ({ item, status: resolveStatus(item) }))
+      .sort((a, b) => Number(b.status === "running") - Number(a.status === "running"));
+  }, [group.items, statusOf]);
 
   return <ContextGroupFrame title={group.title} icon={<GroupIcon size={14} />}
     aside={official || group.onAction ? <div className="session-context-inline-aside">
@@ -58,9 +70,9 @@ function InlineGroup({ group, busy, onAction, official, statusOf = item => item.
         rowStyle={rowStyle} busy={busy} onAction={onAction} />)}
     </ul>}
   </ContextGroupFrame>;
-}
+});
 
-function InlineRow({ item, status, rowStyle, busy, onAction }: {
+const InlineRow = memo(function InlineRow({ item, status, rowStyle, busy, onAction }: {
   item: Item; status: Item["status"]; rowStyle: RowStyle; busy: boolean; onAction: GroupProps["onAction"];
 }) {
   const { t } = useTranslation();
@@ -88,8 +100,8 @@ function InlineRow({ item, status, rowStyle, busy, onAction }: {
       {item.deletions !== undefined && <span className="diff-count-del" aria-hidden={item.additions !== undefined}>−{item.deletions}</span>}
     </span>}
     {(rowStyle === "keyValue" || rowStyle === "activity") && item.value !== undefined && <bdi className="session-context-inline-value" title={item.value}>{item.value}</bdi>}
-    {statusLabel && (collaboration ? <Badge className="session-context-inline-status" tone={tone}><span>{statusLabel}</span></Badge>
-      : <span className="session-context-inline-status">{statusLabel}</span>)}
+    {statusLabel && (collaboration ? <Badge className="session-context-inline-status" tone={tone}><span title={statusLabel}>{statusLabel}</span></Badge>
+      : <span className="session-context-inline-status" title={statusLabel}>{statusLabel}</span>)}
     {item.onSelect && <IconArrowUpRight className="session-context-inline-open" size={12} aria-hidden />}
   </>;
   return <li data-status={status}>
@@ -98,4 +110,4 @@ function InlineRow({ item, status, rowStyle, busy, onAction }: {
         disabled={busy} onClick={() => onAction(item.id)}>{content}</Button>
       : <div className="session-context-inline-row" title={item.title}>{content}</div>}
   </li>;
-}
+});

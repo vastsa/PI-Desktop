@@ -7,18 +7,36 @@
 
 - Enter an empty local conversation: no entry or popup, even with Git metadata.
   Enter one with historical groups: entry only. Add a new file snapshot or an
-  explicitly refreshed plugin item: reveal once without stealing focus. Repeat
-  while editing or after manual collapse: indicate new content without showing
-  the overlay or replaying it later. Measure the nav gap and unchanged
-  transcript/composer geometry at both widths.
+  explicitly refreshed plugin item: reveal once without stealing focus (idle
+  post-submit focus in an empty composer does not suppress reveal). Repeat while
+  editing a non-empty composer draft, when a modal is open, when the Work panel
+  already shows Review, when the Work panel narrows the main pane below 860px,
+  or after manual collapse: indicate new content without showing the overlay or
+  replaying it later. Measure the nav gap (including shifting clear of an active
+  `UpdateBanner`) and unchanged transcript/composer geometry at both widths.
 - Toggle groups independently; More / All must not double as disclosure. The
   branch is a text label. No native commit history appears with extensions
-  disabled. With a compatible File Manager in a supported local repository,
-  verify its contribution lists recent commits; **All** opens Source Control →
-  History without a host dialog, and a row opens that commit in File Manager.
+  disabled. With a compatible File Manager in a supported local primary
+  repository, verify its contribution lists recent commits; **All** opens
+  Source Control → History without a host dialog, and a row opens that commit
+  in File Manager with an explicit open-request receipt. Verify `pi.file-manager`
+  `history` is suppressed for isolated worktrees and mid-flight cross-project
+  transitions (including case-distinct paths on case-sensitive Linux).
+- Verify leading-edge pointer drag and keyboard resizing clamps width to
+  260–520px, persists globally across sessions, and resets to automatic sizing
+  on double-click. Verify bare clicks on the resize handle do not persist width.
+- Verify symmetric GPU-composited entrance and exit transitions (instant under
+  `prefers-reduced-motion`). Verify bounded per-session SWR display caching
+  keeps plugin action grants disabled (`grantsCurrent: false`) until a fresh
+  host read confirms them.
 - Seed more than 64 changed files. The preview reports the full count and its
   action opens the session's right-side Review tab without a modal. The card
-  remains open. A file opens its latest recorded snapshots.
+  remains open on wide panes and auto-folds when opening a Work panel view
+  narrows the main pane below 860px; transient Work panel maximize/restore
+  preserves an explicitly opened card. Opening the Work panel from the toolbar,
+  menu, or shortcut applies the same narrow-pane fold; switching sessions or
+  leaving chat while maximized never restores the old session's card. A file
+  opens its latest recorded snapshots.
 - Seed seven subagents with running, failed and completed outcomes. Verify
   distinct avatars and a running ring that stops animating with reduced motion.
   Each row shows its model and recorded elapsed time, total tokens and output
@@ -31,7 +49,8 @@
   opens the host list with source, count, rows and available details and status.
   A failing source/action leaves its peers usable. Closing a modal returns to
   its original control. Opening Review or a delegate does not dismiss the card.
-- Test the card's Collapse chevron and toolbar toggle. Escape, outside pointer
+- Test the card's Collapse chevron, toolbar toggle, and configurable
+  `toggleSessionContext` shortcut (default `Mod+Alt+B`). Escape, outside pointer
   and outside focus must not close it. Switch during reads/actions, change
   scope, leave chat or select a remote/imported session: no stale data.
 - In Recent and Projects, assert nine other roots plus one creator and all of
@@ -50,6 +69,15 @@
   two opens, retained draft, unload cleanup, cold load).
 - Plugin history routing: File Manager's `tests/electron/verify-history-location.cjs`.
 - Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
+
+Status: Automated (unit / component / Electron E2E):
+`apps/desktop/test/session-context-default.test.mjs`,
+`apps/desktop/test/session-context-improvements.test.mjs`,
+`apps/desktop/test/session-context-rows.test.mjs`,
+`apps/desktop/test/session-context-user-path.test.mjs`,
+`apps/desktop/test/plugin-context-cards.test.mjs`,
+`apps/desktop/test/file-manager-position-location-user-path.e2e.mjs`,
+`crates/host-core/src/rpc/review_rpc_tests.rs`.
 
 ## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#2607)
 

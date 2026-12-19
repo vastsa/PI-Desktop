@@ -843,6 +843,7 @@ export const api = {
   setPluginActiveSession: (input: {
     sessionId: string | null;
     projectPath?: string | null;
+    isolatedWorktree?: boolean;
     /** Renderer-side counter: a slower push must never undo a newer one. */
     seq?: number;
     /** Identifies the renderer load: a reload restarts the counter, and the

@@ -11,6 +11,7 @@ import {
 import type { TFunction } from "i18next";
 import { rewriteIdeographicCommaTrigger } from "@pi-desktop/shared";
 import { useAppStore } from "../../../../stores/app-store";
+import { forgetComposerTypingActivity } from "../../context/context-visibility";
 import type { ComposerDraftSnapshot } from "../../../../lib/composer-smart-stop";
 import {
   HOME_DRAFT_KEY,
@@ -716,6 +717,9 @@ export function useComposerDraft({
     valueRef.current = "";
     if (ref.current) paintCurrentDraft(ref.current, "");
     setValue("");
+    // The submitted draft left the editor programmatically (no input event); a
+    // context arrival on the now-idle composer should still auto-reveal.
+    forgetComposerTypingActivity();
     const owner = draftOwnerSessionId(key);
     // A rejected send can resume before React commits the cleared state.
     const remaining = fileReferencesRef.current.filter((reference) => reference.sessionId !== owner);
