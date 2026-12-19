@@ -3,8 +3,12 @@ import type { ChangelogEntry } from "./changelog.js";
 export const trEntries: ChangelogEntry[] = [
   {
     version: "0.25.0",
-    date: "2026-12-03",
+    date: "2026-12-19",
     highlights: [
+      "Bir görev çalışırken modeli veya düşünme düzeyini değiştirin: aynı turdaki bir sonraki model isteği, işi yeniden başlatmadan yeni seçiminizi kullanır.",
+      "Zamanlanmış görevler; haftalık worktree temizliği, haftalık proje raporu ve günlük GitHub özeti gibi oluşturma formunu dolduran hazır şablonlar sunar.",
+      "Kenar çubuğundaki Son oturumlar bölümünün alt kenarını sürükleyerek yüksekliğini ayarlayın. Yükseklik ve daraltma durumu hatırlanır; kaydırdıkça daha fazla oturum yüklenir.",
+      "Yazma alanında Enter veya tıklama, bir klasörü kaldırılabilir kart olarak ekler; dosya ve klasör kartları taslak içinde kopyalanıp yapıştırılabilir.",
       "Zamanlanmış görevleri genel ayardan kapattıysanız güncellemeden sonra etkin görevler yeniden çalışır. Kenar çubuğunda gizlemek görevleri durdurmaz. Durdurmak istediğiniz görevleri tek tek duraklatın.",
       "Tüm sohbetler için pi-desktop, Codex tarzı sıkıştırma veya güvenilir bir eklentinin stratejisini seçin.",
       "Araç çağrılarını yalıtılmış bir betikte gruplamak için ileti kutusunda PTC’yi seçin veya /ptc-mode yazın. Her çağrıda izin ayarlarınız geçerlidir.",

@@ -3,8 +3,12 @@ import type { ChangelogEntry } from "./changelog.js";
 export const ptBREntries: ChangelogEntry[] = [
   {
     version: "0.25.0",
-    date: "2026-12-03",
+    date: "2026-12-19",
     highlights: [
+      "Troque o modelo ou o nível de raciocínio enquanto uma tarefa está em execução: a próxima solicitação ao modelo no mesmo turno usa sua nova escolha, sem reiniciar o trabalho.",
+      "As tarefas agendadas oferecem modelos prontos, como limpeza semanal de worktrees, relatório semanal do projeto e resumo diário do GitHub, que preenchem o formulário de criação.",
+      "Arraste a borda inferior de Sessões recentes na barra lateral para ajustar a altura. A altura e o estado recolhido são lembrados, e mais sessões carregam conforme você rola.",
+      "Na caixa de mensagem, Enter ou um clique anexa uma pasta como cartão removível, e cartões de arquivos e pastas podem ser copiados e colados dentro de um rascunho.",
       "Se você desativou todas as tarefas agendadas na configuração geral, as tarefas ativas voltarão a ser executadas após a atualização. Ocultá-las na barra lateral não as interrompe. Pause cada tarefa que quiser interromper.",
       "Escolha a compactação pi-desktop, o estilo Codex ou a estratégia de um plugin confiável para todas as conversas.",
       "Escolha PTC na caixa de mensagem ou digite /ptc-mode para agrupar chamadas de ferramentas em um script isolado. Cada chamada respeita suas permissões.",

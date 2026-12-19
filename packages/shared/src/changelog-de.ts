@@ -3,8 +3,12 @@ import type { ChangelogEntry } from "./changelog.js";
 export const deEntries: ChangelogEntry[] = [
   {
     version: "0.25.0",
-    date: "2026-12-03",
+    date: "2026-12-19",
     highlights: [
+      "Modell oder Denkstufe lassen sich während einer laufenden Aufgabe ändern: Die nächste Modellanfrage im selben Durchgang nutzt die neue Auswahl, ohne die Arbeit neu zu starten.",
+      "Geplante Aufgaben bieten fertige Vorlagen – etwa wöchentliches Worktree-Aufräumen, einen wöchentlichen Projektbericht und eine tägliche GitHub-Zusammenfassung –, die das Erstellungsformular ausfüllen.",
+      "Ziehen Sie die Unterkante von „Zuletzt“ in der Seitenleiste, um die Höhe festzulegen. Höhe und Einklappzustand werden gespeichert, und beim Scrollen werden weitere Sitzungen geladen.",
+      "Im Eingabefeld hängt Enter oder ein Klick einen Ordner als entfernbare Karte an; Datei- und Ordnerkarten lassen sich innerhalb eines Entwurfs kopieren und einfügen.",
       "Wenn du geplante Aufgaben global deaktiviert hast, laufen aktive Aufgaben nach dem Update wieder. Das Ausblenden in der Seitenleiste hält sie nicht an. Pausiere die gewünschten Aufgaben einzeln.",
       "Wähle für alle Unterhaltungen die Komprimierung von pi-desktop, den Codex-Stil oder eine Strategie eines vertrauenswürdigen Plugins.",
       "Wähle im Eingabefeld PTC oder gib /ptc-mode ein, um Werkzeugaufrufe in einem Sandbox-Skript zu bündeln. Deine Berechtigungen gelten für jeden Aufruf.",
