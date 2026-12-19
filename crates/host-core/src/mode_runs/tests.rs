@@ -104,6 +104,7 @@ pub(super) fn start_run(fx: &Fixture, sid: &str, turn: &str) -> ClaimResult {
             session_id: sid.into(),
             input: "ship it".into(),
             turn_id: turn.into(),
+            bind_existing_goal: false,
         },
     )
     .unwrap()
@@ -544,7 +545,8 @@ fn configure_while_a_run_is_open() {
             StartParams {
                 session_id: sid.clone(),
                 input: String::new(),
-                turn_id: "t2".into()
+                turn_id: "t2".into(),
+                bind_existing_goal: false,
             }
         )
         .unwrap_err()
@@ -559,7 +561,8 @@ fn configure_while_a_run_is_open() {
             StartParams {
                 session_id: sid.clone(),
                 input: String::new(),
-                turn_id: "t2".into()
+                turn_id: "t2".into(),
+                bind_existing_goal: false,
             }
         )
         .unwrap_err()

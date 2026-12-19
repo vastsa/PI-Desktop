@@ -2018,6 +2018,8 @@ export class DesktopAgentRuntime {
   private expert?: RuntimeExpertConfig;
   private expertFinishGate?: ExpertFinishGate;
   private suppressExpertCheckRunEnd = false;
+  /** Final assistant reply held until an Expert delivery check accepts it. */
+  private expertPendingDelivery?: { message: UiMessage; assistantId: string; agentMessage: AgentMessage };
   private expertGateSettledTurn = false;
   private planTaskActive = false;
   private skillTool?: AgentTool;
@@ -4017,6 +4019,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                 ...(Array.isArray(plugin?.planSafeActions) && plugin.planSafeActions.length > 0
                   ? { planSafeActions: [...plugin.planSafeActions] } : {}),
               } : {}),
+              ...(delegate ? { backgroundSubagent: true } : {}),
               ...(delegate && delegate.permission !== DEFAULT_SUBAGENT_PERMISSION ? { permissionScope: delegate.permission } : {}),
               ...(delegate?.worktreeKey ? { delegationId: delegate.worktreeKey } : {}),
               ...(toolName === SKILL_TOOL_NAME || toolName.startsWith("expert_") ? { expertRole: delegate?.agentName ?? "main" } : {}),
@@ -8642,7 +8645,23 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           };
           if (!this.currentAssistant.providerReplay) delete this.currentAssistant.providerReplay;
           if (!this.currentAssistant.responseModelId) delete this.currentAssistant.responseModelId;
-          this.emit({ type: "message_end", message: this.currentAssistant });
+          // An Expert delivery check judges the final text before it becomes a
+          // durable completed reply. Hold that message_end until the gate
+          // accepts; a revision or blocked verdict must not persist the draft.
+          const expertDeliveryPending =
+            !failed && !aborted && !emptyResponse &&
+            !messageRequestsTools(event.message) &&
+            this.suppressExpertCheckRunEnd &&
+            Boolean(this.expertFinishGate?.hasChecksFor("delivery"));
+          if (expertDeliveryPending) {
+            this.expertPendingDelivery = {
+              message: this.currentAssistant,
+              assistantId,
+              agentMessage: event.message,
+            };
+          } else {
+            this.emit({ type: "message_end", message: this.currentAssistant });
+          }
           this.liveCommentary = undefined;
           this.activeProviderRetryAttempt = 0;
           this.streamStartedAt = undefined;
@@ -8659,7 +8678,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               this.setAgentMessages(messages.slice(0, -1));
             }
           } else if (!failed && !aborted && !emptyResponse) {
-            this.appendLiveEntry(assistantId, event.message);
+            if (!expertDeliveryPending) this.appendLiveEntry(assistantId, event.message);
           } else {
             this.turnHadError = true;
           }
@@ -9261,7 +9280,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     } finally {
       this.suppressExpertCheckRunEnd = false;
       this.expertGateSettledTurn = false;
+      const pendingDelivery = this.expertPendingDelivery;
+      this.expertPendingDelivery = undefined;
       if (shouldEmitEnd && !this.runCancelled && !this.turnHadError && !this.disposed) {
+        if (pendingDelivery) {
+          this.emit({ type: "message_end", message: pendingDelivery.message });
+          this.appendLiveEntry(pendingDelivery.assistantId, pendingDelivery.agentMessage);
+        }
         this.acceptingSteering = false; this.retainPendingSteering(); this.autonomousExecution = false;
         this.clearAgentActivity(); this.reportMutationTermination();
         this.emit({ type: "turn_end" });

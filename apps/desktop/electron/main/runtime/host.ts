@@ -187,6 +187,8 @@ export function createHostRuntime({
           toolCallId?: string;
           ptcBinding?: string | null;
           expertRole?: string;
+          /** Trusted runtime marker for a delegated subagent call. */
+          backgroundSubagent?: boolean;
           toolName: string;
           args: unknown;
           mode?: string;
@@ -198,7 +200,12 @@ export function createHostRuntime({
         let activeExpertPluginId: string | undefined;
         let payload: Record<string, unknown>;
         const bound = q.mode === "ptc" || q.ptcBinding != null;
-        const ownsTurn = () => !!q.sessionId && isTurnDispatchable(q.sessionId, q.turnId) &&
+        const backgroundSubagent = q.backgroundSubagent === true;
+        // A background subagent outlives its parent turn. It still needs a live
+        // session/project, but must not be rejected once the parent turn ends.
+        const ownsTurn = () =>
+          !!q.sessionId &&
+          (backgroundSubagent ? sessionProjects.has(q.sessionId) : isTurnDispatchable(q.sessionId, q.turnId)) &&
           (sessionProjects.get(q.sessionId) ?? null) === projectPath;
         const cancelledTurn = () => ({
           executionId: q.executionId,
@@ -229,7 +236,7 @@ export function createHostRuntime({
               errorCode: "TOOL_NOT_FOUND",
               content: { error: `Expert tool ${q.toolName} is not enabled for this project` },
             };
-          } else if (!isTurnDispatchable(q.sessionId, q.turnId)) {
+          } else if (!ownsTurn()) {
             payload = cancelledTurn();
           } else {
             const isPrivateJsTool = expertServices.instances.hasPrivateTool(q.sessionId, q.toolName);
@@ -385,7 +392,7 @@ export function createHostRuntime({
             // `tools.execute`, so a call without one is not a supported shape; a
             // standalone caller that ever needs the channel must be distinguished
             // by an explicit origin instead of by an absent identity.
-            if (!isTurnDispatchable(q.sessionId ?? "", q.turnId)) {
+            if (!ownsTurn()) {
               payload = cancelledTurn();
             } else if ((bound || sessionMode === "ptc") && (!q.ptcBinding || !q.sessionId ||
               (sessionProjects.get(q.sessionId) ?? null) !== projectPath ||

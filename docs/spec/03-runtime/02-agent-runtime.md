@@ -2251,8 +2251,11 @@ continuation. Legacy `notifyOnExit` is removed from the model `Bash` schema.
   quiet.
 - **Cross-turn subagents:** Settled subagents (`completed`, `failed`,
   `timed_out`, or single-item user `stopped`) auto-deliver via Main's
-  `SubagentContinuationCoordinator` (~350ms batch debounce). Model-initiated
-  `TaskStop` suppresses redundant self-delivery.
+  `SubagentContinuationCoordinator` (~350ms batch debounce) in Agent and PTC
+  sessions. Model-initiated `TaskStop` suppresses redundant self-delivery.
+  Delegated tool calls carry the trusted runtime `backgroundSubagent` marker
+  so Expert/plugin tools keep running after the parent turn ends while the
+  session and project remain valid.
 
 Host retains pending Bash intents (at most 64 per Host) and supports atomic
 batched claiming via `backgroundContinuations.claimBatch` (returning terminal

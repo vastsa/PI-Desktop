@@ -180,6 +180,7 @@ export function createModeRunCoordinator(deps: {
           if (!selected) throw Object.assign(new Error("Goal is unavailable"), { errorCode: "MODE_NOT_FOUND" });
           claim = await hostCaller.call<ModeClaimResult>("modes.startGoal", {
             sessionId: input.sessionId, input: input.content, turnId: input.turnId, modeSnapshot: selected,
+            bindExistingGoal: true,
           });
         } else {
           if (isPlainMode(sessionMode) && !legacyPtc) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });

@@ -561,6 +561,84 @@ async fn goal_input_reset_and_replacement_keep_claims_accounting_and_plan_policy
     assert_eq!(current["run"]["roundsCompleted"], 0);
 }
 
+#[tokio::test]
+async fn bind_existing_goal_starts_a_run_without_replacing_the_goal() {
+    let h = Harness::new("agent");
+    let created = h
+        .call(
+            "task.startGoal",
+            json!({
+                "sessionId": h.session_id,
+                "objective": "Audit auth tokens v2",
+                "acceptance": "Zero weak token checks remain",
+                "maxTurns": 128,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created["goal"]["revision"], 1);
+
+    let started = h
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": h.session_id,
+                "turnId": "goal-user-turn",
+                "input": "follow-up prompt inside active Goal",
+                "modeSnapshot": goal_definition(),
+                "bindExistingGoal": true,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["claimed"], true);
+    assert_eq!(started["run"]["modeId"], "goal");
+    assert_eq!(started["run"]["maxTurns"], 128);
+    assert_eq!(started["goalAcceptance"], "Zero weak token checks remain");
+
+    let goal = h
+        .call("goals.get", json!({ "sessionId": h.session_id }))
+        .await
+        .unwrap()["goal"]
+        .clone();
+    assert_eq!(goal["revision"], 1, "binding a run is not a Goal edit");
+    assert_eq!(goal["objective"], "Audit auth tokens v2");
+    assert_eq!(goal["acceptance"], "Zero weak token checks remain");
+    assert_eq!(goal["maxTurns"], 128);
+    assert_eq!(goal["status"], "active");
+
+    let missing = h
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": "no-such-session",
+                "turnId": "missing-goal",
+                "input": "follow-up",
+                "modeSnapshot": goal_definition(),
+                "bindExistingGoal": true,
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error_code(&missing), "SESSION_NOT_FOUND");
+
+    let session = Harness::new("agent");
+    let no_goal = session
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": session.session_id,
+                "turnId": "missing-goal",
+                "input": "follow-up",
+                "modeSnapshot": goal_definition(),
+                "bindExistingGoal": true,
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error_code(&no_goal), "MODE_GOAL_NOT_FOUND");
+}
+
 /// A resumed goal has no deadline left and its run no turn, so the answer of
 /// `goals.setStatus` is the only thing that can tell Main to start one.
 #[tokio::test]

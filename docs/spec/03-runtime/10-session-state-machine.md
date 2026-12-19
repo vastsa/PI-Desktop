@@ -34,7 +34,10 @@ Goal is carried by **a staged run plus one persisted session goal** (issue
 #1995). A Goal send starts the staged run as it always did, and then records
 that run's objective as the session's goal record: an existing open goal is
 edited to the new objective, a paused one is resumed, and a final one is
-replaced — so there is never a second "start goal" entry point. The run state
+replaced — so there is never a second "start goal" entry point. Once a Goal
+occupies the Task Slot, an ordinary user prompt starts a Goal run bound to that
+existing Goal and preserves its objective, acceptance criteria, revision, and
+remaining budget instead of replacing it. The run state
 machine stays authoritative for execution; the goal record owns the
 longer-lived contract — status (`active | paused | achieved | abandoned`, the
 last two final), the budget, the usage counters, the last run that carried it,

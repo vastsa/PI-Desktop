@@ -1715,7 +1715,7 @@ ADR `mode-definitions` adds the following Host methods. Parameters use camelCase
 | --- | --- | --- |
 | `modes.get` | `sessionId, includePtcSnapshot?: boolean` | `{ run, ptcSnapshot? }`; `run` is null when no open run exists. PTC launch, prompt, role and skill lookups opt into the saved pre-upgrade definition. |
 | `modes.start` | `sessionId, input, turnId` | `{ claimed, run, enteredStage, definition }` |
-| `modes.startGoal` | `sessionId, input, turnId, modeSnapshot` | claim result for an explicit builtin Goal, independent of the input mode; the Host validates the Goal snapshot and rejects a second open run |
+| `modes.startGoal` | `sessionId, input, turnId, modeSnapshot, bindExistingGoal?` | claim result for an explicit builtin Goal, independent of the input mode; the Host validates the Goal snapshot and rejects a second open run. With `bindExistingGoal: true`, the run binds to the session's active Goal and preserves its objective, acceptance, revision and remaining budget instead of replacing it |
 | `modes.resetGoalInput` | `sessionId` | `{ ok: true }`; compare-and-reset only a Goal input preference to Agent, preserving the run, permission/model fields and any newer non-Goal mode |
 | `modes.claimTurn` | `sessionId, runId, expectedRevision, turnId, origin` | claim result; origins: user, approval, host |
 | `modes.completeStage` | `sessionId, runId, turnId, summary, artifacts?, input?, report?` | failed, run, awaiting_approval, advanced, goto, blocked or finished outcome; `MODE_INPUT_CHANGED` when `input` (the input the turn was claimed with) differs from the run's current input |
@@ -1822,6 +1822,7 @@ Implemented in `crates/host-core/src/rpc/experts_rpc.rs`. See
 #### Tool routing (`expertRole`)
 
 - `tools.execute` accepts optional `expertRole` (`string`). When present, Host Core forwards `"expertRole"` in the `plugins.execute` payload so Electron Main verifies per-role grants for both `expert_*` private tools and `expert_mcp_*` private MCP tools.
+- `tools.execute` accepts optional `backgroundSubagent: true` from the trusted agent runtime for calls made inside a delegated subagent. Host Core forwards `"backgroundSubagent": true` in the `plugins.execute` payload so Electron Main keeps session/project validation while allowing the call after the parent turn has ended; ordinary stale turn calls remain rejected.
 
 #### Numeric error mappings
 

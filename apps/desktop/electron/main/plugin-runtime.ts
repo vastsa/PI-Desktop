@@ -1944,7 +1944,12 @@ export class PluginRuntime {
     if (!plugin || !plugin.ready || plugin.disposing || !plugin.child) {
       throw apiError("EXPERT_UNAVAILABLE", `Expert plugin is not loaded: ${pluginId}`);
     }
-    return this.sendToChild(plugin, { t: "call", method, payload }, timeoutMs, signal);
+    return this.sendToChild(plugin, { t: "call", method, payload }, timeoutMs, signal, {
+      // A beforeTurnFinish check may need a brief moment after the abort
+      // signal to persist its cleanup state (ctx.state.set) before the
+      // invocation's state token is revoked.
+      settleOnAbort: method === "expert.beforeTurnFinish",
+    });
   }
 
   /** Fixed process hooks only; never consult the command or panel bridges. */
@@ -2760,6 +2765,7 @@ export class PluginRuntime {
     message: Record<string, unknown>,
     timeoutMs: number,
     signal?: AbortSignal,
+    options?: { settleOnAbort?: boolean },
   ): Promise<unknown> {
     const child = loaded.child;
     if (!child) {
@@ -2768,6 +2774,7 @@ export class PluginRuntime {
     if (signal?.aborted) return Promise.reject(signal.reason);
     const id = `h${loaded.nextCallId++}`;
     return new Promise((resolvePromise, rejectPromise) => {
+      let abortFallback: ReturnType<typeof setTimeout> | undefined;
       const cancelChild = (error: Error) => {
         const cancellation = typeof message.invocationId === "string"
           ? { invocationId: message.invocationId }
@@ -2782,11 +2789,21 @@ export class PluginRuntime {
         const error = signal?.reason instanceof Error
           ? signal.reason
           : apiError("PLUGIN_TOOL_ABORTED", "Plugin tool execution aborted");
-        loaded.pending.get(id)?.reject(error);
         cancelChild(error);
+        if (options?.settleOnAbort) {
+          // Give the child a bounded moment to answer with its cleanup result
+          // before the caller revokes the invocation's state token.
+          if (!abortFallback) {
+            abortFallback = setTimeout(() => loaded.pending.get(id)?.reject(error), 2_000);
+          }
+          return;
+        }
+        loaded.pending.get(id)?.reject(error);
       };
       const cleanup = () => {
         clearTimeout(timer);
+        clearTimeout(abortFallback);
+        abortFallback = undefined;
         loaded.pending.delete(id);
         signal?.removeEventListener("abort", abort);
       };

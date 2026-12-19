@@ -6,7 +6,7 @@ import {
 } from "../runtime/background-continuations";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
-import { modePermissionFor } from "@pi-desktop/shared";
+import { isAgentLikeMode, modePermissionFor } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
 import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
 import { toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
@@ -321,7 +321,7 @@ export function registerAgentIpc({
     }
     if (background) {
       if (background.kind === "subagent") {
-        if (session.mode !== "agent") {
+        if (!isAgentLikeMode(session.mode)) {
           throw Object.assign(new Error("Subagent continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
         }
       } else if (session.mode !== "agent" || settings.backgroundJobContinuationEnabled === false || session.remoteWorkspace) {
@@ -470,7 +470,7 @@ export function registerAgentIpc({
         content: sessionMessage?.content ?? req.content,
         origin: modeOrigin ?? "user",
         startGoal: req.startGoal,
-        activeGoalTask: session.task?.kind === "goal" && session.task.phase !== "completed" && session.task.phase !== "terminated",
+        activeGoalTask: session.task?.kind === "goal" && session.task.phase === "running",
       });
       modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
     } catch (error) {

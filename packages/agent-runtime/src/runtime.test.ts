@@ -12328,10 +12328,11 @@ describe("DesktopAgentRuntime subagents", () => {
     await wrappedRead.execute("read-1", { path: "src/app.ts" }, undefined, undefined);
     expect(host.call).toHaveBeenCalledWith(
       "tools.execute",
-      expect.objectContaining({ permissionScope: "accept-edits" }),
+      expect.objectContaining({ permissionScope: "accept-edits", backgroundSubagent: true }),
     );
     await runtimeTool(runtime, "Read").execute("read-1", { path: "src/app.ts" });
     expect(host.call.mock.lastCall?.[1]).not.toHaveProperty("permissionScope");
+    expect(host.call.mock.lastCall?.[1]).not.toHaveProperty("backgroundSubagent");
 
     // Definitions without a permission stay unwrapped: the delegate's tools
     // are the catalog's own tools, so their RPC carries no scope.

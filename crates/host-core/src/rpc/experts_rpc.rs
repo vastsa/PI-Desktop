@@ -54,6 +54,9 @@ pub(super) fn build_plugin_execute_payload(
     if let Some(role) = p.expert_role.as_deref() {
         payload["expertRole"] = json!(role);
     }
+    if p.background_subagent {
+        payload["backgroundSubagent"] = json!(true);
+    }
     payload
 }
 
@@ -558,9 +561,12 @@ mod tests {
         .unwrap();
         let without = build_plugin_execute_payload("exec-1", &params, "agent");
         assert!(without.get("expertRole").is_none());
+        assert!(without.get("backgroundSubagent").is_none());
 
         params.expert_role = Some("auditor".to_string());
+        params.background_subagent = true;
         let with = build_plugin_execute_payload("exec-2", &params, "agent");
         assert_eq!(with["expertRole"], json!("auditor"));
+        assert_eq!(with["backgroundSubagent"], json!(true));
     }
 }

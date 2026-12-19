@@ -596,6 +596,8 @@ describe("Security, Race, Lifecycle & Orthogonal Goal Hardening", () => {
     expect(first?.definition.id).toBe("goal");
     expect(first?.modeTurn?.runId).toBe("run-goal-1");
     expect(calls.some((c) => c.method === "modes.startGoal")).toBe(true);
+    const goalStart = calls.find((c) => c.method === "modes.startGoal");
+    expect(goalStart?.params.bindExistingGoal).toBe(true);
 
     const cont = await runs.prepareTurn({
       sessionId: "s-goal-ptc",

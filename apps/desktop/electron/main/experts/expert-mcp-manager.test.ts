@@ -611,6 +611,31 @@ describe("Expert Private MCP Manager (all 4 modes, egress, role isolation, PTC b
     });
     expect(r4).toMatchObject({ executionId: "e4", ok: false, errorCode: "PLUGIN_DISABLED_IN_PLAN" });
 
+    // 3b. A delegated background subagent keeps running after its parent turn
+    // ends, while an ordinary stale turn call is still rejected.
+    const r4Stale = await dispatch({
+      executionId: "e4-stale",
+      sessionId: "s-route",
+      turnId: "turn-ended",
+      toolName: privTool.fullName,
+      expertRole: "main",
+      mode: "agent",
+      args: {},
+    });
+    expect(r4Stale).toMatchObject({ executionId: "e4-stale", ok: false, errorCode: "TOOL_TURN_CANCELLED" });
+
+    const r4Subagent = await dispatch({
+      executionId: "e4-subagent",
+      sessionId: "s-route",
+      turnId: "turn-ended",
+      toolName: privTool.fullName,
+      expertRole: "main",
+      mode: "agent",
+      backgroundSubagent: true,
+      args: {},
+    });
+    expect(r4Subagent).toMatchObject({ executionId: "e4-subagent", ok: true });
+
     // 4. Plugin inactive in project -> TOOL_NOT_FOUND
     activeProjectScope = false;
     const r5 = await dispatch({

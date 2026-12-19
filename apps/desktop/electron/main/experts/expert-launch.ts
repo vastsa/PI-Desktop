@@ -200,6 +200,12 @@ export function validateSessionCreateExpert(input: {
       errorCode: ErrorCodes.INVALID_ARGUMENT,
     });
   }
+  if (typeof input.projectPath === "string" && input.projectPath.trimStart().startsWith("remote-project:")) {
+    throw Object.assign(
+      new Error("Session Experts are not supported on remote workspaces in v1"),
+      { errorCode: ErrorCodes.EXPERT_UNSUPPORTED_SURFACE },
+    );
+  }
   if (!input.registry) {
     throw Object.assign(new Error("Session Expert registry is unavailable"), {
       errorCode: ErrorCodes.EXPERT_UNAVAILABLE,
