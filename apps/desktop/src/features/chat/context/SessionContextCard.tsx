@@ -27,7 +27,7 @@ import {
   hasNewContext,
   rememberManualClose,
   rememberMaximizedOpen,
-  shouldAutoCollapseForWorkPanel,
+  scheduleWorkPanelAutoCollapse,
   watchComposerTypingActivity,
   type RevealSnapshot,
 } from "./context-visibility";
@@ -119,29 +119,45 @@ const OwnedToggle = memo(function OwnedToggle({
   const hasContent = !!(files?.files.length || delegates.length || contributed?.some(group => group.items.length));
   const visible = mode !== "closed" && (hasContent || (!!failed && mode === "manual"));
 
+  const cancelPendingFoldRef = useRef<(() => void) | null>(null);
+  const cancelPendingFold = useCallback(() => {
+    cancelPendingFoldRef.current?.();
+    cancelPendingFoldRef.current = null;
+  }, []);
+  useEffect(() => cancelPendingFold, [cancelPendingFold]);
+
   const close = useCallback((restore: boolean) => {
+    cancelPendingFold();
     autoHandled.current = true;
     rememberManualClose(session.id);
     setMode("closed");
     if (restore) trigger.current?.focus({ preventScroll: true });
-  }, [session.id]);
+  }, [cancelPendingFold, session.id]);
 
   // Soft fold when opening WorkPanel crowds a narrow pane (does not mark manual close).
+  // Defer measuring until after layout commits so we read the post-open pane width.
   const foldForWorkPanel = useCallback(() => {
-    if (shouldAutoCollapseForWorkPanel(pane)) {
-      setMode("closed");
-    }
-  }, [pane]);
+    cancelPendingFold();
+    cancelPendingFoldRef.current = scheduleWorkPanelAutoCollapse({
+      pane,
+      isWorkPanelOpen: () => useAppStore.getState().workPanelOpen,
+      onCollapse: () => {
+        cancelPendingFoldRef.current = null;
+        setMode("closed");
+      },
+    });
+  }, [cancelPendingFold, pane]);
 
   const toggle = useCallback(() => {
     if (visible) {
       close(true);
     } else if (hasContent || failed) {
+      cancelPendingFold();
       forgetManualClose(session.id);
       setUnread(false);
       setMode("manual");
     }
-  }, [visible, hasContent, failed, close, session.id]);
+  }, [visible, hasContent, failed, cancelPendingFold, close, session.id]);
 
   useEffect(() => registerContextToggleHandler(toggle), [toggle]);
 

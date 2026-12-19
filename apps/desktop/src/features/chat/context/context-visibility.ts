@@ -92,6 +92,47 @@ export function shouldAutoCollapseForWorkPanel(pane: HTMLElement | null): boolea
   return width > 0 && width < WORK_PANEL_AUTO_COLLAPSE_PANE_WIDTH;
 }
 
+export type DeferredWorkPanelCollapseOptions = {
+  pane: HTMLElement | null;
+  isWorkPanelOpen: () => boolean;
+  onCollapse: () => void;
+  requestFrame?: (cb: () => void) => number;
+  cancelFrame?: (id: number) => void;
+};
+
+/**
+ * Defers the narrow-pane WorkPanel width check until after React commits and
+ * layout settles so `.main-pane` reports its post-open width rather than its
+ * pre-open width. Aborts cleanly if cancelled or if the panel closed meanwhile.
+ */
+export function scheduleWorkPanelAutoCollapse({
+  pane,
+  isWorkPanelOpen,
+  onCollapse,
+  requestFrame,
+  cancelFrame,
+}: DeferredWorkPanelCollapseOptions): () => void {
+  const raf = requestFrame ?? ((cb) => window.requestAnimationFrame(cb));
+  const caf = cancelFrame ?? ((id) => window.cancelAnimationFrame(id));
+  let cancelled = false;
+  let innerId: number | null = null;
+  const outerId = raf(() => {
+    if (cancelled) return;
+    innerId = raf(() => {
+      if (cancelled) return;
+      if (!isWorkPanelOpen()) return;
+      if (shouldAutoCollapseForWorkPanel(pane)) {
+        onCollapse();
+      }
+    });
+  });
+  return () => {
+    cancelled = true;
+    caf(outerId);
+    if (innerId !== null) caf(innerId);
+  };
+}
+
 /** A user's manual close must outlive the toggle. The header remounts on every
  * session switch, which resets its in-component reveal bookkeeping, so keep the
  * per-session choice in module scope or the next content change auto-reopens

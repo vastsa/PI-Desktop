@@ -399,6 +399,58 @@ test("context visibility handles idle empty composer, active draft, WorkPanel cr
   assert.equal(vis.consumeMaximizedOpen("s-del"), false);
 });
 
+test("scheduleWorkPanelAutoCollapse measures post-open width and skips closed/cancelled panels", async () => {
+  const { scheduleWorkPanelAutoCollapse } = await import("../src/features/chat/context/context-visibility.ts");
+  const makeScheduler = () => {
+    let nextId = 1;
+    const queue = new Map();
+    return {
+      requestFrame: (cb) => { const id = nextId++; queue.set(id, cb); return id; },
+      cancelFrame: (id) => { queue.delete(id); },
+      flushOneTick: () => {
+        const pending = [...queue.entries()];
+        queue.clear();
+        for (const [, cb] of pending) cb();
+      },
+      size: () => queue.size,
+    };
+  };
+
+  // Scenario 1: pane is wide (1050px) before commit, shrinks to 720px after WorkPanel opens -> collapses.
+  const pane = { clientWidth: 1050 };
+  let open = true;
+  let collapsed = 0;
+  const s1 = makeScheduler();
+  scheduleWorkPanelAutoCollapse({ pane, isWorkPanelOpen: () => open, onCollapse: () => { collapsed++; }, ...s1 });
+  assert.equal(collapsed, 0, "does not read pre-open width synchronously");
+  s1.flushOneTick();
+  pane.clientWidth = 720;
+  s1.flushOneTick();
+  assert.equal(collapsed, 1, "collapses once post-open pane width drops below 860px");
+
+  // Scenario 2: WorkPanel closes before deferred check runs -> must NOT collapse.
+  pane.clientWidth = 720;
+  open = false;
+  collapsed = 0;
+  const s2 = makeScheduler();
+  scheduleWorkPanelAutoCollapse({ pane, isWorkPanelOpen: () => open, onCollapse: () => { collapsed++; }, ...s2 });
+  s2.flushOneTick();
+  s2.flushOneTick();
+  assert.equal(collapsed, 0, "does not collapse when WorkPanel closed before check");
+
+  // Scenario 3: cancelled before second frame -> cancels cleanly and never collapses.
+  pane.clientWidth = 600;
+  open = true;
+  collapsed = 0;
+  const s3 = makeScheduler();
+  const cancel = scheduleWorkPanelAutoCollapse({ pane, isWorkPanelOpen: () => open, onCollapse: () => { collapsed++; }, ...s3 });
+  s3.flushOneTick();
+  cancel();
+  assert.equal(s3.size(), 0, "cancelling clears queued inner frame");
+  s3.flushOneTick();
+  assert.equal(collapsed, 0, "cancelled check never collapses");
+});
+
 test("context-cache enforces LRU bound of 8 and forgets deleted sessions", async () => {
   const { readCachedContext, writeCachedContext, forgetCachedContext, clearCachedContext } =
     await import("../src/features/chat/context/context-cache.ts");
