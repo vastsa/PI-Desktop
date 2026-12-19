@@ -233,6 +233,10 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          # The shallow checkout keeps only the merge ref and its parents, so the
+          # PR base is missing when the branch merged main. Fetch it before the
+          # diff and baseline archive need it.
+          git fetch --no-tags --no-recurse-submodules --depth=1 origin "$BASE"
           changed=$(git diff --name-only "$BASE" HEAD -- apps/desktop/src/plugins/renderer-{slots,host} \
             packages/plugin-sdk/src/{renderer,renderer-composer,ui-slots}.ts examples/plugins/code-review \
             scripts/e2e-plugin-slot-history.mjs 'scripts/e2e/slot-history*' scripts/e2e/transcript-long-history.tsx)

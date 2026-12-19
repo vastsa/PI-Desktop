@@ -1,6 +1,6 @@
 # ADR 0166: Parent-judged subagent lifetime
 
-- Status: Accepted for implementation
+- Status: Superseded in part by [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md) (durable turn keep-open, `TaskWait` heartbeat, and parent-error abort replaced by cross-turn `SubagentScheduler` auto-delivery; no idle/duration watchdogs and concurrency cap 10 remain)
 - Date: 2026-09-06
 - Related: D328, ADR 0089, ADR 0119, ADR 0129, GitHub #44 follow-on
 

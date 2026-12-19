@@ -77,6 +77,7 @@ export type PlanRuntimeDependencies = {
   /** Single-owner hooks keeping Expert turn tracking aligned with every turn start/finalization. */
   onTurnStarted?: (sessionId: string, turnId: string) => void;
   onTurnFinalized?: (sessionId: string, turnId: string) => void;
+  hasPendingBackgroundWork?: (sessionId: string) => Promise<boolean>;
 };
 
 export function createPlanRuntime({
@@ -106,12 +107,14 @@ export function createPlanRuntime({
   onTurnEnded,
   onTurnStarted,
   onTurnFinalized,
+  hasPendingBackgroundWork,
 }: PlanRuntimeDependencies): {
   finishTurn: FinishTurn;
   finishApprovedExecution: (executionId: string, status: PlanExecutionFinishStatus, errorCode?: string) => Promise<void>;
   dispatchApprovedPlan: (rawExecution: unknown) => Promise<void>;
   drainApprovedPlanExecutions: () => Promise<void>;
   dispatchExecutionForProposal: (proposalId: string) => Promise<void>;
+  reconcileScheduledRun: (sessionId: string) => Promise<void>;
 } {
 // Read the shared turn state once, by the names the finalizer below uses. The
 // instance is owned by the coordination factory; this module only reads it.
@@ -211,7 +214,6 @@ function finishTurn(
   const turnUsage = activeTurnUsages.get(id);
   activeTurnUsages.delete(id);
   const runId = scheduledRunsBySession.get(id);
-  if (runId) scheduledRunsBySession.delete(id);
   const wasPlanSubmission = planSubmissionTurnIds.has(finalizationKey);
   const createNotification =
     options.createNotification ??
@@ -295,14 +297,21 @@ function finishTurn(
       }
 
       if (runId && runtimeState.host) {
-        await runtimeState.host
-          .call("scheduled.finishRun", { runId, status: reason, errorCode })
-          .catch((e) =>
-            logger.app("persistence", "warn", "finishRun failed", {
-              sessionId: id,
-              data: String(e),
-            }),
-          );
+        const keepRunOpen =
+          reason === "completed" &&
+          typeof hasPendingBackgroundWork === "function" &&
+          (await hasPendingBackgroundWork(id).catch(() => false));
+        if (!keepRunOpen) {
+          if (scheduledRunsBySession.get(id) === runId) scheduledRunsBySession.delete(id);
+          await runtimeState.host
+            .call("scheduled.finishRun", { runId, status: reason, errorCode })
+            .catch((e) =>
+              logger.app("persistence", "warn", "finishRun failed", {
+                sessionId: id,
+                data: String(e),
+              }),
+            );
+        }
       }
     } finally {
       // Do not release local ownership until the durable endTurn request above
@@ -610,11 +619,31 @@ async function dispatchExecutionForProposal(proposalId: string): Promise<void> {
     });
   }
 }
+  async function reconcileScheduledRun(sessionId: string): Promise<void> {
+    const runId = scheduledRunsBySession.get(sessionId);
+    if (!runId || !runtimeState.host || activeTurns.has(sessionId)) return;
+    const stillPending =
+      typeof hasPendingBackgroundWork === "function" &&
+      (await hasPendingBackgroundWork(sessionId).catch(() => false));
+    if (stillPending) return;
+    if (scheduledRunsBySession.get(sessionId) !== runId) return;
+    scheduledRunsBySession.delete(sessionId);
+    await runtimeState.host
+      .call("scheduled.finishRun", { runId, status: "completed" })
+      .catch((e) =>
+        logger.app("persistence", "warn", "finishRun failed during background drain", {
+          sessionId,
+          data: String(e),
+        }),
+      );
+  }
+
   return {
     finishTurn,
     finishApprovedExecution,
     dispatchApprovedPlan,
     drainApprovedPlanExecutions,
     dispatchExecutionForProposal,
+    reconcileScheduledRun,
   };
 }

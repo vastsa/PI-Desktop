@@ -329,25 +329,29 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Host and agent sidecar are used; no installed app or real account is used.
   The fixture requires Linux/macOS HOME isolation and refuses Windows before
   Host startup because known-folder lookup does not honor that isolation.
-- **Steps:** Start two background delegates and let the parent enter TaskWait.
-  Submit ordinary FIFO input and a correction, then choose Send now on the
-  correction. Hold both delegate responses until the parent answers the
-  correction. Release both responses and observe report delivery and FIFO drain.
-- **Expected:** The correction reaches the same durable turn, TaskWait returns
-  interrupted, and neither delegate is aborted. The correction appears once
-  in history and leaves the durable queue only after acceptance. Ordinary
-  input remains queued until parent settlement. Both reports reach the parent
-  and the remaining FIFO input runs once. No graceful stop is requested.
-  In rendered Electron, expand the earlier process after the steering reply:
-  both delegate nodes remain running with Stop controls, then become completed
-  after their reports arrive; the ordinary queued row remains until settlement.
-- **Coverage:** `pnpm test:e2e:send-now-subagents` runs the headless process
-  journey; append `-- --auto` to repeat with the session in auto mode.
+- **Steps:** Start two background delegates in a turn that ends without a
+  blocking `TaskWait` tool (historical `TaskWait` rows remain read-only
+  renderable). Submit ordinary FIFO input and a correction, then choose Send
+  now on the correction while the parent is still active. Hold both delegate
+  responses until the parent answers the correction. Release both responses
+  and observe automatic batched `TaskReport` delivery and FIFO drain.
+- **Expected:** The correction reaches the same durable turn and neither
+  delegate is aborted. The correction appears once in history and leaves the
+  durable queue only after acceptance. Ordinary input remains queued until
+  parent settlement. Both reports are automatically delivered as structured
+  `TaskReport` tool data (merged within the ~350ms batch window) and the
+  remaining FIFO input runs once. No graceful stop is requested.
+  In rendered Electron, both delegate nodes remain running with Stop controls
+  (including cross-turn after the parent ends), then become completed after
+  their reports arrive; the ordinary queued row remains until settlement.
+- **Coverage:** `pnpm test:e2e:send-now-subagents` tracks the legacy headless
+  steering fixture (to be migrated off removed `TaskWait`).
   `queue-pending-actions.test.mjs` covers normal send followed by Send
   now through the production renderer service. AgentHost tests cover click
   order, concurrent delivery/cancellation, stale targets, and permission-mode
-  preservation; runtime tests cover input before/during TaskWait and existing
-  stop/dispose behavior. `send-now-subagent-rendering.test.mjs` covers the
+  preservation; `subagent-scheduler.test.ts` and
+  `async-scheduling-coordinators.test.mjs` cover cross-turn delivery, batching,
+  and stop/dispose behavior. `send-now-subagent-rendering.test.mjs` covers the
   steering transcript path, parent settlement, ordinary-turn boundaries,
   compaction, and terminal Task snapshots through the real React rendering.
   The headless command does not replace the rendered Electron check above.
@@ -5122,13 +5126,20 @@ renderer's durable transcript reads. No real model or provider is contacted.
 - Environment: isolated Desktop profile, real Main/sidecar/Host and a local
   streaming provider fixture; no real API account or user data.
 - Start two delegates, open A's detail panel and stop A. Verify B and the parent
-  remain active, A's partial output remains readable, and no model request was
-  needed. Stop all from the group header; B stops and the parent remains active.
+  remain active, A's partial output remains readable, and A's single-item stop
+  queues a `stopped` report automatically for the main AI. Stop all subagents
+  from the topology group header: B stops while the parent turn remains active.
+  Trigger Composer **Stop** (`scope: "turn"`): only the main turn stops while
+  running subagents, background Bash, and subagent permission prompts survive.
+  Trigger Composer **Stop all** (`scope: "all"`): the main turn aborts, all
+  running subagents and background Bash tasks for the session stop, and all
+  pending auto-deliveries are suppressed.
 - Terminal cards remove their Stop controls and persisted Task snapshots record
   `stopped`. An empty explicit ID list is rejected rather than stopping all.
-- Run `node scripts/e2e-subagent-stop.mjs`. Runtime tests additionally cover
-  cross-session isolation and uncooperative cancellation remaining pending;
-  `e2e-subagent-parent-error.mjs` covers explicit cancellation/resume semantics.
+- Run `node scripts/e2e-subagent-stop.mjs`. Runtime and UI tests additionally
+  cover cross-session isolation, uncooperative cancellation remaining pending,
+  `scope: "turn"` vs `scope: "all"` (`taskdock-and-context-ui.test.mjs`), and
+  in-flight requeue suppression (`subagent-scheduler.test.ts`).
 
 ## Regenerate archival during quit
 

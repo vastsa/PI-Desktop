@@ -179,7 +179,7 @@ export function createProviderCatalogRuntime({
     ) as T & { defaultCommandShell?: unknown; transcriptDisplayMode?: unknown };
     return {
       ...withoutRetiredSettings(value),
-      backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled === true,
+      backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled !== false,
       infiniteProviderRetry: (value as T & { infiniteProviderRetry?: unknown })
         .infiniteProviderRetry === true,
       keepAwakeWhileRunning: (value as T & { keepAwakeWhileRunning?: unknown })

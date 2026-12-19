@@ -210,6 +210,7 @@ export type SessionModelConfiguration = {
 export type AgentStatus = {
   sessionId: string;
   isRunning: boolean;
+  activeSubagentCount?: number;
   currentTurnId?: string;
   modelId?: string;
   modelSwitch?: ModelSwitchStatus;

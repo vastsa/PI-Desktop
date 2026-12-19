@@ -190,10 +190,12 @@ it("revokes real reverse OAuth after the failed parent's last writer teardown", 
     await Promise.race([Promise.all([child.promise, read.promise]), running.then(() => { throw new Error("Child did not start"); })]);
     f.sidecar.addVendorAuthBinding("session", "B", { turnId: "turn", version: 1 });
     runtime.queueModelSelection({ turnId: "turn", version: 1, provider: provider("B"), thinkingLevel: "off", fastMode: false });
-    releaseRead.resolve(); await running; await teardown.promise; await publications;
+    releaseRead.resolve(); await running;
+    // Under cross-turn subagent scheduling, parent turn failure leaves the writer running until explicitly stopped.
+    const closing = runtime.stopSubagents();
+    await teardown.promise; await publications;
     expect(await f.allowed("A")).toBe(true);
     expect(await f.allowed("B")).toBe(true);
-    const closing = runtime.stopSubagents();
     releaseTeardown.resolve(); await closing; await publications;
     expect(await f.allowed("A")).toBe(false);
     expect(await f.allowed("B")).toBe(true);

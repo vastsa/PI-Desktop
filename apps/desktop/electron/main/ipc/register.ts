@@ -330,6 +330,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
       getAgentHostBridge()?.agentHost.forgetSession(sessionId);
       void dependencies.expertServices?.instances.deactivateSession(sessionId).catch(() => undefined);
       void dependencies.expertServices?.confirmations.cancelForSession(sessionId).catch(() => undefined);
+      dependencies.continuationCircuitBreaker?.reset(sessionId);
     },
   });
   registerSettingsIpc({
@@ -533,6 +534,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     loadComposerTemplatesCached,
     modeRuns: dependencies.modeServices.runs,
     expertServices: dependencies.expertServices,
+    continuationCircuitBreaker: dependencies.continuationCircuitBreaker,
+    onBackgroundWorkDrained: dependencies.onBackgroundWorkDrained,
   });
 
   registerPluginIpc({

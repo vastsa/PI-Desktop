@@ -1,4 +1,4 @@
-import { createBackgroundContinuationCoordinator } from "./runtime/background-continuations";
+import { createAsyncContinuationServices } from "./runtime/subagent-continuations";
 import {
   app,
   BrowserWindow,
@@ -722,15 +722,25 @@ const sessionCollaboration = createSessionCollaborationService({
   log: (message, data) => logger.app("runtime", "warn", message, { data }),
 });
 
-const backgroundContinuations = createBackgroundContinuationCoordinator({
+const onBackgroundWorkDrained = (sessionId: string) => {
+  void planRuntime.reconcileScheduledRun(sessionId);
+  void modeServices.runs.resumeIfDeferred(sessionId);
+};
+const continuationServices = createAsyncContinuationServices({
   getHost,
+  getSidecar,
   start: async (sessionId, origin) => {
     if (!mainState.agentHostBridge) throw new Error("Agent Host unavailable");
     return mainState.agentHostBridge.startBackgroundContinuation(sessionId, origin);
   },
   isQuitting: () => mainState.quitting,
   log: (message, error) => logger.app("session", "warn", message, { data: String(error) }),
+  shouldNotifySession: (sessionId) => sessionCoordination.shouldCreateTaskNotification(sessionId),
+  sendToast: (message) => sendToRenderer(IPC.event.toast, { message }),
+  getLocale: () => mainState.updaterLocale,
+  onSessionDrained: onBackgroundWorkDrained,
 });
+const { circuitBreaker: continuationCircuitBreaker, hasPendingBackgroundWork, backgroundContinuations, subagentContinuations } = continuationServices;
 
 const modeServices = createModeServices({
   getHost,
@@ -739,6 +749,7 @@ const modeServices = createModeServices({
   sendToRenderer,
   logger,
   isQuitting: () => mainState.quitting,
+  hasPendingBackgroundWork,
 });
 
 /**
@@ -777,11 +788,17 @@ const planRuntime = createPlanRuntime({
   resolveAgentRuntimeLaunch,
   isQuitting: () => mainState.quitting,
   onTurnSettled: async (sessionId, turnId) => {
-    try { await sessionCollaboration.settle(sessionId, turnId); } finally { backgroundContinuations.wake(); }
+    try {
+      await sessionCollaboration.settle(sessionId, turnId);
+    } finally {
+      backgroundContinuations.wake();
+      subagentContinuations.wake();
+    }
   },
   onTurnEnded: (sessionId, turnId, end) => modeServices.runs.settleTurn(sessionId, turnId, end),
   onTurnStarted: (sessionId, turnId) => expertServices?.instances.markTurnStarted(sessionId, turnId),
   onTurnFinalized: (sessionId, turnId) => expertServices?.instances.markTurnEnded(sessionId, turnId),
+  hasPendingBackgroundWork,
 });
 const {
   finishTurn,
@@ -833,6 +850,7 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
 let expertServices: ExpertServices | undefined;
 const sidecarRuntime = createSidecarRuntime({
   observeBackgroundResult: backgroundContinuations.observe,
+  onSubagentDeliveriesReady: () => subagentContinuations.wake(),
   runtimeState,
   steeringReplies,
   logger,
@@ -1077,6 +1095,8 @@ function registerIpc() {
     respondLifecycleDialog,
     executeNativeMenuAction,
     scheduledRunsBySession,
+    continuationCircuitBreaker,
+    onBackgroundWorkDrained,
     isQuitting: () => mainState.quitting,
     isDevelopmentBuild,
     browserHost,
@@ -1238,6 +1258,7 @@ registerShutdownHandlers({
   disposePowerSaveBlockers,
   liveCallService,
   disposeSystemProxyRelay,
+  disposeContinuations: () => continuationServices.dispose(),
 });
 
 registerApplicationActivation({

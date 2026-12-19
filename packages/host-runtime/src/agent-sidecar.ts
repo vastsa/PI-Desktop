@@ -53,6 +53,7 @@ const HOST_PROXY_ALLOWED = new Set([
   "tools.execute",
   "backgroundJobs.capabilities",
   "backgroundJobs.list",
+  "backgroundJobs.output",
   "backgroundJobs.wait",
   "backgroundJobs.stop",
   "tools.fileBatchCapabilities",

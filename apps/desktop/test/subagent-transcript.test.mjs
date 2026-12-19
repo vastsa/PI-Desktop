@@ -73,7 +73,7 @@ test("a delegation card reads its outcome from the lifecycle rows", () => {
   // Delegates remain live across replies split by steering in the same runtime turn.
   assert.match(
     transcriptSource,
-    /collectDelegationStatuses\(delegationItems, \{ turnLive: isActive \|\| delegationsLive === true \}\)/,
+    /collectDelegationStatuses\(delegationItems, \{\s*turnLive: isActive \|\| delegationsLive === true,\s*liveDelegationIds,\s*\}\)/,
   );
   assert.match(transcriptSource, /const tools = reuseReferences\(toolsRef\.current, summary\.tools\)/);
   assert.match(transcriptSource, /delegationItems = useMemo\(\(\) => tools\.map/);

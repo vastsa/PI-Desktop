@@ -81,12 +81,16 @@ function span(call: UiMessage, outcome: SubagentOutcome, timings: ReadonlyMap<st
  * conversation, so its calls share one row whose usage and run time add up
  * across the chain; lifecycle polls are never rows.
  */
-export function contextDelegates(messages: readonly UiMessage[], running: boolean): readonly ContextDelegate[] {
+export function contextDelegates(
+  messages: readonly UiMessage[],
+  running: boolean,
+  liveDelegationIds?: ReadonlySet<string>,
+): readonly ContextDelegate[] {
   const calls = messages.filter(message => message.role === "tool" && isDelegationStartTool(message.toolName));
   if (!calls.length) return NO_DELEGATES;
   const tools = messages.filter(message => message.role === "tool" && (isDelegationStartTool(message.toolName) || delegationLifecycleKind(message.toolName)))
     .map(message => ({ kind: "tool" as const, message }));
-  const statuses = collectDelegationStatuses(tools, { turnLive: running });
+  const statuses = collectDelegationStatuses(tools, { turnLive: running, liveDelegationIds });
   const timings = collectDelegationTimings(tools);
   // `childOf` maps a call to the later call that resumed it.
   const { childOf } = delegationChainMaps(calls);

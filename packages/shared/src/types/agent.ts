@@ -106,9 +106,13 @@ export type AgentExecuteApprovedPlanResponse = {
   turnId: string;
 };
 
+export type AgentAbortScope = "turn" | "all";
+
 export type AgentAbortRequest = {
   sessionId: string;
   turnId?: string;
+  /** "turn" (default) aborts only the main turn; "all" also stops background subagents and commands. */
+  scope?: AgentAbortScope;
 };
 
 /** Request a stop at the next completed agent turn boundary. */
@@ -282,6 +286,7 @@ export type AgentEvent =
   | { type: "agent_end"; messageIds: string[] }
   | { type: "turn_start" }
   | { type: "usage"; usage: MessageUsage }
+  | { type: "subagent_usage"; delegationId: string; originTurnId?: string; usage: MessageUsage }
   | { type: "turn_end"; subagentUsage?: MessageUsage }
   | { type: "message_start"; message: UiMessage }
   | {
@@ -358,10 +363,46 @@ export type AgentEventEnvelope = {
   agentName?: string;
 };
 
+/** Live status snapshot of a subagent owned by the sidecar scheduler. */
+export type SubagentLiveSummary = {
+  delegationId: string;
+  sessionId: string;
+  agentName: string;
+  status: "running" | "completed" | "failed" | "stopped" | "aborted" | "timed_out";
+  modelId?: string;
+  thinkingLevel?: string;
+  turns: number;
+  toolCalls: number;
+  phase?: string;
+  activeTool?: string;
+  startedAt: number;
+  completedAt?: number;
+  parentToolCallId?: string;
+  taskTurnId?: string;
+  stopRequested?: boolean;
+  error?: string;
+};
+
+/** Settled subagent report queued for automatic delivery to the main agent. */
+export type SubagentDeliveryItem = {
+  delegationId: string;
+  agentName: string;
+  status: "completed" | "failed" | "stopped" | "aborted" | "timed_out";
+  report: string;
+  turns: number;
+  toolCalls: number;
+  durationMs: number;
+  modelId?: string;
+  parentToolCallId?: string;
+  originTurnId?: string;
+  error?: { code?: string; message: string; resumeId?: string };
+};
+
 /** Explicit user cancellation; omitted IDs select this session's running delegates. */
 export type AgentStopSubagentsRequest = {
   sessionId: string;
   delegationIds?: string[];
+  suppressDelivery?: boolean;
 };
 
 export type AgentStopSubagentsResponse = {

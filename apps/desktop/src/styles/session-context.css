@@ -197,6 +197,7 @@
 .session-context-eyebrow { display: flex; align-items: center; gap: 4px; margin: 0 0 4px; }
 .session-context-dialog-scroll { min-height: 0; margin-top: 12px; padding: 2px; overflow-y: auto; overscroll-behavior: contain; }
 .session-context-surface :is(button, .session-context-inline-list):focus-visible, .session-context-dialog button:focus-visible { outline-offset: -2px; }
+.session-context-todo-body { padding: 2px 4px 4px 12px; }
 .session-context-open:active, .session-context-more:active { background: var(--ds-bg-active); }
 @media (prefers-reduced-motion: reduce) {
   .session-context-surface, .session-context-card .btn, .session-context-caret,

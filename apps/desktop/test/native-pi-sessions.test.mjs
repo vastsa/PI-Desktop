@@ -17,7 +17,7 @@ test("native model readiness uses capability instead of Desktop secrets", () => 
 test("native abort bypasses smart-stop rewrite and refreshes source detail", () => {
   const abort = transcript.slice(transcript.indexOf("abort: async"));
   const native = abort.slice(abort.indexOf('source === "pi-native"'), abort.indexOf("const submittedDraft"));
-  assert.match(native, /api\.abort\(sessionId\)/);
+  assert.match(native, /api\.abort\(sessionId, \{ scope: abortScope \}\)/);
   assert.match(native, /api\.getSession/);
   assert.match(native, /return;/);
   assert.doesNotMatch(native, /replaceSessionMessages|resolveComposerSmartStop/);

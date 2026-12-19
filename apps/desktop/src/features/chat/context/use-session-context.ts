@@ -6,6 +6,7 @@ import { isRemoteSession, sessionAllows } from "../../../lib/remote-session-safe
 import { readContextCards } from "../../../plugins/context-cards/api";
 import { useAppStore } from "../../../stores/app-store";
 import { stableContextRows } from "./context-rows";
+import { useLiveSubagentsPassive } from "../subagents/live-subagents-store";
 import { contextDelegates } from "./session-delegates";
 import { useWorktreeUi } from "../../worktree/worktree-ui-store";
 
@@ -67,7 +68,18 @@ export function useSessionContext(session: SessionSummary, messages: readonly Ui
     void read().then(next => { if (current) setSnapshot(next); });
     return () => { current = false; };
   }, [read]);
-  const delegates = useMemo(() => contextDelegates(messages, running), [messages, running]);
+  const liveSubagents = useLiveSubagentsPassive(id);
+  const liveDelegationIds = useMemo(() => {
+    const runningIds = new Set<string>();
+    for (const item of liveSubagents) {
+      if (item.status === "running") runningIds.add(item.delegationId);
+    }
+    return runningIds.size > 0 ? runningIds : undefined;
+  }, [liveSubagents]);
+  const delegates = useMemo(
+    () => contextDelegates(messages, running, liveDelegationIds),
+    [messages, running, liveDelegationIds],
+  );
   return { ...snapshot, delegates, ready: !!snapshot, retry: () => setAttempt(n => n + 1),
     // Revoked registrations disappear during render. For a same-authority
     // refresh keep the text, but never dispatch the now superseded grants.

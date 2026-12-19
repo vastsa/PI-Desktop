@@ -17,7 +17,10 @@ use std::time::{Duration, Instant};
 
 pub(crate) mod continuations;
 pub(crate) mod jobs;
+pub(crate) mod output;
 pub(crate) mod yielded;
+
+pub use output::BackgroundTaskKind;
 
 use crate::tools;
 use serde::Serialize;
@@ -51,22 +54,30 @@ pub enum BackgroundTaskState {
 /// supervisor writes output and the terminal state; RPC handlers read.
 #[derive(Debug)]
 pub(crate) struct TaskShared {
-    state: BackgroundTaskState,
-    exit_code: Option<i32>,
-    stdout: VecDeque<String>,
-    stderr: VecDeque<String>,
+    pub(crate) state: BackgroundTaskState,
+    pub(crate) exit_code: Option<i32>,
+    pub(crate) stdout: VecDeque<String>,
+    pub(crate) stderr: VecDeque<String>,
     stdout_bytes: usize,
     stderr_bytes: usize,
-    truncated: bool,
+    pub(crate) stdout_total: u64,
+    pub(crate) stderr_total: u64,
+    pub(crate) truncated: bool,
 }
 
 impl TaskShared {
-    fn push_text(ring: &mut VecDeque<String>, total: &mut usize, text: &str) -> bool {
+    fn push_text(
+        ring: &mut VecDeque<String>,
+        total: &mut usize,
+        written: &mut u64,
+        text: &str,
+    ) -> bool {
         if text.is_empty() {
             return false;
         }
         ring.push_back(text.to_string());
         *total += text.len();
+        *written = written.saturating_add(text.len() as u64);
         let mut dropped = false;
         while *total > RING_MAX_BYTES && ring.len() > 1 {
             if let Some(front) = ring.pop_front() {
@@ -78,14 +89,24 @@ impl TaskShared {
     }
 
     fn push_stdout(&mut self, text: &str) -> bool {
-        Self::push_text(&mut self.stdout, &mut self.stdout_bytes, text)
+        Self::push_text(
+            &mut self.stdout,
+            &mut self.stdout_bytes,
+            &mut self.stdout_total,
+            text,
+        )
     }
 
     fn push_stderr(&mut self, text: &str) -> bool {
-        Self::push_text(&mut self.stderr, &mut self.stderr_bytes, text)
+        Self::push_text(
+            &mut self.stderr,
+            &mut self.stderr_bytes,
+            &mut self.stderr_total,
+            text,
+        )
     }
 
-    fn render(ring: &VecDeque<String>) -> String {
+    pub(crate) fn render(ring: &VecDeque<String>) -> String {
         ring.iter().map(String::as_str).collect()
     }
 }
@@ -97,6 +118,7 @@ pub struct BackgroundTask {
     pub session_id: String,
     pub command: String,
     pub command_shell_id: String,
+    pub kind: BackgroundTaskKind,
     pub started_at: Instant,
     pub shared: Arc<Mutex<TaskShared>>,
     pub(crate) stop: watch::Sender<bool>,
@@ -119,6 +141,7 @@ pub struct BackgroundTaskSummary {
     pub session_id: String,
     pub command: String,
     pub command_shell_id: String,
+    pub kind: BackgroundTaskKind,
     pub state: BackgroundTaskState,
     /// Milliseconds since the task started, not a wall-clock timestamp.
     pub elapsed_ms: u64,
@@ -210,6 +233,7 @@ impl BackgroundTaskRegistry {
                     session_id: task.session_id.clone(),
                     command: task.command.clone(),
                     command_shell_id: task.command_shell_id.clone(),
+                    kind: task.kind,
                     state,
                     elapsed_ms: task.elapsed_ms(),
                     exit_code,
@@ -277,9 +301,8 @@ pub(crate) async fn spawn_background_task_with_continuation(
             "cannot start a background task for a session that no longer exists".into(),
         ));
     }
-    if let Some(turn_id) = source_turn {
-        continuations::authorize_registration(&st, session_id, turn_id)?;
-    }
+    // Explicit daemon spawn never fails merely because automatic continuation
+    // is unavailable; abnormal-exit reporting attaches best-effort below.
     let running_here = st.background_tasks.running_count_for(session_id);
     if running_here >= MAX_RUNNING_TASKS_PER_SESSION {
         // Runner dropped here kills its process tree (kill-on-drop / job close).
@@ -313,13 +336,16 @@ pub(crate) async fn spawn_background_task_with_continuation(
         on_changed,
     );
     if let Some(turn_id) = source_turn {
-        st.background_tasks.continuations.insert(
-            task.id.clone(),
-            continuations::Continuation {
-                source_turn_id: turn_id.to_owned(),
-                state: continuations::ContinuationState::Pending,
-            },
-        );
+        if continuations::can_auto_register(&st, session_id, turn_id) {
+            st.background_tasks.continuations.insert(
+                task.id.clone(),
+                continuations::Continuation {
+                    source_turn_id: turn_id.to_owned(),
+                    state: continuations::ContinuationState::Pending,
+                    on_abnormal_exit_only: true,
+                },
+            );
+        }
     }
     // A start is a state change too. Without this bump the renderer would only
     // learn about the task once it finished, so the running-tasks bar would stay
@@ -371,6 +397,7 @@ fn register_spawned_task(
         session_id,
         command,
         command_shell_id,
+        BackgroundTaskKind::Daemon,
         Instant::now(),
     );
     tokio::spawn(supervise(task.clone(), runner, stop_rx, on_changed));
@@ -382,6 +409,7 @@ fn register_task(
     session_id: &str,
     command: &str,
     command_shell_id: &str,
+    kind: BackgroundTaskKind,
     started_at: Instant,
 ) -> (BackgroundTask, watch::Receiver<bool>) {
     let (stop, stop_rx) = watch::channel(false);
@@ -390,6 +418,7 @@ fn register_task(
         session_id: session_id.to_string(),
         command: command.to_string(),
         command_shell_id: command_shell_id.to_string(),
+        kind,
         started_at,
         shared: Arc::new(Mutex::new(TaskShared {
             state: BackgroundTaskState::Running,
@@ -398,6 +427,8 @@ fn register_task(
             stderr: VecDeque::new(),
             stdout_bytes: 0,
             stderr_bytes: 0,
+            stdout_total: 0,
+            stderr_total: 0,
             truncated: false,
         })),
         stop,
@@ -426,8 +457,8 @@ async fn supervise(
     let stdout_pipe = runner.stdout.take();
     let stderr_pipe = runner.stderr.take();
     let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<(bool, Vec<u8>)>(64);
-    let stdout_reader = tokio::spawn(drain_pipe(stdout_pipe, true, chunk_tx.clone()));
-    let stderr_reader = tokio::spawn(drain_pipe(stderr_pipe, false, chunk_tx.clone()));
+    let stdout_reader = tokio::spawn(output::drain_pipe(stdout_pipe, true, chunk_tx.clone()));
+    let stderr_reader = tokio::spawn(output::drain_pipe(stderr_pipe, false, chunk_tx.clone()));
     drop(chunk_tx);
 
     let mut wait = runner.wait_task;
@@ -576,32 +607,9 @@ async fn supervise(
         shared.truncated |= stdout_dropped || stderr_dropped;
         shared.state = state;
         shared.exit_code = exit_code;
-        task.settled.send_replace(Some(task.started_at.elapsed()));
     }
+    task.settled.send_replace(Some(task.started_at.elapsed()));
     on_changed();
-}
-
-async fn drain_pipe<R>(
-    pipe: Option<R>,
-    is_stdout: bool,
-    tx: tokio::sync::mpsc::Sender<(bool, Vec<u8>)>,
-) -> std::io::Result<()>
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    let Some(mut pipe) = pipe else { return Ok(()) };
-    let mut buffer = [0u8; 8192];
-    loop {
-        match pipe.read(&mut buffer).await? {
-            0 => break,
-            read => {
-                if tx.send((is_stdout, buffer[..read].to_vec())).await.is_err() {
-                    break;
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Registry operations that read or signal a task. Output reads and state
@@ -613,22 +621,12 @@ pub async fn stop_task(registry: &BackgroundTaskRegistry, id: &str) -> Result<bo
     jobs::stop(&task).await
 }
 
+#[cfg(test)]
 pub async fn task_output(
     registry: &BackgroundTaskRegistry,
     id: &str,
 ) -> Result<Option<serde_json::Value>, String> {
-    let Some(task) = registry.tasks.get(id) else {
-        return Ok(None);
-    };
-    let shared = task.shared.lock().await;
-    Ok(Some(serde_json::json!({
-        "id": task.id,
-        "state": shared.state,
-        "exitCode": shared.exit_code,
-        "stdout": TaskShared::render(&shared.stdout),
-        "stderr": TaskShared::render(&shared.stderr),
-        "truncated": shared.truncated,
-    })))
+    output::task_output_incremental(registry, id, None, None).await
 }
 
 /// Best-effort stop used by `AppState::shutdown`, which cannot await. The
@@ -637,32 +635,6 @@ pub async fn task_output(
 pub fn stop_all_running_sync(registry: &BackgroundTaskRegistry) {
     for task in registry.tasks.values() {
         let _ = task.stop.send(true);
-    }
-}
-
-impl BackgroundTaskRegistry {
-    fn prune_finished(&mut self) {
-        let finished: Vec<String> =
-            self.order
-                .iter()
-                .filter(|id| {
-                    !self.continuations.get(*id).is_some_and(|entry| {
-                        entry.state == continuations::ContinuationState::Pending
-                    }) && self
-                        .tasks
-                        .get(*id)
-                        .is_some_and(|task| !BackgroundTaskRegistry::is_running(task))
-                })
-                .cloned()
-                .collect();
-        if finished.len() <= FINISHED_TASK_HISTORY {
-            return;
-        }
-        for id in &finished[..finished.len() - FINISHED_TASK_HISTORY] {
-            self.order.retain(|existing| existing != id);
-            self.tasks.remove(id);
-            self.continuations.remove(id);
-        }
     }
 }
 
@@ -745,6 +717,7 @@ mod tests {
             "session-wait-failure",
             "sleep 30",
             shell,
+            BackgroundTaskKind::Daemon,
             Instant::now(),
         );
         // Simulate the wait failing without a stop signal: the launcher's

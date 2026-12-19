@@ -104,9 +104,9 @@ export function AgentBehaviorSettings({
         </SettingsRow>
         <SettingsRow title={t("settings.backgroundJobContinuation")} description={t("settings.backgroundJobContinuationDesc")}>
           <SettingsToggle
-            checked={settings.backgroundJobContinuationEnabled === true}
+            checked={settings.backgroundJobContinuationEnabled !== false}
             label={t("settings.backgroundJobContinuation")}
-            onChange={() => void saveSettings({ backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled !== true })}
+            onChange={() => void saveSettings({ backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled === false })}
           />
         </SettingsRow>
         <SettingsRow

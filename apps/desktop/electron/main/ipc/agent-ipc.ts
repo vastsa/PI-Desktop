@@ -1,4 +1,9 @@
-import { backgroundContinuationOrigin, backgroundCompletionMessage } from "../runtime/background-continuations";
+import {
+  backgroundContinuationOrigin,
+  backgroundBatchCompletionMessage,
+  subagentBatchCompletionMessage,
+  type ContinuationCircuitBreaker,
+} from "../runtime/background-continuations";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
 import { modePermissionFor } from "@pi-desktop/shared";
@@ -62,6 +67,8 @@ export type AgentIpcDependencies = {
   loadComposerTemplatesCached: (root: string | null) => Promise<ComposerTemplate[]>;
   modeRuns: Pick<ModeRunCoordinator, "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput">;
   expertServices?: ExpertServices;
+  continuationCircuitBreaker?: ContinuationCircuitBreaker;
+  onBackgroundWorkDrained?: (sessionId: string) => void;
 };
 
 function rejectNativeAgentOperation(sessionId: string): void {
@@ -123,6 +130,8 @@ export function registerAgentIpc({
   loadComposerTemplatesCached,
   modeRuns,
   expertServices,
+  continuationCircuitBreaker,
+  onBackgroundWorkDrained,
 }: AgentIpcDependencies): void {
   // Sessions with a manual compaction request in flight (issue #2289).
   const compactingSessions = new Set<string>();
@@ -307,8 +316,17 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
-    if (background && (session.mode !== "agent" || settings.backgroundJobContinuationEnabled !== true || session.remoteWorkspace)) {
-      throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
+    if (!background && !modeOrigin) {
+      continuationCircuitBreaker?.recordUserPrompt(req.sessionId);
+    }
+    if (background) {
+      if (background.kind === "subagent") {
+        if (session.mode !== "agent") {
+          throw Object.assign(new Error("Subagent continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
+        }
+      } else if (session.mode !== "agent" || settings.backgroundJobContinuationEnabled === false || session.remoteWorkspace) {
+        throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
+      }
     }
     // Validate explicit MCP selection before a turn or history replacement.
     // Use the session's project, never the currently focused renderer project.
@@ -336,6 +354,11 @@ export function registerAgentIpc({
     let revisionMeta: { rootUserId: string; revisionCount: number; activeRevision: number } | undefined;
     if (truncateFromMessageId || truncateBefore !== undefined) {
       cancelSessionTools(req.sessionId, "Session turn was replaced");
+      // Stop any running subagents and suppress pending background deliveries on transcript rewrite.
+      await Promise.allSettled([
+        sidecar.call("agent.stopSubagents", { sessionId: req.sessionId, suppressDelivery: true }),
+        host.call("backgroundContinuations.cancel", { sessionId: req.sessionId }),
+      ]);
       // Host-owned cut: the kept prefix never crosses the JSON-RPC pipe
       // (issue #211). Abort any leftover running turn first so beginTurn
       // cannot see AGENT_BUSY after a timed-out retry.
@@ -667,14 +690,51 @@ export function registerAgentIpc({
     try {
       let completion: UiMessage | undefined;
       if (background) {
-        if (getHost() !== host || getSidecar() !== sidecar || launch.sidecarParams.remoteWorkspace || !isTurnDispatchable(req.sessionId, durableTurnId)) {
-          throw new Error("Background continuation admission expired");
+        if (background.kind === "subagent") {
+          if (getHost() !== host || getSidecar() !== sidecar || !isTurnDispatchable(req.sessionId, durableTurnId)) {
+            throw new Error("Subagent continuation admission expired");
+          }
+          completion = subagentBatchCompletionMessage(durableTurnId, background.deliveries);
+          await host.call("session.appendMessage", { sessionId: req.sessionId, message: completion, turnId: durableTurnId });
+          emitAgentEvent({ sessionId: req.sessionId, turnId: durableTurnId, ts: Date.now(), event: { type: "message_end", message: completion } });
+          if (getHost() !== host || getSidecar() !== sidecar || !isTurnDispatchable(req.sessionId, durableTurnId)) {
+            throw new Error("Subagent continuation dispatch expired");
+          }
+        } else {
+          if (getHost() !== host || getSidecar() !== sidecar || launch.sidecarParams.remoteWorkspace || !isTurnDispatchable(req.sessionId, durableTurnId)) {
+            throw new Error("Background continuation admission expired");
+          }
+          const batchIds = background.ids && background.ids.length > 0 ? background.ids : [background.id];
+          let snapshots: unknown[];
+          if (batchIds.length > 1) {
+            const batch = await host.call<{ jobs: unknown[] }>("backgroundContinuations.claimBatch", {
+              sessionId: req.sessionId,
+              ids: batchIds,
+              turnId: durableTurnId,
+            });
+            snapshots = batch.jobs;
+          } else {
+            const snapshot = await host.call("backgroundContinuations.claim", {
+              sessionId: req.sessionId,
+              id: batchIds[0],
+              turnId: durableTurnId,
+            });
+            snapshots = [snapshot];
+          }
+          const claimedIds = snapshots
+            .map((entry) => (entry as { job?: { id?: unknown } } | null)?.job?.id)
+            .filter((id): id is string => typeof id === "string" && id.length > 0);
+          completion = backgroundBatchCompletionMessage(
+            claimedIds.length > 0 ? claimedIds : batchIds,
+            durableTurnId,
+            snapshots,
+          );
+          await host.call("session.appendMessage", { sessionId: req.sessionId, message: completion, turnId: durableTurnId });
+          emitAgentEvent({ sessionId: req.sessionId, turnId: durableTurnId, ts: Date.now(), event: { type: "message_end", message: completion } });
+          if (getHost() !== host || getSidecar() !== sidecar || !isTurnDispatchable(req.sessionId, durableTurnId)) {
+            throw new Error("Background continuation dispatch expired");
+          }
         }
-        const snapshot = await host.call("backgroundContinuations.claim", { sessionId: req.sessionId, id: background.id, turnId: durableTurnId });
-        completion = backgroundCompletionMessage(background.id, durableTurnId, snapshot);
-        await host.call("session.appendMessage", { sessionId: req.sessionId, message: completion, turnId: durableTurnId });
-        emitAgentEvent({ sessionId: req.sessionId, turnId: durableTurnId, ts: Date.now(), event: { type: "message_end", message: completion } });
-        if (getHost() !== host || getSidecar() !== sidecar || !isTurnDispatchable(req.sessionId, durableTurnId)) throw new Error("Background continuation dispatch expired");
       }
       result = await sidecar.call<{ accepted: boolean; turnId: string }>(
         "agent.prompt",
@@ -720,7 +780,12 @@ export function registerAgentIpc({
         },
       );
     } catch (e) {
-      if (background) await host.call("backgroundContinuations.fail", { sessionId: req.sessionId, id: background.id }).catch((error: unknown) => logger.app("session", "warn", "Background continuation failure could not be recorded", { data: String(error) }));
+      if (background && background.kind !== "subagent") {
+        const batchIds = background.ids && background.ids.length > 0 ? background.ids : [background.id];
+        for (const id of batchIds) {
+          await host.call("backgroundContinuations.fail", { sessionId: req.sessionId, id }).catch((error: unknown) => logger.app("session", "warn", "Background continuation failure could not be recorded", { data: String(error) }));
+        }
+      }
       completionNoticeTurns.delete(durableTurnId);
       if (preparedMode?.modeTurn) await modeRuns.abandonTurn(req.sessionId, durableTurnId).catch(() => undefined);
       await finishTurn(req.sessionId, "error", (e as any)?.errorCode, {
@@ -827,8 +892,9 @@ export function registerAgentIpc({
     }
   });
 
-  handle(IPC.invoke.agentAbort, async (req: { sessionId: string; turnId?: string }) => {
-    if (!sidecar) throw new Error("sidecar unavailable");
+  handle(IPC.invoke.agentAbort, async (req: { sessionId: string; turnId?: string; scope?: "turn" | "all" }) => {
+    const scope = req.scope === "all" ? "all" : "turn";
+    if (!sidecar && scope !== "all") throw new Error("sidecar unavailable");
     // Prompt admission holds this same session operation until the sidecar has
     // accepted the turn. Waiting here closes the startup window where the
     // renderer already shows Stop but activeTurns/runtime are not ready yet.
@@ -837,33 +903,61 @@ export function registerAgentIpc({
     const releaseSessionOperation = await acquireSessionOperation(req.sessionId);
     try {
     const abortedTurnId = activeTurns.get(req.sessionId);
-    if (req.turnId && abortedTurnId !== req.turnId) return { ok: false, aborted: false };
-    logger.app("session", "info", "prompt aborted", { sessionId: req.sessionId });
-    agentHostBridge?.markAborting(req.sessionId);
-    // Lock the abort reason before the first await: the cancel RPC can take a
-    // while, and a terminal event arriving in that window must not settle the
-    // turn as completed.
-    lockAbortReason(req.sessionId, abortedTurnId);
+    if (scope !== "all" && req.turnId && abortedTurnId !== req.turnId) return { ok: false, aborted: false };
+    logger.app("session", "info", scope === "all" ? "prompt and background work aborted" : "prompt aborted", { sessionId: req.sessionId });
+    if (abortedTurnId) {
+      agentHostBridge?.markAborting(req.sessionId);
+      // Lock the abort reason before the first await: the cancel RPC can take a
+      // while, and a terminal event arriving in that window must not settle the
+      // turn as completed.
+      lockAbortReason(req.sessionId, abortedTurnId);
+    }
     const executionId =
       approvedExecutionIdsBySession.get(req.sessionId) ??
       [...claimedExecutionSessions].find(
         ([, sessionId]) => sessionId === req.sessionId,
       )?.[0];
-    let result: unknown;
+    let result: unknown = { ok: true };
+    let abortError: unknown;
     try {
       agentExtensions.cancelPrompts(req.sessionId);
       cancelSessionTools(req.sessionId, "Session turn was aborted");
       expertServices?.instances.cancelInFlight(req.sessionId);
       await expertServices?.confirmations.cancelForSession(req.sessionId).catch(() => undefined);
-      result = await sidecar.call("agent.abort", {
-        ...req,
-        ...(abortedTurnId ? { turnId: abortedTurnId } : {}),
-      });
+      if (sidecar) {
+        try {
+          result = await sidecar.call("agent.abort", {
+            ...req,
+            scope,
+            ...(abortedTurnId ? { turnId: abortedTurnId } : {}),
+          });
+        } catch (error) {
+          if (scope !== "all") throw error;
+          abortError = error;
+        }
+      }
+      if (scope === "all" && host) {
+        await host
+          .call("backgroundTasks.stopSession", {
+            sessionId: req.sessionId,
+            suppressDelivery: true,
+          })
+          .catch((error: unknown) =>
+            logger.app("session", "warn", "backgroundTasks.stopSession failed during Stop All", {
+              sessionId: req.sessionId,
+              data: String(error),
+            }),
+          );
+      }
+      if (abortError) throw abortError;
     } finally {
       if (abortedTurnId) {
         await finishTurn(req.sessionId, "aborted", "TURN_ABORTED", {
           turnId: abortedTurnId,
         });
+      }
+      if (scope === "all") {
+        onBackgroundWorkDrained?.(req.sessionId);
       }
       if (executionId) {
         await finishApprovedExecution(
@@ -877,6 +971,15 @@ export function registerAgentIpc({
     } finally {
       releaseSessionOperation?.();
     }
+  });
+
+  handle(IPC.invoke.subagentsList, async (req: { sessionId?: string } | string) => {
+    const sessionId = typeof req === "string" ? req : String(req?.sessionId ?? "").trim();
+    if (!sessionId) throw new Error("sessionId required");
+    if (sessionId.startsWith("native-pi:") || !sidecar) {
+      return { subagents: [], pendingDeliveryCount: 0 };
+    }
+    return sidecar.call("agent.listSubagents", { sessionId });
   });
 
   handle(IPC.invoke.agentStopSubagents, async (req: AgentStopSubagentsRequest) => {
