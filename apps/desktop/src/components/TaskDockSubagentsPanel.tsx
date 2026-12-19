@@ -14,6 +14,8 @@ export function SubagentsPanel({
   onOpen,
   onStop,
   formatElapsed,
+  tabbed = true,
+  label,
 }: {
   listId: string;
   hidden?: boolean;
@@ -23,6 +25,8 @@ export function SubagentsPanel({
   onOpen: (item: SubagentLiveSummary) => void;
   onStop: (delegationId: string) => void;
   formatElapsed: (ms: number) => string;
+  tabbed?: boolean;
+  label?: string;
 }) {
   const { t } = useTranslation();
   const [now, setNow] = useState(Date.now);
@@ -36,7 +40,14 @@ export function SubagentsPanel({
   }, [hasRunning]);
 
   return (
-    <div id={listId} className="dock-panel" role="tabpanel" aria-labelledby={`${listId}-tab`} hidden={hidden}>
+    <div
+      id={listId}
+      className="dock-panel"
+      role={tabbed ? "tabpanel" : "region"}
+      aria-labelledby={tabbed ? `${listId}-tab` : undefined}
+      aria-label={tabbed ? undefined : label}
+      hidden={hidden}
+    >
       <div className="task-list" role="list">
         {subagents.map((item) => {
           const running = item.status === "running";

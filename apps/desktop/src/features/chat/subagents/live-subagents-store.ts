@@ -45,48 +45,139 @@ export const useLiveSubagentsStore = create<LiveSubagentsState>((set) => ({
 }));
 
 let subscribed = false;
+let backgroundTasksRequest = 0;
+let backgroundRetryTimer: ReturnType<typeof setTimeout> | undefined;
+let backgroundRetryAttempts = 0;
+const LOAD_RETRY_LIMIT = 5;
+const LOAD_RETRY_BASE_MS = 500;
+const loadedSessions = new Set<string>();
+const sessionEpochs = new Map<string, number>();
+const loadsInFlight = new Map<string, Promise<void>>();
+const loadRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const loadRetryAttempts = new Map<string, number>();
 
-function ensureSubscribed(): void {
+function bumpSessionEpoch(sessionId: string): number {
+  const next = (sessionEpochs.get(sessionId) ?? 0) + 1;
+  sessionEpochs.set(sessionId, next);
+  return next;
+}
+
+function clearLoadRetry(sessionId: string): void {
+  const timer = loadRetryTimers.get(sessionId);
+  if (timer) clearTimeout(timer);
+  loadRetryTimers.delete(sessionId);
+  loadRetryAttempts.delete(sessionId);
+}
+
+function scheduleLoadRetry(sessionId: string): void {
+  if (loadRetryTimers.has(sessionId)) return;
+  const attempts = loadRetryAttempts.get(sessionId) ?? 0;
+  if (attempts >= LOAD_RETRY_LIMIT) return;
+  const delay = Math.min(30_000, LOAD_RETRY_BASE_MS * 2 ** attempts);
+  loadRetryAttempts.set(sessionId, attempts + 1);
+  loadRetryTimers.set(
+    sessionId,
+    setTimeout(() => {
+      loadRetryTimers.delete(sessionId);
+      loadLiveSubagents(sessionId, { force: true });
+    }, delay),
+  );
+}
+
+function scheduleBackgroundRetry(): void {
+  if (backgroundRetryTimer || backgroundRetryAttempts >= LOAD_RETRY_LIMIT) return;
+  const delay = Math.min(30_000, LOAD_RETRY_BASE_MS * 2 ** backgroundRetryAttempts);
+  backgroundRetryAttempts += 1;
+  backgroundRetryTimer = setTimeout(() => {
+    backgroundRetryTimer = undefined;
+    syncLiveBackgroundTasks();
+  }, delay);
+}
+
+/** Refresh running Bash counts for every session; transient failures retry with bounded backoff. */
+export function syncLiveBackgroundTasks(): void {
+  if (backgroundRetryTimer) {
+    clearTimeout(backgroundRetryTimer);
+    backgroundRetryTimer = undefined;
+  }
+  const request = ++backgroundTasksRequest;
+  void api
+    .backgroundTasksList()
+    .then((res) => {
+      if (request !== backgroundTasksRequest) return;
+      if (!Array.isArray(res?.tasks)) {
+        scheduleBackgroundRetry();
+        return;
+      }
+      backgroundRetryAttempts = 0;
+      useLiveSubagentsStore.getState().syncRunningBashTasks(res.tasks);
+    })
+    .catch(() => {
+      if (request === backgroundTasksRequest) scheduleBackgroundRetry();
+    });
+}
+
+export function ensureLiveSubagentsSubscribed(): void {
   if (subscribed || typeof window === "undefined") return;
   subscribed = true;
   api.onSubagentsChanged(({ sessionId, subagents }) => {
     if (!sessionId || !Array.isArray(subagents)) return;
+    bumpSessionEpoch(sessionId);
+    loadedSessions.add(sessionId);
+    clearLoadRetry(sessionId);
     useLiveSubagentsStore.getState().setSessionSubagents(sessionId, subagents);
   });
-  api.onBackgroundTasksChanged(() => {
-    void api
-      .backgroundTasksList()
-      .then((res) => {
-        if (Array.isArray(res?.tasks)) {
-          useLiveSubagentsStore.getState().syncRunningBashTasks(res.tasks);
-        }
-      })
-      .catch(() => undefined);
-  });
+  api.onBackgroundTasksChanged(syncLiveBackgroundTasks);
+}
+
+/**
+ * Fetch a session's live subagent snapshot on a cache miss; concurrent consumers
+ * share one request, failures retry with bounded backoff, and any push or newer
+ * request invalidates an older response.
+ */
+export function loadLiveSubagents(sessionId: string, options: { force?: boolean } = {}): void {
+  if (!sessionId) return;
+  if (!options.force && loadedSessions.has(sessionId)) return;
+  if (loadsInFlight.has(sessionId)) return;
+  if (options.force) {
+    const pendingRetry = loadRetryTimers.get(sessionId);
+    if (pendingRetry) clearTimeout(pendingRetry);
+    loadRetryTimers.delete(sessionId);
+  }
+  const epoch = bumpSessionEpoch(sessionId);
+  const request = api
+    .subagentsList(sessionId)
+    .then((res) => {
+      if ((sessionEpochs.get(sessionId) ?? 0) !== epoch) return;
+      if (!Array.isArray(res?.subagents)) {
+        scheduleLoadRetry(sessionId);
+        return;
+      }
+      loadedSessions.add(sessionId);
+      clearLoadRetry(sessionId);
+      useLiveSubagentsStore.getState().setSessionSubagents(sessionId, res.subagents);
+    })
+    .catch(() => {
+      if ((sessionEpochs.get(sessionId) ?? 0) === epoch) scheduleLoadRetry(sessionId);
+    })
+    .finally(() => {
+      if (loadsInFlight.get(sessionId) === request) loadsInFlight.delete(sessionId);
+    });
+  loadsInFlight.set(sessionId, request);
 }
 
 const EMPTY_SUBAGENTS: SubagentLiveSummary[] = [];
 
 /**
- * Subscribe to live subagents for `sessionId` from the sidecar scheduler.
+ * Subscribe to live subagents for `sessionId` from the sidecar scheduler and
+ * refresh the snapshot when a surface explicitly wants a fresh read.
  * Keeps `TaskDock`, `SubagentTranscriptTab`, and `Composer` synchronized.
  */
 export function useLiveSubagents(sessionId: string | null | undefined): SubagentLiveSummary[] {
   useEffect(() => {
-    ensureSubscribed();
+    ensureLiveSubagentsSubscribed();
     if (!sessionId) return;
-    let cancelled = false;
-    void api
-      .subagentsList(sessionId)
-      .then((res) => {
-        if (!cancelled && Array.isArray(res?.subagents)) {
-          useLiveSubagentsStore.getState().setSessionSubagents(sessionId, res.subagents);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
+    loadLiveSubagents(sessionId, { force: true });
   }, [sessionId]);
 
   return useLiveSubagentsStore((state) =>
@@ -95,14 +186,29 @@ export function useLiveSubagents(sessionId: string | null | undefined): Subagent
 }
 
 /**
- * Passive subscription to live subagents pushed via `onSubagentsChanged`
- * without issuing an extra `subagentsList` IPC call on mount.
+ * Passive subscription to live subagents pushed via `onSubagentsChanged`.
+ * Initial state is loaded by the app-root bootstrap hook below, so isolated
+ * components do not issue extra IPC calls on mount.
  */
 export function useLiveSubagentsPassive(sessionId: string | null | undefined): SubagentLiveSummary[] {
   useEffect(() => {
-    ensureSubscribed();
+    ensureLiveSubagentsSubscribed();
   }, []);
+
   return useLiveSubagentsStore((state) =>
     sessionId ? (state.bySession[sessionId] ?? EMPTY_SUBAGENTS) : EMPTY_SUBAGENTS,
   );
+}
+
+/**
+ * App-root bootstrap: subscribe once, seed the background Bash count used by
+ * "Stop all", and load the active session's live subagent snapshot on cache
+ * miss even when TaskDock is not mounted (Goal runs, local tools hidden).
+ */
+export function useLiveSubagentsBootstrap(sessionId: string | null | undefined): void {
+  useEffect(() => {
+    ensureLiveSubagentsSubscribed();
+    syncLiveBackgroundTasks();
+    if (sessionId) loadLiveSubagents(sessionId);
+  }, [sessionId]);
 }

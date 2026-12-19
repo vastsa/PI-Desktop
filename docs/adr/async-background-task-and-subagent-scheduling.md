@@ -1,8 +1,8 @@
 # ADR: Decoupled Cross-Turn Background Task and Subagent Scheduling
 
-- Status: Accepted (supersedes the within-turn subagent lifetime in ADR 0089, parent-error delegate abort in ADR 0189, and opt-in background Bash continuation)
+- Status: Accepted (supersedes the within-turn subagent lifetime in ADR 0089, parent-error delegate abort in ADR 0189, and [opt-in background job continuation](opt-in-background-job-continuation.md))
 - Date: 2026-12-19
-- Related: ADR 0089, ADR 0166, ADR 0189, ADR 0279, ADR 0329
+- Related: ADR 0089, ADR 0166, ADR 0189, ADR 0279, ADR 0329, opt-in-background-job-continuation
 
 ## Context
 
