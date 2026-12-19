@@ -20,6 +20,12 @@ struct FileFact {
 struct FileStamp {
     len: u64,
     mtime_nanos: u128,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime_secs: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -53,6 +59,12 @@ fn path_stamp(path: &Path) -> Option<FileStamp> {
     Some(FileStamp {
         len: meta.len(),
         mtime_nanos,
+        #[cfg(unix)]
+        ino: std::os::unix::fs::MetadataExt::ino(&meta),
+        #[cfg(unix)]
+        ctime_secs: std::os::unix::fs::MetadataExt::ctime(&meta),
+        #[cfg(unix)]
+        ctime_nsec: std::os::unix::fs::MetadataExt::ctime_nsec(&meta),
     })
 }
 
@@ -72,12 +84,19 @@ fn hash_indexed_turns(indexed: &HashMap<String, String>) -> u64 {
 }
 
 fn lookup_cache(key: &CacheKey) -> Option<Value> {
-    let mut guard = cache().lock().ok()?;
-    let pos = guard.iter().position(|entry| entry.key == *key)?;
-    let valid = guard[pos]
-        .meta_stamps
+    // Snapshot candidate stamps under the mutex and stat files outside it so a
+    // slow disk never blocks cache lookups for other sessions.
+    let candidate = {
+        let guard = cache().lock().ok()?;
+        let entry = guard.iter().find(|entry| entry.key == *key)?;
+        (entry.meta_stamps.clone(), entry.value.clone())
+    };
+    let valid = candidate
+        .0
         .iter()
         .all(|(path, expected)| path_stamp(path) == *expected);
+    let mut guard = cache().lock().ok()?;
+    let pos = guard.iter().position(|entry| entry.key == *key)?;
     if !valid {
         guard.remove(pos);
         return None;

@@ -906,6 +906,41 @@ async fn review_session_files_cache_reuses_and_invalidates_on_new_snapshot_or_me
     assert_eq!(updated["total"], 1);
     assert_eq!(updated["files"][0]["id"], second.snapshot_id);
 
+    // Rewriting meta.json with the exact same byte length and preserved mtime
+    // still invalidates the cache on Unix because ctime advances.
+    #[cfg(unix)]
+    {
+        let meta_path = f
+            .data
+            .path()
+            .join("review-changes")
+            .join(&f.session)
+            .join(&second.snapshot_id)
+            .join("meta.json");
+        let original_bytes = std::fs::read(&meta_path).unwrap();
+        let original_text = String::from_utf8(original_bytes).unwrap();
+        let original_mtime = std::fs::metadata(&meta_path).unwrap().modified().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&original_text).unwrap();
+        let saved_root = parsed["root"].as_str().unwrap();
+        assert!(saved_root.len() >= 2);
+        let rewritten_root = format!("/{}", "x".repeat(saved_root.len() - 1));
+        assert_eq!(rewritten_root.len(), saved_root.len());
+        let rewritten_text = original_text.replacen(saved_root, &rewritten_root, 1);
+        assert_ne!(rewritten_text, original_text);
+        let new_bytes = rewritten_text.into_bytes();
+        assert_eq!(new_bytes.len(), original_text.len());
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&meta_path)
+            .unwrap();
+        use std::io::Write;
+        file.write_all(&new_bytes).unwrap();
+        file.set_modified(original_mtime).unwrap();
+        let after_same_len = f.call("review.sessionFiles", json!({})).await;
+        assert_eq!(after_same_len["files"][0]["root"], json!(rewritten_root));
+    }
+
     // Removing snapshot metadata invalidates the cached root entry cleanly.
     let meta_path = f
         .data

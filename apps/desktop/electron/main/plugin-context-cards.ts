@@ -26,8 +26,19 @@ const MAX_GROUPS = 32;
 const MAX_BYTES = 256 * 1024;
 const FILE_MANAGER_PLUGIN_ID = "pi.file-manager";
 const FILE_MANAGER_HISTORY_CARD_ID = "history";
-const sameProjectPath = (left: string, right: string) =>
-  normalizeProjectPath(left).toLowerCase() === normalizeProjectPath(right).toLowerCase();
+export function sameProjectPath(
+  left: string,
+  right: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const a = normalizeProjectPath(left);
+  const b = normalizeProjectPath(right);
+  if (a === b) return true;
+  if (platform === "win32" || platform === "darwin") {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return false;
+}
 const suppressesCard = (
   pluginId: string,
   cardId: string,

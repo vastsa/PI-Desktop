@@ -192,10 +192,10 @@ test("plugin-context-cards suppresses pi.file-manager/history on isolated worktr
   await new Promise(r => setTimeout(r, 400));
   assert.equal(refreshes.length, 0, "suppressed cards do not emit refresh notifications");
 
-  // Aligned non-worktree checkout (including mixed separators/casing): both plugins run and refresh fires.
+  // Aligned non-worktree checkout (same canonical path, trailing slash stripped): both plugins run and refresh fires.
   called.length = 0;
-  selected = { id: "s2", projectPath: "C:\\Proj-B\\", isolatedWorktree: false };
-  workspace = "c:/proj-b";
+  selected = { id: "s2", projectPath: "/proj-b/", isolatedWorktree: false };
+  workspace = "/proj-b";
   cards.selectionChanged();
   groups = await cards.read("s2", () => true);
   assert.deepEqual(called.sort(), ["pi.file-manager/history", "test.other/tasks"]);
@@ -204,6 +204,96 @@ test("plugin-context-cards suppresses pi.file-manager/history on isolated worktr
   await new Promise(r => setTimeout(r, 400));
   assert.equal(refreshes.length, 1);
   assert.deepEqual(refreshes[0], { sessionId: "s2", batch: [{ pluginId: "pi.file-manager", id: "history" }] });
+
+  // Case-sensitivity matches platform semantics (case-sensitive on Linux, insensitive on Windows/macOS).
+  const { sameProjectPath } = await import("../electron/main/plugin-context-cards.ts");
+  assert.equal(sameProjectPath("/repo/Foo", "/repo/foo", "linux"), false, "Linux keeps case-distinct directories separate");
+  assert.equal(sameProjectPath("/repo/Foo/", "/repo/Foo", "linux"), true, "Linux strips trailing slash");
+  assert.equal(sameProjectPath("C:\\Proj-B\\", "c:/proj-b", "win32"), true, "Windows folds case and normalizes separators");
+  assert.equal(sameProjectPath("/Users/Me/App", "/users/me/app", "darwin"), true, "macOS folds case");
+});
+
+test("UpdateBanner calls all hooks unconditionally across null, visible, and dismissed transitions", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("../src/components/UpdateBanner.tsx", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("export function UpdateBanner()"), source.indexOf("function bannerMessage("));
+  const firstEarlyReturn = body.search(/return null;/);
+  assert.ok(firstEarlyReturn > 0, "UpdateBanner has an early return");
+  const afterEarlyReturn = body.slice(firstEarlyReturn);
+  assert.doesNotMatch(
+    afterEarlyReturn,
+    /\buse(?:State|Effect|LayoutEffect|Ref|Memo|Callback|Reducer|Context)\s*\(/,
+    "no React hook may be called after UpdateBanner's first early return",
+  );
+  // Also verify with a real React render-pass hook counter across state transitions.
+  const { default: React } = await import("react");
+  const snapshots = [
+    null,
+    { status: "downloaded", availableVersion: "2.0.0", mode: "automatic", dismissed: false },
+    { status: "downloaded", availableVersion: "2.0.0", mode: "automatic", dismissed: true },
+    { status: "available", availableVersion: "2.0.0", mode: "manual", manualReminder: true, dismissed: false },
+    null,
+  ];
+  let current = snapshots[0];
+  const mockUseUpdate = `export const useUpdateState = () => globalThis.__testUpdateSnapshot;`;
+  const mockI18n = `export const useTranslation = () => ({ t: (k) => k });`;
+  const mockApi = `export const api = { updatesInstall: async () => {}, updatesOpenReleases: async () => {}, updatesDismiss: async () => {} };`;
+  const mockUi = `export const Button = (p) => null; export const TooltipButton = (p) => null;`;
+  const mockIcons = `export const IconClose = () => null; export const IconCloudDown = () => null; export const IconExternal = () => null;`;
+  const reactUrl = import.meta.resolve("react");
+  const jsxRuntimeUrl = import.meta.resolve("react/jsx-runtime");
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === "react") return { url: reactUrl, shortCircuit: true };
+      if (specifier === "react/jsx-runtime") return { url: jsxRuntimeUrl, shortCircuit: true };
+      if (specifier === "react-i18next") return { url: `data:text/javascript,${encodeURIComponent(mockI18n)}`, shortCircuit: true };
+      if (specifier.endsWith("/hooks/use-update-state") || specifier === "../hooks/use-update-state") return { url: `data:text/javascript,${encodeURIComponent(mockUseUpdate)}`, shortCircuit: true };
+      if (specifier.endsWith("/lib/api") || specifier === "../lib/api") return { url: `data:text/javascript,${encodeURIComponent(mockApi)}`, shortCircuit: true };
+      if (specifier === "./ui") return { url: `data:text/javascript,${encodeURIComponent(mockUi)}`, shortCircuit: true };
+      if (specifier === "./icons") return { url: `data:text/javascript,${encodeURIComponent(mockIcons)}`, shortCircuit: true };
+      return next(specifier, context);
+    },
+  });
+  const { transform } = await import("esbuild");
+  const { code: compiled } = await transform(source, {
+    loader: "tsx",
+    format: "esm",
+    jsx: "automatic",
+    sourcefile: "UpdateBanner.tsx",
+  });
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const origDispatcher = internals.H;
+  const counts = [];
+  const stateValues = new Map();
+  try {
+    const { UpdateBanner } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
+    for (const snap of snapshots) {
+      current = snap;
+      globalThis.__testUpdateSnapshot = current;
+      let count = 0;
+      const makeSlot = (init) => {
+        const idx = count++;
+        if (!stateValues.has(idx)) stateValues.set(idx, typeof init === "function" ? init() : init);
+        return [stateValues.get(idx), (nextVal) => { stateValues.set(idx, typeof nextVal === "function" ? nextVal(stateValues.get(idx)) : nextVal); }];
+      };
+      internals.H = {
+        useState: (init) => makeSlot(init),
+        useEffect: () => { count++; },
+        useLayoutEffect: () => { count++; },
+        useRef: (init) => { count++; return { current: init }; },
+        useMemo: (fn) => { count++; return fn(); },
+        useCallback: (fn) => { count++; return fn; },
+      };
+      UpdateBanner();
+      counts.push(count);
+    }
+    assert.ok(counts.length === snapshots.length);
+    assert.ok(counts.every(c => c === counts[0]), `hook count must stay constant across all UpdateBanner transitions, got ${JSON.stringify(counts)}`);
+  } finally {
+    internals.H = origDispatcher;
+    hook.deregister();
+    delete globalThis.__testUpdateSnapshot;
+  }
 });
 
 test("stableContextRows ignores unrelated tools, streaming Bash updates, and delegate thinking frames", async () => {

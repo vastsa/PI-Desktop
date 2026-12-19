@@ -34,8 +34,16 @@ import {
 import { supportsSessionContext, useSessionContext } from "./use-session-context";
 import "../../../styles/session-context.css";
 
-const sameProjectPath = (left: string, right: string) =>
-  normalizeProjectPath(left).toLowerCase() === normalizeProjectPath(right).toLowerCase();
+const sameProjectPath = (left: string, right: string) => {
+  const a = normalizeProjectPath(left);
+  const b = normalizeProjectPath(right);
+  if (a === b) return true;
+  const platform = typeof window !== "undefined" ? window.piDesktop?.platform : undefined;
+  if (platform === "win32" || platform === "darwin") {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return false;
+};
 
 const selectEligibleSessionId = (state: ReturnType<typeof useAppStore.getState>) =>
   !state.selectingSessionId || state.selectingSessionId === state.activeSessionId

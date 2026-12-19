@@ -49,21 +49,25 @@ export function UpdateBanner() {
     if (!hostDismissed) setDismissedState(null);
   }
 
-  if (!update?.availableVersion) return null;
-  const stateKey = `${update.availableVersion}:${update.status}`;
-  if (stateKey === dismissedState || update.dismissed === true) return null;
-
-  const visible =
-    update.status === "downloaded" ||
-    update.status === "downloading" ||
-    (update.status === "available" &&
-      update.mode === "manual" &&
-      update.manualReminder === true &&
-      presentedManualReminder !== update.availableVersion);
   const noticeRef = useRef<HTMLDivElement>(null);
-  const message = visible ? bannerMessage(update, t) : "";
-  const progress = visible ? Math.max(0, Math.min(100, update.progressPercent ?? 0)) : 0;
-  const notes = visible ? update.releaseNotes?.trim() || null : null;
+  const stateKey = update?.availableVersion
+    ? `${update.availableVersion}:${update.status}`
+    : null;
+  const suppressed =
+    !update?.availableVersion ||
+    stateKey === dismissedState ||
+    update.dismissed === true;
+  const visible =
+    !suppressed &&
+    (update.status === "downloaded" ||
+      update.status === "downloading" ||
+      (update.status === "available" &&
+        update.mode === "manual" &&
+        update.manualReminder === true &&
+        presentedManualReminder !== update.availableVersion));
+  const message = visible && update ? bannerMessage(update, t) : "";
+  const progress = visible && update ? Math.max(0, Math.min(100, update.progressPercent ?? 0)) : 0;
+  const notes = visible && update ? update.releaseNotes?.trim() || null : null;
 
   // Publish banner height onto `.main-pane` so SessionContextCard clears it cleanly.
   useLayoutEffect(() => {
@@ -83,7 +87,7 @@ export function UpdateBanner() {
     };
   }, [visible, message, notes]);
 
-  if (!visible) return null;
+  if (!visible || !update || !stateKey) return null;
 
   return (
     <div
