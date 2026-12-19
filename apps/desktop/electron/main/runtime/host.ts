@@ -7,6 +7,7 @@ import type { Logger } from "../logger";
 import type { PersistenceOutbox } from "../persistence-outbox";
 import type { PluginRuntime } from "../plugin-runtime";
 import type { UserMcpRuntime } from "../user-mcp";
+import type { ExpertServices } from "../experts";
 import type { RuntimeState } from "./context";
 import type { FinishTurn } from "./plans";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
@@ -22,6 +23,7 @@ export type HostRuntimeDependencies = {
   sessionProjects: Map<string, string | null>;
   plugins: PluginRuntime;
   userMcp: UserMcpRuntime;
+  expertServices?: ExpertServices;
   pluginActiveInProject: (pluginId: string, projectPath: string | null | undefined) => boolean;
   sendToRenderer: (channel: string, payload: unknown) => void;
   /** Settles the session mode of a run that closed; true when it changed. */
@@ -61,6 +63,7 @@ export function createHostRuntime({
   sessionProjects,
   plugins,
   userMcp,
+  expertServices,
   pluginActiveInProject,
   sendToRenderer,
   settleModeReturn,
@@ -183,6 +186,7 @@ export function createHostRuntime({
           turnId?: string;
           toolCallId?: string;
           ptcBinding?: string | null;
+          expertRole?: string;
           toolName: string;
           args: unknown;
           mode?: string;
@@ -191,6 +195,7 @@ export function createHostRuntime({
           ? (sessionProjects.get(q.sessionId) ?? null)
           : null;
         const tool = plugins.getTools().find((t) => t.fullName === q.toolName);
+        let activeExpertPluginId: string | undefined;
         let payload: Record<string, unknown>;
         const bound = q.mode === "ptc" || q.ptcBinding != null;
         const ownsTurn = () => !!q.sessionId && isTurnDispatchable(q.sessionId, q.turnId) &&
@@ -205,6 +210,90 @@ export function createHostRuntime({
           payload = { executionId: q.executionId, ok: false, errorCode: "TOOL_NOT_FOUND", content: { error: "Inactive script tool binding" } };
         } else if (bound && !ownsTurn()) {
           payload = cancelledTurn();
+        } else if (q.toolName.startsWith("expert_")) {
+          const activeInstance = q.sessionId && expertServices
+            ? expertServices.instances.getActive(q.sessionId)
+            : undefined;
+          activeExpertPluginId = activeInstance?.pluginId;
+          if (!q.sessionId || !expertServices || !activeInstance) {
+            payload = {
+              executionId: q.executionId,
+              ok: false,
+              errorCode: "TOOL_NOT_FOUND",
+              content: { error: `Expert tool not available: ${q.toolName}` },
+            };
+          } else if (!pluginActiveInProject(activeInstance.pluginId, projectPath)) {
+            payload = {
+              executionId: q.executionId,
+              ok: false,
+              errorCode: "TOOL_NOT_FOUND",
+              content: { error: `Expert tool ${q.toolName} is not enabled for this project` },
+            };
+          } else if (!isTurnDispatchable(q.sessionId, q.turnId)) {
+            payload = cancelledTurn();
+          } else {
+            const isPrivateJsTool = expertServices.instances.hasPrivateTool(q.sessionId, q.toolName);
+            const isPrivateMcpTool =
+              !isPrivateJsTool &&
+              (expertServices.mcp.hasTool(q.sessionId, q.toolName) ||
+                q.toolName.startsWith("expert_mcp_"));
+            if (isPrivateMcpTool) {
+              if (q.mode === "plan" || q.mode === "goal") {
+                payload = {
+                  executionId: q.executionId,
+                  ok: false,
+                  errorCode: "PLUGIN_DISABLED_IN_PLAN",
+                  content: { error: `Expert private MCP tool ${q.toolName} is unavailable in ${q.mode} mode` },
+                };
+              } else {
+                try {
+                  const beforeDispatch = bound
+                    ? () => {
+                        if (!ownsTurn()) {
+                          throw Object.assign(new Error("Script turn or project changed"), {
+                            errorCode: "TOOL_TURN_CANCELLED",
+                          });
+                        }
+                      }
+                    : undefined;
+                  const result = await expertServices.mcp.callTool({
+                    sessionId: q.sessionId,
+                    toolName: q.toolName,
+                    role: q.expertRole ?? "main",
+                    args: q.args,
+                    ptcBinding: q.ptcBinding ?? undefined,
+                    bound,
+                    beforeDispatch,
+                  });
+                  payload = { executionId: q.executionId, ok: true, content: result ?? null };
+                } catch (e) {
+                  const errObj = e as { code?: string; errorCode?: string };
+                  payload = {
+                    executionId: q.executionId,
+                    ok: false,
+                    errorCode: errObj?.code ?? errObj?.errorCode ?? "TOOL_FAILED",
+                    content: { error: e instanceof Error ? e.message : String(e) },
+                  };
+                }
+              }
+            } else {
+              const result = await expertServices.instances.executePrivateTool({
+                sessionId: q.sessionId,
+                role: q.expertRole ?? "main",
+                toolName: q.toolName,
+                args: (q.args && typeof q.args === "object" && !Array.isArray(q.args) ? q.args : {}) as Record<string, unknown>,
+                ptcBinding: q.ptcBinding ?? undefined,
+                bound,
+                mode: q.mode,
+              });
+              payload = {
+                executionId: q.executionId,
+                ok: result.ok,
+                ...(result.errorCode ? { errorCode: result.errorCode } : {}),
+                content: result.content ?? null,
+              };
+            }
+          }
         } else if (q.toolName.startsWith("mcp_")) {
           try {
             const beforeDispatch = bound ? () => {
@@ -334,7 +423,7 @@ export function createHostRuntime({
         }
         logger.app("plugin", "info", "plugin tool executed", {
           toolCallId: q.toolCallId,
-          pluginId: tool?.pluginId,
+          pluginId: tool?.pluginId ?? activeExpertPluginId,
           data: { toolName: q.toolName, ok: payload.ok === true },
         });
         try {
@@ -377,6 +466,16 @@ export function createHostRuntime({
       // The session's durable goal (issue #1995): the composer's goal bar reads
       // this push, so a change made by a turn or a resumption reaches the page.
       sendToRenderer(IPC.event.goalsChanged, params);
+    } else if (method === "task.changed") {
+      const payload = params as { sessionId?: string; task?: import("@pi-desktop/shared").SessionTaskSlot } | undefined;
+      sendToRenderer(IPC.event.sessionTaskChanged, params);
+      if (payload?.sessionId && payload.task) {
+        emitAgentEvent({
+          sessionId: payload.sessionId,
+          ts: Date.now(),
+          event: { type: "session_task_changed", task: payload.task },
+        });
+      }
     } else if (method === "todos.changed") {
       sendToRenderer(IPC.event.todosChanged, params);
     } else if (method === "configSync.changed") {

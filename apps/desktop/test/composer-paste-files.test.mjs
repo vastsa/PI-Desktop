@@ -140,16 +140,16 @@ test("picker attachments materialize a session before importing paths", () => {
   );
 });
 
-test("composer opens one unified file picker directly from the plus button", () => {
+test("composer plus menu precedes the mode picker and wires unified file upload", () => {
   const leftStart = composer.indexOf('<div className="composer-left">');
-  const plusIndex = composer.indexOf('tooltip={t("chat.addFiles")}', leftStart);
+  const plusIndex = composer.indexOf("<ComposerPlusMenu", leftStart);
   const modeIndex = composer.indexOf("<ComposerModePicker", leftStart);
   assert.ok(leftStart >= 0 && plusIndex > leftStart && modeIndex > leftStart);
-  assert.ok(plusIndex < modeIndex, "upload must precede the agent mode chip");
-  assert.match(composer, /void pickAndAttach\(\);/);
+  assert.ok(plusIndex < modeIndex, "plus menu must precede the agent mode chip");
+  assert.match(composer, /onUploadFiles=\{pickAndAttach\}/);
   assert.match(composer, /const pickAndAttach = async \(\) =>/);
   assert.match(composer, /const result = await api\.pickFiles\(\);/);
-  assert.doesNotMatch(composer, /plusOpen|plusRef|composer-plus-menu|pickAndAttach\("photos"\)/);
+  assert.doesNotMatch(composer, /pickAndAttach\("photos"\)/);
 });
 
 test("composer ignores repeated picker clicks while selection is in flight", () => {

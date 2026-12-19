@@ -148,17 +148,19 @@ export function createModeRunCoordinator(deps: {
       content: string;
       origin: ModeTurnOrigin;
       startGoal?: boolean;
+      activeGoalTask?: boolean;
     }): Promise<PreparedModeTurn | undefined> {
       const sessionMode = goalPromptMode(input.sessionMode, input.startGoal);
       const newGoal = input.origin === "user" && (input.startGoal === true || (input.startGoal === undefined && sessionMode === "goal"));
-      if (sessionMode !== "ptc" && isPlainMode(sessionMode) && input.origin === "user" && !newGoal) return undefined;
+      const goalTaskActive = input.activeGoalTask === true;
+      if (sessionMode !== "ptc" && isPlainMode(sessionMode) && input.origin === "user" && !newGoal && !goalTaskActive) return undefined;
       const hostCaller = host();
       const { run, ptcSnapshot } = await hostCaller.call<ModeRunResult>("modes.get", {
         sessionId: input.sessionId, ...(sessionMode === "ptc" ? { includePtcSnapshot: true } : {}),
       });
       const legacyPtc = sessionMode === "ptc" && hasSavedPtcMode({ run, ptcSnapshot });
-      if (sessionMode === "ptc" && !legacyPtc && input.origin === "user") return undefined;
-      if (legacyPtc && ptcSnapshot && run?.modeId !== "ptc" && input.origin === "user" && !ptcSnapshot.stages.length) {
+      if (sessionMode === "ptc" && !legacyPtc && input.origin === "user" && !newGoal && !goalTaskActive) return undefined;
+      if (legacyPtc && !goalTaskActive && ptcSnapshot && run?.modeId !== "ptc" && input.origin === "user" && !ptcSnapshot.stages.length) {
         return { definition: { ...ptcSnapshot, legacyPtc: true } };
       }
       let selected: ModeDefinition | undefined;
@@ -172,19 +174,30 @@ export function createModeRunCoordinator(deps: {
           sessionId: input.sessionId, input: input.content, turnId: input.turnId, modeSnapshot: selected,
         });
       } else if (!run) {
-        if (isPlainMode(sessionMode) && !legacyPtc) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
-        selected = ptcSnapshot ?? await this.definitionForPrompt(sessionMode);
-        if (!selected || selected.stages.length === 0) {
-          if (input.origin !== "user") throw Object.assign(new Error("mode run is not staged"), { errorCode: "MODE_NOT_STAGED" });
-          return selected ? { definition: selected } : undefined;
+        if (goalTaskActive && input.origin === "user") {
+          selected = await this.definitionForPrompt("goal");
+          if (!selected) throw Object.assign(new Error("Goal is unavailable"), { errorCode: "MODE_NOT_FOUND" });
+          claim = await hostCaller.call<ModeClaimResult>("modes.startGoal", {
+            sessionId: input.sessionId, input: input.content, turnId: input.turnId, modeSnapshot: selected,
+          });
+        } else {
+          if (isPlainMode(sessionMode) && !legacyPtc) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
+          selected = ptcSnapshot ?? await this.definitionForPrompt(sessionMode);
+          if (!selected || selected.stages.length === 0) {
+            if (input.origin !== "user") throw Object.assign(new Error("mode run is not staged"), { errorCode: "MODE_NOT_STAGED" });
+            return selected ? { definition: selected } : undefined;
+          }
+          if (input.origin !== "user") throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
+          claim = await hostCaller.call<ModeClaimResult>("modes.start", {
+            sessionId: input.sessionId,
+            input: input.content,
+            turnId: input.turnId,
+          });
         }
-        if (input.origin !== "user") throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
-        claim = await hostCaller.call<ModeClaimResult>("modes.start", {
-          sessionId: input.sessionId,
-          input: input.content,
-          turnId: input.turnId,
-        });
-      } else if (run.modeId !== sessionMode && !(run.modeId === "goal" && sessionMode === "agent" && input.origin !== "user")) {
+      } else if (
+        run.modeId !== sessionMode &&
+        !(run.modeId === "goal" && isAgentLikeMode(sessionMode) && (input.origin !== "user" || goalTaskActive))
+      ) {
         if (input.origin !== "user") throw Object.assign(new Error("mode run belongs to another mode"), { errorCode: "MODE_RUN_ACTIVE" });
         return undefined;
       } else {
@@ -209,7 +222,7 @@ export function createModeRunCoordinator(deps: {
       return {
         // The run executes the snapshot it started with; editing the file
         // during a run never changes it.
-        definition: legacyPtc ? { ...definition, legacyPtc: true } : definition,
+        definition: legacyPtc && definition.id === "ptc" ? { ...definition, legacyPtc: true } : definition,
         modeTurn: {
           runId: claim.run.id,
           stageId: claim.run.stageId,

@@ -474,6 +474,7 @@ pub fn reusable_session(
              WHERE s.id = (SELECT session_id FROM task_runs WHERE task_id = ?1
                            ORDER BY started_at DESC, rowid DESC LIMIT 1)
                AND s.deleted_at IS NULL AND s.mode = ?3
+               AND s.expert_plugin_id IS NULL
                AND ((?2 IS NULL AND s.project_id IS NULL) OR p.path = ?2)",
         )?
         .query_row(params![task_id, project_path, task_mode], |row| row.get(0))

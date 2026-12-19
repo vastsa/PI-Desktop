@@ -31,6 +31,7 @@ impl Database {
                ON messages(session_id, created_at DESC, seq DESC, id ASC)",
             [],
         );
+        super::epoch_migration::ensure_boot_schema(&self.conn);
 
         // The write path asks one question about a message over and over: does
         // the last copy of this id still sit in the transcript as a provisional,
@@ -122,7 +123,17 @@ impl Database {
             execution_state,
         } in plan_work
         {
-            if status == "pending" {
+            let was_pending = status == "pending";
+            let was_executing =
+                matches!(execution_state.as_deref(), Some("queued") | Some("running"));
+            super::epoch_migration::reset_interrupted_plan_session(
+                &tx,
+                now,
+                &session_id,
+                was_pending,
+                was_executing,
+            )?;
+            if was_pending {
                 crate::audit::append_tx(
                     &tx,
                     "plan_approval_interrupted",
@@ -138,7 +149,7 @@ impl Database {
                     }),
                 )?;
             }
-            if matches!(execution_state.as_deref(), Some("queued") | Some("running")) {
+            if was_executing {
                 crate::audit::append_tx(
                     &tx,
                     "plan_execution_interrupted",

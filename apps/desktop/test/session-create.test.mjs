@@ -119,15 +119,14 @@ test("empty sessions have a whole, already-known transcript window", () => {
   });
 });
 
-test("new task reuses renderer-empty sessions without a blocking list refresh", () => {
+test("new task opens pure in-memory draft without creating a DB session or blocking list refresh (D8)", () => {
   const newSession =
     sessionSlice.match(/newSession: async [\s\S]*?\n    forkSession: async/)?.[0] ?? "";
   assert.ok(newSession.length > 0, "newSession implementation not found");
-  assert.match(newSession, /sessionIsReusableEmpty/);
-  assert.match(newSession, /liveMessageCountForSession/);
+  assert.match(newSession, /openDraft/);
+  assert.match(newSession, /activeSessionId: undefined/);
   assert.doesNotMatch(newSession, /refreshSessions/);
-  assert.match(newSession, /persistSessionAndSelect/);
-  assert.match(newSession, /pendingNewSessionRequests/);
+  assert.doesNotMatch(newSession, /persistSessionAndSelect/);
 });
 
 test("creating a session reveals the empty destination before host IO", () => {
@@ -173,14 +172,7 @@ test("opening an unpinned session snapshots its first selected model", () => {
 });
 
 
-test("New Task reuses the selected composing slot even with a newer ineligible empty (#2405)", async () => {
-  // The reported chain: a transcript append to A advances A's updatedAt, the
-  // single-candidate reuse check looks at A, fails it, and creates a second
-  // empty conversation while the composing empty B stays selected. Tiering
-  // every empty row ahead of history is not the fix (ADR 0113 lets old empty
-  // rows persist): the selected, in-scope, fully eligible slot is preferred
-  // before the ordinary latest-session fallback, and an ineligible newer
-  // empty C must not mask B.
+test("New Task enters pure in-memory draft without persisting a DB row until first send (D8)", async () => {
   let state = {
     activeSessionId: "session-empty-b",
     page: "home",
@@ -192,6 +184,7 @@ test("New Task reuses the selected composing slot even with a newer ineligible e
     ],
     runningSessions: {},
     sessionMeta: {},
+    sessionHistory: {},
     retainedTranscripts: {},
     pendingPlans: {},
     planningStates: {},
@@ -222,14 +215,7 @@ test("New Task reuses the selected composing slot even with a newer ineligible e
   });
 
   await slice.newSession();
-  assert.deepEqual(state.selectSessionCalls, ["session-empty-b"], "the composing empty slot stays selected");
-  assert.equal(persisted.length, 0, "a fresh session must not be created while the selected slot is reusable");
-
-  // Once the slot has messages it is no longer eligible and New Task falls
-  // through to creating a fresh session.
-  state.sessions = state.sessions.map((session) =>
-    session.id === "session-empty-b" ? { ...session, messageCount: 1 } : session,
-  );
-  await slice.newSession();
-  assert.equal(persisted.length, 1, "an ineligible selected slot falls through to a fresh session");
+  assert.equal(state.activeSessionId, undefined, "newSession enters the pure in-memory Draft");
+  assert.equal(persisted.length, 0, "no SQLite session is created before first send");
+  assert.equal(state.page, "chat");
 });

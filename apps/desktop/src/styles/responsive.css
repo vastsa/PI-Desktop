@@ -47,6 +47,27 @@
   .composer-model-thinking-model {
     max-width: 136px;
   }
+
+  .composer-expert-chip {
+    gap: 0;
+    padding: 0 5px;
+  }
+
+  .composer-expert-chip-name {
+    display: none;
+  }
+
+  .composer-expert-chip-remove {
+    margin-left: 0;
+  }
+
+  .composer-expert-chip.is-removable:hover .composer-expert-chip-remove,
+  .composer-expert-chip.is-removable:focus-within .composer-expert-chip-remove {
+    width: 16px;
+    margin-left: 3px;
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 @container composer-stack (max-width: 480px) {

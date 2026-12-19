@@ -73,6 +73,7 @@ import { createComputerCursorOverlay } from "./computer-use/cursor-overlay";
 import { createEventPersistence } from "./runtime/event-persistence";
 import { createPlanRuntime } from "./runtime/plans";
 import { createModeServices } from "./runtime/mode-services";
+import { createExpertServices, type ExpertServices } from "./experts";
 import { GOAL_RESUME_CONTENT, createGoalResumptions } from "./runtime/goal-resumptions";
 import { createRuntimeLifecycle } from "./runtime/lifecycle";
 import {
@@ -363,8 +364,7 @@ const pluginServices = createPluginServices({
   vendorOAuth,
 });
 const {
-  plugins,
-  userMcp,
+  plugins, userMcp,
   mcpOAuth,
   pluginScopes,
   sessionProjects,
@@ -395,6 +395,7 @@ const {
 
 const createdSessionLaunchRuntime = createSessionLaunchRuntime({
   getModeCatalog: () => modeServices.catalog,
+  getExpertServices: () => expertServices,
   runtimeState,
   logger,
   userMcp,
@@ -779,6 +780,8 @@ const planRuntime = createPlanRuntime({
     try { await sessionCollaboration.settle(sessionId, turnId); } finally { backgroundContinuations.wake(); }
   },
   onTurnEnded: (sessionId, turnId, end) => modeServices.runs.settleTurn(sessionId, turnId, end),
+  onTurnStarted: (sessionId, turnId) => expertServices?.instances.markTurnStarted(sessionId, turnId),
+  onTurnFinalized: (sessionId, turnId) => expertServices?.instances.markTurnEnded(sessionId, turnId),
 });
 const {
   finishTurn,
@@ -827,6 +830,7 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
   if (!grant || grant.state !== "active") computerCursorOverlay.close();
 }
 
+let expertServices: ExpertServices | undefined;
 const sidecarRuntime = createSidecarRuntime({
   observeBackgroundResult: backgroundContinuations.observe,
   runtimeState,
@@ -855,19 +859,20 @@ const sidecarRuntime = createSidecarRuntime({
   sessionProjects,
   loadUserSkillBody,
   activeUserSkills,
-  // A mode-private id is resolved against the session's current mode; a stale
-  // selection (mode switched, skill disabled or moved) throws instead of
-  // falling back to a same-named global skill (issue #2544 §3).
   loadModeSkillBody: modeSkills.loadForSession,
-  // Runtime consumers honor the inline-visualization switch; the Skills page
-  // keeps reading the raw host state above.
   disabledBuiltinSkills: runtimeDisabledBuiltinSkills,
   pluginActiveInProject,
   currentNetworkProxy,
   computerCursorOverlay,
   publishComputerGrant,
+  getExpertServices: () => expertServices,
 });
 emitAgentEvent = sidecarRuntime.emitAgentEvent;
+expertServices = createExpertServices({
+  plugins, getHost, pluginActiveInProject, emitAgentEvent, logger, dataDir,
+  onExpertsChanged: (payload) => sendToRenderer(IPC.event.expertsChanged, payload),
+});
+pluginServices.setExpertHooks({ handleStateCall: expertServices.handleStateBrokerCall, onPluginUnload: (pluginId) => { void expertServices?.instances.evictPlugin(pluginId); } });
 const { startSidecar } = sidecarRuntime;
 
 const { startHost } = createHostRuntime({
@@ -879,8 +884,7 @@ const { startHost } = createHostRuntime({
   activeToolCalls,
   activeToolCallKey,
   sessionProjects,
-  plugins,
-  userMcp,
+  plugins, userMcp, expertServices,
   pluginActiveInProject,
   sendToRenderer,
   settleModeReturn: (sessionId, run) => modeServices.runs.settleReturn(sessionId, run),
@@ -1111,18 +1115,14 @@ function registerIpc() {
     voiceService,
     liveCallService,
     liveVoiceWidget,
+    expertServices,
   });
 }
 
-// Default hardening for every web contents Electron creates, applied before
-// the owning surface can wire its own handlers (which replace these). A new
-// window that forgets to set a window-open handler therefore denies popups
-// and cannot attach a <webview> instead of inheriting Chromium's defaults.
+// Default hardening for every web contents Electron creates.
 app.on("web-contents-created", (_event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
-  contents.on("will-attach-webview", (event) => {
-    event.preventDefault();
-  });
+  contents.on("will-attach-webview", (event) => { event.preventDefault(); });
 });
 
 const liveLifecycleWindows = new WeakSet<BrowserWindow>();
@@ -1158,13 +1158,12 @@ void app.whenReady().then(() => {
 });
 
 // The widget is chrome for a call this window owns; it must never outlive the app.
-app.once("will-quit", () => liveVoiceWidget.close());
+app.once("will-quit", () => {
+  liveVoiceWidget.close();
+  void expertServices?.dispose();
+});
 
-/**
- * Due autonomous goals (issue #1995). host-core decides what is due; this only
- * starts the turn through the same admission a user turn uses, from the
- * scheduled runner's tick so the app keeps a single timer.
- */
+/** Due autonomous goals (issue #1995), resumed through host-core admission. */
 const goalResumptions = createGoalResumptions({
   getHost,
   startContinuation: async (sessionId) => {
@@ -1228,8 +1227,7 @@ registerShutdownHandlers({
   inflightCheckpointer,
   flushEventPersistence: eventPersistence.flush,
   pluginPanels,
-  plugins,
-  userMcp,
+  plugins, userMcp,
   mcpOAuth,
   browserHost,
   pluginViews,

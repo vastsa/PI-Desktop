@@ -1786,3 +1786,49 @@ user messages; this metadata is not an execution credential.
 ### Background continuation control plane
 
 Main-only methods: `backgroundContinuations.list {}` returns ready `{id, sessionId}` entries in job start order; `claim {sessionId,id,turnId}` atomically starts one intent and returns the original bounded BackgroundJobSnapshot; `consume {sessionId,id}` records terminal tool-result receipt; `cancel {id? ,sessionId?,turnId?}` withdraws matching pending entries (id or sessionId required); `fail {sessionId,id}` records failed dispatch. None is in the model-side proxy allowlist. Only Bash `notifyOnExit: true` creates an intent, with a live source turn, enabled setting and local parent Agent identity. `backgroundTasks.list` adds optional `continuation: pending|started|consumed|cancelled|failed`. Settings writes that disable continuation revoke pending entries atomically. No persisted database schema changes are needed.
+
+### Session Experts & Exclusive Host Task Slot (`experts.*`, `task.*`)
+
+Implemented in `crates/host-core/src/rpc/experts_rpc.rs`. See
+[19-session-experts.md](../07-plugins/19-session-experts.md) and
+[session-experts-and-task-slots](../../adr/session-experts-and-task-slots.md).
+
+#### Host RPC methods (17 total)
+
+| Method | Params | Response |
+| --- | --- | --- |
+| `experts.state.get` | `{ sessionId, key }` | `{ value }` |
+| `experts.state.set` | `{ sessionId, key, value }` | `{ ok: true }` |
+| `experts.state.delete` | `{ sessionId, key }` | `{ deleted: boolean }` |
+| `experts.state.list` | `{ sessionId }` | `{ keys: string[] }` |
+| `experts.state.readFile` | `{ sessionId, name }` | `{ content: string \| null }` (`spawn_blocking`) |
+| `experts.state.writeFile` | `{ sessionId, name, content }` | `{ ok: true }` (`spawn_blocking`) |
+| `experts.state.deleteFile` | `{ sessionId, name }` | `{ deleted: boolean }` (`spawn_blocking`) |
+| `experts.binding.get` | `{ sessionId }` | `{ expert: SessionExpertBinding \| null }` |
+| `experts.updateBoundVersion` | `{ sessionId, pluginId, expertId, version }` | `{ updated: boolean }` |
+| `experts.confirmations.create` | `{ sessionId, turnId, checkId, pluginId, expertId, expertLabel?, expertVersion?, kind?, title, summary?, previewFilePath?, actions }` | `{ confirmation }` |
+| `experts.confirmations.list` | `{ sessionId, statuses? }` | `{ confirmations }` (latest 20) |
+| `experts.confirmations.resolve` | `{ confirmationId, sessionId, actionId, note? }` | `{ confirmation }` |
+| `experts.confirmations.cancel` | `{ sessionId }` | `{ cancelled: number }` |
+| `task.get` | `{ sessionId }` | `{ task, goalDefaults: { maxRounds: 256, blockedAfterConsecutiveRounds: 3 } }` |
+| `task.enterPlan` | `{ sessionId, filePath? }` | `{ ok: true, task }` (emits `task.changed`) |
+| `task.exitPlan` | `{ sessionId }` | `{ ok: true, task }` (emits `task.changed`, `plans.changed`) |
+| `task.startGoal` | `{ sessionId, objective, acceptance?, maxTurns? }` | `{ ok: true, task, goal }` (emits `task.changed`, `goals.changed`) |
+
+#### Notifications
+
+- `task.changed`: `{ sessionId, task: SessionTaskSlot }` — emitted on `task.enterPlan`, `task.exitPlan`, `task.startGoal`, `goals.start`, `goals.setStatus`, `goals.clear`, and Plan phase transitions.
+
+#### Tool routing (`expertRole`)
+
+- `tools.execute` accepts optional `expertRole` (`string`). When present, Host Core forwards `"expertRole"` in the `plugins.execute` payload so Electron Main verifies per-role grants for both `expert_*` private tools and `expert_mcp_*` private MCP tools.
+
+#### Numeric error mappings
+
+| Numeric code | Detail code | Meaning |
+| --- | --- | --- |
+| `1002` | `INVALID_ARGUMENT` | Missing/malformed parameter, invalid filename, invalid `actionId`, disallowed `note`, or unsafe `previewFilePath` |
+| `1003` | `SESSION_NOT_FOUND` | Session does not exist or is soft-deleted |
+| `1009` | `TASK_SLOT_OCCUPIED` / `EXPERT_CONFIRMATION_STALE` / `EXPERT_LOCKED` | Mutual-exclusion conflict, stale confirmation, or immutable binding |
+| `1012` | `EXPERT_UNSUPPORTED_SURFACE` | Expert operation attempted on a remote workspace (`remote-project:`) |
+| `1013` | `LIMIT_EXCEEDED` | Session state quota exceeded (10 MiB / 512 keys / 256 files) |

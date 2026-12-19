@@ -893,10 +893,11 @@ fn migrates_v7_chat_modes_settings_and_scheduled_values_to_plan() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(mode, "plan");
+    // v7->v8 migrated `chat` -> `plan`; v40->v41 Epoch 2 normalizes `plan` -> `agent`.
+    assert_eq!(mode, "agent");
     assert_eq!(
         db.get_setting("app").unwrap().unwrap()["defaultMode"],
-        serde_json::json!("plan")
+        serde_json::json!("agent")
     );
     let settings = db.get_setting("app").unwrap().unwrap();
     assert_eq!(settings["theme"], serde_json::json!("dark"));

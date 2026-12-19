@@ -143,6 +143,16 @@ impl AppState {
             Ok(count) => tracing::info!(count, "paused mode runs with stale claims"),
             Err(error) => tracing::error!(%error, "mode run recovery failed"),
         }
+        match crate::session_experts::interrupt_pending_on_startup(&db) {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "interrupted pending expert confirmations on boot"),
+            Err(error) => tracing::error!(%error, "expert confirmation recovery failed"),
+        }
+        match crate::task_slot::pause_running_goals_on_startup(&db) {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "paused running goal tasks on boot"),
+            Err(error) => tracing::error!(%error, "running goal startup recovery failed"),
+        }
         let secrets = SecretStore::open(data_dir)?;
         // The marketplace channel is read before the manager builds its first
         // catalog, so a source configured for networks without GitHub access

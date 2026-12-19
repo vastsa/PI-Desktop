@@ -1,30 +1,10 @@
 import type {
-  AgentEvent,
-  AgentEventEnvelope,
-  AgentPromptAttachment,
-  AgentStatus,
-  AskToolRequest,
-  PlanningStateEvent,
-  RacpApprovalRequest,
-  RacpApprovalResponse,
-  RacpApprovalResult,
-  RacpCursor,
-  RacpInputRequest,
-  RacpInputResponse,
-  RacpItemSummary,
-  RacpItemType,
-  RacpLimits,
-  RacpOperation,
-  RacpPermissionMode,
-  RacpPolicy,
-  RacpRequestContext,
-  RacpRole,
-  RacpSession,
-  RacpSessionSnapshot,
-  RacpTurn,
-  RacpTurnAdmission,
-  UiMessage,
-  VoiceOrigin,
+  AgentEvent, AgentEventEnvelope, AgentPromptAttachment, AgentStatus, AskToolRequest,
+  PlanningStateEvent, RacpApprovalRequest, RacpApprovalResponse, RacpApprovalResult,
+  RacpCursor, RacpInputRequest, RacpInputResponse, RacpItemSummary, RacpItemType,
+  RacpLimits, RacpOperation, RacpPermissionMode, RacpPolicy, RacpRequestContext,
+  RacpRole, RacpSession, RacpSessionSnapshot, RacpTurn, RacpTurnAdmission,
+  UiMessage, VoiceOrigin,
 } from "@pi-desktop/shared";
 import {
   RACP_DEFAULT_LIMITS,
@@ -320,8 +300,6 @@ export class AgentHost {
         const item = this.itemFromEvent(event, envelope, turnId, "completed", mapping.itemType!);
         state.activeItems.delete(item.id);
         this.emit(state, mapping.kind, { itemType: mapping.itemType, itemId: item.id, event }, meta2);
-        // A manual compaction occupies the runtime without a turn; let the
-        // queue run once it ends.
         if (event.type === "compaction_end") void this.drain(state.id);
         return;
       }
@@ -330,10 +308,8 @@ export class AgentHost {
         if (turn) turn.status = "waiting_approval";
         state.status = "waiting_permission";
         const approval = this.approvals.fromToolPermission(event.request, {
-          turnId: turn?.id ?? turnId ?? "",
-          revision: state.revision + 1,
-          lifetimeMs: this.approvalLifetime(state),
-          allowSession: this.allowRemoteSessionGrants,
+          turnId: turn?.id ?? turnId ?? "", revision: state.revision + 1,
+          lifetimeMs: this.approvalLifetime(state), allowSession: this.allowRemoteSessionGrants,
         });
         this.emit(state, "approval.requested", approval, meta2);
         return;
@@ -344,6 +320,16 @@ export class AgentHost {
         const request = this.inputFromAsktool(event.request, state, turn?.id ?? turnId ?? "", envelope);
         state.pendingInputs.set(request.id, { request, original: event.request });
         this.emit(state, "input.requested", request, meta2);
+        return;
+      }
+      case "expert_confirmation_request": {
+        // Session Experts are local-only in v1; never leak raw Expert confirmation
+        // payloads onto RACP `input.requested` (which strictly uses `RacpInputRequestSchema`).
+        return;
+      }
+      case "expert_confirmation_resolved":
+      case "session_task_changed": {
+        this.emit(state, "session.changed", { event }, meta2);
         return;
       }
       case "planning_state": {

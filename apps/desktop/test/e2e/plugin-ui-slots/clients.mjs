@@ -120,6 +120,7 @@ export async function connectRenderer(port) {
     }
   }
   return {
+    cdp: call,
     run,
     async until(fn, arg, label, timeoutMs = 15_000) {
       const deadline = Date.now() + timeoutMs;

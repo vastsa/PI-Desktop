@@ -83,6 +83,17 @@ describe("detectTrigger — slash mode", () => {
     expect(detectTrigger("hi /cmd", 7)).toMatchObject({ tokenStart: 3, query: "cmd" });
     expect(detectTrigger("hi\n/cmd", 7)).toMatchObject({ tokenStart: 3, query: "cmd" });
     expect(detectTrigger("https://example.com", 8)).toBeNull();
+    expect(detectTrigger("\uE001/goal", 6)).toMatchObject({ mode: "slash", tokenStart: 1, query: "goal" });
+    expect(detectTrigger("光标位置不改变/goal", 12)).toMatchObject({ mode: "slash", tokenStart: 7, query: "goal" });
+    expect(detectTrigger("src/goal", 8)).toBeNull();
+  });
+
+  it("strips task chip tokens cleanly from serialized prompt text", () => {
+    expect(
+      serializeInlineComposerFileReferences("\uE001Implement auth", [
+        { path: "plan", kind: "task", token: "\uE001" },
+      ]),
+    ).toBe("Implement auth");
   });
 });
 

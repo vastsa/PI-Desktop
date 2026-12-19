@@ -69,23 +69,29 @@ const HistoryParams = Type.Object({
   beforeItemId: Type.Optional(Type.String()),
   limit: Type.Optional(Type.Integer({ minimum: 1 })),
 });
-const SessionCreateParams = Type.Object({
-  title: Type.Optional(Type.String()),
-  projectId: Type.Optional(Type.String()),
-  mode: Type.Optional(RacpSessionModeSchema),
-  providerId: Type.Optional(Type.String()),
-  modelId: Type.Optional(Type.String()),
-  thinkingLevel: Type.Optional(Type.String()),
-  permissionMode: Type.Optional(Type.Union([Type.Literal("ask"), Type.Literal("accept-edits"), Type.Literal("auto")])),
-});
-const SessionConfigureParams = Type.Object({
-  sessionId: Type.String({ minLength: 1 }),
-  mode: Type.Optional(RacpSessionModeSchema),
-  providerId: Type.Optional(Type.String()),
-  modelId: Type.Optional(Type.String()),
-  thinkingLevel: Type.Optional(Type.String()),
-  permissionMode: Type.Optional(Type.Union([Type.Literal("ask"), Type.Literal("accept-edits"), Type.Literal("auto")])),
-});
+const SessionCreateParams = Type.Object(
+  {
+    title: Type.Optional(Type.String()),
+    projectId: Type.Optional(Type.String()),
+    mode: Type.Optional(RacpSessionModeSchema),
+    providerId: Type.Optional(Type.String()),
+    modelId: Type.Optional(Type.String()),
+    thinkingLevel: Type.Optional(Type.String()),
+    permissionMode: Type.Optional(Type.Union([Type.Literal("ask"), Type.Literal("accept-edits"), Type.Literal("auto")])),
+  },
+  { additionalProperties: false },
+);
+const SessionConfigureParams = Type.Object(
+  {
+    sessionId: Type.String({ minLength: 1 }),
+    mode: Type.Optional(RacpSessionModeSchema),
+    providerId: Type.Optional(Type.String()),
+    modelId: Type.Optional(Type.String()),
+    thinkingLevel: Type.Optional(Type.String()),
+    permissionMode: Type.Optional(Type.Union([Type.Literal("ask"), Type.Literal("accept-edits"), Type.Literal("auto")])),
+  },
+  { additionalProperties: false },
+);
 const WorkspacePathParams = Type.Object({ sessionId: Type.String({ minLength: 1 }), path: Type.Optional(Type.String()) });
 const TerminalOpenParams = Type.Object({
   sessionId: Type.String({ minLength: 1 }),

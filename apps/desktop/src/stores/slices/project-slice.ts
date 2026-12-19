@@ -1,7 +1,7 @@
-import { forgetTranscriptReadingState } from "../../lib/transcript-reading-position";
 import i18n from "i18next";
 import type { ProjectWorkspace } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { useExpertsStore } from "../../features/experts/experts-store";
 import { isRemoteSession } from "../../lib/remote-session-safety";
 import {
   rememberProject,
@@ -10,21 +10,12 @@ import {
 } from "../../lib/recent-projects";
 import {
   activateFallbackOrClear,
+  clearLocalSessionState,
   clearRecentProjectPaths,
   closeDeletedProjectPaths,
   collectDeletedProjectKeys,
 } from "./project-delete";
-import {
-  clearSessionPanes,
-  releaseSessionPane,
-} from "../../lib/session-panes";
-import {
-  clearSessionAsks,
-  dropSessionAskDrafts,
-} from "../../lib/pending-asks";
-import {
-  clearSessionPermissions,
-} from "../../lib/pending-permissions";
+import { clearSessionPanes } from "../../lib/session-panes";
 import {
   projectIsArchived,
   projectIsCollapsed,
@@ -142,89 +133,6 @@ async function createNamedProjectGroup(
   set({ createProjectDialogOpen: false, createProjectDialogRemoteHostKey: undefined, onboarding, page: "chat", settingsOpen: false });
 }
 
-/**
- * Purge renderer-local state for one session whose durable row is already gone
- * (deleted directly, or removed together with its project). This never talks to
- * the host: records and transcripts are deleted before it runs.
- */
-function clearLocalSessionState(
-  {
-    get,
-    set,
-    runtime,
-    withoutRecordKey,
-  }: Pick<
-    ProjectSliceDependencies,
-    "get" | "set" | "runtime" | "withoutRecordKey"
-  >,
-  id: string,
-): void {
-  forgetTranscriptReadingState(id);
-  runtime.pendingSessionConfigurations.delete(id);
-  runtime.sessionPreviews.forget(id);
-  runtime.sessionTranscriptCache.delete(id);
-  runtime.sessionHistoryCache.delete(id);
-  runtime.liveSessionTranscripts.delete(id);
-  if (get().activeSessionId === id) get().resetWorkPanelContext();
-  set((state) => {
-    const sessionMeta = { ...state.sessionMeta };
-    delete sessionMeta[id];
-    const sessions = state.sessions.filter((session) => session.id !== id);
-    const runningSessions = { ...state.runningSessions };
-    delete runningSessions[id];
-    const agentStatuses = { ...state.agentStatuses };
-    delete agentStatuses[id];
-    const sessionOutcomes = { ...state.sessionOutcomes };
-    delete sessionOutcomes[id];
-    const queuedPrompts = withoutRecordKey(state.queuedPrompts, id);
-    const pendingPermissions = clearSessionPermissions(
-      state.pendingPermissions,
-      id,
-    );
-    const pendingAsks = clearSessionAsks(state.pendingAsks, id);
-    const askDrafts = dropSessionAskDrafts(state.askDrafts, state.pendingAsks, id);
-    const latestTurnResults = withoutRecordKey(state.latestTurnResults, id);
-    const planningStates = withoutRecordKey(state.planningStates, id);
-    const pendingPlans = withoutRecordKey(state.pendingPlans, id);
-    const planCheckpoints = withoutRecordKey(state.planCheckpoints, id);
-    const sessionCompactions = withoutRecordKey(state.sessionCompactions, id);
-    const sessionHistory = withoutRecordKey(state.sessionHistory, id);
-    const retainedNav = state.navStack.filter(
-      (entry) => entry.sessionId !== id,
-    );
-    const navStack =
-      retainedNav.length > 0 ? retainedNav : [{ page: "chat" as const }];
-    return {
-      ...releaseSessionPane(state, id),
-      sessionMeta,
-      sessions,
-      runningSessions,
-      agentStatuses,
-      sessionOutcomes,
-      queuedPrompts,
-      workPanelContexts: withoutRecordKey(state.workPanelContexts, id),
-      fileManagerTabReceipts: withoutRecordKey(state.fileManagerTabReceipts, id),
-      activeSessionId:
-        state.activeSessionId === id ? undefined : state.activeSessionId,
-      selectingSessionId:
-        state.selectingSessionId === id ? undefined : state.selectingSessionId,
-      messages: state.activeSessionId === id ? [] : state.messages,
-      isRunning: state.activeSessionId === id ? false : state.isRunning,
-      pendingPermissions,
-      pendingAsks,
-      askDrafts,
-      latestTurnResults,
-      planningStates,
-      pendingPlans,
-      planCheckpoints,
-      sessionCompactions,
-      sessionHistory,
-      navStack,
-      navIndex: Math.min(state.navIndex, navStack.length - 1),
-    };
-  });
-}
-
 export function createProjectSlice({
   get,
   set,
@@ -301,8 +209,18 @@ export function createProjectSlice({
         opts?.carryUnsentDraft !== false &&
         (await carryUnsentDraftSession({ get, set, runtime }, workspace.path));
       if (!runtime.navigationIntentIsCurrent(intent)) return null;
+      const isRemoteWorkspace = Boolean(
+        workspace.remote || workspace.path.startsWith("remote-project:"),
+      );
+      if (isRemoteWorkspace && useExpertsStore.getState().draft.selectedExpert) {
+        useExpertsStore.getState().setDraftExpert(null);
+        get().showToast(i18n.t("experts.remoteDraftCleared"), { variant: "info" });
+      }
       if (switchesVisibleProject && !preserveConversation) {
         get().resetWorkPanelContext();
+        if (useExpertsStore.getState().draft.active) {
+          useExpertsStore.getState().setDraftScope({ kind: "project", projectPath: workspace.path });
+        }
       }
 
       set((state) => {
@@ -450,7 +368,12 @@ export function createProjectSlice({
         opts?.carryUnsentDraft !== false &&
         (await carryUnsentDraftSession({ get, set, runtime }, null));
       if (!runtime.navigationIntentIsCurrent(intent)) return;
-      if (!preserveConversation) get().resetWorkPanelContext();
+      if (!preserveConversation) {
+        get().resetWorkPanelContext();
+        if (useExpertsStore.getState().draft.active) {
+          useExpertsStore.getState().setDraftScope({ kind: "temporary" });
+        }
+      }
       set({
         workspace: null,
         activeProjectPath: undefined,

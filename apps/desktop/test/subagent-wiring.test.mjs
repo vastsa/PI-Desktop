@@ -44,7 +44,8 @@ test("every launch resolves the subagent catalog and its pinned models", () => {
   assert.match(sessionLaunchSource, /userDocuments: await activeUserSubagentDocuments\(root\)/);
   assert.match(sessionLaunchSource, /await catalogFor\(bundle, projectPath, mode\)/);
   assert.match(sessionLaunchSource, /await resolveSubagentProviders\(\{/);
-  assert.match(sessionLaunchSource, /subagents: subagentCatalog\.definitions,/);
+  assert.match(sessionLaunchSource, /const subagents =[\s\S]*?subagentCatalog\.definitions/);
+  assert.match(sessionLaunchSource, /\n\s+subagents,\n/);
   assert.match(sessionLaunchSource, /subagentProviders: subagentBindings\.providers,/);
   // Discovery problems must not fail the turn, only be reported.
   assert.match(sessionLaunchSource, /"subagent definitions have problems"/);
