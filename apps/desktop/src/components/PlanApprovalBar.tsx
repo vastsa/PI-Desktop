@@ -129,7 +129,6 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
       );
       if (result && result.ok === false && result.fileModified) {
         setFileModified(result.fileModified);
-        setResolving(false);
         return;
       }
       setFileModified(null);
@@ -138,6 +137,7 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
       showToast?.(error instanceof Error ? error.message : String(error), {
         variant: "error",
       });
+    } finally {
       setResolving(false);
     }
   };

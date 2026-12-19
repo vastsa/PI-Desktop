@@ -497,10 +497,10 @@ export function useComposerAutocomplete({
         };
       }
       if (item.kind === "command" && isInlineTaskSlashCommand(item.command)) {
-        // Strip only the typed `/plan` or `/goal` prefix up to the caret so any
-        // trailing text immediately after the caret stays completely intact.
+        // Strip the full matched `/plan` or `/goal` token (including mid-token
+        // tail when completing `/pl|an`) while keeping surrounding text intact.
         return {
-          value: value.slice(0, trigger.tokenStart) + value.slice(cursor),
+          value: value.slice(0, trigger.tokenStart) + value.slice(trigger.tokenEnd),
           cursor: trigger.tokenStart,
           taskChip: item.command.id === "builtin.task.goal" ? "goal" : "plan",
         };

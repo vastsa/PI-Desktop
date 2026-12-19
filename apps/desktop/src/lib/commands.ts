@@ -2,8 +2,14 @@ import i18n from "i18next";
 import { api } from "./api";
 import { useAppStore } from "../stores/app-store";
 import { toggleSessionFastMode } from "./fast-mode-command";
-import { expertsApi } from "../features/experts/experts-api";
-import { trustedExtensionCommandName } from "@pi-desktop/shared";
+import { openSessionGoal } from "../features/goals/goals-store";
+import { requestComposerTaskChip } from "../features/chat/composer/task-chip-intent";
+import { usesRemoteWorkspace } from "./remote-session-safety";
+import {
+  isGoalPhaseTerminal,
+  isTaskSlotOccupied,
+  trustedExtensionCommandName,
+} from "@pi-desktop/shared";
 
 /**
  * First-party command execution shared by the command palette and the
@@ -26,46 +32,53 @@ export async function runPaletteCommand(commandId: string): Promise<void> {
       const activeSession = store.activeSessionId
         ? store.sessions.find((session) => session.id === store.activeSessionId)
         : undefined;
-      if (activeSession) {
-        if (typeof window !== "undefined" && window.piDesktop) {
-          await expertsApi.enterPlan(activeSession.id);
-        }
-        await store.configureActiveSession({
-          mode: "plan",
-          providerId: activeSession.providerId,
-          modelId: activeSession.modelId,
-          thinkingLevel: activeSession.thinkingLevel,
+      if (usesRemoteWorkspace(activeSession, store.activeSessionId, Boolean(store.workspace?.remote))) {
+        throw Object.assign(new Error(i18n.t("modes.errors.remoteUnsupported")), {
+          errorCode: "MODE_REMOTE_UNSUPPORTED",
         });
-      } else {
-        // Unsent Draft: set draft task intent so first send enters Plan atomically.
-        useAppStore.setState((s) => ({
-          draftConfiguration: { ...(s.draftConfiguration ?? {}), mode: "plan" },
-        }));
       }
+      if (activeSession && store.runningSessions[activeSession.id]) {
+        throw new Error(i18n.t("experts.taskSlotBusyHint"));
+      }
+      if (
+        activeSession &&
+        ((activeSession.task?.kind === "goal" && !isGoalPhaseTerminal(activeSession.task.phase)) ||
+          activeSession.mode === "goal" ||
+          Boolean(openSessionGoal(activeSession.id)))
+      ) {
+        throw Object.assign(new Error(i18n.t("errors.TASK_SLOT_OCCUPIED")), {
+          errorCode: "TASK_SLOT_OCCUPIED",
+        });
+      }
+      if (store.page !== "chat") store.setPage("chat");
+      requestComposerTaskChip("plan");
       break;
     }
     case "builtin.task.goal": {
       const activeSession = store.activeSessionId
         ? store.sessions.find((session) => session.id === store.activeSessionId)
         : undefined;
-      if (activeSession) {
-        // Mutual exclusion check against active Plan / active or paused Goal (D5).
-        if (activeSession.task?.kind === "plan" || activeSession.mode === "plan") {
-          throw Object.assign(new Error(i18n.t("errors.TASK_SLOT_OCCUPIED")), {
-            errorCode: "TASK_SLOT_OCCUPIED",
-          });
-        }
-        await store.configureActiveSession({
-          mode: "goal",
-          providerId: activeSession.providerId,
-          modelId: activeSession.modelId,
-          thinkingLevel: activeSession.thinkingLevel,
+      if (usesRemoteWorkspace(activeSession, store.activeSessionId, Boolean(store.workspace?.remote))) {
+        throw Object.assign(new Error(i18n.t("modes.errors.remoteUnsupported")), {
+          errorCode: "MODE_REMOTE_UNSUPPORTED",
         });
-      } else {
-        useAppStore.setState((s) => ({
-          draftConfiguration: { ...(s.draftConfiguration ?? {}), mode: "goal" },
-        }));
       }
+      if (activeSession && store.runningSessions[activeSession.id]) {
+        throw new Error(i18n.t("experts.taskSlotBusyHint"));
+      }
+      if (
+        activeSession &&
+        (isTaskSlotOccupied(activeSession.task) ||
+          activeSession.mode === "plan" ||
+          activeSession.mode === "goal" ||
+          Boolean(openSessionGoal(activeSession.id)))
+      ) {
+        throw Object.assign(new Error(i18n.t("errors.TASK_SLOT_OCCUPIED")), {
+          errorCode: "TASK_SLOT_OCCUPIED",
+        });
+      }
+      if (store.page !== "chat") store.setPage("chat");
+      requestComposerTaskChip("goal");
       break;
     }
     default: {

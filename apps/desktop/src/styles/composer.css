@@ -631,6 +631,23 @@
   transform: translateY(0);
 }
 
+/* Transparent 8px hover bridge across the gap between card and anchor chip. */
+.composer-expert-hover-card::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  height: 8px;
+}
+
+.composer-expert-hover-card::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: 8px;
+}
+
 .composer-expert-hover-card.is-unavailable {
   border-color: color-mix(in oklab, var(--ds-error) 34%, transparent);
 }

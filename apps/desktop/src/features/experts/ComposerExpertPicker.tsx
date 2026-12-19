@@ -13,7 +13,7 @@
  *   in read-only locked mode (no `×`, since the Expert locks after first send).
  * - Hidden on remote workspaces in v1 (D9).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import type { SessionExpertBinding } from "@pi-desktop/shared";
 import { IconX } from "../../components/icons";
@@ -39,7 +39,6 @@ export function ComposerExpertPicker({
   t,
   sessionId,
   boundExpert,
-  projectPath,
   remoteWorkspace,
   controlsBlocked,
 }: {
@@ -51,18 +50,30 @@ export function ComposerExpertPicker({
   controlsBlocked: boolean;
   onCloseOtherMenus?: () => void;
 }) {
-  const catalog = useExpertsStore((s) => s.catalog);
-  const resolutions = useExpertsStore((s) => s.resolutions);
-  const draft = useExpertsStore((s) => s.draft);
-  const refreshCatalog = useExpertsStore((s) => s.refreshCatalog);
+  const isDraft = !sessionId;
+  const resolution = useExpertsStore((s) =>
+    sessionId ? s.resolutions[sessionId] : undefined,
+  );
+  const draftSelectedExpert = useExpertsStore((s) =>
+    isDraft ? s.draft.selectedExpert : null,
+  );
+  const targetExpert = isDraft ? draftSelectedExpert : boundExpert;
+  const catalogMatch = useExpertsStore((s) =>
+    targetExpert
+      ? s.catalog.find(
+          (entry) =>
+            entry.pluginId === targetExpert.pluginId &&
+            entry.expertId === targetExpert.expertId,
+        )
+      : undefined,
+  );
   const setDraftExpert = useExpertsStore((s) => s.setDraftExpert);
 
+  const cardId = useId();
   const chipRef = useRef<HTMLSpanElement>(null);
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const [cardOpen, setCardOpen] = useState(false);
-
-  const isDraft = !sessionId || draft.active;
 
   const clearTimers = useCallback(() => {
     if (openTimerRef.current !== null) {
@@ -112,7 +123,14 @@ export function ComposerExpertPicker({
   useEffect(() => {
     setCardOpen(false);
     clearTimers();
-  }, [sessionId, draft.selectedExpert?.pluginId, draft.selectedExpert?.expertId, boundExpert?.pluginId, boundExpert?.expertId, clearTimers]);
+  }, [
+    sessionId,
+    draftSelectedExpert?.pluginId,
+    draftSelectedExpert?.expertId,
+    boundExpert?.pluginId,
+    boundExpert?.expertId,
+    clearTimers,
+  ]);
 
   useEffect(() => {
     if (!cardOpen) return;
@@ -126,24 +144,11 @@ export function ComposerExpertPicker({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [cardOpen, clearTimers]);
 
-  useEffect(() => {
-    if (remoteWorkspace) return;
-    if (isDraft) {
-      void refreshCatalog(projectPath ?? null);
-    }
-  }, [isDraft, projectPath, remoteWorkspace, refreshCatalog]);
-
   if (remoteWorkspace) return null;
 
   // Persisted session: locked read-only Expert chip (avatar + name, no remove `×`).
   if (!isDraft) {
     if (!boundExpert) return null;
-    const resolution = sessionId ? resolutions[sessionId] : undefined;
-    const catalogMatch = catalog.find(
-      (entry) =>
-        entry.pluginId === boundExpert.pluginId &&
-        entry.expertId === boundExpert.expertId,
-    );
     const resolvedOk = resolution && resolution.status !== "unavailable" ? resolution : undefined;
     const fullLabel = resolvedOk?.label ?? catalogMatch?.label ?? boundExpert.expertId;
     const version = resolvedOk?.version ?? boundExpert.boundVersion;
@@ -163,14 +168,23 @@ export function ComposerExpertPicker({
       <>
         <span
           ref={chipRef}
+          role="button"
           tabIndex={0}
           className={`composer-expert-chip is-locked${unavailable ? " is-unavailable" : ""}`}
           aria-label={t("experts.lockedTooltip", { label: fullLabel, version })}
+          aria-describedby={cardOpen ? cardId : undefined}
           data-testid="composer-expert-locked"
           onMouseEnter={scheduleOpen}
           onMouseLeave={scheduleClose}
           onFocus={keepCardOpen}
           onBlur={scheduleClose}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              clearTimers();
+              setCardOpen((open) => !open);
+            }
+          }}
         >
           <ExpertAvatar
             label={fullLabel}
@@ -185,6 +199,7 @@ export function ComposerExpertPicker({
         </span>
         <ExpertHoverCard
           t={t}
+          id={cardId}
           open={cardOpen}
           anchorRef={chipRef}
           label={fullLabel}
@@ -206,14 +221,9 @@ export function ComposerExpertPicker({
   }
 
   // Unsent New Task Draft: only render when an Expert has been summoned via `+`.
-  const selected = draft.selectedExpert;
+  const selected = draftSelectedExpert;
   if (!selected) return null;
 
-  const catalogMatch = catalog.find(
-    (entry) =>
-      entry.pluginId === selected.pluginId &&
-      entry.expertId === selected.expertId,
-  );
   const fullLabel = catalogMatch?.label ?? selected.expertId;
   const version = catalogMatch?.latestVersion ?? selected.boundVersion;
   const shortName = formatExpertChipName(fullLabel);
@@ -225,6 +235,7 @@ export function ComposerExpertPicker({
         ref={chipRef}
         className="composer-expert-chip is-removable"
         aria-label={`${fullLabel} v${version} — ${t("experts.pickerTooltip")}`}
+        aria-describedby={cardOpen ? cardId : undefined}
         data-testid="composer-expert-draft-badge"
         onMouseEnter={scheduleOpen}
         onMouseLeave={scheduleClose}
@@ -259,6 +270,7 @@ export function ComposerExpertPicker({
       </span>
       <ExpertHoverCard
         t={t}
+        id={cardId}
         open={cardOpen}
         anchorRef={chipRef}
         label={fullLabel}

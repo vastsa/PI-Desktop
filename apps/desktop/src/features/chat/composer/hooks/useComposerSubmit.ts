@@ -8,6 +8,10 @@ import { api } from "../../../../lib/api";
 import { runExtensionCommand, runPaletteCommand } from "../../../../lib/commands";
 import { resolveComposerCommand } from "../../../../hooks/use-composer-autocomplete";
 import {
+  HOME_DRAFT_KEY,
+  draftKeyForSession,
+} from "../../../../lib/composer-draft-cache";
+import {
   parseSlashSubmission,
   resolveSlashDispatch,
 } from "../slash-dispatch";
@@ -25,6 +29,7 @@ type UseComposerSubmitOptions = {
   sendBlocked: boolean;
   localCommandsAllowed?: boolean;
   steeringAllowed?: boolean;
+  expertConfirmationPending?: boolean;
   invalidateComposerTransforms: () => void;
   pasting: boolean;
   activeFileReferences: ComposerFileReference[];
@@ -51,6 +56,8 @@ type UseComposerSubmitOptions = {
 
 export type ComposerSubmitController = { submit: (steering?: boolean) => Promise<void> };
 
+const inFlightSubmitKeys = new Set<string>();
+
 /**
  * Own send orchestration. It receives the draft controller as a narrow
  * dependency so command dispatch and optimistic draft clearing remain
@@ -65,6 +72,7 @@ export function useComposerSubmit({
   sendBlocked,
   localCommandsAllowed = true,
   steeringAllowed = true,
+  expertConfirmationPending = false,
   invalidateComposerTransforms,
   pasting,
   activeFileReferences,
@@ -90,12 +98,19 @@ export function useComposerSubmit({
     // the composer empty it sends the first waiting row now instead, which is
     // the same promotion its own Send now button performs.
     if (!serializedContent) {
+      if (steering && expertConfirmationPending) {
+        showToast(t("errors.EXPERT_CONFIRMATION_PENDING"), { variant: "info" });
+        return;
+      }
       const waiting = steering && !sendBlocked ? nextSendableQueuedPrompt(queuedPrompts) : undefined;
       if (waiting) await sendQueuedNow(waiting.id);
       return;
     }
     if (sendBlocked || (steering && !steeringAllowed)) {
       if (pasting) showToast(t("chat.pasteInProgress"), { variant: "info" });
+      else if (steering && expertConfirmationPending) {
+        showToast(t("errors.EXPERT_CONFIRMATION_PENDING"), { variant: "info" });
+      }
       return;
     }
     invalidateComposerTransforms();
@@ -144,6 +159,10 @@ export function useComposerSubmit({
           return;
         }
         if (isTaskSlashCommand && commandBody) {
+          if (!modelReady) {
+            showToast(t("errors.MODEL_NOT_CONFIGURED"), { variant: "error" });
+            return;
+          }
           try {
             const taskKind = command.id === "builtin.task.goal" ? "goal" : "plan";
             const visibleDraft = rawText.trim();
@@ -174,6 +193,9 @@ export function useComposerSubmit({
               captureAcceptedSession,
             );
             if (accepted) draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+            if (accepted && submittedDraftKey === HOME_DRAFT_KEY && acceptedSessionId) {
+              draft.clearDraftForKey(draftKeyForSession(acceptedSessionId));
+            }
             if (accepted) remember();
           } catch (error) {
             showToast(error instanceof Error ? error.message : String(error), {
@@ -236,5 +258,15 @@ export function useComposerSubmit({
     if (accepted) remember();
   };
 
-  return { submit };
+  const guardedSubmit = async (steering = false) => {
+    if (inFlightSubmitKeys.has(draftKey)) return;
+    inFlightSubmitKeys.add(draftKey);
+    try {
+      await submit(steering);
+    } finally {
+      inFlightSubmitKeys.delete(draftKey);
+    }
+  };
+
+  return { submit: guardedSubmit };
 }

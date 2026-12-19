@@ -5,7 +5,7 @@
  * so `+` menu clicks, slash autocomplete accepts, and Backspace deletion all
  * anchor the chip at row 1 col 1 without ever shifting the user's logical caret.
  */
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { TFunction } from "i18next";
 import { editorSelectionRange, readEditorValue } from "../editor";
 import {
@@ -15,6 +15,7 @@ import {
   removeLeadingTaskChipWithCaret,
   type ComposerTaskKind,
 } from "../task-chip";
+import { subscribeComposerTaskChipRequest } from "../task-chip-intent";
 import type { ComposerDraftController } from "./useComposerDraft";
 
 export function useComposerTaskChip({
@@ -101,6 +102,13 @@ export function useComposerTaskChip({
     draft.applyEditorDraft(removed.value, removed.references, removed.cursor, true);
     return true;
   };
+
+  const activateTaskChipRef = useRef(activateTaskChip);
+  activateTaskChipRef.current = activateTaskChip;
+  useEffect(
+    () => subscribeComposerTaskChipRequest((taskKind) => activateTaskChipRef.current(taskKind)),
+    [],
+  );
 
   return {
     activeTaskKind,

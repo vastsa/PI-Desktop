@@ -317,13 +317,14 @@ async function startApp(electronBinary, hostBin) {
 }
 
 function findHostBin() {
-  try {
-    return resolveHostBinary();
-  } catch {
-    const shared = resolve("/Users/lan/Project/opensource/PI-Desktop/target/debug/pi-desktop-host-core");
-    if (existsSync(shared)) return shared;
-    throw new Error("pi-desktop-host-core binary not found; set PI_DESKTOP_HOST_BIN");
+  const override = process.env.PI_DESKTOP_HOST_BIN?.trim();
+  if (override) {
+    if (!existsSync(override)) {
+      throw new Error(`PI_DESKTOP_HOST_BIN does not exist: ${override}`);
+    }
+    return override;
   }
+  return resolveHostBinary();
 }
 
 async function main() {
@@ -651,17 +652,48 @@ async function main() {
       JSON.stringify(guardAudit),
     );
 
-    // Test `blocked` verdict on Release Guard
+    // Test `blocked` verdict on Release Guard: verify EXPERT_CHECK_BLOCKED surfaced,
+    // `BLOCK-RELEASE` was NOT delivered as a completed assistant reply, and follow-up turns still work.
+    stub.clearRequests();
     await runPromptAndWait(renderer, control, guardSessionId, "SCENARIO:RELEASE_BLOCK");
     const guardDetailAfterBlock = await ipcInvoke(renderer, "pi-desktop/session/get", {
       id: guardSessionId,
       messageLimit: 50,
     });
+    const blockMessages = guardDetailAfterBlock?.data?.session?.messages ?? [];
     const blockChecked = stub.requests.some((r) => r.prompt.includes("SCENARIO:RELEASE_BLOCK"));
+    const blockAssistantMessages = blockMessages.filter((m) => m.role === "assistant");
+    const lastBlockReply = blockAssistantMessages[blockAssistantMessages.length - 1];
+    const blockedRecorded =
+      lastBlockReply?.status === "error" ||
+      String(lastBlockReply?.errorCode ?? "") === "EXPERT_CHECK_BLOCKED" ||
+      JSON.stringify(lastBlockReply ?? "").includes("EXPERT_CHECK_BLOCKED");
+    const deliveredBlockedText = blockAssistantMessages.some(
+      (m) => m.status === "complete" && String(m.content ?? "").includes("BLOCK-RELEASE"),
+    );
+    const recoveryRun = await runPromptAndWait(
+      renderer,
+      control,
+      guardSessionId,
+      "SCENARIO:RELEASE_V1_2 verify post-block continuation",
+    );
+    const recoveredReply = [...recoveryRun.messages].reverse().find((m) => m.role === "assistant");
     check(
-      "6b. Release Guard blocked decision halts completion cleanly",
-      blockChecked && Boolean(guardDetailAfterBlock?.ok),
-      `requests=${stub.requests.length}`,
+      "6b. Release Guard blocked decision halts completion with EXPERT_CHECK_BLOCKED without persisting BLOCK-RELEASE and allows follow-up turns",
+      blockChecked &&
+        Boolean(guardDetailAfterBlock?.ok) &&
+        blockedRecorded &&
+        !deliveredBlockedText &&
+        Boolean(recoveredReply?.content?.includes("RELEASE-OK")),
+      JSON.stringify({
+        blockChecked,
+        blockedRecorded,
+        deliveredBlockedText,
+        lastBlockReply: lastBlockReply
+          ? { status: lastBlockReply.status, errorCode: lastBlockReply.errorCode, content: String(lastBlockReply.content ?? "").slice(0, 120) }
+          : null,
+        recovered: recoveredReply?.content?.slice(0, 80) ?? null,
+      }),
     );
 
     // Scenario 7: Multi-version breaking-upgrade coexistence (rust-reviewer@1.0.0 alongside 2.0.0 in SAME plugin!)

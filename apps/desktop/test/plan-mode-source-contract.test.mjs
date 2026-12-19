@@ -230,13 +230,13 @@ test("terminal Plan checkpoints stop rendering the approval bar", () => {
   assert.doesNotMatch(barSource, /feedback|changes_requested|request_changes|requestChanges/);
 });
 
-test("task commands configure the active session and stage unsent drafts", () => {
+test("task commands pin the leading task chip without overwriting orthogonal base mode", () => {
   const taskCommandBlock =
     commandsSource.match(/case "builtin\.task\.plan"[\s\S]*?default:/)?.[0] ?? "";
   assert.match(taskCommandBlock, /activeSession/);
-  assert.match(taskCommandBlock, /await store\.configureActiveSession\(/);
-  assert.match(taskCommandBlock, /thinkingLevel: activeSession\.thinkingLevel/);
-  assert.match(taskCommandBlock, /draftConfiguration/);
+  assert.match(taskCommandBlock, /requestComposerTaskChip\(/);
+  assert.doesNotMatch(taskCommandBlock, /configureActiveSession\(/);
+  assert.doesNotMatch(taskCommandBlock, /draftConfiguration/);
 });
 
 test("pending approval retains the draft and gates configuration controls", () => {

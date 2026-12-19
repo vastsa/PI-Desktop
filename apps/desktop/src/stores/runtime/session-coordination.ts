@@ -209,6 +209,10 @@ export function createSessionCoordination({
       };
     });
     rememberSessionCompactions(summary.id, session);
+    if (options.activate) {
+      useExpertsStore.getState().leaveDraft();
+      void useExpertsStore.getState().refreshSessionExpert(summary.id, summary.expert);
+    }
     void get().restorePendingPlan(summary.id);
     void get().restorePendingInteractive(summary.id);
   }

@@ -17,6 +17,7 @@ export type ExpertCardStatus = "draft" | "locked" | "upgraded" | "unavailable";
 
 export type ExpertHoverCardProps = {
   t: TFunction;
+  id?: string;
   open: boolean;
   anchorRef: React.RefObject<HTMLElement | null>;
   label: string;
@@ -36,6 +37,7 @@ export type ExpertHoverCardProps = {
 
 export function ExpertHoverCard({
   t,
+  id,
   open,
   anchorRef,
   label,
@@ -70,12 +72,21 @@ export function ExpertHoverCard({
 
     let top = anchorRect.top - cardHeight - CARD_GAP;
     if (top < VIEWPORT_MARGIN) {
-      top = Math.min(
-        window.innerHeight - cardHeight - VIEWPORT_MARGIN,
-        anchorRect.bottom + CARD_GAP,
+      top = Math.max(
+        VIEWPORT_MARGIN,
+        Math.min(
+          window.innerHeight - cardHeight - VIEWPORT_MARGIN,
+          anchorRect.bottom + CARD_GAP,
+        ),
       );
     }
-    setPos({ top: Math.round(top), left: Math.round(left) });
+    const nextTop = Math.max(VIEWPORT_MARGIN, Math.round(top));
+    const nextLeft = Math.round(left);
+    setPos((prev) =>
+      prev && prev.top === nextTop && prev.left === nextLeft
+        ? prev
+        : { top: nextTop, left: nextLeft },
+    );
   }, [anchorRef]);
 
   useLayoutEffect(() => {
@@ -88,10 +99,18 @@ export function ExpertHoverCard({
 
   useEffect(() => {
     if (!open) return;
-    const reposition = () => measure();
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
+    let frame: number | null = null;
+    const reposition = () => {
+      if (frame !== null) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = null;
+        measure();
+      });
+    };
+    window.addEventListener("resize", reposition, { passive: true });
+    window.addEventListener("scroll", reposition, { capture: true, passive: true });
     return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
     };
@@ -128,6 +147,7 @@ export function ExpertHoverCard({
   return portalToBody(
     <div
       ref={cardRef}
+      id={id}
       role="tooltip"
       className={`composer-expert-hover-card${pos ? " is-open" : ""}${unavailable ? " is-unavailable" : ""}`}
       style={pos ? { top: `${pos.top}px`, left: `${pos.left}px` } : undefined}

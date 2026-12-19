@@ -5,11 +5,17 @@ import {
   detectInlineTaskCommand,
   enforceLeadingTaskChipPosition,
   findLeadingTaskChip,
+  isEmptyDraftOrOnlyTaskChip,
+  normalizeAppliedTaskChips,
   normalizeDraftTaskChipInput,
   removeLeadingTaskChipWithCaret,
+  rewriteTaskAwareIdeographicCommaTrigger,
   stripTaskChipFromDraft,
 } from "./task-chip";
+import { copyChipSelection, pasteChipSelection } from "./chip-clipboard";
 import { createFileReference, nextChipToken } from "./editor";
+import { isSessionInPlanDrafting, pendingRevisionPlan } from "../../../lib/plan-mode-state";
+import { modeErrorMessage } from "../../modes/mode-run-model";
 import {
   EXPERT_CHIP_MAX_CHARS,
   expertAvatarInitial,
@@ -192,5 +198,106 @@ describe("ComposerExpertPicker chip formatting", () => {
     expect(expertAvatarInitial("Rust Reviewer")).toBe("R");
     expect(expertAvatarInitial("安全审计专家")).toBe("安");
     expect(expertAvatarInitial("   ")).toBe("");
+  });
+});
+
+describe("task chip edge cases, orthogonal Plan revision, and expert error localization", () => {
+  it("rewrites Chinese ideographic comma `、` to `/` right after a solitary leading task chip", () => {
+    const applied = applyLeadingTaskChip({
+      value: "",
+      references: [],
+      cursor: 0,
+      taskKind: "plan",
+      label: "Plan",
+      sessionId: "",
+    });
+    expect(isEmptyDraftOrOnlyTaskChip(applied.value, applied.references)).toBe(true);
+    expect(isEmptyDraftOrOnlyTaskChip(`${applied.value}hi`, applied.references)).toBe(false);
+    expect(
+      rewriteTaskAwareIdeographicCommaTrigger(`${applied.value}、`, applied.references),
+    ).toBe(`${applied.value}/`);
+    expect(rewriteTaskAwareIdeographicCommaTrigger("、", [])).toBe("/");
+  });
+
+  it("never duplicates task chips during clipboard paste and enforces single leading chip", () => {
+    const taskToken = nextChipToken();
+    const fileToken = nextChipToken();
+    const taskRef = createFileReference("plan", "Plan", "", { kind: "task", token: taskToken });
+    const fileRef = createFileReference("src/a.ts", "a.ts", "", { kind: "file", token: fileToken });
+    const data = new Map<string, string>();
+    const clipboard = {
+      setData: (type: string, val: string) => { data.set(type, val); },
+      getData: (type: string) => data.get(type) ?? "",
+    } as unknown as DataTransfer;
+
+    const text = `${taskToken}check ${fileToken}`;
+    const copied = copyChipSelection(clipboard, text, [taskRef, fileRef]);
+    expect(copied).not.toBeNull();
+    const pasted = pasteChipSelection(clipboard, copied, text, [taskRef, fileRef], {
+      start: text.length,
+      end: text.length,
+    });
+    expect(pasted).not.toBeNull();
+    expect(pasted!.references.filter((r) => r.kind === "task")).toHaveLength(1);
+    expect(pasted!.references.filter((r) => r.kind === "file")).toHaveLength(2);
+
+    const dupToken = nextChipToken();
+    const dupTaskRef = createFileReference("goal", "Goal", "", { kind: "task", token: dupToken });
+    const normalized = normalizeAppliedTaskChips(
+      `pre${taskToken}mid${dupToken}post`,
+      [taskRef, dupTaskRef],
+      3,
+    );
+    expect(normalized.references.filter((r) => r.kind === "task")).toHaveLength(1);
+    expect(normalized.value).toBe(`${taskToken}premidpost`);
+  });
+
+  it("recognizes orthogonal Plan task slot in pendingRevisionPlan and maps Expert mode errors", () => {
+    const proposal = {
+      id: "p1",
+      sessionId: "s1",
+      turnId: "t1",
+      toolCallId: "c1",
+      version: 1,
+      kind: "plan" as const,
+      title: "Plan",
+      markdown: "# Plan",
+      question: "Proceed?",
+      plan: "# Plan",
+      status: "pending" as const,
+      createdAt: "2026-12-18T00:00:00Z",
+      updatedAt: "2026-12-18T00:00:00Z",
+    };
+    const orthogonalPlanSession = {
+      id: "s1",
+      title: "T",
+      mode: "ptc" as const,
+      thinkingLevel: "off" as const,
+      permissionMode: "ask" as const,
+      task: { kind: "plan" as const, phase: "awaiting_approval" as const },
+      createdAt: "2026-12-18T00:00:00Z",
+      updatedAt: "2026-12-18T00:00:00Z",
+      messageCount: 1,
+    };
+    expect(isSessionInPlanDrafting(orthogonalPlanSession)).toBe(true);
+    expect(pendingRevisionPlan(orthogonalPlanSession, proposal, proposal)).toBe(proposal);
+
+    const executingSession = {
+      ...orthogonalPlanSession,
+      task: { kind: "plan" as const, phase: "executing" as const },
+    };
+    expect(isSessionInPlanDrafting(executingSession)).toBe(false);
+    expect(pendingRevisionPlan(executingSession, proposal, proposal)).toBeUndefined();
+
+    const t = (key: string) => `t:${key}`;
+    expect(
+      modeErrorMessage(t, Object.assign(new Error("raw"), { code: "EXPERT_BASE_MODE_NOT_ALLOWED" })),
+    ).toBe("t:errors.EXPERT_BASE_MODE_NOT_ALLOWED");
+    expect(
+      modeErrorMessage(t, Object.assign(new Error("raw"), { errorCode: "EXPERT_BASE_MODE_RESTRICTED" })),
+    ).toBe("t:errors.EXPERT_BASE_MODE_NOT_ALLOWED");
+    expect(
+      modeErrorMessage(t, Object.assign(new Error("raw"), { code: "MODES_RETIRED" })),
+    ).toBe("t:errors.MODES_RETIRED");
   });
 });

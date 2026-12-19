@@ -25,7 +25,7 @@ import {
 } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { latestTurnContextInspector } from "../lib/latest-turn-context";
-import { isActivePlanExecution, pendingRevisionPlan } from "../lib/plan-mode-state";
+import { isActivePlanExecution, isSessionInPlanDrafting, pendingRevisionPlan } from "../lib/plan-mode-state";
 import { headAsk, queuedAskCount } from "../lib/pending-asks";
 import type { QueuedPrompt } from "../lib/queued-prompts";
 import { composerModelDisplayName, sameComposerModelId } from "../lib/composer-models";
@@ -42,7 +42,7 @@ import { useSessionModeRun } from "../features/modes/use-session-mode-run";
 import { GoalBar, useSessionGoal } from "../features/goals/GoalBar";
 import { ExpertUnavailableBanner } from "../features/experts/ExpertUnavailableBanner";
 import { ExpertConfirmationCard } from "../features/experts/ExpertConfirmationCard";
-import { useExpertsStore } from "../features/experts/experts-store";
+import { useComposerExpertState } from "../features/experts/useComposerExpertState";
 import {
   COMPOSER_MAX_VISIBLE_ROWS,
   COMPOSER_MIN_HEIGHT_PX,
@@ -396,38 +396,27 @@ export function Composer({
   }, [value]);
 
 
-  const activeSession = sessions.find((session) => session.id === activeSessionId);
+  const activeSession = activeSessionSummary;
   const draftConfiguration = useAppStore((s) => s.draftConfiguration);
-  const expertDraft = useExpertsStore((s) => s.draft);
-  const expertCatalog = useExpertsStore((s) => s.catalog);
-  const expertResolution = useExpertsStore((s) =>
-    activeSessionId ? s.resolutions[activeSessionId] : undefined,
-  );
-  const expertConfirmations = useExpertsStore((s) =>
-    activeSessionId ? s.confirmationsBySession[activeSessionId] : undefined,
-  );
-  const activeExpertConfirmation = expertConfirmations?.find(
-    (c) => c.status === "pending" || c.status === "interrupted",
-  );
-  const expertConfirmationPending = expertConfirmations?.some((c) => c.status === "pending") === true;
-  const expertUnavailable = expertResolution?.status === "unavailable";
-  const allowedBaseModes = activeSession
-    ? expertResolution && expertResolution.status !== "unavailable"
-      ? expertResolution.baseModes
-      : undefined
-    : expertDraft.selectedExpert
-      ? expertCatalog.find(
-          (entry) =>
-            entry.pluginId === expertDraft.selectedExpert?.pluginId &&
-            entry.expertId === expertDraft.selectedExpert?.expertId,
-        )?.baseModes
-      : undefined;
-  const mode: Mode = activeSession
-    ? activeSession.mode
-    : (draftConfiguration?.mode ?? (expertDraft.active || expertDraft.selectedExpert ? expertDraft.baseMode : settings?.defaultMode) ?? "agent");
+  const {
+    activeExpertConfirmation,
+    expertConfirmationPending,
+    expertUnavailable,
+    allowedBaseModes,
+    mode,
+    sessionTaskKind,
+  } = useComposerExpertState({
+    activeSessionId,
+    activeSession,
+    durableGoal,
+    draftMode: draftConfiguration?.mode,
+    defaultMode: settings?.defaultMode,
+  });
   // Only the builtin Plan negotiates a proposal; Goal runs as a staged mode.
   const planningLive =
-    isRunning && planningState === "planning" && mode === "plan";
+    isRunning &&
+    planningState === "planning" &&
+    (mode === "plan" || isSessionInPlanDrafting(activeSession));
   // Permission mode (D115/D132): inherited sessions still resolve through the
   // global setting, but the composer presents only the effective mode.
   const globalPermissionMode: PermissionMode =
@@ -560,6 +549,7 @@ export function Composer({
     sendBlocked: sendBlocked || expertUnavailable,
     localCommandsAllowed: localToolsAllowed && !approvalPending && !expertUnavailable,
     steeringAllowed: sessionAllows(capabilitySession, "canSteer") && !expertConfirmationPending,
+    expertConfirmationPending,
     pasting,
     activeFileReferences,
     t,
@@ -758,6 +748,7 @@ export function Composer({
             plusOpen={plusOpen}
             setPlusOpen={setPlusOpen}
             activeTaskKind={taskChip.activeTaskKind}
+            sessionTaskKind={sessionTaskKind}
             onToggleTaskChip={taskChip.toggleTaskChip}
             modeOpen={modeOpen}
             setModeOpen={setModeOpen}

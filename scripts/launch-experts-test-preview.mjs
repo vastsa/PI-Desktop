@@ -13,8 +13,9 @@
  *   immediately out of the box without requiring an API key.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative, resolve } from "node:path";
 import { assertDesktopBuild, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import {
@@ -24,7 +25,25 @@ import {
   startConfigurableStub,
 } from "./e2e/session-experts-fixtures.mjs";
 
-const PREVIEW_ROOT = "/tmp/pi-desktop-experts-preview";
+const SENTINEL_FILE = ".pi-experts-preview-sentinel";
+
+function resolvePreviewRoot() {
+  const safeTmpRoot = realpathSync(tmpdir());
+  const dirFlagIdx = process.argv.indexOf("--dir");
+  if (dirFlagIdx !== -1 && process.argv[dirFlagIdx + 1]) {
+    const requested = resolve(process.argv[dirFlagIdx + 1]);
+    const rel = relative(safeTmpRoot, requested);
+    if (!rel || rel.startsWith("..") || rel.includes("\0")) {
+      throw new Error(`--dir must live inside ${safeTmpRoot}: ${requested}`);
+    }
+    return { previewRoot: requested, explicit: true };
+  }
+  const unique = mkdtempSync(join(safeTmpRoot, "pi-desktop-experts-preview-"));
+  writeFileSync(join(unique, SENTINEL_FILE), `pid=${process.pid}\n`);
+  return { previewRoot: unique, explicit: false };
+}
+
+const { previewRoot: PREVIEW_ROOT, explicit: EXPLICIT_PREVIEW_DIR } = resolvePreviewRoot();
 const RESET = process.argv.includes("--reset") || !existsSync(join(PREVIEW_ROOT, "data", "pi.sqlite"));
 
 function buildInteractiveDecider() {
@@ -320,19 +339,27 @@ async function main() {
   const root = repositoryRoot();
   assertDesktopBuild(root);
   const { electronBinary } = resolveElectronBinary(root);
-  const fallbackHost = "/Users/lan/Project/opensource/PI-Desktop/target/debug/pi-desktop-host-core";
   const hostBin = (() => {
-    try {
-      return resolveHostBinary(root);
-    } catch (err) {
-      if (existsSync(fallbackHost)) return fallbackHost;
-      throw err;
+    const override = process.env.PI_DESKTOP_HOST_BIN?.trim();
+    if (override) {
+      if (!existsSync(override)) {
+        throw new Error(`PI_DESKTOP_HOST_BIN does not exist: ${override}`);
+      }
+      return override;
     }
+    return resolveHostBinary(root);
   })();
 
-  if (RESET && existsSync(PREVIEW_ROOT)) {
+  if (RESET && EXPLICIT_PREVIEW_DIR && existsSync(PREVIEW_ROOT)) {
+    if (!existsSync(join(PREVIEW_ROOT, SENTINEL_FILE))) {
+      throw new Error(
+        `Refusing to reset ${PREVIEW_ROOT}: missing ownership sentinel ${SENTINEL_FILE}`,
+      );
+    }
     rmSync(PREVIEW_ROOT, { recursive: true, force: true });
   }
+  mkdirSync(PREVIEW_ROOT, { recursive: true });
+  writeFileSync(join(PREVIEW_ROOT, SENTINEL_FILE), `pid=${process.pid}\n`);
   const dataDir = join(PREVIEW_ROOT, "data");
   const homeDir = join(PREVIEW_ROOT, "home");
   const profileDir = join(PREVIEW_ROOT, "profile");

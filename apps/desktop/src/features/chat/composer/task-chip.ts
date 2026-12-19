@@ -10,6 +10,7 @@
  * 3. Deletable via Backspace at index 1 or the chip's remove button.
  * 4. Stripped cleanly from outgoing model text on submission.
  */
+import { rewriteIdeographicCommaTrigger } from "@pi-desktop/shared";
 import { createFileReference, isChipTokenChar, nextChipToken } from "./editor";
 import type { ComposerFileReference } from "./model";
 
@@ -275,4 +276,75 @@ export function canBackspaceLeadingTaskChip(
   const match = findLeadingTaskChip(value, references);
   if (!match || match.index !== 0) return null;
   return match;
+}
+
+/** True when `value` is empty or holds only the single leading task chip token. */
+export function isEmptyDraftOrOnlyTaskChip(
+  value: string,
+  references: readonly ComposerFileReference[],
+): boolean {
+  if (value === "") return true;
+  const match = findLeadingTaskChip(value, references);
+  return match !== null && match.index === 0 && value === match.token;
+}
+
+/**
+ * Rewrite Chinese IME ideographic comma `、` to `/` either at index 0 of an
+ * empty draft or immediately following a solitary leading task chip token.
+ */
+export function rewriteTaskAwareIdeographicCommaTrigger(
+  source: string,
+  references: readonly ComposerFileReference[],
+): string {
+  const match = findLeadingTaskChip(source, references);
+  if (match && match.index === 0) {
+    const afterChip = source.slice(match.token.length);
+    const rewrittenAfter = rewriteIdeographicCommaTrigger(afterChip);
+    return rewrittenAfter === afterChip ? source : match.token + rewrittenAfter;
+  }
+  return rewriteIdeographicCommaTrigger(source);
+}
+
+/**
+ * Deduplicate any extra `kind === "task"` chips (keeping at most one) and
+ * guarantee the surviving task chip stays anchored at index 0.
+ */
+export function normalizeAppliedTaskChips(
+  value: string,
+  references: readonly ComposerFileReference[],
+  cursor: number,
+): {
+  value: string;
+  references: ComposerFileReference[];
+  cursor: number;
+} {
+  let text = value;
+  let caret = Math.max(0, Math.min(cursor, text.length));
+  const kept: ComposerFileReference[] = [];
+  let seenTask = false;
+  for (const reference of references) {
+    if (reference.kind !== "task") {
+      kept.push(reference);
+      continue;
+    }
+    if (!seenTask && reference.token && text.includes(reference.token)) {
+      seenTask = true;
+      kept.push(reference);
+      continue;
+    }
+    if (reference.token) {
+      let idx = text.indexOf(reference.token);
+      while (idx !== -1) {
+        text = text.slice(0, idx) + text.slice(idx + reference.token.length);
+        if (caret > idx) caret = Math.max(idx, caret - reference.token.length);
+        idx = text.indexOf(reference.token);
+      }
+    }
+  }
+  const anchored = enforceLeadingTaskChipPosition(text, kept, caret);
+  return {
+    value: anchored.value,
+    references: kept,
+    cursor: anchored.cursor,
+  };
 }

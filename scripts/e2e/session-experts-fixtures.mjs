@@ -99,14 +99,15 @@ export function createE2EHarness(prefix = "pi-experts-suite-") {
 
   assertDesktopBuild(root);
   const { electronBinary } = resolveElectronBinary(root);
-  const fallbackHost = "/Users/lan/Project/opensource/PI-Desktop/target/debug/pi-desktop-host-core";
   const hostBin = (() => {
-    try {
-      return resolveHostBinary(root);
-    } catch (err) {
-      if (existsSync(fallbackHost)) return fallbackHost;
-      throw err;
+    const override = process.env.PI_DESKTOP_HOST_BIN?.trim();
+    if (override) {
+      if (!existsSync(override)) {
+        throw new Error(`PI_DESKTOP_HOST_BIN does not exist: ${override}`);
+      }
+      return override;
     }
+    return resolveHostBinary(root);
   })();
 
   function isolatedEnv(extra = {}) {
@@ -737,7 +738,7 @@ export function createSecOpsPluginFixture(targetDir, options = {}) {
         description: "Multi-version, multi-subagent security operations fixture plugin",
         author: "PI-Desktop",
         main: "main.js",
-        permissions: [],
+        permissions: ["agent.expert"],
         engines: { piDesktop: ">=0.25.0-beta.5" },
         activationEvents: ["onStartup"],
         contributes: {
@@ -1319,7 +1320,7 @@ export default {
         description: "Fixture plugin exercising 256-round soft guard, multi-round planDraft, and digest dedup",
         author: "PI-Desktop",
         main: "main.js",
-        permissions: [],
+        permissions: ["agent.expert"],
         engines: { piDesktop: ">=0.25.0-beta.5" },
         activationEvents: ["onStartup"],
         contributes: {

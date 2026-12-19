@@ -47,6 +47,7 @@ export type ComposerToolbarProps = {
   plusOpen: boolean;
   setPlusOpen: Dispatch<SetStateAction<boolean>>;
   activeTaskKind: ComposerTaskKind | null;
+  sessionTaskKind?: ComposerTaskKind | null;
   onToggleTaskChip: (taskKind: ComposerTaskKind) => void;
   modeOpen: boolean;
   setModeOpen: Dispatch<SetStateAction<boolean>>;
@@ -99,6 +100,7 @@ export function ComposerToolbar({
   plusOpen,
   setPlusOpen,
   activeTaskKind,
+  sessionTaskKind,
   onToggleTaskChip,
   modeOpen,
   setModeOpen,
@@ -148,10 +150,12 @@ export function ComposerToolbar({
           controlsBlocked={controlsBlocked}
           attachmentsAllowed={attachmentsAllowed}
           pasting={pasting}
+          runActive={runActive}
           sessionId={workSessionId}
           projectPath={projectPath}
           remoteWorkspace={remoteWorkspace}
           activeTaskKind={activeTaskKind}
+          sessionTaskKind={sessionTaskKind}
           onCloseOtherMenus={() => {
             modelMenu.setOpen(false);
             setModeOpen(false);

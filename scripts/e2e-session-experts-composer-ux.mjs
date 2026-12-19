@@ -323,7 +323,7 @@ function createChineseLabelExpertPlugin(targetDir) {
         main: "main.js",
         engines: { piDesktop: ">=0.1.0" },
         activationEvents: ["onStartup"],
-        permissions: ["agent.prompt.inject"],
+        permissions: ["agent.expert"],
         contributes: {
           experts: [
             {

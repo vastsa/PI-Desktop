@@ -9,12 +9,8 @@ import {
   type SetStateAction,
 } from "react";
 import type { TFunction } from "i18next";
-import {
-  rewriteIdeographicCommaTrigger,
-} from "@pi-desktop/shared";
+import { rewriteIdeographicCommaTrigger } from "@pi-desktop/shared";
 import { useAppStore } from "../../../../stores/app-store";
-import { sessionAllows } from "../../../../lib/remote-session-safety";
-import { api } from "../../../../lib/api";
 import type { ComposerDraftSnapshot } from "../../../../lib/composer-smart-stop";
 import {
   HOME_DRAFT_KEY,
@@ -35,8 +31,6 @@ import {
 import {
   editorSelectionRange,
   createFileReference,
-  isEditableTextReference,
-  isPersistedScratchReference,
   isPluginMark,
   nextChipToken,
   paintEditorValue,
@@ -46,12 +40,22 @@ import {
   tailBreakFragment,
   type ComposerFileReference,
 } from "../editor";
+import {
+  editorTextAndCaret,
+  expandEditableTextChip,
+  pruneWorkspaceReferences,
+} from "../draft-workspace";
 import type { ComposerPrefill } from "../model";
 import { useComposerImagePreview, type ComposerImagePreviewController } from "./useComposerImagePreview";
 
 import { attachImageTokens } from "../image-attachments";
 import { detachDirectoryTokens } from "../directory-attachments";
-import { normalizeDraftTaskChipInput } from "../task-chip";
+import {
+  isEmptyDraftOrOnlyTaskChip,
+  normalizeAppliedTaskChips,
+  normalizeDraftTaskChipInput,
+  rewriteTaskAwareIdeographicCommaTrigger,
+} from "../task-chip";
 
 function restoreDraftAttachments(text: string, references: ComposerFileReference[]) {
   const draft = detachDirectoryTokens(text, references);
@@ -190,7 +194,10 @@ export function useComposerDraft({
   const compositionRef = useRef<{ draftKey: string; empty: boolean } | null>(null);
   const setComposing = (next: boolean) => {
     if (next) {
-      compositionRef.current = { draftKey: draftKeyRef.current, empty: valueRef.current === "" };
+      compositionRef.current = {
+        draftKey: draftKeyRef.current,
+        empty: isEmptyDraftOrOnlyTaskChip(valueRef.current, fileReferencesRef.current),
+      };
     }
     setComposingState(next);
   };
@@ -219,8 +226,12 @@ export function useComposerDraft({
     fileReferencesRef.current = next;
     setFileReferences(next);
   };
-  const activeFileReferences = fileReferences.filter(
-    (fileReference) => fileReference.sessionId === referenceSessionId,
+  const activeFileReferences = useMemo(
+    () =>
+      fileReferences.filter(
+        (fileReference) => fileReference.sessionId === referenceSessionId,
+      ),
+    [fileReferences, referenceSessionId],
   );
   const referenceByToken = useMemo(() => {
     const map = new Map<string, ComposerFileReference>();
@@ -400,15 +411,23 @@ export function useComposerDraft({
 
   /** Commit a native contenteditable input while preserving IME correction. */
   const handleInput = (source: string, caret: number, composingInput = false): string => {
+    const taskChipOnly =
+      valueRef.current !== "" &&
+      isEmptyDraftOrOnlyTaskChip(valueRef.current, fileReferencesRef.current);
     if (composingInput && compositionRef.current?.draftKey !== draftKeyRef.current) {
-      compositionRef.current = { draftKey: draftKeyRef.current, empty: valueRef.current === "" };
+      compositionRef.current = {
+        draftKey: draftKeyRef.current,
+        empty: valueRef.current === "" || taskChipOnly,
+      };
     }
     // Pre-edit updates already change valueRef; retain whether this composition began empty.
     const startedEmpty =
       compositionRef.current?.draftKey === draftKeyRef.current && compositionRef.current.empty;
     const rewritten =
-      !composingInput && (valueRef.current === "" || startedEmpty)
-        ? rewriteIdeographicCommaTrigger(source)
+      !composingInput && (valueRef.current === "" || taskChipOnly || startedEmpty)
+        ? valueRef.current === ""
+          ? rewriteIdeographicCommaTrigger(source)
+          : rewriteTaskAwareIdeographicCommaTrigger(source, fileReferencesRef.current)
         : source;
     if (!composingInput) compositionRef.current = null;
     const normalized = !composingInput
@@ -571,46 +590,16 @@ export function useComposerDraft({
     if (previousWorkspacePathRef.current === workspacePath) return;
     compositionRef.current = null;
     previousWorkspacePathRef.current = workspacePath;
-    const current = fileReferencesRef.current;
-    // Only workspace-relative file references belong to the previous project.
-    const survives = (fileReference: ComposerFileReference) =>
-      Boolean(fileReference.plugin) ||
-      fileReference.kind === "session" ||
-      fileReference.kind === "agent" ||
-      fileReference.kind === "skill" ||
-      fileReference.kind === "task" ||
-      isPersistedScratchReference(fileReference.path);
-    const kept = current.filter(survives);
-    if (kept.length === current.length) return;
+    const { source, caret } = editorTextAndCaret(ref.current, valueRef.current);
+    const pruned = pruneWorkspaceReferences(fileReferencesRef.current, source, caret);
+    if (!pruned) return;
     markComposerDraftEdited(draftKeyRef.current);
-    const droppedTokens = new Set(
-      current
-        .filter((fileReference) => !survives(fileReference))
-        .flatMap((fileReference) =>
-          fileReference.token ? [fileReference.token] : [],
-        ),
-    );
-    if (droppedTokens.size > 0) {
-      const element = ref.current;
-      const source = element ? readEditorValue(element) : valueRef.current;
-      const caret = element ? editorSelectionRange(element).start : source.length;
-      let nextValue = "";
-      let nextCaret = caret;
-      let index = 0;
-      for (const char of Array.from(source)) {
-        if (droppedTokens.has(char)) {
-          if (index < caret) nextCaret -= char.length;
-        } else {
-          nextValue += char;
-        }
-        index += char.length;
-      }
-      const nextIndex = Math.max(0, Math.min(nextCaret, nextValue.length));
-      pendingEditorCaretRef.current = nextIndex;
-      setValue(nextValue);
-      setCursor(nextIndex);
+    if (pruned.nextValue !== undefined && pruned.nextCaret !== undefined) {
+      pendingEditorCaretRef.current = pruned.nextCaret;
+      setValue(pruned.nextValue);
+      setCursor(pruned.nextCaret);
     }
-    setFileReferences(kept);
+    setFileReferences(pruned.kept);
   }, [workspacePath]);
 
   useEffect(() => {
@@ -659,8 +648,10 @@ export function useComposerDraft({
   ) => {
     compositionRef.current = null;
     const entered = restoreDraftAttachments(nextText, nextReferences);
-    nextText = entered.text;
-    nextReferences = entered.references;
+    const taskNormalized = normalizeAppliedTaskChips(entered.text, entered.references, caret);
+    nextText = taskNormalized.value;
+    nextReferences = taskNormalized.references;
+    caret = taskNormalized.cursor;
     markComposerDraftEdited(draftKeyRef.current);
     editorValueRef.current = null;
     lastCaretRef.current = caret;
@@ -682,56 +673,18 @@ export function useComposerDraft({
     });
   };
 
-  const expandTextReference = async (token: string) => {
-    if (inputBlocked) return;
-    const reference = referenceByTokenRef.current.get(token);
-    const editor = ref.current;
-    if (!reference || !isEditableTextReference(reference) || !editor) return;
-    if (!readEditorValue(editor).includes(token)) return;
-    const sourceSessionId = reference.sessionId;
-    try {
-      const state = useAppStore.getState();
-      if (!sessionAllows(state.sessions.find((item) => item.id === sourceSessionId), "canAttach")) return;
-      const result = await api.fsRead(reference.path, reference.mimeType, sourceSessionId);
-      if (result.kind !== "text" || result.content === undefined) {
-        const message =
-          result.kind === "tooLarge"
-            ? t("panel.files.tooLarge")
-            : result.kind === "binary"
-              ? t("panel.files.binary")
-              : t("panel.files.error");
-        useAppStore.getState().showToast(message, { variant: "error" });
-        return;
-      }
-      const liveEditor = ref.current;
-      const liveReference = referenceByTokenRef.current.get(token);
-      if (
-        !liveEditor ||
-        (useAppStore.getState().activeSessionId ?? "") !== sourceSessionId ||
-        !liveReference ||
-        liveReference.sessionId !== sourceSessionId ||
-        liveReference.path !== reference.path
-      ) {
-        return;
-      }
-      const source = readEditorValue(liveEditor);
-      const index = source.indexOf(token);
-      if (index === -1) return;
-      const nextText =
-        source.slice(0, index) + result.content + source.slice(index + token.length);
-      const nextReferences = fileReferencesRef.current.filter(
-        (fileReference) => fileReference.token !== token,
-      );
-      invalidateComposerTransforms();
-      applyEditorDraft(nextText, nextReferences, index + result.content.length);
-    } catch (error) {
-      useAppStore.getState().showToast(
-        error instanceof Error ? error.message : String(error),
-        { variant: "error" },
-      );
-    }
+  expandTextReferenceRef.current = (token: string) => {
+    void expandEditableTextChip({
+      token,
+      inputBlocked,
+      editorRef: ref,
+      referenceByTokenRef,
+      fileReferencesRef,
+      t,
+      invalidateComposerTransforms,
+      applyEditorDraft,
+    });
   };
-  expandTextReferenceRef.current = expandTextReference;
 
   const snapshotReferences = (sourceSessionId: string) =>
     fileReferencesRef.current
@@ -773,13 +726,29 @@ export function useComposerDraft({
   };
 
   const restoreDraftForKey = (key: string, snapshot: ComposerDraftSnapshot) => {
-    const currentActiveSessionId = useAppStore.getState().activeSessionId;
+    const state = useAppStore.getState();
+    const currentActiveSessionId = state.activeSessionId;
     const currentKey = draftKeyForSession(currentActiveSessionId);
+    if (
+      key === HOME_DRAFT_KEY &&
+      currentActiveSessionId &&
+      (state.sessions.find((s) => s.id === currentActiveSessionId)?.messageCount ?? 0) === 0
+    ) {
+      key = currentKey;
+    }
     if (currentKey !== key) {
       const cached = readComposerDraft(key);
       if (!cached?.text && !cached?.fileReferences.length) {
         markComposerDraftEdited(key);
         writeComposerDraft(key, snapshot);
+      }
+      return;
+    }
+    if (draftKeyRef.current !== key) {
+      const cached = readComposerDraft(key);
+      if (!cached?.text && !cached?.fileReferences.length) {
+        markComposerDraftEdited(key);
+        writeComposerDraft(key, snapshot, workspacePathRef.current);
       }
       return;
     }
@@ -791,6 +760,10 @@ export function useComposerDraft({
       createFileReferenceFromSnapshot(fileReference, sessionId),
     );
     const restored = restoreDraftAttachments(snapshot.text, restoredReferences);
+    writeComposerDraft(key, { text: restored.text, fileReferences: restored.references.map(draftFileReference) }, workspacePathRef.current);
+    editorValueRef.current = null;
+    pendingEditorCaretRef.current = restored.text.length;
+    valueRef.current = restored.text;
     setValue(restored.text);
     setFileReferences((current) => [
       ...current.filter((fileReference) => fileReference.sessionId !== sessionId),

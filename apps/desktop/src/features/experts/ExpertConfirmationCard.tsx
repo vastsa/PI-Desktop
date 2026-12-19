@@ -10,13 +10,27 @@
  */
 import { useState } from "react";
 import type { TFunction } from "i18next";
-import type { ExpertConfirmationRequest } from "@pi-desktop/shared";
+import {
+  EXPERT_REVISION_LOOP_GUARD_THRESHOLD,
+  type ExpertConfirmationRequest,
+} from "@pi-desktop/shared";
 import { Badge, Button, Panel, Textarea } from "../../components/ui";
 import { IconFileText } from "../../components/icons";
 import { useAppStore } from "../../stores/app-store";
 import { preferredFileWorkPanelTab } from "../../lib/work-panel-tabs";
 import { expertsApi } from "./experts-api";
 import { useExpertsStore } from "./experts-store";
+
+function loopGuardRevisionCount(confirmation: ExpertConfirmationRequest): number {
+  const match =
+    confirmation.title.match(/\((\d+)/) ??
+    confirmation.summary.match(/\*\*(\d+)\*\*/) ??
+    confirmation.summary.match(/\b(\d+)\b/);
+  const parsed = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(parsed) && parsed > 0
+    ? parsed
+    : EXPERT_REVISION_LOOP_GUARD_THRESHOLD;
+}
 
 export function ExpertConfirmationCard({
   t,
@@ -27,14 +41,33 @@ export function ExpertConfirmationCard({
 }) {
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const showToast = useAppStore((s) => s.showToast);
-  const pluginViews = useAppStore((s) => s.pluginViews);
-  const openWorkPanelTabForSession = useAppStore((s) => s.openWorkPanelTabForSession);
-  const markConfirmationResolved = useExpertsStore((s) => s.markConfirmationResolved);
 
   const isPending = confirmation.status === "pending";
   const isInterrupted = confirmation.status === "interrupted";
+  const isLoopGuard = confirmation.kind === "revision_loop_guard";
   const allowNote = confirmation.actions.some((a) => a.allowNote === true);
+
+  const expertName = confirmation.expertLabel || confirmation.expertId;
+  const expertVersion = confirmation.expertVersion?.trim();
+  const badgeLabel = isLoopGuard
+    ? t("experts.loopGuardBadge")
+    : expertVersion
+      ? `${expertName} v${expertVersion}`
+      : expertName;
+  const displayTitle = isLoopGuard ? t("experts.loopGuardTitle") : confirmation.title;
+  const displaySummary = isLoopGuard
+    ? t("experts.loopGuardSummary", {
+        checkId: confirmation.checkId,
+        count: loopGuardRevisionCount(confirmation),
+      })
+    : confirmation.summary;
+
+  const actionLabel = (action: ExpertConfirmationRequest["actions"][number]) => {
+    if (!isLoopGuard) return action.label;
+    if (action.id === "continue") return t("experts.loopGuardContinue");
+    if (action.id === "stop") return t("experts.loopGuardStop");
+    return action.label;
+  };
 
   const handleAction = async (actionId: string) => {
     if (!isPending || submitting) return;
@@ -46,15 +79,19 @@ export function ExpertConfirmationCard({
         actionId,
         ...(note.trim() ? { note: note.trim() } : {}),
       });
-      markConfirmationResolved(
-        confirmation.sessionId,
-        confirmation.confirmationId,
-        "resolved",
-        actionId,
-        note.trim() || undefined,
-      );
+      useExpertsStore
+        .getState()
+        .markConfirmationResolved(
+          confirmation.sessionId,
+          confirmation.confirmationId,
+          "resolved",
+          actionId,
+          note.trim() || undefined,
+        );
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+      useAppStore
+        .getState()
+        .showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
     } finally {
       setSubmitting(false);
     }
@@ -62,16 +99,23 @@ export function ExpertConfirmationCard({
 
   const openPreview = () => {
     if (!confirmation.previewFilePath) return;
+    const { openWorkPanelTabForSession, pluginViews } = useAppStore.getState();
     openWorkPanelTabForSession(
       confirmation.sessionId,
       preferredFileWorkPanelTab(confirmation.previewFilePath, pluginViews),
     );
   };
 
+  const dismissInterrupted = () => {
+    useExpertsStore
+      .getState()
+      .dismissInterruptedConfirmation(confirmation.sessionId, confirmation.confirmationId);
+  };
+
   return (
     <div
       role="region"
-      aria-label={confirmation.title}
+      aria-label={displayTitle}
       data-testid="expert-confirmation-card"
       data-status={confirmation.status}
       data-kind={confirmation.kind}
@@ -81,19 +125,25 @@ export function ExpertConfirmationCard({
       >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 font-medium">
-          <Badge tone={confirmation.kind === "revision_loop_guard" ? "warning" : "neutral"}>
-            {confirmation.kind === "revision_loop_guard"
-              ? t("experts.loopGuardBadge")
-              : `${confirmation.expertLabel || confirmation.expertId} v${confirmation.expertVersion}`}
-          </Badge>
-          <span>{confirmation.title}</span>
+          <Badge tone={isLoopGuard ? "warning" : "neutral"}>{badgeLabel}</Badge>
+          <span>{displayTitle}</span>
         </div>
         {isInterrupted ? (
-          <Badge tone="neutral">{t("experts.confirmationInterrupted")}</Badge>
+          <div className="flex items-center gap-2">
+            <Badge tone="neutral">{t("experts.confirmationInterrupted")}</Badge>
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="expert-confirmation-dismiss"
+              onClick={dismissInterrupted}
+            >
+              {t("experts.dismissInterrupted")}
+            </Button>
+          </div>
         ) : null}
       </div>
 
-      <div className="whitespace-pre-wrap text-xs opacity-90">{confirmation.summary}</div>
+      <div className="whitespace-pre-wrap text-xs opacity-90">{displaySummary}</div>
 
       {confirmation.previewFilePath ? (
         <div>
@@ -127,7 +177,7 @@ export function ExpertConfirmationCard({
               data-action-id={action.id}
               onClick={() => void handleAction(action.id)}
             >
-              {action.label}
+              {actionLabel(action)}
             </Button>
           ))}
         </div>

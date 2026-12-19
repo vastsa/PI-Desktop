@@ -514,6 +514,10 @@ export function createEventsSlice({
         void flushPendingSessionConfiguration(envelope.sessionId);
       }
 
+      if (event.type === "agent_start" || event.type === "turn_start") {
+        useExpertsStore.getState().clearInterruptedForSession(envelope.sessionId);
+      }
+
       if (envelope.sessionId !== get().activeSessionId) {
         runtime.cacheBackgroundTranscriptEvent(envelope);
         if (event.type === "tool_end") {
