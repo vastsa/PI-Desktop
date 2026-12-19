@@ -456,3 +456,4 @@ git history.
 | task-thinking-override | [Per-delegation thinking override on Task](task-thinking-override.md) | Accepted |
 | ci-review-git-objects | [Read pinned Git objects during automated PR inspection](ci-review-git-objects.md) | Accepted |
 | global-context-strategies | [One global context strategy, host-owned correctness](global-context-strategies.md) | Implemented candidate |
+| session-experts-and-task-slots | [Session Experts, Orthogonal Base Modes, and Exclusive Host Task Slots](session-experts-and-task-slots.md) | Accepted (#3008) |
