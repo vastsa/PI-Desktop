@@ -16,8 +16,8 @@ export function startExpertsSync(): () => void {
     const active = app.sessions.find((s) => s.id === sessionId);
     if (active?.expert) {
       void experts.refreshSessionExpert(active.id, active.expert);
+      void experts.refreshConfirmations(sessionId);
     }
-    void experts.refreshConfirmations(sessionId);
   };
 
   const refreshAll = () => {

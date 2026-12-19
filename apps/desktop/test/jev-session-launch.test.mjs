@@ -242,7 +242,8 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
     ptcSnapshot = undefined;
     const builtin = await launchSaved();
     assert.equal(builtin.codemodeEnabled, true);
-    assert.deepEqual(privateSkills(builtin), ["mode:ptc/visible"]);
+    // Epoch 2 (D4) retires ~/.pi/modes/ builtin overrides; only persisted legacy modeSnapshots carry mode-private skills.
+    assert.deepEqual(privateSkills(builtin), []);
 
     failJevSecretRead = true;
     const unavailable = await launch("agent", true);

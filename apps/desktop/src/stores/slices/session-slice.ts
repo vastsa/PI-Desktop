@@ -633,8 +633,11 @@ export function createSessionSlice({
         void get().restorePendingPlan(id);
         void get().restorePendingInteractive(id);
         const selected = get().sessions.find((session) => session.id === id);
-        void useExpertsStore.getState().refreshSessionExpert(id, selected?.expert ?? detail.session?.expert);
-        void useExpertsStore.getState().refreshConfirmations(id);
+        const boundExpert = selected?.expert ?? detail.session?.expert;
+        void useExpertsStore.getState().refreshSessionExpert(id, boundExpert);
+        if (boundExpert) {
+          void useExpertsStore.getState().refreshConfirmations(id);
+        }
         if (
           selected &&
           sessionAllows(selected, "canConfigureModel") &&
