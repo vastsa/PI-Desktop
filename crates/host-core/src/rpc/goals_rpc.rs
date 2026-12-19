@@ -80,6 +80,16 @@ pub(super) async fn handle(
         }
         "goals.start" => {
             let p: session_goals::StartParams = parse(params)?;
+            if matches!(
+                crate::task_slot::read_slot(st.db.conn(), &p.session_id),
+                Ok(crate::session_experts::SessionTaskSlot::Plan { .. })
+            ) {
+                return Err(rpc_err(
+                    1009,
+                    "TASK_SLOT_OCCUPIED: exit or finish the active Plan before starting a Goal",
+                    "TASK_SLOT_OCCUPIED",
+                ));
+            }
             let goal = session_goals::start_goal(
                 &st.db,
                 &p.session_id,
@@ -88,6 +98,7 @@ pub(super) async fn handle(
                 p.budget.unwrap_or_default(),
             )
             .map_err(error)?;
+            let _ = crate::task_slot::sync_goal_phase(&st.db, &goal.session_id, "active");
             let announce = Announce {
                 session_id: goal.session_id.clone(),
                 goal: Some(goal.clone()),
@@ -123,6 +134,11 @@ pub(super) async fn handle(
             )
             .map_err(error)?;
             changed_run = change.changed_run;
+            let _ = crate::task_slot::sync_goal_phase(
+                &st.db,
+                &change.goal.session_id,
+                change.goal.status.as_str(),
+            );
             let announce = Announce {
                 session_id: change.goal.session_id.clone(),
                 goal: Some(change.goal.clone()),
@@ -136,6 +152,7 @@ pub(super) async fn handle(
             let p: session_goals::SessionParams = parse(params)?;
             let (_, run) =
                 session_goals::clear_goal_and_run(&st.db, &p.session_id).map_err(error)?;
+            let _ = crate::task_slot::sync_goal_phase(&st.db, &p.session_id, "terminated");
             changed_run = run;
             let announce = Announce {
                 session_id: p.session_id,
@@ -146,6 +163,8 @@ pub(super) async fn handle(
         "goals.checkpoint" => {
             let p: session_goals::CheckpointParams = parse(params)?;
             let checkpoint = session_goals::checkpoint_goal(&st.db, p).map_err(error)?;
+            let _ =
+                crate::task_slot::sync_goal_phase(&st.db, &checkpoint.goal.session_id, "paused");
             let announce = Announce {
                 session_id: checkpoint.goal.session_id.clone(),
                 goal: Some(checkpoint.goal.clone()),

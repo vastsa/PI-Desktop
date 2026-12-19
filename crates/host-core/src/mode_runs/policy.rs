@@ -88,6 +88,9 @@ fn resolve(
     mode: &str,
     hash: Option<&str>,
 ) -> Result<ToolPolicy> {
+    if crate::task_slot::is_plan_active_conn(conn, session_id) {
+        return Ok(ToolPolicy::Contract);
+    }
     if let Some(run) = repository::open_run(conn, session_id)? {
         if run.mode_id == mode {
             let snapshot = snapshot::require(conn, &run.snapshot_hash)?;

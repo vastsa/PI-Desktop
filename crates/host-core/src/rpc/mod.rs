@@ -4,6 +4,7 @@ mod browser_keychain_rpc;
 mod computer_rpc;
 mod config_sync_rpc;
 mod context_strategy;
+mod experts_rpc;
 mod file_batches;
 mod gen_ui;
 mod goals_rpc;
@@ -1995,6 +1996,10 @@ async fn handle_request(
         return modes_rpc::handle(state, &tx, method, params).await;
     }
 
+    if method.starts_with("experts.") || method.starts_with("task.") {
+        return experts_rpc::handle(state, &tx, method, params).await;
+    }
+
     match method {
         "visualizations.readFragment" => gen_ui::read_fragment(state, params).await,
         "tools.remoteComplete" | "tools.workspaceExecute" | "tools.workspaceAbort" => {
@@ -2762,7 +2767,11 @@ async fn handle_request(
             } else {
                 None
             };
-            let session = sessions::create_session_with_mode_snapshot(
+            let project_path_str = params.get("projectPath").and_then(|v| v.as_str());
+            let expert_binding =
+                crate::session_experts::parse_expert_binding_param(&params, project_path_str)
+                    .map_err(experts_rpc::map_err)?;
+            let mut session = sessions::create_session_with_mode_snapshot(
                 &st.db,
                 sessions::SessionCreateOptions {
                     title: params
@@ -2781,10 +2790,7 @@ async fn handle_request(
                         .get("modelId")
                         .and_then(|v| v.as_str())
                         .map(str::to_string),
-                    project_path: params
-                        .get("projectPath")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string),
+                    project_path: project_path_str.map(str::to_string),
                     thinking_level,
                     permission_mode,
                     fast_mode,
@@ -2792,6 +2798,12 @@ async fn handle_request(
                 params.get("modeSnapshot"),
             )
             .map_err(modes_rpc::error)?;
+            crate::session_experts::bind_created_session(
+                &st.db,
+                &mut session,
+                expert_binding.as_ref(),
+            )
+            .map_err(experts_rpc::map_err)?;
             let Some(project) = isolated_project else {
                 let session = remote_tools::decorate_session(
                     &st.db,
@@ -2856,6 +2868,8 @@ async fn handle_request(
                 ),
             };
             let st = state.lock().await;
+            crate::session_experts::ensure_move_project_allowed(&st.db, session_id, project_path)
+                .map_err(experts_rpc::map_err)?;
             // An isolated session's worktree belongs to its project's repository.
             let isolated = crate::session_worktrees::registry::for_owner(&st.db, session_id, None)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
@@ -3817,6 +3831,9 @@ async fn handle_request(
             let action = params.get("action").and_then(|v| v.as_str()).unwrap_or("");
             let version = params.get("version").and_then(|v| v.as_i64());
             let target = params.get("targetPermissionMode").and_then(|v| v.as_str());
+            let ack_sha = params
+                .get("acknowledgeModifiedSha256")
+                .and_then(|v| v.as_str());
             let resolution = {
                 let guard = state.lock().await;
                 let st = &*guard;
@@ -3826,7 +3843,7 @@ async fn handle_request(
                     None
                 };
                 st.plans
-                    .resolve(
+                    .resolve_with_ack(
                         &st.db,
                         crate::plans::PlanResolveParams {
                             workspace_root: workspace.as_deref(),
@@ -3838,9 +3855,13 @@ async fn handle_request(
                             action,
                             target_permission_mode: target,
                         },
+                        ack_sha,
                     )
                     .map_err(plan_rpc_err)?
             };
+            if let Some(resp) = experts_rpc::plan_file_modified_response(&resolution) {
+                return Ok(resp);
+            }
             let state_name = if resolution.status == plans::STATUS_APPROVED {
                 "inactive"
             } else {

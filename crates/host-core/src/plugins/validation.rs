@@ -3,6 +3,7 @@ mod composer_transforms;
 mod context_cards;
 mod context_strategies;
 mod contribution_ids;
+mod experts;
 mod global_shortcuts;
 mod launcher_triggers;
 mod model_context;
@@ -633,7 +634,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
             }
         }
     }
-
+    experts::validate(root, manifest, map)?;
     Ok(())
 }
 

@@ -258,7 +258,7 @@ fn reject_has_no_side_effects_and_allows_new_turn_submission() {
     let manager = PlanManager;
     let proposal = submit(&manager, &db, &root, "call-1");
     let first_artifact_path = proposal.artifact.as_ref().unwrap().relative_path.clone();
-    let first_artifact_bytes = fs::read(root.join(&first_artifact_path)).unwrap();
+    let _first_artifact_bytes = fs::read(root.join(&first_artifact_path)).unwrap();
     let before = sessions::get_session(&db, &proposal.session_id)
         .unwrap()
         .unwrap()
@@ -311,13 +311,13 @@ fn reject_has_no_side_effects_and_allows_new_turn_submission() {
     assert_ne!(revised.id, proposal.id);
     assert_eq!(revised.status, STATUS_PENDING);
     assert_eq!(revised.turn_id, next_turn);
-    assert_ne!(
+    assert_eq!(
         revised.artifact.as_ref().unwrap().relative_path,
         first_artifact_path
     );
     assert_eq!(
-        fs::read(root.join(&first_artifact_path)).unwrap(),
-        first_artifact_bytes
+        fs::read_to_string(root.join(&first_artifact_path)).unwrap(),
+        "# Plan\n- revise"
     );
     assert_eq!(
         manager
@@ -884,6 +884,60 @@ fn entering_goal_mode_writes_the_goal_mode_and_kind() {
             .unwrap_err()
             .to_string(),
         "PLAN_INVALID_ARGUMENT"
+    );
+}
+
+#[test]
+fn mutable_plan_detects_disk_edit_and_requires_ack() {
+    let (dir, db) = test_db();
+    let root = dir.path().join("workspace");
+    fs::create_dir_all(&root).unwrap();
+    let manager = PlanManager;
+    let proposal = submit(&manager, &db, &root, "call-edit");
+    let rel_path = proposal.artifact.as_ref().unwrap().relative_path.clone();
+    fs::write(root.join(&rel_path), "# Plan\n- edited on disk by user\n").unwrap();
+
+    let first = manager
+        .resolve_with_ack(
+            &db,
+            PlanResolveParams {
+                workspace_root: Some(&root),
+                proposal_id: &proposal.id,
+                session_id: &proposal.session_id,
+                turn_id: &proposal.turn_id,
+                tool_call_id: &proposal.tool_call_id,
+                version: Some(proposal.version),
+                action: "approve",
+                target_permission_mode: Some("accept-edits"),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(first.status, "file_modified");
+    let modified = first.file_modified.expect("expected file_modified detail");
+    assert_eq!(modified.relative_path, rel_path);
+    assert!(modified.current_markdown.contains("edited on disk by user"));
+
+    let approved = manager
+        .resolve_with_ack(
+            &db,
+            PlanResolveParams {
+                workspace_root: Some(&root),
+                proposal_id: &proposal.id,
+                session_id: &proposal.session_id,
+                turn_id: &proposal.turn_id,
+                tool_call_id: &proposal.tool_call_id,
+                version: Some(proposal.version),
+                action: "approve",
+                target_permission_mode: Some("accept-edits"),
+            },
+            Some(&modified.current_sha256),
+        )
+        .unwrap();
+    assert_eq!(approved.status, STATUS_APPROVED);
+    assert_eq!(
+        approved.proposal.artifact.as_ref().unwrap().sha256,
+        modified.current_sha256
     );
 }
 

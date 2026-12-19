@@ -196,7 +196,7 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(sessions, vec![("kept-session".into(), "goal".into())]);
+        assert_eq!(sessions, vec![("kept-session".into(), "agent".into())]);
         let turns: i64 = db
             .conn()
             .query_row("SELECT COUNT(*) FROM turns", [], |row| row.get(0))
@@ -432,7 +432,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (objective.as_str(), status.as_str(), turns),
-            ("Ship it", "active", 0)
+            ("Ship it", "abandoned", 0)
         );
 
         // A second open with all columns present is a no-op.

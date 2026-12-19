@@ -132,16 +132,11 @@ fn validate_thinking_level(level: &str) -> Result<()> {
 
 /// Wire format is unchanged from v1: RFC3339 timestamps, `projectPath`
 /// resolved from the projects table, flat tool fields on messages. Storage is
-/// schema v7 (D119): transcript content lives in per-session JSONL files and
-/// SQLite keeps session metadata plus per-message index rows (`seq`, `text`
-/// for FTS, promoted filter columns).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     pub id: String,
     pub title: String,
-    /// Number of messages in the current canonical transcript. This is the
-    /// current value of the session's last_seq allocator after rewrites.
     #[serde(default)]
     pub message_count: i64,
     pub project_path: Option<String>,
@@ -152,23 +147,22 @@ pub struct SessionSummary {
     pub thinking_level: String,
     #[serde(default = "default_permission_mode")]
     pub permission_mode: String,
-    /// The `/fast` switch for this session's main turns (ADR 0334). Requests
-    /// use the priority tier only when the model binding also allows it.
     #[serde(default)]
     pub fast_mode: bool,
     pub updated_at: String,
     pub created_at: String,
-    /// True when this session is the transcript owned by a scheduled-task run.
-    /// Automation transcripts are entered from the Scheduled page, so the
-    /// sidebar and session search hide them (issue #1291). The value is derived
-    /// from `task_runs.session_id` on read; no session column stores it, and
-    /// deleting the task frees its sessions back into the ordinary lists.
     #[serde(default)]
     pub scheduled_run: bool,
-    /// The session's isolated worktree (ADR 0329); absent for every other
-    /// session. Filled in by the list and single-summary reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<crate::session_worktrees::lifecycle::WorktreeSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expert: Option<crate::session_experts::SessionExpertBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<crate::session_experts::SessionTaskSlot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1379,24 +1373,22 @@ pub(crate) fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sess
         permission_mode: row.get(8)?,
         updated_at: ms_to_ts(row.get(9)?),
         created_at: ms_to_ts(row.get(10)?),
-        // Read by name: search and listing build their own column lists, so the
-        // alias keeps this mapper independent of any one query's column order.
         scheduled_run: row.get("scheduled_run")?,
         fast_mode: row.get("fast_mode")?,
         worktree: None,
+        epoch: None,
+        base_mode: None,
+        expert: None,
+        task: None,
     })
 }
 
-/// Attach isolated-worktree badges. Sessions without a worktree are untouched.
 fn attach_worktrees(db: &Database, summaries: &mut [SessionSummary]) -> Result<()> {
     let mut worktrees = crate::session_worktrees::lifecycle::summaries(db)?;
-    if worktrees.is_empty() {
-        return Ok(());
-    }
-    for summary in summaries {
+    for summary in summaries.iter_mut() {
         summary.worktree = worktrees.remove(&summary.id);
     }
-    Ok(())
+    crate::session_experts::attach_session_metadata(db, summaries)
 }
 
 // ---- sessions ---------------------------------------------------------------
@@ -1530,12 +1522,14 @@ pub fn create_session_with_mode_snapshot(
         Some(id) => db.project_path(id)?,
         None => None,
     };
+    let base_mode = crate::session_experts::normalize_base_mode(Some(&mode)).to_string();
     db.conn()
         .prepare_cached(
             "INSERT INTO sessions (
                 id, title, project_id, provider_id, model_id, mode, thinking_level,
-                permission_mode, title_source, fast_mode, created_at, updated_at, mode_snapshot_hash
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)",
+                permission_mode, title_source, fast_mode, created_at, updated_at,
+                mode_snapshot_hash, epoch, base_mode, task_kind
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, 2, ?13, 'none')",
         )?
         .execute(params![
             id,
@@ -1549,7 +1543,8 @@ pub fn create_session_with_mode_snapshot(
             title_source,
             fast_mode,
             now,
-            prepared.as_ref().and_then(|value| value.snapshot_hash())
+            prepared.as_ref().and_then(|value| value.snapshot_hash()),
+            base_mode,
         ])?;
     if let Some(transaction) = transaction {
         transaction.commit()?;
@@ -1567,10 +1562,12 @@ pub fn create_session_with_mode_snapshot(
         fast_mode,
         updated_at: ms_to_ts(now),
         created_at: ms_to_ts(now),
-        // The run row that owns this transcript is written after creation.
         scheduled_run: false,
-        // A new or forked session starts without a worktree (ADR 0329).
         worktree: None,
+        epoch: Some(2),
+        base_mode: Some(base_mode),
+        expert: None,
+        task: Some(crate::session_experts::SessionTaskSlot::None),
     })
 }
 
@@ -1949,10 +1946,12 @@ pub fn fork_session_through(
                 "INSERT INTO sessions (
                     id, title, project_id, provider_id, model_id, mode, thinking_level,
                     permission_mode, fast_mode, mode_snapshot_hash, source, pinned, last_seq,
-                    created_at, updated_at
+                    created_at, updated_at, epoch, base_mode,
+                    expert_plugin_id, expert_id, expert_bound_version, task_kind
                  )
-                 SELECT ?1, ?2, project_id, provider_id, model_id, mode, thinking_level,
-                        permission_mode, fast_mode, mode_snapshot_hash, NULL, 0, ?3, ?4, ?4
+                 SELECT ?1, ?2, project_id, provider_id, model_id, base_mode, thinking_level,
+                        permission_mode, fast_mode, mode_snapshot_hash, NULL, 0, ?3, ?4, ?4,
+                        2, base_mode, expert_plugin_id, expert_id, expert_bound_version, 'none'
                  FROM sessions WHERE id = ?5",
             )?
             .execute(params![id, title, records.len() as i64, now, source_id])?;
@@ -1969,9 +1968,15 @@ pub fn fork_session_through(
         transcripts::remove_session_files(db.data_dir(), &id);
         return Err(error);
     }
+    if let Err(error) = crate::session_experts::copy_state_for_fork(db.data_dir(), source_id, &id) {
+        let _ = delete_session(db, &id);
+        return Err(error);
+    }
     files.commit();
     visualization_files.commit();
-
+    let base_mode = source.summary.base_mode.clone().unwrap_or_else(|| {
+        crate::session_experts::normalize_base_mode(Some(&source.summary.mode)).to_string()
+    });
     let summary = SessionSummary {
         id,
         title,
@@ -1979,16 +1984,18 @@ pub fn fork_session_through(
         project_path: source.summary.project_path,
         model_id: source.summary.model_id,
         provider_id: source.summary.provider_id,
-        mode: source.summary.mode,
+        mode: base_mode.clone(),
         thinking_level: source.summary.thinking_level,
         permission_mode: source.summary.permission_mode,
         fast_mode: source.summary.fast_mode,
         updated_at: created_at.clone(),
         created_at,
-        // A fork is the user's own conversation, not the automation's transcript.
         scheduled_run: false,
-        // A new or forked session starts without a worktree (ADR 0329).
         worktree: None,
+        epoch: Some(2),
+        base_mode: Some(base_mode),
+        expert: source.summary.expert,
+        task: Some(crate::session_experts::SessionTaskSlot::None),
     };
     let messages = records.into_iter().map(record_to_ui).collect();
     Ok(ForkSessionResult::Created(Box::new(SessionDetail {
@@ -2126,8 +2133,7 @@ pub fn configure_session_with_mode_snapshot(
     if changed == 0 {
         return Ok(None);
     }
-    // Only the summary goes back; reading it through `get_session` parsed the
-    // whole transcript on every model, mode or permission switch.
+    crate::session_experts::sync_base_mode(db, id, &mode)?;
     session_summary(db, id)
 }
 
@@ -2137,9 +2143,8 @@ pub fn delete_session(db: &Database, id: &str) -> Result<bool> {
         .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
         .execute(params![id])?;
     if n > 0 {
-        // Here rather than in the RPC handler so every deletion path (UI,
-        // failed scheduled-run cleanup) also drops the transcript files.
         transcripts::remove_session_files(db.data_dir(), id);
+        crate::session_experts::remove_session_state(db.data_dir(), id);
     }
     Ok(n > 0)
 }
@@ -5512,10 +5517,13 @@ mod tests {
             mode: "agent".into(),
             thinking_level: "off".into(),
             permission_mode: "inherit".into(),
-            // Ownership is derived from `task_runs`, so an import is never one.
             scheduled_run: false,
             fast_mode: false,
             worktree: None,
+            epoch: None,
+            base_mode: None,
+            expert: None,
+            task: None,
             created_at: "2025-01-01T00:00:00Z".into(),
             updated_at: "2025-01-02T00:00:00Z".into(),
         };
@@ -5566,10 +5574,13 @@ mod tests {
             mode: "agent".into(),
             thinking_level: "off".into(),
             permission_mode: "inherit".into(),
-            // Ownership is derived from `task_runs`, so an import is never one.
             scheduled_run: false,
             fast_mode: false,
             worktree: None,
+            epoch: None,
+            base_mode: None,
+            expert: None,
+            task: None,
             created_at: "2025-01-01T00:00:00Z".into(),
             updated_at: "2025-01-01T00:00:00Z".into(),
         };
@@ -6847,10 +6858,13 @@ mod tests {
             mode: "agent".into(),
             thinking_level: "medium".into(),
             permission_mode: "inherit".into(),
-            // Ownership is derived from `task_runs`, so an import is never one.
             scheduled_run: false,
             fast_mode: false,
             worktree: None,
+            epoch: None,
+            base_mode: None,
+            expert: None,
+            task: None,
             created_at: "2025-01-01T00:00:00Z".into(),
             updated_at: "2025-01-01T00:00:00Z".into(),
         };
@@ -7284,7 +7298,11 @@ mod tests {
         assert_eq!(fork.summary.project_path, source.project_path);
         assert_eq!(fork.summary.provider_id.as_deref(), Some("provider-1"));
         assert_eq!(fork.summary.model_id.as_deref(), Some("model-1"));
-        assert_eq!(fork.summary.mode, "plan");
+        assert_eq!(fork.summary.mode, "agent");
+        assert_eq!(
+            fork.summary.task,
+            Some(crate::session_experts::SessionTaskSlot::None)
+        );
         assert_eq!(fork.summary.thinking_level, "high");
         assert_eq!(fork.summary.permission_mode, "auto");
         assert_eq!(fork.messages.len(), 2);
