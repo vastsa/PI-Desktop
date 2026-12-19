@@ -45,6 +45,8 @@ import {
   browserPluginTabForReveal,
   pluginWorkPanelTab,
 } from "../../lib/work-panel-tabs";
+import { newPluginViewOpenIntent } from "../../lib/plugin-view-open-request";
+import { requestToggleSessionContext, setContextWorkPanelMaximized } from "../chat/context/context-pane";
 import { useAppStore } from "../../stores/app-store";
 import { subscribeLanCatalogSync } from "../lan-webui/lan-catalog-sync";
 import { useSidebarTransition } from "./useSidebarTransition";
@@ -97,6 +99,11 @@ export function useAppShellRuntime() {
       ? (s.sessions.find((session) => session.id === s.activeSessionId)?.projectPath ?? null)
       : null,
   );
+  const activeSessionIsolatedWorktree = useAppStore((s) => {
+    if (!s.activeSessionId) return false;
+    const session = s.sessions.find((item) => item.id === s.activeSessionId);
+    return Boolean(session?.worktree && session.worktree.status !== "merged");
+  });
   const workPanelVisible = workPanelOpen;
 
   useEffect(() => {
@@ -248,6 +255,9 @@ export function useAppShellRuntime() {
   const [workPanelMaximized, setWorkPanelMaximized] = useState(false);
   const [workPanelExiting, setWorkPanelExiting] = useState(false);
   workPanelMaximizedRef.current = workPanelMaximized;
+  useLayoutEffect(() => {
+    setContextWorkPanelMaximized(workPanelMaximized);
+  }, [workPanelMaximized]);
   const workPanelReservationRequest = useRef(0);
   const workPanelExitGeneration = useRef(0);
   const workPanelExitClosing = useRef(false);
@@ -508,17 +518,18 @@ export function useAppShellRuntime() {
    * a slower invoke must never land after a newer one and restore a session the
    * user already left.
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeSessionSeq.current += 1;
     void api
       .setPluginActiveSession({
         sessionId: activeSessionId ?? null,
         projectPath: activeSessionProjectPath,
+        isolatedWorktree: activeSessionIsolatedWorktree,
         seq: activeSessionSeq.current,
         bootId: sessionPushBootId.current,
       })
       .catch(() => undefined);
-  }, [activeSessionId, activeSessionProjectPath]);
+  }, [activeSessionId, activeSessionProjectPath, activeSessionIsolatedWorktree]);
 
   useEffect(() => {
     const acknowledgeFocusedSession = () => {
@@ -762,7 +773,7 @@ export function useAppShellRuntime() {
     const offPluginViewReveal = api.onPluginViewReveal((event) => {
       useAppStore.getState().openWorkPanelTabForSession(event.sessionId, {
         ...pluginWorkPanelTab(event.pluginId, event.viewId),
-        ...(event.location ? { location: event.location } : {}),
+        ...(event.location ? { location: event.location, openRequest: newPluginViewOpenIntent() } : {}),
       });
     });
     // The renderer owns the composer; only it can answer a target probe or offer.
@@ -972,6 +983,11 @@ export function useAppShellRuntime() {
             }
             break;
           }
+          case "toggleSessionContext":
+            if (useAppStore.getState().page === "chat") {
+              requestToggleSessionContext();
+            }
+            break;
           case "abort":
             void abort().catch((error) => {
               showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
