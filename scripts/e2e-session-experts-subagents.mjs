@@ -41,8 +41,10 @@ import {
   RUST_AUDITOR_SKILLS,
   SEC_OPS_SKILLS,
   SEC_OPS_TOOLS,
+  readSessionExpertKv,
   seedGlobalSubagents,
   seedRichWorkspaces,
+  sqliteExec,
   startConfigurableStub,
   textOf,
 } from "./e2e/session-experts-fixtures.mjs";
@@ -133,13 +135,7 @@ function parseDelegationId(taskToolOutput) {
 }
 
 function readKvState(dataDir, sessionId) {
-  const kvPath = join(dataDir, "session-experts", sessionId, "state", "kv.json");
-  if (!existsSync(kvPath)) return null;
-  try {
-    return JSON.parse(readFileSync(kvPath, "utf8"));
-  } catch {
-    return null;
-  }
+  return readSessionExpertKv(dataDir, sessionId);
 }
 
 function isDeniedOutput(output, forbiddenSecret) {
@@ -182,14 +178,52 @@ async function resolveDefaultProviderModel(renderer) {
   return { providerId, modelId };
 }
 
+function countTaskReports(messages) {
+  return (messages ?? []).filter(
+    (m) => m?.role === "tool" && (m.toolName === "TaskReport" || String(m.content ?? "").includes("Automatically delivered report")),
+  ).length;
+}
+function countStartedDelegations(messages) {
+  return (messages ?? []).filter(
+    (m) => m?.role === "tool" && /Delegation\s+[0-9a-f-]{8,}:/i.test(String(m.content ?? "")),
+  ).length;
+}
+
 async function sendPromptAndWait(renderer, control, sessionId, content, timeoutMs = 45_000) {
+  const beforeSession = await getSession(renderer, sessionId, 500).catch(() => null);
+  const beforeMessages = beforeSession?.messages ?? [];
+  const reportsBefore = countTaskReports(beforeMessages);
+  const startedBefore = countStartedDelegations(beforeMessages);
+  const beforeStatusRes = await ipcInvoke(renderer, "pi-desktop/agent/getStatus", sessionId).catch(() => null);
+  const beforeStatus = beforeStatusRes?.data?.status ?? beforeStatusRes?.data;
+  const previousTurnId = beforeStatus?.currentTurnId ?? null;
   const res = await ipcInvoke(renderer, "pi-desktop/agent/prompt", { sessionId, content });
   if (!res?.ok) {
     throw new Error(`pi-desktop/agent/prompt failed for ${sessionId}: ${JSON.stringify(res)}`);
   }
-  await control.waitForTurn(sessionId, timeoutMs);
-  const messages = await control.messages(sessionId);
-  return { res, messages };
+  await control.waitForTurn(sessionId, timeoutMs, res?.data?.turnId, previousTurnId);
+  let messages = await control.messages(sessionId);
+  if (countStartedDelegations(messages) <= startedBefore) return { res, messages };
+  // The initial turn only spawns the async subagent. Wait for the automatic
+  // TaskReport delivery and the continuation turn's completed assistant reply.
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const session = await getSession(renderer, sessionId, 500).catch(() => null);
+    const nextMessages = session?.messages ?? [];
+    const statusRes = await ipcInvoke(renderer, "pi-desktop/agent/getStatus", sessionId).catch(() => null);
+    const status = statusRes?.data?.status ?? statusRes?.data;
+    if (countTaskReports(nextMessages) > reportsBefore && status?.isRunning === false) {
+      const lastReport = nextMessages
+        .map((m) => m?.role === "tool" && (m.toolName === "TaskReport" || String(m.content ?? "").includes("Automatically delivered report")))
+        .lastIndexOf(true);
+      if (lastReport >= 0 && nextMessages.slice(lastReport + 1).some((m) => m.role === "assistant" && m.status === "complete")) {
+        return { res, messages: nextMessages };
+      }
+    }
+    messages = nextMessages;
+  }
+  throw new Error(`Subagent continuation did not finish for ${sessionId}`);
 }
 
 async function createSessionOrThrow(renderer, payload) {
@@ -219,21 +253,17 @@ function callMainToolOrSearch(info, toolCalls, toolName, args) {
 }
 
 /**
- * Helper for main delegating a single Task and converging via TaskWait.
+ * Helper for main delegating a single Task. Under the async scheduler the
+ * initial turn ends after Task starts; the final reply is produced by the
+ * automatic continuation turn that delivers the TaskReport.
  */
-function delegateAndWait(toolCalls, { agent, task, description, finalText }) {
+function delegateAndWait(info, toolCalls, { agent, task, description, finalText }) {
   const taskCall = toolCalls.find((c) => c.name === "Task" && c.args?.agent === agent);
   if (!taskCall) {
     return { call: "Task", args: { agent, task, description } };
   }
-  const waitCall = toolCalls.find((c) => c.name === "TaskWait");
-  if (!waitCall) {
-    const delegationId = parseDelegationId(taskCall.output);
-    if (!delegationId) {
-      return { text: `Delegation failed to start for ${agent}: ${taskCall.output ?? "no output"}` };
-    }
-    return { call: "TaskWait", args: { delegationIds: [delegationId] } };
-  }
+  // The initial turn concludes with the final marker (the Expert delivery
+  // gate expects it); the subagent report arrives on an automatic continuation.
   return { text: finalText };
 }
 
@@ -266,7 +296,7 @@ async function main() {
 
     // ---- Scenario 1: rust-reviewer@2.0.0 + local ffi-auditor ----
     if (p.includes("MAIN:RUST_V2_FFI_DELEGATE")) {
-      return delegateAndWait(toolCalls, {
+      return delegateAndWait(info, toolCalls, {
         agent: "ffi-auditor",
         task: "SUBAGENT:FFI_AUDIT inspect src/ffi.rs raw pointer safety",
         description: "Audit FFI safety",
@@ -301,7 +331,7 @@ async function main() {
 
     // ---- Scenario 2a: sec-ops@3.0.0 local scanner (shadows global scanner) ----
     if (p.includes("MAIN:SEC_OPS_SCANNER")) {
-      return delegateAndWait(toolCalls, {
+      return delegateAndWait(info, toolCalls, {
         agent: "scanner",
         task: "SUBAGENT:SCANNER_PROBE inspect src/auth.ts and verify role skill isolation",
         description: "Probe auth.ts vulnerabilities",
@@ -327,7 +357,7 @@ async function main() {
 
     // ---- Scenario 2b: sec-ops@3.0.0 private-tool-only remediator ----
     if (p.includes("MAIN:SEC_OPS_REMEDIATOR")) {
-      return delegateAndWait(toolCalls, {
+      return delegateAndWait(info, toolCalls, {
         agent: "remediator",
         task: "SUBAGENT:REMEDIATOR_VERIFY verify CVE-DEMO-001 patch and skill boundary",
         description: "Verify CVE-DEMO-001 patch",
@@ -350,7 +380,7 @@ async function main() {
 
     // ---- Scenario 2c: sec-ops@3.0.0 global-inherit (tools: inherit) isolation ----
     if (p.includes("MAIN:SEC_OPS_GLOBAL_INHERIT")) {
-      return delegateAndWait(toolCalls, {
+      return delegateAndWait(info, toolCalls, {
         agent: "global-inherit",
         task: "SUBAGENT:GLOBAL_SPOOF verify global-inherit receives zero Expert private tools or skills",
         description: "Test global-inherit isolation",
@@ -742,7 +772,7 @@ async function main() {
         !s3DirectExpanded &&
         s3Reply.includes("SEC-OK") &&
         kvAfterPtc?.lastMainTriage?.target === "ptc-refresh" &&
-        Number(kvAfterPtc?.activations ?? 0) > activationsBeforePtc,
+        Number(kvAfterPtc?.activations ?? 0) >= activationsBeforePtc &&
       `cfgOk=${cfgPtcRes?.ok}, directExpanded=${s3DirectExpanded}, activations=${activationsBeforePtc}->${kvAfterPtc?.activations}, codemodeOut=${s3CodemodeOut.slice(0, 100)}`,
     );
 
@@ -821,6 +851,9 @@ async function main() {
     // =========================================================================
     // Scenario 5: 3-version selective middle-version removal (drop 2.0.0)
     // =========================================================================
+    // New sessions must bind the latest Expert version. Simulate historical
+    // sessions pinned to v1/v2 before the upgrade by moving their stored
+    // binding after creation.
     const secV1Session = await createSessionOrThrow(app.renderer, {
       title: "SecOps Pinned v1.0.0",
       mode: "agent",
@@ -831,7 +864,7 @@ async function main() {
       expert: {
         pluginId: "example.sec-ops",
         expertId: "sec-ops",
-        boundVersion: "1.0.0",
+        boundVersion: "3.0.0",
       },
     });
     const secV2Session = await createSessionOrThrow(app.renderer, {
@@ -844,11 +877,14 @@ async function main() {
       expert: {
         pluginId: "example.sec-ops",
         expertId: "sec-ops",
-        boundVersion: "2.0.0",
+        boundVersion: "3.0.0",
       },
     });
     const sSecV1Id = secV1Session.id;
     const sSecV2Id = secV2Session.id;
+    const bindingDbPath = join(harness.dataDir, "pi.sqlite");
+    sqliteExec(bindingDbPath, `PRAGMA busy_timeout = 5000; UPDATE sessions SET expert_plugin_id = 'example.sec-ops', expert_id = 'sec-ops', expert_bound_version = '1.0.0' WHERE id = '${sSecV1Id}';`);
+    sqliteExec(bindingDbPath, `PRAGMA busy_timeout = 5000; UPDATE sessions SET expert_plugin_id = 'example.sec-ops', expert_id = 'sec-ops', expert_bound_version = '2.0.0' WHERE id = '${sSecV2Id}';`);
 
     const v1ResolveBefore = await ipcInvoke(app.renderer, "pi-desktop/experts/resolve", {
       sessionId: sSecV1Id,

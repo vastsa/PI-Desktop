@@ -267,10 +267,14 @@ async function main() {
     // 1. Rust Install Validation Gate (`plugins.installFromPath`)
     // -----------------------------------------------------------------------
     const validPluginDir = join(runRoot, "plugins", "valid-mcp");
+    const stdioCommand = (relativePath) =>
+      process.platform === "win32"
+        ? { command: "node", args: [relativePath] }
+        : { command: relativePath };
     const validServers = [
-      { id: "local_stdio", transport: "stdio", command: "./mcp/stdio-server.mjs", env: { MCP_TAG: "main-stdio" } },
+      { id: "local_stdio", transport: "stdio", ...stdioCommand("./mcp/stdio-server.mjs"), env: { MCP_TAG: "main-stdio" } },
       { id: "local_http", transport: "http", url: httpMcp.url, headers: { "X-E2E-Header": "ok-http" } },
-      { id: "auditor_stdio", transport: "stdio", command: "./mcp/auditor-server.mjs", env: { MCP_TAG: "auditor-only" } },
+      { id: "auditor_stdio", transport: "stdio", ...stdioCommand("./mcp/auditor-server.mjs"), env: { MCP_TAG: "auditor-only" } },
     ];
     const validManifest = writePluginPackage(validPluginDir, {
       permissions: ["agent.expert"],
@@ -391,6 +395,10 @@ async function main() {
       "2a. Agent launch discovers main stdio+http tools without ptcBinding",
       agentPayload.mainPrivateMcpTools?.map((t) => t.fullName).sort().join(",") === [httpWire, stdioWire].sort().join(",") &&
         agentPayload.mainPrivateMcpTools.every((t) => t.ptcBinding === undefined),
+      JSON.stringify({
+        expected: [httpWire, stdioWire].sort(),
+        actual: agentPayload.mainPrivateMcpTools?.map((t) => ({ fullName: t.fullName, ptcBinding: t.ptcBinding })),
+      }),
     );
 
     // -----------------------------------------------------------------------

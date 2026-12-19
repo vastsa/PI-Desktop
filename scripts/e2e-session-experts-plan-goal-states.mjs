@@ -44,18 +44,14 @@ import {
   ipcInvoke,
   SEC_OPS_TOOLS,
   sqliteJson,
+  readJsonIfExistsOrSessionKv,
   seedRichWorkspaces,
   sleep,
   startConfigurableStub,
 } from "./e2e/session-experts-fixtures.mjs";
 
 function readJsonIfExists(filePath) {
-  if (!existsSync(filePath)) return null;
-  try {
-    return JSON.parse(readFileSync(filePath, "utf8"));
-  } catch {
-    return null;
-  }
+  return readJsonIfExistsOrSessionKv(filePath);
 }
 
 function listPlanMarkdownFiles(workspaceDir) {
@@ -1313,6 +1309,19 @@ async function main() {
     // Scenario G3 — Fork Active Goal + Real Restart Auto-Pause + Terminal
     // achieved / Clear Slot Release + Bidirectional goals/start Mutual Exclusion
     // -------------------------------------------------------------------------
+    // An active Goal auto-continues turns, so fork requires an idle window:
+    // pause the Goal, wait for the turn to settle, fork, then resume the
+    // original Goal before the restart exercises the running auto-pause path.
+    const g1PreForkGoal = (await ipcInvoke(app.renderer, "pi-desktop/goals/get", sessionG1Id))?.data?.goal;
+    const pauseG1ForFork = await ipcInvoke(app.renderer, "pi-desktop/goals/setStatus", {
+      sessionId: sessionG1Id,
+      status: "paused",
+      expectedRevision: g1PreForkGoal.revision,
+    });
+    if (!pauseG1ForFork?.ok || pauseG1ForFork?.data?.goal?.status !== "paused") {
+      throw new Error(`Failed pausing G1 before fork: ${JSON.stringify(pauseG1ForFork)}`);
+    }
+    await waitForTurnIdle(app.renderer, sessionG1Id, 30_000);
     const forkG1Res = await ipcInvoke(app.renderer, "pi-desktop/session/fork", {
       sessionId: sessionG1Id,
       title: "Forked SecOps Goal Session",
@@ -1321,13 +1330,21 @@ async function main() {
     if (!forkG1Res?.ok || !forkG1Id) {
       throw new Error(`Failed forking active Goal session G1: ${JSON.stringify(forkG1Res)}`);
     }
-    const origG1AfterFork = await getSession(app.renderer, sessionG1Id, 20);
-    const origG1GoalAfterFork = (await ipcInvoke(app.renderer, "pi-desktop/goals/get", sessionG1Id))?.data?.goal;
     const forkG1Session = await getSession(app.renderer, forkG1Id, 20);
     const forkG1GoalRes = await ipcInvoke(app.renderer, "pi-desktop/goals/get", forkG1Id);
     const forkG1Kv = readJsonIfExists(join(harness.dataDir, "session-experts", forkG1Id, "state", "kv.json"));
+    const resumeG1AfterFork = await ipcInvoke(app.renderer, "pi-desktop/goals/setStatus", {
+      sessionId: sessionG1Id,
+      status: "active",
+      expectedRevision: pauseG1ForFork.data.goal.revision,
+    });
+    if (!resumeG1AfterFork?.ok || resumeG1AfterFork?.data?.goal?.status !== "active") {
+      throw new Error(`Failed resuming G1 after fork: ${JSON.stringify(resumeG1AfterFork)}`);
+    }
+    const origG1AfterFork = await getSession(app.renderer, sessionG1Id, 20);
+    const origG1GoalAfterFork = (await ipcInvoke(app.renderer, "pi-desktop/goals/get", sessionG1Id))?.data?.goal;
     check(
-      "G3a. Forking active Goal session G1 preserves G1 Goal+task=goal, resets fork task=none & goals/get=null, and inherits sec-ops@3.0.0 + ctx.state",
+      "G3a. Forking a Goal session preserves the original Goal+task=goal (resumed active/running), resets fork task=none & goals/get=null, and inherits sec-ops@3.0.0 + ctx.state",
       origG1AfterFork?.task?.kind === "goal" &&
         origG1AfterFork?.task?.phase === "running" &&
         origG1GoalAfterFork?.status === "active" &&
@@ -1340,7 +1357,7 @@ async function main() {
         forkG1Session?.expert?.boundVersion === "3.0.0" &&
         forkG1Kv?.lastMainTriage?.target === "src/auth.ts" &&
         forkG1Kv?.activeVersion === "3.0.0",
-      `origTask=${JSON.stringify(origG1AfterFork?.task)}, forkTask=${JSON.stringify(forkG1Session?.task)}, forkGoal=${JSON.stringify(forkG1GoalRes?.data?.goal)}, forkKv=${JSON.stringify(forkG1Kv)}`,
+      `origTask=${JSON.stringify(origG1AfterFork?.task)}, origGoal=${JSON.stringify(origG1GoalAfterFork)}, forkTask=${JSON.stringify(forkG1Session?.task)}, forkGoal=${JSON.stringify(forkG1GoalRes?.data?.goal)}, forkExpert=${JSON.stringify(forkG1Session?.expert)}, forkKv=${JSON.stringify(forkG1Kv)}`,
     );
 
     // Pause G2 via IPC, keep G1 active (running), then perform Real Electron Restart.

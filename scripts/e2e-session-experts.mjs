@@ -35,6 +35,7 @@ import { connectControl, connectRenderer } from "../apps/desktop/test/e2e/plugin
 import { assertDesktopBuild, pluginWindowArgs, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { startSessionExpertsStub, TOOLS } from "./e2e/session-experts-stub.mjs";
+import { readSessionExpertKv } from "./e2e/session-experts-fixtures.mjs";
 
 const root = repositoryRoot();
 const runRoot = mkdtempSync(join(realpathSync(tmpdir()), "pi-experts-e2e-"));
@@ -302,7 +303,7 @@ async function runPromptAndWait(renderer, control, sessionId, content, expectErr
     if (expectError) return res;
     throw new Error(`agent.prompt failed: ${JSON.stringify(res)}`);
   }
-  await control.waitForTurn(sessionId, 45_000);
+  await control.waitForTurn(sessionId, 45_000, res?.data?.turnId);
   const msgs = await control.messages(sessionId);
   return { ok: true, res, messages: msgs };
 }
@@ -596,9 +597,7 @@ async function main() {
       "confirmation card cleared after click",
       10_000,
     );
-    const kvState = JSON.parse(
-      readFileSync(join(dataDir, "session-experts", rustV2SessionId, "state", "kv.json"), "utf8"),
-    );
+    const kvState = readSessionExpertKv(dataDir, rustV2SessionId) ?? {};
     check(
       "4c. Clicking Approve exemption resolves confirmation, writes ctx.state, and finishes turn",
       cardCleared && kvState.lastConfirmationAction === "approve_exemption",

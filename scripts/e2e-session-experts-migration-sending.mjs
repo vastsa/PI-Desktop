@@ -25,6 +25,7 @@ import {
   SEC_OPS_TOOLS,
   seedComprehensiveV40Fixture,
   seedGlobalSubagents,
+  readJsonIfExistsOrSessionKv,
   seedRichWorkspaces,
   sleep,
   sqliteExec,
@@ -81,7 +82,12 @@ function messageText(msg) {
 }
 
 function lastAssistantContent(messages) {
-  const msg = [...(messages ?? [])].reverse().find((m) => m.role === "assistant");
+  const all = messages ?? [];
+  // Prefer the parent conversation's final reply; background subagent rows
+  // can be persisted after the TaskReport continuation completes.
+  const msg =
+    [...all].reverse().find((m) => m.role === "assistant" && !m.parentToolCallId) ??
+    [...all].reverse().find((m) => m.role === "assistant");
   return typeof msg?.content === "string" ? msg.content : textOf(msg?.content);
 }
 
@@ -90,12 +96,7 @@ function allMessagesText(messages) {
 }
 
 function readJsonIfExists(filePath) {
-  if (!existsSync(filePath)) return null;
-  try {
-    return JSON.parse(readFileSync(filePath, "utf8"));
-  } catch {
-    return null;
-  }
+  return readJsonIfExistsOrSessionKv(filePath);
 }
 
 function readKvState(dataDir, sessionId) {
@@ -164,12 +165,20 @@ function extractTurnToolCalls(messages) {
   return ordered;
 }
 
-function parseDelegationId(taskToolOutput) {
-  const txt = String(taskToolOutput ?? "");
-  const started = txt.match(/Delegation\s+([A-Za-z0-9-]+)\s+started/i);
-  if (started?.[1]) return started[1];
-  const jsonRef = txt.match(/"id"\s*:\s*"([^"]+)"/);
-  return jsonRef?.[1] ?? null;
+function countTaskReports(messages) {
+  return (messages ?? []).filter(
+    (m) => m?.role === "tool" && (m.toolName === "TaskReport" || String(m.content ?? "").includes("Automatically delivered report")),
+  ).length;
+}
+
+function countStartedDelegations(messages) {
+  return (messages ?? []).filter(
+    (m) => m?.role === "tool" && /Delegation\s+[0-9a-f-]{8,}:/i.test(String(m.content ?? "")),
+  ).length;
+}
+
+function hasTaskReport(messages) {
+  return countTaskReports(messages) > 0;
 }
 
 function callMainToolOrSearch(info, toolCalls, toolName, args) {
@@ -187,23 +196,10 @@ function callMainToolOrSearch(info, toolCalls, toolName, args) {
 
 function delegateStep(toolCalls, { agent, task, description }) {
   const taskCall = toolCalls.find((c) => c.name === "Task" && c.args?.agent === agent);
-  if (!taskCall) {
-    return { call: "Task", args: { agent, task, description } };
-  }
-  const delegationId = parseDelegationId(taskCall.output);
-  if (!delegationId) {
-    return null;
-  }
-  const waited = toolCalls.some(
-    (c) =>
-      c.name === "TaskWait" &&
-      Array.isArray(c.args?.delegationIds) &&
-      c.args.delegationIds.includes(delegationId),
-  );
-  if (!waited) {
-    return { call: "TaskWait", args: { delegationIds: [delegationId] } };
-  }
-  return null;
+  if (taskCall) return null;
+  // Async scheduling: the Task call returns immediately and its report arrives
+  // on an automatic continuation; never wait with the removed TaskWait tool.
+  return { call: "Task", args: { agent, task, description } };
 }
 
 async function waitForExpertsCatalog(renderer, predicate, label, timeoutMs = 30_000) {
@@ -243,14 +239,57 @@ async function createSessionOrThrow(renderer, payload) {
 }
 
 async function sendPromptAndWait(renderer, control, sessionId, content, timeoutMs = 60_000) {
+  const beforeSession = await getSession(renderer, sessionId, 500).catch(() => null);
+  const beforeMessages = beforeSession?.messages ?? [];
+  const reportsBefore = countTaskReports(beforeMessages);
+  const startedBefore = countStartedDelegations(beforeMessages);
+  const beforeStatusRes = await ipcInvoke(renderer, "pi-desktop/agent/getStatus", sessionId).catch(() => null);
+  const beforeStatus = beforeStatusRes?.data?.status ?? beforeStatusRes?.data;
+  const previousTurnId = beforeStatus?.currentTurnId ?? null;
   const res = await ipcInvoke(renderer, "pi-desktop/agent/prompt", { sessionId, content });
   if (!res?.ok) {
     throw new Error(`pi-desktop/agent/prompt failed for ${sessionId}: ${JSON.stringify(res)}`);
   }
-  await control.waitForTurn(sessionId, timeoutMs);
+  await control.waitForTurn(sessionId, timeoutMs, res?.data?.turnId, previousTurnId);
   await waitForIdle(renderer, sessionId, timeoutMs);
-  const messages = await control.messages(sessionId);
-  return { res, messages };
+  let messages = await control.messages(sessionId);
+  const startedDelta = countStartedDelegations(messages) - startedBefore;
+  if (startedDelta <= 0) return { res, messages };
+  // The initial turn only starts async subagents. Wait for the automatic
+  // TaskReport delivery (ready reports may be batched into one message) and
+  // the continuation turn's completed assistant reply.
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await sleep(150);
+    const session = await getSession(renderer, sessionId, 500).catch(() => null);
+    const nextMessages = session?.messages ?? [];
+    const statusRes = await ipcInvoke(renderer, "pi-desktop/agent/getStatus", sessionId).catch(() => null);
+    const status = statusRes?.data?.status ?? statusRes?.data;
+    if (countTaskReports(nextMessages) > reportsBefore && status?.isRunning === false) {
+      const lastReport = nextMessages
+        .map((m) => m?.role === "tool" && (m.toolName === "TaskReport" || String(m.content ?? "").includes("Automatically delivered report")))
+        .lastIndexOf(true);
+      if (
+        lastReport >= 0 &&
+        nextMessages
+          .slice(lastReport + 1)
+          .some((m) => m.role === "assistant" && m.status === "complete" && !m.parentToolCallId)
+      ) {
+        return { res, messages: nextMessages };
+      }
+    }
+    messages = nextMessages;
+  }
+  throw new Error(
+    `Subagent continuation did not finish for ${sessionId}: reports=${countTaskReports(messages)}, reportsBefore=${reportsBefore}, started=${countStartedDelegations(messages)}, tail=${JSON.stringify(
+      messages.slice(-8).map((m) => ({
+        role: m.role,
+        toolName: m.toolName,
+        status: m.status,
+        content: String(m.content ?? "").slice(0, 180),
+      })),
+    )}`,
+  );
 }
 
 /**
@@ -650,6 +689,9 @@ return JSON.stringify({ authOk: authText.includes("tok_"), grepOk: grepText.incl
         description: "Audit sum_raw FFI safety",
       });
       if (ffiStep) return ffiStep;
+      if (hasTaskReport(info.messages)) {
+        return { text: "FFI auditor report received; unsafe wrapper reviewed. V2-VERIFIED" };
+      }
       return {
         text: "FFI auditor inspected sum_raw and recommends keeping the documented unsafe wrapper. NEEDS-CONFIRM",
       };
@@ -1290,9 +1332,15 @@ return JSON.stringify({ authOk: authText.includes("tok_"), grepOk: grepText.incl
       expert: {
         pluginId: "example.sec-ops",
         expertId: "sec-ops",
-        boundVersion: "1.0.0",
+        boundVersion: "3.0.0",
       },
     });
+    // New sessions must bind the latest Expert version. Simulate the historical
+    // pinned v1 binding after creation so the tier still exercises v1 behavior.
+    sqliteExec(
+      dbPath,
+      `PRAGMA busy_timeout = 5000; UPDATE sessions SET expert_plugin_id = 'example.sec-ops', expert_id = 'sec-ops', expert_bound_version = '1.0.0' WHERE id = '${secV1Session.id}';`,
+    );
     const t1SecV1Run = await sendPromptAndWait(
       app.renderer,
       app.control,
@@ -1321,9 +1369,13 @@ return JSON.stringify({ authOk: authText.includes("tok_"), grepOk: grepText.incl
       expert: {
         pluginId: "example.rust-auditor",
         expertId: "rust-reviewer",
-        boundVersion: "1.0.0",
+        boundVersion: "2.0.0",
       },
     });
+    sqliteExec(
+      dbPath,
+      `PRAGMA busy_timeout = 5000; UPDATE sessions SET expert_plugin_id = 'example.rust-auditor', expert_id = 'rust-reviewer', expert_bound_version = '1.0.0' WHERE id = '${rustV1Session.id}';`,
+    );
     const t2RustV1Run = await sendPromptAndWait(
       app.renderer,
       app.control,
@@ -1417,9 +1469,13 @@ return JSON.stringify({ authOk: authText.includes("tok_"), grepOk: grepText.incl
       expert: {
         pluginId: "example.sec-ops",
         expertId: "sec-ops",
-        boundVersion: "2.0.0",
+        boundVersion: "3.0.0",
       },
     });
+    sqliteExec(
+      dbPath,
+      `PRAGMA busy_timeout = 5000; UPDATE sessions SET expert_plugin_id = 'example.sec-ops', expert_id = 'sec-ops', expert_bound_version = '2.0.0' WHERE id = '${secV2Session.id}';`,
+    );
     const t2SecV2Run = await sendPromptAndWait(
       app.renderer,
       app.control,
@@ -1583,6 +1639,19 @@ return JSON.stringify({ authOk: authText.includes("tok_"), grepOk: grepText.incl
       35_000,
     );
 
+    const ffiDeadline = Date.now() + 30_000;
+    while (Date.now() < ffiDeadline) {
+      const reqs = telemetry.filter((r) => r.prompt.includes("SUBAGENT:T3_FFI_AUDIT"));
+      const calls = reqs.at(-1)?.toolCalls ?? [];
+      if (
+        reqs.length >= 3 &&
+        calls.some((c) => c.name === TOOLS.rustV2Ffi && c.output?.includes("v2-ffi-inspector")) &&
+        calls.some((c) => c.name === "Skill" && c.args?.id === SKILL_IDS.rustUnsafeChecklist && c.output?.includes("Unsafe Rust Audit Checklist"))
+      ) {
+        break;
+      }
+      await sleep(150);
+    }
     const t3FfiReqs = telemetry.filter((r) => r.prompt.includes("SUBAGENT:T3_FFI_AUDIT"));
     const t3FfiTools = new Set(t3FfiReqs[0]?.directTools ?? []);
     const t3FfiCalls = t3FfiReqs.at(-1)?.toolCalls ?? [];
@@ -1621,6 +1690,26 @@ return JSON.stringify({ authOk: authText.includes("tok_"), grepOk: grepText.incl
       "ExpertConfirmationCard cleared after DOM click",
       15_000,
     );
+    // The async ffi-auditor report arrives on an automatic continuation after
+    // the confirmation turn finishes; wait for that continuation to complete.
+    const confirmContinuationDeadline = Date.now() + 45_000;
+    while (Date.now() < confirmContinuationDeadline) {
+      const session = await getSession(app.renderer, rustV2Session.id, 500).catch(() => null);
+      const messages = session?.messages ?? [];
+      const statusRes = await ipcInvoke(app.renderer, "pi-desktop/agent/getStatus", rustV2Session.id).catch(() => null);
+      const status = statusRes?.data?.status ?? statusRes?.data;
+      const lastReport = messages
+        .map((m) => m?.role === "tool" && (m.toolName === "TaskReport" || String(m.content ?? "").includes("Automatically delivered report")))
+        .lastIndexOf(true);
+      if (
+        lastReport >= 0 &&
+        status?.isRunning === false &&
+        messages.slice(lastReport + 1).some((m) => m.role === "assistant" && String(m.content ?? "").includes("V2-VERIFIED"))
+      ) {
+        break;
+      }
+      await sleep(150);
+    }
     const t3RustKv = readKvState(harness.dataDir, rustV2Session.id);
 
     check(
@@ -1899,7 +1988,7 @@ return JSON.stringify({ authOk: authText.includes("tok_"), grepOk: grepText.incl
         secV2HighKv?.lastVulnProbe === "src/auth.ts" &&
         secV2HighKv?.lastPatchVerify === "CVE-2026-UPG" &&
         lastAssistantContent(secV2HighRun.messages).includes("SEC-OK"),
-      `db=${secV2DbBefore?.expert_bound_version}->${secV2DbAfter?.expert_bound_version}, scannerReqs=${secV2UpgScanReqs.length}, remReqs=${secV2UpgRemReqs.length}, kv=${JSON.stringify(secV2HighKv)}`,
+      `db=${secV2DbBefore?.expert_bound_version}->${secV2DbAfter?.expert_bound_version}, scannerReqs=${secV2UpgScanReqs.length}, remReqs=${secV2UpgRemReqs.length}, kv=${JSON.stringify(secV2HighKv)}, codeOut=${secV2HighCodeNorm.slice(0, 120)}, last=${lastAssistantContent(secV2HighRun.messages).slice(0, 120)}`,
     );
 
     // --- 4c: Expert Removed from Upgraded Plugin (`expert_removed`) + Reboot #2 ---

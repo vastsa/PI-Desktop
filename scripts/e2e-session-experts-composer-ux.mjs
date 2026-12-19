@@ -649,13 +649,19 @@ async function main() {
 
     // Test English 5-char clamp + Small-Window responsive mode (`<= 560px` container)!
     await summonExpertViaPlus(renderer, "example.rust-auditor:rust-reviewer");
-    const enNameCheck = await renderer.run(() => ({
-      name: document.querySelector('[data-testid="composer-expert-chip-name"]')?.textContent?.trim(),
-      avatar: document.querySelector(".composer-expert-chip-avatar")?.textContent?.trim(),
-    }));
+    const enNameCheck = await renderer.run(() => {
+      const avatar = document.querySelector(".composer-expert-chip-avatar");
+      return {
+        name: document.querySelector('[data-testid="composer-expert-chip-name"]')?.textContent?.trim(),
+        avatar: avatar?.textContent?.trim(),
+        avatarKind: avatar?.getAttribute("data-avatar-kind"),
+        hasImage: Boolean(avatar?.querySelector('img[src^="data:image/"]')),
+      };
+    });
     check(
-      "2f. English Expert label `Rust Reviewer` displays Avatar `R` + clamped 5-char name `Rust…`",
-      enNameCheck.avatar === "R" && enNameCheck.name === "Rust…",
+      "2f. English Expert label `Rust Reviewer` displays its Avatar + clamped 5-char name `Rust…`",
+      (enNameCheck.avatar === "R" || (enNameCheck.avatarKind === "image" && enNameCheck.hasImage)) &&
+        enNameCheck.name === "Rust…",
       JSON.stringify(enNameCheck),
     );
 
@@ -872,11 +878,11 @@ async function main() {
       JSON.stringify(afterCjkPlan),
     );
 
-    // Slash autocomplete `/` mid-sentence (`prefix /goal` + Enter) -> pins [Goal] at row 1 col 1 with zero caret shift!
+    // Slash autocomplete `/` mid-sentence (`prefix /goal suffix` + Enter) -> pins [Goal] at row 1 col 1 with zero caret shift!
     await clearComposerInput(renderer);
     await renderer.click(".composer-input");
-    await typeIntoComposer(renderer, "prefix suffix");
-    await setComposerCaret(renderer, 7); // after "prefix " before "suffix"
+    await typeIntoComposer(renderer, "prefix  suffix");
+    await setComposerCaret(renderer, 7); // between the two spaces, before "suffix"
     await typeIntoComposer(renderer, "/goal");
     const acOpened = await renderer.until(
       () => {
@@ -1103,12 +1109,12 @@ async function main() {
       "persisted SecOps Goal session in list",
       15_000,
     );
-    // Wait until the prompt actually reaches the stub and the turn settles.
+    // Wait until the prompt actually reaches the stub. An active Goal keeps
+    // auto-continuing, so the session is not expected to become idle here.
     const promptDeadline = Date.now() + 20_000;
     while (capturedPrompts.length <= preSendGoalCount && Date.now() < promptDeadline) {
       await sleep(100);
     }
-    await control.waitForTurn(goalSession.id, 45_000);
     const goalBarVisible = await renderer.until(
       () => Boolean(document.querySelector(".goal-bar")),
       null,
@@ -1164,7 +1170,11 @@ async function main() {
     const toastSeen = await renderer.until(
       () => {
         const toasts = [...document.querySelectorAll(".toast, [role='status'], [role='alert']")];
-        return toasts.map((t) => t.textContent?.trim() || "").find((t) => /Plan|Goal|计划|目标|TASK_SLOT_OCCUPIED/i.test(t)) || null;
+        return toasts
+          .map((t) => t.textContent?.trim() || "")
+          .find((t) =>
+            /TASK_SLOT_OCCUPIED|Plan|Goal|计划|目标|active task|当前任务|Finish or cancel|完成或取消/i.test(t),
+          ) || null;
       },
       null,
       "TASK_SLOT_OCCUPIED toast on Goal session",

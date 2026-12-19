@@ -28,11 +28,18 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire } from "node:module";
 import { connectControl, connectRenderer } from "../../apps/desktop/test/e2e/plugin-ui-slots/clients.mjs";
 import { assertDesktopBuild, pluginWindowArgs, repositoryRoot, resolveElectronBinary } from "./boot.mjs";
 import { Host, resolveHostBinary } from "./host.mjs";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Compare workspace paths the way Host stores them (forward slashes, case-insensitive on Windows). */
+function canonicalWorkspacePath(value) {
+  const normalized = String(value ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
 
 export const SEC_OPS_TOOLS = {
   mainTriage: "expert_example_sec_ops_sec_ops_main_triage",
@@ -121,6 +128,7 @@ export function createE2EHarness(prefix = "pi-experts-suite-") {
       XDG_CACHE_HOME: join(homeDir, ".cache"),
       PI_DESKTOP_DATA_DIR: dataDir,
       PI_CODING_AGENT_DIR: join(homeDir, ".pi", "agent"),
+      PI_DESKTOP_AGENTS_DIR: join(homeDir, ".agents"),
     };
   }
 
@@ -994,15 +1002,86 @@ export async function startConfigurableStub(decide) {
 }
 
 /**
- * Run a SQL query or statement against a SQLite database using the system `sqlite3` CLI.
+ * Run a SQL query or statement against a SQLite database. Prefer the system
+ * `sqlite3` CLI; hosts without it (Windows dev machines) fall back to Node's
+ * built-in `node:sqlite`.
  */
+const require = createRequire(import.meta.url);
+let nodeSqliteModule;
+
+function withNodeSqlite(dbPath, run) {
+  if (nodeSqliteModule === undefined) {
+    try {
+      nodeSqliteModule = require("node:sqlite");
+    } catch {
+      nodeSqliteModule = null;
+    }
+  }
+  if (!nodeSqliteModule) {
+    throw new Error("SQLite access requires the sqlite3 CLI or a Node build with node:sqlite");
+  }
+  const db = new nodeSqliteModule.DatabaseSync(dbPath);
+  try {
+    db.exec("PRAGMA busy_timeout = 5000;");
+    return run(db);
+  } finally {
+    db.close();
+  }
+}
+
 export function sqliteExec(dbPath, sql) {
-  return execFileSync("sqlite3", [dbPath, sql], { encoding: "utf8" }).trim();
+  try {
+    return execFileSync("sqlite3", [dbPath, sql], { encoding: "utf8" }).trim();
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    return withNodeSqlite(dbPath, (db) => {
+      const statements = sql.split(";").map((part) => part.trim()).filter(Boolean);
+      if (statements.length > 1) {
+        db.exec(sql);
+        return "";
+      }
+      const statement = db.prepare(sql);
+      if (statement.columns().length > 0) {
+        return statement.all().map((row) => Object.values(row).join("|")).join("\n");
+      }
+      statement.run();
+      return "";
+    });
+  }
 }
 
 export function sqliteJson(dbPath, sql) {
-  const out = execFileSync("sqlite3", ["-json", dbPath, sql], { encoding: "utf8" }).trim();
-  return out ? JSON.parse(out) : [];
+  try {
+    const out = execFileSync("sqlite3", ["-json", dbPath, sql], { encoding: "utf8" }).trim();
+    return out ? JSON.parse(out) : [];
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    return withNodeSqlite(dbPath, (db) => db.prepare(sql).all());
+  }
+}
+
+/** Read the SQLite-backed Session State KV map for one session. */
+export function readSessionExpertKv(dataDir, sessionId) {
+  const rows = sqliteJson(
+    join(dataDir, "pi.sqlite"),
+    `SELECT key, value_json FROM session_expert_kv WHERE session_id = '${String(sessionId).replaceAll("'", "''")}' ORDER BY key ASC;`,
+  );
+  if (!rows.length) return null;
+  return Object.fromEntries(rows.map((row) => [row.key, JSON.parse(row.value_json)]));
+}
+
+/** Read a disk JSON artifact, resolving the retired state/kv.json path from SQLite. */
+export function readJsonIfExistsOrSessionKv(filePath) {
+  const kvMatch = /[\\/]session-experts[\\/]([^\\/]+)[\\/]state[\\/]kv\.json$/.exec(filePath);
+  if (kvMatch) {
+    return readSessionExpertKv(join(filePath, "..", "..", "..", ".."), kvMatch[1]);
+  }
+  if (!existsSync(filePath)) return null;
+  try {
+    return JSON.parse(readFileSync(filePath, "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1060,8 +1139,10 @@ export async function seedSchemaV40Fixture({
   const realAlpha = realpathSync(workspaceAlpha);
   const realBeta = realpathSync(workspaceBeta);
   const projects = sqliteJson(dbPath, "SELECT id, path FROM projects;");
-  const alphaProjectId = projects.find((p) => p.path === realAlpha)?.id ?? null;
-  const betaProjectId = projects.find((p) => p.path === realBeta)?.id ?? null;
+  const alphaProjectId =
+    projects.find((p) => canonicalWorkspacePath(p.path) === canonicalWorkspacePath(realAlpha))?.id ?? null;
+  const betaProjectId =
+    projects.find((p) => canonicalWorkspacePath(p.path) === canonicalWorkspacePath(realBeta))?.id ?? null;
 
   const esc = (v) => (v == null ? "NULL" : `'${String(v).replace(/'/g, "''")}'`);
   const appSettingsRow = sqliteJson(dbPath, "SELECT value_json FROM kv WHERE ns='app' AND key='app';");
@@ -1072,6 +1153,7 @@ export async function seedSchemaV40Fixture({
     PRAGMA trusted_schema = ON;
     PRAGMA journal_mode = DELETE;
     DROP TABLE IF EXISTS expert_confirmations;
+    DROP INDEX IF EXISTS idx_sessions_active_task;
     ALTER TABLE sessions DROP COLUMN epoch;
     ALTER TABLE sessions DROP COLUMN base_mode;
     ALTER TABLE sessions DROP COLUMN expert_plugin_id;
@@ -1421,8 +1503,10 @@ export async function seedComprehensiveV40Fixture({
   const realAlpha = realpathSync(workspaceAlpha);
   const realBeta = realpathSync(workspaceBeta);
   const projects = sqliteJson(dbPath, "SELECT id, path FROM projects;");
-  const alphaProjectId = projects.find((p) => p.path === realAlpha)?.id ?? null;
-  const betaProjectId = projects.find((p) => p.path === realBeta)?.id ?? null;
+  const alphaProjectId =
+    projects.find((p) => canonicalWorkspacePath(p.path) === canonicalWorkspacePath(realAlpha))?.id ?? null;
+  const betaProjectId =
+    projects.find((p) => canonicalWorkspacePath(p.path) === canonicalWorkspacePath(realBeta))?.id ?? null;
 
   const esc = (v) => (v == null ? "NULL" : `'${String(v).replace(/'/g, "''")}'`);
   const appSettingsRow = sqliteJson(dbPath, "SELECT value_json FROM kv WHERE ns='app' AND key='app';");
@@ -1433,6 +1517,7 @@ export async function seedComprehensiveV40Fixture({
     PRAGMA trusted_schema = ON;
     PRAGMA journal_mode = DELETE;
     DROP TABLE IF EXISTS expert_confirmations;
+    DROP INDEX IF EXISTS idx_sessions_active_task;
     ALTER TABLE sessions DROP COLUMN epoch;
     ALTER TABLE sessions DROP COLUMN base_mode;
     ALTER TABLE sessions DROP COLUMN expert_plugin_id;

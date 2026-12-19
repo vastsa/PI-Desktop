@@ -34,18 +34,14 @@ import {
   getSession,
   ipcInvoke,
   LOOP_GUARD_TOOLS,
+  readJsonIfExistsOrSessionKv,
   seedRichWorkspaces,
   sleep,
   startConfigurableStub,
 } from "./e2e/session-experts-fixtures.mjs";
 
 function readJsonIfExists(filePath) {
-  if (!existsSync(filePath)) return null;
-  try {
-    return JSON.parse(readFileSync(filePath, "utf8"));
-  } catch {
-    return null;
-  }
+  return readJsonIfExistsOrSessionKv(filePath);
 }
 
 function messageText(msg) {

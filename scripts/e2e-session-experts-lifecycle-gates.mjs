@@ -856,10 +856,15 @@ async function main() {
       expert: {
         pluginId: "example.rust-auditor",
         expertId: "rust-reviewer",
-        boundVersion: "1.0.0",
+        boundVersion: "2.0.0",
       },
     });
     const agentOnlyExpertId = agentOnlyExpertRes?.data?.session?.id;
+    // New sessions bind the latest version; simulate an Expert session pinned
+    // to the historical Agent-only 1.0.0 before exercising the mode guard.
+    if (agentOnlyExpertId) {
+      sqliteExec(dbPath, `PRAGMA busy_timeout = 5000; UPDATE sessions SET expert_bound_version = '1.0.0' WHERE id = '${agentOnlyExpertId}';`);
+    }
     const rejectPtcRes = agentOnlyExpertId
       ? await ipcInvoke(renderer, "pi-desktop/session/configure", agentOnlyExpertId, { mode: "ptc" })
       : null;
