@@ -31,6 +31,9 @@ const { api } = await load("../src/lib/api.ts");
 const { runPaletteCommand } = await load("../src/lib/commands.ts");
 const { useAppStore } = await load("../src/stores/app-store.ts");
 const { useComposerSubmit } = await load("../src/features/chat/composer/hooks/useComposerSubmit.ts");
+const { subscribeComposerTaskChipRequest } = await load(
+  "../src/features/chat/composer/task-chip-intent.ts",
+);
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -112,12 +115,12 @@ test("base mode aliases are no longer builtin commands and /plan + /goal dispatc
   });
 });
 
-test("the palette stages builtin.task.plan while running and rejects builtin.task.goal when Plan occupies the slot", async context => {
+test("the palette rejects task commands while running and pins the leading chip without changing base mode", async context => {
   await i18n.init({ lng: "en", resources: { en: { translation: en } } });
   const initial = useAppStore.getState();
   context.after(() => useAppStore.setState(initial));
   const sessionId = "palette-task-running";
-  let session = { id: sessionId, mode: "agent", thinkingLevel: "off" };
+  const session = { id: sessionId, mode: "agent", thinkingLevel: "off" };
   useAppStore.setState({
     activeSessionId: sessionId,
     sessions: [session],
@@ -133,18 +136,40 @@ test("the palette stages builtin.task.plan while running and rejects builtin.tas
   context.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
   context.mock.method(api, "configureSession", async (id, config) => {
     writes.push([id, config.mode]);
-    session = { ...session, ...config };
-    return { session };
+    return { session: { ...session, ...config } };
   });
-  await runPaletteCommand("builtin.task.plan");
-  await useAppStore.getState().refreshSessions();
-  assert.equal(useAppStore.getState().sessions[0].mode, "plan");
+
+  // A running session cannot start or stage another exclusive task.
+  await assert.rejects(runPaletteCommand("builtin.task.plan"), {
+    message: en.experts.taskSlotBusyHint,
+  });
+  await assert.rejects(runPaletteCommand("builtin.task.goal"), {
+    message: en.experts.taskSlotBusyHint,
+  });
+
+  // Once idle, the palette pins the leading task chip instead of mutating
+  // the session's orthogonal Base Mode.
+  useAppStore.setState({ isRunning: false, runningSessions: {} });
+  subscribeComposerTaskChipRequest(() => undefined)();
+  const requests = [];
+  const unsubscribe = subscribeComposerTaskChipRequest((kind) => requests.push(kind));
+  try {
+    await runPaletteCommand("builtin.task.plan");
+    await runPaletteCommand("builtin.task.goal");
+  } finally {
+    unsubscribe();
+  }
+  assert.deepEqual(requests, ["plan", "goal"]);
   assert.deepEqual(writes, []);
-  await assert.rejects(runPaletteCommand("builtin.task.goal"), { errorCode: "TASK_SLOT_OCCUPIED" });
-  useAppStore.getState().handleAgentEvent({ sessionId, ts: 1, event: { type: "agent_end" } });
-  await setImmediate();
-  assert.deepEqual(writes, [[sessionId, "plan"]]);
-  assert.equal(useAppStore.getState().sessions[0].mode, "plan");
+  assert.equal(useAppStore.getState().sessions[0].mode, "agent");
+
+  // A Plan Task Slot still blocks Goal.
+  useAppStore.setState({
+    sessions: [{ ...session, task: { kind: "plan", phase: "writing" } }],
+  });
+  await assert.rejects(runPaletteCommand("builtin.task.goal"), {
+    errorCode: "TASK_SLOT_OCCUPIED",
+  });
 });
 
 test("standalone /compact clears its submitted draft before the compaction RPC settles", async (t) => {

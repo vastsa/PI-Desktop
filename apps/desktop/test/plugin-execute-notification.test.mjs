@@ -23,22 +23,31 @@ const { createSessionCoordination } = await import(
 // two against each other. A field dropped from the Rust side is invisible to
 // every other check — the receiver throws on the first missing name, the tool
 // never runs, and host-core waits out its RPC timeout. So read the field list
-// from the Rust source and drive the real receiver with it.
+// from the Rust source and drive the real receiver with it. The payload is
+// assembled by the `build_plugin_execute_payload` helper in `experts_rpc.rs`
+// and emitted as a `plugins.execute` notification from `rpc/mod.rs`.
 const rustSource = readFileSync(
   join(here, "..", "..", "..", "crates", "host-core", "src", "rpc", "mod.rs"),
+  "utf8",
+);
+const rustPayloadSource = readFileSync(
+  join(here, "..", "..", "..", "crates", "host-core", "src", "rpc", "experts_rpc.rs"),
   "utf8",
 );
 
 /**
  * Field names of the `plugins.execute` notification payload, taken from the
- * `json!({ ... })` literal in host-core. Brace matching ignores nesting; the
- * payload holds no braces inside strings or comments, so a simple depth count is
- * enough and any future nesting still keeps the top-level names correct.
+ * `json!({ ... })` literal in host-core's payload builder. Brace matching
+ * ignores nesting; the payload holds no braces inside strings or comments, so
+ * a simple depth count is enough and any future nesting still keeps the
+ * top-level names correct.
  */
 function pluginExecutePayloadFields(source) {
-  const notification = source.indexOf('"plugins.execute"');
+  const notification = rustSource.indexOf('"plugins.execute"');
   assert.ok(notification >= 0, "the plugins.execute notification is gone");
-  const literal = source.indexOf("json!({", notification);
+  const builder = source.indexOf("fn build_plugin_execute_payload(");
+  assert.ok(builder >= 0, "the plugins.execute payload builder is gone");
+  const literal = source.indexOf("json!({", builder);
   assert.ok(literal >= 0, "the plugins.execute payload literal is gone");
   const open = source.indexOf("{", literal);
   let depth = 0;
@@ -59,7 +68,7 @@ function pluginExecutePayloadFields(source) {
   );
 }
 
-const FIELDS = pluginExecutePayloadFields(rustSource);
+const FIELDS = pluginExecutePayloadFields(rustPayloadSource);
 
 const SESSION_ID = "session-1";
 const TURN_ID = "turn-1";
