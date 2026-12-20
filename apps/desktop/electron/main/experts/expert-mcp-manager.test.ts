@@ -465,6 +465,9 @@ describe("Expert Private MCP Manager (all 4 modes, egress, role isolation, PTC b
                   privateMcpServers: [
                     { id: "local_cli", transport: "stdio", command: "node", args: ["-v"] },
                   ],
+                  subagents: {
+                    local: [{ name: "reviewer", description: "Review", prompt: "Review", tools: ["inspect_state"] }],
+                  },
                   roles: {
                     main: { tools: ["inspect_state"], mcp: ["local_cli"] },
                   },
@@ -643,14 +646,27 @@ describe("Expert Private MCP Manager (all 4 modes, egress, role isolation, PTC b
 
     recordActiveBackgroundSubagents(runtimeState, {
       sessionId: "s-route",
-      subagents: [{ delegationId: "del-1", status: "running", taskTurnId: "turn-ended" }],
+      subagents: [{ delegationId: "del-1", agentName: "reviewer", status: "running", taskTurnId: "turn-ended" }],
     });
-    const r4Subagent = await dispatch({
-      executionId: "e4-subagent",
+    const wrongRole = await dispatch({
+      executionId: "wrong-role",
+      backgroundDelegationId: "del-1",
+      backgroundSubagent: true,
       sessionId: "s-route",
       turnId: "turn-ended",
       toolName: privTool.fullName,
       expertRole: "main",
+      mode: "agent",
+      args: {},
+    });
+    expect(wrongRole).toMatchObject({ ok: false, errorCode: "TOOL_TURN_CANCELLED" });
+    const r4Subagent = await dispatch({
+      executionId: "e4-subagent",
+      backgroundDelegationId: "del-1",
+      sessionId: "s-route",
+      turnId: "turn-ended",
+      toolName: privTool.fullName,
+      expertRole: "reviewer",
       mode: "agent",
       backgroundSubagent: true,
       args: {},
@@ -665,10 +681,11 @@ describe("Expert Private MCP Manager (all 4 modes, egress, role isolation, PTC b
     });
     const r4Settled = await dispatch({
       executionId: "e4-settled",
+      backgroundDelegationId: "del-1",
       sessionId: "s-route",
       turnId: "turn-ended",
       toolName: privTool.fullName,
-      expertRole: "main",
+      expertRole: "reviewer",
       mode: "agent",
       backgroundSubagent: true,
       args: {},

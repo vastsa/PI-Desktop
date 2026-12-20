@@ -3950,7 +3950,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                 ...(Array.isArray(plugin?.planSafeActions) && plugin.planSafeActions.length > 0
                   ? { planSafeActions: [...plugin.planSafeActions] } : {}),
               } : {}),
-              ...(delegate ? { backgroundSubagent: true } : {}),
+              ...(delegate ? { backgroundSubagent: true, backgroundDelegationId: delegate.owner } : {}),
               ...(delegate && delegate.permission !== DEFAULT_SUBAGENT_PERMISSION ? { permissionScope: delegate.permission } : {}),
               ...(delegate?.worktreeKey ? { delegationId: delegate.worktreeKey } : {}),
               ...(toolName === SKILL_TOOL_NAME || toolName.startsWith("expert_") ? { expertRole: delegate?.agentName ?? "main" } : {}),
@@ -6033,6 +6033,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       record.stopRequested = true;
       record.abort();
     }
+    if (targets.length) this.subagentScheduler.notifyStatusChanged(this.sessionId);
     // Cancellation is cooperative: bound the wait so a worker that ignores
     // abort cannot wedge the caller. Still-running workers are
     // explicitly returned as pending, never mislabeled as stopped.
@@ -6046,9 +6047,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (stopTimeout !== undefined) clearTimeout(stopTimeout);
     const pending = targets.filter((record) => record.status === "running");
     const stopped = targets.filter((record) => record.status === "stopped");
-    const settled = targets.filter(
-      (record) => record.status !== "running" && record.status !== "stopped",
-    );
+    const settled = targets.filter((record) => record.status !== "running" && record.status !== "stopped");
     const text =
       targets.length === 0
         ? "No matching running subagents to stop."

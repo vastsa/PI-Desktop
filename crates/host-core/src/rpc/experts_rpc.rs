@@ -67,6 +67,9 @@ pub(super) fn build_plugin_execute_payload(
     }
     if p.background_subagent {
         payload["backgroundSubagent"] = json!(true);
+        if let Some(id) = &p.background_delegation_id {
+            payload["backgroundDelegationId"] = json!(id);
+        }
     }
     payload
 }
@@ -573,12 +576,15 @@ mod tests {
         let without = build_plugin_execute_payload("exec-1", &params, "agent");
         assert!(without.get("expertRole").is_none());
         assert!(without.get("backgroundSubagent").is_none());
+        assert!(without.get("backgroundDelegationId").is_none());
 
         params.expert_role = Some("auditor".to_string());
         params.background_subagent = true;
+        params.background_delegation_id = Some("delegate-1".to_string());
         let with = build_plugin_execute_payload("exec-2", &params, "agent");
         assert_eq!(with["expertRole"], json!("auditor"));
         assert_eq!(with["backgroundSubagent"], json!(true));
+        assert_eq!(with["backgroundDelegationId"], json!("delegate-1"));
     }
 
     #[tokio::test]

@@ -1,17 +1,21 @@
 import type { RuntimeState } from "./context";
 
 type SubagentStatusEntry = {
+  delegationId?: unknown;
+  agentName?: unknown;
   status?: unknown;
+  stopRequested?: unknown;
   taskTurnId?: unknown;
 };
 
-const activeTurnsByRuntime = new WeakMap<RuntimeState, Map<string, Set<string>>>();
+type ActiveDelegations = Map<string, { turnId: string; agentName: string }>;
+const activeByRuntime = new WeakMap<RuntimeState, Map<string, ActiveDelegations>>();
 
-function registryFor(runtimeState: RuntimeState): Map<string, Set<string>> {
-  let registry = activeTurnsByRuntime.get(runtimeState);
+function registryFor(runtimeState: RuntimeState): Map<string, ActiveDelegations> {
+  let registry = activeByRuntime.get(runtimeState);
   if (!registry) {
     registry = new Map();
-    activeTurnsByRuntime.set(runtimeState, registry);
+    activeByRuntime.set(runtimeState, registry);
   }
   return registry;
 }
@@ -29,21 +33,24 @@ export function recordActiveBackgroundSubagents(
   const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
   if (!sessionId) return;
   const registry = registryFor(runtimeState);
-  const runningTurns = new Set<string>();
+  const running: ActiveDelegations = new Map();
   if (Array.isArray(payload.subagents)) {
     for (const entry of payload.subagents as SubagentStatusEntry[]) {
       if (
         entry &&
         entry.status === "running" &&
+        entry.stopRequested !== true &&
+        typeof entry.delegationId === "string" && entry.delegationId.trim() &&
+        typeof entry.agentName === "string" && entry.agentName.trim() &&
         typeof entry.taskTurnId === "string" &&
         entry.taskTurnId.trim().length > 0
       ) {
-        runningTurns.add(entry.taskTurnId.trim());
+        running.set(entry.delegationId, { turnId: entry.taskTurnId, agentName: entry.agentName });
       }
     }
   }
-  if (runningTurns.size > 0) {
-    registry.set(sessionId, runningTurns);
+  if (running.size > 0) {
+    registry.set(sessionId, running);
   } else {
     registry.delete(sessionId);
   }
@@ -51,7 +58,7 @@ export function recordActiveBackgroundSubagents(
 
 /** Clear all tracked background subagents (e.g. on sidecar exit or restart). */
 export function clearActiveBackgroundSubagents(runtimeState: RuntimeState): void {
-  activeTurnsByRuntime.get(runtimeState)?.clear();
+  activeByRuntime.get(runtimeState)?.clear();
 }
 
 /**
@@ -62,7 +69,10 @@ export function isBackgroundSubagentTurnActive(
   runtimeState: RuntimeState,
   sessionId: string | null | undefined,
   turnId: string | null | undefined,
+  delegationId: string | undefined,
+  expertRole?: string,
 ): boolean {
-  if (!runtimeState.sidecar || !sessionId || !turnId) return false;
-  return activeTurnsByRuntime.get(runtimeState)?.get(sessionId)?.has(turnId) === true;
+  if (!runtimeState.sidecar || !sessionId || !turnId || !delegationId) return false;
+  const active = activeByRuntime.get(runtimeState)?.get(sessionId)?.get(delegationId);
+  return active?.turnId === turnId && (expertRole === undefined || active.agentName === expertRole);
 }

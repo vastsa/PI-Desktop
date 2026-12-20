@@ -12106,7 +12106,10 @@ describe("DesktopAgentRuntime subagents", () => {
   });
 
   it.each(["tool", "desktop"])("returns pending cancellation when a delegate ignores %s stop", async (entry) => {
-    const runtime = createRuntime({ subagents: [explorer] });
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const onStatusChanged = vi.fn();
+    const subagentScheduler = new SubagentScheduler<DelegationRecord>({ onStatusChanged });
+    const runtime = createRuntime({ subagents: [explorer], subagentScheduler });
     subagentRuns.calls.length = 0;
     subagentRuns.instances.length = 0;
     subagentRuns.deferred = true;
@@ -12127,6 +12130,9 @@ describe("DesktopAgentRuntime subagents", () => {
       const stopping = entry === "desktop"
         ? runtime.stopSubagents([delegationId])
         : stop.execute("stop-unresponsive", { delegationIds: [delegationId] });
+      expect(onStatusChanged).toHaveBeenCalledWith("session-1", [
+        expect.objectContaining({ delegationId, stopRequested: true }),
+      ]);
       await vi.advanceTimersByTimeAsync(5_000);
       const result = await stopping;
       expect(result.content[0].text).toContain("remain running");
@@ -12497,11 +12503,16 @@ describe("DesktopAgentRuntime subagents", () => {
     await wrappedRead.execute("read-1", { path: "src/app.ts" }, undefined, undefined);
     expect(host.call).toHaveBeenCalledWith(
       "tools.execute",
-      expect.objectContaining({ permissionScope: "accept-edits", backgroundSubagent: true }),
+      expect.objectContaining({
+        permissionScope: "accept-edits",
+        backgroundSubagent: true,
+        backgroundDelegationId: options.delegationId,
+      }),
     );
     await runtimeTool(runtime, "Read").execute("read-1", { path: "src/app.ts" });
     expect(host.call.mock.lastCall?.[1]).not.toHaveProperty("permissionScope");
     expect(host.call.mock.lastCall?.[1]).not.toHaveProperty("backgroundSubagent");
+    expect(host.call.mock.lastCall?.[1]).not.toHaveProperty("backgroundDelegationId");
 
     // Definitions without a permission stay unwrapped: the delegate's tools
     // are the catalog's own tools, so their RPC carries no scope.

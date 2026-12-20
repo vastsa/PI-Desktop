@@ -1847,7 +1847,7 @@ Implemented in `crates/host-core/src/rpc/experts_rpc.rs`. See
 #### Tool routing (`expertRole`)
 
 - `tools.execute` accepts optional `expertRole` (`string`). When present, Host Core forwards `"expertRole"` in the `plugins.execute` payload so Electron Main verifies per-role grants for both `expert_*` private tools and `expert_mcp_*` private MCP tools.
-- `tools.execute` accepts optional `backgroundSubagent: true` from the trusted agent runtime for calls made inside a delegated subagent. Host Core forwards `"backgroundSubagent": true` in the `plugins.execute` payload so Electron Main keeps session/project validation while allowing the call after the parent turn has ended; ordinary stale turn calls remain rejected.
+- For delegated calls, the runtime supplies `backgroundSubagent: true` and `backgroundDelegationId` (the scheduler ID, distinct from a worktree key). Host Core forwards both to `plugins.execute`. The marker alone grants no authority. Main requires a live session/project and a matching running, non-stopping delegation reported by the current sidecar for that session and origin turn. Expert roles must match the registered agent. Only that delegation may outlive its parent turn. Ordinary plugin and MCP calls require a dispatchable turn. Main rechecks ownership before MCP dispatch, including after connection and recovery waits; stale calls return `TOOL_TURN_CANCELLED`.
 
 #### Numeric error mappings
 

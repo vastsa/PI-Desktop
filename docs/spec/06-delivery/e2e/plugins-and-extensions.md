@@ -4374,6 +4374,12 @@ bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
      sandbox projection, `beforeTurnFinish` in-place revisions, 256-revision
      loop defense confirmation, and durable `requestConfirmation` restart
      recovery).
+  6. Let sibling delegates outlive their parent turn. Stop one while it is
+     connecting to MCP. Only its running sibling may still dispatch. Verify a
+     stale foreground call and a marker without a live delegation both return
+     `TOOL_TURN_CANCELLED` without executing a tool. Controlled checks:
+     `apps/desktop/test/plugin-execute-notification.test.mjs` and
+     `packages/agent-runtime/src/subagent-scheduler.test.ts`.
 - **Expected**: Every invariant holds end-to-end across Renderer, Electron
   Main, Rust `host-core`, SQLite, and Agent Runtime sidecar.
 - **Specs linked**: `docs/spec/07-plugins/19-session-experts.md`,
@@ -4387,6 +4393,6 @@ bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
   `scripts/e2e-session-experts-migration-sending.mjs` (`test:e2e:session-experts:migration-sending`, 37 checks),
   `scripts/e2e-session-experts-loop-defense.mjs` (`test:e2e:session-experts:loop-defense`, 21 checks),
   `scripts/e2e-session-experts-plan-goal-states.mjs` (`test:e2e:session-experts:plan-goal`, 28 checks),
-  `scripts/e2e-session-experts-composer-ux.mjs` (`test:e2e:session-experts:composer-ux`, 29 checks),
+  `scripts/e2e-session-experts-composer-ux.mjs` (`test:e2e:session-experts:composer-ux`, 31 checks),
   `scripts/e2e-session-experts-mcp.mjs` (`test:e2e:session-experts:mcp`, 18 checks covering real stdio bare/relative commands, real loopback Streamable HTTP, remote HTTPS `netGrant` egress denial and cross-origin `302` redirect rejection, Host Core `ask`/`auto`/`plan` permissions, PTC QuickJS projection, subagent role isolation, and child PID cleanup).
 - **Status**: Automated & Passed (all 9 scripts present and passing).

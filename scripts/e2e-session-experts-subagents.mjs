@@ -202,8 +202,16 @@ function countReportedDelegations(messages) {
 }
 function countStartedDelegations(messages) {
   return (messages ?? []).filter(
-    (m) => m?.role === "tool" && /Delegation\s+[0-9a-f-]{8,}:/i.test(String(m.content ?? "")),
+    (message) => message.role === "tool" && message.toolName === "Task" && message.toolResult?.details?.delegationId,
   ).length;
+}
+
+async function waitForTurnRelease(renderer, sessionId, timeoutMs) {
+  await renderer.until(async (id) => {
+    const list = await window.piDesktop.invoke("pi-desktop/session/list");
+    const running = list?.data?.runningSessionIds;
+    return list?.ok && Array.isArray(running) && !running.includes(id);
+  }, sessionId, `Main to release session ${sessionId} after session.endTurn`, timeoutMs);
 }
 
 async function sendPromptAndWait(renderer, control, sessionId, content, timeoutMs = 45_000) {
@@ -221,6 +229,7 @@ async function sendPromptAndWait(renderer, control, sessionId, content, timeoutM
     throw new Error(`pi-desktop/agent/prompt failed for ${sessionId}: ${JSON.stringify(res)}`);
   }
   await control.waitForTurn(sessionId, timeoutMs, res?.data?.turnId, previousTurnId);
+  await waitForTurnRelease(renderer, sessionId, timeoutMs);
   // Wait briefly for Main's async persistence outbox to flush `message_end`
   // rows (including `Task` tool results and the final parent reply) to SQLite.
   let messages = [];
@@ -261,6 +270,7 @@ async function sendPromptAndWait(renderer, control, sessionId, content, timeoutM
           .slice(lastReport + 1)
           .some((m) => m.role === "assistant" && m.status === "complete" && !m.parentToolCallId)
       ) {
+        await waitForTurnRelease(renderer, sessionId, timeoutMs);
         return { res, messages: nextMessages };
       }
     }

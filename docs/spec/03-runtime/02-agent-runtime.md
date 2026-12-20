@@ -2243,9 +2243,11 @@ continuation. Legacy `notifyOnExit` is removed from the model `Bash` schema.
   `timed_out`, or single-item user `stopped`) auto-deliver via Main's
   `SubagentContinuationCoordinator` (~350ms batch debounce) in Agent and PTC
   sessions. Model-initiated `TaskStop` suppresses redundant self-delivery.
-  Delegated tool calls carry the trusted runtime `backgroundSubagent` marker
-  so Expert/plugin tools keep running after the parent turn ends while the
-  session and project remain valid.
+  Delegated tool calls carry `backgroundSubagent` and the scheduler's
+  `backgroundDelegationId`. Main checks the live sidecar's registration for
+  that session, origin turn, delegation and (for Expert tools) role. Parent
+  turn completion does not stop a delegate. A stop request revokes dispatch
+  before waiting for the worker to settle, without revoking its siblings.
 
 **Parent handoff.** Launch does not terminate the turn. Continue independent
 work or give one short progress update and end the turn, without declaring

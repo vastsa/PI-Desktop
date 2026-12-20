@@ -43,8 +43,6 @@ export type HostRuntimeDependencies = {
    * dispatch.
    */
   isTurnDispatchable: (sessionId: string, turnId: string | null | undefined) => boolean;
-  /** Optional override for background subagent turn verification (defaults to sidecar registry). */
-  isBackgroundSubagentDispatchable?: (sessionId: string, turnId: string | null | undefined) => boolean;
   /** Identity of the turn a host crash interrupted, captured before teardown. */
   activeTurns: Map<string, string>;
   approvedExecutionIdsBySession: Map<string, string>;
@@ -74,7 +72,6 @@ export function createHostRuntime({
   togglePluginLauncher,
   finishTurn,
   isTurnDispatchable,
-  isBackgroundSubagentDispatchable,
   finishApprovedExecution,
   activeTurns,
   approvedExecutionIdsBySession,
@@ -191,8 +188,8 @@ export function createHostRuntime({
           toolCallId?: string;
           ptcBinding?: string | null;
           expertRole?: string;
-          /** Trusted runtime marker for a delegated subagent call. */
           backgroundSubagent?: boolean;
+          backgroundDelegationId?: string;
           toolName: string;
           args: unknown;
           mode?: string;
@@ -205,19 +202,20 @@ export function createHostRuntime({
         let payload: Record<string, unknown>;
         const bound = q.mode === "ptc" || q.ptcBinding != null;
         const backgroundSubagent = q.backgroundSubagent === true;
-        const hasTrustedBackgroundSubagent = () =>
-          backgroundSubagent &&
-          !!q.sessionId &&
-          !!q.turnId &&
-          (isBackgroundSubagentDispatchable
-            ? isBackgroundSubagentDispatchable(q.sessionId, q.turnId)
-            : isBackgroundSubagentTurnActive(runtimeState, q.sessionId, q.turnId));
-        // A background subagent outlives its parent turn, but only while the
-        // trusted live sidecar still reports a running delegation for that turn.
         const ownsTurn = () =>
           !!q.sessionId &&
-          (isTurnDispatchable(q.sessionId, q.turnId) || hasTrustedBackgroundSubagent()) &&
-          (sessionProjects.get(q.sessionId) ?? null) === projectPath;
+          (sessionProjects.get(q.sessionId) ?? null) === projectPath &&
+          (backgroundSubagent
+            ? sessionProjects.has(q.sessionId) && isBackgroundSubagentTurnActive(
+                runtimeState, q.sessionId, q.turnId, q.backgroundDelegationId,
+                q.toolName.startsWith("expert_") ? q.expertRole ?? "main" : undefined,
+              )
+            : isTurnDispatchable(q.sessionId, q.turnId));
+        const beforeMcpDispatch = () => {
+          if (!ownsTurn()) {
+            throw Object.assign(new Error("Tool turn or project changed"), { errorCode: "TOOL_TURN_CANCELLED" });
+          }
+        };
         const cancelledTurn = () => ({
           executionId: q.executionId,
           ok: false,
@@ -226,7 +224,7 @@ export function createHostRuntime({
         });
         if (bound && !q.ptcBinding) {
           payload = { executionId: q.executionId, ok: false, errorCode: "TOOL_NOT_FOUND", content: { error: "Inactive script tool binding" } };
-        } else if (bound && !ownsTurn()) {
+        } else if (!ownsTurn()) {
           payload = cancelledTurn();
         } else if (q.toolName.startsWith("expert_")) {
           const activeInstance = q.sessionId && expertServices
@@ -247,8 +245,6 @@ export function createHostRuntime({
               errorCode: "TOOL_NOT_FOUND",
               content: { error: `Expert tool ${q.toolName} is not enabled for this project` },
             };
-          } else if (!ownsTurn()) {
-            payload = cancelledTurn();
           } else {
             const isPrivateJsTool = expertServices.instances.hasPrivateTool(q.sessionId, q.toolName);
             const isPrivateMcpTool =
@@ -265,15 +261,6 @@ export function createHostRuntime({
                 };
               } else {
                 try {
-                  const beforeDispatch = bound
-                    ? () => {
-                        if (!ownsTurn()) {
-                          throw Object.assign(new Error("Script turn or project changed"), {
-                            errorCode: "TOOL_TURN_CANCELLED",
-                          });
-                        }
-                      }
-                    : undefined;
                   const result = await expertServices.mcp.callTool({
                     sessionId: q.sessionId,
                     toolName: q.toolName,
@@ -281,7 +268,7 @@ export function createHostRuntime({
                     args: q.args,
                     ptcBinding: q.ptcBinding ?? undefined,
                     bound,
-                    beforeDispatch,
+                    beforeDispatch: beforeMcpDispatch,
                   });
                   payload = { executionId: q.executionId, ok: true, content: result ?? null };
                 } catch (e) {
@@ -314,10 +301,7 @@ export function createHostRuntime({
           }
         } else if (q.toolName.startsWith("mcp_")) {
           try {
-            const beforeDispatch = bound ? () => {
-              if (!ownsTurn()) throw Object.assign(new Error("Script turn or project changed"), { errorCode: "TOOL_TURN_CANCELLED" });
-            } : undefined;
-            const result = await userMcp.callTool(q.toolName, q.args, projectPath, q.sessionId, q.ptcBinding ?? undefined, beforeDispatch);
+            const result = await userMcp.callTool(q.toolName, q.args, projectPath, q.sessionId, q.ptcBinding ?? undefined, beforeMcpDispatch);
             payload = { executionId: q.executionId, ok: true, content: result ?? null };
           } catch (e) {
             payload = {
@@ -436,7 +420,7 @@ export function createHostRuntime({
             };
           }
         }
-        if (bound && !ownsTurn()) {
+        if ((bound || backgroundSubagent) && !ownsTurn()) {
           payload = cancelledTurn();
         }
         logger.app("plugin", "info", "plugin tool executed", {

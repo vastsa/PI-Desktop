@@ -753,10 +753,9 @@ pub struct ToolsExecuteParams {
     pub mode_gate: Option<ModeGateRef>,
     #[serde(default)]
     pub expert_role: Option<String>,
-    /// Trusted runtime marker for a background subagent call that outlives its
-    /// parent turn. Desktop plugin dispatch must not require that turn live.
     #[serde(default)]
     pub background_subagent: bool,
+    pub background_delegation_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
