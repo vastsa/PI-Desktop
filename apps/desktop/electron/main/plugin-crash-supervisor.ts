@@ -50,6 +50,8 @@ export class PluginCrashSupervisor {
   private readonly records = new Map<string, RestartRecord>();
   /** Plugins being reloaded by the supervisor; their backoff must survive. */
   private readonly reloading = new Set<string>();
+  /** Set once the app begins quitting: no timer may start a host after it. */
+  private closed = false;
 
   private readonly audit: () => AuditSink | undefined;
 
@@ -81,6 +83,7 @@ export class PluginCrashSupervisor {
    */
   schedule(pluginId: string, plan: PluginReloadPlan): PluginRestartSchedule {
     const record = this.records.get(pluginId) ?? { attempts: 0 };
+    if (this.closed) return { limitReached: true, attempts: record.attempts };
     record.attempts += 1;
     this.records.set(pluginId, record);
     if (record.attempts > MAX_SERVICE_RESTARTS) {
@@ -115,6 +118,7 @@ export class PluginCrashSupervisor {
 
   /** Surviving the grace window means the backoff can start from zero again. */
   scheduleHealthyReset(pluginId: string): void {
+    if (this.closed) return;
     const record = this.records.get(pluginId);
     if (!record) return;
     if (record.healthy) clearTimeout(record.healthy);
@@ -134,12 +138,23 @@ export class PluginCrashSupervisor {
     this.records.delete(pluginId);
   }
 
+  /** App quit: drop every pending restart, loaded plugin or waiting backoff. */
+  cancelAll(): void {
+    this.closed = true;
+    for (const record of this.records.values()) {
+      if (record.timer) clearTimeout(record.timer);
+      if (record.healthy) clearTimeout(record.healthy);
+    }
+    this.records.clear();
+  }
+
   private async reload(pluginId: string, attempt: number, plan: PluginReloadPlan): Promise<void> {
     // The user may have re-enabled or removed the plugin while we waited.
-    if (!plan.stillNeeded()) return;
+    if (this.closed || !plan.stillNeeded()) return;
     this.reloading.add(pluginId);
     try {
       await plan.reload();
+      if (this.closed) return;
       // Plugins without resident services never reach the runtime's own
       // healthy-reset call, so the counter must start its clock here too.
       this.scheduleHealthyReset(pluginId);
@@ -151,6 +166,7 @@ export class PluginCrashSupervisor {
         ts: Date.now(),
       });
     } catch (error) {
+      if (this.closed) return;
       plan.failed(attempt, error as Error);
       this.audit()?.({
         pluginId,

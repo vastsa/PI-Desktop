@@ -1530,6 +1530,8 @@ export class PluginRuntime {
   private readonly mcpCalls = new McpCallRegistry();
   private serviceStates = new Map<string, PluginServiceStatus>();
   private readonly crashSupervisor = new PluginCrashSupervisor(() => this.services.audit);
+  /** Set by `disposeAll`: no plugin host may start after app quit begins. */
+  private disposed = false;
   private busSubscriptions = new Map<string, BusSubscription>();
   private busRate = new Map<string, { windowStart: number; count: number }>();
   private readonly toolInvocations = new PluginToolInvocations();
@@ -2210,6 +2212,9 @@ export class PluginRuntime {
     grantedPermissions?: string[],
     options: { development?: boolean } = {},
   ): Promise<PluginManifest> {
+    if (this.disposed) {
+      throw new Error("PLUGIN_LOAD_FAILED: application is shutting down");
+    }
     const manifestPath = join(pluginPath, "manifest.json");
     if (!existsSync(manifestPath)) {
       throw new Error("PLUGIN_INVALID: manifest.json missing");
@@ -2470,14 +2475,17 @@ export class PluginRuntime {
    * `onUnload` must never be the reason the app appears to hang on quit.
    */
   async disposeAll(): Promise<void> {
+    this.disposed = true;
     this.mcpCalls.cancelAll();
+    // Drop restarts waiting out their backoff too: they have no `loaded`
+    // entry, so the per-plugin loop below cannot see them.
+    this.crashSupervisor.cancelAll();
     const loadedPlugins = [...this.loaded.values()];
     // Mark first, in one pass: a child that dies while a sibling is still
     // stopping must already be covered by the guard in `handleChildExit`.
     for (const loaded of loadedPlugins) {
       loaded.disposing = true;
       this.toolInvocations.cancelOwner(loaded, "Application shutting down");
-      this.crashSupervisor.cancel(loaded.manifest.id);
     }
     this.disposeWatchers();
     await Promise.race([
@@ -3536,6 +3544,7 @@ export class PluginRuntime {
    * backoff, resident service or not (issue #2868).
    */
   private superviseCrash(loaded: LoadedPlugin, code: number, parentStalled: boolean): void {
+    if (this.disposed) return;
     const pluginId = loaded.manifest.id;
     const declared = this.declaredServices(loaded);
     if (!declared.length && !parentStalled) return;
@@ -3549,12 +3558,12 @@ export class PluginRuntime {
     if (!restartable) return;
 
     const scheduled = this.crashSupervisor.schedule(pluginId, {
-      stillNeeded: () => !this.loaded.has(pluginId) && existsSync(loaded.path),
+      stillNeeded: () => !this.disposed && !this.loaded.has(pluginId) && existsSync(loaded.path),
       reload: () => this.loadFromPath(loaded.path, [...loaded.permissions]).then(() => undefined),
       failed: (attempt, error) => {
         this.markServices(loaded, "failed", attempt, error.message);
         // Supervision does not retry a failed load: the plugin stays down.
-        if (parentStalled) this.showCrashToast(loaded);
+        if (parentStalled && !this.disposed) this.showCrashToast(loaded);
       },
     });
     if (scheduled.limitReached) {

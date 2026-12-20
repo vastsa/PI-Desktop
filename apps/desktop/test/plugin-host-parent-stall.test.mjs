@@ -156,6 +156,22 @@ test("disabling a plugin while its stall recovery waits keeps it down", async (t
   assert.equal(runtime.getLoaded("com.example.plain"), undefined);
 });
 
+test("quitting cancels a stall restart that is still waiting out its backoff", async (t) => {
+  const dir = writePlainPlugin();
+  const { runtime, spawned, current } = setup(t);
+  await runtime.loadFromPath(dir, []);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  current().emitExit(STALL);
+  await runtime.disposeAll();
+  t.mock.timers.tick(SERVICE_RESTART_BASE_MS * 60);
+  for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(spawned.length, 1);
+  assert.equal(runtime.getLoaded("com.example.plain"), undefined);
+  await assert.rejects(runtime.loadFromPath(dir, []), /shutting down/);
+});
+
 test("repeated stalls are bounded and the final give-up is shown", async (t) => {
   const dir = writePlainPlugin();
   const { runtime, audits, toasts, current } = setup(t);

@@ -103,6 +103,27 @@ test("cancel drops a pending reload and the counter", async (t) => {
   assert.equal(supervisor.attempts("p"), 0);
 });
 
+test("cancelAll drops every pending restart and refuses new ones", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { supervisor } = harness();
+  const a = plan();
+  const b = plan();
+  supervisor.schedule("a", a.plan);
+  supervisor.schedule("b", b.plan);
+  supervisor.scheduleHealthyReset("b");
+  supervisor.cancelAll();
+  t.mock.timers.tick(SERVICE_RESTART_MAX_DELAY_MS);
+  await settle();
+  assert.equal(a.calls.reloads, 0);
+  assert.equal(b.calls.reloads, 0);
+  assert.equal(supervisor.attempts("a"), 0);
+  const late = plan();
+  assert.equal(supervisor.schedule("c", late.plan).limitReached, true);
+  t.mock.timers.tick(SERVICE_RESTART_MAX_DELAY_MS);
+  await settle();
+  assert.equal(late.calls.reloads, 0);
+});
+
 test("a reload that is no longer needed is skipped", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { supervisor } = harness();

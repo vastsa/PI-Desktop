@@ -4360,6 +4360,7 @@ preservation against the bundled asset, not only a stored tab path.
 - **Specs linked**: `07-plugins/05-plugin-lifecycle.md` §3.1 "Recovery after a
   main-process stall"
 - **Status**: Unit / integration coverage (`apps/desktop/test/plugin-host-parent-stall.test.mjs`,
-  `apps/desktop/test/plugin-crash-supervisor.test.mjs`); the host's exit status
-  under a real `utilityProcess` stall was verified manually with Electron 43.6.0.
-  No automated Electron suite yet.
+  `apps/desktop/test/plugin-crash-supervisor.test.mjs`), plus the real Electron
+  `utilityProcess` acceptance `pnpm test:e2e:plugin-host-parent-stall`
+  (`apps/desktop/test/plugin-host-parent-stall-acceptance.mjs`), which blocks the
+  parent main thread and asserts the host exits with status `75`.
