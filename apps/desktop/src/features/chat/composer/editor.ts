@@ -333,8 +333,7 @@ export function chipKind(reference: ComposerFileReference): ChatNodeKind {
 }
 
 function chipIconKey(reference: ComposerFileReference): string {
-  const kind = chipKind(reference);
-  return reference.lineRange && kind === "image" ? "file" : kind;
+  return chipKind(reference);
 }
 
 export function chipMonogram(reference: ComposerFileReference): string | null {
