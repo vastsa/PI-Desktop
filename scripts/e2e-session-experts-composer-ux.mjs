@@ -1027,6 +1027,17 @@ async function main() {
     await clearComposerInput(renderer);
     await renderer.click(".composer-input");
     await typeIntoComposer(renderer, "/plan SCENARIO:PLAN_WITH_EXPERT refactor auth");
+    await renderer.run(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(["check the sign-in flow"], "note.txt", { type: "text/plain" }));
+      document.querySelector(".composer-input").dispatchEvent(new DragEvent("drop", {
+        dataTransfer: transfer, bubbles: true, cancelable: true,
+      }));
+    });
+    await renderer.until(() => Boolean(document.querySelector('.composer-input .composer-chip[data-kind="file"]')),
+      null, "file chip in unsent Plan draft", 10_000);
+    check("4c. Dropping an attachment into a draft creates no session",
+      sqliteJson(dbPath, "SELECT COUNT(*) AS n FROM sessions WHERE deleted_at IS NULL;")[0].n === dbCountAfterSwitches);
     const preSendPlanCount = capturedPrompts.length;
     await renderer.click(".send-btn");
 
@@ -1078,6 +1089,7 @@ async function main() {
           planDbRow?.expert_id === "rust-reviewer" &&
           planDbRow?.expert_bound_version === "2.0.0" &&
           sentPlanPrompt.includes("SCENARIO:PLAN_WITH_EXPERT refactor auth") &&
+          sentPlanPrompt.includes("note.txt") && !sentPlanPrompt.includes("pi-draft:") &&
           !/[\uE000-\uF8FF]/.test(sentPlanPrompt) &&
           lockedPlanChip.name === "Rust…" &&
           !lockedPlanChip.hasRemove,
@@ -1090,6 +1102,15 @@ async function main() {
     await clickTopNewTask(renderer);
     await clearComposerInput(renderer);
     await summonExpertViaPlus(renderer, "example.sec-ops:sec-ops");
+    await renderer.click(".composer-mode-chip");
+    await renderer.until(() => {
+      const option = [...document.querySelectorAll('.composer-mode-menu [role="menuitemradio"]')]
+        .find(item => item.textContent.trim() === "PTC" && !item.disabled);
+      option?.click();
+      return Boolean(option);
+    }, null, "select PTC for SecOps", 10_000);
+    await renderer.until(() => Boolean(document.querySelector('.composer-mode-chip[data-mode="ptc"]')),
+      null, "PTC selected for the Goal draft", 10_000);
     await openPlusMenu(renderer);
     await renderer.click('[data-testid="composer-plus-task-goal"]');
     await sleep(120);
@@ -1127,6 +1148,10 @@ async function main() {
       `SELECT base_mode, task_kind, task_phase, expert_id, expert_bound_version FROM sessions WHERE id='${goalSession.id}';`,
     )[0];
     const sentGoalPrompt = capturedPrompts.slice(preSendGoalCount)[0]?.lastUser ?? "";
+    const goalTools = capturedPrompts[preSendGoalCount]?.directTools ?? [];
+    check("5b-PTC. Goal retains task controls without exposing private tools or Write directly",
+      goalDbRow?.base_mode === "ptc" && ["codemode", "CompleteStage", "GoalCheckpoint"].every(name => goalTools.includes(name)) &&
+        !goalTools.some(name => name.startsWith("expert_") || name === "Write"), JSON.stringify(goalTools));
 
     // Confirm `+` menu on persisted Expert session hides Summon Expert (locked after first send)!
     await openPlusMenu(renderer);

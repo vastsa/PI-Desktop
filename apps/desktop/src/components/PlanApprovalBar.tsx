@@ -51,6 +51,33 @@ function copyKey(kind: ProposalKind, name: string): string {
   return `${kind}.${name}`;
 }
 
+async function exitPlan(sessionId: string) {
+  await expertsApi.exitPlan(sessionId);
+  const store = useAppStore.getState();
+  await Promise.all([store.restorePendingPlan(sessionId), store.refreshSessions()]);
+}
+
+export function ExitWritingPlan({ sessionId }: { sessionId: string }) {
+  const { t } = useTranslation();
+  const [exiting, setExiting] = useState(false);
+  const showToast = useAppStore(state => state.showToast);
+  const exit = async () => {
+    if (exiting) return;
+    setExiting(true);
+    try {
+      await exitPlan(sessionId);
+      showToast(t(copyKey("plan", "exitedKeepFile")), { variant: "info" });
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+    } finally {
+      setExiting(false);
+    }
+  };
+  return <Button variant="ghost" size="sm" data-testid="plan-exit-writing" disabled={exiting} onClick={() => void exit()}>
+    {t(copyKey("plan", "exitKeepFile"))}
+  </Button>;
+}
+
 export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
   const { t } = useTranslation();
   const resolvePlan = useAppStore((state) => state.resolvePlan);
@@ -147,9 +174,8 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
     setMenuOpen(false);
     setExitingKeepFile(true);
     try {
-      await expertsApi.exitPlan(proposal.sessionId);
+      await exitPlan(proposal.sessionId);
       setFileModified(null);
-      await useAppStore.getState().restorePendingPlan(proposal.sessionId);
       showToast(copy("exitedKeepFile"), { variant: "info" });
       focusComposer();
     } catch (error) {

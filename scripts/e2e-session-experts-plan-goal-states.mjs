@@ -561,6 +561,8 @@ async function main() {
     }, "zero pending plans after Reject #1", 10_000);
 
     const p2AfterReject1 = await getSession(app.renderer, sessionP2Id, 100);
+    await app.renderer.until(() => Boolean(document.querySelector('[data-testid="plan-exit-writing"]')),
+      null, "exit available after returning to Plan writing", 10_000);
     const rejectedCard1Text = await app.renderer.until(
       () => {
         const card = document.querySelector(".plan-history-card");
@@ -771,6 +773,8 @@ async function main() {
     check(
       "P2e. Confirm latest executes with DISK-EDIT-ACCEPT-EDITS, releases task slot to none, preserves baseMode=ptc, applies accept-edits, and keeps .pi/plan/*.md on disk",
       Boolean(execReq) &&
+        execReq.directTools.includes("codemode") &&
+        !execReq.directTools.some(name => name.startsWith("expert_") || name === "Write") &&
         (execReq.prompt.includes("ITERATION-3") ||
           execReq.allUserTexts.some((txt) => txt.includes("ITERATION-3"))) &&
         p2AfterExec?.task?.kind === "none" &&
@@ -938,10 +942,13 @@ async function main() {
       join(harness.dataDir, "pi.sqlite"),
       `SELECT status, error_code FROM plan_approvals WHERE session_id = '${sessionP1Id}' ORDER BY created_at DESC LIMIT 1;`,
     )[0];
-    const p1ExitRes = await ipcInvoke(app.renderer, "pi-desktop/task/exitPlan", {
-      sessionId: sessionP1Id,
-    });
-    const p1AfterExit = await getSession(app.renderer, sessionP1Id, 50);
+    await app.renderer.until(() => Boolean(document.querySelector('[data-testid="plan-exit-writing"]')),
+      null, "exit Plan without a pending approval", 15_000);
+    await clickSelectorCentered(app.renderer, '[data-testid="plan-exit-writing"]');
+    const p1AfterExit = await waitUntil(async () => {
+      const session = await getSession(app.renderer, sessionP1Id, 50);
+      return session?.task?.kind === "none" ? session : null;
+    }, "writing Plan released after restart", 15_000);
     const p1FileKeptOnDisk =
       Boolean(absPlanPathP1 && existsSync(absPlanPathP1)) &&
       readFileSync(absPlanPathP1, "utf8").includes("Beta Auth Token Plan");
@@ -949,12 +956,11 @@ async function main() {
       "P3d. Real Electron restart safely interrupts P1 pending approval (PLAN_APPROVAL_INTERRUPTED), keeps .pi/plan/*.md on disk, and task/exitPlan releases P1 slot to none",
       p1ApprovalPostRestart?.status === "interrupted" &&
         p1ApprovalPostRestart?.error_code === "PLAN_APPROVAL_INTERRUPTED" &&
-        p1ExitRes?.ok === true &&
         p1AfterExit?.task?.kind === "none" &&
         p1AfterExit?.mode === "agent" &&
         p1AfterExit?.baseMode === "agent" &&
         p1FileKeptOnDisk,
-      `approval=${JSON.stringify(p1ApprovalPostRestart)}, exitOk=${p1ExitRes?.ok}, task=${JSON.stringify(p1AfterExit?.task)}, fileKept=${p1FileKeptOnDisk}`,
+      `approval=${JSON.stringify(p1ApprovalPostRestart)}, task=${JSON.stringify(p1AfterExit?.task)}, fileKept=${p1FileKeptOnDisk}`,
     );
 
     // =========================================================================

@@ -53,6 +53,10 @@ fn check_model_precondition(
     if current.mode != "agent"
         || current.scheduled_run
         || current.expert.is_some()
+        || !matches!(
+            current.task,
+            None | Some(crate::session_experts::SessionTaskSlot::None)
+        )
         || remote_tools::session_remote_workspace_optional(st, id)?.is_some()
         || expected != &actual
     {

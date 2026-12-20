@@ -386,7 +386,7 @@ function chipSvg(key: string, size = 13): string {
 }
 
 export function isEditableTextReference(reference: ComposerFileReference): boolean {
-  if (reference.localReference || reference.lineRange) return false;
+  if (reference.localReference || reference.lineRange || reference.path.startsWith("pi-draft-ref:")) return false;
   if (
     isPluginMark(reference) ||
     reference.kind === "directory" ||

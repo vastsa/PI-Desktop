@@ -15,6 +15,7 @@ import { useOpenChatFileRef } from "../../../hooks/use-preview-target";
 import { sessionAllows } from "../../../lib/remote-session-safety";
 import { useHasMessageEntries, useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
+import { useExpertsStore } from "../../experts/experts-store";
 import { Markdown } from "../../../components/Markdown";
 import {
   IconBookOpen,
@@ -111,6 +112,7 @@ export const MessageRow = memo(function MessageRow({
   const activateMessageRevision = useAppStore((s) => s.activateMessageRevision);
   const deleteMessage = useAppStore((s) => s.deleteMessage);
   const paneSessionId = useSlotSessionId();
+  const unavailable = useExpertsStore((state) => state.resolutions[paneSessionId]?.status === "unavailable");
   const session = useAppStore((s) => s.sessions.find((item) => item.id === paneSessionId));
   const canEditMessages = sessionAllows(session ?? (paneSessionId.startsWith("remote:") ? { id: paneSessionId } : undefined), "canEditMessages");
   const isUser = message.role === "user";
@@ -260,7 +262,7 @@ export const MessageRow = memo(function MessageRow({
     </span>
   ) : null;
   const beginEdit = async () => {
-    if (!editableUserMessage || isRunning || loadingEdit) return;
+    if (!editableUserMessage || unavailable || isRunning || loadingEdit) return;
     const request = new AbortController();
     editRequest.current?.abort();
     editRequest.current = request;
@@ -293,7 +295,7 @@ export const MessageRow = memo(function MessageRow({
   };
   const retryEdit = async () => {
     const next = editValue.trim();
-    if (!editableUserMessage || retryingEdit || (!next && !message.attachments?.length)) return;
+    if (!editableUserMessage || unavailable || retryingEdit || (!next && !message.attachments?.length)) return;
     setRetryingEdit(true);
     const saved = await editUserMessage(message.id, next, message.attachments);
     setRetryingEdit(false);
@@ -321,7 +323,7 @@ export const MessageRow = memo(function MessageRow({
           ? { count: revisionCount, active: activeRevision }
           : null,
         actions: { copyText, selectText },
-        onEdit: () => void beginEdit(),
+        onEdit: unavailable ? undefined : () => void beginEdit(),
         onDelete: () => void deleteMessage(message.id),
         onActivateRevision: (index) =>
           void activateMessageRevision(message.id, index),
@@ -384,7 +386,7 @@ export const MessageRow = memo(function MessageRow({
                   <button
                     type="submit"
                     className="send-btn message-edit-submit"
-                    disabled={retryingEdit || (!editValue.trim() && !message.attachments?.length)}
+                    disabled={unavailable || retryingEdit || (!editValue.trim() && !message.attachments?.length)}
                   >
                     {retryingEdit ? t("chat.retryingEdit") : t("chat.retryEdit")}
                   </button>
@@ -475,7 +477,7 @@ export const MessageRow = memo(function MessageRow({
               </div>
             ) : null}
             {hasAnswer ? <CopyButton text={message.content} label={copyLabel} /> : null}
-            {editableUserMessage ? (
+            {editableUserMessage && !unavailable ? (
               <TooltipButton
                 className="copy-btn icon"
                 tooltip={editLabel}

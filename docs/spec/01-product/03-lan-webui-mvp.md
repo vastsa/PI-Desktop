@@ -105,6 +105,10 @@ legacy remote-Agent sessions, and sessions outside a registered project or
 the Temporary scope are **not exposed**. In a local project, existing special
 sessions (e.g. PTC/Plan/Goal) may show safe history and “Continue on Desktop”, but
 no unsupported mutation. Never convert them to Agent or change their workspace.
+An occupied task slot also makes an Agent-base session read-only, including
+Plan writing and paused Goals. Recheck the slot for send, queue and model
+selection, including the Host's guarded model write, rather than trusting the
+mode previously displayed by the browser.
 PTC uses `readOnly: true` and the optional `readOnlyReason: "ptc"` hint. Explain
 that sending, approving tools and selecting a model require Desktop. A stale
 Agent client cannot use a saved revision or approval to bypass that boundary.

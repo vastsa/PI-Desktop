@@ -235,6 +235,7 @@ Additional constraints:
 - **Breaking upgrade**: Keep the previous version key inside `versions` alongside `latest`. Historical sessions whose `boundVersion` still exists run that exact version unchanged (`status: "exact"`).
 - **Smooth (non-breaking) upgrade**: Remove the old key from `versions` and publish only the new `latest`. Historical sessions resolve dynamically to `latest` (`status: "upgraded"`). Read-only browsing never mutates SQLite; `experts.updateBoundVersion` persists the upgraded version lazily **only when the user actually launches a turn**.
 - **Unavailable Expert**: If the plugin is uninstalled (`reason: "plugin_uninstalled"`), disabled or inactive in the project (`reason: "plugin_disabled"`), or the Expert id was removed (`reason: "expert_removed"`), historical transcripts remain readable, an unavailability banner links to Plugins management, and sending is blocked with `EXPERT_UNAVAILABLE`.
+  Edit-and-resend and regenerate are blocked too. Main resolves the runtime binding before canceling tools or truncating any transcript, even for a stale renderer request.
 
 ---
 
@@ -267,6 +268,7 @@ Additional constraints:
 `norm(s)` replaces every character matching `[^A-Za-z0-9_]` with `_`, guaranteeing collision-free valid JS identifiers for QuickJS `tools.*` projection.
 
 - In **`PTC` mode**, granted private tools and private MCP tools are projected into the QuickJS sandbox (`tools.*` via `ToolSearch`) with instance-generation `ptcBinding` tokens. Calling with a missing or stale `ptcBinding` fails closed with `TOOL_NOT_FOUND`. Experts never expand the model's direct tool bar in `PTC` mode.
+  Plan writing does not expose private tools directly when QuickJS is unavailable, even for plan-safe actions. Approved execution and Goal turns retain the session's Base Mode projection. Goal stage and checkpoint controls remain available.
 - In **`Agent` mode**, `ptcBinding` is stripped from the sidecar payload while keeping the live instance warm with `ptcBinding` in Main so `Agent ↔ PTC` switches remain warm without restarting the Expert or its MCP connections.
 - Private **skills** stay outside the QuickJS sandbox and are loaded per role on demand via `loadExpertSkillBody(skillId, sessionId, role)`.
 
@@ -463,6 +465,8 @@ Both Electron Main (`expert-decision-validation.ts`) and Agent Runtime (`expert-
 
 ## 9. UX Surface Contract
 
+- **Unsent drafts**: Browsing another project's history does not reconcile the draft's Expert against that project's catalog. Picking, dropping or pasting files creates no session. Main holds bounded, sender-scoped snapshots until send; native non-image references remain metadata-only and are valid only in the original local project. After materialization, retries and input history use the adopted paths, never transient keys.
+- **Task admission**: A leading Goal is started with its first prompt, not by a separate slot reservation. Failed preflight leaves the input retryable. A new Goal cannot replace an occupied slot. Idle Plan writing, including after rejection or interruption, offers Exit without deleting the plan file.
 - **Bottom-left `+` drop-up menu** (`apps/desktop/src/features/chat/composer/ComposerPlusMenu.tsx`):
   - Full keyboard & ARIA navigation (`role="menu"`, `menuitem`, `menuitemradio`, `ArrowUp`/`ArrowDown`/`Home`/`End`, `ArrowRight` enters Experts submenu, `ArrowLeft` returns, `Escape` closes and restores focus).
   - Contains **Summon Expert** (unsent local New Task Drafts when `catalog.length > 0`; lists `latest` only), **Add files**, and **Task mode** (**Plan** `/plan`, **Goal** `/goal` — never `Agent`/`PTC`).

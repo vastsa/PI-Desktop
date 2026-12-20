@@ -221,6 +221,20 @@ describe("useExpertsStore (D2, D6, D8)", () => {
     expect(useExpertsStore.getState().catalog).toEqual([ptcExpert]);
   });
 
+  it("preserves a scoped expert while browsing another project's history", async () => {
+    const store = useExpertsStore.getState();
+    const scope = { kind: "project", projectPath: "/proj/a" } as const;
+    store.openDraft(scope);
+    store.setDraftExpert(ptcExpert);
+    store.leaveDraft();
+    vi.mocked(expertsApi.listLatest).mockResolvedValueOnce([]).mockResolvedValueOnce([ptcExpert]);
+    await store.refreshCatalog("/proj/b");
+    expect(useExpertsStore.getState().catalog).toEqual([]);
+    store.openDraft(scope);
+    await store.refreshCatalog(scope.projectPath);
+    expect(useExpertsStore.getState().draft.selectedExpert?.expertId).toBe(ptcExpert.expertId);
+  });
+
   it("reconciles draft selectedExpert when catalog refresh removes or updates it", async () => {
     useExpertsStore.getState().openDraft({ kind: "project", projectPath: "/proj/a" });
     useExpertsStore.getState().setDraftExpert(sampleExpert);

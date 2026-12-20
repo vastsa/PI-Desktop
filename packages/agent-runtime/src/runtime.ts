@@ -1163,6 +1163,7 @@ export type AgentRuntimeOptions = {
   pluginSkills?: PluginSkillDef[];
   expert?: RuntimeExpertConfig;
   planTaskActive?: boolean;
+  baseMode?: "agent" | "ptc";
   trustedExtensions?: TrustedExtensionSpec[];
   commandShell: CommandShellOption;
   /** Absolute per-session scratch directory for temporary files (D114).
@@ -1211,6 +1212,7 @@ export type RuntimeMatchConfig = {
   pluginSkills?: PluginSkillDef[];
   expert?: RuntimeExpertConfig;
   planTaskActive?: boolean;
+  baseMode?: "agent" | "ptc";
   trustedExtensions?: TrustedExtensionSpec[];
   contextStrategy?: string;
   customSystemPrompt?: CustomSystemPrompt;
@@ -2033,9 +2035,8 @@ export class DesktopAgentRuntime {
   constructor(opts: AgentRuntimeOptions) {
     this.sessionId = opts.sessionId;
     this.turnId = opts.turnId;
-    // A restored checkpoint already compacted the window: stage
-    // `on.compaction` injects apply from the first run turn.
-    this.modeState = new RuntimeModeState(opts.mode, opts.modeDefinition, { compacted: Boolean(opts.compaction) });
+    // A restored checkpoint activates `on.compaction` injects from the first run turn.
+    this.modeState = new RuntimeModeState(opts.mode, opts.modeDefinition, { compacted: Boolean(opts.compaction), baseMode: opts.baseMode });
     this.planTaskActive = opts.planTaskActive === true;
     this.planningState = proposalKindForMode(this.mode) || this.planTaskActive ? "planning" : "inactive";
     this.provider = opts.provider;
@@ -2558,9 +2559,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.setPlanningState(planningState, details);
   }
 
-  getMode(): Mode {
-    return this.mode;
-  }
+  getMode(): Mode { return this.mode; }
 
   private agentUsesTranscriptSystemMessages(): boolean {
     let current: object | null = this.agent.state as unknown as object;
@@ -3036,6 +3035,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const checks: Array<[string, boolean]> = [
       ["disposed", !this.disposed],
       ["mode", this.mode === config.mode],
+      ["goalBaseMode", this.modeState.goalUsesPtc === (config.mode === "goal" && config.baseMode === "ptc")],
       ["planTaskActive", this.planTaskActive === (config.planTaskActive === true)],
       ["jevApiKey", this.jevApiKey === config.jevApiKey],
       // Turning computer use on or off changes the tool list, so the runtime
@@ -4399,7 +4399,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       };
     };
     const allPluginTools = mergeMainExpertPluginTools(this.pluginTools, this.expert);
-    const visiblePluginTools = effectiveAgentLevel ? allPluginTools : allPluginTools.filter(isPlanSafeToolDef);
+    const visiblePluginTools = effectiveAgentLevel ? allPluginTools : allPluginTools.filter(tool =>
+      isPlanSafeToolDef(tool) && !(this.modeState.usesPtc() && tool.name.startsWith("expert_")));
     const pluginTools: AgentTool[] = visiblePluginTools.map(this.execPluginToolDef);
     this.skillTool = {
       name: SKILL_TOOL_NAME, label: "Skill",
@@ -8955,11 +8956,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.currentAssistant = undefined;
     this.liveCommentary = undefined;
     this.requestStartedAt = Date.now();
-    // An approved plan runs as a plain Agent turn, never as a mode run turn.
     const planTaskCleared = this.planTaskActive;
     this.planTaskActive = false;
     this.modeState.clearTurn();
-    this.setMode("agent", undefined, planTaskCleared);
+    this.setMode(this.modeState.usesPtc() ? "ptc" : "agent", undefined, planTaskCleared);
     this.autonomousExecution = true;
 
     const kind = execution.kind === "goal" ? "goal" : "plan";
@@ -8974,7 +8974,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             "<approved-goal-markdown>",
             execution.plan,
             "</approved-goal-markdown>",
-            "Choose your own approach with the normal Agent tools. Then verify every acceptance criterion yourself, running the checks the contract names rather than assuming they pass.",
+            "Choose your own approach with the available tools. Then verify every acceptance criterion yourself, running the checks the contract names rather than assuming they pass.",
             "Keep working while a criterion is still unmet and you have an untried approach. Stop early only if a boundary in the contract blocks you or a criterion cannot be verified; say which one and why.",
             "Finish with a report that walks the acceptance criteria one by one, each marked met or unmet with the evidence you observed.",
           ].join("\n")
@@ -8987,7 +8987,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             "<approved-plan-markdown>",
             execution.plan,
             "</approved-plan-markdown>",
-            "Implement the approved plan with the normal Agent tools, then report the result.",
+            "Implement the approved plan with the available tools, then report the result.",
           ].join("\n");
     const internalId = `approved-${kind}:${execution.id}`;
     const internalMessage: AgentMessage = {

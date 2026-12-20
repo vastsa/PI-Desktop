@@ -286,7 +286,7 @@ test("task slash prefixes send the trailing prompt and retain failed drafts", ()
   assert.match(submit, /const isTaskSlashCommand =/);
   assert.match(
     submit,
-    /if \(isTaskSlashCommand && commandBody\)[\s\S]*?const accepted = await sendPrompt\([\s\S]*?taskSnapshot[\s\S]*?if \(accepted\) draft\.clearDraftForKey\(submittedDraftKey, submittedDraftRevision, submittedDraft\);/,
+    /if \(isTaskSlashCommand && commandBody\)[\s\S]*?const accepted = await sendPrompt\([\s\S]*?taskSnapshot[\s\S]*?if \(accepted\) \{\s*draft\.clearDraftForKey\(submittedDraftKey, submittedDraftRevision, submittedDraft\);/,
   );
   assert.match(
     submit,

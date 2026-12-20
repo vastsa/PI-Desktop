@@ -139,7 +139,9 @@ export const useExpertsStore = create<ExpertsStoreState>((set, get) => ({
                 entry.expertId === selected.expertId,
             )
           : undefined;
-        if (!selected) {
+        const scope = state.draft.scope;
+        const draftProject = scope.kind === "project" ? scope.projectPath : null;
+        if (!selected || !state.draft.active || draftProject !== projectPath) {
           return { catalog: experts, catalogProjectPath: projectPath ?? null };
         }
         if (!match) {

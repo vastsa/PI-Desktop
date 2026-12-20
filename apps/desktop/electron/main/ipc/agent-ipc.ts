@@ -317,6 +317,9 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
+    if (startGoal && session.task && session.task.kind !== "none") {
+      throw Object.assign(new Error("Session task slot is occupied"), { errorCode: ErrorCodes.TASK_SLOT_OCCUPIED });
+    }
     if (!background && !modeOrigin) {
       continuationCircuitBreaker?.recordUserPrompt(req.sessionId);
     }
@@ -352,6 +355,7 @@ export function registerAgentIpc({
       req.truncateBefore >= 0
         ? Math.floor(req.truncateBefore)
         : undefined;
+    const launch = await resolveAgentRuntimeLaunch(req.sessionId, session, settings);
     let revisionMeta: { rootUserId: string; revisionCount: number; activeRevision: number } | undefined;
     if (truncateFromMessageId || truncateBefore !== undefined) {
       cancelSessionTools(req.sessionId, "Session turn was replaced");
@@ -423,11 +427,6 @@ export function registerAgentIpc({
       session = refreshed.session ?? session;
     }
 
-    const launch = await resolveAgentRuntimeLaunch(
-      req.sessionId,
-      session,
-      settings,
-    );
     sidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
 
     // beginTurn atomically claims the stable queue key and freezes its surviving receipts.
@@ -739,6 +738,7 @@ export function registerAgentIpc({
         {
           ...launch.sidecarParams,
           mode: preparedMode?.modeTurn ? preparedMode.definition.id : promptMode,
+          baseMode: launch.sidecarParams.mode,
           ...(modeDefinition ? { modeDefinition: toSidecarModeDefinition(modeDefinition) } : {}),
           ...(preparedMode?.modeTurn ? { modeTurn: preparedMode.modeTurn } : {}),
           // The host-created durable turn is the approval identity used by

@@ -35,7 +35,7 @@ import {
 } from "../lib/session-thinking";
 import { ComposerAutocomplete } from "./ComposerAutocomplete";
 import { AskToolCard } from "./AskToolCard";
-import { PlanApprovalBar } from "./PlanApprovalBar";
+import { ExitWritingPlan, PlanApprovalBar } from "./PlanApprovalBar";
 import { TaskDock } from "./TaskDock";
 import { ModeRunStatusBar } from "../features/modes/ModeRunStatusBar";
 import { useSessionModeRun } from "../features/modes/use-session-mode-run";
@@ -650,6 +650,8 @@ export function Composer({
         {activeSessionId && (!durableGoal || activeModeRun?.modeId !== "goal") ? <ModeRunStatusBar sessionId={activeSessionId} /> : null}
         {planCheckpoint?.status === "pending" ? (
           <PlanApprovalBar proposal={planCheckpoint} />
+        ) : activeSessionId && !runActive && localToolsAllowed && activeSession?.task?.kind === "plan" && activeSession.task.phase === "writing" ? (
+          <ExitWritingPlan key={activeSessionId} sessionId={activeSessionId} />
         ) : null}
         {pendingAsk ? (
           <AskToolCard key={pendingAsk.requestId} request={pendingAsk} queued={queuedAsks} />

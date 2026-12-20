@@ -95,6 +95,27 @@ test("pair, browse all local projects, create, chat and organize from a phone", 
   assert.equal((await phone.request("GET", "/v1/projects")).status, 401);
 });
 
+test("an already-open phone cannot mutate an Agent session after Desktop starts a task", async (t) => {
+  const { phone, sessions, turns } = await setup(t);
+  const path = "/v1/sessions/s-a1";
+  const session = sessions.find(item => item.id === "s-a1");
+  const { body: catalog } = await phone.request("GET", `${path}/models`);
+  for (const task of [{ kind: "plan", phase: "writing" }, { kind: "goal", phase: "paused" }]) {
+    session.task = task;
+    const list = await phone.request("GET", "/v1/sessions?projectId=g-a");
+    assert.equal(list.body.items.find(item => item.id === session.id).readOnly, true);
+    for (const queue of [false, true]) {
+      assert.equal((await phone.request("POST", `${path}/turns`, { text: "hi", queue })).body.code, "READ_ONLY");
+    }
+    assert.equal((await phone.request("POST", `${path}/model`, {
+      providerId: "local-ai", modelId: "steady-chat", revision: catalog.revision,
+    })).body.code, "READ_ONLY");
+  }
+  assert.equal(turns.length, 0);
+  session.task = { kind: "none" };
+  assert.equal((await phone.request("POST", `${path}/turns`, { text: "hi" })).status, 200);
+});
+
 test("only a turn the WebUI admitted re-reads Desktop's open conversation when it ends", async (t) => {
   const { phone, calls, workspace, activeTurns, queue } = await setup(t);
   const rereads = () => calls.filter(([channel, sessionId]) => channel === "notify" && sessionId === "s-a1").length;

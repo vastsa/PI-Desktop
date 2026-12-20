@@ -181,6 +181,11 @@ The minimum selection is:
 - Transcript render boundaries and cross-part delegation display: `pnpm test:e2e:transcript`.
 - Plan host/runtime behavior: `pnpm test:e2e` and `pnpm test:e2e:plan`.
 - Plan UI behavior: `pnpm test:e2e:plan` and `pnpm test:e2e:plan-ui`.
+- Session Experts: `pnpm test:e2e:session-experts:composer-ux` checks unsent
+  attachments, Expert selection, first send and PTC Goal tool exposure.
+  `pnpm test:e2e:session-experts:plan-goal` checks PTC execution after approval
+  and Exit while writing after rejection or restart. Exercise stale LAN pages
+  against occupied Agent task slots in `lan-webui-user-path.test.mjs`.
 - Host supervision, crash recovery, or restart behavior: `pnpm test:e2e` and
   `pnpm test:e2e:supervision`.
 - Subagent lifecycle: `pnpm test:e2e` and `pnpm test:e2e:subagents`.

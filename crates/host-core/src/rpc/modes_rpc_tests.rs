@@ -578,6 +578,18 @@ async fn bind_existing_goal_starts_a_run_without_replacing_the_goal() {
         .unwrap();
     assert_eq!(created["goal"]["revision"], 1);
 
+    let conflict = h
+        .call(
+            "modes.startGoal",
+            json!({
+                "sessionId": h.session_id, "turnId": "other-turn",
+                "input": "replacement", "modeSnapshot": goal_definition(),
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error_code(&conflict), "TASK_SLOT_OCCUPIED");
+
     let started = h
         .call(
             "modes.startGoal",
@@ -905,9 +917,20 @@ async fn guarded_model_change_refuses_stale_model_and_mode() {
         .unwrap_err();
     assert_eq!(error["data"]["errorCode"], "CONFLICT");
 
-    h.configure("plan", None).await.unwrap();
     params["expectedAgentModel"]["providerId"] = json!("local-ai");
     params["expectedAgentModel"]["modelId"] = json!("steady-chat");
+    h.call("task.enterPlan", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    let error = h
+        .call("session.configure", params.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error["data"]["errorCode"], "CONFLICT");
+    h.call("task.exitPlan", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    h.configure("plan", None).await.unwrap();
     let error = h.call("session.configure", params).await.unwrap_err();
     assert_eq!(error["data"]["errorCode"], "CONFLICT");
 }

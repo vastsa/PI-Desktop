@@ -1,5 +1,5 @@
 import i18n from "i18next";
-import { fileLineLabel, formatFileInsert } from "@pi-desktop/shared";
+import { fileLineLabel, formatFileInsert, serializeInlineComposerFileReferences } from "@pi-desktop/shared";
 import type {
   AgentQueueChangedEvent,
   AgentPromptAttachment,
@@ -8,6 +8,7 @@ import type {
   QueuedTurnSummary,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { isDraftAttachmentPath } from "../../lib/composer-draft-cache";
 import { expertsApi } from "../../features/experts/experts-api";
 import { useExpertsStore } from "../../features/experts/experts-store";
 import { refreshSessionGoal } from "../../features/goals/goals-sync";
@@ -460,23 +461,21 @@ export function createQueueSlice({
         }
         if (!sessionId) throw new Error(i18n.t("errors.noActiveSession"));
         if (get().pendingPlans[sessionId]?.status === "pending") return false;
-        // Activate leading `/plan` or `/goal` task chip against the Host Task Slot
-        // before sending, preserving orthogonal Base Mode (`agent` | `ptc`).
-        if (leadingTask === "plan" || leadingTask === "goal") {
-          if (get().runningSessions[sessionId]) {
-            get().showToast(i18n.t("experts.taskSlotBusyHint"), { variant: "info" });
-            return false;
-          }
+        const staged = [...new Set(nonTaskReferences.filter(item => !item.plugin && isDraftAttachmentPath(item.path)).map(item => item.path))];
+        if (draft && staged.length) {
+          const { files } = await api.adoptDraftFiles(sessionId, staged);
+          const saved = new Map(staged.map((path, index) => [path, files[index]]));
+          draft.fileReferences = draft.fileReferences.map(item => !item.plugin && saved.has(item.path) ? { ...item, ...saved.get(item.path) } : item);
+          content = serializeInlineComposerFileReferences(draft.text, draft.fileReferences);
+          if (get().activeSessionId !== sessionId || get().pendingPlans[sessionId]?.status === "pending") return false;
+        }
+        if (leadingTask && get().runningSessions[sessionId]) {
+          get().showToast(i18n.t("experts.taskSlotBusyHint"), { variant: "info" });
+          return false;
+        }
+        if (leadingTask === "plan") {
           try {
-            if (leadingTask === "plan") {
-              await expertsApi.enterPlan(sessionId);
-            } else {
-              await expertsApi.startGoal({
-                sessionId,
-                objective: content.trim() || untitledTaskTitle(),
-              });
-              void refreshSessionGoal(sessionId).catch(() => undefined);
-            }
+            await expertsApi.enterPlan(sessionId);
             void get().refreshSessions().catch(() => undefined);
           } catch (error) {
             const errorCode = errorCodeFromUnknown(error);
@@ -596,7 +595,11 @@ export function createQueueSlice({
           if (current?.source !== "pi-native" && current?.source !== "remote") {
             get().rememberModel(current ?? {});
           }
-          if (startGoal) resetAcceptedGoalInput(startedIn, selection);
+          if (startGoal) {
+            resetAcceptedGoalInput(startedIn, selection);
+            void refreshSessionGoal(startedIn).catch(() => undefined);
+            void get().refreshSessions().catch(() => undefined);
+          }
           onAccepted?.(startedIn);
           return true;
         } catch (error) {

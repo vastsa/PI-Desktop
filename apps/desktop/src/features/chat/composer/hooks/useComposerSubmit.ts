@@ -10,6 +10,7 @@ import { resolveComposerCommand } from "../../../../hooks/use-composer-autocompl
 import {
   HOME_DRAFT_KEY,
   draftKeyForSession,
+  isDraftAttachmentPath,
 } from "../../../../lib/composer-draft-cache";
 import {
   parseSlashSubmission,
@@ -183,19 +184,31 @@ export function useComposerSubmit({
                 ...baseSnapshot.fileReferences.filter((ref) => ref.kind !== "task"),
               ],
             };
-            const accepted = await sendPrompt(
-              serializeInlineComposerFileReferences(
-                visibleCommandBody,
-                activeFileReferences,
-              ),
-              taskSnapshot,
-              activeSessionId ?? undefined,
-              captureAcceptedSession,
-            );
-            if (accepted) draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
-            if (accepted && submittedDraftKey === HOME_DRAFT_KEY && acceptedSessionId) {
-              draft.clearDraftForKey(draftKeyForSession(acceptedSessionId));
-            }
+            const staged = taskSnapshot.fileReferences.some(ref => !ref.plugin && isDraftAttachmentPath(ref.path));
+            const sendTask = async () => {
+              const accepted = await sendPrompt(
+                serializeInlineComposerFileReferences(
+                  visibleCommandBody,
+                  activeFileReferences,
+                ),
+                taskSnapshot,
+                activeSessionId ?? undefined,
+                captureAcceptedSession,
+              );
+              if (staged) {
+                submittedDraft.fileReferences = taskSnapshot.fileReferences.filter(ref => ref.kind !== "task");
+              } else if (accepted) {
+                draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+                if (submittedDraftKey === HOME_DRAFT_KEY && acceptedSessionId) {
+                  draft.clearDraftForKey(draftKeyForSession(acceptedSessionId));
+                }
+              }
+              return accepted;
+            };
+            if (staged) draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+            const accepted = staged
+              ? await submitWithLatestDraftRestore(submittedDraftKey, sendTask, () => draft.restoreDraftForKey(submittedDraftKey, submittedDraft))
+              : await sendTask();
             if (accepted) remember();
           } catch (error) {
             showToast(error instanceof Error ? error.message : String(error), {

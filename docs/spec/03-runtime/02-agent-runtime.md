@@ -900,10 +900,11 @@ model loop, create an approval, or authorize execution. Successful submission
 still terminates for approval; other submission failures retain their existing
 termination behavior.
 
-Approval has only `approve` and `reject`. Approval commits `mode = agent`, the
+Approval has only `approve` and `reject`. Approval releases the Plan slot and preserves
+the session's Agent or PTC Base Mode. It commits the
 explicit permission mode, an execution ID, and `execution_state = queued` on
 the same `plan_approvals` row in one host transaction. The
-same Agent then receives a fresh model turn with the Agent tool set. Reject,
+session then receives a fresh model turn with its Base Mode tool set. Reject,
 absolute expiry, a pending interruption, stale response, or persistence
 failure closes the approval row and returns the live state to editable
 `Plan / planning` without granting execution tools. A later accepted Plan prompt

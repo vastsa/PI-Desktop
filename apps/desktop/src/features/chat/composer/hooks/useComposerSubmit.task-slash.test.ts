@@ -27,6 +27,36 @@ vi.mock("../../../../lib/commands", () => ({
 import { useComposerSubmit } from "./useComposerSubmit";
 
 describe("useComposerSubmit task slash commands with body", () => {
+  it.each([true, false])("uses adopted paths for /goal history or retry (accepted=%s)", async accepted => {
+    const value = "/goal check \uE001";
+    const file = { kind: "file" as const, token: "\uE001", path: "pi-draft:file", name: "note.txt" };
+    const saved = { ...file, path: "/scratch/new/note.txt" };
+    const restoreDraftForKey = vi.fn();
+    const recordHistory = vi.fn();
+    const controller = useComposerSubmit({
+      value, draftKey: HOME_DRAFT_KEY, activeSessionId: undefined, modelReady: true,
+      sendBlocked: false, invalidateComposerTransforms: vi.fn(), pasting: false,
+      activeFileReferences: [{ ...file, id: "file", sessionId: "" }],
+      t: ((key: string) => key) as never,
+      sendPrompt: async (_content, snapshot, _session, onAccepted) => {
+        if (!snapshot) throw new Error("missing task draft");
+        snapshot.fileReferences = [snapshot.fileReferences[0], saved];
+        if (accepted) onAccepted?.("new");
+        return accepted;
+      },
+      steerPrompt: vi.fn(async () => true), sendQueuedNow: vi.fn(async () => undefined),
+      queuedPrompts: [], showToast: vi.fn(), recordHistory,
+      draft: {
+        ref: { current: null }, draftSnapshot: text => ({ text, fileReferences: [file] }),
+        draftRevision: () => 1, clearDraftForKey: vi.fn(), restoreDraftForKey,
+      },
+    });
+    await controller.submit();
+    const snapshot = { text: value, fileReferences: [saved] };
+    if (accepted) expect(recordHistory).toHaveBeenCalledWith(snapshot, "new");
+    else expect(restoreDraftForKey).toHaveBeenCalledWith(HOME_DRAFT_KEY, snapshot);
+  });
+
   it("clears the session draft using the pre-strip submittedDraft rather than taskSnapshot", async () => {
     const rawInput = "/plan 重构登录流程";
     const clearDraftForKey = vi.fn();

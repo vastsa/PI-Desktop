@@ -512,7 +512,7 @@ describe("Expert Runtime Bridge — tools.execute routing, role isolation & runt
       expect(toolNames).toContain("SubmitPlan");
       expect(toolNames).toContain("Read");
       expect(toolNames).toContain("plugin_readonly");
-      expect(toolNames).toContain("expert_acme_rust_rust_reviewer_lint_check");
+      expect(toolNames.includes("expert_acme_rust_rust_reviewer_lint_check")).toBe(baseMode === "agent");
 
       for (const forbidden of [
         "Write",
@@ -534,6 +534,38 @@ describe("Expert Runtime Bridge — tools.execute routing, role isolation & runt
       expect(systemPrompt).toContain("SubmitPlan");
       expect(systemPrompt).toContain("You are the Rust Reviewer Expert.");
 
+      await runtime.dispose();
+    }
+  });
+
+  it("retains PTC projection through approval and ToolSearch activation", async () => {
+    const expert = { ...sampleExpert, checks: [], mainPrivateTools: sampleExpert.roleGrants.main.tools,
+      mainPrivateMcpTools: sampleExpert.roleGrants.main.mcpTools };
+    const runtime = new DesktopAgentRuntime({
+      host: { call: vi.fn(), onNotification: vi.fn(() => () => {}) } as never,
+      sessionId: "ptc-plan", mode: "ptc", planTaskActive: true, provider: testProvider,
+      commandShell: testShell, thinkingLevel: "off", expert, onEvent: () => {},
+    });
+    const agent = runtime["agent"];
+    const requests: string[][] = [];
+    vi.spyOn(agent, "continue").mockImplementation(async () => {
+      const search = agent.state.tools.find(tool => tool.name === "ToolSearch");
+      for (const tool of [...expert.mainPrivateTools, ...(expert.mainPrivateMcpTools ?? [])]) {
+        await search?.execute("search", { query: tool.fullName });
+      }
+      const request = runtime["prepareModelRequest"](runtime["rebuiltAgentContext"]());
+      requests.push((request.context?.tools ?? []).map(tool => tool.name));
+    });
+    try {
+      await runtime.executeApprovedPlan({
+        id: "exec", proposalId: "prop", sessionId: "ptc-plan", kind: "plan", title: "Implement",
+        question: "Proceed?", plan: "# Approved", targetPermissionMode: "ask", state: "running",
+        artifact: { relativePath: ".pi/plan/prop.md", sha256: "abc", sizeBytes: 10 },
+      }, "turn-exec");
+      expect(runtime.getMode()).toBe("ptc");
+      expect(requests[0]).toEqual(expect.arrayContaining(["ToolSearch", "codemode"]));
+      expect(requests[0].filter(name => name.startsWith("expert_") || name === "Write")).toEqual([]);
+    } finally {
       await runtime.dispose();
     }
   });

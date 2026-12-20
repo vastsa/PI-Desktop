@@ -61,7 +61,7 @@ export function userMessageMenuItems({
   /** Present only while a regenerate left more than one version behind. */
   revision: { count: number; active: number } | null;
   actions: MenuItemActions;
-  onEdit: () => void;
+  onEdit?: () => void;
   onDelete: () => void;
   onActivateRevision: (index: number) => void;
 }): ContextMenuItem[] {
@@ -80,7 +80,7 @@ export function userMessageMenuItems({
       onSelect: () => actions.selectText(selectTarget),
     });
   }
-  if (editable) {
+  if (editable && onEdit) {
     items.push({
       id: "edit",
       label: t("chat.editMessage"),
@@ -144,7 +144,7 @@ export function assistantTurnMenuItems({
   /** Idle, error-free, and backed by an answer message. */
   complete: boolean;
   actions: MenuItemActions;
-  onRegenerate: () => void;
+  onRegenerate?: () => void;
   onBranch: () => void;
 }): ContextMenuItem[] {
   const items: ContextMenuItem[] = [];
@@ -163,7 +163,7 @@ export function assistantTurnMenuItems({
     });
   }
   if (complete) {
-    items.push({
+    if (onRegenerate) items.push({
       id: "regenerate",
       label: t("chat.retry"),
       icon: regenerateIcon(),

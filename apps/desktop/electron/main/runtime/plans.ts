@@ -522,7 +522,7 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       execution.sessionId,
       sessionResult.session,
       settings,
-      { mode: "agent" },
+      { mode: (sessionResult.session.baseMode ?? sessionResult.session.mode) === "ptc" ? "ptc" : "agent" },
     );
     const turn = await runtimeState.host.call<{ turnId: string }>("session.beginTurn", {
       sessionId: execution.sessionId,
@@ -546,7 +546,6 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       "agent.executeApprovedPlan",
       {
         ...launch.sidecarParams,
-        mode: "agent",
         turnId,
         execution,
       },

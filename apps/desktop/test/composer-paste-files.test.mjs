@@ -35,7 +35,7 @@ test("composer converts oversized text paste and materializes clipboard files", 
   // @token that later edits could corrupt or silently drop.
   assert.doesNotMatch(composer, /const token = `@\$\{displayName\}`/);
   assert.match(composer, /sourceValue\.slice\(0, selectionStart\) \+/);
-  assert.match(composer, /writeComposerDraft\(sessionId, \{/);
+  assert.match(composer, /writeComposerDraft\(sourceDraftKey, \{/);
   assert.match(composer, /if \(isLargeTextPaste \|\| files\.length \|\| nativeFilePaste\) \{/);
   assert.match(composer, /file\.arrayBuffer\(\)/);
   assert.match(
@@ -54,7 +54,6 @@ test("composer converts oversized text paste and materializes clipboard files", 
   assert.match(composer, /function setEditorCaret\(/);
   assert.doesNotMatch(composer, /<textarea/);
   assert.doesNotMatch(composer, /setSelectionRange\(/);
-  assert.match(composer, /await materializeDraftSession\(\)/);
 });
 
 test("expanding a pasted text chip preserves it when the bounded read fails", () => {
@@ -101,15 +100,15 @@ test("paste IPC is a typed renderer-to-main bridge", () => {
   assert.match(protocol, /composerPasteFiles: "pi-desktop\/composer\/pasteFiles"/);
   assert.match(protocol, /clipboardRecordPaste: "pi-desktop\/clipboard\/recordPaste"/);
   assert.match(protocol, /composerImportFiles: "pi-desktop\/composer\/importFiles"/);
-  assert.match(api, /pasteFiles: \(sessionId: string, files: ComposerPasteFile\[\]\)/);
+  assert.match(api, /pasteFiles: \(sessionId: string, files: ComposerPasteFile\[\], retain\?/);
   assert.match(api, /pickFiles: \(\) =>[\s\S]*token: string \| null/);
-  assert.match(api, /importFiles: \(sessionId: string, token: string, reference = false\)/);
+  assert.match(api, /importFiles: \(sessionId: string, token: string, reference = false, retain\?/);
   assert.match(api, /IPC\.invoke\.composerPasteFiles/);
   assert.match(api, /recordClipboardPaste: \(text: string\)/);
   assert.match(api, /IPC\.invoke\.clipboardRecordPaste/);
   assert.match(api, /IPC\.invoke\.composerImportFiles/);
   // The session check needs metadata only; an unbounded read loads the whole transcript.
-  assert.equal(main.match(/host\.call\("session\.get", \{ id: sessionId, messageLimit: 1 \}\)/g)?.length, 2);
+  assert.match(main, /const attachmentOwner[\s\S]*?"session\.get", \{ id: sessionId, messageLimit: 1 \}/);
   assert.doesNotMatch(main, /host\.call\("session\.get", \{ id: sessionId \}\)/);
   assert.match(main, /saveComposerPasteFiles\(dataDir, sessionId, files\)/);
   assert.match(main, /recordPastedClipboardFiles\(files\)/);
@@ -124,12 +123,8 @@ test("paste IPC is a typed renderer-to-main bridge", () => {
   assert.doesNotMatch(api, /importFiles: \(sessionId: string, paths: string\[\]\)/);
 });
 
-test("picker attachments materialize a session before importing paths", () => {
-  assert.match(
-    composer,
-    /const sessionId = sourceSessionId \?\? \(await materializeDraftSession\(\)\)/,
-  );
-  assert.match(composer, /api\.importFiles\(\s*sessionId,\s*result\.token\s*\)/);
+test("picker attachments use the in-memory owner before first send", () => {
+  assert.match(composer, /api\.importFiles\(sessionId, result\.token, false, retainedDraftFiles/);
   assert.match(
     composer,
     /createFileReference\(file\.path, file\.name, sessionId, \{[\s\S]*kind: file\.kind/,

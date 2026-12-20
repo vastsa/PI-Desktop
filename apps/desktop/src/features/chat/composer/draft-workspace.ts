@@ -26,6 +26,7 @@ export function pruneWorkspaceReferences(
     fileReference.kind === "agent" ||
     fileReference.kind === "skill" ||
     fileReference.kind === "task" ||
+    fileReference.path.startsWith("pi-draft:") ||
     isPersistedScratchReference(fileReference.path);
   const kept = references.filter(survives);
   if (kept.length === references.length) return null;

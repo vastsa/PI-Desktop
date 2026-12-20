@@ -738,13 +738,12 @@ export function createSessionSlice({
           get().sessionHistory?.[get().activeSessionId!],
         );
       }
-      useExpertsStore.getState().openDraft(
+      const experts = useExpertsStore.getState();
+      experts.openDraft(
         requestedProjectPath ? { kind: "project", projectPath: requestedProjectPath } : { kind: "temporary" },
-        {
-          isolated,
-          defaultBaseMode: normalizeBaseMode(get().settings?.defaultMode),
-        },
+        { isolated, defaultBaseMode: normalizeBaseMode(get().settings?.defaultMode) },
       );
+      void experts.refreshCatalog(requestedProjectPath ?? null);
       const syncedDraftMode = useExpertsStore.getState().draft.baseMode;
       set((state) => ({
         ...clearSessionPanes(),
