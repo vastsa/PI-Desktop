@@ -1346,6 +1346,9 @@ journeys cover successful reads, saves and directory browsing.
   hidden takes its row with it — and the tab badge falls with
   the running count, so finished commands do not accumulate above the
   composer (#2632, #2634).
+  Running and pinned rows preserve newest-first start order, so a newly started
+  background task appears above older rows; Subagents keeps its own existing
+  newest-first order.
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md` (§5),
   `03-runtime/06-host-rpc-protocol.md` (§4)
 - **Acceptance criterion**: C, E, F
