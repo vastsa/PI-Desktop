@@ -51,7 +51,15 @@ test("tool progress, new, removed or reordered context rows are changes", () => 
   const running = { id: "bash", role: "tool", toolName: "Bash", toolCallId: "bash", toolStatus: "running", createdAt, content: "" };
   const withBash = [...base, running];
   assert.equal(sameContextRows(base, withBash), false, "a new tool row");
-  assert.equal(sameContextRows(withBash, replace(withBash, "bash", { content: "partial output" })), false, "a streamed partial result");
+  assert.equal(
+    sameContextRows(
+      base,
+      replace(base, "task", { toolResult: { details: { delegationId: "d-1", status: "running", startedAt: 2_000 } } }),
+    ),
+    false,
+    "a delegate tool's streamed progress",
+  );
+  assert.equal(sameContextRows(withBash, replace(withBash, "bash", { content: "partial output" })), true, "a running Bash stdout chunk is outside the context");
   assert.equal(sameContextRows(withBash, replace(withBash, "bash", { toolStatus: "success" })), false, "a settled status");
   assert.equal(sameContextRows(base, base.filter((row) => row.id !== "edit")), false, "a removed row");
   assert.equal(sameContextRows(base, [prompt, edit, task, delegateReply, reply]), false, "a reordered row");

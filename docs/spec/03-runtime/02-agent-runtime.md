@@ -569,7 +569,9 @@ For every pi loop turn:
 1. pi emits and awaits `turn_end` after the assistant message and all tool
    results for that turn are complete
 2. PI-Desktop rebuilds the context from the full transcript plus the newest
-   valid checkpoint and estimates the next request budget
+   valid checkpoint and estimates the next request budget. The estimate also
+   accounts for instruction and tool-schema history as projected for the
+   selected adapter, including chronological updates when it retains them.
 3. below 90% of `hardLimit`, and with no pending model request, the next turn
    proceeds unchanged (a budget reminder may be added to that request)
 4. at or above the 90% trigger, or when the model called `new_context`,
@@ -796,13 +798,13 @@ its own (ADR 0299).
   may still use `page = "chat"`
 - Mode is session-scoped and persisted with session metadata
 - Thinking level is session-scoped and persisted with session metadata
-- Host configuration is mutable only while the session is idle. The renderer
-  keeps mode/provider/model/thinking/permission controls editable during a run,
-  treats the latest selection as next-turn state, and flushes one full
-  configuration after the terminal event.
-- Changing mode/provider/model/thinking level applies to the next turn and
-  recreates the pi runtime when any runtime-affecting configuration changes;
-  no in-flight runtime observes a queued renderer choice.
+- Generic Host configuration retains its idle and approval/execution gates.
+  The renderer stages mode and permission choices for the next turn.
+- Desktop-owned runtimes support a model-only save during an admitted active
+  turn. The latest accepted provider, model and thinking level apply at the
+  next normal request. Current requests, recovery retries and existing children
+  retain their bindings. Other runtime owners keep their existing configuration
+  capabilities. See [Model Catalog and Selection](13-model-catalog-and-selection.md#4-session-model-binding).
 - The live planning indicator follows the turn that is actually running. A
   mode choice staged while a turn runs never flips the projected
   `planning`/`inactive` state mid-turn: the renderer keeps the state of the
@@ -2189,88 +2191,85 @@ future adoption conditions.
 
 ### Session job controls
 
-Agent and PTC offer TaskWait, TaskList and TaskStop even without configured
-subagents. Task and TaskSend require a subagent catalog. Contract-level modes
-and stages retain these declarations for conversation compatibility but reject
-their execution. The shipped Goal `work` stage uses Agent policy.
+Agent and PTC decouple background Bash controls from subagent controls and expose
+no blocking `Wait` tool to the model:
+
+- **Bash background domain:** `Bash`, `BashOutput` (0ms non-blocking snapshot),
+  `BashList`, and `BashStop`. `BashWait` is never declared to the model.
+- **Subagent domain:** `Task`, `TaskSend`, `TaskList`, and `TaskStop` (require a
+  subagent catalog for spawning/messaging). `TaskWait` is removed from the model
+  surface; historical `TaskWait`/`BashWait` transcript rows remain read-only
+  renderable for compatibility.
+
+Contract-level modes and stages retain tool declarations for conversation
+compatibility but reject execution. The shipped Goal `work` stage uses Agent
+policy.
 
 Bash background startup and Task startup return an additive `job: {kind, id}`
 reference, where kind is `bash` or `delegation`; their original identifiers
-remain available. TaskList preserves `delegations` and `resumable` and adds
-`backgroundJobs: {supported, tasks}`. Delegation summaries also include job
-references. Bash summaries contain no logs. The command preview retains the
-first 1 KiB at a UTF-8 boundary. `commandTruncated` marks a shortened command
-independently of output truncation; older Hosts may omit the field.
+remain available. `BashList` returns session-owned Bash job summaries without
+logs (1 KiB UTF-8 command preview; `commandTruncated` tracks shortening
+independently of output truncation). `TaskList` preserves `delegations` and
+`resumable` and adds `backgroundJobs: {supported, tasks}` for compatibility.
 
-TaskWait and TaskStop accept one explicit `job`. For a delegation job,
-`delegationIds` may be omitted, empty, or contain only that job's id (duplicates
-are harmless); conflicting or malformed selectors fail before dispatch with
-instructions to omit `job` for multi-subagent selection. `mode` and
-`minCompleted` are ignored for this single-target form; TaskWait still honors
-`timeoutSeconds`. For a Bash job, `delegationIds` may be omitted or empty,
-`mode` may be omitted, `all`, or `any`, and `minCompleted` may be omitted or 1.
-These redundant single-target options do not change the selected Bash job.
-Nonempty delegation IDs (even the Bash job ID), malformed options, or a
-completion count other than 1 fail before dispatch with corrective usage
-instructions. Omitting
-`job` preserves the existing delegation defaults, including stop-all-delegates.
-A Bash job never joins those implicit target sets. A legacy backgroundTaskId
-can be addressed as `{kind: "bash", id: backgroundTaskId}`.
+`BashOutput` and `BashStop` accept `{id}` (and legacy `{job: {kind: "bash", id}}`).
+For Bash, `BashOutput` returns an immediate, repeatable snapshot with `state`,
+nullable `exitCode`, `stopRequested`, separate `stdout`/`stderr` tails, and
+`truncated` (each stream bounded to 8 KiB at UTF-8 boundaries; truncation also
+reflects Host ring loss). Reads do not consume desktop output or block the turn.
+`BashStop` returns `completed` or `stopPending` based on the actual snapshot;
+cancelling the caller releases only the wait while Host finishes the stop.
+`TaskStop` targets subagent delegations (model-initiated `TaskStop` suppresses
+redundant self-delivery back to the AI) and never implicitly stops Bash jobs.
 
-For Bash, TaskWait returns a snapshot with state, nullable exitCode,
-stopRequested, separate stdout/stderr tails and truncated. Each stream is
-bounded to 8 KiB at UTF-8 boundaries; truncation also reflects Host ring loss.
-Reads are repeatable and do not consume desktop output. The wait defaults to
-600 seconds and accepts 1–900 seconds. `details.status` describes the wait
-(completed/timeout/interrupted), independently of the job's state. New input
-interrupts the wait; cancelling the parent releases it without stopping Bash.
-TaskStop returns completed or stopPending based on the actual snapshot. A
-stopRequested flag alone does not confirm termination. Cancelling TaskStop
-before dispatch leaves the job alone. After dispatch, cancellation releases
-the caller's wait while Host continues processing the stop request.
-
-The wait deadline includes capability discovery and in-flight requests.
-On timeout the tool returns its last observed snapshot. If the first
-observation has not arrived, it returns the job reference with
-`snapshotAvailable: false` and no process state. Transcript rows identify
-explicit Bash targets and include background commands in mixed job lists.
-
-Bash is still owned by Host and does not keep the parent turn open. Completion
-is not auto-delivered by default; the opt-in continuation contract below is separate. Delegation report delivery and resumability retain their
-existing lifecycle. Runtime capability probing is connection-scoped; older
-Hosts and remote workspaces explicitly report Bash controls unavailable,
-while delegation controls remain usable. Transport and Host failures propagate.
+Bash is owned by Host and does not keep the parent turn open. Subagents are
+owned by a process-level `SubagentScheduler` in the agent sidecar and outlive
+main turn completion, fatal parent errors, turn-scoped aborts, and runtime
+rebuilds. Runtime capability probing is connection-scoped; older Hosts and
+remote workspaces explicitly report Bash controls unavailable while delegation
+controls remain usable. Transport and Host failures propagate.
 
 ### Shared prefix and scratch identity (#1926)
 
 The base runtime system section keeps shell dialect, scratch-variable syntax and temporary-file policy stable across sessions. The exact scratch directory is appended after project/memory context rather than embedded twice in the leading runtime rules. Bash tool descriptions retain their exact path guidance. This preserves a shared system-text prefix, without promising provider cache hits or changing history reconstruction.
 
 
-### Opt-in background completion continuation (#2143)
+### Automatic background continuation (supersedes opt-in #2143)
 
-`backgroundJobContinuationEnabled` defaults to false, including absent legacy settings.
-When enabled, local parent Agent Bash exposes optional `notifyOnExit` alongside
-`runInBackground`. The assistant may register follow-up for finite tests/builds;
-this is not another human approval. Existing session tool permissions still apply.
-Servers/watchers keep ordinary background behavior unless a continuation is explicitly
-registered. In PTC, a script can start a background job and the model can then
-call TaskWait directly. The `api("Bash")` signature omits `notifyOnExit`:
-a new automatic turn requires a local parent Agent
-session, not just Agent-level permissions. Remote, native-pi, delegated and
-contract-mode execution are out of scope.
+`backgroundJobContinuationEnabled` now defaults to `true` (including absent
+legacy settings); only an explicit `false` disables automatic background Bash
+continuation. Legacy `notifyOnExit` is removed from the model `Bash` schema.
 
-Host retains the original result while pending (at most 64 intents per Host). Both
-process exit/output drain and successful completion of the originating turn are
-required. Main uses trusted in-process identity through AgentHost admission; active
-work and queued user input win. Before dispatch Host atomically checks the intent,
-setting, source turn and destination turn, then marks it started. Results enter the
-transcript/context as a TaskWait tool result, not as a new user instruction. Output
-remains untrusted data and does not grant additional authority.
+- **Yielded finite Bash (`BackgroundTaskKind::Yielded`):** Foreground commands
+  start with a 60s budget (explicit cap raised to 24h / `86_400`s). If a finite
+  command yields to the background at 10s without an explicit timeout, its
+  default timeout auto-extends to 30m (`1_800_000`ms), and its terminal outcome
+  (`exited`, `failed`, or single-item user `stopped`) auto-delivers to the main
+  AI.
+- **Explicit daemon Bash (`runInBackground: true`, `BackgroundTaskKind::Daemon`):**
+  Auto-delivers only on abnormal failure (`failed`); clean exits (`exit 0`) stay
+  quiet.
+- **Cross-turn subagents:** Settled subagents (`completed`, `failed`,
+  `timed_out`, or single-item user `stopped`) auto-deliver via Main's
+  `SubagentContinuationCoordinator` (~350ms batch debounce). Model-initiated
+  `TaskStop` suppresses redundant self-delivery.
 
-A terminal TaskWait/TaskStop result observed by Main consumes pending delivery;
-raw RPC reads, UI log reads and timeouts do not. Failed acknowledgement suppresses
-local dispatch while it is retried. Stop, source-turn cancellation, session loss,
-leaving Agent mode, explicit cancellation and disabling the setting withdraw pending
-continuation. Withdrawal does not kill the process. Started turns are not interrupted
-by disabling the setting. Failed/ambiguous dispatch is not automatically retried;
-the original result remains available via TaskWait. Intent lives only with the Host.
+Host retains pending Bash intents (at most 64 per Host) and supports atomic
+batched claiming via `backgroundContinuations.claimBatch` (returning terminal
+`state` and `exitCode`). Main uses trusted in-process identity through
+AgentHost admission; active turns and queued user input win, and a shared
+`ContinuationCircuitBreaker` pauses automatic loops after 8 consecutive
+auto-continuations or 3 consecutive identical failures (reset on user prompt).
+Bash results enter the transcript as `BashOutput` tool results; subagent reports
+enter as structured JSON `TaskReport` tool results (never synthetic user
+instructions). Output remains untrusted tool data and grants no new authority.
+
+`agent.abort({ scope: "turn" })` (default) stops only the main turn while
+preserving running subagents, background Bash, and subagent permission prompts.
+`agent.abort({ scope: "all" })` aborts the main turn, stops all running
+subagents and background Bash tasks for the session (`backgroundTasks.stopSession`
+with `suppressDelivery: true`), and suppresses all pending deliveries.
+Explicit `backgroundJobContinuationEnabled: false` or transcript truncation
+withdraws pending intents without killing daemon processes. Deferred Goal/Mode
+and scheduled runs reconcile cleanly when background work drains via Stop all,
+circuit breaker, or fatal dispatch failure.

@@ -1,3 +1,4 @@
+import { mergeModelSwitchStatus } from "../../lib/model-switch-status";
 import { projectPlanHistory } from "../../lib/plan-history";
 import i18n from "i18next";
 import {
@@ -245,6 +246,9 @@ export function createEventsSlice({
         }
       }
       const event = envelope.event;
+      const currentTurnId = get().agentStatuses[envelope.sessionId]?.currentTurnId;
+      if ((event.type === "agent_end" || event.type === "error") &&
+          currentTurnId && envelope.turnId && envelope.turnId !== currentTurnId) return;
       if (event.type === "agent_end" || event.type === "error") {
         runtime.submittedComposerDrafts.delete(envelope.sessionId);
       }
@@ -321,12 +325,20 @@ export function createEventsSlice({
         runtime.liveSessionTranscripts.add(envelope.sessionId);
       }
       if (event.type === "status") {
-        set((state) => ({
-          agentStatuses: {
-            ...state.agentStatuses,
-            [envelope.sessionId]: event.status,
-          },
-        }));
+        const { modelSwitch: incoming, ...status } = event.status;
+        const turnId = status.currentTurnId ?? envelope.turnId;
+        if (currentTurnId && turnId && turnId !== currentTurnId && status.activity?.phase !== "starting") return;
+        set((state) => {
+          const prior = state.agentStatuses[envelope.sessionId]?.modelSwitch;
+          const current = prior?.turnId === turnId ? prior : undefined;
+          const settled = !!turnId && state.latestTurnResults[envelope.sessionId]?.turnId === turnId;
+          const modelSwitch = settled ? undefined : incoming && incoming.turnId === turnId && status.isRunning
+            ? mergeModelSwitchStatus(current, incoming) : current;
+          return { agentStatuses: { ...state.agentStatuses,
+            [envelope.sessionId]: { ...status, ...(turnId ? { currentTurnId: turnId } : {}),
+              ...(modelSwitch ? { modelSwitch } : {}) },
+          } };
+        });
       }
       if (
         event.type === "agent_start" ||
@@ -334,6 +346,8 @@ export function createEventsSlice({
         event.type === "compaction_start"
       ) {
         set((state) => ({
+          ...(event.type === "agent_start" && envelope.turnId && currentTurnId && envelope.turnId !== currentTurnId
+            ? { agentStatuses: withoutRecordKey(state.agentStatuses, envelope.sessionId) } : {}),
           runningSessions: {
             ...state.runningSessions,
             [envelope.sessionId]: true,

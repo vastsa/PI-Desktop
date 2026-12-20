@@ -747,18 +747,26 @@ Host execution baseline:
 - Background output is drained before a terminal state is published, including
   output queued when the process exits or is stopped. UTF-8 characters split
   across pipe reads remain intact. Shutdown signals do not acquire output locks.
-- **Todo and background tasks share one container** in the Composer, above the
-  Plan/Ask decision surfaces and the input. The container has a single header
-  carrying the todo progress summary, the running-task count, the tab list, and
-  the disclosure control; collapsing hides only the panels, so the tabs stay
-  reachable while collapsed. Only the selected tab renders its panel; Todo never
-  includes background-task rows or logs, and Background tasks never includes the
-  checklist. Switching tabs does not stop processes or clear an open log.
-  Tabs appear only when both sides have content: with
-  one side populated, that panel renders on its own and the tab list is not
-  rendered at all, and a container with nothing to show renders nothing. The
-  panel scrolls within `min(200px, 24vh)` so additional rows do not displace the
-  decision surfaces. Existing approval and Ask input gating is unchanged.
+- **Todo, Subagents, and Background tasks share one flat 3-tab TaskDock** in
+  the Composer, above the Plan/Ask decision surfaces and the input. The dock
+  has a single header carrying progress summary, aggregated running count, the
+  inline tab list (`Todo`, `Subagents`, `Tasks`), and the disclosure control;
+  collapsing hides the panels (`hidden={collapsed}`) while keeping the tabs
+  reachable. Keyboard navigation supports `ArrowLeft`, `ArrowRight`, `Home`, and
+  `End` across tabs. Only the selected tab renders its panel, with zero nested
+  cards. Tabs appear when at least two sides have content; a container with
+  nothing to show renders nothing. `Todo` uses the shared monochrome vertical
+  `TodoTimeline` (also synced in a collapsible `SessionContextCard` group
+  without triggering `hasNewContext` auto-reveal), a flush progress bar, and a
+  Hide completed toggle. `Subagents` lists live and settled subagents from the
+  sidecar `SubagentScheduler`, opens/focuses the right-side WorkPanel tab on
+  click, and offers Stop only for running items. `Tasks` expands one inline
+  `184px` auto-scrolling output viewport (`role="log"`, pause-on-scroll-up with
+  floating `Follow latest` button) reading incremental `stdoutOffset` /
+  `stderrOffset` deltas with independent `stdoutReset` / `stderrReset` tracking.
+  No manual handoff ("send to AI") or "cancel continuation" controls exist;
+  users only stop items or stop everything. Existing approval and Ask input
+  gating is unchanged.
 - **The displayed tab is per-session view state.** It remembers the user's own
   choice; a tab the container picked on its own never overwrites that choice. A
   remembered tab whose side has become empty falls back to the other side. The
@@ -784,6 +792,10 @@ Host execution baseline:
   read opened there is a visible read that survives the task ending. A task
   that had already finished when the renderer first loaded is registry history
   and never appears.
+- Background task rows are ordered newest-first by actual start time across
+  all states, never by running state or random task IDs, so a newly started
+  task appears at the top; the `Subagents` list and its newest-first start time
+  order remain unchanged.
 - **Removal is a view action with a live-task guard.** Only a terminal task
   (`exited`, `failed`, `stopped`) can be removed — in practice the expanded row
   of a task that just ended, the only ended row the container still shows; a
@@ -799,10 +811,12 @@ Host execution baseline:
   A deleted session's stopped tasks appear in no container, because the session
   that would have showed them is gone.
 - Only one output preview is open at a time. While its task runs, the Renderer
-  refreshes that preview at one-second intervals after the previous read settles;
-  collapsed outputs are not fetched. The preview shows at most 8,000 stdout
-  characters and 4,000 stderr characters. Late reads from a previous selection
-  are ignored. Read/stop/remove failures are visible and stopping can be retried.
+  refreshes incremental offsets at 500ms intervals (`OUTPUT_REFRESH_MS`) after
+  the previous read settles; settling to a terminal state triggers one final
+  incremental read without clearing or flashing accumulated output. Each stream
+  retains up to 128 KiB locally; collapsed outputs are not fetched. Late reads
+  from a previous selection are ignored. Read/stop/remove failures are visible
+  and stopping can be retried.
 
 Shell catalog (D190) exposes the stable IDs `windows-powershell`, `windows-pwsh`,
 `cmd`, `git-bash`, and `bash` where supported by the platform. The host persists

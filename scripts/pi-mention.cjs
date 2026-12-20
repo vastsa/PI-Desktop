@@ -145,6 +145,11 @@ async function prepare(api, base) {
   const { core, context } = api;
   const command = models.mentionCommand(context);
   if (command === "help") return help(api);
+  if (command === "full-review" || command === "dismiss") {
+    core.setOutput("stage", command);
+    core.info?.(`Recorded PR review directive (${command}); skipping mention model execution.`);
+    return;
+  }
   models.select(core, models.mentionStage(context));
   const language = `${authorLanguage}\n${replyLanguage}`;
   if (!command) return core.setOutput("pi_args", promptArgs(language));

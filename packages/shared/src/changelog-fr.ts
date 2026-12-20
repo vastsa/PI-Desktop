@@ -2,9 +2,26 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const frEntries: ChangelogEntry[] = [
   {
-    version: "0.25.0",
-    date: "2026-12-03",
+    version: "0.25.1",
+    date: "2026-12-20",
     highlights: [
+      "Les tâches Bash en arrière-plan et les sous-agents continuent de fonctionner d’un tour à l’autre sans bloquer le tour en cours, et leurs résultats reviennent automatiquement dans un nouveau tour.",
+      "Lors de la réécriture d’une conversation, s’il est impossible de confirmer l’arrêt du travail en arrière-plan, la réécriture s’arrête désormais sur une erreur au lieu de tronquer la transcription pendant que des résultats peuvent encore arriver.",
+      "Les contrôles Arrêter de Task, des sous-agents et des tâches en arrière-plan partagent un même état occupé dans TaskDock, les vues détaillées et le composeur ; les avis d’échec d’arrêt restent dans leur conversation.",
+      "Les cartes de contexte de session changent de session plus vite, se redimensionnent plus proprement, ne s’ouvrent automatiquement qu’à l’arrivée d’un nouveau contexte et gèrent les changements de mise en page plus doucement.",
+      "Le gestionnaire de fichiers intégré ajoute l’ancrage à la barre latérale gauche ou droite et des aperçus Markdown.",
+      "L’utilisation de l’ordinateur sous Windows reconnaît les fenêtres élevées par leur niveau d’intégrité : les fenêtres du même niveau fonctionnent, tandis que les fenêtres de niveau supérieur et les champs de mot de passe restent protégés.",
+      "La compaction automatique compte désormais les mises à jour prévues des messages système et des schémas d’outils avant de décider de compacter, évitant les requêtes trop volumineuses.",
+    ],
+  },
+  {
+    version: "0.25.0",
+    date: "2026-12-19",
+    highlights: [
+      "Changez de modèle ou de niveau de réflexion pendant qu’une tâche s’exécute : la requête suivante du même tour utilise votre nouveau choix, sans relancer le travail.",
+      "Les tâches planifiées proposent des modèles prêts à l’emploi, comme le nettoyage hebdomadaire des worktrees, un rapport de projet hebdomadaire et un résumé GitHub quotidien, qui remplissent le formulaire de création.",
+      "Faites glisser le bord inférieur de Sessions récentes dans la barre latérale pour régler sa hauteur. La hauteur et l’état replié sont mémorisés, et d’autres sessions se chargent au défilement.",
+      "Dans la zone de saisie, Entrée ou un clic joint un dossier sous forme de carte amovible, et les cartes de fichiers et de dossiers peuvent être copiées et collées dans un brouillon.",
       "Si vous aviez désactivé toutes les tâches planifiées dans les paramètres généraux, les tâches actives reprendront après la mise à jour. Les masquer dans la barre latérale ne les arrête pas. Mettez-les en pause individuellement.",
       "Choisissez la compression pi-desktop, le style Codex ou la stratégie d’un plugin de confiance pour toutes les conversations.",
       "Choisissez PTC dans la zone de saisie ou tapez /ptc-mode pour regrouper les appels d’outils dans un script isolé. Chaque appel respecte vos autorisations.",

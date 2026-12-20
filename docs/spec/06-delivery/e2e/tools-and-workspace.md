@@ -1346,6 +1346,9 @@ journeys cover successful reads, saves and directory browsing.
   hidden takes its row with it — and the tab badge falls with
   the running count, so finished commands do not accumulate above the
   composer (#2632, #2634).
+  Running and pinned rows preserve newest-first start order, so a newly started
+  background task appears above older rows; Subagents keeps its own existing
+  newest-first order.
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md` (§5),
   `03-runtime/06-host-rpc-protocol.md` (§4)
 - **Acceptance criterion**: C, E, F
@@ -3129,10 +3132,14 @@ session data is used.
   cancelled without creating the file. In both Agent scripts and PTC, deny
   counts as a denial and Stop requires outcome verification even if the child
   has no final event. Neither increments the failure count. Unlike Agent, PTC never offers direct
-  Read. Both modes support `runInBackground`, but only the opted-in local
-  Agent offers `notifyOnExit`, including after switching back from PTC.
+  Read. Both modes support `runInBackground` without legacy `notifyOnExit` on
+  the model `Bash` schema. Automatic background continuation defaults to `true`
+  for eligible local parent Agent sessions (explicit `false` disables it);
+  yielded finite commands auto-deliver terminal outcomes while explicit daemons
+  auto-deliver only on abnormal failure (`failed`).
   Main refuses a pending automatic turn in PTC without appending a tool result.
-  Host also denies `notifyOnExit` in PTC regardless of the caller's mode hint.
+  Host also denies automatic continuation registration in PTC regardless of the
+  caller's mode hint.
   Bound Agent and PTC calls both deliver `agent` policy to the plugin, not the
   script binding or a fourth plugin policy.
   The worker starts in Agent. The renderer hides raw arguments, shows the last

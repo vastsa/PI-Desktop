@@ -25,8 +25,9 @@ const PRESETS = [
  * `AppSettings.fontScale` and multiplies the `--text-*` ramp on `:root`, which
  * is every piece of chrome. `target: "reply"` persists `AppSettings.fontScaleReply`
  * and drives `--font-scale-reply`, which only `.prose-chat` and user bubbles
- * consume — so a reader can enlarge the transcript without enlarging menus.
- * Window zoom stays independent from both.
+ * consume — so a reader can enlarge the transcript without enlarging menus,
+ * and an interface size change never resizes the transcript. Window zoom stays
+ * independent from both.
  */
 export function FontSizeRow({
   settings,

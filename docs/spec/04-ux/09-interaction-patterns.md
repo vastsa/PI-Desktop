@@ -1124,14 +1124,21 @@ of their own targets.
 - The context usage inspector keeps one muted line for the newest checkpoint,
   shown while its panel is open — the count and summary cost sit below the
   compact model/tool usage summaries without adding explanatory copy.
-- The open context usage inspector shows elapsed session wall time plus three
+- The open context usage inspector shows elapsed session wall time plus four
   cumulative timing rows: request-to-first-response wait, streamed model
-  response time (thinking and answer), and top-level tool execution time.
-  Each row shows its share of the elapsed session span. Nested delegate timing
-  is excluded, and overlapping top-level tool calls count once. Long transcripts
-  load earlier timing metadata in bounded pages only while the inspector is open.
-  Older messages use their existing response duration for the model row; their
-  request-wait time is unavailable.
+  response time (thinking and answer), top-level tool execution time, and the
+  remaining "other" session time (waiting for input, idle, or untimed work).
+  The rows partition the elapsed session span: their shares are apportioned by
+  largest remainder so they add up to 100%, and the session-total row shows
+  `100%` beside its duration once earlier history has finished loading and the
+  rows close the split. The other-time row is rendered only for that closed
+  split; while history is loading, or when the span has no timing signal at
+  all (zero elapsed time, or no timed wait, response, or tool row), it is
+  omitted and the total keeps no `100%`.
+  Nested delegate timing is excluded, and overlapping top-level tool calls
+  count once. Long transcripts load earlier timing metadata in bounded pages
+  only while the inspector is open. Older messages use their existing response
+  duration for the model row; their request-wait time is unavailable.
 
 ## 4. Long content collapse / expand
 
@@ -1966,9 +1973,11 @@ Project drag/drop follows these patterns:
 
 ### 9.2 Sidebar scrolling
 
-- When Projects is shown, Recent sessions is capped at one page of compact rows
-  (ten by default, configurable in Appearance → Sidebar). The section header
-  folds that list away; a folded section renders no rows.
+- When Projects is shown, Recent sessions is capped at the height the user
+  dragged its bottom handle to (five compact rows by default), remembered per
+  device. Reaching the end of the list loads ten more rows. The section header
+  folds that list away; a folded section renders no rows and the fold is
+  remembered.
   Recent and Pinned sessions scroll internally as the sidebar gets shorter,
   keeping room for a project header and conversation row.
 - Retained project groups scroll in their own region. If the minimum heights

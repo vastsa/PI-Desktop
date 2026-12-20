@@ -15,6 +15,7 @@ mod project_remove_rpc;
 mod remote_tools;
 mod response_limits;
 mod review_actions_rpc;
+mod review_query_rpc;
 mod scheduled_rpc;
 mod scheduled_tools;
 mod session_configuration;
@@ -96,11 +97,11 @@ struct JsonRpcResponse {
 }
 
 #[derive(Debug, Serialize)]
-struct JsonRpcError {
-    code: i64,
-    message: String,
+pub(crate) struct JsonRpcError {
+    pub(crate) code: i64,
+    pub(crate) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    data: Option<Value>,
+    pub(crate) data: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -573,7 +574,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
 const RPC_REQUEST_BUDGET_MS: u64 = 135_000;
 
 /// Grace window added on top of a tool's own effective timeout. A
-/// `tools.execute` may legitimately run for hours (Bash allows up to 6h), so
+/// `tools.execute` may legitimately run for hours (Bash allows up to 24h), so
 /// its budget is derived from the tool timeout rather than the fixed budget;
 /// the grace covers host-side bookkeeping around the actual execution.
 const RPC_TOOL_BUDGET_GRACE_MS: u64 = 90_000;
@@ -872,7 +873,8 @@ fn permission_parent_param(params: &Value) -> Result<Option<String>, JsonRpcErro
 /// servers and watchers running, and this is the one place every deletion path
 /// already goes through. The stop is a signal only — the supervisor kills and
 /// reaps — so deletion neither blocks on a task settling nor fails with it.
-fn drop_session_side_data(st: &AppState, id: &str) {
+fn drop_session_side_data(st: &mut AppState, id: &str) {
+    st.model_execution_turns.release_session(id);
     st.background_tasks.stop_session_running(id);
     scratch::retire_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
@@ -1946,7 +1948,7 @@ fn check_request_authorization(state: &AppState) -> Result<(), JsonRpcError> {
     Ok(())
 }
 
-async fn handle_request(
+pub(crate) async fn handle_request(
     state: Arc<Mutex<AppState>>,
     method: &str,
     params: Value,
@@ -2372,19 +2374,7 @@ async fn handle_request(
             Ok(json!({ "ok": true }))
         }
         "review.turns" | "review.changes" | "review.context" | "review.sessionFiles" => {
-            let request = review::query::Request::parse(method, params)
-                .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            if remote_tools::session_remote_workspace(&st, &request.session_id)?.is_some() {
-                return Err(rpc_err(
-                    1002,
-                    "remote workspace review is unavailable",
-                    "CAPABILITY_UNAVAILABLE",
-                ));
-            }
-            let root = resolve_tool_workspace(&st, &request.session_id)?;
-            review::query::execute(&st.db, method, request, root.as_deref().map(Path::new))
-                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))
+            review_query_rpc::handle(&state, method, params).await
         }
         "review.fileTarget" | "review.rollbackFile" => {
             review_actions_rpc::handle(&state, method, params).await
@@ -2492,7 +2482,7 @@ async fn handle_request(
             if settings
                 .get("backgroundJobContinuationEnabled")
                 .and_then(Value::as_bool)
-                != Some(true)
+                == Some(false)
             {
                 st.background_tasks.cancel_continuations(None, None, None);
             }
@@ -2918,6 +2908,7 @@ async fn handle_request(
         }
 
         "session.configure" => session_configuration::configure(&state, &tx, params).await,
+        "session.configureModel" => session_configuration::configure_model(&state, params).await,
         "session.delete" => {
             let id = params
                 .get("id")
@@ -2926,11 +2917,11 @@ async fn handle_request(
             // Delete = discard for isolated sessions (ADR 0329); a git failure
             // keeps the session.
             worktree_rpc::remove_before_delete(&state, id).await?;
-            let st = state.lock().await;
+            let mut st = state.lock().await;
             let ok = sessions::delete_session(&st.db, id)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             if ok {
-                drop_session_side_data(&st, id);
+                drop_session_side_data(&mut st, id);
             }
             drop(st);
             worktree_rpc::spawn_orphan_cleanup(&state);
@@ -3403,8 +3394,8 @@ async fn handle_request(
         }
 
         "session.beginTurn" => {
-            let st = state.lock().await;
-            session_turn_admission::begin(&st.db, &params)
+            let mut st = state.lock().await;
+            session_turn_admission::begin_owned(&mut st, &params)
         }
         "session.recordUsage" => {
             let session_id = params
@@ -3424,39 +3415,8 @@ async fn handle_request(
             Ok(json!({ "ok": recorded }))
         }
         "session.endTurn" => {
-            let turn_id = params
-                .get("turnId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "turnId required", "INVALID_PARAMS"))?;
-            let status = params
-                .get("status")
-                .and_then(|v| v.as_str())
-                .unwrap_or("completed");
-            let st = state.lock().await;
-            let result = sessions::end_turn_settling(
-                &st.db,
-                turn_id,
-                status,
-                params.get("errorCode").and_then(|v| v.as_str()),
-                params.get("usage"),
-                params
-                    .get("createNotification")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true),
-                params
-                    .get("recoverInflight")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-            )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let mut response = json!({ "ok": result.updated });
-            if let Some(notification) = result.notification {
-                response["notification"] = json!(notification);
-            }
-            if let Some(recovered) = result.recovered {
-                response["recovered"] = json!(recovered);
-            }
-            Ok(response)
+            let mut st = state.lock().await;
+            session_turn_admission::end_owned(&mut st, &params)
         }
 
         // The Host-owned turn queue (D375 / ADR 0213). Entries are durable so
@@ -3945,15 +3905,18 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "status required", "INVALID_PARAMS"))?;
             let execution = {
-                let st = state.lock().await;
-                st.plans
+                let mut st = state.lock().await;
+                let execution = st
+                    .plans
                     .finish_execution(
                         &st.db,
                         execution_id,
                         status,
                         params.get("errorCode").and_then(|v| v.as_str()),
                     )
-                    .map_err(plan_rpc_err)?
+                    .map_err(plan_rpc_err)?;
+                st.model_execution_turns.release_execution(execution_id);
+                execution
             };
             emit_notification(
                 &tx,
@@ -4019,46 +3982,11 @@ async fn handle_request(
             }
             Ok(json!({ "tools": definitions }))
         }
-        "backgroundTasks.list" => {
-            let st = state.lock().await;
-            Ok(json!({
-                "tasks": st.background_tasks.summaries(),
-                // The change counter is the single version source: supervisors
-                // bump it on every transition and the renderer re-lists on the
-                // matching notification.
-                "version": background_tasks::change_counter(),
-            }))
-        }
-        "backgroundTasks.output" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            match background_tasks::task_output(&st.background_tasks, id).await {
-                Ok(Some(output)) => Ok(output),
-                // `NOT_FOUND` is the registered, documented code for an unknown
-                // entity id; a dedicated TASK_NOT_FOUND would be a new contract
-                // (ErrorCodes + 08-error-codes) for no behavioural gain.
-                Ok(None) => Err(rpc_err(1007, "task not found", "NOT_FOUND")),
-                Err(message) => Err(rpc_err(1000, message, "INTERNAL")),
-            }
-        }
-        "backgroundTasks.stop" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let mut st = state.lock().await;
-            st.background_tasks
-                .cancel_continuations(None, None, Some(id));
-            // Signalling is enough: the supervisor kills the tree, records the
-            // terminal state, and bumps the change counter, which fans out the
-            // `backgroundTasks.changed` notification for this same task.
-            let found = background_tasks::stop_task(&st.background_tasks, id)
-                .await
-                .map_err(|message| rpc_err(1000, message, "INTERNAL"))?;
-            Ok(json!({ "ok": true, "found": found }))
+        "backgroundTasks.list"
+        | "backgroundTasks.output"
+        | "backgroundTasks.stop"
+        | "backgroundTasks.stopSession" => {
+            background_jobs::handle_background_task(&state, method, &params).await
         }
         "tools.execute" => {
             let call_started = std::time::Instant::now();
@@ -4725,7 +4653,7 @@ async fn handle_request(
                 }
                 let mut bash_options = None;
                 if p.tool_name == "Bash" && remote_workspace.is_none() {
-                    let (shell_id, cancellation) = {
+                    let (shell_id, cancellation, auto_delivery_enabled) = {
                         let st = state.lock().await;
                         let catalog = command_shell_catalog(&st)?;
                         let Some(effective) = catalog.effective.as_ref() else {
@@ -4765,24 +4693,30 @@ async fn handle_request(
                             return serde_json::to_value(result)
                                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
                         }
-                        (effective.id.clone(), cancellation_receiver.clone())
+                        (
+                            effective.id.clone(),
+                            cancellation_receiver.clone(),
+                            background_tasks::continuations::enabled(&st).unwrap_or(false),
+                        )
                     };
+                    let eligible_for_auto_delivery = auto_delivery_enabled
+                        && p.turn_id.is_some()
+                        && p.delegation_id.is_none()
+                        && p.permission_scope.is_none()
+                        && p.mode_gate.is_none()
+                        && remote_workspace.is_none();
                     bash_options = Some(tools::BashExecutionOptions {
                         session_id: p.session_id.clone(),
                         tool_call_id: p.tool_call_id.clone(),
                         command_shell_id: shell_id,
-                        timeout_ms: execution_timeout_ms,
+                        timeout_ms: p.timeout_ms,
                         cancellation,
                         output_tx: Some(tx.clone()),
                         extra_env: worktree_env.clone(),
                         run_in_background: p.run_in_background,
                         yield_after_initial_wait: p.yield_after_initial_wait
-                            && p.turn_id.is_some()
-                            && p.delegation_id.is_none()
-                            && p.permission_scope.is_none()
-                            && p.mode_gate.is_none()
-                            && remote_workspace.is_none(),
-                        continuation_turn_id: if notify_on_exit {
+                            && eligible_for_auto_delivery,
+                        continuation_turn_id: if notify_on_exit || eligible_for_auto_delivery {
                             p.turn_id.clone()
                         } else {
                             None

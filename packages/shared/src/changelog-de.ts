@@ -2,9 +2,26 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
-    version: "0.25.0",
-    date: "2026-12-03",
+    version: "0.25.1",
+    date: "2026-12-20",
     highlights: [
+      "Hintergrund-Bash-Aufgaben und Subagenten laufen über Züge hinweg weiter, ohne den aktuellen Zug zu blockieren; ihre Ergebnisse erscheinen automatisch in einem neuen Zug.",
+      "Wenn beim Neuschreiben einer Unterhaltung nicht bestätigt werden kann, dass Hintergrundarbeit beendet ist, bricht das Neuschreiben jetzt mit einem Fehler ab, statt das Transkript zu kürzen, während Ergebnisse noch eintreffen können.",
+      "Stopp-Steuerelemente für Task, Subagenten und Hintergrundaufgaben teilen sich einen gemeinsamen Beschäftigungsstatus in TaskDock, Detailansichten und Composer; fehlgeschlagene Stopp-Hinweise bleiben in ihrer Unterhaltung.",
+      "Sitzungskontextkarten wechseln schneller zwischen Sitzungen, passen ihre Größe sauberer an, öffnen sich nur bei neuem Kontext automatisch und gehen smoother mit Layoutänderungen um.",
+      "Der mitgelieferte Dateimanager erhält Andocken an die linke oder rechte Seitenleiste sowie Markdown-Vorschauen.",
+      "Computer Use unter Windows erkennt erhöhte Fenster anhand der Integritätsstufe; Fenster gleicher Stufe funktionieren, während Fenster mit höherer Integrität und Passwortfelder geschützt bleiben.",
+      "Die automatische Komprimierung berücksichtigt jetzt erwartete System- und Tool-Schema-Aktualisierungen, bevor sie komprimiert, und verhindert zu große Anfragen.",
+    ],
+  },
+  {
+    version: "0.25.0",
+    date: "2026-12-19",
+    highlights: [
+      "Modell oder Denkstufe lassen sich während einer laufenden Aufgabe ändern: Die nächste Modellanfrage im selben Durchgang nutzt die neue Auswahl, ohne die Arbeit neu zu starten.",
+      "Geplante Aufgaben bieten fertige Vorlagen – etwa wöchentliches Worktree-Aufräumen, einen wöchentlichen Projektbericht und eine tägliche GitHub-Zusammenfassung –, die das Erstellungsformular ausfüllen.",
+      "Ziehen Sie die Unterkante von „Zuletzt“ in der Seitenleiste, um die Höhe festzulegen. Höhe und Einklappzustand werden gespeichert, und beim Scrollen werden weitere Sitzungen geladen.",
+      "Im Eingabefeld hängt Enter oder ein Klick einen Ordner als entfernbare Karte an; Datei- und Ordnerkarten lassen sich innerhalb eines Entwurfs kopieren und einfügen.",
       "Wenn du geplante Aufgaben global deaktiviert hast, laufen aktive Aufgaben nach dem Update wieder. Das Ausblenden in der Seitenleiste hält sie nicht an. Pausiere die gewünschten Aufgaben einzeln.",
       "Wähle für alle Unterhaltungen die Komprimierung von pi-desktop, den Codex-Stil oder eine Strategie eines vertrauenswürdigen Plugins.",
       "Wähle im Eingabefeld PTC oder gib /ptc-mode ein, um Werkzeugaufrufe in einem Sandbox-Skript zu bündeln. Deine Berechtigungen gelten für jeden Aufruf.",

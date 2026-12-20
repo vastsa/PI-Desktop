@@ -10,8 +10,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: pi-review-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: false
+  group: >-
+    ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.id != null
+      && format('pi-review-{0}-{1}', github.event.workflow_run.head_repository.id, github.event.workflow_run.head_branch)
+      || format('pi-review-noop-{0}', github.run_id) }}
+  cancel-in-progress: true
 
 jobs:
   gate:
@@ -31,6 +34,8 @@ jobs:
       ci: ${{ steps.gate.outputs.ci }}
       stages: ${{ steps.gate.outputs.stages }}
       size: ${{ steps.gate.outputs.size }}
+      mode: ${{ steps.gate.outputs.mode }}
+      round: ${{ steps.gate.outputs.round }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,7 +49,18 @@ jobs:
         if: steps.gate.outputs.number != ''
         with:
           name: pi-review-input
-          path: ${{ runner.temp }}/pi-review.txt
+          path: |
+            ${{ runner.temp }}/pi-review.txt
+            ${{ runner.temp }}/pi-review-*.txt
+            ${{ runner.temp }}/pi-review-plan.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@v7
+        if: steps.gate.outputs.number != ''
+        with:
+          name: pi-review-plan
+          path: ${{ runner.temp }}/pi-review-plan.json
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -88,6 +104,8 @@ jobs:
       - uses: Tioit-Wang/pi-agent-action/base-action@v1
         id: pi
         timeout-minutes: 50
+        env:
+          REVIEW_SIZE: ${{ steps.model.outputs.review_size }}
         with:
           max_turns: ${{ steps.model.outputs.max_turns }}
           provider: ${{ steps.model.outputs.provider }}
@@ -136,6 +154,10 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: pi-review-plan
+          path: ${{ runner.temp }}/reports
       - uses: actions/download-artifact@v8
         with:
           pattern: pi-result-*
