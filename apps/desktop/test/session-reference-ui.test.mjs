@@ -107,6 +107,7 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
   "../../../lib/assistant-turns": { messageThinking: () => "" },
   "../../../lib/use-referenced-image-data-url": { useReferencedImageDataUrl: () => undefined },
   "../../../lib/chat-links": { isHtmlFilePath: () => false },
+  "../../../lib/local-file-label": await import("../src/lib/local-file-label.ts"),
   "../../../lib/context-usage": {
     calculateTokenRate: () => 0,
     turnUsageBreakdown: () => ({

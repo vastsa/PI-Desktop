@@ -37,6 +37,7 @@ import {
 } from "../../lib/sidebar-session-groups";
 import type { AppState } from "../app-state";
 import type { SessionRuntime } from "../runtime/session-runtime";
+import { carryUnsentDraftSession } from "../runtime/unsent-draft-carry";
 import type { StoreAccess } from "./types";
 
 export type ProjectSliceDependencies = StoreAccess & {
@@ -280,18 +281,23 @@ export function createProjectSlice({
         ? withProjectDisplayName(result.workspace, get().projectMeta)
         : null;
       if (!workspace?.path) return null;
-      if (
+      const switchesVisibleProject =
         normalizeProjectPath(get().activeProjectPath) !==
-          normalizeProjectPath(workspace.path) &&
+        normalizeProjectPath(workspace.path);
+      const carried =
+        switchesVisibleProject &&
+        !preserveConversation &&
+        opts?.carryUnsentDraft !== false &&
+        (await carryUnsentDraftSession({ get, set, runtime }, workspace.path));
+      if (!runtime.navigationIntentIsCurrent(intent)) return null;
+      if (
+        switchesVisibleProject &&
         !preserveConversation
       ) {
         get().resetWorkPanelContext();
       }
 
       set((state) => {
-        const switchesVisibleProject =
-          normalizeProjectPath(state.activeProjectPath) !==
-          normalizeProjectPath(workspace.path);
         const openProjectPaths = promoteProjectPath(
           state.openProjectPaths,
           workspace.path,
@@ -303,7 +309,7 @@ export function createProjectSlice({
           openProjectPaths,
           openProjects,
           page: "chat" as const,
-          ...(switchesVisibleProject && !preserveConversation
+          ...(switchesVisibleProject && !preserveConversation && !carried
             ? {
                 ...clearSessionPanes(),
                 activeSessionId: undefined,
@@ -434,11 +440,16 @@ export function createProjectSlice({
       const preserveConversation = runtime.isSessionSelectionForIntent(intent);
       await api.clearProject();
       if (!runtime.navigationIntentIsCurrent(intent)) return;
+      const carried =
+        !preserveConversation &&
+        opts?.carryUnsentDraft !== false &&
+        (await carryUnsentDraftSession({ get, set, runtime }, null));
+      if (!runtime.navigationIntentIsCurrent(intent)) return;
       if (!preserveConversation) get().resetWorkPanelContext();
       set({
         workspace: null,
         activeProjectPath: undefined,
-        ...(preserveConversation
+        ...(preserveConversation || carried
           ? {}
           : {
               ...clearSessionPanes(),

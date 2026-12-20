@@ -39,8 +39,9 @@ export type ComposerInputProps = {
    * when nothing else claims those keys.
    */
   suggestion?: ComposerSuggestionView | null;
+  onCopy: (event: ClipboardEvent<HTMLDivElement>) => void;
   onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
-  onAcceptCompletion: (index: number) => void;
+  onAcceptCompletion: (index: number, browse?: boolean) => void;
   onSubmit: (steering?: boolean) => void;
   onInsertNewline: () => void;
   onInput: (source: string, caret: number, composing: boolean) => void;
@@ -74,6 +75,7 @@ export function ComposerInput({
   runActive,
   composerAc,
   suggestion = null,
+  onCopy,
   onPaste,
   onAcceptCompletion,
   onSubmit,
@@ -125,6 +127,7 @@ export function ComposerInput({
           autoCorrect="off"
           autoCapitalize="off"
           translate="no"
+          onCopy={onCopy}
           onPaste={onPaste}
           onBeforeInput={(event) => {
             const native = event.nativeEvent as InputEvent;
@@ -184,7 +187,7 @@ export function ComposerInput({
               }
               if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
                 event.preventDefault();
-                onAcceptCompletion(composerAc.highlight);
+                onAcceptCompletion(composerAc.highlight, event.key === "Tab");
                 return;
               }
             }

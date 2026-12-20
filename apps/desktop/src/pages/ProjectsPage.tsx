@@ -173,7 +173,10 @@ export function ProjectsPage() {
     ? displayedProjectSessions(sessions, project, query)
     : { related: [] as SessionIndexRecord[], displayed: [] as SessionIndexRecord[], sessionSearchMatch: false };
 
-  const activate = async (path: string): Promise<boolean> => {
+  const activate = async (
+    path: string,
+    options?: { carryUnsentDraft?: boolean },
+  ): Promise<boolean> => {
     try {
       const key = normalizeProjectPath(path);
       const archived = Boolean(key && projectMeta[key]?.archived);
@@ -182,7 +185,7 @@ export function ProjectsPage() {
         setPage("chat");
         return true;
       }
-      const activated = await activateProject(path);
+      const activated = await activateProject(path, options);
       if (!activated) {
         showToast(t("project.none"), { variant: "error" });
         return false;
@@ -209,7 +212,7 @@ export function ProjectsPage() {
   };
 
   const openProjectSession = async (path: string, sessionId: string) => {
-    if (!(await activate(path))) return;
+    if (!(await activate(path, { carryUnsentDraft: false }))) return;
     if (
       normalizeProjectPath(useAppStore.getState().workspace?.path) !==
       normalizeProjectPath(path)

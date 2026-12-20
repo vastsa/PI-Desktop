@@ -13,6 +13,7 @@ import type {
   UiMessage,
 } from "@pi-desktop/shared";
 import {
+  fileLineLabel,
   formatCompactTokenCount,
   isCertificateVerificationError,
 } from "@pi-desktop/shared";
@@ -30,6 +31,7 @@ import { messageThinking as thinkingText } from "../../../lib/assistant-turns";
 import { useReferencedImageDataUrl } from "../../../lib/use-referenced-image-data-url";
 import { useVerifiedChatText } from "../../../hooks/use-verified-chat-text";
 import { isHtmlFilePath } from "../../../lib/chat-links";
+import { localFileLabel } from "../../../lib/local-file-label";
 import type { SourcePositionProps } from "../../../lib/markdown-source";
 import type { ToolAction } from "../../../lib/tool-display";
 import {
@@ -455,6 +457,7 @@ export function fileChipIcon(name: string, kind?: "image" | "file") {
 /** Compact leaf-name chip matching the composer file node (D320). */
 export function FileRefChip({
   name,
+  attachment,
   path,
   kind,
   mimeType,
@@ -464,6 +467,7 @@ export function FileRefChip({
   ...position
 }: {
   name: string;
+  attachment?: MessageAttachment;
   path: string;
   kind?: "image" | "file";
   mimeType?: string;
@@ -478,6 +482,13 @@ export function FileRefChip({
 } & SourcePositionProps) {
   const { t } = useTranslation();
   const Icon = fileChipIcon(name, kind);
+  const label =
+    attachment?.localReference && attachment.size !== undefined
+      ? localFileLabel(name, attachment.size)
+      : name;
+  const suffix = attachment?.lineRange
+    ? fileLineLabel(name, attachment.lineRange).slice(name.length)
+    : "";
   const { fileMenu, openFileMenu, closeFileMenu } = useChatFileMenu();
   const html = isHtmlFilePath(path) || isHtmlFilePath(name);
   return (
@@ -487,14 +498,17 @@ export function FileRefChip({
         className="composer-chip chat-file-chip"
         {...position}
         title={`${html ? t("chat.previewUrl") : t("chat.openFile")} — ${path}`}
-        aria-label={`${name} — ${path}`}
+        aria-label={`${label}${suffix} — ${path}`}
         onClick={() => onOpen(path, undefined, mimeType, { line, column })}
         onContextMenu={(event) => openFileMenu(event, { path })}
       >
         <span className="composer-chip-icon" aria-hidden>
           <Icon size={13} />
         </span>
-        <span className="composer-chip-name">{name}</span>
+        <span className="composer-chip-name">
+          {label}
+          {suffix}
+        </span>
       </button>
       <ContextMenu state={fileMenu} onClose={closeFileMenu} />
     </>

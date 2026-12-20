@@ -23,15 +23,37 @@ import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { findAgentMentions, serializeComposerFileReferences } from "@pi-desktop/shared";
 import { useComposerDraft } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerDraft";
+import { useComposerAttachments } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerAttachments";
 import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
 import { ComposerInput } from "../../apps/desktop/src/features/chat/composer/ComposerInput";
 import { ComposerAutocomplete } from "../../apps/desktop/src/components/ComposerAutocomplete";
-import { setEditorCaret } from "../../apps/desktop/src/features/chat/composer/editor";
+import {
+  createFileReference,
+  nextChipToken,
+  setEditorCaret,
+} from "../../apps/desktop/src/features/chat/composer/editor";
 import { api } from "../../apps/desktop/src/lib/api";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 let catalogReads = 0;
-api.fsIndex = async () => ({ entries: [{ path: "README.md", kind: "file" }, { path: "fixer", kind: "file" }], truncated: false });
+api.fsIndex = async () => ({ entries: [
+  { path: "README.md", kind: "file" },
+  { path: "fixer", kind: "file" },
+  { path: "app", kind: "dir" },
+  { path: "app/child.ts", kind: "file" },
+], truncated: false });
+const resolveFolder = async (path, sessionId, options) => ({
+  match: path === "app" && sessionId === "s1" && options?.allowDirectory
+    ? {
+        root: "workspace",
+        relativePath: path,
+        absolutePath: "/repo/app",
+        matchedBy: "exact-relative",
+        target: "directory",
+      }
+    : null,
+});
+api.fsResolveRef = resolveFolder;
 api.subagentCatalog = async () => {
   catalogReads += 1;
   return {
@@ -50,11 +72,16 @@ useAppStore.setState({ activeSessionId: "s1", workspace: { path: "/repo", name: 
 
 const noop = () => {};
 let draft;
-function Fixture({ agentsEnabled }) {
+let submitted = 0;
+function Fixture({ agentsEnabled, sessionId = "s1", workspacePath = "/repo" }) {
   draft = useComposerDraft({
-    variant: "docked", activeSessionId: "s1", workspacePath: "/repo",
-    sessions: [{ id: "s1" }], composerPrefill: null, clearComposerPrefill: noop,
+    variant: "docked", activeSessionId: sessionId, workspacePath,
+    sessions: [{ id: "s1" }, { id: "s2" }], composerPrefill: null, clearComposerPrefill: noop,
     t: (key) => key, invalidateComposerTransforms: noop, inputBlocked: false,
+  });
+  const attachments = useComposerAttachments({
+    draft, activeSessionId: sessionId, draftKey: draft.draftKey,
+    inputBlocked: false, largePasteThreshold: 600, t: (key) => key,
   });
   const completions = useComposerCompletions({
     value: draft.value, cursor: draft.cursor, composing: draft.composing, enabled: true,
@@ -66,8 +93,11 @@ function Fixture({ agentsEnabled }) {
   return <>
     <ComposerInput inputRef={draft.ref} value={draft.value} placeholderText="" placeholderKey="fixture"
       inputBlocked={false} pasting={false} enterToSend={false} runActive={false}
-      composerAc={completions.ac} onPaste={noop} onAcceptCompletion={completions.acceptCompletion}
-      onSubmit={noop} onInsertNewline={noop} onHistoryNavigate={() => false}
+      composerAc={completions.ac} onCopy={attachments.copySelection}
+      onPaste={attachments.pasteClipboardFiles} onAcceptCompletion={completions.acceptCompletion}
+      directoryReferences={draft.activeFileReferences.filter((reference) => reference.kind === "directory")}
+      onRemoveDirectory={draft.removeDirectoryReference}
+      onSubmit={() => { submitted += 1; }} onInsertNewline={noop} onHistoryNavigate={() => false}
       onInput={(source, caret, composing) => completions.handleInput(source, caret, composing)}
       onCompositionStart={() => draft.setComposing(true)}
       onCompositionEnd={() => draft.setComposing(false)}
@@ -96,10 +126,10 @@ async function until(predicate, message) {
   check(false, message);
 }
 async function type(text) {
+  await new Promise((resolve) => requestAnimationFrame(resolve));
   const el = editor();
   el.textContent = text;
   setEditorCaret(el, text.length);
-  await settle();
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
   await settle();
 }
@@ -138,12 +168,171 @@ window.agentMentionProbe = async () => {
   const serialized = serializeComposerFileReferences(text, references);
   check(findAgentMentions(serialized, new Set(["explorer"])).length === 1, "the serialized prompt lost the mention");
 
+  // A local directory is selected as a removable card. Tab and the explicit
+  // browse button continue into it while keeping the folder selectable.
+  const press = (key) => editor().dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true }),
+  );
+  const folder = () => document.querySelector('.directory-reference-card[title="/repo/app"]');
+  draft.applyEditorDraft("", [], 0);
+  await settle();
+  await type("read @app");
+  await until(() => options().includes("app"), "the local directory was not offered");
+  press("Enter");
+  await until(folder, "Enter did not attach the local directory");
+  check(draft.value === "read ", "directory selection left its trigger in the draft");
+  check(
+    serializeComposerFileReferences(draft.value, draft.fileReferencesRef.current)
+      .includes("<dir>/repo/app</dir>"),
+    "the selected directory did not serialize as a folder reference",
+  );
+  await type("@app");
+  document.querySelector('[role="option"][aria-label="app"]').dispatchEvent(
+    new MouseEvent("mousedown", { bubbles: true }),
+  );
+  await until(() => !options().length, "clicking a directory did not close the menu");
+  check(document.querySelectorAll(".directory-reference-card").length === 1, "the folder was duplicated");
+  folder().querySelector(".directory-reference-remove").click();
+  await until(() => !folder(), "the folder card could not be removed");
+  for (const browse of [() => press("Tab"), () => document.querySelector(".composer-ac-browse").click()]) {
+    await type("@app");
+    await until(() => options()[0] === "app", "the folder was not highlighted before browsing");
+    browse();
+    await until(
+      () => draft.value === "@app/" && options()[0] === "app/child.ts",
+      "browsing did not offer the folder's children first",
+    );
+    check(!folder() && options().includes("app"), "the crossed folder disappeared or attached");
+    press("Enter");
+    await until(
+      () => draft.fileReferencesRef.current.some((reference) => reference.path === "app/child.ts"),
+      "the browser could not select a child file",
+    );
+    await type("");
+  }
+  let finishResolution;
+  api.fsResolveRef = (...args) => new Promise((resolve) => {
+    finishResolution = () => resolve(resolveFolder(...args));
+  });
+  await type("@app");
+  press("Enter");
+  await type("new draft");
+  finishResolution();
+  await settle();
+  check(draft.value === "new draft" && !folder(), "a late folder result overwrote newer edits");
+  api.fsResolveRef = async () => ({
+    match: {
+      ...(await resolveFolder("app", "s1", { allowDirectory: true })).match,
+      projectRoot: { primary: false },
+      absolutePath: "/other/app",
+    },
+  });
+  await type("@app");
+  press("Enter");
+  await settle();
+  check(draft.value === "@app" && !folder(), "a folder from another project root was attached");
+  api.fsResolveRef = resolveFolder;
+  await type("@app/");
+  press("ArrowUp");
+  await settle();
+  press("Enter");
+  await until(folder, "the current folder could not be selected from its children list");
+  press("Enter");
+  check(submitted === 0 && draft.value === "", "attaching a folder sent the draft");
+
+  // Copy and paste a file card inside the same draft; both copies remain
+  // independent and removable.
+  draft.applyEditorDraft("", [], 0);
+  await settle();
+  await type("before @READ");
+  await until(() => options().includes("README.md"), "README.md was not offered");
+  editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await until(() => editor().querySelector(".composer-chip"), "accepting the file did not place a card");
+  document.execCommand("insertText", false, " after");
+  await settle();
+  document.execCommand("selectAll");
+  const clipboardData = new DataTransfer();
+  const transfer = (type) => editor().dispatchEvent(
+    new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }),
+  );
+  check(transfer("copy") === false, "copying selected cards was not handled");
+  const copiedText = clipboardData.getData("text/plain");
+  check(
+    copiedText.replace(/\u00a0/g, " ") === "before README.md after",
+    "copy exposed hidden tokens or a path: " + JSON.stringify(copiedText),
+  );
+  check(!/[\ue000-\uf8ff]|\/repo\//u.test(copiedText), "copy leaked an internal token or path");
+  setEditorCaret(editor(), draft.value.length);
+  check(transfer("paste") === false, "pasting the copied cards was not handled");
+  await settle();
+  const copiedChips = [...editor().querySelectorAll(".composer-chip")];
+  check(copiedChips.length === 2, "pasting did not restore two cards");
+  check(copiedChips[0].dataset.token !== copiedChips[1].dataset.token, "pasted cards shared one token");
+  check(draft.fileReferencesRef.current.length === 2, "pasted cards lost their references");
+  let prompt = serializeComposerFileReferences(draft.value, draft.fileReferencesRef.current);
+  check(prompt.split("@README.md").length - 1 === 2, "pasted cards did not serialize twice");
+  copiedChips[1].querySelector(".composer-chip-remove").click();
+  await settle();
+  check(editor().querySelectorAll(".composer-chip").length === 1, "one pasted card could not be removed");
+  prompt = serializeComposerFileReferences(draft.value, draft.fileReferencesRef.current);
+  check(prompt.split("@README.md").length - 1 === 1, "removing one card removed both");
+
+  // The private clipboard payload is scoped to this draft. Another session
+  // receives only readable text and never materializes a card.
+  document.execCommand("selectAll");
+  check(transfer("copy") === false, "copying the remaining card was not handled");
+  useAppStore.setState({ activeSessionId: "s2" });
+  flushSync(() => rootNode.render(<Fixture agentsEnabled={false} sessionId="s2" />));
+  await settle();
+  setEditorCaret(editor(), 0);
+  transfer("paste");
+  await settle();
+  check(draft.value.includes("README.md") && !draft.value.includes("@README.md"), "cross-session paste lost readable text");
+  check(editor().querySelectorAll(".composer-chip").length === 0, "cross-session paste restored an internal card");
+  check(draft.fileReferencesRef.current.length === 0, "cross-session paste leaked a reference");
+
+  // The same unsent session survives a project switch with text and absolute
+  // local references; a workspace-relative chip follows the existing rule and
+  // is removed when its owning workspace changes.
+  useAppStore.setState({ activeSessionId: "s1", workspace: { path: "/repo", name: "repo" } });
+  flushSync(() => rootNode.render(<Fixture agentsEnabled={false} sessionId="s1" workspacePath="/repo" />));
+  await settle();
+  const relative = createFileReference("src/relative.ts", "relative.ts", "s1", {
+    kind: "file", token: nextChipToken(),
+  });
+  const local = createFileReference("/outside/local.bin", "local.bin", "s1", {
+    kind: "file", token: nextChipToken(), localReference: "local-ref", size: 2048,
+  });
+  const image = createFileReference("/data/scratch/shot.png", "shot.png", "s1", {
+    kind: "image", token: nextChipToken(),
+  });
+  const folderReference = createFileReference("/outside/folder", undefined, "s1", {
+    kind: "directory",
+  });
+  draft.applyEditorDraft(
+    "keep " + relative.token + " " + local.token + " " + image.token,
+    [relative, local, image, folderReference],
+    0,
+  );
+  await settle();
+  useAppStore.setState({ workspace: { path: "/other", name: "other" } });
+  flushSync(() => rootNode.render(<Fixture agentsEnabled={false} sessionId="s1" workspacePath="/other" />));
+  await settle();
+  check(draft.value.startsWith("keep "), "project switch lost the draft text");
+  check(!draft.value.includes(relative.token), "a workspace-relative chip survived its project");
+  check(
+    draft.fileReferencesRef.current.some((reference) => reference.path === "/outside/local.bin") &&
+    draft.fileReferencesRef.current.some((reference) => reference.path === "/data/scratch/shot.png") &&
+    draft.fileReferencesRef.current.some((reference) => reference.path === "/outside/folder"),
+    "project switch lost an absolute local file, image, or folder card",
+  );
+
   flushSync(() => rootNode.unmount());
   return { passed: true, serialized };
 };
 `;
 
-test("the @ menu offers subagents in Agent mode and accepts one as an atomic chip", {
+test("the Composer preserves agent, card clipboard, folder, and project-switch behavior", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), "pi-agent-mention-ui-"));

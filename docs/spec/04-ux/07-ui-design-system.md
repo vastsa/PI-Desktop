@@ -964,7 +964,8 @@ canonical path is tooltip/accessibility metadata and never textarea body copy,
 including after unanswered smart-stop restoration. Dispatch and persisted user
 messages still carry the canonical path required by D124. After send, the
 transcript paints those same references as composer-matching leaf-name chips
-rather than full-path text (D320).
+rather than full-path text (D320). Saved line ranges keep their quiet
+`(start:end)` suffix, and a live local file keeps its visible size label.
 
 Large text pastes use a second presentation: text-only input at or below the
 configured `largePasteThreshold` remains native editor content, while input

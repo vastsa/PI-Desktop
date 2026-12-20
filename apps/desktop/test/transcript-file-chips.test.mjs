@@ -37,6 +37,9 @@ test("sent user-message file refs render as composer-like chips", () => {
   assert.match(styles, /\.chat-file-chip[\s\S]*?appearance: none/);
   assert.match(transcript, /mimeType=\{attachment\.mimeType\}/);
   assert.match(transcript, /onOpen\(path, undefined, mimeType, \{ line, column \}\)/);
+  assert.match(transcript, /attachment\?: MessageAttachment/);
+  assert.match(transcript, /localFileLabel\(name, attachment\.size\)/);
+  assert.match(transcript, /fileLineLabel\(name, attachment\.lineRange\)/);
 });
 
 test("a file chip is routed by where the reference resolved, never optimistically", () => {

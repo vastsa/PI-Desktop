@@ -24,7 +24,16 @@ const TooltipButton = ({ children, ariaLabel, tooltip, ...props }) =>
   React.createElement("button", { ...props, "aria-label": ariaLabel ?? tooltip }, children);
 const shared = {
   CopyButton: ({ label }) => React.createElement("button", { "aria-label": label }),
-  FileRefChip: () => null,
+  FileRefChip: ({ name, attachment }) =>
+    React.createElement(
+      "span",
+      {
+        "data-file": name,
+        "data-size": attachment?.size,
+        "data-line": attachment?.lineRange?.start,
+      },
+      name,
+    ),
   LinkifiedText: ({ text }) => text,
   MessageAttachmentImage: ({ attachment }) =>
     React.createElement("span", { "data-image": attachment.name }),
@@ -170,6 +179,45 @@ test("an image without a recorded position still follows the body", () => {
   const text = html.indexOf("look at this");
   const image = html.indexOf('data-image="b.png"');
   assert.ok(text >= 0 && image > text, html);
+});
+
+test("sending references between words keeps file labels, ranges and sizes in place", () => {
+  const content =
+    "before @src/a.ts then b.ts (4:8) and @/repo/notes.md after";
+  const html = render({
+    ...userMessage,
+    content,
+    attachments: [
+      {
+        kind: "file",
+        ref: "src/a.ts",
+        name: "a.ts",
+        inlinePath: "@src/a.ts",
+      },
+      {
+        kind: "file",
+        ref: "/repo/b.ts",
+        name: "b.ts",
+        lineRange: { start: 4, end: 8 },
+        inlinePath: "b.ts (4:8)",
+      },
+      {
+        kind: "file",
+        ref: "/repo/notes.md",
+        name: "notes.md",
+        localReference: "local",
+        size: 2048,
+        inlinePath: "@/repo/notes.md",
+      },
+    ],
+  });
+  const first = html.indexOf('data-file="a.ts"');
+  const second = html.indexOf('data-file="b.ts"');
+  const third = html.indexOf('data-file="notes.md"');
+  assert.ok(first >= 0 && second > first && third > second, html);
+  assert.match(html, /data-file="b\.ts" data-line="4"/);
+  assert.match(html, /data-file="notes\.md" data-size="2048"/);
+  assert.doesNotMatch(html, /data-image=/);
 });
 
 test("an @agent turn shows the typed text with the named delegate chipped (ADR 0346)", () => {
