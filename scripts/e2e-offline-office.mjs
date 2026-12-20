@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { access, cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { bindingForCustomModel } from "../packages/shared/dist/model-catalog.js";
 import { IPC } from "../packages/shared/dist/protocol.js";
 import { waitFor } from "./e2e/wait.mjs";
+import { launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
 import { verifyPdfSkillRecipes } from "./e2e/pdf-skill-recipes.mjs";
 import { assertWxBootstrapAbsent, copyStandaloneWxSkill, wxBootstrapEntries } from "./e2e/wx-offline-fixture.mjs";
 
@@ -96,9 +97,7 @@ const toolText = (content) => Array.isArray(content)
   ? content.map((part) => part.text ?? "").join("\n")
   : String(content);
 let skillId;
-let desktop;
-let connected;
-let log = "";
+let currentApp;
 let modelError;
 let turn = 0;
 const toolPrefix = () => `office_${turn}_`;
@@ -142,91 +141,26 @@ const provider = createServer(async (req, res) => {
 });
 
 async function boot() {
-  log = "";
-  desktop = spawn(appBin, ["--remote-debugging-port=0", "--user-data-dir=" + profile], {
+  currentApp = await launchPieCodeDesktop({
+    executable: appBin,
+    args: ["--user-data-dir=" + profile],
     cwd: dirname(appBin),
     env: {
       ...shellEnv, DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY,
       DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
       ...(!upgradeState && { PI_DESKTOP_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: join(root, "agent") }),
     },
-    stdio: ["ignore", "pipe", "pipe"],
   });
-  for (const stream of [desktop.stdout, desktop.stderr]) stream.on("data", (chunk) => { log += chunk; });
-  let page;
-  await waitFor(async () => {
-    if (desktop.exitCode !== null) throw new Error("Pie Code quit before opening its window.");
-    const port = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1];
-    if (!port) return false;
-    const pages = await fetch(`http://127.0.0.1:${port}/json/list`).then((result) => result.json());
-    page = pages.find((entry) => entry.type === "page" && /renderer\/index\.html$/.test(entry.url));
-    return page;
-  }, 30_000, "Pie Code window", 200);
-  connected = new WebSocket(page.webSocketDebuggerUrl);
-  await once(connected, "open");
-  let seq = 0;
-  const evaluate = async (expression) => {
-    const call = ++seq;
-    const reply = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        connected.removeEventListener("message", receive);
-        reject(new Error("Desktop evaluation timed out."));
-      }, 10_000);
-      function receive(event) {
-        const result = JSON.parse(event.data);
-        if (result.id !== call) return;
-        connected.removeEventListener("message", receive);
-        clearTimeout(timer);
-        resolve(result);
-      }
-      connected.addEventListener("message", receive);
-    });
-    connected.send(JSON.stringify({
-      id: call, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true },
-    }));
-    const result = await reply;
-    assert.ok(result.result && !result.result.exceptionDetails, JSON.stringify(result));
-    return result.result.result.value;
-  };
-  const wire = (channel, ...args) => evaluate("window.piDesktop?.invoke(... " + JSON.stringify([channel, ...args]) + ")");
-  await waitFor(async () => (await wire(IPC.invoke.appGetVersion))?.data?.hostVersion, 30_000, "Host ready", 200);
-  const invoke = async (channel, ...args) => {
-    const result = await wire(channel, ...args);
-    assert.equal(result?.ok, true, channel + ": " + JSON.stringify(result));
-    return result.data;
-  };
-  return { evaluate, invoke };
+  return currentApp;
 }
 
 async function stop() {
-  connected?.close();
-  if (!desktop || desktop.exitCode !== null || desktop.signalCode !== null) return;
-  const exited = once(desktop, "exit");
-  desktop.kill("SIGTERM");
-  const force = setTimeout(() => desktop.kill("SIGKILL"), 5_000);
-  try { await exited; } finally { clearTimeout(force); }
-}
-
-async function quit({ evaluate, invoke }) {
-  const confirmQuit = async () => {
-    await invoke(IPC.invoke.appQuit);
-    await waitFor(() => evaluate(`(() => {
-      const dialog = document.querySelector('[role="dialog"][aria-labelledby="lifecycle-confirmation-title"]');
-      const confirm = [...(dialog?.querySelectorAll("button") ?? [])].find(button => button.textContent.trim() === "Quit");
-      if (!confirm) return false;
-      confirm.click(); return true;
-    })()`), 10_000, "Quit confirmation");
-  };
-  const [[code]] = await Promise.all([
-    once(desktop, "exit", { signal: AbortSignal.timeout(20_000) }),
-    confirmQuit(),
-  ]);
-  assert.equal(code, 0, "Pie Code should exit normally before restart");
-  connected.close();
+  await currentApp?.forceStop();
+  currentApp = undefined;
 }
 
 async function restart(app) {
-  await quit(app);
+  await app.quit();
   return boot();
 }
 
@@ -385,7 +319,7 @@ async function seedUpgrade(legacy) {
   }
   await discoverSkill(app);
   const { sessionId } = await runTurn(app, await connectFixtureModel(app), upgradePrompt, [], { projectPath: upgradeProject });
-  await quit(app);
+  await app.quit();
   await writeFile(join(root, "fixture.json"), JSON.stringify({ sessionId, reply: completionMarker() }));
   console.log(`PASS: ${version} saved managed storage, a non-default theme, a project file, a completed conversation, and the user Skill${legacy ? " with the legacy extension enabled for the project" : ""}.`);
 }
@@ -1010,7 +944,7 @@ try {
   if (seed) await seedUpgrade(seed === "--seed-legacy");
   else await runScenario();
 } catch (error) {
-  console.error(log.slice(-9000));
+  console.error(currentApp?.output().slice(-9000) ?? "Pie Code produced no output.");
   throw error;
 } finally {
   await stop();

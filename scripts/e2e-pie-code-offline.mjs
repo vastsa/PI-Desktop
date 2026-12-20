@@ -2,7 +2,7 @@
 // Exercise the built desktop and its real Host and sidecar with a local
 // provider. Chromium and proxy-aware child traffic cannot reach the internet.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -11,36 +11,14 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { bindingForCustomModel, IPC } from "../packages/shared/dist/index.js";
 import { assertDesktopBuild, resolveElectronBinary } from "./e2e/boot.mjs";
+import { checkEgressTrace } from "./e2e/egress-trace.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
+import { launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
 
 // Check strace output from the whole process tree in a loopback-only Linux
 // network namespace. TCP connects and datagram sends count even if they fail.
 if (process.argv[2] === "--check-egress-trace") {
-  const trace = await readFile(process.argv[3], "utf8");
-  let loopback = 0;
-  let routeChecks = 0;
-  const outside = [];
-  for (const line of trace.split("\n")) {
-    // A connected datagram socket can send using write() without a sockaddr.
-    for (const [, ip] of line.matchAll(/<UDPv6:[^>]*->\[([^\]]+)\]:\d+\]>/g)) {
-      if (!/^(?:(?:::ffff:)?127\.|::1$)/i.test(ip)) outside.push(ip);
-    }
-    const families = line.match(/\bsa_family=AF_INET6?\b/g);
-    if (!families) continue;
-    const addresses = [...line.matchAll(/inet_addr\("([^"]+)"\)|inet_pton\(AF_INET6, "([^"]+)"/g)];
-    assert.equal(addresses.length, families.length, "Unrecognized network address: " + line);
-    for (const [, ipv4, ipv6] of addresses) {
-      const ip = ipv4 ?? ipv6;
-      if (/^(?:(?:::ffff:)?127\.|::1$)/i.test(ip)) loopback++;
-      // Chromium uses UDP connect to inspect the kernel's IPv6 route. It
-      // emits no packet; any send to that address is still treated as egress.
-      else if (ip === "2001:4860:4860::8888" && /\bconnect\(\d+<UDPv6:.*sin6_port=htons\(443\)/.test(line)) {
-        routeChecks++;
-      } else outside.push(ip);
-    }
-  }
-  assert.deepEqual([...new Set(outside)], [], "Non-loopback network attempts");
-  assert.ok(loopback > 0, "Trace did not capture any loopback traffic");
+  const { routeChecks } = checkEgressTrace(await readFile(process.argv[3], "utf8"));
   console.log(`PASS process-tree network trace: only loopback requests (${routeChecks} IPv6 route checks)`);
   process.exit(0);
 }
@@ -223,9 +201,7 @@ const { appDir, electronBinary } = installed
 const hostBinary = resolveHostBinary();
 const scratch = await realpath(await mkdtemp(join(tmpdir(), "pie-code-offline-")));
 const workspace = join(scratch, "offline-test-project");
-let app;
-let socket;
-let output = "";
+let desktop;
 desktopChecks: try {
   await mkdir(workspace);
   await writeFile(join(workspace, "note.txt"), marker + "\n");
@@ -329,56 +305,17 @@ desktopChecks: try {
   } finally {
     await offlineHost.stop();
   }
-  app = spawn(electronBinary, [
-    "--remote-debugging-port=0",
-    "--user-data-dir=" + join(scratch, "profile"),
-    "--proxy-server=" + proxyUrl,
-    ...(installed ? [] : ["."]),
-  ], { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] });
-  const exited = once(app, "exit");
-  for (const stream of [app.stdout, app.stderr]) stream.on("data", (chunk) => { output += chunk; });
-  const endpoint = await until(() => {
-    if (app.exitCode !== null) throw new Error("Desktop exited during startup");
-    return /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(output)?.[1];
-  }, "desktop debugger");
-  const renderer = await until(async () => {
-    const pages = await fetch("http://127.0.0.1:" + endpoint + "/json/list").then((res) => res.json());
-    return pages.find((page) => page.type === "page" && /renderer\/index\.html$/.test(page.url));
-  }, "desktop renderer");
-
-  socket = new WebSocket(renderer.webSocketDebuggerUrl);
-  await once(socket, "open");
-  let sequence = 0;
-  const cdp = async (method, params) => {
-    const id = ++sequence;
-    const result = await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        socket.removeEventListener("message", receive);
-        reject(new Error("Desktop evaluation timed out"));
-      }, 10_000);
-      const receive = (event) => {
-        const reply = JSON.parse(event.data);
-        if (reply.id !== id) return;
-        clearTimeout(timeout);
-        socket.removeEventListener("message", receive);
-        resolve(reply);
-      };
-      socket.addEventListener("message", receive);
-      socket.send(JSON.stringify({ id, method, params }));
-    });
-    assert.ok(result.result && !result.result.exceptionDetails, JSON.stringify(result));
-    return result.result;
-  };
-  const evaluate = async (expression) => (await cdp("Runtime.evaluate", {
-    expression, awaitPromise: true, returnByValue: true,
-  })).result.value;
-  const wire = (channel, ...args) =>
-    evaluate("window.piDesktop.invoke(..." + JSON.stringify([channel, ...args]) + ")");
-  const invoke = async (channel, ...args) => {
-    const result = await wire(channel, ...args);
-    assert.equal(result.ok, true, channel + ": " + JSON.stringify(result.error));
-    return result.data;
-  };
+  desktop = await launchPieCodeDesktop({
+    executable: electronBinary,
+    args: [
+      "--user-data-dir=" + join(scratch, "profile"),
+      "--proxy-server=" + proxyUrl,
+      ...(installed ? [] : ["."]),
+    ],
+    cwd: appDir,
+    env,
+  });
+  const { cdp, evaluate, wire, invoke } = desktop;
   const clickText = (selector, label) => until(() => evaluate(
     "(() => { const button = Array.from(document.querySelectorAll(" + JSON.stringify(selector) + "))" +
     ".find(el => !el.disabled && el.textContent.trim() === " + JSON.stringify(label) + ");" +
@@ -391,11 +328,6 @@ desktopChecks: try {
     return true;
   })()`), selector);
   const typeComposer = (text) => cdp("Input.insertText", { text });
-  const stopDesktop = async () => {
-    socket.close();
-    app.kill("SIGTERM");
-    await Promise.race([exited, delay(5000, undefined, { ref: false })]);
-  };
   await until(async () => (await wire(IPC.invoke.appGetVersion)).data?.hostVersion, "healthy host");
   const status = await invoke(IPC.invoke.providersModelCatalogStatus);
   assert.equal(status.status.source, "bundled");
@@ -440,7 +372,7 @@ desktopChecks: try {
   await evaluate("document.querySelector('[data-surface=startup-guide] button[aria-label=Skip]')?.click()");
   if (testSidecarCrash) {
     await verifySidecarCrash();
-    await stopDesktop();
+    await desktop.quit();
     break desktopChecks;
   }
   await until(() => evaluate("Boolean(document.querySelector('.composer-model-thinking-chip'))"), "model picker");
@@ -648,7 +580,7 @@ desktopChecks: try {
     const restartCount = async () => (await readLog("runtime"))
       .filter(({ message }) => message === "sidecar restarted after crash").length;
     const sidecarPid = () => {
-      const children = execFileSync("pgrep", ["-P", String(app.pid)], { encoding: "utf8" }).trim().split(/\s+/);
+      const children = execFileSync("pgrep", ["-P", String(desktop.child.pid)], { encoding: "utf8" }).trim().split(/\s+/);
       const commands = execFileSync("ps", ["-ww", "-p", children.join(","), "-o", "pid=,command="], { encoding: "utf8" });
       const sidecars = [...commands.matchAll(/^\s*(\d+)\s+.*\/agent-runtime\/(?:dist\/)?sidecar\.js(?:[ \t]|$)/gm)];
       assert.equal(sidecars.length, 1, "Only the test Electron's agent sidecar may be interrupted");
@@ -738,18 +670,13 @@ desktopChecks: try {
   await wire(IPC.invoke.browserNavigate, { url: "https://" + probeHost + "/", sessionId: session.id });
   await until(() => blocked.some((request) => request === probeHost + ":443"), "offline proxy positive control");
   assert.ok(blocked.every((request) => request === probeHost + ":443"), JSON.stringify(blocked));
-  await stopDesktop();
+  await desktop.quit();
   console.log("PASS offline boot, local release notes in two languages, saved model editing, coding and MCP, and disabled scheduling");
 } catch (error) {
-  console.error(output.slice(-6000));
+  console.error(desktop?.output().slice(-6000) ?? "Pie Code produced no output.");
   throw error;
 } finally {
-  socket?.close();
-  if (app && app.exitCode === null && app.signalCode === null) {
-    const exited = once(app, "exit");
-    app.kill("SIGKILL");
-    await exited;
-  }
+  await desktop?.forceStop();
   for (const stream of legacyStreams.values()) stream.destroy();
   for (const server of [provider, proxy]) {
     server.close();

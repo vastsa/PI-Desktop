@@ -7,20 +7,21 @@
  * manifest.json for later 0.25.0 upgrade verification.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
-  access, chmod, cp, lstat, mkdir, readFile, readdir, readlink, realpath,
-  writeFile,
+  access, chmod, cp, lstat, mkdir, readFile, readdir, readlink, writeFile,
 } from "node:fs/promises";
+import { createServer } from "node:http";
 import { networkInterfaces, release } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { bindingForCustomModel } from "../packages/shared/dist/model-catalog.js";
 import { IPC } from "../packages/shared/dist/protocol.js";
 import { Host } from "./e2e/host.mjs";
+import { launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
+import { waitFor } from "./e2e/wait.mjs";
 
 const VERSION = "0.24.0";
 const BUILD_COMMIT = "509c369c9960174bded6107717ed0472ae6ecc1e";
@@ -31,6 +32,10 @@ const ENABLED_PLUGIN_ID = "e2e.upgrade-baseline-enabled";
 const DISABLED_PLUGIN_ID = "e2e.upgrade-baseline-disabled";
 const LOCAL_STORAGE_KEY = "pie-code-upgrade-baseline";
 const PROJECT_FILE = "baseline-project.txt";
+const MODEL_ID = "baseline-model";
+const MODEL_PORT = 11434;
+const COMPLETION_PROMPT = "Complete the offline upgrade baseline turn.";
+const COMPLETION_REPLY = "The offline baseline turn completed.";
 
 const [mode, stateArgument, debArgument, ...extra] = process.argv.slice(2);
 if (mode === "--help" || mode === "-h") {
@@ -58,7 +63,6 @@ const hostBin = resolve(
 );
 const deb = resolve(debArgument);
 const stateRoot = resolve(stateArgument);
-assert.ok(isAbsolute(stateRoot));
 await assertNewPath(stateRoot, "sample state directory");
 
 const debName = deb.split("/").at(-1);
@@ -71,9 +75,26 @@ const project = join(sampleRoot, PROJECT_FILE.slice(0, -4));
 const defaultData = join(home, ".pie-code");
 const defaultBrowser = join(home, ".config", "Pie Code");
 const customRoot = join(sampleRoot, "custom");
-const dataRoot = mode === "default" ? defaultData : join(customRoot, "data");
-const browserRoot =
-  mode === "default" ? defaultBrowser : join(customRoot, "browser");
+const layouts = {
+  default: {
+    dataRoot: defaultData,
+    browserRoot: defaultBrowser,
+    storagePointer: undefined,
+    backupSources: { home, project },
+    restore:
+      "Quit Pie Code, restore backup/home and backup/project to their saved paths, then relaunch.",
+  },
+  custom: {
+    dataRoot: join(customRoot, "data"),
+    browserRoot: join(customRoot, "browser"),
+    storagePointer: join(defaultBrowser, "storage-location.json"),
+    backupSources: { home, project, custom: customRoot },
+    restore:
+      "Quit Pie Code, restore backup/home, backup/custom, and backup/project to their saved paths, then relaunch.",
+  },
+};
+const layout = layouts[mode];
+const { dataRoot, browserRoot } = layout;
 const pluginSourceRoot = join(sampleRoot, "plugin-sources");
 
 await mkdir(stateRoot, { recursive: true, mode: 0o700 });
@@ -83,15 +104,13 @@ await Promise.all([
 ]);
 await writeFile(join(project, PROJECT_FILE), "Retain this project through 0.25.0.\n");
 
-let storagePointer;
-if (mode === "custom") {
+if (layout.storagePointer) {
   await Promise.all([
     mkdir(dataRoot, { recursive: true, mode: 0o700 }),
     mkdir(browserRoot, { recursive: true, mode: 0o700 }),
   ]);
-  storagePointer = join(defaultBrowser, "storage-location.json");
-  await mkdir(dirname(storagePointer), { recursive: true, mode: 0o700 });
-  await writeJson(storagePointer, {
+  await mkdir(dirname(layout.storagePointer), { recursive: true, mode: 0o700 });
+  await writeJson(layout.storagePointer, {
     version: 1,
     roots: { data: dataRoot, browser: browserRoot },
     backups: [],
@@ -114,9 +133,8 @@ await writeFixturePlugin(
 
 const createdAt = new Date().toISOString();
 const skillId = "upgrade-baseline-skill";
-const userMessage = `Retain this completed baseline request for ${mode}.`;
-const assistantMessage = `Retain this completed baseline answer for ${mode}.`;
 const localStorageValue = `${mode}-${VERSION}-local-storage`;
+const sampleMarker = `pie-code-baseline-${process.pid}-${Date.now()}`;
 const baseEnv = {
   HOME: home,
   XDG_CONFIG_HOME: join(home, ".config"),
@@ -149,32 +167,24 @@ try {
     enabled: true,
   });
   skillPath = skill.path;
+  const { provider } = await setupHost.call("providers.create", {
+    name: "Upgrade baseline loopback model",
+    vendorKey: "custom",
+    baseUrl: `http://127.0.0.1:${MODEL_PORT}/v1`,
+    authKind: "none",
+    apiStyle: "chat_completions",
+    defaultModelId: MODEL_ID,
+    models: [bindingForCustomModel(MODEL_ID)],
+  });
   const { session } = await setupHost.call("session.create", {
     title: "Retained completed baseline session",
     projectPath: project,
     mode: "agent",
     permissionMode: "ask",
+    providerId: provider.id,
+    modelId: MODEL_ID,
   });
   sessionId = session.id;
-  await setupHost.call("session.appendMessage", {
-    sessionId,
-    message: {
-      id: "baseline-user-message",
-      role: "user",
-      content: userMessage,
-      createdAt,
-    },
-  });
-  await setupHost.call("session.appendMessage", {
-    sessionId,
-    message: {
-      id: "baseline-assistant-message",
-      role: "assistant",
-      content: assistantMessage,
-      status: "complete",
-      createdAt,
-    },
-  });
   await setupHost.call("plugins.installFromPath", {
     path: join(pluginSourceRoot, ENABLED_PLUGIN_ID),
     enable: false,
@@ -184,7 +194,7 @@ try {
     enable: false,
   });
 } finally {
-  await setupHost.stop().catch(() => {});
+  await setupHost.stop();
 }
 
 const appEnv = {
@@ -195,11 +205,18 @@ const appEnv = {
   DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
   XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
   LANG: process.env.LANG || "C.UTF-8",
+  PI_CODE_E2E_BASELINE_SAMPLE: sampleMarker,
 };
 delete appEnv.XDG_CONFIG_HOME;
 
-let app = await bootApp();
+const modelServer = await startModelServer();
+let app;
 try {
+  app = await launchPieCodeDesktop({
+    executable: appBin,
+    cwd: dirname(appBin),
+    env: appEnv,
+  });
   const version = await app.invoke(IPC.invoke.appGetVersion);
   assert.equal(version.version, VERSION);
   const storage = await app.invoke(IPC.invoke.storageGet);
@@ -215,17 +232,6 @@ try {
   assert.ok(
     skills.skills.some((skill) => skill.id === skillId && skill.path === skillPath),
     "The user Skill must be discoverable from the isolated default home.",
-  );
-  const session = (await app.invoke(IPC.invoke.sessionGet, { id: sessionId })).session;
-  assert.ok(session.messages.some((message) => message.content === userMessage));
-  assert.ok(
-    session.messages.some(
-      (message) =>
-        message.content === assistantMessage && message.status === "complete",
-    ),
-  );
-  await app.evaluate(
-    `localStorage.setItem(${JSON.stringify(LOCAL_STORAGE_KEY)}, ${JSON.stringify(localStorageValue)})`,
   );
 
   let plugins = (await app.invoke(IPC.invoke.pluginList)).plugins;
@@ -250,8 +256,42 @@ try {
     plugins.find((plugin) => plugin.id === OFFICE_RUNTIME_ID)?.bundled,
     true,
   );
+  await app.invoke(IPC.invoke.agentPrompt, {
+    sessionId,
+    content: COMPLETION_PROMPT,
+  });
+  await waitFor(
+    async () => {
+      if (modelServer.error()) throw modelServer.error();
+      const { session } = await app.invoke(IPC.invoke.sessionGet, {
+        id: sessionId,
+      });
+      return session.messages.some(
+        (message) =>
+          message.role === "assistant" &&
+          message.content === COMPLETION_REPLY &&
+          message.status === "complete",
+      );
+    },
+    30_000,
+    "completed baseline model turn",
+    150,
+  );
+  const { runningSessionIds } = await app.invoke(IPC.invoke.sessionList);
+  assert.ok(
+    !runningSessionIds.includes(sessionId),
+    "The baseline model turn must be settled before the sample is saved.",
+  );
+  await app.evaluate(
+    `localStorage.setItem(${JSON.stringify(LOCAL_STORAGE_KEY)}, ${JSON.stringify(localStorageValue)})`,
+  );
 } finally {
-  await app.stop();
+  try {
+    await app?.quit();
+  } finally {
+    await closeServer(modelServer.server);
+    await waitForNoMarkedProcesses(sampleMarker);
+  }
 }
 
 const privateData = await waitForPluginSettings(
@@ -259,8 +299,15 @@ const privateData = await waitForPluginSettings(
   enabledMarker,
 );
 
-app = await bootApp();
+app = await launchPieCodeDesktop({
+  executable: appBin,
+  cwd: dirname(appBin),
+  env: appEnv,
+});
 let verifiedPlugins;
+let verifiedPrompt;
+let verifiedReply;
+let verifiedSession;
 let verifiedStorage;
 let verifiedSettings;
 try {
@@ -278,14 +325,31 @@ try {
   );
   const skills = await app.invoke(IPC.invoke.skillList, { level: "global" });
   assert.ok(skills.skills.some((skill) => skill.id === skillId));
-  const session = (await app.invoke(IPC.invoke.sessionGet, { id: sessionId })).session;
-  assert.ok(session.messages.some((message) => message.content === assistantMessage));
+  verifiedSession = (
+    await app.invoke(IPC.invoke.sessionGet, { id: sessionId })
+  ).session;
+  verifiedPrompt = verifiedSession.messages.find(
+    (message) =>
+      message.role === "user" && message.content === COMPLETION_PROMPT,
+  );
+  verifiedReply = verifiedSession.messages.find(
+    (message) =>
+      message.role === "assistant" &&
+      message.content === COMPLETION_REPLY &&
+      message.status === "complete",
+  );
+  assert.ok(verifiedPrompt, "The completed turn lost its user message.");
+  assert.ok(verifiedReply, "The completed turn lost its settled assistant reply.");
+  assert.ok(
+    !(await app.invoke(IPC.invoke.sessionList)).runningSessionIds.includes(sessionId),
+  );
   verifiedPlugins = (await app.invoke(IPC.invoke.pluginList)).plugins;
   assertPluginState(verifiedPlugins, ENABLED_PLUGIN_ID, true, project);
   assertPluginState(verifiedPlugins, DISABLED_PLUGIN_ID, false);
   assertPluginState(verifiedPlugins, OFFICE_RUNTIME_ID, true, project);
 } finally {
-  await app.stop();
+  await app.quit();
+  await waitForNoMarkedProcesses(sampleMarker);
 }
 
 assert.equal(
@@ -297,23 +361,14 @@ assert.equal(schema, 34);
 
 const backupRoot = join(stateRoot, "backup");
 await mkdir(backupRoot, { recursive: true, mode: 0o700 });
-const backup = {
-  home: join(backupRoot, "home"),
-  project: join(backupRoot, "project"),
-  ...(mode === "custom" ? { custom: join(backupRoot, "custom") } : {}),
-};
-await cp(home, backup.home, {
-  recursive: true,
-  preserveTimestamps: true,
-  verbatimSymlinks: true,
-});
-await cp(project, backup.project, {
-  recursive: true,
-  preserveTimestamps: true,
-  verbatimSymlinks: true,
-});
-if (mode === "custom") {
-  await cp(customRoot, backup.custom, {
+const backup = Object.fromEntries(
+  Object.keys(layout.backupSources).map((name) => [
+    name,
+    join(backupRoot, name),
+  ]),
+);
+for (const [name, source] of Object.entries(layout.backupSources)) {
+  await cp(source, backup[name], {
     recursive: true,
     preserveTimestamps: true,
     verbatimSymlinks: true,
@@ -345,7 +400,7 @@ const manifest = {
     managed: verifiedStorage.managed,
     dataPath: dataRoot,
     browserPath: browserRoot,
-    storagePointer,
+    storagePointer: layout.storagePointer,
     defaultDataPath: defaultData,
     defaultBrowserPath: defaultBrowser,
   },
@@ -368,9 +423,11 @@ const manifest = {
     projectFile: join(project, PROJECT_FILE),
     session: {
       id: sessionId,
-      userMessage,
-      assistantMessage,
-      completed: true,
+      prompt: COMPLETION_PROMPT,
+      reply: COMPLETION_REPLY,
+      userMessageId: verifiedPrompt.id,
+      assistantMessageId: verifiedReply.id,
+      assistantStatus: verifiedReply.status,
     },
     skill: {
       id: skillId,
@@ -402,13 +459,10 @@ const manifest = {
         ]),
       ),
     ),
-    restore:
-      mode === "default"
-        ? "Quit Pie Code, restore backup/home to the saved home path, then relaunch."
-        : "Quit Pie Code, restore backup/home and backup/custom to their saved paths, then relaunch.",
+    restore: layout.restore,
   },
 };
-await writeJson(join(stateRoot, "manifest.json"), manifest, 0o600);
+await writeJson(join(stateRoot, "manifest.json"), manifest);
 console.log(
   `PASS: prepared ${mode} Pie Code ${VERSION} Kylin ARM64 upgrade baseline at ${stateRoot}`,
 );
@@ -472,135 +526,24 @@ async function writeFixturePlugin(directory, id, name, marker) {
   );
 }
 
-async function bootApp() {
-  let output = "";
-  const desktop = spawn(
-    appBin,
-    ["--remote-debugging-port=0"],
-    {
-      cwd: dirname(appBin),
-      env: appEnv,
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  for (const stream of [desktop.stdout, desktop.stderr]) {
-    stream.on("data", (chunk) => {
-      output += chunk;
-    });
-  }
-  const exited = once(desktop, "exit");
-  try {
-    const endpoint = await until(() => {
-      if (desktop.exitCode !== null) {
-        throw new Error(`Pie Code exited during startup:\n${output.slice(-4000)}`);
-      }
-      return /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(output)?.[1];
-    }, "desktop debugger");
-    const renderer = await until(async () => {
-      const pages = await fetch(`http://127.0.0.1:${endpoint}/json/list`).then(
-        (response) => response.json(),
-      );
-      return pages.find(
-        (page) => page.type === "page" && /renderer\/index\.html$/.test(page.url),
-      );
-    }, "desktop renderer").catch((error) => {
-      throw new Error(`${error.message}\n${output.slice(-4000)}`);
-    });
-    const socket = new WebSocket(renderer.webSocketDebuggerUrl);
-    await once(socket, "open");
-    let sequence = 0;
-    const evaluate = async (expression) => {
-      const id = ++sequence;
-      const reply = await new Promise((resolveReply, reject) => {
-        const timer = setTimeout(() => {
-          socket.removeEventListener("message", receive);
-          reject(new Error("Desktop evaluation timed out."));
-        }, 10_000);
-        function receive(event) {
-          const value = JSON.parse(event.data);
-          if (value.id !== id) return;
-          socket.removeEventListener("message", receive);
-          clearTimeout(timer);
-          resolveReply(value);
-        }
-        socket.addEventListener("message", receive);
-        socket.send(JSON.stringify({
-          id,
-          method: "Runtime.evaluate",
-          params: { expression, awaitPromise: true, returnByValue: true },
-        }));
-      });
-      assert.ok(
-        reply.result && !reply.result.exceptionDetails,
-        JSON.stringify(reply),
-      );
-      return reply.result.result.value;
-    };
-    const wire = (channel, ...args) =>
-      evaluate(
-        "window.piDesktop.invoke(..." + JSON.stringify([channel, ...args]) + ")",
-      );
-    await until(
-      () => evaluate('typeof window.piDesktop?.invoke === "function"'),
-      "preload IPC bridge",
-    );
-    await until(async () => {
-      const result = await wire(IPC.invoke.appGetVersion);
-      return Boolean(result?.data?.hostVersion);
-    }, "healthy Host");
-    const invoke = async (channel, ...args) => {
-      const reply = await wire(channel, ...args);
-      assert.equal(reply.ok, true, `${channel}: ${JSON.stringify(reply.error)}`);
-      return reply.data;
-    };
-    return {
-      desktop,
-      exited,
-      evaluate,
-      invoke,
-      async stop() {
-        socket.close();
-        if (desktop.exitCode === null && desktop.signalCode === null) {
-          desktop.kill("SIGTERM");
-          await Promise.race([exited, delay(5000, undefined, { ref: false })]);
-        }
-        if (desktop.exitCode === null && desktop.signalCode === null) {
-          desktop.kill("SIGKILL");
-          await exited;
-        }
-      },
-    };
-  } catch (error) {
-    if (desktop.exitCode === null && desktop.signalCode === null) {
-      desktop.kill("SIGKILL");
-      await exited;
-    }
-    throw error;
-  }
-}
-
-async function until(check, label, attempts = 150) {
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const result = await check();
-    if (result) return result;
-    await delay(200);
-  }
-  throw new Error(`Timed out: ${label}`);
-}
-
 async function waitForPluginSettings(path, marker) {
-  return until(async () => {
-    try {
-      const text = await readFile(path, "utf8");
-      const value = JSON.parse(text);
-      return value.baselineMarker === marker
-        ? { path, sha256: sha256Text(text), value }
-        : false;
-    } catch (error) {
-      if (error.code === "ENOENT") return false;
-      throw error;
-    }
-  }, "enabled plugin private settings");
+  return waitFor(
+    async () => {
+      try {
+        const text = await readFile(path, "utf8");
+        const value = JSON.parse(text);
+        return value.baselineMarker === marker
+          ? { path, sha256: sha256Text(text), value }
+          : false;
+      } catch (error) {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      }
+    },
+    30_000,
+    "enabled plugin private settings",
+    200,
+  );
 }
 
 function sqliteSchema(dataRoot) {
@@ -646,6 +589,82 @@ async function fingerprintTree(root) {
   };
 }
 
+async function startModelServer() {
+  let modelError;
+  const server = createServer(async (request, response) => {
+    try {
+      if (request.method === "GET" && request.url === "/v1/models") {
+        response.setHeader("Content-Type", "application/json");
+        response.end(JSON.stringify({ data: [{ id: MODEL_ID }] }));
+        return;
+      }
+      assert.equal(request.method, "POST");
+      assert.equal(request.url, "/v1/chat/completions");
+      let raw = "";
+      for await (const chunk of request) raw += chunk;
+      const payload = JSON.parse(raw);
+      assert.equal(payload.model, MODEL_ID);
+      const user = payload.messages.findLast((message) => message.role === "user");
+      assert.equal(user?.content, COMPLETION_PROMPT);
+      const frame = (delta, reason) =>
+        "data: " +
+        JSON.stringify({
+          id: "pie-code-upgrade-baseline",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: MODEL_ID,
+          choices: [{ index: 0, delta, finish_reason: reason }],
+        }) +
+        "\n\n";
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end(
+        frame({ role: "assistant", content: COMPLETION_REPLY }, null) +
+          frame({}, "stop") +
+          "data: [DONE]\n\n",
+      );
+    } catch (error) {
+      modelError = error;
+      response.writeHead(400).end("Invalid baseline model request");
+    }
+  });
+  server.listen(MODEL_PORT, "127.0.0.1");
+  await once(server, "listening");
+  return { server, error: () => modelError };
+}
+
+async function closeServer(server) {
+  if (!server.listening) return;
+  await new Promise((resolveClose, rejectClose) => {
+    server.close((error) => {
+      if (error) rejectClose(error);
+      else resolveClose();
+    });
+  });
+}
+
+async function waitForNoMarkedProcesses(marker) {
+  const needle = Buffer.from(`\0PI_CODE_E2E_BASELINE_SAMPLE=${marker}\0`);
+  await waitFor(
+    async () => {
+      for (const entry of await readdir("/proc")) {
+        if (!/^\d+$/.test(entry)) continue;
+        try {
+          if ((await readFile(`/proc/${entry}/environ`)).includes(needle)) {
+            return false;
+          }
+        } catch (error) {
+          if (["ENOENT", "ESRCH", "EACCES"].includes(error.code)) continue;
+          throw error;
+        }
+      }
+      return true;
+    },
+    10_000,
+    "sample process quiescence",
+    100,
+  );
+}
+
 async function sha256File(path) {
   return createHash("sha256").update(await readFile(path)).digest("hex");
 }
@@ -654,10 +673,10 @@ function sha256Text(text) {
   return createHash("sha256").update(text).digest("hex");
 }
 
-async function writeJson(path, value, mode = 0o600) {
+async function writeJson(path, value) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, { mode });
-  await chmod(path, mode);
+  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  await chmod(path, 0o600);
 }
 
 async function assertNewPath(path, label) {
