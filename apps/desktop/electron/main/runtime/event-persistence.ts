@@ -336,10 +336,31 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     if (preceding) steeringReplies.add(preceding.id);
     for (const message of [preceding, event.message]) {
       if (!message) continue;
-      void persistenceOutbox.enqueue({
+      const append = {
         key: `message:${envelope.sessionId}:${message.id}`,
         sessionId: envelope.sessionId, message, turnId: envelope.turnId ?? turnId,
-      }, () => runtimeState.host).catch((error) => {
+      };
+      const write = message === event.message && event.message.steering
+        ? persistenceOutbox.enqueueAndConfirm(append, () => runtimeState.host)
+        : persistenceOutbox.enqueue(append, () => runtimeState.host);
+      if (message === event.message && event.message.steering) {
+        // The Host append must be acknowledged before the queue item may be consumed.
+        trackWrite(write.then(() => emitAgentEvent({
+          ...envelope,
+          event: {
+            type: "user_message_persisted",
+            optimisticMessageId: event.message.id,
+            message: event.message,
+          },
+        })));
+      }
+      void write.catch((error) => {
+        if (message === event.message && event.message.steering) {
+          void runtimeState.agentHostBridge?.failPromotedDeliveryPersistence(
+            envelope.sessionId,
+            event.message.id,
+          );
+        }
         logger.app("persistence", "warn", "steering transcript enqueue failed", {
           sessionId: envelope.sessionId, data: String(error),
         });
