@@ -1,24 +1,112 @@
 type Host = { call<T>(method: string, params?: Record<string, unknown>): Promise<T> };
 export type ScheduledLaunch = { sessionId: string; prompt: string; runId: string };
 
+/**
+ * Scheduled runs keyed by session, then by turn. A session may host several
+ * scheduled runs (two tasks targeting the same chat), so a single run per
+ * session would let the second dispatch overwrite the first and strand it as
+ * `running` forever. The empty-string key holds a run whose prompt result did
+ * not report a turn id yet.
+ */
+export type ScheduledRunsBySession = Map<string, Map<string, string>>;
+
+export function recordScheduledRun(
+  runs: ScheduledRunsBySession,
+  sessionId: string,
+  turnId: string | undefined,
+  runId: string,
+): void {
+  let byTurn = runs.get(sessionId);
+  if (!byTurn) {
+    byTurn = new Map();
+    runs.set(sessionId, byTurn);
+  }
+  byTurn.set(turnId ?? "", runId);
+}
+
+export function peekScheduledRun(
+  runs: ScheduledRunsBySession,
+  sessionId: string,
+  turnId: string,
+): string | undefined {
+  const byTurn = runs.get(sessionId);
+  return byTurn?.get(turnId) ?? byTurn?.get("");
+}
+
+export function releaseScheduledRun(
+  runs: ScheduledRunsBySession,
+  sessionId: string,
+  turnId: string,
+  runId: string,
+): void {
+  const byTurn = runs.get(sessionId);
+  if (!byTurn) return;
+  for (const [key, value] of byTurn) {
+    if (value === runId && (key === turnId || key === "" || turnId === "")) {
+      byTurn.delete(key);
+      break;
+    }
+  }
+  if (byTurn.size === 0) runs.delete(sessionId);
+}
+
+export function scheduledRunIdsForSession(
+  runs: ScheduledRunsBySession,
+  sessionId: string,
+): string[] {
+  return [...(runs.get(sessionId)?.values() ?? [])];
+}
+
+function promptTurnId(result: unknown): string | undefined {
+  const turnId = (result as { turnId?: unknown } | null)?.turnId;
+  return typeof turnId === "string" && turnId.trim() ? turnId : undefined;
+}
+
+function isBusyError(error: unknown): boolean {
+  const candidate = error as { errorCode?: unknown; data?: { errorCode?: unknown } } | null;
+  return candidate?.errorCode === "AGENT_BUSY" || candidate?.data?.errorCode === "AGENT_BUSY";
+}
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /** Runs through the same prompt entry point as an interactive desktop turn. */
 export async function executeScheduledTask(options: {
   host: Host;
   isCurrent: () => boolean;
   id: string;
   automatic: boolean;
-  runs: Map<string, string>;
+  runs: ScheduledRunsBySession;
   prompt: (sessionId: string, content: string) => Promise<unknown>;
+  /** Delay between AGENT_BUSY retries; injectable for tests. */
+  busyDelayMs?: number;
+  maxBusyAttempts?: number;
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<ScheduledLaunch> {
   const { host, id, automatic, runs, prompt, isCurrent } = options;
+  const sleep = options.sleep ?? defaultSleep;
+  const busyDelayMs = options.busyDelayMs ?? 2_000;
+  const maxBusyAttempts = Math.max(1, options.maxBusyAttempts ?? 30);
   const launch = await host.call<ScheduledLaunch>("scheduled.run", { id, automatic });
   try {
     if (!isCurrent()) throw new Error("scheduled runtime stopped");
-    runs.set(launch.sessionId, launch.runId);
-    await prompt(launch.sessionId, launch.prompt);
-    return launch;
+    let attempts = 0;
+    for (;;) {
+      try {
+        const result = await prompt(launch.sessionId, launch.prompt);
+        // Record only after the prompt accepted, keyed by the turn it
+        // created, so concurrent runs on one session never overwrite each
+        // other and a failed dispatch leaves no stale entry behind.
+        recordScheduledRun(runs, launch.sessionId, promptTurnId(result), launch.runId);
+        return launch;
+      } catch (error) {
+        // A target session with an active turn is busy, not broken: wait for
+        // it instead of recording a failed run for every collision.
+        attempts += 1;
+        if (!isBusyError(error) || attempts >= maxBusyAttempts || !isCurrent()) throw error;
+        await sleep(busyDelayMs);
+      }
+    }
   } catch (error) {
-    if (runs.get(launch.sessionId) === launch.runId) runs.delete(launch.sessionId);
     try {
       await host.call("scheduled.finishRun", {
         runId: launch.runId,
