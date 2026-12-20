@@ -28,6 +28,7 @@ const workers = new Map();
 const stopWorkers = new Map();
 const abortedWorkers = new Set();
 const continuationRequests = [];
+let statusRequests = 0;
 const unexpectedRequests = [];
 
 const server = createServer(async (req, res) => {
@@ -112,7 +113,7 @@ const server = createServer(async (req, res) => {
     }
 
     const startStop = lastUser.includes("Launch two background delegates for Stop all");
-    const startDelivery = lastUser.includes("Launch two background delegates and end this turn");
+    const startDelivery = lastUser.includes("Launch two background delegates and integrate their reports");
     const lastUserIndex = body.messages.findLastIndex((message) => message.role === "user");
     const taskCallsThisTurn = body.messages
       .slice(lastUserIndex + 1)
@@ -147,12 +148,19 @@ const server = createServer(async (req, res) => {
           })),
         });
         delta({}, "tool_calls");
+      } else if (startDelivery && ++statusRequests <= 2) {
+        delta({
+          role: "assistant",
+          tool_calls: [{ index: 0, id: `status_${statusRequests}`, type: "function",
+            function: { name: "TaskList", arguments: "{}" } }],
+        });
+        delta({}, "tool_calls");
       } else {
         delta({
           role: "assistant",
           content: startStop
             ? "Stop-all delegates launched; parent turn ends."
-            : "Delegates launched; parent turn ends.",
+            : "Unexpected request after repeated TaskList.",
         });
         delta({}, "stop");
       }
@@ -405,20 +413,17 @@ try {
     (
       await invoke("agentPrompt", {
         sessionId,
-        content: "Launch two background delegates and end this turn.",
+        content: "Launch two background delegates and integrate their reports.",
       })
     ).ok,
     true,
   );
-  await until(async () => {
-    const detail = await sessionDetail();
-    const hasFinal = detail.messages.some(
-      (message) =>
-        message.role === "assistant" &&
-        String(message.content ?? "").includes("Delegates launched; parent turn ends."),
-    );
-    return hasFinal && workers.size === 2 && (await status())?.isRunning === false;
-  }, "parent turn ended with two running delegates");
+  await until(async () => workers.size === 2 && statusRequests >= 2 && (await status())?.isRunning === false,
+    "parent turn ended with two running delegates");
+  assert.equal(statusRequests, 2, "repeated TaskList must yield before another model request");
+  const checks = (await sessionDetail()).messages.filter(message => message.role === "tool" && message.toolName === "TaskList");
+  assert.equal(checks.length, 2, "retain both observations before handing off");
+  assert.match(String(checks[0].content), /do not poll/i);
   const beforeDelivery = await subagentSnapshot();
   assert.equal(beforeDelivery.pendingDeliveryCount, 0);
   assert.equal(

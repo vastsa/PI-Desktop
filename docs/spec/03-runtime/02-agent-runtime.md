@@ -110,11 +110,9 @@ when another input arrives before the initial user message has been consumed.
 An admission after pi's last queue poll suppresses the terminal event and
 continues once pi has released the run, with the same turn identity and without
 a second public `agent_start`. Existing context/provider recovery takes
-precedence over that continuation. Steering wakes both a parent that is idle
-waiting for background delegates and an active `TaskWait`; it does not cancel
-those delegates. `TaskWait` returns `details.status: "interrupted"`, includes
-the current delegation states, and tells the parent to handle the new user
-input before waiting again. The same durable turn and pending reports remain.
+precedence over that continuation. Steering takes precedence over a background
+handoff and resets the parent's observation history. The same durable turn,
+delegates and pending reports remain.
 
 Abort, graceful stop, fatal errors and terminal settlement close admission.
 Accepted but unconsumed input remains transcript/context history and is removed
@@ -443,7 +441,7 @@ If the re-run is silent too, the turn ends as a visible assistant error with
 retriable `EMPTY_MODEL_RESPONSE`, which gives the transcript its normal retry
 action. No empty assistant message is persisted in either case.
 
-A Host-ledger completion notice (ADR 0239, D446) is the narrow exception:
+A Host-ledger completion notice (ADR 0239, D446) is one narrow exception:
 its prompt already permits no acknowledgement. `session.beginTurn` verifies
 the queued dispatch and returns frozen text and provenance from the Host ledger.
 The runtime accepts silence only for `kind: completion` targeting the current
@@ -462,6 +460,12 @@ accepted steering message enters the model context, so a reply to the user
 keeps its full re-run and error path. Every new run recomputes it from the
 prompt's provenance. Ordinary user input, task/message deliveries, copied
 source framing, and restored history cannot enable it.
+
+Separately, the reply immediately following a successful Agent batch consisting
+only of automatic launches (`Task` or running `Bash` with `delivery=on_settle`)
+may end silently or with a progress update. Neither silence recovery nor the
+autonomous progress nudge should restart work blocked on a future result.
+Another tool batch, accepted steering or a new run re-evaluates this exception.
 
 An accepted silent reply is still not worth resending. Main persists it as an
 empty completed row (the transcript hides it and the host stores no text), but
@@ -881,7 +885,7 @@ submitted Markdown bytes in a new immutable
 structured title/question in `plan_approvals`, and moves the live state to
 `awaiting_approval`.
 
-Contract requests retain Write/Edit and TaskWait/TaskList/TaskStop declarations,
+Contract requests retain Write/Edit and TaskList/TaskStop declarations,
 plus Task when subagents are configured. They are marked
 unavailable in the active mode. The execution allowlist remains unchanged:
 prohibited calls are blocked before extension call hooks and handlers, and a
@@ -1152,29 +1156,17 @@ Execution requires an agent-level mode or stage:
   A quote does not grant permission. In a local project session, a new task may
   set `scope.write` to workspace paths and explicit absolute paths in the
   current session's scratch directory. To collect a report, pass the absolute
-  report filename in the scope and brief, then `Read` it after `TaskWait`.
+  report filename in the scope and brief, then `Read` it after `TaskReport`.
   Relative entries and `.` cover only the delegate's workspace. Omission
   preserves existing access, an empty list denies all writes, and tools such
   as Bash are withheld when their writes cannot be checked.
   A resume cannot change the original role, model selection or write boundary.
 - `TaskSend(delegationId, instruction)` queues a correction for the same running
-  child in this conversation. `TaskList` and `TaskWait` distinguish queued,
+  child in this conversation. `TaskList` distinguishes queued,
   delivered at a child boundary, and undelivered at cancellation or settlement.
   Sending a correction never replaces the role, its model, or its permissions.
-- `TaskWait(delegationIds?, mode?, minCompleted?, timeoutSeconds?)` — converges
-  on running delegations (defaults to all of them) and returns their reports;
-  `mode: "any"` with `minCompleted` converges as soon as the first N settle.
-  Settled delegations return immediately, so re-reading a report by id is
-  cheap. The joined result is bounded to `MAX_TASKWAIT_RESULT_CHARS` (50k); if
-  the bound omits finished reports, those reports remain undelivered and the
-  runtime sends them on the idle resume (or they can be re-read by id).
-  `timeoutSeconds` defaults to 600 and is clamped to 900: the wait blocks the
-  turn, so the ceiling is what bounds how long a session can look hung. Expiry
-  is not a failure and does not stop the delegates (D328) — the wait returns a
-  heartbeat (agent, status, elapsed, turns, last tool) plus any finished
-  reports. The runtime keeps the parent turn open and delivers remaining
-  reports when they finish, even if the parent already stopped calling tools.
-  Only `TaskStop` or user Stop aborts a delegate.
+- `TaskReport` is automatic tool data, not a callable wait tool. Reports are
+  delivered in a later Agent turn when the session is idle.
 - `TaskList()` — reports every delegation of the session with status and a
   running heartbeat, plus the resumable chains (`details.resumable`) the parent
   can continue with `Task(resume: ...)`; this is the only read path for that
@@ -1194,7 +1186,7 @@ semantics. A completed delegate is not relabeled by a late stop request.
 `Task` transcript row with the terminal delegation summary (`status`,
 `completedAt`, counters, and failure details when present), using the existing
 full `message_end` snapshot. This does not depend on the parent calling
-`TaskWait` / `TaskList` / `TaskStop` or on other delegates finishing. The
+`TaskList` / `TaskStop` or on other delegates finishing. The
 snapshot retains the Task call's identity, arguments, tool timing, and token
 usage; it does not execute the tool again or add usage to the parent turn.
 The initial Task result is emitted first even if the delegate settles before
@@ -1229,9 +1221,9 @@ The built-in `explorer` declares `Read`,
 keyboard-focus, and reduced-motion checks require project-provided browser
 tests or other tooling. Its statuses are `completed`, `failed`,
 `aborted`, `timed_out` and the registry-only `stopped`;
-the terminal ones surface through `TaskWait`, whose text is
-the report (bounded to `MAX_SUBAGENT_REPORT_CHARS`, 12k; only unscoped delegates
-can automatically spill a longer report to scratch per ADR 0062) and whose details
+terminal reports surface through `TaskReport` (bounded to `MAX_SUBAGENT_REPORT_CHARS`,
+12k; only unscoped delegates can automatically spill a longer report to scratch
+per ADR 0062). Delegation lifecycle details
 carry `delegationId`, `agent`, `modelId`, `thinkingLevel`, `status`, `startedAt`,
 `completedAt` when settled, `turns`, `toolCalls`, and `scratchReportPath` when
 the full report was spilled to scratch; on failure or timeout they carry
@@ -1305,8 +1297,8 @@ still working is never evicted, so the bound counts reusable chains and a live
 chain may sit above it until it settles.
 
 Resume is strictly same-session and never queues: resuming a running
-delegation is a tool error telling the parent to converge with `TaskWait`
-first, and a chain has at most one live record at a time. `model` and `resume`
+delegation is a tool error directing the parent to the automatic report,
+and a chain has at most one live record at a time. `model` and `resume`
 together are rejected, and a resumed run keeps the chain's recorded binding:
 the `providerId/modelId` key it resolved is preferred and reauthorized on demand
 when its turn grant has expired. A chain rebuilt from the transcript is matched
@@ -1327,7 +1319,7 @@ each chain's latest `delegationId`, its objective, and up to
 suffix past that). The list never enters the system prompt: it changes on every
 settlement, and rewriting instructions mid-session invalidates the request
 prefix providers cache on (ADR 0337). A resumed run is an ordinary delegation for
-`MAX_SUBAGENT_CONCURRENCY`, `TaskWait`, `TaskList`, `TaskStop`, and lifecycle
+`MAX_SUBAGENT_CONCURRENCY`, `TaskList`, `TaskStop`, and lifecycle
 snapshots. The immediate `Task` result and the lifecycle details add
 `resumedFrom` for audit; the transcript renders a chain as one continuous
 multi-turn conversation under its latest `Task` card, with no separate
@@ -1421,17 +1413,14 @@ executing it would set the parent runtime's pending-compaction flag.
 **Events and context.** Every event a delegate emits carries
 `parentToolCallId` and `agentName` on its envelope, and Electron main copies both
 onto the persisted row. When the runtime rebuilds model context it skips every
-row with `parentToolCallId`: the parent only ever saw reports through
-`TaskWait` or the runtime's completion prompt (D328), and replaying delegate
+row with `parentToolCallId`: the parent sees reports through
+`TaskReport`, and replaying delegate
 rows would both contradict that and reintroduce the context cost delegation
 exists to avoid.
 
-**Turn ownership.** A delegate's lifecycle never reaches Electron main's turn
-handling. The parent may keep working or talk to the user after `Task`. If it
-stops calling tools while delegates still run, the runtime keeps the durable
-turn open and delivers the reports when they finish. User Stop, `TaskStop`,
-runtime dispose, or a parent fatal error (D352) abort a still-running
-delegate.
+**Turn ownership.** The parent may keep working or talk to the user after
+`Task`. The sidecar scheduler owns the delegate independently of the parent
+turn. Ending the turn allows automatic delivery; it does not abort the delegate.
 
 **Isolated worktrees (ADR 0329).** In an isolated session, a delegate whose
 tools include `Write` or `Edit` gets its own worktree before its first turn
@@ -1479,7 +1468,7 @@ ADR 0164) are withdrawn.
 
 Coordination stays on the existing delegation contract: the parent writes
 independent briefs, starts `Task`s, and collects self-contained reports through
-`TaskWait` / `TaskList` / `TaskStop`. A later round of work, if needed, is a
+`TaskReport`. A later round of work, if needed, is a
 new `Task` whose brief includes earlier reports. `A2A` and `Peer` are not
 assignable tools; a definition that names either is treated as an unknown
 tool name and dropped with a parse warning.
@@ -1505,7 +1494,7 @@ originating delivery. Live prompts and restored history carry their readable
 report text inside the same agent-data frame; receipt IDs stay in provenance.
 Compatible queued callbacks may share one actual turn, never a running human
 turn via steering, and do not trigger another callback. This path does not restore
-the withdrawn `A2A` or `Peer` tools and does not change `Task`, `TaskWait`,
+the withdrawn `A2A` or `Peer` tools and does not change `Task`,
 `TaskList`, or `TaskStop` semantics.
 
 ## 6. Providers & models
@@ -1785,7 +1774,7 @@ execution activation rules:
 - Agent and PTC: `Skill` whenever the skill catalog is non-empty (D404, ADR 0230) — the
   `# Skills` section and a user-typed `/skill:<skill-id>` both ask the model to call
   it, and a tool that is missing from the schema cannot be called at all
-- Agent and PTC: `TaskWait`, `TaskList` and `TaskStop` for session jobs, plus
+- Agent and PTC: `TaskList` and `TaskStop` for subagents, plus
   `Task` and `TaskSend` when the subagent catalog is non-empty (§5f). In PTC
   these are direct controls; a delegate does not inherit PTC routing.
 - Plan: `Read`, `Glob`, `Grep`, `BrowserPreview`, and `Bash`
@@ -2211,14 +2200,14 @@ reference, where kind is `bash` or `delegation`; their original identifiers
 remain available. `BashList` returns session-owned Bash job summaries without
 logs (1 KiB UTF-8 command preview; `commandTruncated` tracks shortening
 independently of output truncation). `TaskList` preserves `delegations` and
-`resumable` and adds `backgroundJobs: {supported, tasks}` for compatibility.
+`resumable`; it does not list Bash jobs.
 
 `BashOutput` and `BashStop` accept `{id}` (and legacy `{job: {kind: "bash", id}}`).
 For Bash, `BashOutput` returns an immediate, repeatable snapshot with `state`,
 nullable `exitCode`, `stopRequested`, separate `stdout`/`stderr` tails, and
 `truncated` (each stream bounded to 8 KiB at UTF-8 boundaries; truncation also
 reflects Host ring loss). Reads do not consume desktop output or block the turn.
-`BashStop` returns `completed` or `stopPending` based on the actual snapshot;
+`BashStop` returns `completed` or `stop_requested` based on the actual snapshot;
 cancelling the caller releases only the wait while Host finishes the stop.
 `TaskStop` targets subagent delegations (model-initiated `TaskStop` suppresses
 redundant self-delivery back to the AI) and never implicitly stops Bash jobs.
@@ -2246,7 +2235,7 @@ continuation. Legacy `notifyOnExit` is removed from the model `Bash` schema.
   command yields to the background at 10s without an explicit timeout, its
   default timeout auto-extends to 30m (`1_800_000`ms), and its terminal outcome
   (`exited`, `failed`, or single-item user `stopped`) auto-delivers to the main
-  AI.
+  AI when the Host registered `delivery=on_settle`.
 - **Explicit daemon Bash (`runInBackground: true`, `BackgroundTaskKind::Daemon`):**
   Auto-delivers only on abnormal failure (`failed`); clean exits (`exit 0`) stay
   quiet.
@@ -2257,6 +2246,20 @@ continuation. Legacy `notifyOnExit` is removed from the model `Bash` schema.
   Delegated tool calls carry the trusted runtime `backgroundSubagent` marker
   so Expert/plugin tools keep running after the parent turn ends while the
   session and project remain valid.
+
+**Parent handoff.** Launch does not terminate the turn. Continue independent
+work or give one short progress update and end the turn, without declaring
+success or asking the user to resume it. Inspect once for a user request,
+diagnosis or job ID; never loop or alternate status tools to wait. The Agent
+runtime records successful status-only batches by tool and job identity or
+list membership/state (not elapsed time or log text). When all observations in
+a batch repeat earlier ones and still indicate automatic delivery, finish
+normally after recording the results, without cancelling or consuming work.
+This covers running `on_settle` Bash jobs and running or undelivered delegate
+reports. New IDs, changed lists, terminal Bash output, missing delivery metadata,
+`none` and `on_failure` snapshots do not trigger this stop. Independent work,
+errors, steering and new turns reset observation history. The cross-turn circuit
+breaker is separate.
 
 Host retains pending Bash intents (at most 64 per Host) and supports atomic
 batched claiming via `backgroundContinuations.claimBatch` (returning terminal

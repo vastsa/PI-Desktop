@@ -3184,10 +3184,6 @@ async fn tool_bash(
         .and_then(|v| v.as_str())
         .ok_or_else(|| ("INVALID_ARGUMENT".into(), "command required".into()))?;
 
-    // Background path: register the process with the detached registry and
-    // return immediately. No timeout budget, no cancellation wiring — the
-    // task outlives the turn by design and is reported via
-    // `backgroundTasks.changed` / `backgroundTasks.*` RPC.
     if options.run_in_background {
         let Some(app_state) = options.app_state.as_ref() else {
             return Err((
@@ -3205,8 +3201,11 @@ async fn tool_bash(
             options.continuation_turn_id.as_deref(),
         )
         .await?;
+        let delivery = app_state.lock().await.background_tasks.delivery(&started);
         return Ok(serde_json::json!({
             "backgroundTaskId": started,
+            "kind": "daemon",
+            "delivery": delivery,
             "continuationRequested": options.continuation_turn_id.is_some(),
             "job": { "kind": "bash", "id": started },
             "command": command,
