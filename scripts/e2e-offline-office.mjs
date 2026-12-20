@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { bindingForCustomModel } from "../packages/shared/dist/model-catalog.js";
 import { IPC } from "../packages/shared/dist/protocol.js";
 import { waitFor } from "./e2e/wait.mjs";
-import { launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
+import { finishCleanup, launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
 import { verifyPdfSkillRecipes } from "./e2e/pdf-skill-recipes.mjs";
 import { assertWxBootstrapAbsent, copyStandaloneWxSkill, wxBootstrapEntries } from "./e2e/wx-offline-fixture.mjs";
 
@@ -940,15 +940,22 @@ print(json.dumps(["".join(t.text or "" for t in p.findall(".//w:t", ns)) for p i
   console.log(`PASS: ${upgradeState ? "in-place upgrade with preserved storage, profile, settings, project file, conversation and user Skill" : "clean installation"}, global and project-scoped Bash, selected scope after restart, separate terminal, permission denial and linked docx Skill in the selected project, Chinese DOCX readback and source preservation, disablement before and after restart.`);
 }
 
+const failures = [];
 try {
   if (seed) await seedUpgrade(seed === "--seed-legacy");
   else await runScenario();
 } catch (error) {
   console.error(currentApp?.output().slice(-9000) ?? "Pie Code produced no output.");
-  throw error;
+  failures.push(error);
 } finally {
-  await stop();
-  provider.close();
-  // Chromium children can finish writing profile data after the main process exits.
-  if (!upgradeState) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await finishCleanup(
+    failures,
+    stop,
+    () => {
+      provider.close();
+      provider.closeAllConnections();
+    },
+    // Chromium children can finish writing profile data after the main process exits.
+    () => !upgradeState && rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
+  );
 }

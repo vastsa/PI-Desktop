@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "issue": 77,
   "capturedOn": "2026-12-20",
+  "taskCandidate": "15e290fb800d8618ce63bd97f204317ad8dd4c36",
   "sourceImage": {
     "file": "Kylin-Desktop-V10-SP1-2403-Release-20240430-arm64.iso",
     "sha256": "99515cbdaf43291d253a451c85f4fe6502185fe879f7e8b8e2583aa933fbb6fc"
@@ -15,7 +16,8 @@
     "utmGuest": "KylinV10",
     "vcpus": 4,
     "memoryGiB": 7.8,
-    "guestReusedFromQualification": true
+    "guestReusedFromQualification": true,
+    "untouchedStockImageInstallTested": false
   },
   "package": {
     "file": "pie-code_0.24.0_arm64.deb",
@@ -37,6 +39,7 @@
     "windowTitle": "Pie Code",
     "searchScreenshotSha256": "da92303b7cc6727b9b5810f4519cbcda40b3de843aec56a2ed260a20e2d1908a",
     "launchedScreenshotSha256": "2c03240536a764db9cef07548e94fd22a33a0ec310a508a619ed2da45924ebd4",
+    "egressTraceCaptured": false,
     "listener": {
       "address": "127.0.0.1",
       "port": 45759,

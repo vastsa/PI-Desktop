@@ -13,7 +13,7 @@ import { bindingForCustomModel, IPC } from "../packages/shared/dist/index.js";
 import { assertDesktopBuild, resolveElectronBinary } from "./e2e/boot.mjs";
 import { checkEgressTrace } from "./e2e/egress-trace.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
-import { launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
+import { finishCleanup, launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
 
 // Check strace output from the whole process tree in a loopback-only Linux
 // network namespace. TCP connects and datagram sends count even if they fail.
@@ -202,6 +202,7 @@ const hostBinary = resolveHostBinary();
 const scratch = await realpath(await mkdtemp(join(tmpdir(), "pie-code-offline-")));
 const workspace = join(scratch, "offline-test-project");
 let desktop;
+const failures = [];
 desktopChecks: try {
   await mkdir(workspace);
   await writeFile(join(workspace, "note.txt"), marker + "\n");
@@ -674,13 +675,18 @@ desktopChecks: try {
   console.log("PASS offline boot, local release notes in two languages, saved model editing, coding and MCP, and disabled scheduling");
 } catch (error) {
   console.error(desktop?.output().slice(-6000) ?? "Pie Code produced no output.");
-  throw error;
+  failures.push(error);
 } finally {
-  await desktop?.forceStop();
-  for (const stream of legacyStreams.values()) stream.destroy();
-  for (const server of [provider, proxy]) {
-    server.close();
-    server.closeAllConnections();
-  }
-  await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
+  await finishCleanup(
+    failures,
+    () => desktop?.forceStop(),
+    () => {
+      for (const stream of legacyStreams.values()) stream.destroy();
+      for (const server of [provider, proxy]) {
+        server.close();
+        server.closeAllConnections();
+      }
+    },
+    () => rm(scratch, { recursive: true, force: true, maxRetries: 3 }),
+  );
 }

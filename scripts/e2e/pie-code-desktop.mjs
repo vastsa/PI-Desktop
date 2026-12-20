@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { setTimeout as delay } from "node:timers/promises";
+import { once } from "node:events";
 import { dirname } from "node:path";
 
 import { IPC } from "../../packages/shared/dist/protocol.js";
@@ -15,29 +15,34 @@ export async function launchPieCodeDesktop({
   args = [],
   cwd = dirname(executable),
   env,
+  detached = false,
 } = {}) {
   assert.ok(executable, "Pie Code executable is required.");
   let output = "";
   const child = spawn(
     executable,
     ["--remote-debugging-port=0", ...args],
-    { cwd, env, stdio: ["ignore", "pipe", "pipe"] },
+    { cwd, env, detached, stdio: ["ignore", "pipe", "pipe"] },
   );
   for (const stream of [child.stdout, child.stderr]) {
     stream.on("data", (chunk) => {
       output += chunk;
     });
   }
+  let socket;
   let exitResult;
   const exitPromise = new Promise((resolveExit, rejectExit) => {
     child.once("error", rejectExit);
-    child.once("close", (code, signal) => {
+    child.once("exit", (code, signal) => {
       exitResult = { code, signal };
       resolveExit(exitResult);
     });
   });
+  // A spawn failure can settle this observer before anyone waits for exit.
+  void exitPromise.catch(() => {});
 
   try {
+    await once(child, "spawn");
     const port = await waitFor(
       () => {
         if (exitResult) {
@@ -70,7 +75,7 @@ export async function launchPieCodeDesktop({
       "Pie Code desktop renderer",
       DESKTOP_POLL_MS,
     );
-    const socket = new WebSocket(renderer.webSocketDebuggerUrl);
+    socket = new WebSocket(renderer.webSocketDebuggerUrl);
     await new Promise((resolveOpen, rejectOpen) => {
       const timer = setTimeout(() => {
         rejectOpen(new Error("Desktop debugger connection timed out."));
@@ -148,18 +153,8 @@ export async function launchPieCodeDesktop({
       DESKTOP_POLL_MS,
     );
 
-    async function forceStop() {
-      try {
-        await stopChildProcess(child, exitPromise, {
-          output: () => output.slice(-4000),
-        });
-      } finally {
-        socket.close();
-      }
-    }
-
     async function quit() {
-      let primaryError;
+      const failures = [];
       try {
         if (exitResult) {
           assertCleanExit(exitResult, output);
@@ -187,27 +182,18 @@ export async function launchPieCodeDesktop({
           "Pie Code quit confirmation",
           100,
         );
-        const result = await Promise.race([
+        const result = await waitForExit(
           exitPromise,
-          delay(10_000, undefined, { ref: false }).then(() => {
-            throw new Error(
-              `Pie Code did not exit after confirmation:\n${output.slice(-4000)}`,
-            );
-          }),
-        ]);
+          10_000,
+          "quit confirmation",
+          () => output.slice(-4000),
+        );
         assertCleanExit(result, output);
         return result;
       } catch (error) {
-        primaryError = error;
-        throw error;
+        failures.push(error);
       } finally {
-        try {
-          socket.close();
-          if (!exitResult) await forceStop();
-        } catch (cleanupError) {
-          if (primaryError === undefined) throw cleanupError;
-          attachCleanupError(primaryError, cleanupError);
-        }
+        await finishCleanup(failures, forceStop);
       }
     }
 
@@ -222,11 +208,21 @@ export async function launchPieCodeDesktop({
       output: () => output,
     };
   } catch (error) {
-    if (!exitResult) {
-      child.kill("SIGKILL");
-      await exitPromise.catch(() => {});
+    await finishCleanup([error], forceStop);
+  }
+
+  async function forceStop() {
+    try {
+      if (child.pid !== undefined) {
+        await stopChildProcess(child, exitPromise, {
+          output: () => output.slice(-4000),
+        });
+      }
+    } finally {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      socket?.close();
     }
-    throw error;
   }
 }
 
@@ -245,7 +241,7 @@ export async function stopChildProcess(
   { graceMs = 5_000, forceMs = 5_000, output = () => "" } = {},
 ) {
   if (child.exitCode !== null || child.signalCode !== null) {
-    return { ...(await exitPromise), escalated: false };
+    return { code: child.exitCode, signal: child.signalCode, escalated: false };
   }
   child.kill("SIGTERM");
   try {
@@ -263,6 +259,17 @@ export async function stopChildProcess(
     ...(await waitForExit(exitPromise, forceMs, "SIGKILL", output)),
     escalated: true,
   };
+}
+
+export async function finishCleanup(failures, ...actions) {
+  for (const action of actions) {
+    try {
+      await action();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length) throw failures.reduce(attachCleanupError);
 }
 
 export function attachCleanupError(primaryError, cleanupError) {

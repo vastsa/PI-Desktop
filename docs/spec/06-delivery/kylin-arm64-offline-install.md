@@ -555,10 +555,16 @@ twice, completes one real turn against a loopback model fixture, then records
 the SQLite schema, plugin enablement and private settings, Office Runtime
 scope, settings, browser storage, user Skill, settled session, project, and a
 recoverable backup. The desktop launch, clean-quit, and CDP lifecycle is shared
-by the baseline, offline workbench, and Office harnesses. The tested baseline
-harness blob was `054a6175a83181538fdcefd50f27a230093273b7`. Forced cleanup,
-timeout, and cleanup-error preservation have five regression tests in
-`scripts/e2e/pie-code-desktop-lifecycle.test.mjs`.
+by the baseline, offline workbench, and Office harnesses. The evidence below
+applies to task candidate `15e290fb800d8618ce63bd97f204317ad8dd4c36`. Its
+baseline harness blob was `054a6175a83181538fdcefd50f27a230093273b7`.
+
+The updated harness claims a fresh sample directory and waits for the desktop's
+own process group to exit before copying it. It writes the plugin's private
+setting once through the desktop settings IPC and verifies it read-only after
+relaunch. Local regression tests cover startup failure, bounded cleanup, and
+missing or changed private settings. The updated harness still needs a Kylin
+run to regenerate both samples and verify the offline and Office workbenches.
 
 | Mode | Data and browser roots | Sample manifest SHA-256 | Backup |
 | --- | --- | --- | --- |
@@ -573,9 +579,11 @@ theme, browser localStorage state, and a preserved
 `baseline-project`. The settled assistant message and its message ID are
 recorded in each manifest.
 
-- `e2e.upgrade-baseline-enabled` is enabled for the selected project and its
-  runtime-written private settings file contains the recorded marker. Its
-  SHA-256 is `18d9339e03259198a5b55b19d096d62b39b3a071ad1b52c1647734a5367a55fc`
+- `e2e.upgrade-baseline-enabled` is enabled for the selected project. Its
+  historical fixture could rewrite the private settings marker at startup.
+  Regenerate these two samples with the updated fixture before using them to
+  validate private settings retention. The historical settings file SHA-256 is
+  `18d9339e03259198a5b55b19d096d62b39b3a071ad1b52c1647734a5367a55fc`
   for default and
   `637441be1a83574021dfb1225c74d6ff161e8a1e566c9a9caede1104fdae73f1`
   for custom.
@@ -615,6 +623,9 @@ The 1,720,800-byte trace, SHA-256
 contained only loopback requests plus three Chromium IPv6 route checks. The
 checker reported `PASS process-tree network trace: only loopback requests
 (3 IPv6 route checks)`.
+This trace covers the instrumented workbench startup and its local model and
+MCP workflows. The normal UKUI launch was checked for listeners. Its outbound
+activity was not separately traced.
 
 A TCP control to reserved address `192.0.2.1` was rejected with exit status 1.
 A connected IPv4 UDP control used a local veth pair and failed the same check
@@ -628,10 +639,10 @@ negative-control results and hashes are recorded in
 `docs/project/pie-code-0.25.0-kylin-arm64-baseline/evidence.json`, without
 committing logs, traces, or machine-specific paths.
 
-This baseline used loopback fixtures only; no live intranet model or MCP
-service was exercised. The VM was not rebuilt from the source ISO during this
-run, so the prior fresh-image qualification in issue #58 remains the
-stock-image evidence.
+This baseline used loopback fixtures. A direct install on an untouched stock
+image remains unverified. Issue #58 tested a clean application installation
+in a disposable system write layer and compared the installed dependency
+versions with the source ISO manifest.
 
 ## Issue #22: 0.23.1 qualification — 2026-11-27
 

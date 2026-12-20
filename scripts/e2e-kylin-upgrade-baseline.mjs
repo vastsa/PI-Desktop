@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
-  access, chmod, cp, lstat, mkdir, readFile, readdir, readlink, writeFile,
+  chmod, cp, lstat, mkdir, readFile, readdir, readlink, writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:http";
 import { networkInterfaces, release } from "node:os";
@@ -20,7 +20,8 @@ import { DatabaseSync } from "node:sqlite";
 import { bindingForCustomModel } from "../packages/shared/dist/model-catalog.js";
 import { IPC } from "../packages/shared/dist/protocol.js";
 import { Host } from "./e2e/host.mjs";
-import { launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
+import { verifyPluginPrivateData, writeFixturePlugin } from "./e2e/kylin-upgrade-plugin.mjs";
+import { finishCleanup, launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
 import { waitFor } from "./e2e/wait.mjs";
 
 const VERSION = "0.24.0";
@@ -63,8 +64,6 @@ const hostBin = resolve(
 );
 const deb = resolve(debArgument);
 const stateRoot = resolve(stateArgument);
-await assertNewPath(stateRoot, "sample state directory");
-
 const debName = deb.split("/").at(-1);
 assert.equal(debName, `pie-code_${VERSION}_arm64.deb`);
 assert.equal(await sha256File(deb), PUBLISHED_DEB_SHA256);
@@ -96,8 +95,10 @@ const layouts = {
 const layout = layouts[mode];
 const { dataRoot, browserRoot } = layout;
 const pluginSourceRoot = join(sampleRoot, "plugin-sources");
+const privateSettingsPath = join(dataRoot, "plugins", "data", ENABLED_PLUGIN_ID, "settings.json");
 
-await mkdir(stateRoot, { recursive: true, mode: 0o700 });
+await mkdir(dirname(stateRoot), { recursive: true, mode: 0o700 });
+await mkdir(stateRoot, { mode: 0o700 });
 await Promise.all([
   mkdir(home, { recursive: true, mode: 0o700 }),
   mkdir(project, { recursive: true, mode: 0o700 }),
@@ -122,19 +123,16 @@ await writeFixturePlugin(
   join(pluginSourceRoot, ENABLED_PLUGIN_ID),
   ENABLED_PLUGIN_ID,
   "Upgrade baseline enabled",
-  enabledMarker,
 );
 await writeFixturePlugin(
   join(pluginSourceRoot, DISABLED_PLUGIN_ID),
   DISABLED_PLUGIN_ID,
   "Upgrade baseline disabled",
-  "disabled-plugin-must-not-load",
 );
 
 const createdAt = new Date().toISOString();
 const skillId = "upgrade-baseline-skill";
 const localStorageValue = `${mode}-${VERSION}-local-storage`;
-const sampleMarker = `pie-code-baseline-${process.pid}-${Date.now()}`;
 const baseEnv = {
   HOME: home,
   XDG_CONFIG_HOME: join(home, ".config"),
@@ -205,17 +203,17 @@ const appEnv = {
   DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
   XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
   LANG: process.env.LANG || "C.UTF-8",
-  PI_CODE_E2E_BASELINE_SAMPLE: sampleMarker,
 };
-delete appEnv.XDG_CONFIG_HOME;
 
 const modelServer = await startModelServer();
 let app;
+const setupFailures = [];
 try {
   app = await launchPieCodeDesktop({
     executable: appBin,
     cwd: dirname(appBin),
     env: appEnv,
+    detached: true,
   });
   const version = await app.invoke(IPC.invoke.appGetVersion);
   assert.equal(version.version, VERSION);
@@ -256,6 +254,10 @@ try {
     plugins.find((plugin) => plugin.id === OFFICE_RUNTIME_ID)?.bundled,
     true,
   );
+  await app.invoke(IPC.invoke.pluginSettingsSet, {
+    id: ENABLED_PLUGIN_ID,
+    settings: { baselineMarker: enabledMarker },
+  });
   await app.invoke(IPC.invoke.agentPrompt, {
     sessionId,
     content: COMPLETION_PROMPT,
@@ -285,24 +287,24 @@ try {
   await app.evaluate(
     `localStorage.setItem(${JSON.stringify(LOCAL_STORAGE_KEY)}, ${JSON.stringify(localStorageValue)})`,
   );
+} catch (error) {
+  setupFailures.push(error);
 } finally {
-  try {
-    await app?.quit();
-  } finally {
-    await closeServer(modelServer.server);
-    await waitForNoMarkedProcesses(sampleMarker);
-  }
+  await finishCleanup(
+    setupFailures,
+    () => app?.quit(),
+    () => closeServer(modelServer.server),
+    () => app && waitForProcessGroupExit(app.child.pid),
+  );
 }
 
-const privateData = await waitForPluginSettings(
-  join(dataRoot, "plugins", "data", ENABLED_PLUGIN_ID, "settings.json"),
-  enabledMarker,
-);
+await verifyPluginPrivateData(privateSettingsPath, enabledMarker);
 
 app = await launchPieCodeDesktop({
   executable: appBin,
   cwd: dirname(appBin),
   env: appEnv,
+  detached: true,
 });
 let verifiedPlugins;
 let verifiedPrompt;
@@ -310,6 +312,7 @@ let verifiedReply;
 let verifiedSession;
 let verifiedStorage;
 let verifiedSettings;
+const verifyFailures = [];
 try {
   assert.equal((await app.invoke(IPC.invoke.appGetVersion)).version, VERSION);
   verifiedStorage = await app.invoke(IPC.invoke.storageGet);
@@ -347,11 +350,17 @@ try {
   assertPluginState(verifiedPlugins, ENABLED_PLUGIN_ID, true, project);
   assertPluginState(verifiedPlugins, DISABLED_PLUGIN_ID, false);
   assertPluginState(verifiedPlugins, OFFICE_RUNTIME_ID, true, project);
+} catch (error) {
+  verifyFailures.push(error);
 } finally {
-  await app.quit();
-  await waitForNoMarkedProcesses(sampleMarker);
+  await finishCleanup(
+    verifyFailures,
+    () => app.quit(),
+    () => waitForProcessGroupExit(app.child.pid),
+  );
 }
 
+const privateData = await verifyPluginPrivateData(privateSettingsPath, enabledMarker);
 assert.equal(
   (await readFile(join(project, PROJECT_FILE), "utf8")).trim(),
   "Retain this project through 0.25.0.",
@@ -436,13 +445,7 @@ const manifest = {
   },
   plugins: {
     enabled: describePlugin(verifiedPlugins, ENABLED_PLUGIN_ID, {
-      privateDataPath: join(
-        dataRoot,
-        "plugins",
-        "data",
-        ENABLED_PLUGIN_ID,
-        "settings.json",
-      ),
+      privateDataPath: privateSettingsPath,
       privateData,
     }),
     disabled: describePlugin(verifiedPlugins, DISABLED_PLUGIN_ID),
@@ -488,62 +491,6 @@ function describePlugin(plugins, id, extra = {}) {
     status: plugin.status,
     ...extra,
   };
-}
-
-async function writeFixturePlugin(directory, id, name, marker) {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  await writeJson(join(directory, "manifest.json"), {
-    schemaVersion: 1,
-    id,
-    name,
-    version: "1.0.0",
-    main: "main.js",
-    description: "Synthetic plugin used by the Pie Code upgrade baseline.",
-    contributes: {
-      settings: [
-        {
-          key: "baselineMarker",
-          title: "Baseline marker",
-          type: "string",
-          default: "",
-        },
-      ],
-    },
-    permissions: [],
-    activationEvents: ["onStartup"],
-  });
-  await writeFile(
-    join(directory, "main.js"),
-    `const marker = ${JSON.stringify(marker)};\n` +
-      "async function onLoad() {\n" +
-      "  const settings = await pi.plugin.getSettings();\n" +
-      "  if (settings.baselineMarker !== marker) {\n" +
-      "    await pi.plugin.setSettings({ baselineMarker: marker });\n" +
-      "  }\n" +
-      "}\n\n" +
-      "module.exports = { onLoad };\n",
-    { mode: 0o600 },
-  );
-}
-
-async function waitForPluginSettings(path, marker) {
-  return waitFor(
-    async () => {
-      try {
-        const text = await readFile(path, "utf8");
-        const value = JSON.parse(text);
-        return value.baselineMarker === marker
-          ? { path, sha256: sha256Text(text), value }
-          : false;
-      } catch (error) {
-        if (error.code === "ENOENT") return false;
-        throw error;
-      }
-    },
-    30_000,
-    "enabled plugin private settings",
-    200,
-  );
 }
 
 function sqliteSchema(dataRoot) {
@@ -639,25 +586,20 @@ async function closeServer(server) {
       if (error) rejectClose(error);
       else resolveClose();
     });
+    server.closeAllConnections();
   });
 }
 
-async function waitForNoMarkedProcesses(marker) {
-  const needle = Buffer.from(`\0PI_CODE_E2E_BASELINE_SAMPLE=${marker}\0`);
+async function waitForProcessGroupExit(pid) {
   await waitFor(
-    async () => {
-      for (const entry of await readdir("/proc")) {
-        if (!/^\d+$/.test(entry)) continue;
-        try {
-          if ((await readFile(`/proc/${entry}/environ`)).includes(needle)) {
-            return false;
-          }
-        } catch (error) {
-          if (["ENOENT", "ESRCH", "EACCES"].includes(error.code)) continue;
-          throw error;
-        }
+    () => {
+      try {
+        process.kill(-pid, 0);
+        return false;
+      } catch (error) {
+        if (error.code === "ESRCH") return true;
+        throw error;
       }
-      return true;
     },
     10_000,
     "sample process quiescence",
@@ -677,16 +619,6 @@ async function writeJson(path, value) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   await chmod(path, 0o600);
-}
-
-async function assertNewPath(path, label) {
-  try {
-    await access(path);
-  } catch (error) {
-    if (error.code === "ENOENT") return;
-    throw error;
-  }
-  throw new Error(`${label} already exists: ${path}`);
 }
 
 async function readOptional(path) {
