@@ -1671,6 +1671,7 @@ backgroundTasks methods remain outside the model proxy.
 | --- | --- | --- |
 | backgroundJobs.capabilities | sessionId | {version: 1, supported: true} |
 | backgroundJobs.list | sessionId | {tasks: BackgroundJobSummary[]} |
+| backgroundJobs.output | sessionId, id | BackgroundJobSnapshot (immediate) |
 | backgroundJobs.wait | sessionId, id, timeoutMs? | BackgroundJobSnapshot |
 | backgroundJobs.stop | sessionId, id, timeoutMs? | BackgroundJobSnapshot |
 
@@ -1683,6 +1684,14 @@ existing `backgroundJobs.*` methods observe and stop the same process. The
 original command timeout still applies, and a timeout after handoff appears
 as a failed job with the timeout diagnostic in its stderr tail.
 
+Background Bash launch results, `backgroundJobs.list` summaries and
+`backgroundJobs.output`/`wait`/`stop` snapshots include `delivery`: `on_settle`
+for a pending all-outcomes continuation, `on_failure` for a pending abnormal-only
+continuation, or `none` without a pending registration. This describes intent at
+observation time, not guaranteed future dispatch. `continuationRequested` on a
+daemon launch is not proof of registration. The field is additive to version 1;
+older Hosts may omit it. A missing value never authorizes automatic handoff.
+
 Each method requires an existing local Agent-mode session. Foreign and missing
 job IDs both return NOT_FOUND. Invalid parameters return INVALID_PARAMS; a
 contract-mode session returns PERMISSION_DENIED. Calls never rebind an existing
@@ -1694,7 +1703,7 @@ observing completion. The returned state is authoritative; stopRequested is
 only an acknowledgement, and a running job may need another wait. Snapshot
 metadata includes job {kind: bash, id}, command (a UTF-8 prefix of at most 1024 bytes),
 commandTruncated (whether that prefix omits bytes; older Hosts may omit the flag),
-elapsedMs, state, nullable exitCode and stopRequested. Wait/stop additionally
+elapsedMs, state, nullable exitCode and stopRequested. Output/wait/stop additionally
 return stdout and stderr (each at most 8192 UTF-8 bytes), and truncated for
 either Host retention loss or this observation's clipping.
 

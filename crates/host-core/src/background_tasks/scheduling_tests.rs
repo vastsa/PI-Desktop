@@ -146,6 +146,37 @@ fn error_code(err: &crate::rpc::JsonRpcError) -> Option<&str> {
 }
 
 #[tokio::test]
+async fn snapshots_report_actual_registration_and_revocation_not_just_job_kind() {
+    let fx = RpcFixture::new();
+    let session = fx.create_session("agent").await;
+    let turn = fx.begin_turn(&session).await;
+    let (task, _receiver, launch) = fx.register_yielded(&session, &turn, "build", "", "").await;
+    assert_eq!(launch["delivery"], "on_settle");
+    let params = json!({"sessionId": session, "id": task.id});
+    let list = fx.rpc("backgroundJobs.list", params.clone()).await.unwrap();
+    assert_eq!(list["tasks"][0]["delivery"], "on_settle");
+    let output = fx
+        .rpc("backgroundJobs.output", params.clone())
+        .await
+        .unwrap();
+    assert_eq!(output["delivery"], "on_settle");
+    fx.state.lock().await.background_tasks.cancel_continuations(
+        Some(&session),
+        None,
+        Some(&task.id),
+    );
+    let revoked = fx.rpc("backgroundJobs.output", params).await.unwrap();
+    assert_eq!(revoked["delivery"], "none");
+    fx.end_turn(&turn, "completed").await;
+    let (_, _other, late) = fx.register_yielded(&session, &turn, "late", "", "").await;
+    assert_eq!(late["delivery"], "none");
+    assert!(!late["message"]
+        .as_str()
+        .unwrap()
+        .contains("will be delivered"));
+}
+
+#[tokio::test]
 async fn yielded_task_auto_registers_and_delivers_on_exited_failed_and_stopped() {
     let fx = RpcFixture::new();
     let session = fx.create_session("agent").await;
@@ -271,6 +302,14 @@ async fn explicit_daemon_delivers_only_on_abnormal_failure() {
     };
 
     let daemon_ok = fx.spawn_daemon(&session, &turn, cmd_ok).await;
+    let daemon = fx
+        .rpc(
+            "backgroundJobs.output",
+            json!({"sessionId": session, "id": daemon_ok}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(daemon["delivery"], "on_failure");
     let daemon_fail = fx.spawn_daemon(&session, &turn, cmd_fail).await;
     let daemon_stopped = fx.spawn_daemon(&session, &turn, cmd_sleep).await;
 
