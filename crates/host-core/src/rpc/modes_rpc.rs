@@ -80,7 +80,15 @@ pub(super) async fn handle(
         "modes.get" => {
             let p: SessionParams = parse(params)?;
             let run = mode_runs::open_run(&st.db, &p.session_id).map_err(error)?;
-            return Ok(json!({ "run": run_value(run.as_ref()) }));
+            let mut result = json!({ "run": run_value(run.as_ref()) });
+            if p.include_ptc_snapshot {
+                if let Some(snapshot) =
+                    mode_runs::ptc_session_snapshot(&st.db, &p.session_id).map_err(error)?
+                {
+                    result["ptcSnapshot"] = snapshot;
+                }
+            }
+            return Ok(result);
         }
         "modes.start" | "modes.startGoal" => {
             let p: mode_runs::StartParams = parse(params.clone())?;

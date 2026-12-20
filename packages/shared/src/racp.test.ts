@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as Value from "typebox/value";
 
 import { ErrorCodes } from "./errors.js";
+import { isAgentLikeMode, normalizeBuiltinMode } from "./types/common.js";
 import {
   LOCAL_AGENT_EVENT_TYPES,
   RACP_DEFAULT_LIMITS,
@@ -16,6 +17,7 @@ import {
   RacpEventEnvelopeSchema,
   RacpInitializeResultSchema,
   RacpSessionSnapshotSchema,
+  RacpSessionModeSchema,
   WorkspaceFilesRequestSchema,
   WorkspacePluginFilesRequestSchema,
   WorkspacePluginFilesResultSchema,
@@ -35,6 +37,14 @@ import {
   type RacpInitializeResult,
   type RacpSessionSnapshot,
 } from "./racp.js";
+
+it("preserves PTC on remote and builtin surfaces without treating user modes as Agent", () => {
+  expect(Value.Check(RacpSessionModeSchema, "ptc")).toBe(true);
+  expect(normalizeBuiltinMode("ptc")).toBe("ptc");
+  expect(isAgentLikeMode("ptc")).toBe(true);
+  expect(isAgentLikeMode("other")).toBe(false);
+  expect(Value.Check(RacpSessionModeSchema, "other")).toBe(false);
+});
 
 const session = {
   id: "ses_01J",

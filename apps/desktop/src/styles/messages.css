@@ -24,6 +24,65 @@
   justify-content: flex-end;
 }
 
+.script-activity {
+  min-width: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs-plus);
+}
+
+.script-activity .script-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  height: auto;
+  gap: 4px 10px;
+  padding-inline: 0;
+  color: inherit;
+}
+
+.script-heading[aria-expanded="true"] > svg:last-child {
+  transform: rotate(90deg);
+}
+
+.script-warning {
+  color: var(--ds-warning);
+}
+
+.script-effects {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-size: var(--text-xs-plus);
+  color: var(--ds-text-muted);
+}
+
+.tool-activity-header:has(> .script-effects) {
+  flex-wrap: wrap;
+  height: auto;
+}
+
+.script-preview {
+  padding-inline-start: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.script-preview > span {
+  margin-inline-end: 6px;
+}
+
+.script-activity > div > pre {
+  background: var(--ds-tile);
+  color: var(--ds-text-primary);
+  border-radius: var(--radius-xs);
+  padding: 10px;
+  max-height: 20rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .message-col {
   display: flex;
   min-width: 0;

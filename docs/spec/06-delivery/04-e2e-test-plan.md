@@ -26,6 +26,11 @@ that owns its domain; keep its ID unique across all files.
 | UI Shell | [`e2e/ui-shell.md`](e2e/ui-shell.md) |
 | Live Sessions and Remote Control | [`e2e/live-and-remote.md`](e2e/live-and-remote.md) |
 
+Desktop model hot switching uses [E2E-MODEL-active-request-switch](e2e/providers-and-models.md#e2e-model-active-request-switch)
+and `node scripts/e2e-model-hot-switch.mjs`: a real Composer selection while an
+actual Bash tool waits at a loopback barrier, through Main, Rust and sidecar.
+Run with the built native Host and isolated scratch profile; no real providers.
+
 ---
 
 ## 2. Non-goals
@@ -226,6 +231,11 @@ identify the platform validation still needed.
 
 ## 8. Traceability Matrix
 
+The tables map scenarios to acceptance areas and milestones, not automation
+results. [E2E-088](e2e/conversation.md#e2e-088-composer-agent-ptc-plan-goal-chip-updates-the-session)
+and [E2E-117](e2e/plans-goals-automation.md#e2e-117-agent-ptc-plan-goal-ux-and-locales-contain-no-chat-controls)
+are partially automated; each distinguishes desktop checks from the automated suites.
+
 | Acceptance | Scenarios |
 |---|---|
 | C / Quality — Malformed Markdown in delegated replies and checkpoints | [E2E-1177](e2e/conversation.md#e2e-1177-malformed-markdown-stays-local) |
@@ -257,6 +267,7 @@ identify the platform validation still needed.
 | C / Quality — Self-hosted endpoint receives the session id | E2E-PROVIDER-custom-endpoint-session-identity |
 | B / F / Quality — Selected model order | E2E-MODEL-selected-order-persists |
 | E / F / Quality — MCP server timeout override | E2E-261 |
+| B / C — Model switching during a running turn | E2E-MODEL-active-request-switch |
 | B / C / Quality — Task thinking override | E2E-SUBAGENT-task-thinking-override |
 | A — App startup | E2E-001, E2E-002, E2E-003, E2E-004, E2E-067, E2E-076, E2E-079, E2E-092, E2E-097, E2E-143, E2E-150, E2E-168, E2E-204 |
 | A / C / F / Quality — Tray session navigation | E2E-TRAY-bounded-session-navigation |
@@ -343,6 +354,7 @@ identify the platform validation still needed.
 | M5 (Skill residency) | E2E-254 |
 | M6 | E2E-104, E2E-105, E2E-106, E2E-107, E2E-108, E2E-109, E2E-110, E2E-111, E2E-112, E2E-113, E2E-114, E2E-115, E2E-116, E2E-117, E2E-118, E2E-119, E2E-120, E2E-103, E2E-172 |
 | M6+ | E2E-121, E2E-122, E2E-148, E2E-150, E2E-151, E2E-154, E2E-155, E2E-158, E2E-159, E2E-160, E2E-161, E2E-162, E2E-163, E2E-166, E2E-168, E2E-173, E2E-174, E2E-176, E2E-179, E2E-196a, E2E-196b, E2E-196c, E2E-198, E2E-199, E2E-200, E2E-202, E2E-203, E2E-205, E2E-209, E2E-SETTINGS-inline-capability-imports, E2E-210, E2E-UPDATE-preference-and-once-only-reminder, E2E-212, E2E-213, E2E-214, E2E-215, E2E-216, E2E-217, E2E-218, E2E-259, E2E-219, E2E-257, E2E-SUBAGENT-settlement-updates-before-parent-poll, E2E-PLUGIN-fs-root-follows-the-calling-session, E2E-SUBAGENT-resume-a-settled-delegation |
+| M6+ (Model switching during a running turn) | E2E-MODEL-active-request-switch |
 | M6+ (Task thinking override) | E2E-SUBAGENT-task-thinking-override |
 | M6+ (Session Orchestrator) | E2E-PLUGIN-session-orchestrator-real-workers |
 | M6+ (Selected model order) | E2E-MODEL-selected-order-persists |
@@ -400,6 +412,7 @@ identify the platform validation still needed.
 | Quality (crash report) | E2E-PLUGIN-crash-report-names-the-exit-code |
 | C / E / F / Quality — Background Bash tasks outlive their turn | E2E-265 |
 | C / E / Security / Quality — Codemode sandboxed nested calls | E2E-CODEMODE-sandboxed-nested-calls |
+| C / E / F / G / Security — PTC routing, activity and upgrades | [E2E-1178](e2e/tools-and-workspace.md#e2e-1178-ptc-routing-approval-and-partial-execution) |
 | C / Quality — Idle sidecar runtimes are released and rebuild without a cache reset | E2E-SIDECAR-idle-runtime-release-keeps-cache-prefix |
 
 The `US-UI-*` visual scenarios (§UI shell visual scenarios) trace to the

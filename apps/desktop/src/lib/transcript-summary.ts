@@ -1,5 +1,10 @@
 import { summarizeMessageUsage, type MessageUsage, type UiMessage } from "@pi-desktop/shared";
-import type { AssistantActivityItem, AssistantTurnEntry, AssistantTurnPart } from "./assistant-turns";
+import {
+  assistantTurnModelMessages,
+  type AssistantActivityItem,
+  type AssistantTurnEntry,
+  type AssistantTurnPart,
+} from "./assistant-turns";
 import { projectAssistantCommentary } from "./assistant-commentary";
 
 const contentFacts = new WeakMap<UiMessage, { trimmedContent: string; hasContent: boolean }>();
@@ -36,20 +41,56 @@ export type AssistantTurnSummary = {
 };
 
 const summaries = new WeakMap<readonly AssistantTurnPart[], AssistantTurnSummary>();
+const summariesWithModelMessages = new WeakMap<
+  readonly AssistantTurnPart[],
+  WeakMap<readonly UiMessage[], AssistantTurnSummary>
+>();
 
 /**
  * Share content facts between the transcript and composer without joining the
  * reply on a stream tick. A changed turn still scans references/metadata, not
- * old text. Key by the immutable parts snapshot, not a mutable "latest turn",
- * so deferred and retained panes can safely request older snapshots.
+ * old text. Key by the immutable parts (and hidden model-message) snapshot,
+ * not a mutable "latest turn", so deferred and retained panes can safely
+ * request older snapshots.
  */
 export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTurnSummary {
-  const cached = summaries.get(entry.parts);
+  const cached = entry.modelMessages
+    ? summariesWithModelMessages.get(entry.parts)?.get(entry.modelMessages)
+    : summaries.get(entry.parts);
   if (cached) return cached;
   const result: AssistantTurnSummary = {
     messages: [], tools: [], activityItems: [], toolItems: [], generatedImages: [],
     responseOutputEstimated: false, hasError: false, streaming: false,
     hasContent: false, process: [], responses: [],
+  };
+  // Usage and timing belong to every non-nested assistant reply the turn
+  // issued, not only the ones that render a message part: a provider ends the
+  // reply before each tool call, so the reasoning-only steps live in activity
+  // items. `assistantTurnModelMessages` is the single rule for that set;
+  // reading only `result.messages` dropped their model calls from the totals.
+  const noteAssistantMetrics = (message: UiMessage) => {
+    // Activity items carry the same per-message state as message parts: a
+    // reasoning-only reply can be streaming or errored on its own.
+    result.hasError ||= Boolean(message.error);
+    result.streaming ||= message.status === "streaming";
+    if (message.modelId || message.usage || message.responseDurationMs || message.responseOutputTokens) {
+      result.metaMessage = message;
+    }
+    // Settled replies only, like the usage aggregate: a streaming row's
+    // partial timing or output must not open a second accounting basis.
+    if (message.status !== "streaming") {
+      const duration = message.responseDurationMs;
+      if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
+        result.responseDurationMs = (result.responseDurationMs ?? 0) + duration;
+      }
+      const output = message.usage?.outputTokens ?? message.responseOutputTokens;
+      if (typeof output === "number" && Number.isFinite(output) && output > 0) {
+        result.responseOutputTokens = (result.responseOutputTokens ?? 0) + output;
+      }
+      result.responseOutputEstimated ||= (!message.usage || message.usage.outputTokens <= 0) &&
+        typeof message.responseOutputTokens === "number" && message.responseOutputTokens > 0;
+    }
+    if (message.usage) result.latestUsageMessage = message;
   };
   const last = entry.parts.at(-1);
   const answer = last?.kind === "message" && messageContentFacts(last.message).hasContent ? last : undefined;
@@ -61,6 +102,10 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
         if (item.kind !== "tool") continue;
         result.toolItems.push(item);
         result.tools.push(item.message);
+        for (const nested of item.nested ?? []) {
+          result.tools.push(nested);
+          if (nested.toolName === "GenerateImages") result.generatedImages.push(nested);
+        }
         if (item.message.toolName === "GenerateImages") result.generatedImages.push(item.message);
       }
       continue;
@@ -83,25 +128,20 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
       result.actionMessage = reply.message;
       result.hasContent = true;
     }
-    if (message.modelId || message.usage || message.responseDurationMs || message.responseOutputTokens) {
-      result.metaMessage = message;
-    }
-    result.hasError ||= Boolean(message.error);
-    result.streaming ||= message.status === "streaming";
-    const duration = message.responseDurationMs;
-    if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
-      result.responseDurationMs = (result.responseDurationMs ?? 0) + duration;
-    }
-    const output = message.usage?.outputTokens ?? message.responseOutputTokens;
-    if (typeof output === "number" && Number.isFinite(output) && output > 0) {
-      result.responseOutputTokens = (result.responseOutputTokens ?? 0) + output;
-    }
-    result.responseOutputEstimated ||= (!message.usage || message.usage.outputTokens <= 0) &&
-      typeof message.responseOutputTokens === "number" && message.responseOutputTokens > 0;
-    if (message.usage) result.latestUsageMessage = message;
   }
-  result.usage = summarizeMessageUsage(result.messages);
-  summaries.set(entry.parts, result);
+  const modelMessages = assistantTurnModelMessages(entry);
+  for (const message of modelMessages) noteAssistantMetrics(message);
+  result.usage = summarizeMessageUsage(modelMessages);
+  if (entry.modelMessages) {
+    let byModelMessages = summariesWithModelMessages.get(entry.parts);
+    if (!byModelMessages) {
+      byModelMessages = new WeakMap();
+      summariesWithModelMessages.set(entry.parts, byModelMessages);
+    }
+    byModelMessages.set(entry.modelMessages, result);
+  } else {
+    summaries.set(entry.parts, result);
+  }
   return result;
 }
 

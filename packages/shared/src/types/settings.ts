@@ -173,11 +173,22 @@ export type AppSettings = {
    */
   fontScale?: number;
   /**
-   * Reply type scale, applied only inside `.prose-chat` and the prompt
-   * message bubbles. Absent inherits `fontScale`, so splitting the axes never
-   * changes the size an existing installation already shows.
+   * Reply type scale, applied only inside `.prose-chat`, the prompt message
+   * bubbles, and the code inside them. Absent means 1 (the default ramp):
+   * the reply axis is independent of `fontScale`. A document written before
+   * `typographyAxesVersion` that stored only `fontScale` reads with its reply
+   * scale pinned to that value once, so its transcript keeps the size it
+   * already showed.
    */
   fontScaleReply?: number;
+  /**
+   * Typography axes this settings document was written with. This build
+   * writes `2` (`TYPOGRAPHY_AXES_VERSION`): the reply scale is an independent
+   * axis. Absent means the document predates that split, so
+   * `normalizeSettings` pins the stored interface scale into `fontScaleReply`
+   * once. Portable config sync carries the marker with the typography fields.
+   */
+  typographyAxesVersion?: number;
   /**
    * Show model reasoning in the transcript. Off keeps the live thinking
    * indicator visible and hides completed reasoning rows and excerpts; absent
@@ -303,15 +314,6 @@ export type AppSettings = {
    */
   sidebarSessionTime?: boolean;
   sessionAutoArchiveDays?: 7 | 14 | 30 | null;
-  /**
-   * How many recent sessions the sidebar lists per page (issue #2714).
-   *
-   * Absent means 10, the released page size, so an existing installation keeps
-   * the list it has always shown. The value is an integer in 3..50; a persisted
-   * value that is not a number or falls outside that range reads as 10 rather
-   * than failing the settings read.
-   */
-  recentSessionsPageSize?: number;
   /**
    * Per-module visibility for the left sidebar. Every module is shown unless
    * its key is explicitly `false`, so an absent object keeps the released

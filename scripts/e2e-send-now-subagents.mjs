@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// LEGACY: this fixture still scripts the removed TaskWait tool and therefore does
+// not cover the current cross-turn scheduling path. Migrate it before citing it
+// as automatic-delivery evidence; renderer/Main/runtime tests cover the current path.
 // Production Composer queue, Main IPC, AgentHost, Rust Host and agent sidecar.
 // Only model transport and launch configuration are fixtures; data is isolated.
 // The harness persists steering echoes and settles Host turns; it does not

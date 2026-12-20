@@ -362,6 +362,11 @@ or `auto` cannot substitute for it. See [the API contract](spec/07-plugins/03-pl
 Use `context.signal` for cancellation and `context.sessionId` / `turnId` to
 associate async work with the invoking turn. Never substitute the visible session.
 
+In [PTC](guide/ptc.md), the model activates the tool with `ToolSearch` and calls
+it from the next script. Register it once as usual. `context.mode` describes
+the tool policy: both Agent and PTC supply `agent`. It is not a script detector
+or a substitute for checking permissions. The script's binding stays private.
+
 ### 6.2 Skill
 
 Add a file such as `skills/release-notes.md`:

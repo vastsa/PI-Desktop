@@ -22,13 +22,10 @@ export async function runPaletteCommand(commandId: string): Promise<void> {
       await toggleSessionFastMode();
       break;
     case "builtin.mode.agent":
+    case "builtin.mode.ptc":
     case "builtin.mode.plan":
     case "builtin.mode.goal": {
-      const mode: Mode = commandId.endsWith("plan")
-        ? "plan"
-        : commandId.endsWith("goal")
-          ? "goal"
-          : "agent";
+      const mode: Mode = commandId.slice("builtin.mode.".length);
       const activeSession = store.activeSessionId
         ? store.sessions.find((session) => session.id === store.activeSessionId)
         : undefined;

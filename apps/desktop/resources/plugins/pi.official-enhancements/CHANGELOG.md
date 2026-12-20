@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Guide PTC through ToolSearch and the script SDK for enabled memory actions.
 - Fix host-bound memory writes, deletions and compaction. Register only enabled
   actions and scopes, remove the always-on skill, and keep disabled levels local.
   Check source coverage and key facts before retiring a level's previous rows.

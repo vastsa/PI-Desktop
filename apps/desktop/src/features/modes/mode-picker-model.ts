@@ -1,4 +1,4 @@
-import type { BuiltinMode, Mode, ModeCatalog } from "@pi-desktop/shared";
+import { isBuiltinMode, type Mode, type ModeCatalog } from "@pi-desktop/shared";
 import { MODE_CYCLE, MODE_LABEL_KEYS } from "../chat/composer/model";
 
 /**
@@ -9,9 +9,7 @@ import { MODE_CYCLE, MODE_LABEL_KEYS } from "../chat/composer/model";
  * never offered, and an unavailable one is listed disabled with its first
  * diagnostic so the user can see why.
  */
-export function isBuiltinMode(mode: Mode): mode is BuiltinMode {
-  return mode === "agent" || mode === "plan" || mode === "goal";
-}
+export { isBuiltinMode };
 
 export type UserModePickerEntry = {
   id: string;

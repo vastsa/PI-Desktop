@@ -6,6 +6,7 @@ import { addUsage, withUsageIdentity } from "./message-usage.js";
 export function usageForEvent(envelope: AgentEventEnvelope): MessageUsage | undefined {
   const event = envelope.event;
   if (event.type === "usage") return event.usage;
+  if (event.type === "subagent_usage") return event.usage;
   if (event.type === "tool_end") {
     const result = event.result;
     if (!result || typeof result !== "object" || !("details" in result)) return undefined;

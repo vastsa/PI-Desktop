@@ -372,26 +372,53 @@ Implementation note: Tailwind v4 supports CSS-first configuration. The `@theme` 
 
 ### 5.1 Font stacks
 
-| Role | Primary | Fallback stack | Tailwind |
+| Role | Token | Tailwind | User setting |
 |---|---|---|---|
-| **UI (sans)** | Inter | `system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif` | `font-sans` |
-| **Code (mono)** | JetBrains Mono | `"Fira Code", ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace` | `font-mono` |
+| **Interface (sans)** | `--font-sans` | `font-sans` | Font (`AppSettings.fontFamily`) |
+| **Reply (sans)** | `--font-reply` | — | Reply font (`AppSettings.replyFontFamily`) |
+| **Code (mono)** | `--font-mono` | `font-mono` | Code font (`AppSettings.codeFontFamily`) |
 
-The UI stack is user-overridable from Settings → Basics → Appearance
-(ADR 0083). The Font row persists a CSS stack in `AppSettings.fontFamily`;
-an absent or empty value keeps the token stack above. The app ships no font
-files (ADR 0298): the picker offers the System default and the installed
-system families enumerated by Electron main, and a stack saved while a
-removed family existed still appears under Saved. Every generated stack ends
-in the system-only CJK fallback tier (`PingFang SC`, `Hiragino Sans GB`,
-`Microsoft YaHei`, `sans-serif`) so Chinese text stays readable. The mono
-stack (`--font-mono`) is not user-configurable.
+Three independent axes, all user-overridable from Settings → Appearance
+(ADR 0083, D343). The Font row persists `AppSettings.fontFamily` → `--font-sans`;
+Reply font persists `replyFontFamily` → `--font-reply`; Code font persists
+`codeFontFamily` → `--font-mono`. An absent or empty stack keeps the token
+default below. The pickers offer the System default plus the installed system
+families enumerated by Electron main, and a stack saved while a removed family
+existed still appears under Saved.
 
-The Font size row (D343 / ADR 0180) persists an optional multiplier in
-`AppSettings.fontScale` (default 1, range 0.8–1.5). The renderer sets
-`--font-scale` on the root so every `--text-*` token (and `--leading-row`)
-scales in proportion. Shared Lucide icons use the same multiplier. Window
-zoom remains independent. The UI never asks for a px value.
+The interface default is the platform UI sans (`-apple-system`,
+`BlinkMacSystemFont`, `Segoe UI`, `system-ui`) followed by the explicit CJK
+tier (`PingFang SC`, `Hiragino Sans GB`, `Microsoft YaHei UI`,
+`Microsoft YaHei`, `Noto Sans CJK SC`, `Noto Sans SC`, `sans-serif`) so
+Chinese text stays readable on every platform. `--font-reply` repeats that
+literal stack as its own token instead of `var(--font-sans)`, so choosing an
+interface font never restyles the transcript. The code default is the bundled
+`JetBrains Mono` (latin subset; it is the only face the app ships, see
+`src/assets/fonts/README.md`), then the platform monospace tier
+(`ui-monospace`, `SFMono-Regular`, `SF Mono`, Menlo, Consolas,
+`Liberation Mono`) and the CJK monospace tier (`Sarasa Mono SC`,
+`Noto Sans Mono CJK SC`, `monospace`) so a glyph JetBrains Mono lacks still
+renders on a fixed-width grid.
+
+The two type-scale rows (D343 / ADR 0180) persist optional multipliers.
+`AppSettings.fontScale` (default 1, range 0.8–1.5) sets `--font-scale` on the
+root and scales every interface `--text-*` token (and `--leading-row`) plus the
+shared Lucide icons. `AppSettings.fontScaleReply` sets `--font-scale-reply` and
+governs only the reply surface — `.prose-chat`, the prompt bubble, and the code
+inside them; absent means 1, so the interface scale never resizes the
+transcript. Every settings write from this build records
+`AppSettings.typographyAxesVersion` (2) and an explicit reply scale, and
+portable config sync carries `replyFontFamily`, `fontScaleReply`, and the
+marker with the interface typography fields. Only a document without the
+marker that stored just `fontScale` predates the split: it is pinned to that
+value once when settings are normalized, which keeps the transcript size it
+already showed without re-coupling the two axes, and a restored backup or
+partial Host write from this build is never pinned. The
+reply scope re-declares the whole `--text-*` ramp against `--font-scale-reply`
+at the end of `styles/tokens.css`, because a custom property substitutes its
+`var()` references on the element that declares it: `--text-base` computed on
+`:root` stays at the interface factor no matter what a descendant rebinds.
+Window zoom remains independent, and the UI never asks for a px value.
 
 ### 5.2 Type scale
 
@@ -419,8 +446,10 @@ Line-height tokens: `--leading-none` 1, `--leading-heading` 1.15, `--leading-tig
 Letter-spacing tokens: `--tracking-tighter` −0.03em, `--tracking-tight` −0.02em, `--tracking-normal` 0, `--tracking-wide` 0.02em.
 
 > Note: 14px base is intentional for developer-density. Do not bump to 16px default.
-> Users who want larger or denser type change Font size in Appearance; that
-> multiplies the whole `--text-*` ramp through `--font-scale`.
+> Users who want larger or denser type change the type size in Appearance:
+> Interface text size multiplies the interface `--text-*` ramp through
+> `--font-scale`, and Reply text size multiplies the reply ramp through
+> `--font-scale-reply` for the transcript alone.
 >
 > Sidebar primary chrome (nav items, footer identity, profile menu actions)
 > uses `--text-base` so the left rail matches main body readability.
@@ -1027,7 +1056,7 @@ reads files on the remote host, so oversized text stays native editor content.
 
 The composer renders only controls connected to the active pi session:
 
-- Agent / Plan / Goal updates the durable session mode and changes the next pi
+- Agent / PTC / Plan / Goal updates the durable session mode and changes the next pi
   toolset. Plan and Goal are contract states of the same Agent.
 - The model trigger shows only the active model ID. Its menu selects a
   configured provider/default-model pair for the active session and links to
@@ -1051,9 +1080,11 @@ The composer renders only controls connected to the active pi session:
   check; selecting from the list returns to the root without dismissing the
   popover.
 - While the active session is running, the draft and runtime controls stay
-  editable as next-turn choices; only Send is disabled. Host configuration
-  remains pinned for the in-flight turn and the latest queued choice is
-  persisted after its terminal event. Pending approval still blocks editing.
+  editable as next-turn choices except for switching into or out of PTC.
+  Such a switch leaves the chip unchanged and asks the user to stop or wait.
+  Host configuration remains pinned for the in-flight turn and the latest
+  queued choice is persisted after its terminal event. Pending approval
+  still blocks editing.
 - File, photo, and appshot controls remain hidden until their payload contracts
   are implemented end to end.
 - The combined model × reasoning menu persists changes to the active session and
@@ -1062,8 +1093,8 @@ The composer renders only controls connected to the active pi session:
   Settings can explicitly configure a level for an unknown or proxied model.
   Unknown models do not gain reasoning automatically. Changing provider clamps
   or resets the durable session value before the next turn.
-- The left-of-input Composer Agent/Plan/Goal chip is the sole active-session mode
-  control and opens a menu listing Agent, Plan, and Goal. The Composer-right combined
+- The left-of-input Composer Agent/PTC/Plan/Goal chip is the sole active-session mode
+  control and opens a menu listing Agent, PTC, Plan, and Goal. The Composer-right combined
   chip owns model and reasoning changes; the top bar has no duplicate mode or
   model control. The combined Composer picker closes and is disabled while an active
   `pending` Plan or Goal approval exists;
@@ -1095,7 +1126,7 @@ device storage and shows an empty query in most-recently-used order; a typed
 query still ranks relevance first and uses recency only as a tiebreaker.
 - Local and branch context are non-interactive status labels; the project name
   remains an action because it opens the project picker.
-- Runtime chip labels (Agent/Plan/Goal, Thinking, permission mode, model ID) use
+- Runtime chip labels (Agent/PTC/Plan/Goal, Thinking, permission mode, model ID) use
   `--text-sm` with `--leading-compact` inside the 28px hit target. They must not
   use `leading-none` with overflow clipping: descenders on glyphs such as
   `g`/`y`/`p` stay fully visible. Long model IDs still truncate horizontally via

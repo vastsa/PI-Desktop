@@ -326,7 +326,7 @@ See [ADR tray-session-shortcuts](/adr/tray-session-shortcuts).
 
 Global controls bar: the conversation's project breadcrumb, its task title, and
 window actions. A local task title is editable in place. The active session's
-Agent/Plan/Goal control and model selection belong to the Composer. (Settings is
+Agent/PTC/Plan/Goal control and model selection belong to the Composer. (Settings is
 reached from the command palette / application menu, not the top bar.)
 
 ### 2.2 Anatomy
@@ -355,7 +355,7 @@ project path and naming preference — and is omitted for a temporary chat with
 no project. Before the first prompt there is no session yet, so the active
 workspace names the draft. The title follows the crumb after a `/` separator.
 Its full text remains in the native tooltip as `Project · Task title`. The
-Composer owns the Agent/Plan/Goal control and the combined model × reasoning
+Composer owns the Agent/PTC/Plan/Goal control and the combined model × reasoning
 selection (§11).
 
 The local task title is a rename trigger. Activating it swaps the heading for a
@@ -909,35 +909,53 @@ reading surface of the workstation.
 #### Session context
 
 The New / Search group in the conversation header has one **Session context**
-entry for the visible eligible local message pane. There is no open-on-entry
-setting. Load a bounded snapshot while closed, but hide the entry when there
-are no displayable groups; a branch alone is not content. Historical content
-and native subagents make the entry available without opening it. A new file
-snapshot or an explicitly refreshed plugin group with a new row can open once
-per visit, without moving focus. If the window is unfocused, an editor is
-focused, or a modal is open, indicate new content on the entry instead. Never
-replay a suppressed reveal. A manual collapse blocks more automatic reveals
-for that visit. Clearing all groups folds the surface. Keep manual retry on
-read failures. Unchanged reopens reuse the latest snapshot; never dispatch a
-superseded plugin grant or reuse another owner's data. The overlay sits
-12px below the navigation, 340–410px wide subject to the available space.
-It does not move the transcript, composer or resize handles. Only the toolbar
-toggle or card Collapse chevron dismisses it. Outside clicks, Escape, focus
-changes, and opening a detail or work panel view do not. Closing a detail dialog
-returns to its originating control. Switching sessions or leaving chat discards
-the old owner's context.
+entry for the visible eligible local message pane (also toggleable via the
+configurable `toggleSessionContext` keyboard shortcut, default `Mod+Alt+B`).
+There is no open-on-entry setting. Load bounded change and plugin snapshots
+while closed, deferring the Git branch probe until the card is opened, and hide
+the entry when there are no displayable groups; a branch alone is not content.
+Historical content and native subagents make the entry available without
+opening it. A new file snapshot or an explicitly refreshed plugin group with a
+new row can open once per visit, without moving focus. If the window is
+unfocused, an actively typed editor or non-empty composer draft is focused, a
+modal is open, or the Work panel already shows Review or narrows the main pane
+below 860px, indicate new content on the entry instead. Idle post-submit focus
+in an empty composer does not suppress automatic reveal. Never replay a
+suppressed reveal. A manual collapse blocks more automatic reveals for that
+visit. Clearing all groups folds the surface. Keep manual retry on read
+failures. Unchanged reopens reuse the latest snapshot, and bounded per-session
+SWR display caching avoids blank flashes on session re-entry while keeping
+plugin action grants disabled (`grantsCurrent: false`) until a fresh host read
+confirms them; never dispatch a superseded plugin grant or reuse another
+owner's data. The overlay sits 12px below the navigation (shifting clear of an
+active `UpdateBanner`), 280–410px wide automatically using the true half-gutter
+subject to available space, and supports leading-edge drag/keyboard resizing
+(260–520px, persisted globally per card and double-click resettable to auto).
+It does not move the transcript, composer or resize handles, and stays below
+the docked composer. Only the toolbar toggle, shortcut, card Collapse chevron,
+or opening a Work panel view when the main pane is narrower than 860px
+dismisses it. Outside clicks, Escape, focus changes, and opening a detail or
+wide Work panel view do not. Closing a detail dialog returns to its originating
+control. Switching sessions or leaving chat discards the old owner's active
+session surface, while transient Work panel maximize/restore preserves an
+explicitly opened card.
 
 The overlay is an opaque plate without backdrop blur, because it stays open
-over a streaming, scrolling transcript. Rows the card does not read (replies,
-prompts, a delegate reply's streamed text) neither re-render the entry nor
-re-read its sources; a tool row re-reads changes and the branch when it
-settles, not when it starts.
+over a streaming, scrolling transcript, with symmetric GPU-composited entrance
+and exit transitions (instant under `prefers-reduced-motion`). Rows the card
+does not read (replies, prompts, unrelated tools, running `Write`/`Edit`/`Bash`
+stream chunks, a delegate reply's streamed text) neither re-render the entry
+nor re-read its sources; `Write`/`Edit` settlement re-reads changes, while
+`Bash` settlement refreshes Git and plugin context without rescanning Review.
 
 The header labels the session checkout's branch without a click action. The
 host does not list commits; a compatible File Manager may contribute a history
-preview. Its **All** opens Source Control → History, and a row opens the
-corresponding commit in that view. The session changes group still opens native
-Review directly, and each file opens its recorded snapshots.
+preview for primary checkouts (suppressed for isolated worktrees and mid-flight
+cross-project transitions so the header branch and commit list never disagree).
+Its **All** opens Source Control → History, and a row opens the corresponding
+commit in that view with an explicit open-request receipt. The session changes
+group still opens native Review directly, and each file opens its recorded
+snapshots.
 
 Subagents are a live list of deduplicated delegations in the loaded transcript,
 not lifecycle polls, the agent catalog or sibling sessions. The list grows to
@@ -1345,6 +1363,7 @@ entirely inside the plugin's isolated page:
   being decoded, and every viewer names its own bound — 2 MiB for text, 8 MiB
   for images, 24 MiB for media, none for databases, whose bytes stay out of
   the page.
+- The sidebar can be docked on the left or right (persisted per installation), and the activity rail sits in a compact horizontal bottom bar aligned with the docked side.
 - Markdown Preview uses `react-markdown` and GitHub Flavored Markdown. Bare
   HTTP and HTTPS URLs and ordinary Markdown links open through the existing
   Host external-link permission. URLs in code remain literal. Raw HTML
@@ -1829,16 +1848,20 @@ by current eligibility.
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with one page —
-  ten roots unless Appearance → Sidebar sets another page size (3–50) — and
-  Load more appends that same number of roots per click. The section header is
-  always a fold control and starts expanded; a folded section renders no rows at all,
-  and its sessions stay reachable from their project groups. In Recent and
+  a temporary conversation appears only in Recent. Recent opens with ten roots
+  and appends ten more whenever the Load more row at its end scrolls into view
+  (or is clicked). The section header (label first, trailing chevron) is always
+  a fold control; a folded section renders no rows and reserves no height, and
+  its sessions stay reachable from their project groups. Below the list a
+  `role="separator"` handle resizes it by drag or ArrowUp/ArrowDown (one row per
+  step); double-click, Home or Enter restores the 146px (five-row) default. Height
+  (59–1600px) and fold are remembered in renderer-local storage
+  (`pi.desktop.sidebarRecentSessions`), never in host settings. In Recent and
   each project, group eligible reciprocal creator/worker links before
   pagination: all children of
   a visible creator share its single slot, folded or expanded. Pinned, archived,
   orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
-  shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions
+  shown, Recent sessions grows to its remembered height (five rows, 146px, by default), and both Recent and Pinned sessions
   shrink into independently scrolling lists when the sidebar runs out of room.
   The Projects list uses the remaining height and reserves room for a project
   header and one conversation row. When the minimum sizes exceed the
@@ -2325,7 +2348,11 @@ Single message render — either user (plaintext) or assistant (markdown streami
   contentful fragment so existing durable transcript semantics remain intact
   (D157).
 - Assistant meta: optional model badge under the answer, followed immediately
-  by the turn usage capsule whenever that completed visual turn has usage. The
+  by the turn usage capsule whenever that completed visual turn has usage. A
+  completed turn with only activity rows (reasoning or hosted search) or only
+  filtered-out assistant replies that recorded usage or timing (such as a
+  replay placeholder with empty text) and no prose still shows the meta row,
+  using the turn's latest model and usage. The
   capsule always shows the turn's average generation speed and compact total
   tokens. Hover for 100 ms or focus to inspect the exact total. A 160 ms
   entrance rises from the capsule, with its lower edge anchored 8 px above
@@ -2334,10 +2361,14 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Group read, uncached and written tokens under input. Use all three for the
   cache-share bar. Split output only when reasoning is known. Preserve reported
   zeroes. The total is `input + output + cacheRead + cacheWrite` summed
-  across the visual turn's assistant messages; `output` already carries the
+  across the visual turn's assistant messages, including reasoning-only
+  intermediate replies rendered as activity rows and filtered-out assistant
+  replies carrying usage or timing (each message counted once); `output`
+  already carries the
   reasoning tokens, so `reasoningTokens` is never added again, and subagent
-  spend is not included (D103). The model-call row opens on 130 ms hover
-  or activation, expanding in 150 ms and remaining open while reading. Show
+  spend is not included (D103). The model-call row is a click toggled
+  disclosure: hover never expands it, and activation opens or closes it
+  (expanding in 150 ms, staying open until activated again). Show
   observed call count, elapsed request time, total output divided by total
   request time including wait, per-call speed extrema, first-token mean/range
   and stop-reason counts. Missing call data falls back to legacy capsule
@@ -2383,11 +2414,17 @@ Single message render — either user (plaintext) or assistant (markdown streami
   prefixed `≥`, and usage on a subscription account (OAuth sign-in, or Kimi
   Coding) reads "Subscription" with its API-price equivalent in the tooltip and
   is never added to the pay-as-you-go amount. A scope with nothing to price is
-  left out. Three compact timing rows show request-to-first-response
-  wait, streamed model response time (thinking plus answer), and top-level tool
-  execution time, each with its share of the session span. Network/provider wait
-  and streamed response are separate; parallel top-level tools count overlapping
-  time once, and nested delegate timing is excluded. Older messages retain the
+  left out. Four compact timing rows show request-to-first-response wait,
+  streamed model response time (thinking plus answer), top-level tool execution
+  time, and the remaining "other" session time, each with its share of the
+  session span. The shares are apportioned by largest remainder so the rows add
+  up to 100%, and the session-total row shows `100%` beside its duration once
+  earlier history has loaded and the rows close the split. The other-time row
+  exists only for that closed split: while history is loading, or when the
+  span carries no timing signal (zero elapsed time, or no timed provider wait,
+  model response, or tool row), it is omitted and the total keeps no `100%`.
+  Network/provider wait and streamed response are separate; parallel top-level
+  tools count overlapping time once, and nested delegate timing is excluded. Older messages retain the
   existing response duration for the model row but cannot contribute request
   wait. A scope selector switches the shared token and call breakdown between
   the last request, visual turn and full session (default) without changing
@@ -2427,6 +2464,23 @@ Single message render — either user (plaintext) or assistant (markdown streami
 - Tool activity: tool-name classification selects a semantic 15px icon;
   `fork`, `fork_agent`, `fork_task`, and `fork_session` use the GitFork branch
   icon instead of the generic tool glyph.
+
+### 8.3a Tool scripts
+
+Group a `codemode` call and its `nestedParentToolCallId` children into one
+keyboard-operable disclosure. Match within the same turn only. Leave orphaned
+or ambiguous rows visible and keep `Task` lineage separate. Collapsed running
+scripts show up to three recent tool names and, for Read/Edit/Write, the target
+path. Do not preview arbitrary arguments, output or source. Show a pending
+approval only for the matching request; the existing permission card owns it.
+Keep counts for distinct confirmed file writes, failures and denials visible
+after folding. A stop is not rollback: flag unsettled calls for verification.
+
+Enter on the focused disclosure button toggles it. Keep `aria-expanded` in
+sync with the visible content. Expand to show escaped source, normal child
+tool or Review cards and script output. Search opens the parent for a matched
+child. Preserve image placement, per-call audit records, usage and navigation
+when grouping or streaming updates.
 
 ### 8.4 States
 
@@ -3128,12 +3182,22 @@ as a conversation:
   state (`running`, `error`, `denied`, `success`). Clicking the node expands the
   existing brief/report/counters and nested rows; the report remains printed
   exactly once.
-- Local Desktop running nodes with a delegation handle expose a separate Stop
-  button; the delegate detail panel exposes the same action. The group header
-  offers Stop all subagents for the current session. These actions do not open
-  a model turn or stop the coordinator. Pending cancellation disables duplicate
-  submission and reads Stopping; terminal nodes have no Stop action. Existing
-  output remains readable, including partial output from stopped delegates.
+- Stop controls follow a clear three-tier scope:
+  - **Single-item Stop** (TaskDock `Subagents`/`Tasks` rows, topology node, and
+    `SubagentTranscriptTab`): stops only that subagent or Bash task and reports
+    `stopped` automatically to the main AI.
+  - **Group-header `Stop all subagents`** (topology card header): stops all
+    running subagents for the current session without aborting the parent turn.
+  - **Composer `Stop` vs `Stop all`**: `Stop` sends `agent.abort({ scope: "turn" })`
+    (aborts only the main turn; running subagents, background Bash, and subagent
+    permission prompts stay alive). Secondary `Stop all` appears only when the
+    session has running subagents or background Bash tasks and sends
+    `agent.abort({ scope: "all" })` (aborts the main turn, stops all running
+    subagents and background Bash for the session, and suppresses all pending
+    auto-deliveries).
+  Pending cancellation disables duplicate submission and reads Stopping;
+  terminal nodes have no Stop action. Existing output remains readable,
+  including partial output from stopped delegates.
 - A topology that first appears while the turn is active opens once so progress
   is visible, then closes when its activity settles if the user has not
   interacted with the card. Reloaded history remains collapsed by default. A
@@ -3352,7 +3416,7 @@ reasoning-level control.
 
 ```text
 +----------------------------------------------------------+
-| [Agent/Plan/Goal] [permission mode]     | [ring %] [model · reasoning ▾] |
+| [Agent/PTC/Plan/Goal] [permission mode]     | [ring %] [model · reasoning ▾] |
 | queued messages (optional; one row per item) | [⏹ Stop / → Send] (one submit slot) |
 | textarea (auto-growing, 1 line → max 7)                         |
 | placeholder: welcome → command/file hint → keyboard hint        |
@@ -3385,23 +3449,23 @@ reasoning-level control.
   layer.
 - Border: border-default top
 - Padding: px-4 py-3 inner textarea
-- Font: text-sm for Agent, Plan, and Goal; mode changes semantics and tool
+- Font: text-sm for Agent, PTC, Plan, and Goal; mode changes semantics and tool
   controls, not the typography
-- The Agent/Plan/Goal mode chip reserves one fixed 96px width, sized from the
+- The Agent/PTC/Plan/Goal mode chip reserves one fixed 96px width, sized from the
   longest built-in label in English and zh-CN ("Agent" / "智能体") plus its
   menu caret. Its label stays single-line and ellipsizes if a future locale
   exceeds that budget, so switching modes never reflows the adjacent Composer
   controls. The chip names the committed mode and opens one menu listing the
-  three modes, each a checked menu item; choosing one closes the menu and
+  four builtins, each a checked menu item; choosing one closes the menu and
   configures the active session. While the live turn is
   `planning`, the chip pulses on its icon (purple) instead of leaving a
   second status row parked above the composer; a staged mode choice still
   updates the chip immediately and does not start that pulse until the
   in-flight turn actually projects `planning`.
-- The permission chip remains visible in Agent, Plan, and Goal for a stable
-  toolbar rhythm. Agent and Plan expose the effective selectable permission;
-  Goal displays the localized Auto label as a disabled, non-opening chip while
-  the approval card remains the separate place for choosing execution policy.
+- The permission chip remains visible in Agent, PTC, Plan, and Goal for a stable
+  toolbar rhythm. Agent, PTC, and Plan expose the effective selectable permission;
+  Goal displays the localized Auto label as a disabled, non-opening chip.
+  The label does not override the Host's stage and session policy.
   The permission menu stays 120px wide; its Chinese Composer short label for
   Accept edits is `允许编辑` / `允許編輯` so the option remains single-line
   beside its selection indicator.
@@ -3574,7 +3638,7 @@ reasoning-level control.
 | Home/new-session initialization | textarea and mode/model × reasoning/permission triggers remain available while the durable empty session is loading; the session row is already present and the first configuration selection applies to that session | Configure the session, then send |
 | New session (reasoning model) | Combined model × reasoning chip shows the model and its binding default thinking level; an unmatched model starts at Off while keeping the manual ladder available | User may select any level enabled in the model binding, or any canonical level for an unmatched model |
 | New session / switch while another session is running | textarea active, send button enabled for the destination session's own run state | Send active, Stop hidden unless the destination session itself is running with an empty draft |
-| Running | textarea and mode/model × reasoning/permission controls remain editable for the next turn; the single submit slot shows Stop only with an empty draft | Send queues text or attachments; Stop when both are empty |
+| Running | draft and mode/permission remain editable for the next turn; Desktop model × reasoning saves immediately for the next normal request; the single submit slot shows Stop only with an empty draft | Send queues text or attachments; Stop when both are empty |
 | Context checkpoint | Same as Running until checkpoint completion; intermediate `turn_end` does not reactivate controls. Failure stops the request without a fallback checkpoint. | Same single-slot Stop/Send behavior as Running |
 | Permission pending | textarea disabled (per [03-permission-ux.md](03-permission-ux.md) §7) | Send disabled; Stop remains active whenever the running empty-draft condition is met |
 | Plan / Goal / planning | textarea active while idle; contract badge and permission chip visible; mode chip pulses while the live turn projects `planning` | inspect, send, or submit a contract |
@@ -3703,18 +3767,28 @@ reasoning-level control.
   permission, and mode triggers in the Composer use compact line-height rather
   than `leading-none` under overflow. The Composer model label ellipsizes long
   IDs.
-- Mode, provider/model, thinking, and permission changes update the active
-  session immediately while idle. During a turn, the renderer applies the
-  latest selection optimistically as a next-turn choice and persists it only
-  after `agent_end` or `error`; the host never mutates the running turn's pinned
-  configuration. An optimistic model or thinking pin must not keep capability
-  fields computed for an unpinned or previous model. The Composer falls back to
-  the selected model's catalog/binding levels whenever the session snapshot has
-  no usable thinking menu (`supportsReasoning: false`, a missing level list, or
-  an empty list), so changing a level during a turn cannot collapse the submenu
-  to Off-only. An active pending Plan or Goal approval still disables these
+- Mode and permission changes update the active session immediately while idle;
+  during a turn they retain the latest deferred next-turn choice. Switching
+  into or out of PTC is idle-only: refuse the mode change without staging it,
+  keep the current mode and draft, and prompt the user to stop or wait. Refreshing
+  the session list, including from the command palette or provider refresh,
+  preserves staged choices without masking fresh metadata. In the same mode,
+  Desktop model and thinking changes save immediately through model-only
+  configuration and take effect on the next normal request. The current request/retries and already-started
+  tools continue. Show a compact `role=status` Queued label with the
+  request-boundary tooltip until actual adapter dispatch. A local preparation
+  failure for the matching queued selection shows the failed label with the
+  error code in its tooltip while preserving the saved preference. Unknown delivery stays visible as unknown. Applied state
+  removes the indicator. Late ACKs cannot restore a finalized, superseded or
+  different turn. Model changes remove stale deferred model fields so policy
+  flushes cannot overwrite the accepted selection. An optimistic selection must
+  not reuse capabilities from the previous model. If the session snapshot has no
+  usable thinking menu (`supportsReasoning: false` or a missing or empty level
+  list), the Composer falls back to the thinking levels in the selected model's
+  catalog entry or binding. Changing a level during a turn must not collapse
+  the submenu to Off-only. An active pending Plan or Goal approval still disables these
   controls. Approval actions are the exception while awaiting approval. The
-  Composer-left Agent/Plan/Goal chip is the sole mode
+  Composer-left Agent/PTC/Plan/Goal chip is the sole mode
   control and opens the mode menu on click. The Composer-right
   model × reasoning chip owns both selections. Palette and Composer slash mode commands use the
   same active-session configuration path; after host confirmation resolves an
@@ -3809,12 +3883,12 @@ reasoning-level control.
 - The combined menu closes on outside mousedown or Escape. In a submenu,
   Up/Down moves the highlighted row, Enter selects from the model search/list,
   and Left returns to the root.
-- The permission chip remains visible beside the mode selector. Agent and Plan
+- The permission chip remains visible beside the mode selector. Agent, PTC, and Plan
   show the effective Ask / Accept edits / Auto posture. Goal keeps the same
-  geometry but is fixed to the localized Auto label and cannot open a menu;
-  its approval card remains the separate place for choosing execution policy.
+  geometry but is fixed to the localized Auto label and cannot open a menu.
+  New Goal input starts a staged run rather than opening a proposal card.
   The control does not imply that Write/Edit/plugin tools are available.
-- Goal shares the Plan approval surface (D198). The bar reads its copy from the
+- Legacy Goal approvals share the Plan surface (D198). The bar reads its copy from the
   proposal's `kind`, so a goal contract shows the matching approval label and
   artifact opener while the layout and Session-default permission split-button stay
   identical. The bar sits in the transparent composer dock, so it paints
@@ -3988,7 +4062,7 @@ Anatomy:
   `argument-hint` ghost text + description, project source before
   user-global), app commands (builtin slash aliases), plugin commands,
   extension commands, connected MCP servers, then Skills.
-  The core aliases remain `/new`, `/compact`, `/agent-mode`, `/plan-mode`, and
+  The core aliases remain `/new`, `/compact`, `/agent-mode`, `/ptc-mode`, `/plan-mode`, and
   `/goal-mode`; matched characters highlight in accent.
 - Catalog discovery refreshes MCP records and initializes enabled in-scope
   servers through the existing runtime connection path, including on cold start.
@@ -4045,7 +4119,7 @@ Anatomy:
   may be incomplete — the bare `@`, until the first search for the token
   answers, and when a search is itself capped or unavailable, as in remote
   sessions; without a workspace the menu shows an "open a project" empty state.
-- `@agent` mentions (ADR 0346): in Agent mode the `@` menu lists an
+- `@agent` mentions (ADR 0346): in Agent and PTC the `@` menu lists an
   **Agents** group above the files — the catalog `Task` is built from, each
   row `@name` + description with the bot glyph — and the file rows gain a
   **Files** heading only beside it. Plan and Goal omit the group. An agent
@@ -4053,7 +4127,7 @@ Anatomy:
   belongs to the file. Accepting an agent inserts an atomic inline chip that
   serializes to `@name`, with a separating space before and after when a
   neighbor is not whitespace. At send, main rewrites a draft whose `@name`
-  tokens name catalog subagents (Agent mode, no same-named root entry) into an
+  tokens name catalog subagents (Agent or PTC, no same-named root entry) into an
   explicit `Task` instruction followed by the unchanged draft; the typed text
   persists as `command` with `agentMentions` offsets, and the transcript chips
   each mention. Skill and agent mentions combine; a leading template or app
@@ -4078,8 +4152,8 @@ Anatomy:
   main resolves each link to another conversation in the same project into a
   bounded excerpt attachment (§20B). An unknown id, a self-reference, and a
   conversation in another project stay plaintext.
-- The Agent/Plan/Goal mode aliases can prefix a prompt in the same draft:
-  `/agent-mode <prompt>`, `/plan-mode <prompt>`, and `/goal-mode <prompt>` apply
+- The Agent/PTC/Plan/Goal mode aliases can prefix a prompt in the same draft:
+  `/agent-mode <prompt>`, `/ptc-mode <prompt>`, `/plan-mode <prompt>`, and `/goal-mode <prompt>` apply
   the mode first, then send `<prompt>` plus any serialized references through
   the normal prompt path so the user turn remains in the transcript.
   An alias-only mode command remains local. The composer is cleared only after
@@ -4219,7 +4293,7 @@ there is no separate top-bar model selector.
 |---|---|
 | Configured | shows the current model and reasoning level, clickable from the Composer |
 | No provider | muted model text with a settings entry in the Composer menu |
-| Running | remains available for next-turn configuration |
+| Running | Desktop-owned model selection saves for the next normal request; other engines retain their existing capabilities |
 | Dropdown open | model and reasoning entries open in-place submenus |
 
 ### 12.4 Interactions
@@ -4325,7 +4399,7 @@ Guidance surfaces when key data is absent. Must always provide an **action link*
 |---|---|---|
 | No sessions | "Start your first conversation" | "New Task" button → focus composer |
 | No provider | "No model provider configured" | "Add provider" link → Settings → Agent → Providers |
-| No project (Agent, Plan, or Goal) | "No project open — workspace tools unavailable" | "Open folder" button → ProjectPicker |
+| No project (Agent, PTC, Plan, or Goal) | "No project open — workspace tools unavailable" | "Open folder" button → ProjectPicker |
 | Session empty (first message) | Contextual placeholder guidance (`chat.placeholder`, command/file hint, or keyboard hint) | N/A |
 | Home empty (first message) | Contextual placeholder guidance (`chat.placeholderHome`, home command/file hint, or keyboard hint) | N/A |
 
@@ -4877,6 +4951,23 @@ TASKS (2)                     │ Nightly dependency check   [Enabled] [Run now]
                               │  ASSISTANT  Scheduled review complete.
 ```
 
+Empty state with no tasks (loaded, no editor open, no error shown):
+
+```text
+                  (clock)
+             No scheduled tasks
+  Run recurring agent tasks while PI-Desktop is open.
+
+  START FROM A TEMPLATE
+  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐
+  │ Clean up         │  │ Weekly project   │  │ Daily GitHub     │
+  │ worktrees weekly │  │ report           │  │ digest           │
+  │ Weekly · 22:00   │  │ Weekly · 19:00   │  │ Daily · 09:00    │
+  │ Lists this…      │  │ Collects this…   │  │ Summarizes new…  │
+  │            Use → │  │            Use → │  │            Use → │
+  └──────────────────┘  └──────────────────┘  └──────────────────┘
+```
+
 ### 20A.3 States
 
 | State | Appearance |
@@ -4892,6 +4983,9 @@ TASKS (2)                     │ Nightly dependency check   [Enabled] [Run now]
 | Empty history | The history card states the task has no runs |
 | No transcript | The run content card states the run stored no transcript |
 | Read failure | The card reports the failure instead of showing an empty pane |
+| Empty task list | Loaded, zero tasks, no error, no editor open: the empty panel plus a "Start from a template" heading and three template cards in a three-column grid (one column below 720px) |
+| Error with empty list | Any displayed page error (task list, latest-run, or history reads alike) shows the error panel; template cards are not rendered, so the empty state never stacks over an error |
+| Template opened | The create form opens prefilled with the template's title, instruction, cadence and schedule; project, permission, model and conversation mode keep their defaults; nothing is saved until Save task |
 
 ### 20A.4 Interaction
 
@@ -4904,9 +4998,23 @@ TASKS (2)                     │ Nightly dependency check   [Enabled] [Run now]
   the reader on the route.
 - The conversation mode decides who owns a run's transcript: `perRun` opens a
   conversation for each run, and `reuse` continues the task's previous one while
-  it still exists and still belongs to the same project.
+  it still exists and still belongs to the same project and built-in mode.
+  Otherwise open a new conversation; never resume an older matching run.
 - The task form owns the page while it is open: the task column and the task
   page are not rendered, so the draft never competes with the page it came from.
+- When the loaded task list is empty, three template cards sit beneath the empty
+  panel. Each card is one `<button type="button">` with the template title,
+  a cadence line generated from the template's own cadence and schedule
+  (`Weekly · 22:00` style), a description clamped to three lines, and a
+  `Use →` hint; hover uses the tile hover fill, `:focus-visible` shows the
+  accent focus ring, and only the background transitions.
+- Activating a template (click, Enter or Space) opens the create form with the
+  template's title, instruction, cadence and schedule (hour, minute, weekdays)
+  prefilled and focus on the title; the form remounts per template so the
+  prefilled values follow the clicked card. No task is created until Save task,
+  and project, permission, model and conversation mode keep their existing
+  defaults. The cards are not rendered while loading, after a failed load, when
+  any task exists, or while the editor is open.
 - An interval task states a count with a minute or hour unit (5 minutes to 24
   hours, stored as minutes, refused outside that range). The value rides along
   with every armed cadence, so switching between a calendar and an interval

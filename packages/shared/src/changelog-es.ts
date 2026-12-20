@@ -2,11 +2,29 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
-    version: "0.25.0",
-    date: "2026-12-03",
+    version: "0.25.1",
+    date: "2026-12-20",
     highlights: [
+      "Las tareas de Bash en segundo plano y los subagentes siguen funcionando entre turnos sin bloquear el turno actual, y sus resultados vuelven automáticamente en un turno nuevo.",
+      "Si al reescribir una conversación no se puede confirmar que el trabajo en segundo plano se detuvo, la reescritura ahora se detiene con un error en lugar de truncar la transcripción mientras aún pueden llegar resultados.",
+      "Los controles Detener de Task, subagentes y tareas en segundo plano comparten un mismo estado de ocupado en TaskDock, las vistas de detalle y el compositor, y los avisos de detención fallida permanecen en su conversación.",
+      "Las tarjetas de contexto de sesión cambian de sesión más rápido, ajustan su tamaño con menos saltos, se abren automáticamente solo cuando llega contexto nuevo y suavizan los cambios de diseño.",
+      "El Administrador de archivos incluido añade acoplamiento en la barra lateral izquierda o derecha y vistas previas de Markdown.",
+      "El uso del equipo en Windows reconoce las ventanas elevadas por su nivel de integridad: las ventanas del mismo nivel funcionan, mientras que las de mayor integridad y los campos de contraseña siguen protegidos.",
+      "La compactación automática ahora cuenta las actualizaciones previstas de mensajes del sistema y esquemas de herramientas antes de decidir compactar, evitando solicitudes demasiado grandes.",
+    ],
+  },
+  {
+    version: "0.25.0",
+    date: "2026-12-19",
+    highlights: [
+      "Cambia el modelo o el nivel de razonamiento mientras se ejecuta una tarea: la siguiente solicitud al modelo en el mismo turno usa tu nueva elección sin reiniciar el trabajo.",
+      "Las tareas programadas ofrecen plantillas listas, como limpieza semanal de worktrees, informe semanal del proyecto y resumen diario de GitHub, que rellenan el formulario de creación.",
+      "Arrastra el borde inferior de Sesiones recientes en la barra lateral para ajustar su altura. La altura y el estado plegado se recuerdan, y se cargan más sesiones al desplazarte.",
+      "En el cuadro de redacción, Intro o un clic adjunta una carpeta como tarjeta extraíble, y las tarjetas de archivos y carpetas se pueden copiar y pegar dentro de un borrador.",
       "Si desactivaste las tareas programadas de forma global, las que sigan activas se reanudarán tras la actualización. Ocultarlas en la barra lateral no las detiene. Pausa cada tarea que quieras detener.",
       "Elige la compresión de pi-desktop, el estilo Codex o una estrategia de un complemento de confianza para todas las conversaciones.",
+      "Elige PTC en el cuadro de texto o escribe /ptc-mode para agrupar llamadas a herramientas en un script aislado. Cada llamada respeta tus permisos.",
       "Pasa el cursor sobre el uso de una respuesta para ver la caché, la salida y las llamadas al modelo. El panel de contexto permite comparar solicitud, turno y sesión.",
       "En Ajustes → Comportamiento puedes archivar automáticamente las sesiones tras 7, 14 o 30 días de inactividad. La barra lateral se actualiza con más fluidez cuando hay muchas sesiones.",
       "Si la ventana se bloquea, elige «Recargar interfaz» en el aviso o en la bandeja del sistema sin interrumpir las tareas en curso.",

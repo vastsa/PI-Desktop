@@ -120,7 +120,7 @@ export type StartTurnResult = { accepted: true; turn: RacpTurn; cursor: RacpCurs
 
 export type AgentWorkSnapshot = {
   sessionId: string;
-  mode: "agent" | "plan" | "goal";
+  mode: RacpSession["mode"];
   state: "idle" | "running" | "waiting-permission" | "waiting-input" | "finalizing";
   activeTurnId?: string;
   activeTurnStatus?: RacpTurn["status"];
@@ -366,6 +366,7 @@ export class AgentHost {
         return;
       }
       case "usage":
+      case "subagent_usage":
       case "turn_start":
       case "turn_end":
         this.emit(state, "turn.activity", { event }, meta2);

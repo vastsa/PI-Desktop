@@ -26,7 +26,6 @@ import {
 } from "../models-dev-catalog";
 import { rejectRetiredSettings, withoutRetiredSettings } from "../../../src/lib/retired-settings.ts";
 import { isTranscriptDisplayMode } from "../../../src/lib/transcript-display-mode.ts";
-import { normalizeRecentSessionsPreferences } from "../../../src/lib/sidebar-recent-sessions-settings.ts";
 import { resolveSessionAutoArchiveDays } from "../../../src/lib/session-auto-archive.ts";
 
 const ErrorCodes = {
@@ -105,9 +104,13 @@ export function createProviderCatalogRuntime({
     const modelConfig = modelsDevCatalog.modelConfigFor({
       providerId: provider.id, vendorKey: provider.vendorKey, baseUrl: provider.baseUrl, modelId,
     }, catalogModelConfig);
+    const storedModel = bindingForModel(provider, modelId);
+    const resolvedLimits = storedModel
+      ? resolveBindingLimits(modelConfig, storedModel)
+      : { catalogConfig: modelConfig, binding: storedModel };
     const effectiveModelConfig = modelConfigWithBinding(
-      modelConfig,
-      bindingForModel(provider, modelId),
+      resolvedLimits.catalogConfig,
+      resolvedLimits.binding,
     );
     return {
       modelConfig: effectiveModelConfig,
@@ -180,7 +183,7 @@ export function createProviderCatalogRuntime({
     ) as T & { defaultCommandShell?: unknown; transcriptDisplayMode?: unknown };
     return {
       ...withoutRetiredSettings(value),
-      backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled === true,
+      backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled !== false,
       infiniteProviderRetry: (value as T & { infiniteProviderRetry?: unknown })
         .infiniteProviderRetry === true,
       keepAwakeWhileRunning: (value as T & { keepAwakeWhileRunning?: unknown })
@@ -193,10 +196,6 @@ export function createProviderCatalogRuntime({
       autoCollapseThinking:
         (value as T & { autoCollapseThinking?: unknown }).autoCollapseThinking !== false,
       sessionContextDefaultOpen: (value as T & { sessionContextDefaultOpen?: unknown }).sessionContextDefaultOpen !== false,
-      // Sidebar Recent-sessions preferences (#2714, #2706 / #2811). The same
-      // shared rule the renderer reads with, so an unusable value falls back to
-      // the shipped default instead of failing the whole settings read.
-      ...normalizeRecentSessionsPreferences(value),
       sessionAutoArchiveDays: resolveSessionAutoArchiveDays((value as T & { sessionAutoArchiveDays?: unknown }).sessionAutoArchiveDays),
       ...(Object.prototype.hasOwnProperty.call(value, "sidebarModules")
         ? {

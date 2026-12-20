@@ -2,11 +2,29 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
-    version: "0.25.0",
-    date: "2026-12-03",
+    version: "0.25.1",
+    date: "2026-12-20",
     highlights: [
+      "Tarefas Bash em segundo plano e subagentes continuam funcionando entre turnos sem bloquear o turno atual, e seus resultados retornam automaticamente em um novo turno.",
+      "Ao reescrever uma conversa, se não for possível confirmar que o trabalho em segundo plano parou, a reescrita agora falha com um erro em vez de truncar o histórico enquanto resultados ainda podem chegar.",
+      "Os controles de Parar de Task, subagentes e tarefas em segundo plano compartilham um único estado de ocupado no TaskDock, nas visualizações de detalhes e no compositor, e os avisos de falha ao parar permanecem na conversa de origem.",
+      "Os cartões de contexto da sessão alternam de sessão mais rápido, redimensionam com menos saltos, abrem automaticamente só quando chega contexto novo e suavizam mudanças de layout.",
+      "O Gerenciador de arquivos incluído ganha encaixe na barra lateral esquerda ou direita e visualizações de Markdown.",
+      "O uso do computador no Windows reconhece janelas elevadas pelo nível de integridade: janelas do mesmo nível funcionam, enquanto janelas com integridade maior e campos de senha continuam protegidos.",
+      "A compactação automática agora considera atualizações previstas de mensagens do sistema e esquemas de ferramentas antes de decidir compactar, evitando solicitações grandes demais.",
+    ],
+  },
+  {
+    version: "0.25.0",
+    date: "2026-12-19",
+    highlights: [
+      "Troque o modelo ou o nível de raciocínio enquanto uma tarefa está em execução: a próxima solicitação ao modelo no mesmo turno usa sua nova escolha, sem reiniciar o trabalho.",
+      "As tarefas agendadas oferecem modelos prontos, como limpeza semanal de worktrees, relatório semanal do projeto e resumo diário do GitHub, que preenchem o formulário de criação.",
+      "Arraste a borda inferior de Sessões recentes na barra lateral para ajustar a altura. A altura e o estado recolhido são lembrados, e mais sessões carregam conforme você rola.",
+      "Na caixa de mensagem, Enter ou um clique anexa uma pasta como cartão removível, e cartões de arquivos e pastas podem ser copiados e colados dentro de um rascunho.",
       "Se você desativou todas as tarefas agendadas na configuração geral, as tarefas ativas voltarão a ser executadas após a atualização. Ocultá-las na barra lateral não as interrompe. Pause cada tarefa que quiser interromper.",
       "Escolha a compactação pi-desktop, o estilo Codex ou a estratégia de um plugin confiável para todas as conversas.",
+      "Escolha PTC na caixa de mensagem ou digite /ptc-mode para agrupar chamadas de ferramentas em um script isolado. Cada chamada respeita suas permissões.",
       "Passe o cursor sobre o uso da resposta para ver cache, saída e chamadas ao modelo. O painel de contexto permite comparar a última solicitação, a rodada e a sessão.",
       "Em Configurações → Comportamento, arquive sessões automaticamente após 7, 14 ou 30 dias de inatividade. A barra lateral também fica mais ágil com muitas sessões.",
       "Se a janela travar, escolha “Recarregar interface” no aviso ou no menu da bandeja do sistema sem interromper as tarefas em andamento.",

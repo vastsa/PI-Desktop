@@ -66,7 +66,7 @@ export type ModeRun = {
   finishedAt?: string;
 };
 
-export type ModeRunResult = { run: ModeRun | null };
+export type ModeRunResult = { run: ModeRun | null; ptcSnapshot?: ModeDefinition };
 
 /** `modes.start` / `modes.claimTurn` answer. `enteredStage` is true for the
  * first claim after the run entered `run.stageId`. */

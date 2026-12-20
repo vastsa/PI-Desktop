@@ -12,7 +12,8 @@ import type {
 import { isRenderableAttachment, modeForProposalKind } from "@pi-desktop/shared";
 import type { ComposerDraftSnapshot } from "../../lib/composer-smart-stop";
 import { normalizeProjectPath } from "../../lib/sidebar-session-groups";
-import { isRemoteSession, safeSessionSummary } from "../../lib/remote-session-safety";
+import { isRemoteSession, safeSessionSummary, sessionAllows } from "../../lib/remote-session-safety";
+import { applyOptimisticSessionConfiguration } from "../../lib/session-thinking";
 import {
   sessionIsArchived,
   sessionIsPinned,
@@ -21,6 +22,7 @@ import {
 } from "../../lib/sidebar-preferences";
 import { preferredFileWorkPanelTab } from "../../lib/work-panel-tabs";
 import type { AppState } from "../app-state";
+import type { SessionRuntime } from "../runtime/session-runtime";
 
 export function promptAttachmentsFromDraft(
   references: ComposerDraftSnapshot["fileReferences"],
@@ -174,9 +176,23 @@ export function decorateSessions(
 
 export function reconcileSessionList(
   sessions: SessionSummary[],
-  state: Pick<AppState, "sessions" | "sessionMeta" | "activeSessionId">,
+  state: Pick<AppState, "sessions" | "sessionMeta" | "activeSessionId" | "runningSessions">,
+  runtime: Pick<SessionRuntime, "pendingSessionConfigurations">,
 ): SessionSummary[] {
-  const next = sessions.map(safeSessionSummary);
+  const next = sessions.map(summary => {
+    const session = safeSessionSummary(summary);
+    if (!sessionAllows(session, "canConfigureModel") || !state.runningSessions[session.id]) return session;
+    const pending = runtime.pendingSessionConfigurations.get(session.id);
+    if (!pending) return session;
+    return applyOptimisticSessionConfiguration(session, {
+      mode: pending.mode,
+      providerId: pending.providerId ?? session.providerId,
+      modelId: pending.modelId ?? session.modelId,
+      thinkingLevel: pending.thinkingLevel ?? session.thinkingLevel,
+      permissionMode: pending.permissionMode ?? session.permissionMode,
+      fastMode: pending.fastMode ?? session.fastMode,
+    });
+  });
   const active = state.sessions.find(session => session.id === state.activeSessionId);
   if (active && isRemoteSession(active) && !next.some(session => session.id === active.id)) {
     next.push(safeSessionSummary(active));
