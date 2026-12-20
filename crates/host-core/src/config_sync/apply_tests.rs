@@ -273,6 +273,62 @@ fn application_import_distinguishes_legacy_defaults_from_explicit_ptc() -> Resul
 }
 
 #[test]
+fn application_import_carries_reply_typography_and_legacy_bundles_drop_it() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut st = AppState::open(dir.path())?;
+    let (mut config, key) = test_config_and_key()?;
+    config.categories = BTreeMap::from([(domains::DOMAIN_APPLICATION.into(), true)]);
+    save_config(&st, &config)?;
+    let local = json!({
+        "theme": "dark",
+        "fontFamily": "'Inter', sans-serif",
+        "replyFontFamily": "'Georgia', serif",
+        "codeFontFamily": "'Fira Code', monospace",
+        "fontScale": 1.25,
+        "fontScaleReply": 1.15,
+        "typographyAxesVersion": 2,
+    });
+    st.db.set_setting("app", &local)?;
+    let explicit = capture_manifest(&mut st, &config, &key)?
+        .entities
+        .into_iter()
+        .find(|entity| entity.domain == domains::DOMAIN_APPLICATION)
+        .ok_or_else(|| anyhow!("application preferences not captured"))?;
+    for (field, value) in [
+        ("replyFontFamily", json!("'Georgia', serif")),
+        ("fontScaleReply", json!(1.15)),
+        ("typographyAxesVersion", json!(2)),
+    ] {
+        assert_eq!(
+            explicit.payload[field], value,
+            "{field} crosses config sync"
+        );
+    }
+
+    // A bundle captured before the reply axis existed carries no reply fields;
+    // applying it drops them from the local document, so the receiving build's
+    // legacy pin renders that bundle the way it was captured.
+    st.db.set_setting("app", &local)?;
+    let before = capture_manifest(&mut st, &config, &key)?;
+    let mut incoming = explicit.clone();
+    incoming.payload = json!({
+        "theme": "light",
+        "fontFamily": "'Inter', sans-serif",
+        "fontScale": 1.25,
+    });
+    domains::refresh_digest(&mut incoming);
+    let bundle = single_entity_bundle(before.clone(), incoming, "legacy");
+    apply_bundle_locked(&mut st, &mut config, &key, None, &before, &bundle)?;
+    let saved = st.db.get_setting("app")?.unwrap_or_default();
+    assert_eq!(saved["theme"], "light");
+    assert_eq!(saved["fontScale"], json!(1.25));
+    assert!(saved.get("replyFontFamily").is_none());
+    assert!(saved.get("fontScaleReply").is_none());
+    assert!(saved.get("typographyAxesVersion").is_none());
+    Ok(())
+}
+
+#[test]
 fn automation_import_requires_explicit_builtin_ptc_on_insert_and_update() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut st = AppState::open(dir.path())?;
