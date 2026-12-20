@@ -210,7 +210,7 @@ test("the composer hook wires the pre-warm and leaves the cache to the source mo
   );
   assert.match(
     source,
-    /prewarmComposerCommands\(workspaceKey, agentMode, commandSession\)/,
+    /prewarmComposerCommands\(commandKey, agentMode, target\)/,
     "the hook must seed the source for the composing mode while the app starts",
   );
   assert.doesNotMatch(
@@ -279,4 +279,33 @@ test("an older read does not clear the newer in-flight read for the same key", a
       await elsewhere;
     },
   );
+});
+
+test("remote commands share only concurrent reads for one binding and recheck after reconnect", async () => {
+  resetComposerCommandCache();
+  const queries = [];
+  await withCommandSource(async query => { queries.push(query); return { commands: COMMANDS }; }, async () => {
+    const target = { sessionId: "session", remote: true };
+    const first = fetchComposerCommands("host-a:/same", "agent", target);
+    const shared = fetchComposerCommands("host-a:/same", "agent", target);
+    const other = fetchComposerCommands("host-b:/same", "agent", target);
+    await Promise.all([first, shared, other]);
+    assert.deepEqual(queries, Array(2).fill({ sessionId: "session", mode: "agent" }));
+    await fetchComposerCommands("host-b:/same", "agent", target);
+    assert.equal(queries.length, 3);
+  });
+});
+
+test("a remote target is not warmed, so the menu pays for a single remote read", async () => {
+  resetComposerCommandCache();
+  const queries = [];
+  await withCommandSource(async query => { queries.push(query); return { commands: COMMANDS }; }, async () => {
+    const target = { sessionId: "session", remote: true };
+    const cancel = prewarmComposerCommands("remote-project:draft", "agent", target);
+    await flush();
+    assert.deepEqual(queries, []);
+    assert.deepEqual(await fetchComposerCommands("remote-project:draft", "agent", target), COMMANDS);
+    assert.equal(queries.length, 1);
+    cancel();
+  });
 });
