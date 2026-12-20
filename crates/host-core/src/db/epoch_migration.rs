@@ -375,6 +375,17 @@ mod tests {
         );
 
         // Create a fresh Epoch 2 task, reopen again, verify it is NOT wiped.
+        // Also exercise an external reader opening/closing the DB after migration
+        // backup so Linux POSIX `fcntl` WAL lock regressions fail immediately.
+        if let Ok(output) = std::process::Command::new("sqlite3")
+            .arg(&path)
+            .arg("PRAGMA user_version;")
+            .output()
+        {
+            if output.status.success() {
+                assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "41");
+            }
+        }
         db.conn()
             .execute(
                 "UPDATE sessions SET task_kind = 'goal', task_phase = 'paused' WHERE id = 's-ptc'",
