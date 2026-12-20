@@ -123,6 +123,7 @@ async fn main() -> anyhow::Result<()> {
             // (D671): live transcripts still reference their cards.
             visualizations::sweep(&data_dir, &live);
             review::sweep(&data_dir, &live);
+            tools::hashline::sweep(&data_dir, &live);
         }
     }
     // Drop half-created worktrees, mark vanished ones, repair links after a

@@ -627,19 +627,20 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   flex-wrap: nowrap;
   min-width: 0;
   padding: 4px 8px 8px;
 }
 
-.composer-toolbar:has([data-pi-slot="composerControl"]) {
+.composer-toolbar:has(
+  [data-pi-slot="composerControl"],
+  .composer-plugin-transform-btn ~ .icon-btn,
+  .composer-stop-all-btn,
+  .composer-right > [role="status"]
+),
+.composer-left:has([data-pi-slot="composerControl"]) {
   flex-wrap: wrap;
-  row-gap: 4px;
-}
-
-.composer-toolbar:has([data-pi-slot="composerControl"]) > .composer-right {
-  margin-inline-start: auto;
 }
 
 .composer-left,
@@ -652,7 +653,16 @@
 }
 
 .composer-right {
+  flex: 1 0 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
   justify-content: flex-end;
+}
+
+.composer-plus,
+.live-voice-control,
+.composer-mode {
+  display: flex;
 }
 
 .composer-right .context-inspector-trigger {
@@ -671,7 +681,7 @@
   flex: none;
 }
 
-@container composer-stack (max-width: 640px) {
+@container composer-stack (max-width: 640px) or (max-width: 47em) {
   .btn.composer-plan-revision {
     width: 28px;
     padding: 0;
@@ -988,6 +998,7 @@
 /* A folder drop asks for an explicit choice instead of attaching contents. */
 .composer-directory-drop {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
@@ -1014,6 +1025,8 @@
   color: var(--ds-text-primary);
   font-size: var(--text-sm);
   cursor: pointer;
+  /* Short verb labels: wrap looks broken, truncation is never needed. */
+  white-space: nowrap;
 }
 
 .composer-directory-drop-action:nth-of-type(1) {

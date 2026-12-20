@@ -1680,6 +1680,32 @@ boundary; checkpoints retain the effective per-entry state. Bodies remain
 on-demand and permission-checked. Different plugin tool schemas/permissions
 invalidate idle reuse even when their names are unchanged.
 
+For a local Agent using a remote workspace, the prompt, slash commands and
+send-time resolver use the selected project's remote Skill metadata. Local
+per-project overrides of global Skills apply to the opaque project identity.
+Remote project Skills cannot be disabled from Desktop yet: Settings lists them
+read-only and every listed document is active. Project records shadow
+matching global IDs or names even when disabled. A legacy remote session whose
+project path is the remote directory itself, not an opaque project identity,
+sees only the locally activated global Skills; that path is never scanned as a
+local project root, including when the `Skill` tool lists available IDs after a
+failed load. A session retains the source
+of its published entries separately from menu refreshes; `Skill` fetches a
+remote body by ID only on demand and reports a remote resource location.
+A changed session binding or stale document invalidates the read. Source
+records are not shared between sessions or reused after sidecar restart.
+A launch keeps its catalog private until the Host admits its turn; a refused
+prompt, a plugin completion or a voice classifier never replaces the sources
+of a running turn. The voice classifier borrows a work session's ID without
+re-registering that session's project. An admitted turn publishes its sources
+before session observers hear that it started. The prompt resolves Skill
+mentions against that admitted snapshot. Steering a running turn refuses
+(`SKILL_SOURCE_CHANGED`) a selected user Skill whose current source differs
+from the one that turn published, including one the turn published that has
+since been removed or disabled. Only a remote project session expands
+`/skill:` mentions in a steer; a local session's steer stays literal text, as
+before remote project Skills.
+
 The host-owned activation state for bundled skills is read when a session
 catalog is built. A disabled built-in is omitted from the prompt and slash
 catalog, and a stale direct load through `Skill` is refused. This switch governs
