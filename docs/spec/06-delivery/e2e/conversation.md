@@ -349,29 +349,6 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   remain running with Stop controls (including cross-turn after the parent
   ends), then become completed after their reports arrive; the ordinary queued
   row remains until settlement.
-- **Coverage:** `pnpm test:e2e:async-scheduling` is the **current scheduling
-  Electron E2E** against built Desktop, real Main/sidecar/Host, and a local
-  deterministic provider: it starts two non-blocking delegates, ends the parent
-  turn, releases both reports, and verifies one batched automatic `TaskReport`
-  continuation persisted to session history. It also asserts the sidecar
-  acknowledgement routes through the dispatch layer with
-  `pendingDeliveryCount === 0` and no duplicate continuation, then exercises
-  Composer **Stop all** while delegates are running to confirm abort and
-  pending-delivery suppression. `pnpm test:e2e:send-now-subagents` runs the
-  headless async steering journey: it holds the steering append until both
-  queues are inspected and asserts the row leaves only after confirmation,
-  holds the parent and both delegate model responses, and asserts one merged
-  `TaskReport` continuation turn after the FIFO follow-up; append `-- --auto`
-  to repeat with the session in auto mode.
-  `queue-pending-actions.test.mjs` covers normal send followed by Send
-  now through the production renderer service. AgentHost tests cover click
-  order, concurrent delivery/cancellation, stale targets, and permission-mode
-  preservation; `subagent-scheduler.test.ts` and
-  `async-scheduling-coordinators.test.mjs` cover cross-turn delivery, batching,
-  acknowledgement retries and stop/dispose behavior. `send-now-subagent-rendering.test.mjs`
-  covers the steering transcript path, parent settlement, ordinary-turn
-  boundaries, compaction, and terminal Task snapshots through the real React
-  rendering. The Electron E2E does not replace the rendered Send now check above.
 
 ## E2E-CHAT-fork-completed-reply-while-running
 
@@ -1385,14 +1362,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `04-ux/09-interaction-patterns.md` (§3.4), ADR 0118, ADR 0213, ADR 0265
 - **Acceptance**: C (chat, stream, and session isolation), Quality
 - **Milestone**: M6+
-- **Status**: Source-level regression and deterministic desktop finalization /
-  Agent Host integration covered (`queued-turn-finalization.test.mjs`);
-  promotion, reorder, and edit contracts covered at source level
-  (`composer-send-state.test.mjs`); the empty-composer send-now shortcut is
-  covered by `composer-queued-send-now-shortcut.test.mjs`; pending append,
-  marked and legacy reconciliation, and refused versus unknown steering are
-  covered in `agent-host.test.ts`, and the headless Send now E2E holds the
-  transcript append until confirmation; full UI scenario Draft
+- **Status**: Draft
 
 ## E2E-QUEUE-promote-orders-delivery-by-click: Two Send now clicks deliver in click order
 
@@ -1411,8 +1381,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `04-ux/08-component-spec.md` (§11), ADR 0265
 - **Acceptance**: C (chat, stream)
 - **Milestone**: M6+
-- **Status**: AgentHost tests cover click order, refusal, uncertain recovery
-  and identifier reconciliation; full UI scenario Draft
+- **Status**: Draft
 
 ## E2E-QUEUE-reorder-moves-plain-neighbours: Move up/down reorders the waiting queue
 

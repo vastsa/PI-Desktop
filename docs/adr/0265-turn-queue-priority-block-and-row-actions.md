@@ -73,16 +73,3 @@ under the same promotion and steering rules.
   `session.queueReorder` are additive.
 - Rows migrate with `priority = NULL`, so an upgraded database keeps its FIFO
   order and eight-entry bound.
-- Schema v41 adds nullable `turn_queue.steer_attempted` and
-  `turn_queue.steering_message_id` after a verified `pi.sqlite.v40.bak` backup.
-  Pre-v41 rows keep `NULL` and the conservative recovery rule; promotion sets
-  `0` and mints a UUID steering message id, entering steering sets `1`, and an
-  explicit refusal clears it to `0`. The server-minted steering id is separate
-  from the queue row id and the client message id; Main validates and reserves
-  it before steering and checks it against the transcript and outbox.
-- Additive Host RPCs `session.queueSteerAttempt` and
-  `session.containsMessage` persist attempt transitions and reconcile a
-  promoted row through an exact transcript-id lookup. A pending local append
-  holds the queue; an unmatched row that entered steering restores as
-  `Check before resending`, and the queue stays held until reconciliation or
-  explicit removal. Removing an uncertain row resumes the remaining queue.
