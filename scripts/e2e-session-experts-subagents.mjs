@@ -146,7 +146,12 @@ function isDeniedOutput(output, forbiddenSecret) {
 }
 
 function lastAssistantContent(messages) {
-  const msg = [...(messages ?? [])].reverse().find((m) => m.role === "assistant");
+  const all = messages ?? [];
+  // Prefer the parent conversation's final reply; background subagent rows
+  // can be persisted after the TaskReport continuation completes.
+  const msg =
+    [...all].reverse().find((m) => m.role === "assistant" && !m.parentToolCallId) ??
+    [...all].reverse().find((m) => m.role === "assistant");
   return typeof msg?.content === "string" ? msg.content : textOf(msg?.content);
 }
 
@@ -183,6 +188,18 @@ function countTaskReports(messages) {
     (m) => m?.role === "tool" && (m.toolName === "TaskReport" || String(m.content ?? "").includes("Automatically delivered report")),
   ).length;
 }
+function countReportedDelegations(messages) {
+  let count = 0;
+  for (const m of messages ?? []) {
+    if (m?.role !== "tool") continue;
+    if (m.toolName !== "TaskReport" && !String(m.content ?? "").includes("Automatically delivered report")) {
+      continue;
+    }
+    const ids = m.toolArgs?.delegationIds;
+    count += Array.isArray(ids) && ids.length > 0 ? ids.length : 1;
+  }
+  return count;
+}
 function countStartedDelegations(messages) {
   return (messages ?? []).filter(
     (m) => m?.role === "tool" && /Delegation\s+[0-9a-f-]{8,}:/i.test(String(m.content ?? "")),
@@ -192,7 +209,9 @@ function countStartedDelegations(messages) {
 async function sendPromptAndWait(renderer, control, sessionId, content, timeoutMs = 45_000) {
   const beforeSession = await getSession(renderer, sessionId, 500).catch(() => null);
   const beforeMessages = beforeSession?.messages ?? [];
+  const beforeCount = beforeMessages.length;
   const reportsBefore = countTaskReports(beforeMessages);
+  const reportedBefore = countReportedDelegations(beforeMessages);
   const startedBefore = countStartedDelegations(beforeMessages);
   const beforeStatusRes = await ipcInvoke(renderer, "pi-desktop/agent/getStatus", sessionId).catch(() => null);
   const beforeStatus = beforeStatusRes?.data?.status ?? beforeStatusRes?.data;
@@ -202,26 +221,51 @@ async function sendPromptAndWait(renderer, control, sessionId, content, timeoutM
     throw new Error(`pi-desktop/agent/prompt failed for ${sessionId}: ${JSON.stringify(res)}`);
   }
   await control.waitForTurn(sessionId, timeoutMs, res?.data?.turnId, previousTurnId);
-  let messages = await control.messages(sessionId);
-  if (countStartedDelegations(messages) <= startedBefore) return { res, messages };
-  // The initial turn only spawns the async subagent. Wait for the automatic
-  // TaskReport delivery and the continuation turn's completed assistant reply.
+  // Wait briefly for Main's async persistence outbox to flush `message_end`
+  // rows (including `Task` tool results and the final parent reply) to SQLite.
+  let messages = [];
+  const flushDeadline = Date.now() + Math.min(timeoutMs, 5_000);
+  while (Date.now() < flushDeadline) {
+    const session = await getSession(renderer, sessionId, 500).catch(() => null);
+    messages = session?.messages ?? (await control.messages(sessionId));
+    const tail = messages.slice(beforeCount);
+    const hasSettledParent = tail.some(
+      (m) => !m.parentToolCallId && ((m.role === "assistant" && m.status !== "streaming") || m.role === "error"),
+    );
+    if (hasSettledParent) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const startedDelta = countStartedDelegations(messages) - startedBefore;
+  if (startedDelta <= 0) return { res, messages };
+  // The initial turn only spawns async subagents. Wait for all automatic
+  // TaskReport deliveries and the final continuation turn's parent reply.
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 150));
     const session = await getSession(renderer, sessionId, 500).catch(() => null);
     const nextMessages = session?.messages ?? [];
     const statusRes = await ipcInvoke(renderer, "pi-desktop/agent/getStatus", sessionId).catch(() => null);
     const status = statusRes?.data?.status ?? statusRes?.data;
-    if (countTaskReports(nextMessages) > reportsBefore && status?.isRunning === false) {
+    const totalStartedDelta = Math.max(startedDelta, countStartedDelegations(nextMessages) - startedBefore);
+    const reportedDelta = countReportedDelegations(nextMessages) - reportedBefore;
+    if (
+      countTaskReports(nextMessages) > reportsBefore &&
+      reportedDelta >= totalStartedDelta &&
+      status?.isRunning === false
+    ) {
       const lastReport = nextMessages
         .map((m) => m?.role === "tool" && (m.toolName === "TaskReport" || String(m.content ?? "").includes("Automatically delivered report")))
         .lastIndexOf(true);
-      if (lastReport >= 0 && nextMessages.slice(lastReport + 1).some((m) => m.role === "assistant" && m.status === "complete")) {
+      if (
+        lastReport >= 0 &&
+        nextMessages
+          .slice(lastReport + 1)
+          .some((m) => m.role === "assistant" && m.status === "complete" && !m.parentToolCallId)
+      ) {
         return { res, messages: nextMessages };
       }
     }
     messages = nextMessages;
+    await new Promise((resolve) => setTimeout(resolve, 150));
   }
   throw new Error(`Subagent continuation did not finish for ${sessionId}`);
 }

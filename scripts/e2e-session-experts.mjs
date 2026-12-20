@@ -298,13 +298,28 @@ function upgradeCargoReleasePluginOnDisk() {
 }
 
 async function runPromptAndWait(renderer, control, sessionId, content, expectError = false) {
+  const beforeMsgs = await control.messages(sessionId).catch(() => []);
+  const beforeCount = beforeMsgs.length;
   const res = await ipcInvoke(renderer, "pi-desktop/agent/prompt", { sessionId, content });
   if (!res?.ok) {
     if (expectError) return res;
     throw new Error(`agent.prompt failed: ${JSON.stringify(res)}`);
   }
   await control.waitForTurn(sessionId, 45_000, res?.data?.turnId);
-  const msgs = await control.messages(sessionId);
+  let msgs = [];
+  const flushDeadline = Date.now() + 5_000;
+  while (Date.now() < flushDeadline) {
+    msgs = await control.messages(sessionId);
+    const tail = msgs.slice(beforeCount);
+    if (
+      tail.some(
+        (m) => !m.parentToolCallId && ((m.role === "assistant" && m.status !== "streaming") || m.role === "error"),
+      )
+    ) {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
   return { ok: true, res, messages: msgs };
 }
 
