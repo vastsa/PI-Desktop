@@ -63,10 +63,18 @@ function projectMcpPath(projectPath: string | null): string {
   return projectPath ? `${projectPath}/.agents/servers` : "<project-root>/.agents/servers";
 }
 
+/**
+ * Runtime status comes from the effective session list: when the viewed
+ * project reuses a global id, host-side admission keeps only the project
+ * definition, so every status under that id belongs to the project row and
+ * the shadowed global row has no runtime state of its own.
+ */
 function statusFor(
   statuses: readonly McpServerStatus[],
   server: McpServerRecord,
+  shadowedByProject: boolean,
 ): McpServerStatus | undefined {
+  if (shadowedByProject) return undefined;
   return statuses.find((status) => status.serverId === server.id);
 }
 
@@ -123,7 +131,13 @@ export function AgentMcpPage() {
     return {
       global: global.servers ?? [],
       project: project.servers ?? [],
-      statuses: [...(global.statuses ?? []), ...(project.statuses ?? [])],
+      // The open workspace can differ from the project being viewed here, and
+      // over-cap admission is per workspace: global-row statuses must come from
+      // the project-scoped fetch, which names the viewed project.
+      statuses: [
+        ...((selectedProjectPath ? globalEffective : global).statuses ?? []),
+        ...(project.statuses ?? []),
+      ],
       globalOverrides: selectedProjectPath
         ? Object.fromEntries(
             deriveProjectOverrides(global.servers ?? [], globalEffective.servers ?? []),
@@ -307,7 +321,11 @@ export function AgentMcpPage() {
       });
       setStatuses((current) => [
         ...current.filter((status) => status.serverId !== server.id),
-        result.status,
+        {
+          ...result.status,
+          skippedOverCap:
+            current.find((status) => status.serverId === server.id)?.skippedOverCap,
+        },
       ]);
       if (result.status.state === "ready") {
         showToast(t("extensions.mcp.testReady", { count: result.status.toolCount }), {
@@ -353,7 +371,11 @@ export function AgentMcpPage() {
       if (event.kind === "done") {
         setStatuses((current) => [
           ...current.filter((status) => status.serverId !== server.id),
-          event.status,
+          {
+            ...event.status,
+            skippedOverCap:
+              current.find((status) => status.serverId === server.id)?.skippedOverCap,
+          },
         ]);
         showToast(t("extensions.mcp.authReady", { count: event.status.toolCount }), {
           variant: "success",
@@ -491,7 +513,9 @@ export function AgentMcpPage() {
   const renderRow = (server: McpServerRecord, level: AgentCapabilityLevel) => {
     const key = rowKey(level, server.id);
     const name = server.label || server.id;
-    const status = statusFor(statuses, server);
+    const shadowed =
+      level === "global" && projectServers.some((item) => item.id === server.id);
+    const status = statusFor(statuses, server, shadowed);
     const busy = rowBusy.isBusy(key);
     const testing = testingId === server.id;
     const authorizing = authorizingId === server.id;
@@ -621,6 +645,13 @@ export function AgentMcpPage() {
                   : t(`extensions.mcp.state.${status.state}`)}
               </span>
             ) : null}
+            {status?.skippedOverCap ? (
+              // Not a transport failure: the server may even be connected for
+              // another workspace. What failed is this project's admission.
+              <span className="agent-capability-badge is-status is-over-cap">
+                {t("settings.mcpSkippedOverCap")}
+              </span>
+            ) : null}
             {needsAuth ? (
               <span className="agent-capability-badge is-status is-failed">
                 {t("extensions.mcp.authRequired")}
@@ -723,6 +754,11 @@ export function AgentMcpPage() {
       />
     );
   }
+
+  const editingShadowed =
+    !!editor?.editing &&
+    editor.level === "global" &&
+    projectServers.some((item) => item.id === editor.editing?.id);
 
   return (
     <AgentCapabilityPage
@@ -837,7 +873,7 @@ export function AgentMcpPage() {
           setDraft={(draft) => setEditor((current) => (current ? { ...current, draft } : current))}
           editing={editor.editing}
           saving={saving}
-          status={editor.editing ? statusFor(statuses, editor.editing) : undefined}
+          status={editor.editing ? statusFor(statuses, editor.editing, editingShadowed) : undefined}
           testing={testingId === editor.editing?.id}
           projects={[]}
           currentProjectPath={editor.projectPath ?? selectedProjectPath}
