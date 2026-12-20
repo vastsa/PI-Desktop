@@ -623,12 +623,9 @@ async function inspectUi(state) {
     };
     const text = (node) => (node?.innerText || node?.textContent || "").replace(/\\s+/g, " ").trim();
     const label = (node) => (node?.getAttribute("aria-label") || text(node)).trim();
-    const modeButtons = [...document.querySelectorAll(".composer-shell button.mode-chip")]
+    const operatingModes = [...document.querySelectorAll(".composer-shell button.composer-mode-chip")]
       .filter(visible)
       .map((node) => ({ label: text(node), disabled: Boolean(node.disabled) }));
-    const operatingModes = modeButtons.filter((item) =>
-      ["Agent", "Plan", "智能体", "规划"].includes(item.label),
-    );
     const bar = document.querySelector('[data-testid="plan-approval-bar"]');
     const approvalMain = bar?.querySelector(".plan-approval-approve-main");
     const approvalMenu = document.querySelector(".plan-approval-menu.is-open");
@@ -656,6 +653,7 @@ async function inspectUi(state) {
       modeLabels: operatingModes.map((item) => item.label),
       modeControlCount: operatingModes.length,
       modeDisabled: mode ? mode.disabled : null,
+      writingPlan: visible(document.querySelector('[data-testid="plan-exit-writing"]')),
       topbarModeControlCount: document.querySelectorAll(".conversation-topbar button.mode-chip").length,
       permissionVisible: visible(permission),
       permissionDisabled: permission ? Boolean(permission.disabled) : null,
@@ -683,6 +681,7 @@ async function inspectUi(state) {
             approveLabel: approvalMain && visible(approvalMain) ? label(approvalMain) : null,
             approvalMenuVisible: approvalMenu ? visible(approvalMenu) : false,
             askMenuSelected: menuSelectedAsk,
+            canExitPlan: visible(bar.querySelector('[data-testid="plan-exit-keep-file"]')),
             actionButtonCount: bar.querySelectorAll(".plan-approval-actions button").length,
           }
         : null,
@@ -1112,16 +1111,14 @@ function assertNoLegacyUi(snapshot, scope = "shell") {
   assert(snapshot.inlineApprovalNoise.length === 0, `${scope} exposes forbidden inline approval content: ${jsonText(snapshot.inlineApprovalNoise)}`);
 }
 
-function assertShellStructure(snapshot, expectedMode, locale) {
-  const expectedLabel = locale === "zh-CN" ? "规划" : "Plan";
+function assertWritingPlanShell(snapshot, locale) {
+  const expectedLabel = locale === "zh-CN" ? "智能体" : "Agent";
   assert(snapshot.modeControlCount === 1, `expected one active-session mode control, got ${snapshot.modeControlCount}`);
   assert(snapshot.modeLabels[0] === expectedLabel, `expected Composer ${expectedLabel}, got ${jsonText(snapshot.modeLabels)}`);
   assert(snapshot.topbarModeControlCount === 0, "conversation topbar contains a duplicate operating-mode control");
   assert(snapshot.permissionVisible, "Composer permission control is missing");
   assert(snapshot.activeSessionId, "no active rendered session row");
-  if (expectedMode === "plan") {
-    assert(snapshot.modeLabels.includes(expectedLabel), `Plan shell label missing for ${locale}`);
-  }
+  assert(snapshot.writingPlan, `editable Plan task missing for ${locale}`);
 }
 
 function assertPendingUi(snapshot, locale, revision) {
@@ -1137,7 +1134,8 @@ function assertPendingUi(snapshot, locale, revision) {
     snapshot.bar.approveLabel?.includes(locale === "zh-CN" ? "每次询问" : "Ask"),
     `Ask is not the default approval action: ${snapshot.bar.approveLabel}`,
   );
-  assert(snapshot.bar.actionButtonCount === 3, `unexpected pending approval actions: ${snapshot.bar.actionButtonCount}`);
+  assert(snapshot.bar.canExitPlan && !snapshot.writingPlan, "pending task must offer exit only on the approval bar");
+  assert(snapshot.bar.actionButtonCount === 4, `unexpected pending approval actions: ${snapshot.bar.actionButtonCount}`);
   assert(snapshot.promptReadOnly === false && snapshot.promptAriaReadOnly !== "true", "pending Plan revision input is read-only");
   assert(snapshot.sendLabel === (locale === "zh-CN" ? "发送修改意见" : "Send revision request"), "pending Plan revision action missing");
   assert(snapshot.modelDisabled === true, "pending Plan model control is not gated");
@@ -1158,6 +1156,7 @@ function assertRejectedEditable(snapshot, locale) {
 
 function assertApprovedTerminal(snapshot, locale) {
   assert(snapshot.bar === null, `approved Plan approval surface remains visible: ${jsonText(snapshot.bar)}`);
+  assert(!snapshot.writingPlan, "approved session still offers to exit Plan writing");
   assert(snapshot.promptReadOnly === false && snapshot.promptAriaReadOnly !== "true", "approved session input is still read-only");
   assert(snapshot.modeLabels[0] === (locale === "zh-CN" ? "智能体" : "Agent"), `approved session did not switch to Agent: ${jsonText(snapshot.modeLabels)}`);
   assert(snapshot.modeDisabled === false, "approved session mode control remains gated");
@@ -1565,13 +1564,15 @@ async function runRevisionAcceptance(state) {
       authKind: "none", apiStyle: "chat_completions", baseUrl: `http://127.0.0.1:${server.address().port}/v1`, defaultModelId: model,
     }]);
     const { session } = await getPreloadResult(state, "sessionCreate", [{
-      title: "Revise a plan", mode: "plan", projectPath: state.workspace, providerId: provider.id, modelId: model,
+      title: "Revise a plan", mode: "agent", projectPath: state.workspace, providerId: provider.id, modelId: model,
     }]);
+    await getPreloadResult(state, "taskEnterPlan", [{ sessionId: session.id }]);
     await setLanguage(state, "pt-BR");
     await reloadRenderer(state);
     await selectSession(state, session.id);
     await submitComposerPrompt(state, "Plan installation and deployment.");
     const first = await waitFor(() => getPendingPlan(state, session.id), "first plan", state);
+    await verifyArtifact(state, first, firstPlan);
     await fillComposerPrompt(state, revision);
     await assertRevisionToolbarFits(state);
     assert((await getPendingPlan(state, session.id))?.id === first.id, "typing resolved the pending approval");
@@ -1581,16 +1582,20 @@ async function runRevisionAcceptance(state) {
       return plan?.title === revisedPlan.title && plan.id !== first.id ? plan : null;
     }, "revised plan", state);
     const detail = await getSession(state, session.id);
-    assert(detail.mode === "plan" && detail.permissionMode === session.permissionMode, "revision changed the session mode or permission");
-    assert(detail.planHistory?.some(({ proposal }) => proposal.id === first.id && proposal.status === "rejected" && !proposal.executionId),
-      "first plan was not rejected without execution");
+    assert(detail.baseMode === "agent" && detail.permissionMode === session.permissionMode, "revision changed the base mode or permission");
+    assert(detail.task?.kind === "plan" && detail.task.phase === "awaiting_approval", "revision lost the pending Plan task");
+    const original = detail.planHistory?.find(({ proposal }) => proposal.id === first.id);
+    assert(original?.proposal.status === "rejected" && !original.proposal.executionId && original.superseded,
+      "first plan was not superseded without execution");
+    assert(original.proposal.markdown === firstPlan.markdown && original.proposal.artifact.sha256 === first.artifact.sha256,
+      "revision changed the historical snapshot");
     assert(detail.messages.filter(message => message.role === "user" && message.content === revision).length === 1, "expected one revision message");
-    await verifyArtifact(state, first, firstPlan);
     await verifyArtifact(state, revised, revisedPlan);
-    assert(first.artifact.relativePath !== revised.artifact.relativePath, "revision reused the first artifact");
+    assert(first.artifact.relativePath === revised.artifact.relativePath && first.artifact.sha256 !== revised.artifact.sha256,
+      "revision did not update the Plan file in place");
     await clickSelector(state, ".plan-approval-reject", "dismiss second plan");
     await setLanguage(state, "zh-CN");
-    record("E2E-106-plan-revision", true, "same-session revision produced a second immutable plan awaiting explicit approval");
+    record("E2E-106-plan-revision", true, "revision preserved history and updated one Plan file awaiting explicit approval");
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
@@ -1609,6 +1614,8 @@ async function runAcceptance(state) {
 
   await connectRenderer(state);
   await waitForRendererReady(state);
+  await getPreloadResult(state, "taskEnterPlan", [{ sessionId: state.sessionId }]);
+  await reloadRenderer(state);
   await setViewport(state, 1280, 800);
   await selectSession(state, state.sessionId);
 
@@ -1640,10 +1647,10 @@ async function runAcceptance(state) {
   );
   state.otherSessionId = defaultAgent.id;
   const seededSession = await getSession(state, state.sessionId);
-  assert(seededSession?.mode === "plan", `seeded session is not Plan: ${jsonText(seededSession)}`);
+  assert(seededSession?.task?.kind === "plan" && seededSession.task.phase === "writing", `seeded session is not writing a Plan: ${jsonText(seededSession)}`);
 
   let snapshot = await inspectUi(state);
-  assertShellStructure(snapshot, "plan", snapshot.lang === "zh-CN" ? "zh-CN" : "en");
+  assertWritingPlanShell(snapshot, snapshot.lang === "zh-CN" ? "zh-CN" : "en");
   assertNoLegacyUi(snapshot, "initial shell");
 
   await setLanguage(state, "en");
@@ -1652,7 +1659,7 @@ async function runAcceptance(state) {
   await selectSession(state, state.sessionId);
   snapshot = await inspectUi(state);
   assert(snapshot.lang === "en", `English settings API did not reconcile to English: ${jsonText(snapshot)}`);
-  assertShellStructure(snapshot, "plan", "en");
+  assertWritingPlanShell(snapshot, "en");
   assert(snapshot.promptReadOnly === false, "idle Plan composer is not editable in English");
   assertNoLegacyUi(snapshot, "English idle shell");
 
@@ -1708,12 +1715,13 @@ async function runAcceptance(state) {
   await selectSession(state, state.sessionId);
   snapshot = await inspectUi(state);
   assert(snapshot.lang === "zh-CN", `zh-CN settings API did not reconcile: ${jsonText(snapshot)}`);
-  assertShellStructure(snapshot, "plan", "zh-CN");
-  assert(snapshot.modeLabels[0] === "规划", `zh-CN Plan shell label missing: ${jsonText(snapshot.modeLabels)}`);
-  assertReloadedTerminalAbsent(snapshot, "zh-CN", "rejected", "规划");
+  assertWritingPlanShell(snapshot, "zh-CN");
+  assertReloadedTerminalAbsent(snapshot, "zh-CN", "rejected", "智能体");
 
   const second = await submitPlan(state, state.sessionId, "second");
-  assert(second.artifactPath !== first.artifactPath, "resubmission reused the first Plan artifact path");
+  assert(second.proposalId !== first.proposalId, "resubmission reused the rejected approval");
+  assert(second.artifactPath === first.artifactPath && second.artifactSha256 !== first.artifactSha256,
+    "resubmission did not replace the Plan file contents in place");
   await reloadRenderer(state);
   await assertPlanProbeIdentityAt(state, "identity after second pending renderer reload");
   await selectSession(state, state.sessionId);
@@ -1766,7 +1774,7 @@ async function runAcceptance(state) {
   record(
     "E2E-106-renderer",
     true,
-    `rejected first checkpoint, editable planning, distinct second artifact, and Ask approval completed (${first.artifactPath} -> ${second.artifactPath})`,
+    `rejected first checkpoint, editable planning, in-place revision, and Ask approval completed (${first.artifactPath})`,
   );
   record(
     "E2E-117-zh-CN",

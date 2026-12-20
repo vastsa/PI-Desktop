@@ -153,7 +153,7 @@ the permission runtime.
 ## 9. Plan and legacy Goal approval card
 
 Only Plan creates new proposals. After `SubmitPlan(...)`, host-core preserves
-the exact Markdown bytes in a new immutable `.pi/plan/*.md` artifact. The
+the exact Markdown snapshot and updates the task's `.pi/plan/*.md` file. The
 originating session shows a proposal card, not a generic tool permission.
 Existing Goal approvals can still refer to `.pi/goal/*.md`; new Goal input
 starts a staged run without `SubmitGoal` or a proposal. The card sits in the
@@ -169,9 +169,11 @@ approval validity/deadline. It offers only:
   `inherit` through the global permission default and falling back to Ask.
   Device-wide approval history is ignored. Clicking the main button preserves
   that effective permission; choosing a mode from the menu explicitly changes
-  the Session's execution permission when approval succeeds.
+  the Session's execution permission when approval succeeds. If the file has
+  changed on disk, approval requires explicit confirmation of the latest file.
 - **Reject**, which stops the run and leaves the contract state active; a later
-  turn must submit a new complete snapshot/artifact
+  turn must submit a new complete snapshot for approval.
+- **Exit Plan and keep the file**, which releases the task slot without execution.
 
 For a pending local Plan, the existing chat input accepts revision instructions.
 Typing preserves the pending approval. Send revision request (or the configured
@@ -215,7 +217,7 @@ after a full Host/app restart.
    inline Markdown/hash/byte-size, or revision/feedback action is rendered
 8. reject, expiry, abort, crash, stale response, and persistence failure close
    a pending Plan or legacy Goal approval without granting execution; a
-   later Plan prompt may revise and submit a new immutable artifact
+   later Plan prompt may revise the same file and submit a new approval snapshot
 9. host restart interrupts pending/queued/running work without replay or stale
    action and keeps already-approved interrupted sessions in Agent; no terminal
    card restoration is required after restart

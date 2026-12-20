@@ -191,8 +191,8 @@ onto it when exactly one removed root is missing on disk and owns chats, tasks,
 or memory and the replacement's project owns none; the stored group id is kept.
 Otherwise, and for removed roots that still exist, multi-root detachment keeps
 the existing standalone-project behavior.
-5. **Plan/Goal checkpoints are immutable host artifacts** with recorded path,
-   hash, and size; the existing approval row also carries execution fields.
+5. **Plan history is separate from the mutable workspace file.** Each approval
+   row stores its snapshot, path, hash, size, and execution fields.
    Startup interruption is the process-epoch fence and no work is replayed.
 
 ### Delegation settlement snapshots
@@ -1035,9 +1035,9 @@ ceiling. A ceiling that cannot be recorded ends the new turn with
 
 ### 4.6a plan_approvals — immutable checkpoint and execution fields (schema v11)
 
-The host writes each submitted Markdown snapshot to a new unique file under the
-proposal kind's directory: `<workspaceRoot>/.pi/plan/` for a plan and
-`<workspaceRoot>/.pi/goal/` for a goal. The existing `plan_approvals` row stores
+The host writes a Plan task's Markdown to `<workspaceRoot>/.pi/plan/`.
+Legacy Goal records can refer to `<workspaceRoot>/.pi/goal/`.
+The existing `plan_approvals` row stores
 the kind, the structured title/question, artifact metadata, and post-approval
 execution descriptor. The file path is relative to the session workspace and
 always has the form `.pi/<kind>/<unique-name>.md`. One table serves both kinds
@@ -1091,11 +1091,11 @@ CREATE INDEX idx_plan_approvals_execution_id
 
 `plan_json` is the exact Markdown snapshot kept for the approval/execution
 record; it is not a canonical wrapper. `title` and `question` are separate
-structured fields. Each artifact file is immutable and unique, so a later
-Plan submission creates a new snapshot/approval row and never replaces an
-earlier file. Goal rows here are legacy records, not the current staged runs.
-Hash and byte size authenticate the file before approval, but the
-approval UI may simply open the relative path.
+structured fields. Revising the same Plan overwrites its workspace file but
+creates a new approval row without changing the rejected snapshot or its hash.
+Goal rows here are legacy records, not the current staged runs. Approval checks
+the file against the pending snapshot; a changed file requires explicit
+confirmation of its current hash before execution.
 
 Approval changes `status` to `approved`, sets `execution_id` and
 `execution_state = 'queued'`, updates `sessions.mode` to `agent`, and stores
@@ -1747,8 +1747,8 @@ is the source of truth, the index is derived and self-healing.
 | context checkpoint (`session.appendCompaction`) | append typed checkpoint line after its referenced message boundary | — (checkpoint is not searchable transcript content) |
 | tool succeeded (Write/Edit) | — | upsert `artifacts` + `audit_log` row, same tx as result persistence |
 | turn terminal via `session.endTurn` | `completed`/`error`: remove the in-flight checkpoint only when its id is already indexed; otherwise leave it for the outbox or boot (D327). `recoverInflight`: append the leftover as `complete` when the turn is `completed`, otherwise as `aborted`, when its final row never landed | update `turns`; for completed/error insert one notification and prune to 200 in the same tx; aborted inserts none; a promoted checkpoint gets an index row under the turn |
-| plan/goal submission | host writes the exact Markdown bytes to a new unique `<workspaceRoot>/.pi/<kind>/*.md` file | insert one `plan_approvals(pending)` row with the kind, structured title/question, artifact path/hash/size, and expiry before emitting the approval request |
-| plan/goal approval | verify the immutable artifact path/hash/size | atomically resolve `plan_approvals`, update `sessions.mode` and explicit `permission_mode`, and set `execution_state = 'queued'`; reject/expiry stay in the contract mode |
+| Plan submission | host writes exact Markdown bytes to the task's `.pi/plan/*.md` file, reusing it on revision | insert one `plan_approvals(pending)` row with the snapshot, kind, structured title/question, artifact path/hash/size, and expiry before emitting the approval request |
+| Plan approval | verify the file path/hash/size and require confirmation of any changed content | atomically resolve `plan_approvals`, update `sessions.mode` and explicit `permission_mode`, and set `execution_state = 'queued'`; reject/expiry stay in the contract mode |
 | transcript truncate / retry / edit (`session.truncateFrom`) | host-owned suffix cut: abort leftover running turn, archive discarded regenerate tail, atomic prefix rewrite (temp + rename); preserve only a checkpoint whose boundary remains | single tx via `replace_messages`: delete index rows, bulk reinsert carrying each surviving message's owning `turn_id`, reset `last_seq`; drop inflight checkpoint |
 | message delete / unanswered smart Stop (`session.replaceMessages`) | atomic transcript rewrite (temp + rename); preserve only a checkpoint whose boundary remains | single tx: delete index rows, bulk reinsert carrying each surviving message's owning `turn_id`, reset `last_seq`; smart Stop keeps its structured composer snapshot only in renderer memory |
 
@@ -2158,7 +2158,8 @@ columns for anything the host filters, joins, sums, or indexes.
     defaulting to `plan`, and malformed app settings/scheduled config,
     invalid modes, or invalid default shells fail closed with the pre-migration
     schema intact
-17. SubmitPlan writes exact Markdown bytes to a unique `.pi/plan/*.md` file.
+17. SubmitPlan writes exact Markdown bytes to one `.pi/plan/*.md` file per
+    Plan task; revisions retain earlier snapshots in separate approval rows.
     Both new Plan and historical `.pi/goal/*.md` artifacts are recorded
     with SHA-256 and size; title/question stay structured and renderer reload
     retains only the pending row and original absolute deadline

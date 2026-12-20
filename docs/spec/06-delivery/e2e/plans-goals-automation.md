@@ -232,7 +232,7 @@ being fetched on every subsequent poll.
 - **Status**: Automated by `scripts/e2e-plan.mjs` and the runtime Plan transition
   tests with a scripted provider boundary.
 
-## E2E-106: SubmitPlan rejects into editable planning and resubmits a new artifact
+## E2E-106: SubmitPlan rejects into editable planning and revises the same file
 
 - **Preconditions**: A project-bound session starts in Agent with Auto permission,
   then enters Plan with a provider;
@@ -243,10 +243,10 @@ being fetched on every subsequent poll.
   `plan_approvals` row. 3) Inspect the card's title and artifact opener; confirm
   the opener uses the bundled file view when it is launchable and the host
   file tab otherwise (D452), and that the question/description,
-  validity/deadline, and status are absent with only Approve and Reject
-  offered. 4) Verify the main approval button defaults to Auto even if an older
-  device-wide preference was Ask. 5) Reject the
-  proposal. 6) Confirm durable mode is Plan, live state is editable `planning`,
+  validity/deadline, and status are absent. Check Approve, Reject, and Exit
+  Plan while keeping the file. 4) Verify the main approval button defaults to
+  Auto even if an older device-wide preference was Ask. 5) Reject the
+  proposal. 6) Confirm the Plan task is `writing`, live state is editable `planning`,
   the approval gate is cleared, and a later prompt is accepted. 7) Let the
   Agent revise and call `SubmitPlan` once in that new turn with a complete
   snapshot. 8) Approve the second proposal using the main Auto button.
@@ -266,17 +266,18 @@ being fetched on every subsequent poll.
   permission, ignoring legacy device-wide approval history. Main-button
   approval preserves Auto across Plan → Agent; an explicit menu choice changes
   the execution permission. Reject sends no mode and preserves it.
-  Rejection is terminal for the first row, leaves durable mode Plan, and returns
-  live state to editable planning. The later prompt/resubmission creates a
-  second complete Markdown snapshot and a different `.pi/plan/*.md` artifact.
+  Rejection is terminal for the first row and returns the task to editable
+  planning without changing Agent/PTC. Resubmission creates a distinct approval
+  with a complete snapshot and updates the same `.pi/plan/*.md` file in place.
   Also exercise that sequence by typing a revision in the pending Plan composer
   and sending it. With a long localized action label, verify the toolbar keeps
   its controls on one line at 450–768 px and the compact send button retains
   its accessible name. Typing leaves the first proposal pending. Sending rejects it
   and delivers the revision once to the same Plan session. The revised proposal
-  awaits approval with the Session's original permission. The first artifact
-  retains its original bytes. Approving the second proposal with
-  the Session's Auto mode still changes the same Agent to Agent and queues execution.
+  awaits approval with the Session's original permission. The first history
+  card is rejected and superseded, retaining the original Markdown and hash.
+  Only one file remains, with the new bytes and hash. Approving the second
+  proposal with Auto preserves the base mode and queues execution.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `03-runtime/02-agent-runtime.md`, `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, `04-ux/03-permission-ux.md`,
@@ -396,26 +397,22 @@ being fetched on every subsequent poll.
   controls in English. 2) Enter Plan and inspect planning/approval/queue/
   terminal states while the renderer remains alive. 3) Approve and reject a
   proposal, confirming that the approval surface disappears after host
-  confirmation. 4) Inspect the Commands section and confirm it contains exactly
-  `builtin.session.new`, `builtin.agent.compact`, `builtin.session.fast` and the
-  four `builtin.mode.*` commands, with `/new`, `/compact`, `/fast`, `/agent-mode`,
-  `/ptc-mode`, `/plan-mode` and `/goal-mode` in the builtin `/` group. Confirm the removed
-  command IDs and `newChat` / `openProject` / `openSettings` dispatch aliases are
-  absent. Use `/ptc-mode`, `/plan-mode` and `/agent-mode` to switch the active
-  idle session, confirming the Composer chip changes immediately. Type a prompt
-  after each alias in the same draft and send it; confirm the mode changes and
-  the prompt remains as a visible user turn. Send an alias alone and confirm it
-  remains a local mode switch without creating an empty transcript turn. If
-  prompt dispatch fails, confirm the complete draft remains editable. 5) Reload
+  confirmation. 4) Check that `/` lists `/plan` and `/goal` as tasks before
+  `/new`, `/compact`, and `/fast`, without legacy mode-switch commands. Select
+  a task via `+` or `/`, confirm its leading chip leaves Agent/PTC unchanged,
+  and verify that only the prompt reaches the model. A chip alone cannot be
+  sent. If dispatch fails, the complete draft remains editable. 5) Reload
   after a terminal proposal and inspect the session while asserting that
   Electron Main and Host process identities did not change. 6) Repeat in
   zh-CN. 7) Search visible commands for the removed Chat mode and
   request-changes controls. Host/app restart recovery is exercised separately
   by E2E-108 and E2E-109.
-- **Expected**: Agent is the default; the left-of-input Composer chip is the
-  sole active-session Agent/PTC/Plan/Goal control. Plan approval shows the title,
+- **Expected**: Agent is the default. The Composer base-mode control shows
+  Agent or PTC independently of the task. Rejected Plans restore the writing
+  exit action, including after reload. Plan approval shows the title,
   artifact opener, Ask/Accept edits/Auto initialized from the owning session,
-  and approve/reject only. New Goal runs show run controls instead. Verify the
+  and approve, reject, and exit-with-file actions. New Goal runs show run
+  controls instead. Verify the
   shell catalog/fallback status and localized failed-closed states. No
   Chat mode, `/chat-mode`, request-changes action, inline Markdown/hash/size
   requirement, or stale actionable queue is exposed; terminal checkpoint
@@ -693,7 +690,8 @@ preload, API normalization, store events, ToolRow, and Markdown renderer.
 3. Complete execution, submit/reject a revision, and read both newest/older
    pages: retain both exact bodies and statuses, mark only the older Plan
    superseded, and leave unrelated sessions/Goal untouched.
-4. Submit/reject Goal and check localized Chinese status.
+4. Load a historical rejected `SubmitGoal` fixture after host restart. Check
+   its Chinese status and artifact action without activating a new Goal approval.
 5. Continue chat, append a compaction checkpoint, restart host and renderer:
    both versions remain readable; no historical card has approval controls.
 
@@ -866,8 +864,9 @@ not a claim of installed-client or live-provider acceptance.
 Run `pnpm test:e2e:plan-artifact-reopen` in an isolated Desktop profile. Seed a
 real host-owned artifact, click the production history card and assert the
 bundled File Manager displays its body. Close the inner document and click the
-same card again; select another document and click again. Both must display
-the plan. Extended coverage edits a draft, repeats the click and switches
+same card again; open the Explorer tab, select another document and click the
+card again. Both must display the plan. Extended coverage edits a draft,
+repeats the click and switches
 A-to-B-to-A without replaying the consumed command. Disk contents stay intact.
 `scripts/e2e-plan-artifact-reopen.mjs` proves document content; the existing
 plan-history fixture proves renderer routing and fallback only. Request/store

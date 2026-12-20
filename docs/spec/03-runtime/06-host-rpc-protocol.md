@@ -1141,8 +1141,11 @@ type ToolsExecuteResult = {
 ### 5.1 Plan and Goal submission and approval contracts
 
 `SubmitPlan` is a host transition before generic tool execution. The host
-preserves exact Markdown bytes in a new unique artifact before publishing the
-proposal. The `goal` kind remains readable for legacy rows; `SubmitGoal` is
+publishes a new proposal only after writing the exact Markdown bytes to the
+Plan task's file. Revisions reuse its path, not its proposal identity. If the
+file changed before approval, `PLAN_FILE_MODIFIED` leaves the proposal pending
+until the user confirms the current file hash or rejects the proposal.
+The `goal` kind remains readable for legacy rows; `SubmitGoal` is
 not offered and the Host rejects new Goal proposals.
 
 ```ts
@@ -1234,6 +1237,7 @@ type PlanResolveRequest =
   | (PlanResolveIdentity & {
       action: "approve";
       targetPermissionMode: GlobalPermissionMode;
+      acknowledgeModifiedSha256?: string;
     })
   | (PlanResolveIdentity & { action: "reject" });
 
