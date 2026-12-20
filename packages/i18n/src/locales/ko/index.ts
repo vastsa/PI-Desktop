@@ -487,6 +487,7 @@ export const ko = {
     removeQueuedPrompt: "대기 중인 메시지 제거",
     sendNow: "지금 보내기",
     sendNowPending: "전송 대기 중",
+    sendNowUncertain: "다시 보내기 전 확인",
     queuedPromptStopFailed: "현재 작업을 중지하지 못했습니다. 이 메시지는 아직 대기 중이며 취소할 수 있습니다.",
     queuedPromptAlreadyStarted: "이 메시지는 이미 실행 중입니다. 중지 버튼을 사용하세요.",
     moveQueuedPromptUp: "위로",
