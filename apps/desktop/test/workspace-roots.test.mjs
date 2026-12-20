@@ -79,6 +79,26 @@ test("any folder of the group resolves to the same group", () => {
   assert.equal(workspaceRootsFor("c:\\WORK\\Beta").projectId, "grp-1");
 });
 
+test("extended and offline UNC roots retain the registered path and one primary", () => {
+  resetTo([{ ...group, primaryPath: "//?/UNC/NAS/Repo/", roots: [
+    { path: "\\\\NAS\\Repo", name: "Repo", position: 0 },
+    { path: "//?/D:/Work", name: "Work", position: 1 },
+  ] }]);
+  const payload = workspaceRootsFor("\\\\?\\UNC\\nas\\repo");
+  assert.equal(payload.projectId, group.id);
+  assert.deepEqual(payload.roots?.map(root => root.primary), [true, false]);
+  assert.deepEqual(projectFolderPaths("D:/Work/"), ["\\\\NAS\\Repo", "//?/D:/Work"]);
+});
+
+test("exact spelling wins and ambiguous Windows aliases do not guess a group", () => {
+  const single = (path) => ({ ...group, id: path, primaryPath: path, roots: [{ path, name: path, position: 0 }] });
+  resetTo(["C:/Code", "C:/code", "/work/Repo", "remote-project:ID"].map(single));
+  assert.equal(workspaceRootsFor("//?/C:/code").projectId, "C:/code");
+  assert.deepEqual(workspaceRootsFor("c:/CODE"), {});
+  assert.deepEqual(workspaceRootsFor("/work/repo"), {});
+  assert.deepEqual(workspaceRootsFor("remote-project:id"), {});
+});
+
 test("an ungrouped or unknown workspace stays the pre-group payload", () => {
   resetTo([group]);
   assert.deepEqual(workspaceRootsFor("D:\\elsewhere"), {});

@@ -2480,6 +2480,17 @@ are withdrawn with ADR 0165.
   `apps/desktop/test/git-clone.test.mjs`); full UI scenario Draft (run only in a
   capable environment when this surface changes)
 
+## Project root spelling and LAN admission
+
+- Open a group whose primary is `//?/UNC/NAS/Repo` and whose registered roots
+  use ordinary UNC and extended drive spellings. Inspect the plugin workspace,
+  edit the primary, and open an archived session from a paired browser.
+- Expect one primary, original paths in order, and a denied send until restore.
+  An ambiguous drive-letter case variant must not select another group.
+- Run `node --test apps/desktop/test/{workspace-roots,sidebar-session-groups,lan-webui-archive-admission,lan-webui-organization}.test.mjs`,
+  `pnpm test:e2e:project-edit` and `pnpm test:e2e:lan-webui`. Repeat on a Windows
+  host with a real UNC share, a disconnected drive, and case-sensitive siblings.
+
 ## E2E-261: Creating from a closed project folder reopens its group
 
 - **Preconditions**: A durable project group exists for a local folder and is

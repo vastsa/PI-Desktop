@@ -57,8 +57,13 @@ test("strips Windows extended-length path prefix", () => {
   // Drive-root path (trailing slash preserved as single slash)
   assert.equal(normalizeProjectPath("//?/C:/"), "C:/");
   assert.equal(normalizeProjectPath("\\\\?\\C:\\"), "C:/");
-  // Non-drive UNC paths are left intact (stripped of leading slashes by the normalize logic)
-  assert.equal(normalizeProjectPath("//?/UNC/server/share"), "//?/UNC/server/share");
+  assert.equal(normalizeProjectPath("//?/UNC/server/share"), "//server/share");
+  assert.equal(normalizeProjectPath("\\\\?\\unc\\Server\\Share\\"), "//Server/Share");
+  assert.equal(normalizeProjectPath("//?/Volume{test}/"), "//?/Volume{test}");
+  assert.equal(normalizeProjectPath("C:////"), "C:/");
+  assert.equal(normalizeProjectPath("/"), "/");
+  assert.equal(normalizeProjectPath("remote-project:Mixed"), "remote-project:Mixed");
+  assert.equal(sessionMatchesProject(session({ projectPath: "//?/UNC/nas/repo" }), "\\\\nas\\repo"), true);
 });
 
 test("treats blank project paths as temporary", () => {

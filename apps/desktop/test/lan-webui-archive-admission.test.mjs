@@ -24,6 +24,18 @@ async function setup(t) {
   return { ...fake, phone, bridge, projectRevision, sessionIn };
 }
 
+test("extended UNC sessions obey the registered folder's archive gate", async (t) => {
+  const { groups, sessions, meta, phone, sessionIn, turns } = await setup(t);
+  groups[0].primaryPath = "//?/UNC/NAS/Repo";
+  groups[0].roots[0].path = "\\\\NAS\\Repo";
+  sessions[0].projectPath = "\\\\?\\UNC\\NAS\\Repo\\";
+  meta.projectMeta["//NAS/Repo"] = { archived: true };
+  assert.equal((await sessionIn("g-a", "s-a1")).projectArchived, true);
+  assert.deepEqual(await phone.request("POST", "/v1/sessions/s-a1/turns", { text: "blocked" }),
+    { status: 409, body: { code: "ARCHIVED" } });
+  assert.equal(turns.length, 0);
+});
+
 test("an archived project keeps history readable but accepts no send or queue until restored", async (t) => {
   const { phone, turns, meta, projectRevision, sessionIn } = await setup(t);
   // A tab opened before the archive, and a child archived on its own.

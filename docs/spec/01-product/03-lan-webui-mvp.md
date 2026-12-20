@@ -246,6 +246,9 @@ client file IDs are accepted. See [LAN attachments](../../adr/lan-webui-attachme
 **Organization ownership.** Pins, archives and display names stay in the
 existing Desktop sidebar record ([ADR 0016](../../adr/0016-sidebar-organization-and-multi-project-tabs.md));
 logical groups keep their [host-owned identities](../../adr/0249-chatgpt-style-logical-project-groups.md).
+LAN and Desktop use the same case-preserving normalized keys for project
+metadata, including ordinary and extended UNC paths. Host catalog membership
+and archive admission do not infer access from a case-only match.
 A browser edit is written to that record by Electron Main and kept pending until
 the open Desktop renderer acknowledges it, so an older sidebar snapshot cannot
 overwrite it. Session and group renames go through the existing host calls.
