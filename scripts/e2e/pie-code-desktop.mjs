@@ -149,29 +149,40 @@ export async function launchPieCodeDesktop({
     );
 
     async function forceStop() {
-      if (
-        child.exitCode === null &&
-        child.signalCode === null &&
-        !exitResult
-      ) {
-        child.kill("SIGTERM");
-        await Promise.race([
-          exitPromise,
-          delay(5_000, undefined, { ref: false }),
-        ]);
+      try {
+        if (
+          child.exitCode === null &&
+          child.signalCode === null &&
+          !exitResult
+        ) {
+          child.kill("SIGTERM");
+          await Promise.race([
+            exitPromise,
+            delay(5_000, undefined, { ref: false }),
+          ]);
+        }
+        if (
+          child.exitCode === null &&
+          child.signalCode === null &&
+          !exitResult
+        ) {
+          child.kill("SIGKILL");
+          await Promise.race([
+            exitPromise,
+            delay(5_000, undefined, { ref: false }).then(() => {
+              throw new Error(
+                `Pie Code did not exit after forced cleanup:\n${output.slice(-4000)}`,
+              );
+            }),
+          ]);
+        }
+      } finally {
+        socket.close();
       }
-      if (
-        child.exitCode === null &&
-        child.signalCode === null &&
-        !exitResult
-      ) {
-        child.kill("SIGKILL");
-        await exitPromise;
-      }
-      socket.close();
     }
 
     async function quit() {
+      let primaryError;
       try {
         if (exitResult) {
           assertCleanExit(exitResult, output);
@@ -209,8 +220,22 @@ export async function launchPieCodeDesktop({
         ]);
         assertCleanExit(result, output);
         return result;
+      } catch (error) {
+        primaryError = error;
+        throw error;
       } finally {
-        socket.close();
+        try {
+          socket.close();
+          if (!exitResult) await forceStop();
+        } catch (cleanupError) {
+          if (primaryError instanceof Error) {
+            if (primaryError.cause === undefined) {
+              primaryError.cause = cleanupError;
+            }
+          } else {
+            throw cleanupError;
+          }
+        }
       }
     }
 
