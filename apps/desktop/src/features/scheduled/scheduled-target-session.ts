@@ -25,9 +25,10 @@ export function sessionMatchesWorkspace(
 export function targetSessionCandidates(
   sessions: readonly SessionSummary[],
   workspacePath?: string | null,
+  mode: string = "agent",
 ): SessionSummary[] {
   return sessions
-    .filter((session) => !session.scheduledRun && sessionMatchesWorkspace(session, workspacePath))
+    .filter((session) => !session.scheduledRun && (!session.mode || session.mode === mode) && sessionMatchesWorkspace(session, workspacePath))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 }
 

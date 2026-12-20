@@ -46,7 +46,7 @@ export function registerScheduledIpc({
     return executeScheduledTask({
       host, id, automatic, runs: scheduledRunsBySession,
       isCurrent: () => !isQuitting() && getHost() === host,
-      prompt: (sessionId, content) => invoke(IPC.invoke.agentPrompt, [{ sessionId, content }]),
+      prompt: (sessionId, content, permissionMode) => invoke(IPC.invoke.agentPrompt, [{ sessionId, content, ...(permissionMode === "ask" || permissionMode === "accept-edits" || permissionMode === "auto" ? { permissionMode } : {}) }]),
     });
   });
   const handle = (channel: string, fn: (...args: any[]) => Promise<any>) => {

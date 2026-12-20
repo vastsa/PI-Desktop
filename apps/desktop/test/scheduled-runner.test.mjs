@@ -255,3 +255,18 @@ test("busy target records one failure after retries are exhausted", async () => 
   );
   assert.equal(calls.filter(([method]) => method === "scheduled.finishRun").length, 1);
 });
+
+test("dispatch forwards the task permission mode as a per-turn ceiling", async () => {
+  const host = {
+    async call() {
+      return { sessionId: "session", runId: "run", prompt: "Inspect", task: { permissionMode: "ask" } };
+    },
+  };
+  await executeScheduledTask({
+    host, id: "task", automatic: true, runs: new Map(), isCurrent: () => true,
+    prompt: async (_sessionId, _content, permissionMode) => {
+      assert.equal(permissionMode, "ask");
+      return { accepted: true, turnId: "turn-1" };
+    },
+  });
+});

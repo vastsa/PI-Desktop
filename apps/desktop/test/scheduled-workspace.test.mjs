@@ -638,11 +638,16 @@ test("target session candidates filter by workspace, drop automation transcripts
   await withVite(async (server) => {
     const helper = await server.ssrLoadModule("/src/features/scheduled/scheduled-target-session.ts");
     const sessions = [
-      { id: "older", title: "Older chat", projectPath: "/Users/dev/project", updatedAt: "2026-01-01T10:00:00Z", scheduledRun: false },
-      { id: "newer", title: "Active chat", projectPath: "/Users/dev/project/", updatedAt: "2026-01-02T10:00:00Z", scheduledRun: false },
-      { id: "other-ws", title: "Other project", projectPath: "/Users/dev/other", updatedAt: "2026-01-03T10:00:00Z", scheduledRun: false },
-      { id: "sched", title: "Scheduler owned", projectPath: "/Users/dev/project", updatedAt: "2026-01-04T10:00:00Z", scheduledRun: true },
+      { id: "older", title: "Older chat", mode: "agent", projectPath: "/Users/dev/project", updatedAt: "2026-01-01T10:00:00Z", scheduledRun: false },
+      { id: "newer", title: "Active chat", mode: "agent", projectPath: "/Users/dev/project/", updatedAt: "2026-01-02T10:00:00Z", scheduledRun: false },
+      { id: "plan-chat", title: "Plan chat", mode: "plan", projectPath: "/Users/dev/project", updatedAt: "2026-01-05T10:00:00Z", scheduledRun: false },
+      { id: "other-ws", title: "Other project", mode: "agent", projectPath: "/Users/dev/other", updatedAt: "2026-01-03T10:00:00Z", scheduledRun: false },
+      { id: "sched", title: "Scheduler owned", mode: "agent", projectPath: "/Users/dev/project", updatedAt: "2026-01-04T10:00:00Z", scheduledRun: true },
     ];
+    assert.deepEqual(
+      helper.targetSessionCandidates(sessions, "/Users/dev/project", "plan").map((s) => s.id),
+      ["plan-chat"],
+    );
     assert.deepEqual(
       helper.targetSessionCandidates(sessions, "/Users/dev/project").map((s) => s.id),
       ["newer", "older"],

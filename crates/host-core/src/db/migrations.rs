@@ -65,9 +65,8 @@ impl Database {
             |row| row.get(0),
         )?;
         if !has_owns_session {
-            let _ = self
-                .conn
-                .execute_batch("ALTER TABLE task_runs ADD COLUMN owns_session INTEGER");
+            self.conn
+                .execute_batch("ALTER TABLE task_runs ADD COLUMN owns_session INTEGER")?;
         }
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(

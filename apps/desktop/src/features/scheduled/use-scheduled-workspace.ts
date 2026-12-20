@@ -131,6 +131,8 @@ export function useScheduledWorkspace(
               setSessionsLoaded(true);
             }).catch(() => {
               // Non-fatal: task list and run history stay usable even if session list fails.
+              // Still mark loaded so the detail view stops showing "loading".
+              if (current()) setSessionsLoaded(true);
             }),
           ]
         : []),

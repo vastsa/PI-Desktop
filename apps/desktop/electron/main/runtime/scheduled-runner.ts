@@ -1,5 +1,5 @@
 type Host = { call<T>(method: string, params?: Record<string, unknown>): Promise<T> };
-export type ScheduledLaunch = { sessionId: string; prompt: string; runId: string };
+export type ScheduledLaunch = { sessionId: string; prompt: string; runId: string; task?: { permissionMode?: string } };
 
 /**
  * Scheduled runs keyed by session, then by turn. A session may host several
@@ -76,7 +76,7 @@ export async function executeScheduledTask(options: {
   id: string;
   automatic: boolean;
   runs: ScheduledRunsBySession;
-  prompt: (sessionId: string, content: string) => Promise<unknown>;
+  prompt: (sessionId: string, content: string, permissionMode: string | undefined) => Promise<unknown>;
   /** Delay between AGENT_BUSY retries; injectable for tests. */
   busyDelayMs?: number;
   maxBusyAttempts?: number;
@@ -92,7 +92,7 @@ export async function executeScheduledTask(options: {
     let attempts = 0;
     for (;;) {
       try {
-        const result = await prompt(launch.sessionId, launch.prompt);
+        const result = await prompt(launch.sessionId, launch.prompt, launch.task?.permissionMode);
         // Record only after the prompt accepted, keyed by the turn it
         // created, so concurrent runs on one session never overwrite each
         // other and a failed dispatch leaves no stale entry behind.

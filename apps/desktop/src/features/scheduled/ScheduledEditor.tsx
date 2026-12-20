@@ -78,7 +78,7 @@ export function ScheduledEditor({
   );
   const [targetSessionId, setTargetSessionId] = useState<string>(task?.targetSessionId ?? "");
   const targetSessionOptions = useMemo(() => {
-    const candidates = targetSessionCandidates(sessions, workspacePath);
+    const candidates = targetSessionCandidates(sessions, workspacePath, task?.mode ?? "agent");
     const options: Array<{ id: string; label: string }> = [
       { id: "", label: t("scheduled.targetSessionAuto") },
     ];
@@ -92,7 +92,7 @@ export function ScheduledEditor({
       });
     }
     return options;
-  }, [sessions, targetSessionId, workspacePath, t]);
+  }, [sessions, targetSessionId, workspacePath, task?.mode, t]);
 
   // An interval is one number plus the unit it reads in. The stored value is
   // always minutes, which is what the host arms and what the rail reports.
