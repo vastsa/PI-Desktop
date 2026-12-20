@@ -2898,6 +2898,10 @@ pub(crate) async fn handle_request(
             let st = state.lock().await;
             session_restore::history_page(&st.db, &params)
         }
+        "session.containsMessage" => {
+            let st = state.lock().await;
+            session_restore::contains_message(&st.db, &params)
+        }
         "todos.get" => {
             let session_id = params
                 .get("sessionId")
@@ -3499,6 +3503,20 @@ pub(crate) async fn handle_request(
             let moved = turn_queue::reorder(&st.db, id, direction)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "moved": moved }))
+        }
+        "session.queueSteerAttempt" => {
+            let id = params
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+            let attempted = params
+                .get("attempted")
+                .and_then(|v| v.as_bool())
+                .ok_or_else(|| rpc_err(1002, "attempted required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let updated = turn_queue::set_steer_attempted(&st.db, id, attempted)
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            Ok(json!({ "updated": updated }))
         }
 
         "notification.list" => {

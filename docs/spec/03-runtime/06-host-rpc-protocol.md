@@ -199,14 +199,18 @@ Rules:
    advertises `"a2a"`. A v10 host or client is rejected before the UI becomes
    interactive, so a mixed pair cannot call a missing domain.
 
-Protocol v11 is paired with host-core storage schema v23. Schema v12 had added
-the A2A tables (`a2a_tasks`, `a2a_messages`, `a2a_artifacts`,
+Protocol v11 originally shipped with host-core storage schema v23. Since then,
+schema v12 added the A2A tables (`a2a_tasks`, `a2a_messages`, `a2a_artifacts`,
 `a2a_push_configs`) via `migrate_v11_to_v12`; `migrate_v12_to_v13` drops those
 tables, and v14 adds the plugin-session ownership sidecar and soft-delete
 column. Schema v15 adds the Host-owned turn queue, and schema v16 adds the
 session collaboration ledger and its turn-queue binding. Schema v23 adds
 `sessions.title_source` to preserve default, manual, and plugin-generated title
-ownership. A fresh database
+ownership. Schema v41 adds `turn_queue.steer_attempted` and
+`turn_queue.steering_message_id`: promotion mints a UUID steering transcript id
+independent of the queue row id, and recovery restores pre-v41 or steering
+attempts as uncertain for manual confirmation; rows that never entered steering
+keep their queue position for boundary delivery. A fresh database
 creates neither A2A tables nor unowned plugin-session rows. The schema version is an
 internal persistence invariant, not an additional JSON-RPC field; the
 checkpoint architecture remains host-owned.
@@ -386,6 +390,10 @@ to later refresh and inference; the vendor picker does not collect them.
   contains the latest matching Task tool-call projection from the same canonical
   transcript. It is capped separately and does not widen the window or alter its
   cursors. Ordinary and uncapped reads omit this navigation-only field.
+- `session.containsMessage({ id, messageId }) -> { contains }` — exact
+  transcript message-id lookup through the indexed message identities,
+  independent of history page boundaries. A missing session returns
+  `{ contains: false }`; missing or empty arguments are `INVALID_PARAMS`.
 - `session.delete` — for an isolated session, also removes its worktree and
   branch (discarding unmerged work)
 - `session.getScratchPath` — the session's scratch directory (D114), created
@@ -530,14 +538,18 @@ to later refresh and inference; the vendor picker does not collect them.
   queue preview or caller-supplied replacement. Ordinary turns have no
   `sessionMessage` payload.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
-  `session.queuePrioritize` / `session.queueReorder` — the Host-owned turn queue
-  (D386 / ADR 0213 / ADR 0265, schema v18); push is idempotent per principal and
-  key, bounded at eight entries per session. `queuePrioritize` appends an entry
-  to the end of its session's priority block (`priority = MAX + 1`) and refuses
-  an already promoted entry with `CONFLICT`; `queueReorder` swaps one
-  non-promoted entry with its adjacent non-promoted neighbour and reports
-  `{ moved }`. Listing and delivery order is `priority ASC` for promoted entries
-  followed by `position ASC` for the rest
+  `session.queuePrioritize` / `session.queueReorder` / `session.queueSteerAttempt`
+  — the Host-owned turn queue (D386 / ADR 0213 / ADR 0265, schema v18); push is
+  idempotent per principal and key, bounded at eight entries per session.
+  `queuePrioritize` appends an entry to the end of its session's priority block
+  (`priority = MAX + 1`), refuses an already promoted entry with `CONFLICT`, and
+  returns the entry with a server-minted UUID `steeringMessageId` for its
+  transcript message; `queueSteerAttempt({ id, attempted })` records whether a
+  promoted entry entered steering delivery (schema v41); `queueReorder` swaps
+  one non-promoted entry with its adjacent non-promoted neighbour and reports
+  `{ moved }`.
+  Listing and delivery order is `priority ASC` for promoted entries followed by
+  `position ASC` for the rest
 - `session.endTurn` — atomically moves a running turn to its terminal state and
   conditionally returns the newly created notification for `completed`/`error`;
   returns no notification when `createNotification=false`, for `aborted`, or
@@ -854,9 +866,12 @@ queue. A `PERMISSION_DENIED:` append is dropped the same way so a poison head
 cannot stall the FIFO (D597). An append the outbox cannot classify is retried
 on a bounded backoff and then quarantined to an application-owned dead-letter
 file instead of holding that head, so one refused append cannot stall every
-session's writes (D656). A missing sessions row is restored from the live JSONL (or created as a
-stub under the same id when the file is gone) so a queued outbox can drain
-(D318). `session.delete` drops that session's outbox entries. In-flight
+session's writes (D656). Transcript durability is acknowledged after a host
+append succeeds or returns an idempotent duplicate response. Quarantined
+entries remain in the dead-letter file. A missing sessions row is restored from the live
+JSONL (or created as a stub under the same id when the file is gone) so a
+queued outbox can drain (D318). `session.delete` drops that session's outbox
+entries. In-flight
 checkpoints never go through the outbox: a checkpoint is only meaningful
 against a live host, and replaying one after the final row would be wrong.
 

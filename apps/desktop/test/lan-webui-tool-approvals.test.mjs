@@ -177,6 +177,7 @@ test("a paired browser submits and queues a turn under the Desktop permission po
         return {};
       }
       if (method === "session.queueRemove") return { removed: true };
+      if (method === "session.queueList") return { entries: [] };
       return host.call(method, params);
     },
   };

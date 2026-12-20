@@ -3706,9 +3706,10 @@ reasoning-level control.
   a toast and nothing changes. Remove drops the row after Host acknowledgement.
 - Send now: promotes the row to the end of the session's priority block, so a
   second Send now leaves behind the first instead of replacing it at the head.
-  The Host delivers promoted input into the current turn through steering;
-  it does not request `agent/stop`. `TaskWait` yields without canceling delegates.
-  Refused input or an input with a different effective permission mode retains
+  The Host delivers promoted input into the current turn through steering
+  while background delegates keep running; it does not request `agent/stop`.
+  The input joins at the next model-request boundary after the current tool
+  batch settles. Refused input or an input with a different effective permission mode retains
   its durable queue entry until the next turn. When idle it starts immediately.
   With the composer empty, the steering shortcut promotes the first waiting row
   the same way, skipping rows that are still saving or already promoted.
@@ -3723,6 +3724,11 @@ reasoning-level control.
   already started, show a conflict message directing the user to Stop.
   The row carries a distinct
   promoted surface so it is not mistaken for another waiting row.
+- If delivery is uncertain, the row stays queued, Send now is disabled and
+  reads Check before resending, and Remove remains available. The Host holds
+  that session's queue until the row is removed. On attach, a matching
+  server-minted steering message ID removes the promoted row; pre-v41 rows
+  without one stay uncertain for manual confirmation.
 - Stop: the single submit slot is shown only while a turn is running and the
   draft is empty. It stops the running turn and cancels pending permission.
   Before any
