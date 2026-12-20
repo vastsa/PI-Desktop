@@ -15,6 +15,8 @@ scratch drafts, and no Bash Review change. Delete live output, edit the script
 outside the tool and restart. Assert exact retained bytes, cross-session
 denial, pagination, empty-round filtering, and no list or preview access to
 truncated history. The other session must still see its original versions.
+Also run a permitted native write in a turn without a user prompt. The write
+and Review must succeed without storing or announcing a session artifact.
 
 In an isolated Desktop profile open the bundled File Manager from the work
 panel. Produce the same `daily.csv` in turns one and three with an empty turn

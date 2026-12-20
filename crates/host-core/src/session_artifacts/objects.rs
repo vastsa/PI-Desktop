@@ -143,11 +143,16 @@ impl Capture {
         let state = self.state.blocking_lock();
         let transaction = state.db.conn().unchecked_transaction()?;
         let valid: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND id=?2)",
+            "SELECT EXISTS(SELECT 1 FROM turns AS origin JOIN messages AS prompt
+               ON prompt.session_id=origin.session_id AND prompt.turn_id=origin.id
+               WHERE origin.session_id=?1 AND origin.id=?2 AND prompt.role='user' AND prompt.user_round=1)",
             params![self.session_id, self.turn_id],
             |row| row.get(0),
         )?;
-        ensure!(valid, "artifact origin is no longer active");
+        if !valid {
+            ensure!(version.source != "declared", "missing artifact user round");
+            return Ok(());
+        }
         let mut retained = false;
         if let Some(actual) = hash.as_deref() {
             let current = stored(&transaction, &self.session_id, actual)?;

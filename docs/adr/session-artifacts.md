@@ -1,4 +1,4 @@
-# Session-owned file versions and managed command outputs
+# ADR session-artifacts: Session-owned file versions and managed command outputs
 
 - Status: Accepted
 - Date: 2026-12-20

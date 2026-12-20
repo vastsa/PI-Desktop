@@ -76,6 +76,20 @@ await withScenario("session-artifacts", async ({ host, workspace, dataDir }) => 
   };
   const delayed = await create("delayed");
   await Promise.all([generate(first), generate(second), generate(delayed)]);
+  const internal = await beginTurn(host, first.sessionId);
+  const internalWrite = await host.call("tools.execute", {
+    sessionId: first.sessionId, turnId: internal, mode: "agent", toolCallId: "internal-write",
+    toolName: "Write", args: { path: "internal.txt", content: "internal" },
+  });
+  assert.equal(internalWrite.ok, true);
+  assert.ok(internalWrite.content.review);
+  const presentation = await host.call("tools.execute", {
+    sessionId: first.sessionId, turnId: internal, mode: "agent", toolCallId: "internal-presentation",
+    toolName: "Read", args: { path: "internal.txt", present: true },
+  });
+  assert.equal(presentation.ok, false);
+  assert.equal(presentation.content.code, "ARTIFACT_UNAVAILABLE");
+  await endTurn(host, internal);
   await writeFile(join(workspace, "generate.mjs"), "unrelated user edit");
   await endTurn(host, await startRound(first.sessionId, "empty"));
   await host.restart();

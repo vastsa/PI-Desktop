@@ -98,6 +98,28 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn internal_turn_without_a_user_round_does_not_publish_or_retain_files() {
+    let fixture = Fixture::new();
+    let session = fixture.session(true).await;
+    let turn = sessions::begin_turn(&fixture.state.lock().await.db, &session, None, None).unwrap();
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let response = handle_request(fixture.state.clone(), "tools.execute", json!({
+        "sessionId":session, "turnId":turn, "toolCallId":"internal", "toolName":"Write", "mode":"agent",
+        "args":{"path":"internal.txt", "content":"internal"}
+    }), sender).await.unwrap();
+    assert_eq!(response["ok"], true);
+    assert!(response["content"]["review"].is_object());
+    assert!(!std::iter::from_fn(|| receiver.try_recv().ok())
+        .any(|raw| raw.contains("sessionArtifacts.changed")));
+    let current = fixture.state.lock().await;
+    let retained: i64 = current.db.conn().query_row(
+        "SELECT (SELECT count(*) FROM session_artifact_versions) + (SELECT count(*) FROM session_artifact_objects)",
+        [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(retained, 0);
+}
+
+#[tokio::test]
 async fn ordinary_reads_and_protected_or_foreign_presentations_do_not_create_versions() {
     let fixture = Fixture::new();
     let session = fixture.session(true).await;
