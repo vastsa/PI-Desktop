@@ -6,6 +6,7 @@ export type BackgroundJobKind = "yielded" | "daemon";
 export type BackgroundJobSummary = {
   job: JobReference;
   kind?: BackgroundJobKind;
+  delivery?: "on_settle" | "on_failure" | "none";
   command: string;
   commandTruncated?: boolean;
   state: "running" | "exited" | "failed" | "stopped";

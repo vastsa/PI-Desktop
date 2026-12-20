@@ -52,9 +52,13 @@ pub(crate) async fn register_yielded_task(
     }
     snapshot["backgroundTaskId"] = serde_json::json!(task.id);
     snapshot["commandShellId"] = serde_json::json!(shell_id);
-    snapshot["message"] = serde_json::json!(
-        "Bash is still running in the background. Do not wait or sleep-poll; its final result will be delivered automatically when it settles. Use BashOutput for live output or BashStop to cancel."
-    );
+    let delivery = st.background_tasks.delivery(&task.id);
+    snapshot["delivery"] = delivery.into();
+    snapshot["message"] = if delivery == "on_settle" {
+        "Bash is running. Do not poll. Continue independent work, or give a brief progress update and end this turn. The final result will be delivered automatically in a later turn; verify it then."
+    } else {
+        "Bash is running without automatic delivery. Do not poll or promise a notification. Report the pending job ID if blocked."
+    }.into();
     bump_change_counter();
     Ok(Some((task, stop_rx, snapshot)))
 }

@@ -17,6 +17,7 @@ const { DesktopAgentRuntime } = await import("../packages/agent-runtime/dist/run
 const { Host, resolveHostBinary } = await import("./e2e/host.mjs");
 const { createSession, configureSession, beginTurn, endTurn } = await import("./e2e/session.mjs");
 const root = fileURLToPath(new URL("..", import.meta.url));
+const finite = process.argv.includes("--finite");
 const artifacts = join(root, ".cache", "background-continuation");
 await mkdir(artifacts, { recursive: true });
 const scratch = await mkdtemp(join(artifacts, "run-")), workspace = join(scratch, "workspace");
@@ -32,12 +33,19 @@ const provider = createServer(async (req, res) => {
     let delta;
     if (step === 0) {
       assert(body.tools.some(tool => tool.function.name === "Bash" && !tool.function.parameters.properties.notifyOnExit));
-      delta = { role: "assistant", tool_calls: [{ index: 0, id: "launch-test", type: "function", function: { name: "Bash", arguments: JSON.stringify({ command: "node test.cjs", runInBackground: true }) } }] };
-    } else if (step === 1) {
+      const args = finite ? { command: "node test.cjs" } : { command: "node test.cjs", runInBackground: true };
+      delta = { role: "assistant", tool_calls: [{ index: 0, id: "launch-test", type: "function", function: { name: "Bash", arguments: JSON.stringify(args) } }] };
+    } else if (step === 1 || (finite && step === 2)) {
       const result = JSON.parse(body.messages.find(message => message.role === "tool" && message.tool_call_id === "launch-test").content);
+      assert.equal(result.delivery, finite ? "on_settle" : "on_failure");
       job = result.job;
-      delta = { role: "assistant", content: "Tests are running; I will handle the result when they finish." };
-    } else if (step === 2) {
+      if (finite) {
+        assert.match(body.messages.at(-1).content, /do not poll/i);
+        delta = { role: "assistant", tool_calls: [{ index: 0, id: `poll-${step}`, type: "function", function: { name: "BashOutput", arguments: JSON.stringify({ id: job.id }) } }] };
+      } else {
+        delta = { role: "assistant", content: "The daemon is running; abnormal failure will be reported." };
+      }
+    } else if (step === (finite ? 3 : 2)) {
       assert.equal(settled, true, "first turn must really end before resume");
       const result = body.messages.find(message => message.role === "tool" && message.tool_call_id === `background-completion-${job.id}`);
       assert(result, "the same job result must enter context as tool data");
@@ -48,7 +56,7 @@ const provider = createServer(async (req, res) => {
     } else throw new Error("duplicate automatic turn");
     res.writeHead(200, { "content-type": "text/event-stream" });
     const chunk = (value, finish_reason = null) => res.write(`data: ${JSON.stringify({ id: `fixture-${step}`, object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta: value, finish_reason }] })}\n\n`);
-    chunk(delta); chunk({}, step === 0 ? "tool_calls" : "stop"); res.end("data: [DONE]\n\n");
+    chunk(delta); chunk({}, delta.tool_calls ? "tool_calls" : "stop"); res.end("data: [DONE]\n\n");
   } catch (error) { fixtureFailure = error; res.writeHead(400); res.end(String(error)); }
 });
 await new Promise(resolve => provider.listen(0, "127.0.0.1", resolve));
@@ -86,8 +94,9 @@ try {
   });
   const first = await beginTurn(host, owner.id); activeTurns.set(owner.id, first);
   runtime = new DesktopAgentRuntime({ host, sessionId: owner.id, turnId: first, mode: "agent", projectPath: workspace, commandShell, provider: providerConfig, backgroundJobContinuationEnabled: true, thinkingLevel: "off", subagents: [], onEvent: envelope => { coordinator.observe(envelope); if (envelope.event.type === "error") errors.push(envelope.event); } });
-  await runtime.prompt("Run the test in the background and arrange to continue after it completes.", "initial-user", first);
+  await runtime.prompt(finite ? "Run the test and check the final result." : "Start the daemon and handle any failure.", "initial-user", first);
   if (fixtureFailure) throw fixtureFailure;
+  assert.equal(round, finite ? 3 : 2, "the busy turn must end before requesting another snapshot");
   assert.equal((await host.call("backgroundJobs.wait", { sessionId: owner.id, id: job.id })).state, "running");
   await endTurn(host, first); activeTurns.delete(owner.id); settled = true;
   // A pending job does not grant permission to enter a disabled Agent mode.
@@ -107,7 +116,7 @@ try {
   if (fixtureFailure) throw fixtureFailure;
   assert.equal(resumed, true, JSON.stringify(errors)); await continuationRun;
   coordinator.wake(); await new Promise(resolve => setTimeout(resolve, 250));
-  assert.equal(starts.length, 1); assert.equal(round, 3); assert.deepEqual(errors, []);
+  assert.equal(starts.length, 1); assert.equal(round, finite ? 4 : 3); assert.deepEqual(errors, []);
   const detail = await host.call("session.get", { id: owner.id });
   assert.equal(detail.session.messages.filter(message => message.role === "user").length, 0, "Main adds no synthetic user row");
   assert(detail.session.messages.some(message => message.role === "tool" && message.toolCallId === `background-completion-${job.id}`));
@@ -125,10 +134,13 @@ try {
   await host.call("settings.set", { backgroundJobContinuationEnabled: false });
   const tasks = (await host.call("backgroundTasks.list")).tasks;
   assert.equal(tasks.find(task => task.id === pendingJob.id).continuation, "cancelled");
-  assert.equal((await host.call("backgroundJobs.output", { sessionId: owner.id, id: pendingJob.id })).state, "running");
+  const revoked = await host.call("backgroundJobs.output", { sessionId: owner.id, id: pendingJob.id });
+  assert.equal(revoked.state, "running");
+  assert.equal(revoked.delivery, "none");
   const disabledLaunch = await execute("disabled-registration", "node waiting.cjs");
   assert.equal(disabledLaunch.ok, true);
   assert.equal(disabledLaunch.content.continuationRequested, false);
+  assert.equal(disabledLaunch.content.delivery, "none");
   await host.call("backgroundJobs.stop", { sessionId: owner.id, id: pendingJob.id, timeoutMs: 1000 });
   await host.call("backgroundJobs.stop", { sessionId: owner.id, id: disabledLaunch.content.job.id, timeoutMs: 1000 });
   await endTurn(host, source);
