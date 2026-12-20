@@ -144,6 +144,19 @@ pub fn authorize_registration(
 }
 
 impl BackgroundTaskRegistry {
+    pub(crate) fn delivery(&self, id: &str) -> &'static str {
+        match self.continuations.get(id) {
+            Some(entry) if entry.state == ContinuationState::Pending => {
+                if entry.on_abnormal_exit_only {
+                    "on_failure"
+                } else {
+                    "on_settle"
+                }
+            }
+            _ => "none",
+        }
+    }
+
     pub fn cancel_continuations(
         &mut self,
         session_id: Option<&str>,

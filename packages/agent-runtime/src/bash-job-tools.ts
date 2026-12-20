@@ -17,6 +17,7 @@ import {
   type BackgroundJobSummary,
 } from "@pi-desktop/shared";
 import type { RuntimeHost } from "./host-client.js";
+import { BACKGROUND_HANDOFF } from "./background-handoff.js";
 
 export const BASH_OUTPUT_TOOL_NAME = "BashOutput";
 export const BASH_LIST_TOOL_NAME = "BashList";
@@ -61,8 +62,9 @@ export type BashJobToolsOptions = {
 type Result = AgentToolResult<unknown>;
 
 function snapshotResult(snapshot: BackgroundJobSnapshot, status: string): Result {
+  const message = status === "running" && snapshot.delivery === "on_settle" ? BACKGROUND_HANDOFF : undefined;
   return {
-    content: [{ type: "text", text: JSON.stringify({ status, ...snapshot }) }],
+    content: [{ type: "text", text: JSON.stringify({ status, ...snapshot, message }) }],
     details: { status, job: snapshot },
   };
 }
@@ -108,7 +110,7 @@ export function buildBashJobTools(options: BashJobToolsOptions): AgentTool[] {
     name: BASH_OUTPUT_TOOL_NAME,
     label: "Bash Output",
     description:
-      "Immediately inspect the current state, exitCode, and bounded stdout/stderr tail of a background Bash command (0ms non-blocking snapshot). Never poll this in a sleep loop; finite background Bash commands automatically deliver their final result when they finish.",
+      "Inspect state, exitCode and bounded stdout/stderr once for a user status request or an actionable diagnostic (0ms non-blocking snapshot). Do not poll or use this to wait. For delivery=on_settle, continue independent work or end this turn for automatic delivery.",
     parameters: Type.Object({
       id: Type.String({
         minLength: 1,
@@ -131,7 +133,7 @@ export function buildBashJobTools(options: BashJobToolsOptions): AgentTool[] {
     name: BASH_LIST_TOOL_NAME,
     label: "Bash List",
     description:
-      "List active and recently finished background Bash commands in this session (dev servers, watchers, yielded long commands). Use BashOutput to inspect live output or BashStop to cancel a running command.",
+      "List background Bash commands once for a user request or to find an ID for diagnosis or BashStop. Do not poll or alternate with BashOutput to wait.",
     parameters: Type.Object({}),
     execute: async (_toolCallId, _input, signal) => {
       const available = await abortable(supported(), signal);
@@ -139,12 +141,14 @@ export function buildBashJobTools(options: BashJobToolsOptions): AgentTool[] {
         ? (await abortable(call<{ tasks: BackgroundJobSummary[] }>("backgroundJobs.list"), signal))
             .tasks
         : [];
+      const message = tasks.some(task => task.state === "running" && task.delivery === "on_settle")
+        ? BACKGROUND_HANDOFF : undefined;
       return {
         content: [
           {
             type: "text",
             text: available
-              ? JSON.stringify({ supported: true, tasks })
+              ? JSON.stringify({ supported: true, tasks, message })
               : "Background Bash job controls are unavailable on this Host/workspace.",
           },
         ],
