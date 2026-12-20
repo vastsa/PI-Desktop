@@ -665,14 +665,15 @@ export function useAppShellRuntime() {
     );
   }, [settings?.fontScale, settings?.fontSize]);
 
-  // Reply type scale: `.prose-chat` and `.message-bubble` re-scope
-  // `--font-scale` to this value, so body copy moves without moving chrome.
+  // Reply type scale: the reply token scope re-declares the `--text-*` ramp
+  // against this value (styles/tokens.css), so body copy moves without moving
+  // chrome, and the interface scale never moves the transcript.
   useEffect(() => {
     document.documentElement.style.setProperty(
       "--font-scale-reply",
       String(resolveFontScaleReply(settings ?? {})),
     );
-  }, [settings?.fontScaleReply, settings?.fontScale, settings?.fontSize]);
+  }, [settings?.fontScaleReply]);
 
   useEffect(() => {
     if (bootstrapStartedRef.current) return;
