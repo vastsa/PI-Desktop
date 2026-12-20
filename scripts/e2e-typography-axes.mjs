@@ -11,7 +11,9 @@
  * Appearance settings, measures the computed family and size of the chrome,
  * the reply prose, the code inside that reply, and the prompt bubble, and
  * relaunches once to prove the stored interface scale does not re-couple the
- * reply after a restart.
+ * reply after a restart. A second, pre-split Host profile (only `fontScale`,
+ * no `typographyAxesVersion`) proves the one-time legacy pin keeps the
+ * transcript size it rendered at and lets go once a reply size is chosen.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -34,7 +36,6 @@ const data = join(directory, "data");
 const home = join(directory, "home");
 const binary = resolveHostBinary();
 assertDesktopBuild(root);
-await mkdir(project);
 await mkdir(home);
 const isolation = {
   HOME: home,
@@ -54,71 +55,73 @@ const REPLY_MARKDOWN = [
   "```",
 ].join("\n");
 let sessionId;
-const host = new Host(binary, data, { env: isolation });
-try {
-  await host.start();
-  await host.call("workspace.set", { path: project });
-  await host.call("settings.set", {
-    language: "en",
-    theme: "dark",
-    autoGenerateTitle: false,
-  });
-  const { session } = await host.call("session.create", {
-    title: "Typography axes",
-    mode: "agent",
-    projectPath: project,
-  });
-  sessionId = session.id;
-  for (const [index, message] of [
-    { role: "user", content: "Which font renders this prompt?" },
-    { role: "assistant", content: REPLY_MARKDOWN },
-  ].entries()) {
-    await host.call("session.appendMessage", {
-      sessionId,
-      message: {
-        id: randomUUID(),
-        role: message.role,
-        content: message.content,
-        createdAt: new Date(1700000000000 + index * 1000).toISOString(),
-        status: "complete",
-      },
+
+/** Seed an isolated Host profile with one typography conversation. */
+async function seedProfile({ project: projectDir, dataDir, settings }) {
+  await mkdir(projectDir, { recursive: true });
+  const host = new Host(binary, dataDir, { env: isolation });
+  try {
+    await host.start();
+    await host.call("workspace.set", { path: projectDir });
+    await host.call("settings.set", {
+      language: "en",
+      theme: "dark",
+      autoGenerateTitle: false,
+      ...settings,
     });
+    const { session } = await host.call("session.create", {
+      title: "Typography axes",
+      mode: "agent",
+      projectPath: projectDir,
+    });
+    for (const [index, message] of [
+      { role: "user", content: "Which font renders this prompt?" },
+      { role: "assistant", content: REPLY_MARKDOWN },
+    ].entries()) {
+      await host.call("session.appendMessage", {
+        sessionId: session.id,
+        message: {
+          id: randomUUID(),
+          role: message.role,
+          content: message.content,
+          createdAt: new Date(1700000000000 + index * 1000).toISOString(),
+          status: "complete",
+        },
+      });
+    }
+    return session.id;
+  } finally {
+    await host.stop();
   }
-} finally {
-  await host.stop();
 }
 
-const server = createServer();
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const port = server.address().port;
-await new Promise((resolve) => server.close(resolve));
 const { appDir, electronBinary } = resolveElectronBinary(root);
-const env = {
-  ...process.env,
-  ...isolation,
-  PI_DESKTOP_DATA_DIR: data,
-  PI_DESKTOP_HOST_BIN: binary,
-  ELECTRON_RENDERER_URL: "",
-  PI_DESKTOP_START_MAXIMIZED: "0",
-};
-delete env.ELECTRON_RUN_AS_NODE;
 let output = "";
 const report = { steps: [], ok: false };
 let diagnose = null;
 
 /**
- * Boot the built Desktop against the seeded profile and attach to its window.
- * `close` waits for the process to exit, so the persistence step can restart
- * the same profile.
+ * Boot the built Desktop against one seeded profile on a fresh debug port and
+ * attach to its window. `close` waits for the process to exit, so the restart
+ * and legacy-profile phases can bring another launch up.
  */
-async function launchDesktop() {
+async function launchDesktop({ dataDir, profileDir }) {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  await new Promise((resolve) => server.close(resolve));
+  const env = {
+    ...process.env,
+    ...isolation,
+    PI_DESKTOP_DATA_DIR: dataDir,
+    PI_DESKTOP_HOST_BIN: binary,
+    ELECTRON_RENDERER_URL: "",
+    PI_DESKTOP_START_MAXIMIZED: "0",
+  };
+  delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(
     electronBinary,
-    [
-      `--remote-debugging-port=${port}`,
-      `--user-data-dir=${join(directory, "profile")}`,
-      ".",
-    ],
+    [`--remote-debugging-port=${port}`, `--user-data-dir=${profileDir}`, "."],
     { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] },
   );
   for (const stream of [child.stdout, child.stderr]) {
@@ -195,7 +198,11 @@ async function launchDesktop() {
   };
 }
 
-let desktop = await launchDesktop();
+sessionId = await seedProfile({ project, dataDir: data, settings: {} });
+let desktop = await launchDesktop({
+  dataDir: data,
+  profileDir: join(directory, "profile"),
+});
 let evaluate = desktop.evaluate;
 try {
 
@@ -454,7 +461,10 @@ try {
   //    explicitly (100%) stays in charge, so the stored interface scale (125%)
   //    does not drag the reply with it one launch later.
   await desktop.close();
-  desktop = await launchDesktop();
+  desktop = await launchDesktop({
+    dataDir: data,
+    profileDir: join(directory, "profile"),
+  });
   evaluate = desktop.evaluate;
   await clickSidebarSession();
   await openAppearance();
@@ -463,6 +473,45 @@ try {
     assert.ok(near(now.reply.size, baseline.reply.size), "the reply body must keep its own scale after a restart");
     assert.ok(near(now.code.size, baseline.code.size), "code inside the reply must keep its own scale after a restart");
     assert.ok(near(now.user.size, baseline.user.size), "the prompt bubble must keep its own scale after a restart");
+  });
+
+  // 6. A document written before the reply axis existed (only `fontScale`, no
+  //    `typographyAxesVersion`) keeps the transcript size it rendered at: the
+  //    reply scale is pinned to that stored interface scale once, and a later
+  //    interface change no longer moves it.
+  await desktop.close();
+  const legacyData = join(directory, "legacy-data");
+  sessionId = await seedProfile({
+    project: join(directory, "Legacy workspace"),
+    dataDir: legacyData,
+    settings: { fontScale: 1.25 },
+  });
+  desktop = await launchDesktop({
+    dataDir: legacyData,
+    profileDir: join(directory, "legacy-profile"),
+  });
+  evaluate = desktop.evaluate;
+  await clickSidebarSession();
+  await openAppearance();
+  await expectTypography("a pre-split document pins the transcript to its stored interface scale", (now) => {
+    assert.ok(near(now.chrome.size, baseline.chrome.size * 1.25), "the legacy interface scale applies to chrome");
+    assert.ok(near(now.reply.size, baseline.reply.size * 1.25), "the legacy reply keeps the scale it rendered at");
+    assert.ok(near(now.code.size, baseline.code.size * 1.25), "code inside a legacy reply keeps that scale");
+    assert.ok(near(now.user.size, baseline.user.size * 1.25), "the legacy prompt bubble keeps that scale");
+  });
+  await chooseSizePreset("Interface text size", "Venti");
+  await expectTypography("a pinned legacy reply stays put when the interface scale moves", (now) => {
+    assert.ok(near(now.chrome.size, baseline.chrome.size * 1.15), "the interface scale follows its new value");
+    assert.ok(near(now.reply.size, baseline.reply.size * 1.25), "the pinned reply stays at the legacy scale");
+    assert.ok(near(now.code.size, baseline.code.size * 1.25), "pinned code stays at the legacy scale");
+    assert.ok(near(now.user.size, baseline.user.size * 1.25), "the pinned prompt bubble stays at the legacy scale");
+  });
+  await chooseSizePreset("Reply text size", "Grande");
+  await expectTypography("choosing a reply size replaces the legacy pin", (now) => {
+    assert.ok(near(now.reply.size, baseline.reply.size), "reply returns to 100%");
+    assert.ok(near(now.code.size, baseline.code.size), "code returns to 100%");
+    assert.ok(near(now.user.size, baseline.user.size), "the prompt bubble returns to 100%");
+    assert.ok(near(now.chrome.size, baseline.chrome.size * 1.15), "the interface keeps 115%");
   });
 
   report.ok = true;

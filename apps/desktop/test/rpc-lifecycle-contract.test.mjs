@@ -272,7 +272,7 @@ test("settings writes validate without applying read defaults", async () => {
   // write path.
   assert.match(
     apiSource,
-    /invoke\(\s*IPC\.invoke\.settingsSet,\s*validateSettingsWrite\(withExplicitReplyScale\(settings\)\),?\s*\)/,
+    /invoke\(\s*IPC\.invoke\.settingsSet,\s*validateSettingsWrite\(settingsWritePayload\(settings\)\),?\s*\)/,
   );
   assert.match(mainSource, /hasOwnProperty\.call\(value, "defaultCommandShell"\)/);
   assert.match(mainSource, /COMMAND_SHELL_INVALID/);

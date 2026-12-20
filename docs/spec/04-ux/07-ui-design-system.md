@@ -406,11 +406,14 @@ root and scales every interface `--text-*` token (and `--leading-row`) plus the
 shared Lucide icons. `AppSettings.fontScaleReply` sets `--font-scale-reply` and
 governs only the reply surface — `.prose-chat`, the prompt bubble, and the code
 inside them; absent means 1, so the interface scale never resizes the
-transcript. An installation that stored only `fontScale` before the split is
-pinned to that value once when its settings are normalized, which keeps the
-transcript size it already showed without re-coupling the two axes; every
-settings write from this build stores the reply scale explicitly, so a fresh
-profile that enlarges the interface never reads back as pre-split data. The
+transcript. Every settings write from this build records
+`AppSettings.typographyAxesVersion` (2) and an explicit reply scale, and
+portable config sync carries `replyFontFamily`, `fontScaleReply`, and the
+marker with the interface typography fields. Only a document without the
+marker that stored just `fontScale` predates the split: it is pinned to that
+value once when settings are normalized, which keeps the transcript size it
+already showed without re-coupling the two axes, and a restored backup or
+partial Host write from this build is never pinned. The
 reply scope re-declares the whole `--text-*` ramp against `--font-scale-reply`
 at the end of `styles/tokens.css`, because a custom property substitutes its
 `var()` references on the element that declares it: `--text-base` computed on

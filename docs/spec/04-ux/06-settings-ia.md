@@ -195,11 +195,14 @@ D684.
     `AppSettings.fontScaleReply` (`--font-scale-reply`) and reaches only the
     reply surface — assistant prose, the prompt bubble, and the code inside
     them; absent means 1 (Grande), so the interface slider never resizes the
-    transcript. An installation that stored only `fontScale` before the split
-    reads with its reply scale pinned to that value once, keeping the
-    transcript size it already showed; every write from this build stores the
-    reply scale explicitly, so a fresh profile that enlarges the interface
-    never reads back as a pre-split installation. The reply scope re-declares the
+    transcript. Every write from this build records `typographyAxesVersion` (2)
+    and an explicit reply scale; portable config sync carries
+    `replyFontFamily`, `fontScaleReply`, and the marker with the interface
+    typography fields. Only a document without the marker that stored just
+    `fontScale` (or the retired px field) predates the split: it reads with
+    its reply scale pinned to that value once, keeping the transcript size it
+    already showed, so a restored backup or partial Host write from this build
+    is never mistaken for legacy data. The reply scope re-declares the
     `--text-*` ramp in `styles/tokens.css`, because a custom property
     substitutes its `var()` references on the element that declares it, so
     rebinding `--font-scale` on a descendant would not re-resolve the ramp.

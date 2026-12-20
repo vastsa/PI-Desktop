@@ -2424,6 +2424,11 @@ independent
      Trenta, and the reply paragraph, the code block inside it, and the prompt
      bubble still render at 100% — the stored interface scale does not drag the
      reply with it on the next launch.
+  7) On a second profile whose Host data was seeded with only the pre-split
+     `fontScale` (125%) and no `typographyAxesVersion`, open the conversation:
+     the reply surface renders at 125% (the legacy pin). Choose Venti in
+     Interface text size: interface labels shrink to 115% while the reply keeps
+     its 125% pin; choose Grande in Reply text size: the reply returns to 100%.
 - **Expected**: Three independent axes. `AppSettings.fontFamily`,
   `replyFontFamily`, and `codeFontFamily` drive `--font-sans`, `--font-reply`,
   and `--font-mono`; `fontScale` drives the interface ramp and `fontScaleReply`
@@ -2431,9 +2436,10 @@ independent
   because a custom property substitutes its `var()` references on the element
   that declares it. Code inside a reply follows the reply size, an absent
   `fontScaleReply` means 1 so the interface scale never moves the transcript;
-  an installation that stored only `fontScale` before the split reads with its
-  reply scale pinned to that value once, and every write from this build stores
-  the reply scale explicitly. No reload, no protocol or schema change.
+  every write from this build records `typographyAxesVersion` (2) and an
+  explicit reply scale, so only a document without that marker is legacy and
+  reads with its reply scale pinned to its stored interface scale once. No
+  reload, no protocol or schema change.
 - **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/07-ui-design-system.md`,
   ADR 0180, D343
 - **Acceptance**: A (core shell), B (settings), H (localization)

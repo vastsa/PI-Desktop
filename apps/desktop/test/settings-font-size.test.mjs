@@ -6,7 +6,7 @@ import test from "node:test";
 import { loadStyles } from "./helpers/styles.mjs";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
-const { normalizeSettings, validateSettingsWrite, withExplicitReplyScale } =
+const { normalizeSettings, validateSettingsWrite, settingsWritePayload } =
   await import("../src/lib/api.ts");
 const rowSource = await readFile(
   new URL("../src/components/settings/FontSizeRow.tsx", import.meta.url),
@@ -178,12 +178,23 @@ test("interface size never moves the reply, and an interface-only install is pin
     assert.equal(fresh.fontScale, 1);
     assert.equal(fresh.fontScaleReply, undefined);
 
-    // A write from this build records the reply scale explicitly, so a fresh
-    // install that enlarges the interface does not read back like a pre-split
-    // installation on the next launch.
-    const written = withExplicitReplyScale({ ...ask, fontScale: 1.5 });
+    // A write from this build records the reply scale and the typography axes
+    // marker, so a fresh install that enlarges the interface does not read back
+    // like a pre-split installation on the next launch.
+    const written = settingsWritePayload({ ...ask, fontScale: 1.5 });
     assert.equal(written.fontScaleReply, 1);
+    assert.equal(written.typographyAxesVersion, 2);
     assert.equal(normalizeSettings(written).fontScaleReply, 1);
+
+    // A document that carries the marker is never pinned from its interface
+    // scale: a restore or a partial Host write stays on the reply default.
+    const marked = normalizeSettings({
+      ...ask,
+      fontScale: 1.5,
+      typographyAxesVersion: 2,
+    });
+    assert.equal(marked.fontScale, 1.5);
+    assert.equal(marked.fontScaleReply, undefined);
 
     // An installation that stored the interface scale before the split keeps
     // the transcript size it rendered at: the reply scale is pinned on read and
@@ -209,13 +220,17 @@ test("interface size never moves the reply, and an interface-only install is pin
     });
     assert.equal(chosen.fontScaleReply, 0.85);
 
-    // Invalid reply scales stay rejected at the write boundary.
+    // Invalid reply scales and markers stay rejected at the write boundary.
     assert.throws(
       () => validateSettingsWrite({ ...ask, fontScaleReply: 1.13 }),
       /fontScaleReply is invalid/,
     );
     assert.doesNotThrow(() =>
       validateSettingsWrite({ ...ask, fontScaleReply: 1.15 }),
+    );
+    assert.throws(
+      () => validateSettingsWrite({ ...ask, typographyAxesVersion: "2" }),
+      /typographyAxesVersion is invalid/,
     );
   } finally {
     if (previousWindow === undefined) delete globalThis.window;

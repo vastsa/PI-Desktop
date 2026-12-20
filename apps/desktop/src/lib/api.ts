@@ -188,6 +188,7 @@ import {
   normalizeNetworkPolicy,
   normalizeSidebarModulePreferences,
   DEFAULT_FONT_SCALE,
+  TYPOGRAPHY_AXES_VERSION,
   sidebarModulesWriteError,
   resolveFontScale,
   resolveFontScaleReply,
@@ -460,15 +461,17 @@ export type SessionHistoryReadOptions = {
 };
 
 /**
- * Settings payload this build writes: the reply scale is always explicit.
- * Without it, a stored interface scale cannot be told apart from a pre-split
- * installation, and the one-time pin in `normalizeSettings` would re-couple
- * the reply to the interface scale on the next launch.
+ * Settings payload this build writes. Every write records the typography axes
+ * version and, when absent, an explicit reply scale. Together they keep the
+ * one-time legacy pin in `normalizeSettings` from mistaking a document written
+ * by this build — including a partial Host write or a restored backup — for a
+ * pre-split installation.
  */
-export function withExplicitReplyScale(settings: AppSettings): AppSettings {
+export function settingsWritePayload(settings: AppSettings): AppSettings {
   return {
     ...settings,
     fontScaleReply: settings.fontScaleReply ?? DEFAULT_FONT_SCALE,
+    typographyAxesVersion: TYPOGRAPHY_AXES_VERSION,
   };
 }
 
@@ -509,14 +512,15 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     ),
     fontScale: resolveFontScale(settings),
     // Reply scale: explicit wins; absent keeps the default so interface and
-    // reply stay independent. Before the split an installation rendered its
-    // transcript at the interface scale it stored, so pin that same number
-    // once here: it keeps the size it already showed, and from then on the
-    // interface scale no longer moves the reply.
+    // reply stay independent. A document written before the split (no
+    // `typographyAxesVersion`) rendered its transcript at the interface scale
+    // it stored, so pin that same number once here. Documents that carry the
+    // marker never pin, so a restore or partial write cannot re-couple them.
     fontScaleReply:
       settings.fontScaleReply !== undefined
         ? resolveFontScaleReply(settings)
-        : settings.fontScale !== undefined || settings.fontSize !== undefined
+        : settings.typographyAxesVersion === undefined &&
+            (settings.fontScale !== undefined || settings.fontSize !== undefined)
           ? resolveFontScale(settings)
           : undefined,
     // A font stack is free text; an unknown type (a hand-edited or older
@@ -647,6 +651,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
       value.fontScaleReply
   ) {
     throw Object.assign(new Error("fontScaleReply is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "typographyAxesVersion") &&
+    value.typographyAxesVersion !== undefined &&
+    typeof value.typographyAxesVersion !== "number"
+  ) {
+    throw Object.assign(new Error("typographyAxesVersion is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
@@ -989,7 +1002,7 @@ export const api = {
   setSettings: (settings: AppSettings) =>
     invoke(
       IPC.invoke.settingsSet,
-      validateSettingsWrite(withExplicitReplyScale(settings)),
+      validateSettingsWrite(settingsWritePayload(settings)),
     ),
   /** Store the Jev key in Host secure storage; it is never returned to renderer state. */
   setJevApiKey: (value: string) =>
