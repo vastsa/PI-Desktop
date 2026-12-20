@@ -52,15 +52,21 @@ function run(overrides = {}) {
   };
 }
 
-function fixture({ open = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition, ptcSnapshot } = {}) {
+function fixture({ open = null, goal = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition, ptcSnapshot } = {}) {
   const calls = [];
   const continuations = [];
   const aborts = [];
   const notices = [];
+  let currentGoal = goal;
   const host = {
     async call(method, params) {
       calls.push({ method, params });
       if (method === "modes.get") return { run: open, ...(params.includePtcSnapshot && ptcSnapshot ? { ptcSnapshot } : {}) };
+      if (method === "goals.get") return { goal: currentGoal };
+      if (method === "goals.setStatus") {
+        currentGoal = currentGoal ? { ...currentGoal, status: params.status, revision: (currentGoal.revision ?? 1) + 1 } : null;
+        return { goal: currentGoal, continue: false };
+      }
 
       if (method === "modes.start" || method === "modes.claimTurn") {
         const answer = claim ?? { claimed: true, run: run({ activeTurnId: params.turnId }), enteredStage: method === "modes.start", definition: { ...staged, returnTo: featureReturnTo } };
@@ -438,9 +444,13 @@ test("a Host Goal continuation claims its snapshot after the input mode returns 
 });
 
 test("an explicit second Goal starts a new run instead of claiming the previous one", async () => {
-  const f = fixture({ open: run({ modeId: "goal" }) });
+  const f = fixture({
+    open: run({ modeId: "goal" }),
+    goal: { status: "paused", revision: 2 },
+  });
   await f.coordinator.prepareTurn({ sessionId: "s1", turnId: "new", sessionMode: "agent", content: "second goal", origin: "user", startGoal: true });
   assert.ok(f.calls.some(call => call.method === "modes.control" && call.params.action === "stop"));
+  assert.ok(f.calls.some(call => call.method === "goals.setStatus" && call.params.status === "abandoned" && call.params.expectedRevision === 2));
   assert.ok(f.calls.some(call => call.method === "modes.startGoal" && call.params.input === "second goal"));
   assert.equal(f.calls.some(call => call.method === "modes.claimTurn"), false);
 });

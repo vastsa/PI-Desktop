@@ -245,17 +245,61 @@ export function createModeRunCoordinator(deps: {
 
     /** Called only after a new Goal is durable, or at its serialized dispatch. */
     async replaceGoal(sessionId: string): Promise<void> {
+      let activeTurn = false;
       for (let attempt = 0; attempt < 3; attempt++) {
         const { run } = await this.get(sessionId);
-        if (!run || run.modeId !== "goal") return;
+        if (!run || run.modeId !== "goal") break;
+        const active = [...turnRuns.entries()].find(
+          ([, entry]) => entry.sessionId === sessionId && entry.runId === run.id,
+        );
         try {
-          await this.control({ sessionId, runId: run.id, expectedRevision: run.revision, action: "stop" });
-          return;
+          await host().call<ModeSettleResult>("modes.control", {
+            sessionId,
+            runId: run.id,
+            expectedRevision: run.revision,
+            action: "stop",
+          });
+          activeTurn = Boolean(active);
+          break;
         } catch (error) {
           const code = (error as { errorCode?: string; data?: { errorCode?: string } }).errorCode ??
             (error as { data?: { errorCode?: string } }).data?.errorCode;
           if (code !== "MODE_REVISION_CONFLICT" || attempt === 2) throw error;
         }
+      }
+      // Stopping a Goal run pauses its durable Goal row, keeping the unique
+      // Task Slot occupied. Abandon the replaced Goal before aborting the
+      // active turn (which drains the queued replacement) so the new Goal can
+      // claim the Task Slot cleanly.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { goal } = await host().call<{ goal?: { status?: string; revision?: number } | null }>(
+          "goals.get",
+          { sessionId },
+        );
+        if (!goal || goal.status === "achieved" || goal.status === "abandoned" || typeof goal.revision !== "number") {
+          break;
+        }
+        try {
+          await host().call("goals.setStatus", {
+            sessionId,
+            status: "abandoned",
+            expectedRevision: goal.revision,
+          });
+          break;
+        } catch (error) {
+          const code = (error as { errorCode?: string; data?: { errorCode?: string } }).errorCode ??
+            (error as { data?: { errorCode?: string } }).data?.errorCode;
+          if (code === "GOAL_CLOSED" || code === "GOAL_NOT_FOUND") break;
+          if (code !== "GOAL_REVISION_CONFLICT" || attempt === 2) throw error;
+        }
+      }
+      if (activeTurn) {
+        await deps.abortTurn(sessionId).catch((error) => {
+          deps.logger.app("session", "warn", "mode run stop could not abort the turn", {
+            sessionId,
+            data: String(error),
+          });
+        });
       }
     },
 
