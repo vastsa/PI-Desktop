@@ -3197,3 +3197,18 @@ session data is used.
 - **Milestone**: M6+.
 - **Status**: Automated by the commands in Steps. Performance is separate:
   [paired local baseline](../../../project/ptc-baseline.md).
+
+## Displayed-line provenance survives workspace resets and restarts
+
+- Read a 40-line file in full, then simulate a workspace switch (in-memory
+  hashline snapshots dropped) and a host restart (new store over the same data
+  directory). Read a 5-line window, then `Edit` a line that was only displayed
+  by the first full Read.
+- Expected: the `Edit` succeeds instead of failing with `EDIT_LINES_UNSEEN`.
+  Changing the file content does not inherit the old text's displayed lines.
+  Deleting the session removes its provenance file, and the startup sweep
+  removes files for sessions that no longer exist.
+- Automated coverage: `hashline_provenance_survives_workspace_reset`,
+  `hashline_provenance_survives_process_restart`, and the
+  `tools::hashline::store::tests` persistence, digest isolation, bounds,
+  corrupt-file, drop, and sweep cases.
