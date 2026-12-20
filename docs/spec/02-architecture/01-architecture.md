@@ -66,7 +66,8 @@ not pass through Rust host-core or the agent sidecar (D120 / ADR 0022).
 - permission policy evaluation
 - durable [session mode](../03-runtime/10-session-state-machine.md) resolution
   for Agent, PTC, Plan, Goal and user definitions
-- plan approval records, requests, and atomic Plan → Agent transition
+- plan approval records, requests, and atomic Plan approval-to-execution
+  transitions preserving Base Mode (`Agent` or `PTC`)
 - plugin install/registry/lifecycle services
 - sqlite adapters / secure storage glue
 - audit logs

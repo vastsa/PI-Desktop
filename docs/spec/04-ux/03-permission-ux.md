@@ -193,9 +193,10 @@ approved/completed, or interrupted terminal cards. Such a card may remain
 visible and non-actionable only until reload. Startup interruption marks pending
 and queued/running work interrupted
 before RPC service, offers no stale action, and never replays it. Expiry uses
-`PLAN_APPROVAL_TIMEOUT`. An already-approved interrupted run keeps the session
-in Agent; the UI is not required to present its interrupted terminal snapshot
-after a full Host/app restart.
+`PLAN_APPROVAL_TIMEOUT`. An already-approved interrupted run preserves the
+session's active Base Mode (`Agent` or `PTC`) and clears the task slot; the UI
+is not required to present its interrupted terminal snapshot after a full
+Host/app restart.
 
 ## 10. Acceptance
 

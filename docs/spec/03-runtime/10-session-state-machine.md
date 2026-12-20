@@ -142,18 +142,23 @@ turn that has ended.
     Fork/Edit still creates a new idle session id with no shared turn,
     permission wait, runtime, or provider-cache state (D134).
 12. `EnterPlanMode` and `SubmitPlan` each require a single-call assistant
-    batch. `SubmitPlan` creates one immutable `.pi/plan/*.md` artifact and
-    one pending `plan_approvals` row. Attempts to enter or submit the retired
-    Goal proposal flow fail with `PLAN_GOAL_ACTIVATION_DISABLED`.
+    batch. `SubmitPlan` creates a `.pi/plan/*.md` artifact on initial
+    submission (reusing and updating that file in place on subsequent revisions
+    of the same Plan) and creates one pending `plan_approvals` row retaining
+    the immutable Markdown snapshot and hash for that revision. Attempts to
+    enter or submit the retired Goal proposal flow fail with
+    `PLAN_GOAL_ACTIVATION_DISABLED`.
 13. Only a matching `plans.resolve` can settle a pending proposal. Approval
-    atomically changes the durable mode to Agent, stores the selected explicit
+    atomically transitions the Plan task to `executing` while preserving the
+    session's Base Mode (`Agent` or `PTC`), stores the selected explicit
     permission mode, assigns an execution ID, and changes the row's
     `execution_state` to `queued`.
 14. Approve and reject are the only resolution actions. Rejection and expiry
-    close the pending row, then return the live state to the editable
-    planning state of the same contract mode
-    and grant no execution tools. A pending interruption does the same; a
-    queued/running interruption after approval stays Agent.
+    close the pending row, then return the live state to editable `writing`
+    planning while preserving Base Mode (`Agent` or `PTC`) and granting no
+    execution tools. A pending interruption does the same; a queued/running
+    interruption after approval preserves the session's Base Mode (`Agent` or
+    `PTC`) and releases the task slot to `none`.
 15. A competing direct prompt, Plan submission, configuration change or
     execution is rejected while the session has an active turn, pending
     approval or queued/running execution. Generic configuration is accepted only

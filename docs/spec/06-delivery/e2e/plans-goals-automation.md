@@ -254,9 +254,12 @@ being fetched on every subsequent poll.
   global default is Auto; verify each card follows its own Session even when
   another Session is active. 10) In an Auto Session, explicitly approve with
   Ask from the menu and verify the return to Agent uses Ask.
-- **Expected**: Host preserves the exact submitted Markdown bytes in a new
-  unique artifact, records its relative path/hash/size with structured
-  title/question, and never lets the renderer or sidecar write or replace it.
+- **Expected**: On initial submission, Host preserves the exact submitted
+  Markdown bytes in a new unique `.pi/plan/*.md` artifact, records its relative
+  path/hash/size with structured title/question, and never lets the renderer or
+  sidecar write or replace it directly; subsequent revisions of the same Plan
+  update that single `.pi/plan/*.md` file in place while each approval row
+  retains its own immutable Markdown snapshot and hash.
   The title-derived artifact filename is recognizable from the title, including
   non-ASCII title characters. The card shows the title and opens the artifact in
   the bundled file view, falling back to the host file tab when that view is not
@@ -264,8 +267,9 @@ being fetched on every subsequent poll.
   it does not require inline question/Markdown/hash/size or a validity/deadline
   indicator. The approval default follows the owning Session's effective
   permission, ignoring legacy device-wide approval history. Main-button
-  approval preserves Auto across Plan → Agent; an explicit menu choice changes
-  the execution permission. Reject sends no mode and preserves it.
+  approval preserves Auto and the session's active Base Mode (`Agent` or `PTC`)
+  across Plan execution; an explicit menu choice changes the execution
+  permission. Reject sends no mode and preserves it.
   Rejection is terminal for the first row and returns the task to editable
   planning without changing Agent/PTC. Resubmission creates a distinct approval
   with a complete snapshot and updates the same `.pi/plan/*.md` file in place.
