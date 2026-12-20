@@ -499,6 +499,151 @@ No physical hardware, optional microphone add-ons, or live intranet services
 were used in this run. Merge approval and independent review are recorded
 separately from test execution.
 
+## Pie Code 0.25.0 ARM64 offline upgrade baseline — 2026-12-20
+
+Issue #77 revalidated published Pie Code 0.24.0 as the upgrade baseline. The
+run reused the previously qualified UTM guest `KylinV10` with four vCPUs and
+7.8 GiB of RAM, rather than booting a new match from the ISO. The guest
+reported Galaxy Kylin Desktop V10 SP1 (2403), build `20240407/54202`, ARM64,
+kernel `5.4.18-110-generic`, and glibc 2.31. The recorded source image was
+`Kylin-Desktop-V10-SP1-2403-Release-20240430-arm64.iso`, SHA-256
+`99515cbdaf43291d253a451c85f4fe6502185fe879f7e8b8e2583aa933fbb6fc`.
+
+The tested package was `pie-code_0.24.0_arm64.deb`, SHA-256
+`7255b1fafd2800e05cf0d217907f56652fee3e28723a27e30e6e3121d7e08933`,
+from build commit `509c369c9960174bded6107717ed0472ae6ecc1e`. Raw
+acceptance artifacts remain on that guest under `BASELINE_ROOT`, defined here
+as `/var/lib/pie-code-upgrade-baselines`.
+
+### Offline installation and normal launch
+
+Inside a network namespace with only loopback up, `dpkg -i` reinstalled that
+exact package and `dpkg-query` reported:
+
+```text
+install ok installed 0.24.0 arm64
+```
+
+No additional dependency package was installed. After the offline reinstall,
+the normal `cloud` desktop user opened the UKUI application menu, searched
+for `pie code`, confirmed that the result showed the Pie Code icon and name,
+and clicked that result. The search and launched-window screenshots are in
+`BASELINE_ROOT/evidence/ukui/menu-search.png` (SHA-256
+`da92303b7cc6727b9b5810f4519cbcda40b3de843aec56a2ed260a20e2d1908a`)
+and `BASELINE_ROOT/evidence/ukui/menu-launched.png`
+(SHA-256
+`2c03240536a764db9cef07548e94fd22a33a0ec310a508a619ed2da45924ebd4`).
+`wmctrl -lx` then reported window class `pie-code.pie-code` and title
+`Pie Code`.
+
+The normal launch with no debugger had one TCP listener,
+`127.0.0.1:45759`, owned by the main `pie-code` process. It had no wildcard,
+LAN, or public listener. The exact command output and process table are in
+`BASELINE_ROOT/evidence/offline-install.log`,
+`BASELINE_ROOT/evidence/ukui/window.txt`,
+`BASELINE_ROOT/evidence/ukui/processes.txt`, and
+`BASELINE_ROOT/evidence/ukui/listeners.raw.txt`.
+The raw log stays guest-only; its hash and outcome are recorded in
+`docs/project/pie-code-0.25.0-kylin-arm64-baseline/evidence.json`.
+
+### Reusable upgrade samples
+
+`scripts/e2e-kylin-upgrade-baseline.mjs` creates isolated default and custom
+storage samples. It refuses non-ARM64 Linux, non-loopback network namespaces,
+or a different DEB name/digest. For each mode it launches the installed app
+twice, completes one real turn against a loopback model fixture, then records
+the SQLite schema, plugin enablement and private settings, Office Runtime
+scope, settings, browser storage, user Skill, settled session, project, and a
+recoverable backup. The desktop launch, clean-quit, and CDP lifecycle is shared
+by the baseline, offline workbench, and Office harnesses. The evidence below
+applies to task candidate `15e290fb800d8618ce63bd97f204317ad8dd4c36`. Its
+baseline harness blob was `054a6175a83181538fdcefd50f27a230093273b7`.
+
+The updated harness claims a fresh sample directory and waits for the desktop's
+own process group to exit before copying it. It writes the plugin's private
+setting once through the desktop settings IPC and verifies it read-only after
+relaunch. Local regression tests cover startup failure, bounded cleanup, and
+missing or changed private settings. The updated harness still needs a Kylin
+run to regenerate both samples and verify the offline and Office workbenches.
+
+| Mode | Data and browser roots | Sample manifest SHA-256 | Backup |
+| --- | --- | --- | --- |
+| Default | `sample/home/.pie-code` and `sample/home/.config/Pie Code` | `f908ba9f14cb1c19582227feca70d26fdf89fa7828a30870f745d04a11242d92` | `0.24.0-default/backup` |
+| Custom | `sample/custom/data` and `sample/custom/browser`, selected through `storage-location.json` | `18126ff0438f264cf10a9b2cd5ff91ca50fe4ecab9b6e44a2ae8138ca8e3fe6c` | `0.24.0-custom/backup` |
+
+Both samples remain in the UTM guest under `BASELINE_ROOT`. Each has
+`manifest.json`, sqlite schema
+34, a settled user/assistant turn produced through the app with a loopback
+model provider, the `upgrade-baseline-skill` user Skill, a non-default light
+theme, browser localStorage state, and a preserved
+`baseline-project`. The settled assistant message and its message ID are
+recorded in each manifest.
+
+- `e2e.upgrade-baseline-enabled` is enabled for the selected project. Its
+  historical fixture could rewrite the private settings marker at startup.
+  Regenerate these two samples with the updated fixture before using them to
+  validate private settings retention. The historical settings file SHA-256 is
+  `18d9339e03259198a5b55b19d096d62b39b3a071ad1b52c1647734a5367a55fc`
+  for default and
+  `637441be1a83574021dfb1225c74d6ff161e8a1e566c9a9caede1104fdae73f1`
+  for custom.
+- `e2e.upgrade-baseline-disabled` remains disabled.
+- Bundled `pie.office-runtime` is enabled only for the selected project.
+- The backups contain the complete isolated home, user project, and, for the
+  custom sample, the custom storage root. Their per-root integrity digests and
+  restore instructions are in each `manifest.json`.
+- The sanitized, machine-independent evidence record is checked in at
+  `docs/project/pie-code-0.25.0-kylin-arm64-baseline/evidence.json`.
+  Raw manifests, logs, traces, and backups remain guest-only.
+
+### Process-tree listeners and egress
+
+The offline workbench ran against the reinstalled package in the same
+loopback-only namespace. Product and harness listeners were separated by
+command line and PID:
+
+- `127.0.0.1:39287` was the app's system-proxy relay, shared by the main,
+  host-core, and sidecar processes.
+- `127.0.0.1:42655` was the harness's explicit
+  `--remote-debugging-port=0` listener.
+- `127.0.0.1:44963` was the harness's local model/MCP fixture server.
+- `127.0.0.1:44825` was the harness's rejecting proxy, passed to Chromium as
+  `--proxy-server=http://127.0.0.1:44825`.
+
+Ports are ephemeral per run. The raw `ss -lntup` and process snapshots are in
+`BASELINE_ROOT/evidence/workbench/`. No listener bound
+to a wildcard or non-loopback address.
+
+`strace 4.26-0.2kylin3k1` was extracted from the Kylin archive package
+`strace_4.26-0.2kylin3k1_arm64.deb`, package SHA-256
+`f2d80e8c168b82adbc8156c4c99cdd15f58e234860f63188345b858676c293fb`.
+The full process tree ran under `strace -f -yy` for connect and send syscalls.
+The 1,720,800-byte trace, SHA-256
+`62363f045a883de9aff68358068d4c0d40117bd99bbe9613ac3bf16e3dc14c47`,
+contained only loopback requests plus three Chromium IPv6 route checks. The
+checker reported `PASS process-tree network trace: only loopback requests
+(3 IPv6 route checks)`.
+This trace covers the instrumented workbench startup and its local model and
+MCP workflows. The normal UKUI launch was checked for listeners. Its outbound
+activity was not separately traced.
+
+A TCP control to reserved address `192.0.2.1` was rejected with exit status 1.
+A connected IPv4 UDP control used a local veth pair and failed the same check
+on `write(3<UDP:[192.0.2.2:39712->192.0.2.1:9]>, ...)`, also with exit status
+1 and the reported non-loopback array `["192.0.2.1"]`. This covers the
+write-without-sockaddr path for both IPv4 and IPv6 sockets; the parser has
+seven focused regression tests in `scripts/e2e/egress-trace.test.mjs`. Raw
+traces, checker output, and tool provenance remain in
+`BASELINE_ROOT/evidence/workbench/`; the two small
+negative-control results and hashes are recorded in
+`docs/project/pie-code-0.25.0-kylin-arm64-baseline/evidence.json`, without
+committing logs, traces, or machine-specific paths.
+
+This baseline used loopback fixtures. A direct install on an untouched stock
+image remains unverified. Issue #58 tested a clean application installation
+in a disposable system write layer and compared the installed dependency
+versions with the source ISO manifest.
+
 ## Issue #22: 0.23.1 qualification — 2026-11-27
 
 Build commit and maintenance base: `3a6bc1f35790b278aee228204e420b4ab06f888e`

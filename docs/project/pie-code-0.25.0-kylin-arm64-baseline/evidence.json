@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "issue": 77,
+  "capturedOn": "2026-12-20",
+  "taskCandidate": "15e290fb800d8618ce63bd97f204317ad8dd4c36",
+  "sourceImage": {
+    "file": "Kylin-Desktop-V10-SP1-2403-Release-20240430-arm64.iso",
+    "sha256": "99515cbdaf43291d253a451c85f4fe6502185fe879f7e8b8e2583aa933fbb6fc"
+  },
+  "target": {
+    "os": "Galaxy Kylin Desktop V10 SP1 (2403)",
+    "build": "20240407/54202",
+    "arch": "arm64",
+    "glibc": "2.31",
+    "kernelRelease": "5.4.18-110-generic",
+    "utmGuest": "KylinV10",
+    "vcpus": 4,
+    "memoryGiB": 7.8,
+    "guestReusedFromQualification": true,
+    "untouchedStockImageInstallTested": false
+  },
+  "package": {
+    "file": "pie-code_0.24.0_arm64.deb",
+    "version": "0.24.0",
+    "buildCommit": "509c369c9960174bded6107717ed0472ae6ecc1e",
+    "sha256": "7255b1fafd2800e05cf0d217907f56652fee3e28723a27e30e6e3121d7e08933"
+  },
+  "offlineInstall": {
+    "networkNamespace": "loopback-only",
+    "additionalPackagesInstalled": 0,
+    "result": "install ok installed 0.24.0 arm64",
+    "rawArtifactSha256": "0ffef5d32712f84c89f4990023441641ccd70f35c9721d5f0fb88a075320b734"
+  },
+  "ukuiLaunch": {
+    "method": "UKUI application menu search then result click",
+    "search": "pie code",
+    "result": "Pie Code",
+    "windowClass": "pie-code.pie-code",
+    "windowTitle": "Pie Code",
+    "searchScreenshotSha256": "da92303b7cc6727b9b5810f4519cbcda40b3de843aec56a2ed260a20e2d1908a",
+    "launchedScreenshotSha256": "2c03240536a764db9cef07548e94fd22a33a0ec310a508a619ed2da45924ebd4",
+    "egressTraceCaptured": false,
+    "listener": {
+      "address": "127.0.0.1",
+      "port": 45759,
+      "process": "pie-code"
+    }
+  },
+  "samples": [
+    {
+      "mode": "default",
+      "rawManifestArtifact": "0.24.0-default/manifest.json",
+      "manifestSha256": "f908ba9f14cb1c19582227feca70d26fdf89fa7828a30870f745d04a11242d92",
+      "sqliteSchema": 34,
+      "sqliteSha256": "980ca26bb4f4c4004205b90a812368f4cf6b93cd97d47bd1de3e8cf1d56dcd6e",
+      "assistantStatus": "complete",
+      "enabledPlugin": "e2e.upgrade-baseline-enabled",
+      "disabledPlugin": "e2e.upgrade-baseline-disabled",
+      "officeRuntime": "pie.office-runtime",
+      "officeRuntimeScope": "projects",
+      "pluginPrivateDataSha256": "18d9339e03259198a5b55b19d096d62b39b3a071ad1b52c1647734a5367a55fc",
+      "backupIntegrity": {
+        "home": {
+          "sha256": "82352ae79d56b9af2b42c971dfac2315d0e9f779017455af150b9ba19c2964b5",
+          "files": 122,
+          "bytes": 3260926
+        },
+        "project": {
+          "sha256": "9be4fdfeda2b397477d5e6c0465f19073463590ad33b42dfa881d0c51a0961c5",
+          "files": 1,
+          "bytes": 36
+        }
+      }
+    },
+    {
+      "mode": "custom",
+      "rawManifestArtifact": "0.24.0-custom/manifest.json",
+      "manifestSha256": "18126ff0438f264cf10a9b2cd5ff91ca50fe4ecab9b6e44a2ae8138ca8e3fe6c",
+      "sqliteSchema": 34,
+      "sqliteSha256": "c19c7b86cb94bc01613b3ed8e1d8d8a8ce4389dd4465fcbcf89b20ec79c2f2b4",
+      "assistantStatus": "complete",
+      "enabledPlugin": "e2e.upgrade-baseline-enabled",
+      "disabledPlugin": "e2e.upgrade-baseline-disabled",
+      "officeRuntime": "pie.office-runtime",
+      "officeRuntimeScope": "projects",
+      "pluginPrivateDataSha256": "637441be1a83574021dfb1225c74d6ff161e8a1e566c9a9caede1104fdae73f1",
+      "backupIntegrity": {
+        "home": {
+          "sha256": "a99d04d1b3a3651713d364fb7a12614e2047fe8727a1cd505fcaa017ce4b0e1c",
+          "files": 36,
+          "bytes": 853768
+        },
+        "project": {
+          "sha256": "9be4fdfeda2b397477d5e6c0465f19073463590ad33b42dfa881d0c51a0961c5",
+          "files": 1,
+          "bytes": 36
+        },
+        "custom": {
+          "sha256": "3050c47a833bc48b28e7b9ccc0a8838c04efe769e1088cf7c57e095360449ce7",
+          "files": 87,
+          "bytes": 2407255
+        }
+      }
+    }
+  ],
+  "workbench": {
+    "result": "pass",
+    "listeners": [
+      {
+        "address": "127.0.0.1",
+        "port": 39287,
+        "role": "system-proxy-relay",
+        "owners": ["pie-code", "pi-desktop-host-core", "agent-sidecar"]
+      },
+      {
+        "address": "127.0.0.1",
+        "port": 42655,
+        "role": "remote-debugging",
+        "owners": ["pie-code"]
+      },
+      {
+        "address": "127.0.0.1",
+        "port": 44825,
+        "role": "rejecting-proxy",
+        "owners": ["test-harness"]
+      },
+      {
+        "address": "127.0.0.1",
+        "port": 44963,
+        "role": "local-model-and-mcp-fixture",
+        "owners": ["test-harness"]
+      }
+    ],
+    "egress": {
+      "traceArtifact": "workbench/pie-workbench.trace",
+      "traceBytes": 1720800,
+      "traceSha256": "62363f045a883de9aff68358068d4c0d40117bd99bbe9613ac3bf16e3dc14c47",
+      "checkerExit": 0,
+      "checkerResult": "pass",
+      "ipv6RouteChecks": 3
+    },
+    "negativeControls": [
+      {
+        "kind": "tcp-connect",
+        "peer": "192.0.2.1:443",
+        "traceSha256": "716738785edf6fb2bfeaa7177474473ce2f4f47308eecc8dce972be3b5a5e348",
+        "checkerExit": 1
+      },
+      {
+        "kind": "connected-ipv4-udp-write",
+        "peer": "192.0.2.1:9",
+        "traceSha256": "a00334a0b96468abc8af1bf796eae50d5c573cf0cf445038820b40e52aed7f88",
+        "checkerExit": 1
+      }
+    ]
+  },
+  "tools": {
+    "stracePackage": "strace_4.26-0.2kylin3k1_arm64.deb",
+    "straceVersion": "4.26-0.2kylin3k1",
+    "stracePackageSha256": "f2d80e8c168b82adbc8156c4c99cdd15f58e234860f63188345b858676c293fb",
+    "straceBinarySha256": "ce49e0b52ac5393b96aacaa12913b1083e08447f9b2e3cf7730bc07ab5f569c2"
+  },
+  "harnesses": {
+    "baselineBlob": "054a6175a83181538fdcefd50f27a230093273b7",
+    "desktopHelperBlob": "5ed5a6acd267fb3dde3c203e20ea82540ee1a712",
+    "offlineWorkbenchBlob": "a1b90530c18c15fd363d125556f4fcd815168e96",
+    "officeWorkbenchBlob": "f1509513e4a60a7d9292ecd83a839e29e96f8cae",
+    "egressCheckerBlob": "d1759f014226e96735287bd8d52f832a022f29f6",
+    "egressRegressionTests": 7,
+    "desktopLifecycleTestsBlob": "d15621a9830559658c827d3a94e8d6c48001a306",
+    "desktopLifecycleRegressionTests": 5
+  }
+}
