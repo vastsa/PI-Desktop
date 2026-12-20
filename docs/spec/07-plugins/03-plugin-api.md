@@ -856,7 +856,8 @@ pre-checkpoint history. Combined content is capped at 200k characters.
 
 `await pi.session.getActiveDirectory?.()` returns `{ sessionId, projectPath,
 path }` for the selected local Desktop session. `path` is its absolute scratch
-directory, created on demand. `projectPath` remains null for temporary chats.
+directory, created on demand only while the session still exists with the
+same project binding. `projectPath` remains null for temporary chats.
 This process API takes no target id. Older hosts omit the method. Refresh on
 `session:activated`; compare the returned identity before using cached state.
 No selection, a native or remote session, stale selection, missing metadata or

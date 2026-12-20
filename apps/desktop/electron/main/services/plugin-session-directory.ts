@@ -1,4 +1,4 @@
-import { lstat, mkdir } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { PluginSessionDirectory } from "@pi-desktop/plugin-sdk";
 import type { HostProcess } from "../host-process";
@@ -11,18 +11,13 @@ type Dependencies = {
   pluginActiveInProject: (pluginId: string, projectPath: string | null) => boolean;
 };
 
-async function ensureDirectory(path: string) {
+async function isDirectory(path: string) {
   try {
     return (await lstat(path)).isDirectory();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
   }
-  try {
-    await mkdir(path, { mode: 0o700 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
-  return (await lstat(path)).isDirectory();
 }
 
 export function createPluginSessionDirectory({ dataDir, getHost, pluginSession, pluginActiveInProject }: Dependencies) {
@@ -36,14 +31,12 @@ export function createPluginSessionDirectory({ dataDir, getHost, pluginSession, 
     const current = () => revision === pluginSession.getSelectionRevision() && getHost() === host &&
       host.isAvailable() && pluginActiveInProject(pluginId, projectPath);
     if (!current()) return null;
-    const { session } = await host.call<{ session?: { projectPath?: string | null } }>(
-      "session.getMetadata", { id: sessionId }, 5_000,
+    const { path } = await host.call<{ path: string | null }>(
+      "session.ensureScratchDirectory", { sessionId, projectPath }, 5_000,
     );
-    if (!current() || !session || (session.projectPath?.trim() || null) !== projectPath) return null;
-    const { path } = await host.call<{ path: string }>("session.getScratchPath", { sessionId }, 5_000);
     const parent = join(dataDir, "scratch");
     if (!current() || !path || relative(parent, path) !== sessionId) return null;
-    if (!await ensureDirectory(parent) || !current() || !await ensureDirectory(path) || !current()) return null;
+    if (!await isDirectory(parent) || !current() || !await isDirectory(path) || !current()) return null;
     return { sessionId, projectPath, path };
   };
 }

@@ -17,9 +17,11 @@ async function fixture(context) {
   const host = {
     isAvailable: () => true,
     async call(method, input) {
-      if (method === "session.getMetadata") return { session: projects.has(input.id) ? { projectPath: projects.get(input.id) } : null };
-      assert.equal(method, "session.getScratchPath");
-      return { path: join(dataDir, "scratch", input.sessionId) };
+      assert.equal(method, "session.ensureScratchDirectory");
+      if (!projects.has(input.sessionId) || projects.get(input.sessionId) !== input.projectPath) return { path: null };
+      const path = join(dataDir, "scratch", input.sessionId);
+      await mkdir(path, { recursive: true });
+      return { path };
     },
   };
   const read = createPluginSessionDirectory({ dataDir, getHost: () => host, pluginSession,
@@ -51,14 +53,17 @@ test("stale selections, out-of-tree paths and symlinked directories fail closed"
   select("bound");
   const call = host.call;
   host.call = async (method, input) => {
-    if (method === "session.getScratchPath") { select("temp"); select("bound"); }
+    select("temp"); select("bound");
     return call(method, input);
   };
   assert.equal(await read("global"), null);
-  host.call = (method, input) => method === "session.getScratchPath" ? { path: join(dataDir, "other") } : call(method, input);
+  host.call = async () => ({ path: join(dataDir, "other") });
   assert.equal(await read("global"), null);
-  host.call = call;
-  await mkdir(join(dataDir, "scratch"));
-  await symlink(dataDir, join(dataDir, "scratch", "bound"), "junction");
+  const path = join(dataDir, "scratch", "bound");
+  await rm(path, { recursive: true });
+  host.call = async () => ({ path });
+  assert.equal(await read("global"), null);
+  await assert.rejects(stat(path), { code: "ENOENT" });
+  await symlink(dataDir, path, "junction");
   assert.equal(await read("global"), null);
 });

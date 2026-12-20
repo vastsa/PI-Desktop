@@ -13,16 +13,18 @@ absolute filename, and a temporary chat has no project to query.
 ## Decision
 
 Expose a no-argument, optional plugin-process query for the selected local
-session. Main checks workspace read permission and project activation, uses
-host-core metadata and scratch resolution, rejects linked directories, and
-checks selection revision across asynchronous work. The query does not
+session. Main checks workspace read permission, project activation and
+selection revision across asynchronous work. Host-core checks persisted
+session membership and prepares the directory under the same state lock as
+session deletion. Both layers reject linked directories. The query does not
 broadcast paths to all subscribers or accept plugin-supplied session IDs.
 
 ## Alternatives
 
 Adding scratch to registered project roots would widen filesystem access and
 change the meaning of a project. Deriving paths inside each plugin would tie
-them to a private data layout.
+them to a private data layout. Splitting lookup and creation between processes
+could recreate an orphan after deletion, even with a second metadata check.
 
 ## Consequences
 

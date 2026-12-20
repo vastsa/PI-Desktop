@@ -9,7 +9,9 @@ the returned directory follows the selected session, the temporary chat has
 no project, and the project group and `pi.fs` roots do not change. Switch
 away and back while a lookup is pending: the stale result must be null.
 Check home, remote, missing grants, inactive scope and a symlink in place of
-scratch. Automated coverage: `plugin-session-directory.test.mjs` and
+scratch. Delete the session and retry discovery with the previous binding;
+no directory may be recreated. Automated coverage: `rpc::write_scope_tests`,
+`plugin-session-directory.test.mjs` and
 `plugin-session-follow.test.mjs`; installed consumer: File Manager's
 `tests/electron/verify-session-directories.mjs`.
 
