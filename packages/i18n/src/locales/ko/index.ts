@@ -3056,6 +3056,8 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
       "browser.cdp": "작업 패널 브라우저 제어",
       "usage.read": "사용량 통계 읽기",
       "session.autoTitle": "첫 턴 제목 맥락 읽기 및 자동 제목 업데이트",
+      "session.artifacts.read": "선택한 세션의 파일 목록 보기",
+      "session.artifacts.preview": "선택한 세션의 저장된 파일 버전 읽기",
       "session.read.all": "모든 대화 읽기(직접 만든 대화 포함)",
       "session.update.all": "모든 대화 재작성(메시지 수정 포함)",
       "session.delete.all": "모든 대화 삭제(직접 만든 대화 포함)",
@@ -3120,6 +3122,8 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
         "완료된 턴의 사용량 팩트를 페이지별로 나열합니다(턴당 토큰 카운터). 메시지 내용은 포함되지 않습니다.",
       "session.autoTitle":
         "대상 세션의 첫 요청과 첫 답변만 읽고, 사용자가 직접 바꾸지 않은 경우에만 자동 제목을 업데이트할 수 있습니다. 전체 대화 기록은 읽을 수 없습니다.",
+      "session.artifacts.read": "임시 파일과 외부 파일을 포함한 파일 이름, 경로, 대화 차례를 봅니다.",
+      "session.artifacts.preview": "원본이 변경되거나 삭제되어도 저장된 내용을 읽습니다. 사본 저장 시 시스템 대화 상자가 열립니다.",
       "session.read.all":
         "모든 세션을 나열하고 제목, 프로젝트, 모델, 전체 메시지 기록을 읽을 수 있으며 사용자가 직접 만든 대화도 포함됩니다. 변경은 할 수 없습니다.",
       "session.update.all":

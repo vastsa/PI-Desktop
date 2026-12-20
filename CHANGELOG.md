@@ -9,6 +9,12 @@
   when AI recall is enabled. The overview stays fixed across turns and restarts
   until the next context checkpoint. Recall reads current facts, including in
   background conversations. AI writes remain a separate opt-in.
+- File Manager's Session artifacts view groups saved versions by file or
+  user turn, independently of Git. Compare retained text, reveal the original
+  or save a new copy, including in conversations without a project.
+- Local Bash commands in a session turn now receive a per-execution
+  `PI_OUTPUT_DIR` for generated deliverables. The Host retains bounded file
+  versions separately from scratch, workspace changes and review rollback.
 - Desktop conversations can switch model and thinking level during an active
   task. The saved selection applies at the next normal model request, preserving
   the current stream and its retries, already-started tools and results, and the

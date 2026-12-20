@@ -3032,6 +3032,8 @@ sklm: {
       "usage.read": "讀取用量統計",
       "session.autoTitle": "讀取首輪標題內容並更新自動標題",
       "session.observe": "觀察工作階段回合和訊息活動",
+      "session.artifacts.read": "列出目前工作階段的產物",
+      "session.artifacts.preview": "讀取目前工作階段的檔案版本",
       "session.read.all": "讀取任意工作階段，包括你自己的對話",
       "session.update.all": "改寫任意工作階段，包括修改其訊息",
       "session.delete.all": "刪除任意工作階段，包括你自己的對話",
@@ -3085,6 +3087,8 @@ sklm: {
       "session.observe": "接收外掛專案範圍內的回合開始或使用者提交儲存通知。只提供識別碼，不提供訊息內容。" ,
       "session.autoTitle":
         "僅能讀取符合條件工作階段的首則提示和首則回覆，並只在標題未被手動修改時更新；無法讀取完整對話記錄。",
+      "session.artifacts.read": "可查看檔名、路徑與輪次，包括暫存檔和專案外的檔案。",
+      "session.artifacts.preview": "即使原始檔已修改或刪除，仍可讀取保留內容。另存副本須使用系統對話框。",
       "session.read.all":
         "可以列出全部工作階段並讀取其標題、專案、模型與完整訊息記錄，包括你自己建立的對話。但不能修改任何內容。",
       "session.update.all":

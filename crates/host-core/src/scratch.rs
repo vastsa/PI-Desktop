@@ -16,7 +16,7 @@ const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Session ids come from our own DB (UUIDs), but stay defensive: an id that
 /// could traverse out of the scratch base gets no directory at all.
-fn safe_session_id(session_id: &str) -> bool {
+pub(crate) fn safe_session_id(session_id: &str) -> bool {
     !session_id.is_empty()
         && session_id
             .chars()
@@ -39,21 +39,27 @@ const PENDING_REMOVAL_PREFIX: &str = ".pending-removal-";
 static REMOVAL_SLOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn retire_session_dir(data_dir: &Path, session_id: &str) {
-    if !std::fs::symlink_metadata(base_dir(data_dir)).is_ok_and(|metadata| metadata.is_dir()) {
-        return;
-    }
     let Some(dir) = session_dir(data_dir, session_id) else {
         return;
     };
-    if !std::fs::symlink_metadata(&dir).is_ok_and(|metadata| metadata.is_dir()) {
+    retire_owned_directory(&dir);
+}
+
+pub(crate) fn retire_owned_directory(dir: &Path) {
+    if !dir.parent().is_some_and(|parent| {
+        std::fs::symlink_metadata(parent).is_ok_and(|metadata| metadata.is_dir())
+    }) {
+        return;
+    }
+    if !std::fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.is_dir()) {
         return;
     }
     let pending = dir.with_file_name(format!("{PENDING_REMOVAL_PREFIX}{}", uuid::Uuid::new_v4()));
     // Detach the old directory before a worker can touch it or its name can be reused.
-    match std::fs::rename(&dir, &pending) {
+    match std::fs::rename(dir, &pending) {
         Ok(()) => schedule_removal(pending),
         Err(error) => {
-            tracing::warn!(path = %dir.display(), %error, "could not detach session scratch")
+            tracing::warn!(%error, "could not detach session directory")
         }
     }
 }
@@ -81,7 +87,7 @@ fn schedule_removal(path: PathBuf) {
     });
 }
 
-fn is_pending_removal(name: &str) -> bool {
+pub(crate) fn is_pending_removal(name: &str) -> bool {
     name.strip_prefix(PENDING_REMOVAL_PREFIX)
         .is_some_and(|suffix| uuid::Uuid::parse_str(suffix).is_ok())
 }

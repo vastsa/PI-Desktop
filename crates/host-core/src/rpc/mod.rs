@@ -18,6 +18,7 @@ mod review_actions_rpc;
 mod review_query_rpc;
 mod scheduled_rpc;
 mod scheduled_tools;
+mod session_artifacts_rpc;
 mod session_configuration;
 mod session_display;
 mod session_restore;
@@ -879,6 +880,7 @@ fn drop_session_side_data(st: &mut AppState, id: &str) {
     scratch::retire_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
     review::remove_session(&st.data_dir, id);
+    crate::session_artifacts::remove_session(&st.data_dir, id);
     st.hashline.drop_session(id);
 }
 
@@ -1621,7 +1623,7 @@ fn resolve_plan_workspace_if_available(
 }
 
 /// Push one notification line to the caller's stream.
-fn send_notification(tx: &mpsc::UnboundedSender<String>, method: &str, params: Value) {
+pub(crate) fn send_notification(tx: &mpsc::UnboundedSender<String>, method: &str, params: Value) {
     let note = JsonRpcNotification {
         jsonrpc: "2.0",
         method: method.to_string(),
@@ -2372,6 +2374,9 @@ pub(crate) async fn handle_request(
                 .kv_delete("app", "currentProjectId")
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "ok": true }))
+        }
+        method if method.starts_with("sessionArtifacts.") => {
+            session_artifacts_rpc::handle(&state, method, params).await
         }
         "review.turns" | "review.changes" | "review.context" | "review.sessionFiles" => {
             review_query_rpc::handle(&state, method, params).await
@@ -4713,6 +4718,9 @@ pub(crate) async fn handle_request(
                         cancellation,
                         output_tx: Some(tx.clone()),
                         extra_env: worktree_env.clone(),
+                        artifact_capture: crate::session_artifacts::Capture::bind(
+                            &state, &data_dir, &p, &tx,
+                        ),
                         run_in_background: p.run_in_background,
                         yield_after_initial_wait: p.yield_after_initial_wait
                             && eligible_for_auto_delivery,
@@ -4725,14 +4733,23 @@ pub(crate) async fn handle_request(
                     });
                 }
 
-                let mut result = if p.tool_name == "TodoWrite" {
-                    // The checklist body owns its own trusted-transport checks,
-                    // the atomic write, and the after-commit notification.
+                let mut result = if session_artifacts_rpc::presents_file(&p) {
+                    let capture =
+                        crate::session_artifacts::Capture::bind(&state, &data_dir, &p, &tx)
+                            .filter(|_| !workspace_only && remote_workspace.is_none());
+                    session_artifacts_rpc::present(
+                        capture,
+                        &p,
+                        ws_path.as_deref(),
+                        scratch_path.as_deref(),
+                        visualization_path.as_deref(),
+                        external_path_permission,
+                        call_started,
+                    )
+                    .await
+                } else if p.tool_name == "TodoWrite" {
                     todos::execute_write(&state, &tx, &p, call_started).await?
                 } else if tools::is_desktop_dispatched(&p.tool_name) {
-                    // Plugin and MCP dispatch has its own bounded default, sized
-                    // to outlast Electron's budgets; command-shell timeout
-                    // semantics apply only to Bash.
                     execute_plugin_tool(
                         &state,
                         &tx,
@@ -4786,33 +4803,15 @@ pub(crate) async fn handle_request(
                 };
                 result.tool_call_id = p.tool_call_id.clone();
 
-                if let Some(pending) = pending_review {
-                    if result.ok {
-                        match review::finalize_change(&pending) {
-                            Ok(change) => {
-                                if let Some(object) = result.content.as_object_mut() {
-                                    object.insert(
-                                        "review".to_string(),
-                                        serde_json::to_value(change).map_err(|error| {
-                                            rpc_err(1000, error.to_string(), "INTERNAL")
-                                        })?,
-                                    );
-                                }
-                            }
-                            Err(error) => {
-                                tracing::warn!(
-                                    session_id = %p.session_id,
-                                    tool_call_id = %p.tool_call_id,
-                                    error = %error,
-                                    "review snapshot finalization failed"
-                                );
-                                review::discard_change(pending);
-                            }
-                        }
-                    } else {
-                        review::discard_change(pending);
-                    }
-                }
+                session_artifacts_rpc::finalize_review(
+                    &state,
+                    &tx,
+                    &data_dir,
+                    &p,
+                    pending_review,
+                    &mut result,
+                )
+                .await?;
 
                 // ADR 0329: a session that resolved its merge conflict (or
                 // aborted the merge) drops its conflict badge before the turn

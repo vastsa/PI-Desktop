@@ -26,6 +26,9 @@ use crate::workspace::{
     resolve_tool_path_with_external, simple_canonicalize, ContainedRoots, ToolRoot,
 };
 
+mod bash_launch;
+pub(crate) use bash_launch::spawn_bash_runner;
+use bash_launch::tool_bash;
 #[cfg(test)]
 mod file_lease_tests;
 mod grep_rg;
@@ -538,6 +541,7 @@ pub async fn run_internal_tool_runner() -> Result<i32> {
         .map_err(|error| anyhow!(error))?;
 
     let mut command = Command::new(&config.program);
+    command.env_remove("PI_OUTPUT_DIR");
     command
         .args(&config.args)
         .current_dir(&config.workspace)
@@ -954,6 +958,7 @@ pub struct BashExecutionOptions {
     pub run_in_background: bool,
     pub yield_after_initial_wait: bool,
     pub continuation_turn_id: Option<String>,
+    pub(crate) artifact_capture: Option<crate::session_artifacts::Capture>,
     /// Host state the background spawn registers into. Present for RPC-driven
     /// calls; `None` for test/`local` constructions that never go background.
     pub app_state: Option<Arc<tokio::sync::Mutex<crate::state::AppState>>>,
@@ -972,6 +977,7 @@ impl BashExecutionOptions {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         }
     }
@@ -2960,6 +2966,7 @@ async fn wait_for_cancellation(receiver: &mut Option<watch::Receiver<bool>>) -> 
 }
 
 pub(crate) struct SpawnedToolRunner {
+    pub(crate) artifact_capture: Option<crate::session_artifacts::Capture>,
     pub(crate) pid: u32,
     pub(crate) ownership: ProcessOwnership,
     control: Option<ChildStdin>,
@@ -2997,6 +3004,7 @@ pub(crate) async fn spawn_tool_runner(
     #[cfg(test)]
     {
         command.args(&config.args).current_dir(&config.workspace);
+        command.env_remove("PI_OUTPUT_DIR");
         if let Some(scratch_dir) = config.scratch_dir.as_deref() {
             command.env("PI_SCRATCH_DIR", scratch_dir);
         }
@@ -3073,6 +3081,7 @@ pub(crate) async fn spawn_tool_runner(
     let stderr = child.stderr.take();
     let wait_task = tokio::spawn(async move { child.wait().await });
     Ok(SpawnedToolRunner {
+        artifact_capture: None,
         pid,
         ownership,
         control,
@@ -3174,127 +3183,28 @@ enum BashStop {
     LifecycleFailed(String),
 }
 
-async fn tool_bash(
-    workspace: Option<&Path>,
-    scratch: Option<&Path>,
-    args: &Value,
-    options: BashExecutionOptions,
-) -> Result<Value, (String, String)> {
-    let root = require_workspace(workspace)?;
-    let command = args
-        .get("command")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| ("INVALID_ARGUMENT".into(), "command required".into()))?;
-
-    if options.run_in_background {
-        let Some(app_state) = options.app_state.as_ref() else {
-            return Err((
-                "INVALID_ARGUMENT".into(),
-                "background execution requires host state (not available for local calls)".into(),
-            ));
-        };
-        let started = crate::background_tasks::spawn_background_task_with_continuation(
-            app_state,
-            &options.session_id,
-            command,
-            &options.command_shell_id,
-            root,
-            scratch,
-            options.continuation_turn_id.as_deref(),
-        )
-        .await?;
-        let delivery = app_state.lock().await.background_tasks.delivery(&started);
-        return Ok(serde_json::json!({
-            "backgroundTaskId": started,
-            "kind": "daemon",
-            "delivery": delivery,
-            "continuationRequested": options.continuation_turn_id.is_some(),
-            "job": { "kind": "bash", "id": started },
-            "command": command,
-            "commandShellId": options.command_shell_id,
-        }));
-    }
-
-    let timeout_ms = options.timeout_ms.unwrap_or(DEFAULT_BASH_TIMEOUT_MS);
-    validate_bash_timeout_ms(timeout_ms)?;
-
-    let resolved = shell::resolve_shell(&options.command_shell_id)
-        .map_err(|message| ("SHELL_NOT_FOUND".to_string(), message))?;
-    let invocation = shell::build_invocation_for_platform(
-        shell::current_platform(),
-        &options.command_shell_id,
-        resolved.program,
-        command,
-    )
-    .map_err(|message| {
-        let code = if message.contains("NUL") || message.contains("too long") {
-            "INVALID_ARGUMENT"
-        } else {
-            "SHELL_NOT_FOUND"
-        };
-        (code.into(), message)
-    })?;
-
-    let config = ToolRunnerStartConfig {
-        program: invocation.program,
-        args: invocation.args,
-        workspace: root.to_path_buf(),
-        scratch_dir: scratch.map(|path| {
-            shell::format_scratch_dir_for_shell(
-                shell::dialect_for_id(&options.command_shell_id),
-                path,
-            )
-        }),
-        env_path: shell::user_login_path().map(str::to_string),
-        extra_env: options.extra_env.clone(),
-    };
-    let (early, mut early_result) = oneshot::channel();
-    let mut execution = Box::pin(run_foreground_bash(
-        config,
-        scratch.map(Path::to_path_buf),
-        command.to_owned(),
-        options,
-        timeout_ms,
-        early,
-    ));
-    let yielded = poll_fn(|cx| {
-        // Observe the handoff in the same poll that performs it. Dropping an
-        // outstanding request must not strand a registered job with no owner.
-        if let Poll::Ready(result) = execution.as_mut().poll(cx) {
-            return Poll::Ready(Err(result));
-        }
-        match std::pin::Pin::new(&mut early_result).poll(cx) {
-            Poll::Ready(Ok(result)) => Poll::Ready(Ok(result)),
-            Poll::Ready(Err(_)) | Poll::Pending => Poll::Pending,
-        }
-    })
-    .await;
-    match yielded {
-        Ok(result) => {
-            // The same future retains the process, pipes and original deadline.
-            tokio::spawn(execution);
-            Ok(result)
-        }
-        Err(finished) => finished,
-    }
-}
-
 async fn run_foreground_bash(
     config: ToolRunnerStartConfig,
     scratch: Option<PathBuf>,
     command: String,
-    options: BashExecutionOptions,
+    mut options: BashExecutionOptions,
     mut timeout_ms: u64,
     early: oneshot::Sender<Value>,
 ) -> Result<Value, (String, String)> {
     let SpawnedToolRunner {
+        artifact_capture,
         pid,
         mut ownership,
         mut control,
         stdout,
         stderr,
         mut wait_task,
-    } = spawn_tool_runner(&config).await?;
+    } = spawn_bash_runner(
+        config,
+        &options.command_shell_id,
+        options.artifact_capture.take(),
+    )
+    .await?;
 
     // Drain both pipes in small chunks while the child is running. Waiting for
     // the process first can deadlock once a command exceeds the OS pipe size.
@@ -3436,6 +3346,17 @@ async fn run_foreground_bash(
         scratch.as_deref(),
         &options.command_shell_id,
     );
+    if let Some(capture) = artifact_capture {
+        use crate::session_artifacts::Outcome;
+        let outcome = match &result {
+            Ok(value) if value["exitCode"] == 0 => Outcome::Completed,
+            _ if was_stopped => Outcome::Stopped,
+            _ => Outcome::Failed,
+        };
+        capture
+            .finish(job.as_ref().map(|task| task.id.clone()), outcome)
+            .await;
+    }
     if let Some(job) = job {
         let (state, exit_code, error) = match &result {
             Ok(value) => {
@@ -3577,6 +3498,7 @@ pub fn builtin_tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Existing regular file only, never a directory; workspace-relative or absolute inside the scratch directory" },
+                    "present": { "type": "boolean", "description": "Instead of returning text, register this authorized local deliverable (including binary files) in session artifacts. Use only for a requested deliverable outside PI_OUTPUT_DIR created by a command, never for inputs or credentials." },
                     "offset": { "type": "integer", "description": "0-based line to start at (default 0)", "minimum": 0 },
                     "limit": { "type": "integer", "description": format!("Lines to read (default {}, max {})", DEFAULT_READ_LINES, BUDGET_SEARCH.max_lines), "minimum": 1 }
                 },
@@ -5518,6 +5440,7 @@ mod tests {
                 run_in_background: false,
                 yield_after_initial_wait: false,
                 continuation_turn_id: None,
+                artifact_capture: None,
                 app_state: None,
             }),
         )
@@ -5564,6 +5487,7 @@ mod tests {
                 run_in_background: false,
                 yield_after_initial_wait: false,
                 continuation_turn_id: None,
+                artifact_capture: None,
                 app_state: None,
             }),
         )
@@ -5605,6 +5529,7 @@ mod tests {
                 run_in_background: false,
                 yield_after_initial_wait: false,
                 continuation_turn_id: None,
+                artifact_capture: None,
                 app_state: None,
             }),
         )
@@ -5679,6 +5604,7 @@ mod tests {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         };
         let mut notifier = OutputNotifier::new(&options);
@@ -5709,6 +5635,7 @@ mod tests {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         };
 
@@ -5801,6 +5728,7 @@ mod tests {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         };
         execute_tool_with_options(

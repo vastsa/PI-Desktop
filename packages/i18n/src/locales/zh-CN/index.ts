@@ -3032,6 +3032,8 @@ sklm: {
       "usage.read": "读取用量统计",
       "session.autoTitle": "读取首轮标题上下文并更新自动标题",
       "session.observe": "观察会话回合和消息活动",
+      "session.artifacts.read": "列出当前会话产物",
+      "session.artifacts.preview": "读取当前会话产物的历史内容",
       "session.read.all": "读取任意会话，包括你自己的对话",
       "session.update.all": "改写任意会话，包括修改其消息",
       "session.delete.all": "删除任意会话，包括你自己的对话",
@@ -3086,6 +3088,8 @@ sklm: {
       "session.observe": "接收插件项目范围内的回合开始或用户提交保存通知。只提供标识，不提供消息内容。" ,
       "session.autoTitle":
         "只能读取符合条件会话的首条提示和首条回复，并仅在标题未被手动修改时更新；不能读取完整会话记录。",
+      "session.artifacts.read": "可查看当前会话的文件名、路径和轮次，包括临时文件和项目外文件。",
+      "session.artifacts.preview": "即使原文件已修改或删除，也可读取留存内容。另存副本需通过系统对话框。",
       "session.read.all":
         "可以列出全部会话并读取其标题、项目、模型与完整消息记录，包括你自己创建的对话。但不能修改任何内容。",
       "session.update.all":

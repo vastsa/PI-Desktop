@@ -206,30 +206,96 @@ impl BoundWriteScope {
         create_parents: bool,
     ) -> io::Result<ScopedTarget<'a>> {
         let grant = self.grant(path).ok_or(io::ErrorKind::PermissionDenied)?;
-        // Pin each component from the absolute volume root, not from a
-        // previously resolved string. Never follow a link introduced by a
-        // concurrent namespace change, even while creating missing parents.
-        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        let volume = path.ancestors().last().ok_or(io::ErrorKind::InvalidInput)?;
-        let relative = parent.strip_prefix(volume).map_err(io::Error::other)?;
-        let mut pinned = platform::Parent::open_root(volume)?;
-        let mut address = volume.to_owned();
-        for component in relative.components() {
-            let Component::Normal(child) = component else {
-                return Err(io::ErrorKind::InvalidInput.into());
-            };
-            address.push(child);
-            let may_create = create_parents && address.starts_with(grant.create_from);
-            pinned.open_dir(child, may_create)?;
-            pinned.verify_address(&address)?;
-        }
-        Ok(ScopedTarget {
-            parent: pinned,
-            name,
-            path,
-        })
+        pinned_target(path, create_parents.then_some(grant.create_from))
     }
+}
+
+fn pinned_target<'a>(path: &'a Path, create_from: Option<&Path>) -> io::Result<ScopedTarget<'a>> {
+    if !path.is_absolute() || !plain_path(path) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    // Pin each component from the absolute volume root, not from a
+    // previously resolved string. Never follow a link introduced by a
+    // concurrent namespace change, even while creating missing parents.
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let volume = path.ancestors().last().ok_or(io::ErrorKind::InvalidInput)?;
+    let relative = parent.strip_prefix(volume).map_err(io::Error::other)?;
+    let mut pinned = platform::Parent::open_root(volume)?;
+    let mut address = volume.to_owned();
+    for component in relative.components() {
+        let Component::Normal(child) = component else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        address.push(child);
+        let may_create = create_from.is_some_and(|root| address.starts_with(root));
+        pinned.open_dir(child, may_create)?;
+        pinned.verify_address(&address)?;
+    }
+    Ok(ScopedTarget {
+        parent: pinned,
+        name,
+        path,
+    })
+}
+
+pub(crate) struct ArtifactDirectory(platform::Parent);
+
+impl ArtifactDirectory {
+    pub(crate) fn verify(&self, path: &Path) -> io::Result<()> {
+        self.0.verify_address(path)
+    }
+}
+
+pub(crate) fn pin_artifact_directory(
+    directory: &Path,
+    base: &Path,
+) -> io::Result<ArtifactDirectory> {
+    let anchor = directory.join(".anchor");
+    Ok(ArtifactDirectory(
+        pinned_target(&anchor, Some(base))?.parent,
+    ))
+}
+
+pub(crate) fn check_artifact_directory(
+    directory: &Path,
+    create_from: Option<&Path>,
+) -> io::Result<()> {
+    pinned_target(&directory.join(".anchor"), create_from).map(drop)
+}
+
+pub(crate) fn open_artifact_file(path: &Path) -> io::Result<fs::File> {
+    let target = pinned_target(path, None)?;
+    let file = target.parent.open_read(target.name)?;
+    require_single_link(&file)?;
+    platform::verify_file_address(&file, path)?;
+    Ok(file)
+}
+
+pub(crate) fn create_artifact_object(path: &Path, base: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_new_file(path, Some(base), bytes)
+}
+
+pub(crate) fn save_artifact_copy(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_new_file(path, None, bytes)
+}
+
+fn write_new_file(path: &Path, base: Option<&Path>, bytes: &[u8]) -> io::Result<()> {
+    let target = pinned_target(path, base)?;
+    let mut file = target.parent.open_write(target.name, true)?;
+    require_single_link(&file)?;
+    platform::verify_file_address(&file, path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)?;
+    file.sync_data()
+}
+
+pub(crate) fn discard_artifact_object(path: &Path) -> io::Result<()> {
+    pinned_target(path, None)?.remove()
 }
 
 /// A checked pathname anchored to its actual parent object, not a second

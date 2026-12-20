@@ -428,6 +428,8 @@ function buildApi() {
       // The selected session, as the shell shows it. A snapshot is a value: a
       // plugin compares `sessionId` rather than assuming the session still holds.
       getActive: () => call("session.getActive"),
+      artifacts: Object.fromEntries(["list", "preview", "reveal", "saveAs"].map(method =>
+        [method, input => call(`session.artifacts.${method}`, [input])])),
       getLlmContext: () => call("session.getLlmContext"),
       getAutoTitleContext: (input) => call("session.getAutoTitleContext", [input ?? {}]),
       setAutoTitle: (input) => call("session.setAutoTitle", [input ?? {}]),

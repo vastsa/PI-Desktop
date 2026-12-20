@@ -17,6 +17,7 @@ import { MAX_PLUGIN_BINARY_RESPONSE_BYTES, pluginNetFetch, parseFetchRedirect, t
 import type { LoadedSkillDocument } from "./skill-document";
 import { assertLocalPluginRoot, pluginFsReadOptions, readRemotePluginFiles, type PluginRemoteFilesRead } from "./plugin-remote-files";
 import { getModuleDirectory } from "./module-path";
+import { artifactChannels, invokeArtifact, type ArtifactDependencies } from "./services/plugin-session-artifacts";
 import {
   SESSION_WRITE_GRANTS,
   describeSessionWriteProblem,
@@ -555,6 +556,7 @@ export type PluginHostServices = {
    * host's own selection and turn maps, so a plugin never infers it.
    */
   getActiveSession?: () => PluginActiveSession | null;
+  artifacts?: ArtifactDependencies;
   /**
    * Whether a plugin's contributions still apply to the shell's current
    * project. The same scope check every view IPC applies, so a project-scoped
@@ -701,6 +703,7 @@ const HOST_API_ALLOWLIST = new Set([
   "browser.cdp",
   "models.list",
   "session.getActive",
+  ...artifactChannels,
   "session.getLlmContext",
   "session.getAutoTitleContext",
   "session.setAutoTitle",
@@ -2161,11 +2164,11 @@ export class PluginRuntime {
     return t;
   }
 
-  /**
-   * Push a one-way host event to every loaded plugin process. Panel pages
-   * receive the same names through `pluginBridge.on`; this is the process
-   * half (spec 07 §5).
-   */
+  canReadArtifacts(pluginId: string): boolean {
+    const loaded = this.loaded.get(pluginId);
+    return !!loaded && !loaded.disposing && loaded.permissions.has("session.artifacts.read");
+  }
+
   broadcastEvent(event: string, args: unknown[] = [], filter?: (pluginId: string) => boolean): void {
     for (const loaded of this.loaded.values()) {
       if (filter && !filter(loaded.manifest.id)) continue;
@@ -2571,6 +2574,7 @@ export class PluginRuntime {
     const forwardToPanel = () => this.sendToChild(loaded,
       { t: "call", method: "panel.invoke", payload: { channel, payload: payload ?? {} } }, PLUGIN_PANEL_TIMEOUT_MS);
     if (PANEL_SKILL_CHANNELS.has(channel)) return forwardToPanel();
+    if (artifactChannels.includes(channel)) return this.dispatchHostCall(loaded, channel, [payload]);
     const api = this.hostApi(loaded);
     switch (channel) {
       case "ui.showToast":
@@ -2598,8 +2602,6 @@ export class PluginRuntime {
         await api.ui.revealView(payload as PluginRevealViewInput);
         return { ok: true };
       case "session.getActive":
-        // A docked view follows the user's selection the same way a plugin
-        // process does, and reads the same snapshot.
         return this.readActiveSession(loaded);
       case "fs.readText":
         return api.fs.readText(String(payload?.path ?? ""));
@@ -2852,6 +2854,10 @@ export class PluginRuntime {
     args: unknown[],
   ): Promise<unknown> {
     const pluginId = loaded.manifest.id;
+    if (artifactChannels.includes(api)) return invokeArtifact(this.services, pluginId, api, args[0], permission => {
+      if (loaded.disposing || this.loaded.get(pluginId) !== loaded) throw apiError("PLUGIN_UNLOADED", "Plugin unloaded");
+      this.assertPermission(loaded, permission);
+    });
     switch (api) {
       case "commands.register": {
         const descriptor = (args[0] ?? {}) as {
@@ -3229,9 +3235,6 @@ export class PluginRuntime {
         return this.readSessionContext(loaded);
       }
       case "session.getActive": {
-        // The selected session, not a session the plugin names: the host
-        // reports what the user is looking at and refuses to address anything
-        // else (spec 07-plugins/03 §session).
         return this.readActiveSession(loaded);
       }
       case "session.getAutoTitleContext": {
@@ -4709,14 +4712,6 @@ export class PluginRuntime {
     return current.count > MAX_COMPLETES_PER_WINDOW;
   }
 
-  /**
-   * `session.getActive`: the selected session as the shell shows it.
-   *
-   * Ungated like `workspace.get`, because it reports facts the user already
-   * sees — the session on screen and its project path — and never a session the
-   * plugin names. Turn identity comes from the host's live turn map, so a plugin
-   * does not have to infer a running task from the previous turn's end event.
-   */
   private async readActiveSession(loaded: LoadedPlugin): Promise<PluginActiveSession | null> {
     if (!this.services.getActiveSession) {
       throw apiError("UNSUPPORTED", "host api not available: session.getActive");

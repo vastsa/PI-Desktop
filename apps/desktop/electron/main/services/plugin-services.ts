@@ -57,6 +57,7 @@ import type { TurnEndedPayload } from "../runtime/session-coordination";
 import { resolveBuiltinPluginsDir, type HostProcess } from "../host-process";
 import { createBrowserPluginService } from "./browser-plugin-service";
 import { createPluginSessionContext } from "./plugin-session-context";
+import { artifactAnnouncements } from "./plugin-session-artifacts";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createPluginSessionProjectResolver } from "./plugin-session-project";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
@@ -561,30 +562,18 @@ export function createPluginServices({
     pluginPanels.broadcast("browser:state", state);
     pluginViews.broadcast("browser:state", state);
   };
-  /**
-   * One fan-out for every session-lifecycle event, so a rule added here cannot
-   * apply to `session:turnEnded` and be forgotten for `session:activated`.
-   *
-   * The selected session and its project path are reported to the plugin
-   * processes and to the docked views that follow the user's selection; a
-   * detached `ui.panel` window is application-scoped and never receives them.
-   * Each surface owns its failure: one unreachable plugin process, panel or view
-   * must not suppress the other two.
-   */
   const broadcastSessionEvent = (event: string, payload: unknown): void => {
     const sessionId =
       (payload as { sessionId?: string } | null | undefined)?.sessionId ?? undefined;
-    // Selection events carry another project's session identity, so the
-    // fan-out holds the scope line the pull side (session.getActive,
-    // ui.revealView) already enforces: a project-scoped plugin does not
-    // receive a session its scope excludes (#1754). Sessions without a
-    // project fall back to the workspace-relative check.
-    const scopeFilter = sessionEventScopeFilter(
+    const inScope = sessionEventScopeFilter(
       event,
       sessionId,
       sessionProjects,
       pluginActiveInProject,
     );
+    const scopeFilter = event === "session:artifactsChanged"
+      ? (id: string) => !!inScope?.(id) && plugins.canReadArtifacts(id) && isPluginActiveInProject(id)
+      : inScope;
     try {
       plugins.broadcastEvent(event, [payload], scopeFilter);
     } catch (error) {
@@ -738,6 +727,15 @@ export function createPluginServices({
       sendToRenderer(IPC.event.pluginChanged, { reason: "agentExtensions" }),
     /** `pi.session.getActive`: the selected session as the shell shows it. */
     getActiveSession: () => pluginSession.snapshot(),
+    artifacts: {
+      getHost,
+      getSelectionRevision: pluginSession.getSelectionRevision,
+      reveal: path => shell.showItemInFolder(stripWinLongPrefix(path)),
+      chooseCopy: async name => {
+        const result = await dialog.showSaveDialog({ defaultPath: name });
+        return result.canceled ? undefined : result.filePath;
+      },
+    },
     /**
      * The same project-scope check the view IPCs apply, so following a session
      * and revealing a view stay inside the project the plugin was activated in.
@@ -794,6 +792,7 @@ export function createPluginServices({
     sessionProjects,
     emitBrowserState,
     announceTurnEnded,
+    announceArtifactsChanged: artifactAnnouncements(pluginSession.snapshot, broadcastSessionEvent),
     observePersistedUserMessage,
     readPluginModelContext: modelContext.read,
     announceObservedSession,

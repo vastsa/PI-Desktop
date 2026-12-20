@@ -13,6 +13,12 @@ The following is a logical responsibility map, not a list of exported classes.
 Rust host-core owns the durable plugin registry, installation, and marketplace
 operations under `crates/host-core/src/plugins/`.
 
+The [session artifacts gateway](03-plugin-api.md#session-artifacts-local-selected-session-only)
+serves both the panel bridge and plugin process. Neither can call the internal
+Host RPC directly. The main process owns selection, scope, the native Save As
+dialog and OS reveal. Rust verifies version ownership, active history and
+object integrity. Session selection is independent of the workspace folder.
+
 ```text
 PluginManager
  ├─ PluginRegistryStore
