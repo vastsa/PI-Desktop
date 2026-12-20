@@ -189,17 +189,20 @@ password for a host the user paired that way, under these rules:
 - The password is supplied by the user in Settings, is passed to the system
   `ssh` client through OpenSSH's askpass helper, and is never an `ssh`
   argument, an environment variable value, or part of a URL.
-- Credential material exists on disk only inside a `0700` directory as a `0600`
-  file, only while an `ssh` child can still prompt for it, and is removed on
-  every path including a failed forward and `dispose`.
+- POSIX temporary password material exists only inside a `0700` directory as
+  a `0600` file. Windows uses the bundled native helper and a local named pipe
+  authenticated with a separate random capability, never a plaintext file
+  ([Windows native SSH askpass](../../adr/windows-ssh-askpass.md)). Release
+  material and pending clients as soon as no child can still prompt, including
+  a failed forward and `dispose`.
 - It is persisted at rest only through the same OS-keychain encryption the
   device token uses, and a password that cannot be decrypted costs the secret
   rather than the paired host.
 - The renderer never receives it: `RemoteHostSummary` and
   `RemoteHostSshMetadata` carry no secret field.
 - A password containing a line break cannot survive the askpass round trip and
-  is rejected before any remote command runs. Windows OpenSSH cannot execute
-  the helper and is refused with a remedy instead.
+  is rejected before any remote command runs. The Windows helper must not
+  answer confirmation or notification prompts or initialize the normal Host.
 - Password mode is exclusive: `PubkeyAuthentication=no` and
   `NumberOfPasswordPrompts=1`. Default identities are not tried, because an
   encrypted local key would consume the single askpass answer as a passphrase.

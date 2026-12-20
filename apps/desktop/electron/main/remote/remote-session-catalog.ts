@@ -1,6 +1,7 @@
 import type {
   RacpProjectSummary, RacpSession, RemoteHostCreateSessionRequest, SessionSummary, RemoteHostBrowseProjectsResult,
 } from "@pi-desktop/shared";
+import { RacpError } from "@pi-desktop/agent-host";
 import { makeRemoteSessionId } from "./backend-router.js";
 import type { RemoteHostConnection } from "./remote-host-connection.js";
 import type { RemoteRacpClient } from "./remote-backend.js";
@@ -71,7 +72,12 @@ export function createRemoteSessionCatalog(options: {
     },
     async browseProjects(hostKey: string, path?: string): Promise<RemoteHostBrowseProjectsResult> {
       const host = requireHost(hostKey);
-      const result = await host.client.request<unknown>("project/browse", path === undefined ? {} : { path });
+      const result = await host.client.request<unknown>("project/browse", path === undefined ? {} : { path }).catch((error: unknown) => {
+        if (error instanceof RacpError && (error.code === "REMOTE_PATH_FORBIDDEN" || error.code === "REMOTE_PATH_NOT_FOUND")) {
+          throw Object.assign(new Error("Remote directory is unavailable"), { errorCode: error.code });
+        }
+        throw error;
+      });
       stillCurrent(host);
       return validateProjectBrowse(result);
     },
