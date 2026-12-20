@@ -129,12 +129,12 @@ test("the over-cap warning lands on the project row that competed, not the shado
     const html = render();
     assert.ok(html.includes("Global Duplicate"), "the shadowed global row renders");
     assert.ok(html.includes("Project Duplicate"), "the project row renders");
-    const warnings = html.match(/is-over-cap/g) ?? [];
-    assert.equal(warnings.length, 1, "exactly one row may carry the over-cap warning");
-    const projectHeader = html.indexOf(`${workspace}/.agents/servers`);
-    const warningAt = html.indexOf("is-over-cap");
+    const warnings = html.match(/Over the active-server cap/g) ?? [];
+    assert.equal(warnings.length, 1, "exactly one row may show the skip reason");
+    const projectRow = html.indexOf("Project Duplicate");
+    const warningAt = html.indexOf("Over the active-server cap");
     assert.ok(
-      warningAt > projectHeader,
+      warningAt > projectRow,
       "the warning belongs to the project section, not the shadowed global row",
     );
   });

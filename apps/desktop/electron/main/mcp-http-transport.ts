@@ -21,6 +21,14 @@ function mcpError(code: string, message: string): McpError {
   return Object.assign(new Error(message), { code });
 }
 
+async function discardResponseBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // The response is already settled; cancellation is best effort.
+  }
+}
+
 function parseSseMessages(body: string): JsonRpcMessage[] {
   const out: JsonRpcMessage[] = [];
   for (const block of body.split(/\n\n/)) {
@@ -42,11 +50,7 @@ function parseSseMessages(body: string): JsonRpcMessage[] {
 async function readBoundedHttpBody(response: Response): Promise<string> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_RESPONSE_BYTES) {
-    try {
-      await response.body?.cancel();
-    } catch {
-      // The response is already rejected; cancellation is best effort.
-    }
+    await discardResponseBody(response);
     throw mcpError("LIMIT_EXCEEDED", "mcp server response is too large");
   }
   if (!response.body) return "";
@@ -88,11 +92,7 @@ async function streamSseMessages(
 ): Promise<void> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_RESPONSE_BYTES) {
-    try {
-      await response.body?.cancel();
-    } catch {
-      // The response is already rejected; cancellation is best effort.
-    }
+    await discardResponseBody(response);
     throw mcpError("LIMIT_EXCEEDED", "mcp server response is too large");
   }
   if (!response.body) return;
@@ -204,11 +204,7 @@ export function createHttpTransport(
           });
           if (response.status >= 300 && response.status <= 399) {
             const location = response.headers.get("location");
-            try {
-              await response.body?.cancel();
-            } catch {
-              // The redirect body is not part of the MCP response.
-            }
+            await discardResponseBody(response);
             if (!location) {
               throw mcpError("HTTP_REDIRECT", "redirect without a location header");
             }
@@ -229,11 +225,7 @@ export function createHttpTransport(
             continue;
           }
           if (!response.ok) {
-            try {
-              await response.body?.cancel();
-            } catch {
-              // The status is sufficient for the structured MCP error.
-            }
+            await discardResponseBody(response);
             if (response.status === 404 && requestSession && message.method !== "initialize") {
               throw new McpHttpSessionExpiredError();
             }
@@ -248,11 +240,7 @@ export function createHttpTransport(
           // Notifications and client responses have no JSON-RPC reply. Some
           // servers include a plain-text "Accepted" body with their HTTP 202.
           if (response.status === 202 && (message.method === undefined || message.id === undefined)) {
-            try {
-              await response.body?.cancel();
-            } catch {
-              // The acknowledgement body is not part of the MCP response.
-            }
+            await discardResponseBody(response);
             return;
           }
           const contentType = response.headers.get("content-type") ?? "";

@@ -824,6 +824,9 @@ system while preserving their different data ownership:
   its own level badge so a row scrolled away from its group header still says
   where it lives. MCP expresses connection state only through a small status
   dot inside the state badge — the only color on an otherwise monochrome row.
+  A server excluded by the per-project active cap uses the shared warning badge
+  with the admission reason; this is not a transport failure and does not
+  repaint the connection-state dot.
   Disabled rows dim their icon and copy while keeping the switch fully legible.
 - Row actions are Edit, an overflow menu, and the enablement switch. Edit and
   the overflow menu stay quiet until the row is hovered, focused, or has its

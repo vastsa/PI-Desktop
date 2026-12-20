@@ -55,7 +55,7 @@ import {
   IconTerminal,
   IconTrash,
 } from "../icons";
-import { TooltipButton, cx } from "../ui";
+import { Badge, TooltipButton, cx } from "../ui";
 
 const GLOBAL_MCP_PATH = "~/.agents/servers";
 
@@ -156,6 +156,16 @@ export function AgentMcpPage() {
   );
   const setStatuses = (update: (current: McpServerStatus[]) => McpServerStatus[]) =>
     setServers((current) => ({ ...current, statuses: update(current.statuses) }));
+  const replaceStatus = (serverId: string, status: McpServerStatus) => {
+    setStatuses((current) => [
+      ...current.filter((item) => item.serverId !== serverId),
+      {
+        ...status,
+        skippedOverCap:
+          current.find((item) => item.serverId === serverId)?.skippedOverCap,
+      },
+    ]);
+  };
   const [filter, setFilter] = useState<CapabilityFilter>("all");
   const [importOpen, setImportOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -319,14 +329,7 @@ export function AgentMcpPage() {
           ? { projectPath: selectedProjectPath }
           : {}),
       });
-      setStatuses((current) => [
-        ...current.filter((status) => status.serverId !== server.id),
-        {
-          ...result.status,
-          skippedOverCap:
-            current.find((status) => status.serverId === server.id)?.skippedOverCap,
-        },
-      ]);
+      replaceStatus(server.id, result.status);
       if (result.status.state === "ready") {
         showToast(t("extensions.mcp.testReady", { count: result.status.toolCount }), {
           variant: "success",
@@ -369,14 +372,7 @@ export function AgentMcpPage() {
       if (event.serverId !== server.id) return;
 
       if (event.kind === "done") {
-        setStatuses((current) => [
-          ...current.filter((status) => status.serverId !== server.id),
-          {
-            ...event.status,
-            skippedOverCap:
-              current.find((status) => status.serverId === server.id)?.skippedOverCap,
-          },
-        ]);
+        replaceStatus(server.id, event.status);
         showToast(t("extensions.mcp.authReady", { count: event.status.toolCount }), {
           variant: "success",
         });
@@ -648,9 +644,7 @@ export function AgentMcpPage() {
             {status?.skippedOverCap ? (
               // Not a transport failure: the server may even be connected for
               // another workspace. What failed is this project's admission.
-              <span className="agent-capability-badge is-status is-over-cap">
-                {t("settings.mcpSkippedOverCap")}
-              </span>
+              <Badge tone="warning">{t("settings.mcpSkippedOverCap")}</Badge>
             ) : null}
             {needsAuth ? (
               <span className="agent-capability-badge is-status is-failed">

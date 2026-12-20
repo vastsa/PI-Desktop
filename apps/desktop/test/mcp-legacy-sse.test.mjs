@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { McpServerClient, describeMcpContent } from "../electron/main/plugin-mcp.ts";
+import { UserMcpRuntime } from "../electron/main/user-mcp.ts";
 
 /**
  * An MCP server that only speaks the 2024-11-05 HTTP+SSE transport (issue
@@ -200,6 +201,42 @@ test("a 405 whose body settles after close starts no legacy traffic", async (t) 
     await new Promise((resolve) => setImmediate(resolve));
   }
   assert.deepEqual(methods, ["POST"]);
+});
+
+test("disabling a legacy SSE server before its endpoint arrives leaves no live connection", async (t) => {
+  const { url, posts, streamOpened, streamClosed, announceEndpoint } =
+    await startLegacySseServer(t, { holdEndpoint: true });
+  const runtime = new UserMcpRuntime({
+    createClient: (config) => new McpServerClient(config),
+    connectTimeoutMs: 5_000,
+  });
+  t.after(() => runtime.disposeAll());
+  runtime.setRecords([
+    {
+      id: "legacy",
+      label: "Legacy SSE",
+      transport: "http",
+      url,
+      enabled: true,
+      scope: { mode: "global", projects: [] },
+    },
+  ], "/repo");
+
+  const connecting = runtime.toolsForProject("/repo");
+  await streamOpened;
+  runtime.setRecords([], "/repo");
+  assert.deepEqual(await connecting, []);
+  await settlesWithin(
+    streamClosed,
+    200,
+    "disabling the server left its pending legacy stream open",
+  );
+  announceEndpoint();
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(posts.length, 0);
+  assert.equal(runtime.hasTool("mcp_legacy_echo"), false);
 });
 
 test("a legacy SSE endpoint on another origin is refused", async (t) => {
