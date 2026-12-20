@@ -3,7 +3,7 @@
 //! Temporary files an agent turn produces (intermediate scripts, downloaded
 //! data, drafts) live under `<data_dir>/scratch/<session_id>/` instead of the
 //! user's workspace, so the project directory and git status stay clean.
-//! Lifecycle: created lazily on first mutating tool call, removed with the
+//! Lifecycle: created lazily on first use, removed with the
 //! session, swept at startup for orphans and stale entries.
 
 use std::collections::HashSet;
@@ -33,6 +33,44 @@ pub fn session_dir(data_dir: &Path, session_id: &str) -> Option<PathBuf> {
         return None;
     }
     Some(base_dir(data_dir).join(session_id))
+}
+
+pub fn ensure_directory(path: &Path) -> std::io::Result<bool> {
+    let Some(parent) = path.parent() else {
+        return Ok(false);
+    };
+    for directory in [parent, path] {
+        let metadata = match std::fs::symlink_metadata(directory) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let builder = &mut std::fs::DirBuilder::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    builder.mode(0o700);
+                }
+                if let Err(error) = builder.create(directory) {
+                    if error.kind() != std::io::ErrorKind::AlreadyExists {
+                        return Err(error);
+                    }
+                }
+                std::fs::symlink_metadata(directory)?
+            }
+            Err(error) => return Err(error),
+        };
+        if !metadata.is_dir() {
+            return Ok(false);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 const PENDING_REMOVAL_PREFIX: &str = ".pending-removal-";
