@@ -33,6 +33,9 @@ An access key identifies a read policy, not the current memory contents.
 Session ownership, project scope, grants and the context window constrain reuse.
 Warming a captured request requires a live authorization check; opaque hooks
 and dynamic context providers do not gain new warming privileges.
+The [runtime contract](../spec/03-runtime/02-agent-runtime.md) separates
+read-only warming checks from active-turn snapshot dispatch. Requiring a
+running turn for both would break idle warming after a completed turn.
 
 ## Consequences
 

@@ -16,6 +16,7 @@ function harness() {
   const store = new Map();
   const state = { plugin, store, project: "/first", allowed: true, facts: "initial", reads: [], failures: [] };
   const cache = sessionContextCache(async ({ snapshot, ...owner }) => {
+    if (state.ended) throw new Error("Unexpected snapshot access after settlement");
     if (state.failCache) throw new Error("private payload");
     const key = JSON.stringify(owner);
     if (snapshot && !store.has(key)) store.set(key, snapshot);
@@ -28,7 +29,7 @@ function harness() {
     return { text: await state.facts };
   };
   state.create = () => createPluginModelContext({
-    isDispatchable: () => true, projectFor: () => state.project, inProject: () => state.allowed,
+    isDispatchable: () => !state.ended, projectFor: () => state.project, inProject: () => state.allowed,
     instructionOwner: id => id === "mem" ? plugin : undefined,
     providers: () => state.turnProviders ?? [], projectId: async () => undefined, cache,
     sessionProviders: (scope) => contextProviders(new Map([["mem", plugin]]), scope, "sessionContext", call),
@@ -37,21 +38,56 @@ function harness() {
 }
 
 const request = { sessionId: "one", turnId: "turn", window: "", anchor: 1 };
+const warming = { sessionId: request.sessionId, turnId: request.turnId };
 const expected = (text, anchor = 1) => [{ text, anchor, pluginId: "mem" }];
+
+test("after settlement only a read-only warming check can succeed, never a snapshot dispatch", async () => {
+  const state = harness();
+  const model = state.create();
+  const { lease } = await model.read(request);
+  state.ended = true;
+  model.end(request.sessionId, request.turnId);
+  const verify = { ...warming, verifyLease: lease };
+  const result = await model.read(verify);
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.contributions, []);
+  assert.equal(result.references, undefined);
+  for (const input of [request, { ...verify, window: "next" }, { ...verify, anchor: 2 }, { ...verify, verifyLease: null }]) {
+    assert.equal((await model.read(input)).valid, false);
+  }
+  state.allowed = false;
+  assert.equal((await model.read(verify)).valid, false);
+  assert.equal(state.reads.length, 1);
+  assert.equal(state.store.size, 1);
+  assert.deepEqual(state.failures, []);
+});
+
+test("an unavailable authorization bridge is distinct from revocation and preserves cancellation", async () => {
+  const input = { ...request, instructionOwners: [{ pluginId: "mem", runtimeId: "one" }] };
+  const failure = new TypeError("private transport details");
+  const offline = async () => { throw failure; };
+  await assert.rejects(readAuthorizedContext(offline, input), error =>
+    error.phase === "request-preparation" && error.cause === failure && !error.message.includes("private"));
+  await assert.rejects(readAuthorizedContext(() => { throw failure; }, input), { phase: "request-preparation", cause: failure });
+  await assert.rejects(readAuthorizedContext(undefined, input), { phase: "request-preparation" });
+  await assert.rejects(readAuthorizedContext(offline, input, AbortSignal.abort()), { name: "AbortError" });
+  assert.equal(await readAuthorizedContext(offline, request), undefined);
+});
 
 test("trusted guidance requires a live scoped extension on dispatch, retries and warming", async () => {
   const input = { ...request, instructionOwners: [{ pluginId: "mem", runtimeId: "one" }] };
+  const warm = { ...warming, instructionOwners: input.instructionOwners };
   for (const change of ["scope", "permission", "process", "disposing"]) {
     const state = harness();
     state.plugin.permissions.add("agent.extension");
     const { read } = state.create();
     const { lease } = await readAuthorizedContext(read, input);
-    for (const verifyLease of ["", lease]) assert.equal((await read({ ...input, verifyLease })).valid, true);
+    for (const verifyLease of ["", lease]) assert.equal((await read({ ...warm, verifyLease })).valid, true);
     if (change === "scope") state.allowed = false;
     if (change === "permission") state.plugin.permissions.delete("agent.extension");
     if (change === "process") state.plugin.runtimeId = "replacement";
     if (change === "disposing") state.plugin.disposing = true;
-    for (const verifyLease of ["", lease]) assert.equal((await read({ ...input, verifyLease })).valid, false);
+    for (const verifyLease of ["", lease]) assert.equal((await read({ ...warm, verifyLease })).valid, false);
     await assert.rejects(readAuthorizedContext(read, input));
   }
   await assert.rejects(readAuthorizedContext(async () => undefined, input));
@@ -101,7 +137,7 @@ test("empty snapshots stay empty and revoked leases cannot warm or resurrect a t
   const next = { ...request, turnId: "third" };
   const { lease, references } = await model.read(next);
   assert.deepEqual(references, expected("new"));
-  const valid = async () => (await model.read({ ...next, verifyLease: lease })).valid;
+  const valid = async () => (await model.read({ ...warming, turnId: next.turnId, verifyLease: lease })).valid;
   assert.equal(await valid(), true);
   state.allowed = false;
   assert.equal(await valid(), false);

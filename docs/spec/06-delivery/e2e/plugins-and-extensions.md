@@ -4070,6 +4070,11 @@ registry-only installation and credential isolation.
   restores the selected line at no cost. Refresh replaces the group once.
   Accept fills only the draft and creates no user message.
 - **Additional checks**: With memory off there is no memory tool or policy.
+  Seed distinct facts in two projects and a shared user preference. Keep the
+  first session selected and prompt the second through the renderer bridge.
+  Both its outgoing snapshots and the real recall tool result must contain
+  the second project's fact and the shared preference, never the selected
+  project's fact. The foreground selection must not change.
   Enable writes in Agent, save and delete a fact, and verify Plan and Goal
   cannot write. Repeat with `--enhancements --ptc`: the provider gets write
   guidance but not the memory tool declaration. ToolSearch activates the tool
@@ -4079,7 +4084,9 @@ registry-only installation and credential isolation.
   restore, new checkpoint, empty snapshots, scope changes, canceled reads and
   lease revocation with the host and runtime integration suites. Test multiple
   trusted instruction owners, independent revision changes, mode isolation,
-  checkpoint refresh and denial of stale owners on retry and warming.
+  checkpoint refresh, denial before dispatch without an owner verifier,
+  and denial of stale owners on retry and warming. A settled turn permits
+  only read-only lease verification, never new snapshot reads or writes.
   `node scripts/e2e-sidecar-idle-release.mjs` checks cold instruction replay
   with a non-memory plugin and the real system journal.
   Reach the capacity threshold, compact and reload: the reduced

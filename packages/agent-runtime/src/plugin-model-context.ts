@@ -18,11 +18,21 @@ export type ReadPluginModelContext = (input: {
   valid?: boolean;
 } | undefined>;
 
-export async function readAuthorizedContext(read: ReadPluginModelContext, request: Parameters<ReadPluginModelContext>[0], signal?: AbortSignal) {
-  const result = await read(request, signal).catch(() => undefined);
+export async function readAuthorizedContext(read: ReadPluginModelContext | undefined, request: Parameters<ReadPluginModelContext>[0], signal?: AbortSignal) {
+  const required = Boolean(request.instructionOwners?.length) || request.verifyLease !== undefined;
   signal?.throwIfAborted();
-  if (request.instructionOwners?.length && result?.valid !== true) {
-    throw new LocalRequestError("request-preparation", { cause: new Error("Plugin instruction authorization expired") });
+  let result: Awaited<ReturnType<ReadPluginModelContext>>;
+  try {
+    result = await read?.(request, signal);
+  } catch (cause) {
+    signal?.throwIfAborted();
+    if (required) throw new LocalRequestError("request-preparation", { cause });
+    return undefined;
+  }
+  signal?.throwIfAborted();
+  if (required && result?.valid !== true) {
+    const reason = result?.valid === false ? "Plugin authorization expired" : "Plugin authorization unavailable";
+    throw new LocalRequestError("request-preparation", { cause: new Error(reason) });
   }
   return result;
 }

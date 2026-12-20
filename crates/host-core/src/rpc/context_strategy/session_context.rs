@@ -25,7 +25,13 @@ pub(super) fn resolve(
     }
     let key = input["key"].as_str().ok_or_else(invalid)?;
     let window = input["window"].as_str().ok_or_else(invalid)?;
-    if key.is_empty() || key.len() > 128 || window.len() > 256 {
+    if key.is_empty()
+        || key.len() > 128
+        || !key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        || window.len() > 256
+    {
         return Err(invalid());
     }
     let revision = json!([summary.project_path, window, key]).to_string();
@@ -86,6 +92,12 @@ mod tests {
         let second = create();
         let mut request = json!({"pluginId":"demo.notes","projectPath":null,"key":"user","window":"",
             "snapshot":{"text":"one","anchor":2}});
+        for key in ["", "bad/key", "line\n", "私", &"x".repeat(129)] {
+            let mut invalid = request.clone();
+            invalid["key"] = json!(key);
+            assert!(resolve(&state, &first, &invalid).is_err());
+        }
+        request["key"] = json!("Az9.-_".to_owned() + &"x".repeat(122));
         let saved = resolve(&state, &first, &request).unwrap();
         drop(state);
         let mut state = AppState::open(root.path()).unwrap();

@@ -149,6 +149,7 @@ async function main() {
       labDir: scenario ? null : join(root, "examples", "plugins", "ui-slots-lab"),
       stubPort: stub.port,
     });
+    scenario?.seedMemory(project);
     const mcpPort = await freePort();
     const cdpPort = await freePort();
     electron = launchElectron(electronBinary, hostBin, mcpPort, cdpPort);

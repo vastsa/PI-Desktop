@@ -53,12 +53,15 @@ export function createPluginModelContext(deps: {
       });
     const checkInstructions = owners !== undefined && !(Array.isArray(owners) && owners.length === 0);
     if (checkInstructions && !authorized()) return { ...unavailable, valid: false };
-    if (typeof params.verifyLease === "string") {
+    if (params.verifyLease !== undefined) {
+      if (typeof params.verifyLease !== "string" || params.anchor !== undefined || params.window !== undefined) {
+        return { ...unavailable, valid: false };
+      }
       if (!params.verifyLease) return { ...unavailable, valid: checkInstructions };
       const current = deps.sessionProviders?.((id) => deps.inProject(id, projectPath)) ?? [];
       return { ...unavailable, valid: current.length > 0 && contextLease(sessionId, projectPath, current) === params.verifyLease };
     }
-    if (!deps.isDispatchable(sessionId, turnId)) return unavailable;
+    if (!deps.isDispatchable(sessionId, turnId)) return { ...unavailable, valid: false };
     let frozen = turns.get(sessionId);
     if (frozen?.turnId !== turnId) {
       if (frozen) end(sessionId, frozen.turnId);

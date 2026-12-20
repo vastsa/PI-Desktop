@@ -103,7 +103,12 @@ try {
       if (event.type === "agent_end") turn?.resolve();
     });
     let trustedExtensions = [];
-    const params = (sessionId) => ({ sessionId, mode: "agent", provider, thinkingLevel: "high", projectPath: workspace, trustedExtensions,
+    sidecar.setPluginModelContextReader(async ({ instructionOwners, turnId }) => ({
+      contributions: [], hasProviders: false,
+      valid: turns.has(turnId) && instructionOwners.every(owner => trustedExtensions.some(extension =>
+        extension.pluginId === owner.pluginId && extension.pluginRuntimeId === owner.runtimeId)),
+    }));
+    const params = (sessionId) => ({ sessionId, mode: "agent", provider, thinkingLevel: "high", projectPath: workspace, trustedExtensions, pluginModelContextEnabled: true,
       commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true } });
     const start = async (sessionId, id, content) => {
       const { turnId } = await host.call("session.beginTurn", { sessionId });

@@ -2197,7 +2197,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           maxTokens: clampOutputToContext(m, requestContext, hookedOptions.maxTokens),
         };
         const usageTurnId = this.turnId;
-        const readPluginContext = opts.readPluginModelContext;
+        const readPluginContext = usageTurnId && this.activeTurnSettlements.has(usageTurnId) ? opts.readPluginModelContext : undefined;
         const instructionOwners = this.sessionInstructions.owners;
         const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext,
           pluginContextCanChange = readPluginContext !== undefined, lease?: string) => {
@@ -2266,8 +2266,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                   provider.authKind !== "none" && provider.modelConfig?.nativeCost !== undefined &&
                   /^(?:https:\/\/api\.anthropic\.com|https:\/\/api\.openai\.com)(?:\/v1)?\/?$/.test(model.baseUrl),
                 refresh: async (signal, deadline, checkPrefix) => {
-                  if ((lease || instructionOwners.length) && !(await readPluginContext?.({ sessionId: this.sessionId, turnId: usageTurnId,
-                    modelKey: `${provider.id}/${m.id}`, verifyLease: lease ?? "", instructionOwners }, signal))?.valid) throw new Error("Session context revoked");
+                  if (lease || instructionOwners.length) await readAuthorizedContext(readPluginContext, { sessionId: this.sessionId,
+                    turnId: usageTurnId, modelKey: `${provider.id}/${m.id}`, verifyLease: lease ?? "", instructionOwners }, signal);
                   if (checkPrefix) {
                     if (!await this.cacheWarmingInstructionSourcesMatch() || !canResume()) {
                       throw new Error("Cache warming prefix changed");
@@ -2293,11 +2293,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           m,
           requestContext,
           attemptOptions,
-          readPluginContext && usageTurnId && this.activeTurnSettlements.has(usageTurnId)
+          readPluginContext || instructionOwners.length
             ? async (retryOptions) => {
                 const signal = retryOptions.signal;
                 const pluginContext = await readAuthorizedContext(readPluginContext, {
-                  sessionId: this.sessionId, turnId: usageTurnId, instructionOwners,
+                  sessionId: this.sessionId, turnId: usageTurnId ?? "", instructionOwners,
                   modelKey: `${provider.id}/${m.id}`,
                   window: this.activeCompaction?.id ?? "", anchor: contextAnchor(requestContext.messages),
                 }, signal);

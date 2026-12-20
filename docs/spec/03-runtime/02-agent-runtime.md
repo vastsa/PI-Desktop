@@ -510,17 +510,23 @@ defer reconciliation until the trusted registrations are known on cold restore.
 Reusing a section must not append a remove/add pair. A checkpoint excludes
 these sections and the next window resolves them again. Only the outgoing
 copy uses stable plugin/mode labels without local scope digests. Main checks
-live ownership on dispatch and warming; a failed check prevents replay.
+live ownership on every dispatch, retry and warming refresh. Managed sections
+require a positive check; a missing verifier, transport failure or revoked
+owner blocks the provider request. Optional reference data without managed
+sections may still be omitted when a reader is unavailable.
 Desktop policy, tools and per-turn prompt hooks remain independently mutable.
 
-Managed model requests may include frozen plugin references (ADR
-frozen-plugin-session-context). The runtime sends the active checkpoint ID
+Managed model requests may include [frozen plugin references](../../adr/frozen-plugin-session-context.md).
+The runtime sends the active checkpoint ID
 and last user ordinal to Main, never user text. Main resolves registered
 snapshots through Host Core. The runtime attaches quoted, low-trust data to
 copies of the original anchor messages, not the journal or system instructions.
 Missing anchors and optional blocks over budget are skipped. Tool pairs keep
 their order. Only a still-valid provider lease permits warming a frozen request;
 per-turn context and opaque extension hooks retain their existing restrictions.
+Snapshot dispatch requires a live turn. A read-only warming check can run
+after settlement, but cannot carry a window or anchor, invoke providers,
+return references or access the snapshot store.
 
 The complete visible transcript and the model context are separate views of
 the same session. A durable checkpoint summarizes older model context while

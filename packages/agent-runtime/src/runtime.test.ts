@@ -1055,6 +1055,41 @@ function assistantMessage(overrides: {
 }
 
 describe("foreground cache warming through the normal turn", () => {
+  it.each(["missing", "revoked on retry"])("blocks managed guidance when authorization is %s", async (condition) => {
+    const root = await mkdtemp(join(tmpdir(), "pi-owner-check-"));
+    const entry = join(root, "rules.mjs");
+    await writeFile(entry, `export default pi => pi.on('session_instructions', () => ({ text: 'Fixture rules' }))`);
+    const onEvent = vi.fn();
+    let authorized = true;
+    const runtime = createRuntime({
+      onEvent, thinkingLevel: "off", host: { call: vi.fn().mockResolvedValue({}) },
+      trustedExtensions: [{ id: entry, entry, root, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }],
+      readPluginModelContext: condition === "missing" ? undefined : async ({ instructionOwners }) => ({
+        contributions: [], hasProviders: false, valid: authorized && instructionOwners?.[0]?.runtimeId === "one",
+      }),
+    });
+    const stream = vi.spyOn((runtime as unknown as { models: Models }).models, "streamSimple").mockImplementation(() => {
+      const events = createAssistantMessageEventStream();
+      const error = { ...assistantMessage({ content: [], stopReason: "error" }),
+        errorMessage: authorized ? "503: service unavailable" : "401: unexpected dispatch" } as AssistantMessage;
+      authorized = false;
+      events.push({ type: "error", reason: "error", error });
+      events.end(error);
+      return events;
+    });
+    try {
+      await runtime.loadTrustedExtensions();
+      await runtime.prompt({ text: "Synthetic prompt" }, "user-1", "turn-1");
+      expect(stream).toHaveBeenCalledTimes(condition === "missing" ? 0 : 1);
+      expect(onEvent.mock.calls.map(([envelope]) => envelope.event)).toContainEqual(expect.objectContaining({
+        type: "error", error: expect.objectContaining({ details: expect.objectContaining({ phase: "request-preparation" }) }),
+      }));
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("sends the one-token cap over the OpenAI-compatible wire", async () => {
     const requests: Record<string, unknown>[] = [];
     const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
