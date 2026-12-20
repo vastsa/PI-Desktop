@@ -3456,9 +3456,10 @@ reasoning-level control.
 - Padding: px-4 py-3 inner textarea
 - Font: text-sm for Agent, PTC, Plan, and Goal; mode changes semantics and tool
   controls, not the typography
-- The Agent/PTC/Plan/Goal mode chip reserves one fixed 96px width, sized from the
-  longest built-in label in English and zh-CN ("Agent" / "智能体") plus its
-  menu caret. Its label stays single-line and ellipsizes if a future locale
+- The Agent/PTC/Plan/Goal mode chip reserves the same width across modes (96px
+  at default scale outside compact layout). Only the icons and label scale;
+  padding and gaps stay fixed within each layout. The width fits "Agent" and
+  "智能体" plus the caret. Its label stays single-line and ellipsizes if a locale
   exceeds that budget, so switching modes never reflows the adjacent Composer
   controls. The chip names the committed mode and opens one menu listing the
   four builtins, each a checked menu item; choosing one closes the menu and
@@ -3530,17 +3531,19 @@ reasoning-level control.
   title and shows a spinner while its callback runs. The callback receives only
   the draft and optional model key; the host strips and restores inline file
   reference tokens, including pasted image chips, around the transform.
-- MainPane and the chat surface keep a 450px hard minimum. The composer toolbar
-  remains a single, non-wrapping row as its container narrows: the mode and
-  permission labels stay on one line and ellipsize within their chips, while
-  the combined model × reasoning trigger progressively gives up detail. At
-  560px it hides the reasoning level label, at 480px it tightens the model label
-  cap, and at the 450px floor it becomes a 32px icon-only trigger. The trigger's
-  menu and accessible name retain the complete model/reasoning selection. The
-  context inspector hides its percentage at the floor and plugin action
-  loading states remain icon-only, preserving the action hit targets without
-  clipping or overlapping toolbar content. Home and thread-docked composers
-  use the same responsive rules.
+- An active computer-use grant appears above the composer toolbar.
+  The target, capture mode and remaining steps can flow as whole items while
+  Stop keeps its own space at the end of the row. Inactive grants take no space.
+- MainPane keeps its 450px minimum; a docked composer can be only 402px wide
+  after gutters. Home and docked composers keep core actions on one row and
+  ellipsize chip labels. Extra plugin actions, model-switch status and Stop All
+  can reflow instead of overlapping. Folder-drop actions wrap as whole buttons.
+- Composer stack width and interface font size both govern compaction. At
+  640px or 47em the plan revision action uses its icon. At 560px or 36em the
+  context ring drops its percentage and the model chip drops reasoning text.
+  At 480px the model label cap tightens; at 450px or 28em the 32px trigger
+  keeps the model glyph and any active Fast mark. The menu and accessible name
+  retain the full selection. Each threshold applies when either limit is met.
 - The combined chip opens one anchored menu above itself. The menu starts with
   only Model and Reasoning level entries, each showing its current value and a
   chevron. Selecting an entry replaces the menu contents in place with a back
