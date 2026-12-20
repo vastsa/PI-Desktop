@@ -300,7 +300,14 @@ function upgradeCargoReleasePluginOnDisk() {
 async function runPromptAndWait(renderer, control, sessionId, content, expectError = false) {
   const beforeMsgs = await control.messages(sessionId).catch(() => []);
   const beforeCount = beforeMsgs.length;
-  const res = await ipcInvoke(renderer, "pi-desktop/agent/prompt", { sessionId, content });
+  let res;
+  const promptDeadline = Date.now() + 10_000;
+  while (true) {
+    res = await ipcInvoke(renderer, "pi-desktop/agent/prompt", { sessionId, content });
+    const errCode = res?.error?.details?.errorCode ?? res?.error?.code;
+    if (res?.ok || expectError || errCode !== "AGENT_BUSY" || Date.now() >= promptDeadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
   if (!res?.ok) {
     if (expectError) return res;
     throw new Error(`agent.prompt failed: ${JSON.stringify(res)}`);

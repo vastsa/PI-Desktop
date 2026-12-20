@@ -224,7 +224,17 @@ async function sendPromptAndWait(renderer, control, sessionId, content, timeoutM
   const beforeStatusRes = await ipcInvoke(renderer, "pi-desktop/agent/getStatus", sessionId).catch(() => null);
   const beforeStatus = beforeStatusRes?.data?.status ?? beforeStatusRes?.data;
   const previousTurnId = beforeStatus?.currentTurnId ?? null;
-  const res = await ipcInvoke(renderer, "pi-desktop/agent/prompt", { sessionId, content });
+  // Sidecar flips `isRunning` to false slightly before Main's async `finishTurn`
+  // completes `session.endTurn` in SQLite. Retry briefly on `AGENT_BUSY` while
+  // the just-completed turn finishes settling.
+  let res;
+  const promptDeadline = Date.now() + Math.min(timeoutMs, 10_000);
+  while (true) {
+    res = await ipcInvoke(renderer, "pi-desktop/agent/prompt", { sessionId, content });
+    const errCode = res?.error?.details?.errorCode ?? res?.error?.code;
+    if (res?.ok || errCode !== "AGENT_BUSY" || Date.now() >= promptDeadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
   if (!res?.ok) {
     throw new Error(`pi-desktop/agent/prompt failed for ${sessionId}: ${JSON.stringify(res)}`);
   }
