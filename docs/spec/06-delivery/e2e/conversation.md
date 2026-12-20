@@ -435,11 +435,16 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   bottom with a draft, plugin slot or media in an older row, then with a
   selection spanning the window boundary. Keep a card inside the trailing
   window, and click the jump-to-latest button. Expand again and scroll back
-  to the bottom manually.
+  to the bottom manually. Expand again while reading, hide the pane, reveal
+  it, then return to the bottom. Expand again, return to the bottom, and hide
+  the pane while it is pinned.
 - **Expected:** Keep selected and edited history and retain the expanded rows
   during native motion. Once follow settles without a protected older row,
   mount 60 history entries and the same tail. Keep the card and the complete
-  300-message data set. Earlier rows can be mounted again.
+  300-message data set. Earlier rows can be mounted again. A hidden pane that
+  was reading keeps its mounted history and its revealed reading position; a
+  pane hidden while pinned releases to the 60-entry window without geometry and
+  stays at the live tail when revealed.
 - **Automation:** `pnpm test:e2e:transcript-minimap-jump` in Electron.
 
 ## E2E-IMAGES-provider-save-feedback

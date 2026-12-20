@@ -61,6 +61,21 @@ export function reduceTranscriptWindow({
 }
 
 /**
+ * Window budget a reading bookmark records.
+ *
+ * A reader parked in history restores its mounted history window, so a reveal
+ * returns the same rows around the anchor. The live tail always remounts from
+ * the newest entry at the steady-state floor, so a pinned bookmark must not
+ * carry a window that was grown while reading above it.
+ */
+export function transcriptBookmarkWindow(
+  pinned: boolean,
+  windowSize: number,
+): number {
+  return pinned ? TRANSCRIPT_WINDOW_MIN : windowSize;
+}
+
+/**
  * Next window budget when the user reaches the top of the mounted rows.
  *
  * Clamped to the loaded history so the budget cannot drift above what exists
