@@ -247,8 +247,11 @@ Existing remote Agent histories remain reachable through their previous backend.
 Their session capabilities and opaque history cursors remain enforced; this does
 not grant them local project paths or change their persisted ownership.
 `remoteHostBrowseProjects` forwards only validated Host/path input to
-`project/browse` and validates returned directory entries. See
-[Local Agent remote workspace tools](../../adr/local-agent-remote-workspace-tools.md).
+`project/browse` and validates returned directory entries. The Host's canonical
+browse root defaults to the login user's home. It has no selectable parent.
+Browsing and typed-path creation both preserve `REMOTE_PATH_FORBIDDEN` and
+`REMOTE_PATH_NOT_FOUND` as localized errors without exposing Host diagnostics.
+See [Local Agent remote workspace tools](../../adr/local-agent-remote-workspace-tools.md).
 The broader R2 target below is not an acceptance claim for every transport feature.
 
 Reconnect rebuilds SSH forwarding and RACP subscriptions, acknowledges durable
