@@ -930,6 +930,10 @@ fixtures; do not use a user's running instance.
   and an SSH-backed project. Use a controlled clock and a second interface.
 - **Steps:** Exercise catalog, histories, commands and SSE. Check wrong
   Origin/Host, missing CSRF, the device cap and rejected admin/owner operations.
+  Request the landing page as HTML under a different Host with forwarding
+  headers claiming the bound address. Then use a proxy that sends the bound
+  Host but preserves the browser Origin and submit a valid code. Retry directly
+  at the address shown in Settings.
   Check that an unpaired device cannot list models, and that a paired device
   cannot select an unconfigured model or alter mode or permissions via the
   model endpoint. Check that the picker exposes no credentials or endpoints.
@@ -939,6 +943,10 @@ fixtures; do not use a user's running instance.
   the fixture profile, logs and caches.
 - **Expected:** The SSH-backed project remains hidden. Paired devices have the
   same local WebUI operations, but no generic owner/SSH exemption or raw RPC.
+  The wrong Host gets a non-cacheable 403 page with direct LAN/private VPN
+  guidance and no reflected input, listener address, code or app scripts.
+  A foreign Origin at pairing returns JSON `FORBIDDEN_ORIGIN` (403), shows
+  actionable guidance in the page and leaves the code usable for direct pairing.
   Removal closes streams and refuses later requests, in-flight results and
   cached mutation results for that device. Other devices remain connected. The
   release also requires canceling revoked devices' not-started queued work.
@@ -947,6 +955,22 @@ fixtures; do not use a user's running instance.
   or authenticated response caches. An unavailable saved address is not
   replaced automatically.
 - **Acceptance:** D, E; W01, W02, W06.
+
+**E2E-274 public access variant** (isolated Desktop settings, real loopback
+HTTP listener and local HTTPS reverse proxy with a fixture certificate):
+
+1. Keep LAN off. Check that public access starts off, rejects a short or
+   mismatched password, then displays only the selected loopback upstream.
+2. Open the HTTPS site with no preconfigured external address. Submit a wrong
+   password, then the correct one, list projects and sign out. Confirm no
+   pairing code or script-readable cookie. Repeat on another domain, IP and
+   port: each works with a new login, never with another authority's cookie.
+3. Check missing/wrong scheme, foreign Origin, CSRF, login throttling and
+   recovery. Verify public tool approvals default off. Rotate the password
+   with a stream open: it closes and old credentials and cookies fail.
+4. Run both listeners, restart with the public port occupied, then retry.
+   Verify LAN pairings still work, public sessions do not survive restart,
+   and disabling public access forgets its verifier without disabling LAN.
 
 ### E2E-275: Preserve an existing desktop profile and disable cleanly
 

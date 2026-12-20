@@ -402,6 +402,32 @@ context.
 Requests with an expired route context, stale session revision, or revoked
 connection fail before they reach the Agent runtime.
 
+### 5.4 Public WebUI reverse proxy profile
+
+The [Public WebUI](../../adr/public-webui-reverse-proxy.md) is a dedicated
+direct-to-Desktop browser surface, not a Gateway or RACP endpoint.
+
+- Bind only `127.0.0.1`. Require a loopback peer, one valid Host authority
+  and `X-Forwarded-Proto: https` overwritten by the local TLS terminator.
+  Do not trust forwarded hosts or client IPs. No static external address
+  list is required. Compare Origin to the HTTPS origin of the current Host,
+  including any non-default port. Only GET may omit Origin. Do not rewrite
+  Origin, enable cross-origin reads, accept LAN codes or relax LAN guards.
+- A password must have at least 15 code points after trimming for the length
+  check and at most 256 UTF-16 code units. Verify the original input. Persist
+  only a versioned port, random 16-byte salt and 32-byte scrypt verifier
+  (`N=65536, r=8, p=2`) in a separate private file. No passwords in URLs,
+  admin responses or logs. Bound login bodies to 4 KiB. Allow one verification
+  at a time and throttle after five failures in a rolling minute per listener.
+- Issue an opaque `__Host-pi_web` cookie with Secure, HttpOnly, SameSite=Strict
+  and Path=/, bound server-side to the login authority. Require a CSRF token
+  on authenticated writes. Keep only in-memory public sessions, for at most
+  12 hours. Revoke streams with the session. Rotation invalidates outstanding
+  logins and all public sessions without affecting LAN devices.
+- Apply the same local-project, attachment and permission boundaries as the
+  LAN WebUI. Public devices start without the ability to answer tool approvals;
+  Desktop may grant it per session. Auto remains subject to Desktop policy.
+
 ## 6. Workspace, file, and attachment security
 
 1. Legacy remote-Agent requests identify a Session. The owner-only local-Agent

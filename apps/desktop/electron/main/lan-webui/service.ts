@@ -8,6 +8,7 @@ import {
 import { onLanAgentEvent } from "./agent-tap";
 import { getLanOrganization } from "./organization";
 import { LanError } from "./ports";
+import { createPublicWebUi } from "./public-service";
 import { createLanServer, type LanAsset } from "./server";
 import { createLanStateStore, type LanBinding, type LanSavedState } from "./state";
 import { createLanWorkspace, type LanWorkspaceDeps } from "./workspace";
@@ -69,6 +70,11 @@ export function createLanWebUiService(deps: {
   let restoreError: string | null = null;
   let disposal: Promise<void> | null = null;
   const notifyAdmin = () => deps.sendToRenderer(IPC.event.lanWebUiChanged, null);
+  const publicAccess = createPublicWebUi({
+    dataDir: deps.dataDir, handler: workspace, assets: deps.assets, onChange: notifyAdmin,
+    disposing: () => disposal !== null,
+    warn: (code) => deps.log("warn", "public webui action failed", { code }),
+  });
 
   function save(state: LanSavedState) {
     try {
@@ -122,7 +128,7 @@ export function createLanWebUiService(deps: {
   }
 
   // State reads and start/stop actions wait for restore and for each other.
-  let pending = restore();
+  let pending = restore().then(() => publicAccess.restore());
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
     const result = pending.then(work);
     pending = result.then(() => undefined, () => undefined);
@@ -131,6 +137,7 @@ export function createLanWebUiService(deps: {
 
   function view(error = restoreError): LanAdminView {
     return {
+      publicAccess: publicAccess.view(),
       enabled: saved.enabled,
       running: server !== null,
       origin: server?.origin() ?? null,
@@ -147,6 +154,9 @@ export function createLanWebUiService(deps: {
     try {
       if (disposal) throw new LanError(409, "NOT_RUNNING");
       switch (action?.kind) {
+        case "public":
+          await publicAccess.admin(action);
+          break;
         case "state":
           break;
         case "start": {
@@ -202,7 +212,7 @@ export function createLanWebUiService(deps: {
       offWrites();
       disposal = enqueue(async () => {
         try {
-          await close();
+          await Promise.all([close(), publicAccess.close()]);
         } finally {
           workspace.dispose();
         }
