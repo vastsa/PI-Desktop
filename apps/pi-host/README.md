@@ -9,13 +9,19 @@ SSH supplies the network boundary. No internal host-core RPC is exposed.
 Use a Desktop and Host bundle built from the same candidate.
 
 1. Open **Settings → Remote Hosts (Experimental)**. Developer mode is not required.
-2. Add an SSH host using your existing SSH key/configuration, or password where
-   supported. Remote download is preferred; only a classified download failure
-   permits one bounded, locally verified upload. New bundles include Node 22+
+2. Add an SSH host using your existing SSH key/configuration, or a password
+   with an OpenSSH client supporting forced askpass (including Windows).
+   The server must allow password login. Remote download is preferred; only a
+   classified download failure permits one bounded, locally verified upload.
+   New bundles include Node 22+
    and do not require remote Node or outbound release access.
 3. Return to Chat home and open **Create project**. Choose the connected Host,
    open the directory-selection dialog, and choose or enter the remote directory.
-   Name the project locally, exactly as for a local project.
+   Name the project locally, exactly as for a local project. The picker stops at
+   the Host's browse root (the login user's home by default). Entering an absolute
+   path does not bypass it. Operators starting `pi-host` themselves can set
+   `--browse-root /srv/projects` or `PI_HOST_BROWSE_ROOT` to a trusted project
+   directory. This replaces the default, not the remote account's OS permissions.
 4. Use the ordinary project switcher, sidebar and archive. New chats are local
    sessions bound to the remote workspace. Select any configured local model;
    its credentials, model requests, project metadata and transcript stay locally.

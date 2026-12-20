@@ -138,6 +138,16 @@ try {
   record("project-register-validates-path-on-host", missing === "REMOTE_PATH_NOT_FOUND", String(missing));
   const browsed = await owner.client.request("project/browse", { path: dataDir });
   record("project-browse-lists-directories", browsed.entries.some((entry) => entry.name === "project"));
+  const nested = await owner.client.request("project/browse", { path: project });
+  record("project-browse-stops-at-host-root", nested.parent === browsed.path && browsed.parent === undefined);
+  let outside = null;
+  try {
+    await owner.client.request("project/browse", { path: dirname(browsed.path) });
+  } catch (error) {
+    outside = errorCodeOf(error);
+  }
+  record("project-browse-denies-parent-without-disconnecting", outside === "REMOTE_PATH_FORBIDDEN" &&
+    (await owner.client.request("project/browse", {})).path === browsed.path, String(outside));
 
   await owner.client.request("events/subscribe", { scope: "host" });
   const created = await owner.client.request("session/create", { title: "Remote E2E", projectId: registered.project.id });

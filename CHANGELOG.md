@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Windows can now use SSH password authentication with a compatible OpenSSH
+  client. Remote project creation distinguishes denied or missing directories
+  from connection failures, including paths entered by hand.
 - In the built-in Browser, choose **Select an element** and click an
   element to attach its HTML to the current draft. Review or remove the
   file before sending. Press Escape to cancel selection.
