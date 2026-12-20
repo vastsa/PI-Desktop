@@ -155,11 +155,11 @@ impl PlanManager {
         if !crate::mode_runs::allows_builtin_agent_tools(db, session_id)? {
             return Err(plan_error("PLAN_ALREADY_ACTIVE"));
         }
-        if kind == KIND_PLAN && crate::task_slot::is_goal_occupying_slot(db.conn(), session_id) {
-            return Err(plan_error("TASK_SLOT_OCCUPIED"));
-        }
         let now = now_ms();
         let tx = db.conn().unchecked_transaction()?;
+        if kind == KIND_PLAN && crate::task_slot::is_goal_occupying_slot(&tx, session_id)? {
+            return Err(plan_error("TASK_SLOT_OCCUPIED"));
+        }
         let changed = tx
             .prepare_cached(
                 "UPDATE sessions

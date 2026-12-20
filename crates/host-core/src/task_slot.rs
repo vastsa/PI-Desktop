@@ -53,13 +53,15 @@ pub fn read_slot(conn: &Connection, session_id: &str) -> Result<SessionTaskSlot>
     })
 }
 
-pub fn is_plan_active_conn(conn: &Connection, session_id: &str) -> bool {
-    conn.query_row(
-        "SELECT task_kind = 'plan' OR mode = 'plan' FROM sessions WHERE id = ?1",
-        params![session_id],
-        |r| r.get::<_, bool>(0),
-    )
-    .unwrap_or(false)
+pub fn is_plan_active_conn(conn: &Connection, session_id: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT task_kind = 'plan' OR mode = 'plan' FROM sessions WHERE id = ?1",
+            params![session_id],
+            |r| r.get::<_, bool>(0),
+        )
+        .optional()?
+        .unwrap_or(false))
 }
 
 /// True ONLY while Plan is authoring/reviewing its contract (`writing` or
@@ -79,7 +81,7 @@ pub fn is_plan_contract_active_conn(conn: &Connection, session_id: &str) -> Resu
         .unwrap_or(false))
 }
 
-pub fn is_goal_occupying_slot(conn: &Connection, session_id: &str) -> bool {
+pub fn is_goal_occupying_slot(conn: &Connection, session_id: &str) -> Result<bool> {
     let slot_goal: bool = conn
         .query_row(
             "SELECT task_kind = 'goal' AND COALESCE(task_phase, 'running') NOT IN ('completed', 'terminated')
@@ -87,16 +89,16 @@ pub fn is_goal_occupying_slot(conn: &Connection, session_id: &str) -> bool {
             params![session_id],
             |r| r.get(0),
         )
+        .optional()?
         .unwrap_or(false);
     if slot_goal {
-        return true;
+        return Ok(true);
     }
-    conn.query_row(
+    Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM session_goal_state WHERE session_id = ?1 AND status IN ('active', 'paused'))",
         params![session_id],
         |r| r.get(0),
-    )
-    .unwrap_or(false)
+    )?)
 }
 
 /// Enter Plan task without changing `base_mode` or `expert`.
@@ -117,7 +119,7 @@ pub fn enter_plan(
     if !exists {
         bail!("SESSION_NOT_FOUND: session {session_id} not found");
     }
-    if is_goal_occupying_slot(&tx, session_id) {
+    if is_goal_occupying_slot(&tx, session_id)? {
         bail!("TASK_SLOT_OCCUPIED: finish or terminate the active Goal before starting Plan");
     }
     // Idempotent if already in Plan: keep existing phase/file path unless updated.
@@ -207,20 +209,18 @@ pub fn start_goal_with_budget(
     if !exists {
         bail!("SESSION_NOT_FOUND: session {session_id} not found");
     }
-    if is_plan_active_conn(&tx, session_id) {
+    if is_plan_active_conn(&tx, session_id)? {
         bail!("TASK_SLOT_OCCUPIED: finish or exit Plan before starting Goal");
     }
-    let has_pending_plan: bool = tx
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM plan_approvals WHERE session_id = ?1 AND (status = 'pending' OR execution_state IN ('queued', 'running')))",
-            params![session_id],
-            |r| r.get(0),
-        )
-        .unwrap_or(false);
+    let has_pending_plan: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM plan_approvals WHERE session_id = ?1 AND (status = 'pending' OR execution_state IN ('queued', 'running')))",
+        params![session_id],
+        |r| r.get(0),
+    )?;
     if has_pending_plan {
         bail!("TASK_SLOT_OCCUPIED: finish or exit Plan before starting Goal");
     }
-    if is_goal_occupying_slot(&tx, session_id) {
+    if is_goal_occupying_slot(&tx, session_id)? {
         bail!("TASK_SLOT_OCCUPIED: a Goal is already active or paused in this session");
     }
     let effective_budget = GoalBudget {
@@ -754,5 +754,110 @@ mod tests {
             read_slot(reopened.conn(), &s_running.id).unwrap(),
             SessionTaskSlot::Plan { phase, .. } if phase == "writing"
         ));
+    }
+
+    #[test]
+    fn start_goal_fails_closed_when_plan_approvals_query_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+        let session = crate::sessions::create_session(
+            &db,
+            Some("GoalFailClosed".into()),
+            Some("agent".into()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        // Inject a query failure on `plan_approvals` inside `start_goal_with_budget`.
+        db.conn().execute("DROP TABLE plan_approvals", []).unwrap();
+
+        let err = start_goal_with_budget(
+            &db,
+            &session.id,
+            "must fail closed",
+            None,
+            GoalBudget::default(),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("plan_approvals"),
+            "expected SQLite error propagating plan_approvals failure, got: {err}"
+        );
+
+        // Transaction rolled back: no Goal row was created and task slot stays None.
+        assert_eq!(
+            read_goal_count(db.conn(), &session.id),
+            0,
+            "failed start_goal_with_budget must not leave a goal row behind"
+        );
+        let task_kind: String = db
+            .conn()
+            .query_row(
+                "SELECT task_kind FROM sessions WHERE id = ?1",
+                [&session.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(task_kind, "none");
+    }
+
+    #[test]
+    fn enter_plan_and_start_goal_fail_closed_when_goal_state_query_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+        let session = crate::sessions::create_session(
+            &db,
+            Some("SlotQueryFailClosed".into()),
+            Some("agent".into()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        // Inject a query failure on `session_goal_state` inside `is_goal_occupying_slot`.
+        db.conn()
+            .execute("DROP TABLE session_goal_state", [])
+            .unwrap();
+
+        assert!(is_goal_occupying_slot(db.conn(), &session.id).is_err());
+
+        let plan_err = enter_plan(&db, &session.id, Some(".pi/plan/fail.md")).unwrap_err();
+        assert!(
+            plan_err.to_string().contains("session_goal_state"),
+            "expected enter_plan to propagate session_goal_state error, got: {plan_err}"
+        );
+        assert_eq!(
+            read_slot(db.conn(), &session.id).unwrap(),
+            SessionTaskSlot::None
+        );
+
+        let goal_err = start_goal_with_budget(
+            &db,
+            &session.id,
+            "must also fail closed",
+            None,
+            GoalBudget::default(),
+        )
+        .unwrap_err();
+        assert!(
+            goal_err.to_string().contains("session_goal_state"),
+            "expected start_goal_with_budget to propagate session_goal_state error, got: {goal_err}"
+        );
+        assert_eq!(
+            read_slot(db.conn(), &session.id).unwrap(),
+            SessionTaskSlot::None
+        );
+    }
+
+    fn read_goal_count(conn: &Connection, session_id: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM session_goal_state WHERE session_id = ?1",
+            [session_id],
+            |r| r.get(0),
+        )
+        .unwrap()
     }
 }
