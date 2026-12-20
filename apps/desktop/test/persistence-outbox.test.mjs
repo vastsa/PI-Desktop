@@ -170,6 +170,32 @@ test("a steering append without its inserted receipt is not acknowledged as pers
   );
 });
 
+test("a replayed steering duplicate wakes queue attachment reconciliation", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-outbox-steering-replay-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const entry = {
+    key: "message:s1:steer-1",
+    sessionId: "s1",
+    message: { id: "steer-1", role: "user", steering: true },
+  };
+  await new PersistenceOutbox(dir, silent).enqueue(entry, () => null);
+
+  const settledSessions = [];
+  const recovered = new PersistenceOutbox(dir, silent, {
+    onSteeringAppendSettled: (sessionId) => settledSessions.push(sessionId),
+  });
+  const host = mockHost(async () => {
+    throw new Error("UNIQUE constraint failed: messages.id");
+  });
+
+  assert.equal(await recovered.hasPendingAppend("s1", "steer-1"), true);
+  await recovered.flush(() => host);
+
+  assert.equal(recovered.size(), 0);
+  assert.equal(await recovered.hasPendingAppend("s1", "steer-1"), false);
+  assert.deepEqual(settledSessions, ["s1"]);
+});
+
 test("a full outbox rejects an entry instead of reporting it enqueued", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-full-"));
   const path = join(dir, "session-message-outbox.json");

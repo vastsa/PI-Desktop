@@ -275,7 +275,6 @@ export class PersistenceOutbox {
       }
       this.cancelRetry?.();
       this.cancelRetry = undefined;
-      let steeringFailed = false;
       try {
         const receipt = await currentHost.call<{ insertedUserMessageId?: string | null }>(
           current.usage ? "session.recordUsage" : "session.appendMessage",
@@ -309,7 +308,6 @@ export class PersistenceOutbox {
         // as their own confirmation, so their waiter is rejected instead.
         if (isDuplicateMessageIdError(error)) {
           if (isSteeringAppend(current)) {
-            steeringFailed = true;
             this.rejectAppend(current.key, error);
             this.logger("warn", "session persistence steering append not confirmed", {
               key: current.key,
@@ -371,7 +369,8 @@ export class PersistenceOutbox {
       if (this.entries[0] === current) this.entries.shift();
       this.headRetry = null;
       await this.persist();
-      if (isSteeringAppend(current) && !steeringFailed) {
+      if (isSteeringAppend(current)) {
+        // A duplicate is settled too; the Host must reconcile by message id.
         this.onSteeringAppendSettled?.(current.sessionId);
       }
     }
