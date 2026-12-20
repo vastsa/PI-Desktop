@@ -16,6 +16,7 @@ import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import * as markdownWindowsPaths from "../src/lib/markdown-windows-paths.ts";
 import { readTranscriptSource } from "./helpers/source-contracts.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -141,6 +142,7 @@ const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
     "./chat-link-scanner.ts": loadModule("../src/lib/chat-link-scanner.ts", {
       "./render-diagnostics.ts": { beginRenderDiagnostic: () => () => {} },
     }),
+    "./markdown-windows-paths.ts": markdownWindowsPaths,
     "./render-diagnostics.ts": { beginRenderDiagnostic: () => () => {} },
   }),
   "../lib/open-http-url": { openHttpUrl: (...args) => calls.urls.push(args) },

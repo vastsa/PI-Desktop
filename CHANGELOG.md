@@ -21,6 +21,8 @@
   sessions and headless runtimes retain their current capabilities.
 - Plugins with workspace read access can discover the active local session's
   scratch directory without changing the project's registered folders.
+- Windows chat links and images keep path separators before punctuation,
+  so files in `.pi-desktop` session directories open at the intended path.
 - Reply typography now reaches the surface it belongs to: Reply text size
   resizes the AI reply, the code blocks inside it, and the prompt bubble, while
   Interface text size moves only the interface, and the reply and code font
