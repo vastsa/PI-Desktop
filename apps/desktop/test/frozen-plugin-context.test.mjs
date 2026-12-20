@@ -15,12 +15,16 @@ function harness() {
   };
   const store = new Map();
   const state = { plugin, store, project: "/first", allowed: true, facts: "initial", reads: [], failures: [] };
-  const cache = sessionContextCache(async ({ snapshot, ...owner }) => {
+  const cache = sessionContextCache(async ({ snapshot, turnId, lease, anchor, ...owner }) => {
     if (state.ended) throw new Error("Unexpected snapshot access after settlement");
     if (state.failCache) throw new Error("private payload");
     const key = JSON.stringify(owner);
-    if (snapshot && !store.has(key)) store.set(key, snapshot);
-    return store.get(key) ?? null;
+    const permit = JSON.stringify([turnId, lease, anchor, key]);
+    if (snapshot && !store.has(key)) {
+      assert.equal(snapshot.permit, permit);
+      store.set(key, { text: snapshot.text, anchor });
+    }
+    return store.get(key) ?? { permit };
   }, (id) => state.failures.push(id));
   const call = async (_plugin, { payload }, signal) => {
     state.reads.push(payload);
@@ -49,6 +53,7 @@ test("after settlement only a read-only warming check can succeed, never a snaps
   model.end(request.sessionId, request.turnId);
   const verify = { ...warming, verifyLease: lease };
   const result = await model.read(verify);
+  assert.equal(JSON.stringify(state.reads).includes("permit"), false);
   assert.equal(result.valid, true);
   assert.deepEqual(result.contributions, []);
   assert.equal(result.references, undefined);
@@ -63,7 +68,7 @@ test("after settlement only a read-only warming check can succeed, never a snaps
 });
 
 test("an unavailable authorization bridge is distinct from revocation and preserves cancellation", async () => {
-  const input = { ...request, instructionOwners: [{ pluginId: "mem", runtimeId: "one" }] };
+  const input = { ...request, instructionOwners: [{ pluginId: "mem", runtimeId: "one:1" }] };
   const failure = new TypeError("private transport details");
   const offline = async () => { throw failure; };
   await assert.rejects(readAuthorizedContext(offline, input), error =>
@@ -75,9 +80,9 @@ test("an unavailable authorization bridge is distinct from revocation and preser
 });
 
 test("trusted guidance requires a live scoped extension on dispatch, retries and warming", async () => {
-  const input = { ...request, instructionOwners: [{ pluginId: "mem", runtimeId: "one" }] };
+  const input = { ...request, instructionOwners: [{ pluginId: "mem", runtimeId: "one:1" }] };
   const warm = { ...warming, instructionOwners: input.instructionOwners };
-  for (const change of ["scope", "permission", "process", "disposing"]) {
+  for (const change of ["scope", "permission", "process", "policy", "disposing"]) {
     const state = harness();
     state.plugin.permissions.add("agent.extension");
     const { read } = state.create();
@@ -86,6 +91,7 @@ test("trusted guidance requires a live scoped extension on dispatch, retries and
     if (change === "scope") state.allowed = false;
     if (change === "permission") state.plugin.permissions.delete("agent.extension");
     if (change === "process") state.plugin.runtimeId = "replacement";
+    if (change === "policy") state.plugin.sessionContextGeneration++;
     if (change === "disposing") state.plugin.disposing = true;
     for (const verifyLease of ["", lease]) assert.equal((await read({ ...warm, verifyLease })).valid, false);
     await assert.rejects(readAuthorizedContext(read, input));

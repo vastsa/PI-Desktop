@@ -18,7 +18,10 @@ Keep fixed guidance in a bounded trusted extension event. Save each plugin's
 contribution as a distinct section in the chronological system journal, not
 as a copy of the assembled prompt. The session, project, window, mode, plugin,
 relative entry names and registration revisions identify a reusable section.
-Process IDs authorize live requests but are not stable snapshot identities.
+Process IDs and policy generations authorize live requests but are not stable
+snapshot identities. A tool policy can change while the read key stays the
+same. Invalidate the live binding in that case rather than making a write
+permission change refresh the session's reference data.
 The outgoing copy omits obsolete sections and replaces local scope digests
 with stable section labels. Checkpoints drop these window-scoped sections.
 Do not cache arbitrary `before_agent_start` transformations: their output can
@@ -31,6 +34,11 @@ and user ordinal per session and plugin in a reserved namespace of the existing
 context cache. The runtime projects the snapshot onto an outgoing copy only.
 An access key identifies a read policy, not the current memory contents.
 Session ownership, project scope, grants and the context window constrain reuse.
+Reading plugin data is asynchronous. A cache miss therefore issues a single-use
+in-memory permit bound to the running turn, provider lease, revision and anchor.
+This costs one pending entry per session and plugin, but prevents a delayed
+callback from overwriting a newer result. The Host checks the durable window;
+only the runtime sees the final model projection and can place its user ordinal.
 Warming a captured request requires a live authorization check; opaque hooks
 and dynamic context providers do not gain new warming privileges.
 The [runtime contract](../spec/03-runtime/02-agent-runtime.md) separates

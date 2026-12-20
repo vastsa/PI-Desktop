@@ -4,8 +4,9 @@ import type { contextProviders } from "./context-providers";
 
 type Provider = ReturnType<typeof contextProviders>[number];
 type Snapshot = { text: string; anchor: number };
-type Owner = { sessionId: string; projectPath: string | null; pluginId: string; key: string; window: string };
-export type ContextCache = (owner: Owner & { snapshot?: Snapshot }) => Promise<Snapshot | null | undefined>;
+type Owner = { sessionId: string; turnId: string; projectPath: string | null; pluginId: string; key: string; window: string; lease: string; anchor: number };
+export type ContextResult = Snapshot | { permit: string };
+export type ContextCache = (owner: Owner & { snapshot?: { text: string; permit: string } }) => Promise<ContextResult | undefined>;
 
 export function sessionContextCache(call: ContextCache, failed: (pluginId: string) => void): ContextCache {
   return async (input) => {
@@ -29,14 +30,15 @@ export function freezeContext(providers: Provider[], cache: ContextCache, input:
   const snapshots = Promise.all(providers.map(async (provider) => {
     const { pluginId, key, eligible } = provider;
     if (!key || !eligible()) return;
-    const owner = { pluginId, sessionId: input.sessionId, projectPath, key, window };
+    const owner = { pluginId, sessionId: input.sessionId, turnId: input.turnId, projectPath, key, window, lease, anchor };
     const saved = await cache(owner);
     if (!eligible() || signal.aborted) return;
-    if (saved !== null) return saved;
+    if (!saved || "text" in saved) return saved;
     const request = { ...input, reason: window ? "after_compaction" : "initial" };
     const text = await provider.read(request, signal);
     if (text === undefined || !eligible() || signal.aborted) return;
-    return cache({ ...owner, snapshot: { text, anchor } });
+    const result = await cache({ ...owner, snapshot: { text, permit: saved.permit } });
+    return result && "text" in result ? result : undefined;
   }));
   const revoked = new Set<Provider>();
   return {

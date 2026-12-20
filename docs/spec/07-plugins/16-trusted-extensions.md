@@ -446,8 +446,12 @@ The host journals each accepted plugin section independently. A matching
 session, project, mode, context checkpoint, plugin and entry/revision list
 restores it without calling its handlers. A new window refreshes the sections.
 Main checks live plugin identity, `agent.extension` and project eligibility
-on provider attempts and warming. Disabled and superseded sections are not
-replayed on a new runtime. Prior journal records are not edited. Dynamic
+at launch, on provider attempts and on warming. For session context providers,
+changing the read key or a registered tool declaration invalidates the live
+identity and pending warming. A tool-only change does not rotate the read
+key. Re-registering identical declarations does not change the identity.
+Disabled, deleted and superseded sections are not replayed on a new runtime.
+Prior journal records are not edited. Dynamic
 hooks keep their own semantics and warming restrictions. Never put secrets,
 user content or live data in a journaled policy; use a process context hook
 or tool result for changing data.

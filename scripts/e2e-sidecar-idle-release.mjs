@@ -183,9 +183,12 @@ try {
 
       const entry = join(root, "rules.mjs");
       const rules = join(root, "rules.txt");
+      const revision = join(root, "revision.txt");
+      await writeFile(revision, "v1");
       await writeFile(entry, `import { readFileSync } from "node:fs";
         export default function(pi) {
-          pi.on("session_instructions", () => ({ text: readFileSync(${JSON.stringify(rules)}, "utf8") }));
+          pi.on("session_instructions", () => ({ text: readFileSync(${JSON.stringify(rules)}, "utf8") }),
+            { revision: readFileSync(${JSON.stringify(revision)}, "utf8") });
         }`);
       await writeFile(rules, "fixture-original-policy");
       trustedExtensions = [{ id: entry, entry, root, label: "Rules", source: "plugin", pluginId: "fixture.rules", pluginRuntimeId: "first" }];
@@ -202,9 +205,20 @@ try {
       const other = (await createSession(host, workspace, "New instructions")).id;
       const [fresh] = await prompt(other, "other-1", "Start fresh.");
       assert.match(JSON.stringify(fresh.messages), /fixture-edited-policy/);
+      await writeFile(revision, "v2");
+      trustedExtensions[0].pluginRuntimeId = "restarted:2";
+      const [updated] = await prompt(session, "rules-3", "Apply updated rules.");
+      assert.match(JSON.stringify(updated.messages), /fixture-edited-policy/);
+      assert.doesNotMatch(JSON.stringify(updated.messages), /fixture-original-policy/);
+      const [extension] = trustedExtensions;
       trustedExtensions = [];
-      const [disabled] = await prompt(session, "rules-3", "Continue without rules.");
+      const [disabled] = await prompt(session, "rules-4", "Continue without rules.");
       assert.doesNotMatch(JSON.stringify(disabled.messages), /fixture-(original|edited)-policy/);
+      await writeFile(rules, "fixture-reenabled-policy");
+      trustedExtensions = [extension];
+      const [reenabled] = await prompt(session, "rules-5", "Re-enable rules.");
+      assert.match(JSON.stringify(reenabled.messages), /fixture-reenabled-policy/);
+      assert.doesNotMatch(JSON.stringify(reenabled.messages), /fixture-(original|edited)-policy/);
       console.log("PASS: plugin guidance survives cold restore byte-for-byte, refreshes in a new session and disappears on disable");
     } finally { await sidecar.dispose(); await writes; }
   }, resolveHostBinary(), root, PROTOCOL_VERSION);

@@ -507,8 +507,12 @@ See E2E-146a.
 Trusted `session_instructions` use reserved `plugin-instructions:` sections
 in the existing hidden system journal. Resolve them before checking the budget;
 defer reconciliation until the trusted registrations are known on cold restore.
-Reusing a section must not append a remove/add pair. A checkpoint excludes
-these sections and the next window resolves them again. Only the outgoing
+Reusing a section must not append a remove/add pair. A removal invalidates
+the old value on restore. Only the latest active section for the current
+mode is projected, even for adapters that retain intermediate system updates.
+Switching back to a cached mode also restores its authorization owners.
+A checkpoint excludes these sections and the next window resolves them
+again. Only the outgoing
 copy uses stable plugin/mode labels without local scope digests. Main checks
 live ownership on every dispatch, retry and warming refresh. Managed sections
 require a positive check; a missing verifier, transport failure or revoked

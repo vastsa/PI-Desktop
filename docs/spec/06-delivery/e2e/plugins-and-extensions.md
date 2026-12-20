@@ -4088,16 +4088,22 @@ registry-only installation and credential isolation.
   and denial of stale owners on retry and warming. A settled turn permits
   only read-only lease verification, never new snapshot reads or writes.
   `node scripts/e2e-sidecar-idle-release.mjs` checks cold instruction replay
-  with a non-memory plugin and the real system journal.
+  with a non-memory plugin and the real system journal. Change its policy,
+  disable it and re-enable it with new guidance: no removed section may
+  resurface on the wire. Verify that changed tool permissions invalidate
+  warming without rotating the read key, and that repeated identical settings
+  leave it eligible. Reject stale, replayed and cross-turn writes in Host tests.
   Reach the capacity threshold, compact and reload: the reduced
   level and pending write survive together. A rejected summary must leave
   the original file unchanged. Prompt enhancement preserves the user's goal,
   scope, negations and approval boundaries; a custom template still wins.
 - **Coverage**: `node scripts/e2e-plugin-ui-slots.mjs --enhancements` (Electron
   recall and slot journey, repeat with `--memory-off` to verify exclusion),
+  `node scripts/e2e-plugin-ui-slots.mjs --enhancements --ptc` (deferred save),
   `apps/desktop/test/bundled-official-enhancements.test.mjs`
   (process lifecycle and compaction), and upstream plugin contract tests.
-- **Specs linked**: `07-plugins/03-plugin-api.md`, `07-plugins/16-trusted-extensions.md`.
+- **Specs linked**: `07-plugins/03-plugin-api.md`, `07-plugins/16-trusted-extensions.md`,
+  [frozen plugin session context](../../../adr/frozen-plugin-session-context.md).
 
 ## E2E-1175: A plugin suggestion rides in the Composer placeholder and is taken with Tab
 

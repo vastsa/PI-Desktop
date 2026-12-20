@@ -874,7 +874,7 @@ fn permission_parent_param(params: &Value) -> Result<Option<String>, JsonRpcErro
 /// already goes through. The stop is a signal only — the supervisor kills and
 /// reaps — so deletion neither blocks on a task settling nor fails with it.
 fn drop_session_side_data(st: &mut AppState, id: &str) {
-    st.model_execution_turns.release_session(id);
+    st.release_session_admissions(id);
     st.background_tasks.stop_session_running(id);
     scratch::retire_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
@@ -2880,7 +2880,7 @@ pub(crate) async fn handle_request(
         | "contextStrategy.write"
         | "contextStrategy.history"
         | "plugin.sessionContext" => {
-            context_strategy::handle(&*state.lock().await, method, &params)
+            context_strategy::dispatch(&mut *state.lock().await, method, &params)
         }
         "session.restoreContext" => {
             let st = state.lock().await;

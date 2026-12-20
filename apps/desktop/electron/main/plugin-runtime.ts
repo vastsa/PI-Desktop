@@ -11,6 +11,7 @@ import {
 import type { Stats } from "node:fs";
 import { open as openFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { MAX_PLUGIN_BINARY_RESPONSE_BYTES, pluginNetFetch, parseFetchRedirect, type PluginFetchTransport } from "./plugin-net-fetch";
 import type { LoadedSkillDocument } from "./skill-document";
@@ -1920,6 +1921,11 @@ export class PluginRuntime {
     }
   }
 
+  private invalidateSessionContext(loaded: LoadedPlugin) {
+    loaded.sessionContextGeneration = (loaded.sessionContextGeneration ?? 0) + 1;
+    this.services.onPluginSettingsChanged?.(loaded.manifest.id);
+  }
+
   modelContextProviders(inScope: (pluginId: string) => boolean, kind: "modelContext" | "sessionContext" = "modelContext") {
     return contextProviders(this.loaded, inScope, kind, (loaded, message, signal) =>
       this.sendToChild(loaded, message, 250, signal), this.services.audit);
@@ -3057,8 +3063,7 @@ export class PluginRuntime {
         }
         if (loaded.sessionContextKey !== (key ?? undefined)) {
           loaded.sessionContextKey = key ?? undefined;
-          loaded.sessionContextGeneration = (loaded.sessionContextGeneration ?? 0) + 1;
-          this.services.onPluginSettingsChanged?.(pluginId);
+          this.invalidateSessionContext(loaded);
         }
         return { ok: true };
       }
@@ -3079,7 +3084,7 @@ export class PluginRuntime {
           descriptor.schema,
           name,
         );
-        this.tools.set(fullName, {
+        const tool: RegisteredPluginTool = {
           fullName,
           pluginId,
           name,
@@ -3149,11 +3154,18 @@ export class PluginRuntime {
               this.toolInvocations.finish(invocation);
             }
           },
-        });
+        };
+        const previous = this.tools.get(fullName);
+        this.tools.set(fullName, tool);
+        if (loaded.manifest.contributes?.sessionContext && (!previous || !isDeepStrictEqual(previous, { ...tool, execute: previous.execute }))) {
+          this.invalidateSessionContext(loaded);
+        }
         return { ok: true };
       }
       case "agent.unregisterTool": {
-        this.tools.delete(pluginToolName(pluginId, String(args[0] ?? "")));
+        if (this.tools.delete(pluginToolName(pluginId, String(args[0] ?? ""))) && loaded.manifest.contributes?.sessionContext) {
+          this.invalidateSessionContext(loaded);
+        }
         return { ok: true };
       }
       case "speech.registerAdapter": {

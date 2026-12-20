@@ -49,6 +49,9 @@ fn failed(error: impl std::fmt::Display) -> JsonRpcError {
 }
 
 pub(super) fn uninstall_plugin(state: &mut AppState, plugin: &str) -> Result<bool, JsonRpcError> {
+    state
+        .session_context_writes
+        .retain(|(_, id), _| id != plugin);
     if !state.plugins.bundled_ids.contains(plugin) {
         uninstall(&state.db, plugin)?;
     }
@@ -125,15 +128,19 @@ fn authorize<'params>(
     Ok((plugin, strategy))
 }
 
-pub(super) fn handle(
-    state: &AppState,
+pub(super) fn dispatch(
+    state: &mut AppState,
     method: &str,
     params: &Value,
 ) -> Result<Value, JsonRpcError> {
-    let session = params["sessionId"].as_str().ok_or_else(invalid)?;
-    if method == "plugin.sessionContext" {
-        return session_context::resolve(state, session, params);
+    match method {
+        "plugin.sessionContext" => session_context::resolve(state, params),
+        _ => handle(state, method, params),
     }
+}
+
+fn handle(state: &AppState, method: &str, params: &Value) -> Result<Value, JsonRpcError> {
+    let session = params["sessionId"].as_str().ok_or_else(invalid)?;
     let (plugin, strategy) = authorize(state, session, params)?;
     let db = &state.db;
     if method == "contextStrategy.history" {

@@ -13,6 +13,7 @@ const MAX_BYTES = 4096;
 type Source = ReturnType<TrustedExtensionRunner["instructionSources"]>[number];
 type Scope = { sessionId: string; projectPath?: string; window: string; mode: string };
 type Owner = { pluginId: string; runtimeId: string };
+type Snapshot = { sections: Record<string, string>; labels: Map<string, string>; owners: Owner[] };
 
 function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
@@ -31,10 +32,10 @@ function groups(runner: TrustedExtensionRunner | undefined, scope: Scope) {
     const { pluginId, pluginRuntimeId } = entries[0]!.spec;
     const policy = entries.map(({ spec, revisions }) => [relative(spec.root, spec.entry), revisions]);
     const key = digest([scope.sessionId, scope.projectPath, scope.window, id, policy]);
-    const label = `${INSTRUCTION_PREFIX}${id}:`;
-    const prefix = `${label}${key}:`;
+    const prefix = `${INSTRUCTION_PREFIX}${id}:`;
+    const mode = encodeURIComponent(scope.mode);
     const owner = pluginId && pluginRuntimeId ? { pluginId, runtimeId: pluginRuntimeId } : undefined;
-    return { entries, owner, label, prefix, name: prefix + encodeURIComponent(scope.mode) };
+    return { entries, owner, label: prefix + mode, name: `${prefix}${key}:${mode}` };
   });
 }
 
@@ -43,33 +44,37 @@ function restoredValues(messages: readonly AgentMessage[]) {
   for (const message of messages) {
     if (message.role !== "system") continue;
     for (const [name, text] of Object.entries(message.sections ?? {})) {
-      if (name.startsWith(INSTRUCTION_PREFIX) && typeof text === "string" && Buffer.byteLength(text) <= MAX_BYTES) {
-        values.set(name, text);
-      }
+      if (!name.startsWith(INSTRUCTION_PREFIX)) continue;
+      if (typeof text === "string" && Buffer.byteLength(text) <= MAX_BYTES) values.set(name, text);
+      else values.delete(name);
     }
   }
   return values;
 }
 
 export class SessionInstructions {
-  private readonly snapshots = new Map<string, Record<string, string>>();
+  private readonly snapshots = new Map<string, Snapshot>();
   private window?: string;
-  private labels = new Map<string, string>();
-  owners: Owner[] = [];
+  private active?: Snapshot;
 
   get ready() { return this.window !== undefined; }
+  get owners() { return this.active?.owners ?? []; }
 
   get(mode: string) {
-    return this.snapshots.get(mode);
+    return this.snapshots.get(mode)?.sections;
   }
 
   async load(runner: TrustedExtensionRunner | undefined, scope: Scope, messages: readonly AgentMessage[], cancelled: () => boolean) {
-    if (this.window === scope.window && this.snapshots.has(scope.mode)) return false;
-    const providers = groups(runner, scope);
+    const cached = this.window === scope.window ? this.snapshots.get(scope.mode) : undefined;
+    if (cached) {
+      if (cancelled() || cached === this.active) return false;
+      this.active = cached;
+      return true;
+    }
     const saved = restoredValues(messages);
-    const sections: Record<string, string> = {};
+    const snapshot: Snapshot = { sections: {}, labels: new Map(), owners: [] };
     let remaining = MAX_BYTES;
-    for (const { entries, name } of providers) {
+    for (const { entries, name, label, owner } of groups(runner, scope)) {
       let text = saved.get(name);
       if (text === undefined) {
         for (const entry of entries) {
@@ -82,33 +87,34 @@ export class SessionInstructions {
         }
       }
       if (text !== undefined && Buffer.byteLength(text) <= remaining) {
-        sections[name] = text;
+        snapshot.sections[name] = text;
+        snapshot.labels.set(name, label);
+        if (owner) snapshot.owners.push(owner);
         if (text) remaining -= Buffer.byteLength(text) + 2;
       }
     }
     if (cancelled()) return false;
     if (this.window !== scope.window) this.snapshots.clear();
     this.window = scope.window;
-    this.snapshots.set(scope.mode, sections);
-    const names = [...saved.keys(), ...Object.keys(sections)];
-    const contributing = providers.filter(provider => names.some(name => name.startsWith(provider.prefix)));
-    this.labels = new Map(contributing.map(provider => [provider.prefix, provider.label]));
-    this.owners = contributing.flatMap(provider => provider.owner ?? []);
-    return names.length > 0;
+    this.snapshots.set(scope.mode, snapshot);
+    this.active = snapshot;
+    return saved.size > 0 || snapshot.labels.size > 0;
   }
 
   project(messages: AgentMessage[]): AgentMessage[] {
     let result = messages;
-    for (const [index, message] of messages.entries()) {
+    const labels = new Map(this.active?.labels);
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index]!;
       if (message.role !== "system" || !message.sections) continue;
       if (!Object.keys(message.sections).some(name => name.startsWith(INSTRUCTION_PREFIX))) continue;
       const sections: Record<string, string | null> = {};
       for (const [name, value] of Object.entries(message.sections)) {
         if (!name.startsWith(INSTRUCTION_PREFIX)) sections[name] = value;
         else {
-          const split = name.lastIndexOf(":") + 1;
-          const label = this.labels.get(name.slice(0, split));
-          if (label) sections[label + name.slice(split)] = value;
+          const label = labels.get(name);
+          if (label && value === this.active?.sections[name]) sections[label] = value;
+          labels.delete(name);
         }
       }
       if (result === messages) result = [...messages];

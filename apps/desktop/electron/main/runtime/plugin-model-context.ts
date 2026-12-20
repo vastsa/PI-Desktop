@@ -1,5 +1,5 @@
 import type { PluginModelContextInput } from "@pi-desktop/plugin-sdk";
-import type { contextProviders } from "./context-providers";
+import { type contextProviders, instructionRuntimeId } from "./context-providers";
 import { contextLease, freezeContext, type ContextCache } from "./frozen-plugin-context";
 
 type ContextProvider = {
@@ -48,7 +48,7 @@ export function createPluginModelContext(deps: {
       owners.every(owner => {
         if (typeof owner?.pluginId !== "string" || typeof owner.runtimeId !== "string") return false;
         const plugin = deps.instructionOwner?.(owner.pluginId);
-        return plugin && !plugin.disposing && plugin.runtimeId === owner.runtimeId &&
+        return plugin && !plugin.disposing && instructionRuntimeId(plugin) === owner.runtimeId &&
           plugin.permissions.has("agent.extension") && deps.inProject(owner.pluginId, projectPath);
       });
     const checkInstructions = owners !== undefined && !(Array.isArray(owners) && owners.length === 0);

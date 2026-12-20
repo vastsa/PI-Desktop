@@ -62,7 +62,7 @@ import { createPluginSessionProjectResolver } from "./plugin-session-project";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
 import { createPluginModelContext } from "../runtime/plugin-model-context";
 import type { Logger } from "../logger";
-import { sessionContextCache } from "../runtime/frozen-plugin-context";
+import { type ContextResult, sessionContextCache } from "../runtime/frozen-plugin-context";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
 
 import { addFileLinesFromView, type FileManagerComposerContext } from "../file-line-reference";
@@ -540,7 +540,7 @@ export function createPluginServices({
     providers: (inScope) => plugins.modelContextProviders(inScope),
     sessionProviders: (inScope) => plugins.modelContextProviders(inScope, "sessionContext"),
     cache: sessionContextCache(
-      async (input) => getHost()?.call<{ text: string; anchor: number } | null>("plugin.sessionContext", input, 150),
+      async (input) => getHost()?.call<ContextResult>("plugin.sessionContext", input, 150),
       (pluginId) => logger.app("plugin", "warn", "plugin.sessionContext.failed", { pluginId })),
     projectId: async (projectPath) => {
       try {

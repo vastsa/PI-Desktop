@@ -194,6 +194,17 @@ export default function (pi) { pi.setSessionName(String(newSessionApi)); }
         "plugin-instructions:a:agent": "A", "plugin-instructions:b:agent": "",
       } }]);
       expect(Object.values(sections)).toEqual(["A", "", "Z"]);
+      const removed = Object.keys(sections)[0]!;
+      const deleted = [...history, { role: "system" as const, content: "", sections: { [removed]: null }, timestamp: 2 }];
+      const reloaded = new SessionInstructions();
+      await reloaded.load(next, scope, deleted, () => false);
+      expect(Object.values(reloaded.get("agent")!)).toEqual(["newA", "", "newZ"]);
+      const resumed = [...deleted, { ...history[0]!, sections: reloaded.get("agent")!, timestamp: 3 }];
+      const projected = reloaded.project(resumed);
+      expect(projected).toEqual([{ ...history[0], sections: {} }, { ...deleted[1], sections: {} }, { ...resumed[2], sections: {
+        "plugin-instructions:a:agent": "newA", "plugin-instructions:b:agent": "", "plugin-instructions:z:agent": "newZ",
+      } }]);
+      expect(Object.values(sections)).toEqual(["A", "", "Z"]);
       for (const change of [{ mode: "plan" }, { sessionId: "other" }, { projectPath: "/elsewhere" }, { window: "after" }]) {
         const current = { ...scope, ...change };
         const fresh = new SessionInstructions();
@@ -201,6 +212,27 @@ export default function (pi) { pi.setSessionName(String(newSessionApi)); }
         expect(Object.values(fresh.get(current.mode)!)).toEqual(["newA", "newB", "newZ"]);
       }
     } finally { await next.dispose(); }
+  });
+
+  it("switches both projection and live authorization when revisiting a cached mode", async () => {
+    const entry = spec("mode", `export default function(pi) {
+      pi.on("session_instructions", ({ mode }) => mode === "agent" ? { text: "agent-only" } : undefined);
+    }`);
+    const runner = new TrustedExtensionRunner({ bridge: fakeBridge().bridge,
+      specs: [{ ...entry, pluginId: "rules", pluginRuntimeId: "first" }] });
+    await runner.load();
+    try {
+      const rules = new SessionInstructions();
+      const scope = { sessionId: "one", window: "", mode: "agent" };
+      await rules.load(runner, scope, [], () => false);
+      const history = [{ role: "system" as const, content: "", sections: rules.get("agent")!, timestamp: 1 }];
+      await rules.load(runner, { ...scope, mode: "plan" }, history, () => false);
+      expect(rules.owners).toEqual([]);
+      expect(JSON.stringify(rules.project(history))).not.toContain("agent-only");
+      await rules.load(runner, scope, history, () => false);
+      expect(rules.owners).toEqual([{ pluginId: "rules", runtimeId: "first" }]);
+      expect(JSON.stringify(rules.project(history))).toContain("agent-only");
+    } finally { await runner.dispose(); }
   });
 
   it("rejects invalid revisions and applies the UTF-8 budget across plugin boundaries", async () => {

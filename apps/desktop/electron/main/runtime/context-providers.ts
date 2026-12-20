@@ -10,6 +10,10 @@ type Loaded = {
   sessionContextGeneration?: number;
 };
 
+export function instructionRuntimeId(plugin: { runtimeId: string; sessionContextGeneration?: number }) {
+  return plugin.sessionContextGeneration ? `${plugin.runtimeId}:${plugin.sessionContextGeneration}` : plugin.runtimeId;
+}
+
 export function contextProviders<Plugin extends Loaded>(
   plugins: ReadonlyMap<string, Plugin>, inScope: (id: string) => boolean,
   kind: "modelContext" | "sessionContext",
