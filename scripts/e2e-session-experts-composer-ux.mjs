@@ -54,6 +54,31 @@ async function moveMouseTo(renderer, x, y) {
   });
 }
 
+async function composerTarget(renderer, selector) {
+  return renderer.until(async (target) => {
+    const element = document.querySelector(target);
+    if (!element || element.matches(":disabled")) return null;
+    const before = element.getBoundingClientRect();
+    await new Promise(requestAnimationFrame);
+    const rect = element.getBoundingClientRect();
+    if (!rect.width || !rect.height || rect.left !== before.left || rect.top !== before.top ||
+      rect.width !== before.width || rect.height !== before.height || element.matches(":disabled")) return null;
+    const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    return element.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
+  }, selector, `stable and unobstructed ${selector}`, 5_000);
+}
+
+async function hoverExpertChip(renderer, selector) {
+  const point = await composerTarget(renderer, selector);
+  await moveMouseTo(renderer, point.x, point.y);
+  await renderer.until((target) => {
+    const chip = document.querySelector(target);
+    const card = document.querySelector('[data-testid="composer-expert-card"].is-open');
+    return chip?.matches(":hover") && card && chip.getAttribute("aria-describedby") === card.id &&
+      getComputedStyle(card).visibility === "visible" && Number(getComputedStyle(card).opacity) === 1;
+  }, selector, `visible Expert card anchored to ${selector}`, 5_000);
+}
+
 async function setViewportWidth(renderer, width, height = 900) {
   await renderer.cdp("Emulation.setDeviceMetricsOverride", {
     width,
@@ -214,6 +239,7 @@ async function openPlusMenu(renderer) {
     Boolean(document.querySelector('[data-testid="composer-plus-menu"]')),
   );
   if (!alreadyOpen) {
+    await composerTarget(renderer, '[data-testid="composer-plus-trigger"]');
     await renderer.click('[data-testid="composer-plus-trigger"]');
     await renderer.until(
       () => Boolean(document.querySelector('[data-testid="composer-plus-menu"]')),
@@ -553,8 +579,6 @@ async function main() {
         containsVersion: /v\d+\.\d+/.test(chip.textContent || ""),
         removeOpacityRest: removeStyle?.opacity,
         removeWidthRest: removeRect?.width ?? -1,
-        chipCenterX: chipRect.left + chipRect.width / 2,
-        chipCenterY: chipRect.top + chipRect.height / 2,
       };
     });
 
@@ -584,8 +608,7 @@ async function main() {
     );
 
     // Move mouse OVER the Expert chip -> verify BOTH `×` AND floating Hover Expert Card become visible!
-    await moveMouseTo(renderer, cnChipAtRest.chipCenterX, cnChipAtRest.chipCenterY);
-    await sleep(240);
+    await hoverExpertChip(renderer, '[data-testid="composer-expert-draft-badge"]');
     const cnChipHover = await renderer.run(() => {
       const chip = document.querySelector('[data-testid="composer-expert-draft-badge"]');
       const removeBtn = chip?.querySelector('[data-testid="composer-expert-draft-clear"]');
@@ -676,15 +699,12 @@ async function main() {
       const nameEl = chip?.querySelector('[data-testid="composer-expert-chip-name"]');
       const removeBtn = chip?.querySelector('[data-testid="composer-expert-draft-clear"]');
       if (!stack || !chip || !avatar || !nameEl || !removeBtn) return null;
-      const chipRect = chip.getBoundingClientRect();
       return {
         stackWidth: stack.getBoundingClientRect().width,
         nameDisplay: getComputedStyle(nameEl).display,
         avatarWidth: avatar.getBoundingClientRect().width,
         removeOpacityRest: Number(getComputedStyle(removeBtn).opacity),
         removeWidthRest: removeBtn.getBoundingClientRect().width,
-        chipCenterX: chipRect.left + chipRect.width / 2,
-        chipCenterY: chipRect.top + chipRect.height / 2,
       };
     });
     check(
@@ -701,8 +721,7 @@ async function main() {
     );
 
     // Hover over avatar in small window -> BOTH `×` AND Hover Card reveal while chip name stays hidden!
-    await moveMouseTo(renderer, smallWindowRest.chipCenterX, smallWindowRest.chipCenterY);
-    await sleep(240);
+    await hoverExpertChip(renderer, '[data-testid="composer-expert-draft-badge"]');
     const smallWindowHover = await renderer.run(() => {
       const chip = document.querySelector('[data-testid="composer-expert-draft-badge"]');
       const nameEl = chip?.querySelector('[data-testid="composer-expert-chip-name"]');
@@ -1226,16 +1245,7 @@ async function main() {
     // SECTION 6 — Locked Expert Hover Card + Built-in Image Avatars (`<img>` vs Monogram)
     // =========================================================================
     // 6a: Hover over the persisted locked SecOps chip on the active Goal session -> Hover Card shows locked status & full metadata!
-    const lockedChipRect = await renderer.run(() => {
-      const el = document.querySelector('[data-testid="composer-expert-locked"]');
-      if (!el) return null;
-      const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    });
-    if (lockedChipRect) {
-      await moveMouseTo(renderer, lockedChipRect.x, lockedChipRect.y);
-      await sleep(240);
-    }
+    await hoverExpertChip(renderer, '[data-testid="composer-expert-locked"]');
     const lockedHoverCard = await renderer.run(() => {
       const card = document.querySelector('[data-testid="composer-expert-card"]');
       if (!card) return null;
@@ -1256,6 +1266,7 @@ async function main() {
           lockedHoverCard.status === "locked" &&
           lockedHoverCard.name === "SecOps Commander" &&
           lockedHoverCard.version === "v3.0.0" &&
+          lockedHoverCard.desc.length > 0 &&
           lockedHoverCard.modes.length >= 1,
       ),
       JSON.stringify(lockedHoverCard),
@@ -1288,23 +1299,17 @@ async function main() {
     );
     await renderer.click('[data-expert-option="pi.expert-cn-studio:cn-sec-auditor"]');
     await sleep(140);
-    const chipImgRect = await renderer.run(() => {
+    const chipImage = await renderer.run(() => {
       const chip = document.querySelector('[data-testid="composer-expert-draft-badge"]');
       const img = chip?.querySelector(".composer-expert-chip-avatar .expert-avatar-img");
       if (!chip || !img) return null;
-      const r = chip.getBoundingClientRect();
       return {
         src: img.getAttribute("src") || "",
         complete: img.complete,
         naturalWidth: img.naturalWidth,
-        x: r.left + r.width / 2,
-        y: r.top + r.height / 2,
       };
     });
-    if (chipImgRect) {
-      await moveMouseTo(renderer, chipImgRect.x, chipImgRect.y);
-      await sleep(240);
-    }
+    await hoverExpertChip(renderer, '[data-testid="composer-expert-draft-badge"]');
     const cardImgAudit = await renderer.run(() => {
       const card = document.querySelector('[data-testid="composer-expert-card"]');
       const img = card?.querySelector(".composer-expert-card-avatar .expert-avatar-img");
@@ -1322,15 +1327,15 @@ async function main() {
           avatarSubmenuAudit.imgKind === "image" &&
           avatarSubmenuAudit.fallbackKind === "fallback" &&
           avatarSubmenuAudit.fallbackText === "代" &&
-          chipImgRect &&
-          chipImgRect.src.startsWith("data:image/svg+xml;base64,") &&
-          chipImgRect.complete &&
+          chipImage &&
+          chipImage.src.startsWith("data:image/svg+xml;base64,") &&
+          chipImage.complete &&
           cardImgAudit.cardOpen &&
           cardImgAudit.hasCardImg &&
           cardImgAudit.cardName === "安全审计专家" &&
           cardImgAudit.cardModes.length === 2,
       ),
-      JSON.stringify({ avatarSubmenuAudit, chipImgOk: Boolean(chipImgRect?.complete), cardImgAudit }),
+      JSON.stringify({ avatarSubmenuAudit, chipImgOk: Boolean(chipImage?.complete), cardImgAudit }),
     );
     await moveMouseTo(renderer, 15, 15);
     await sleep(220);
