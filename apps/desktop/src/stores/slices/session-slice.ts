@@ -270,7 +270,7 @@ export function createSessionSlice({
             session.id === sessionId
               ? {
                   ...session,
-                  mode: modeAfterPlanningUpdate(durableMode, hostState, () =>
+                  mode: session.baseMode ?? modeAfterPlanningUpdate(durableMode, hostState, () =>
                     sessionModeForPlanningState(hostState, nextKind),
                     wasPending ? checkpoint : undefined,
                   ),

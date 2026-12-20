@@ -212,10 +212,9 @@ export function createEventsSlice({
         const pendingPlans = activeProposal
           ? { ...state.pendingPlans, [event.sessionId]: activeProposal }
           : withoutRecordKey(state.pendingPlans, event.sessionId);
-        const currentMode = state.sessions.find(
-          (session) => session.id === event.sessionId,
-        )?.mode;
-        const nextMode = modeAfterPlanningUpdate(currentMode, event.state, () =>
+        const current = state.sessions.find(session => session.id === event.sessionId);
+        const currentMode = current?.mode;
+        const nextMode = current?.baseMode ?? modeAfterPlanningUpdate(currentMode, event.state, () =>
           sessionModeForPlanningState(event.state, event.kind ?? checkpoint?.kind),
           event.proposal ?? (previousCheckpoint?.status === "pending" ? checkpoint : undefined),
         );
@@ -261,7 +260,7 @@ export function createEventsSlice({
       if (event.state === "awaiting_approval" && !event.proposal) {
         void get().restorePendingPlan(event.sessionId);
       }
-      if (event.state === "inactive") {
+      if (event.state === "inactive" || event.state === "planning") {
         void get().refreshSessions();
       }
       if (event.state !== "awaiting_approval") {
