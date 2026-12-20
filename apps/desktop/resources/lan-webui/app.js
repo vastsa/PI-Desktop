@@ -138,8 +138,8 @@
   // Safari's keyboard does not resize any layout viewport: the layout viewport
   // keeps the whole page while the visual viewport shrinks and the page scrolls.
   // A plain dvh or sticky bottom would therefore leave a blank strip below the
-  // composer, so the visible height drives both the page's min-height and the
-  // dock's bottom inset instead.
+  // composer and the New conversation capsule, so the visible height drives the
+  // page's min-height, the dock and the fixed bottom layers instead.
   function syncViewportInsets() {
     const viewport = window.visualViewport;
     const visible = viewport?.height ?? window.innerHeight;

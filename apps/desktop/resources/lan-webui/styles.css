@@ -792,7 +792,7 @@ main > button.fab {
   position: fixed;
   z-index: 3;
   right: 0;
-  bottom: calc(14px + env(safe-area-inset-bottom));
+  bottom: calc(14px + env(safe-area-inset-bottom) + var(--keyboard-inset, 0px));
   left: 0;
   gap: 8px;
   width: max-content;
@@ -810,7 +810,7 @@ main:has(> .fab)::after {
   position: fixed;
   z-index: 2;
   right: 0;
-  bottom: 0;
+  bottom: var(--keyboard-inset, 0px);
   left: 0;
   height: calc(84px + env(safe-area-inset-bottom));
   background: linear-gradient(to top, var(--ds-bg-primary) 30%, color-mix(in oklab, var(--ds-bg-primary) 0%, transparent));
@@ -1558,7 +1558,7 @@ main:has(> .fab)::after {
   position: fixed;
   z-index: 7;
   right: 0;
-  bottom: max(calc(var(--dock, 0px) - 12px), calc(76px + env(safe-area-inset-bottom)));
+  bottom: max(calc(var(--dock, 0px) - 12px), calc(76px + env(safe-area-inset-bottom) + var(--keyboard-inset, 0px)));
   left: 0;
   width: max-content;
   max-width: min(440px, calc(100% - 32px));
