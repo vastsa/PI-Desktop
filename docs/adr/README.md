@@ -444,7 +444,7 @@ git history.
 | 0350 | [Pay for plugin UI at the point of demand](0350-demand-driven-plugin-slots.md) | Proposed |
 | 0351 | [An unsent New Task follows a project switch](0351-unsent-new-task-follows-project-switch.md) | Accepted (amends ADR 0113) |
 | 0352 | [Active session directory discovery for plugins](0352-active-session-directory-for-plugins.md) | Accepted |
-| config-sync-root | [Config-sync project-root identity is path-based, not position-based](0349-config-sync-root-identity-is-path-based.md) | Accepted for implementation (amends ADR 0300; issue #2932) |
+| config-sync-root-identity | [Bind portable root content to the registered project](config-sync-root-identity.md) | Proposed (amends ADR 0300; issue #2932) |
 | composer-local-file-references | [Pasted local files are live references](composer-local-file-references.md) | Accepted (issue #2314) |
 | chinese-docs-entry-points-only | [Chinese documentation keeps entry points only](chinese-docs-entry-points-only.md) | Accepted; amends ADR 0079 |
 | windows-native-snap-without-frame-insets | [Restore Windows snapping without Electron frame insets](windows-native-snap-without-frame-insets.md) | Accepted (issue #2330; amends ADR 0317) |

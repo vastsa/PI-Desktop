@@ -61,35 +61,21 @@ devices register their own projects and groups when those features require a
 local workspace.
 
 Project and workspace bindings are represented by opaque logical identifiers.
-Host-core assigns a persistent logical identity to each registered standalone
-project. A project-group root's identity is a stable hash of its canonical
-folder path, independent of the root's ordered position and of which group
-currently owns the folder, so promoting a root, reordering roots, adding or
-removing secondary roots, and moving a shared folder between groups never
-renumber a folder. `projectRootPosition` is carried only as a display and
-legacy hint; it never selects the write target of a current-format entity.
-Applying a root-bound entity resolves its folder by, in order: an explicit
-per-root mapping for the received root identity; a mapped group folder whose
-own canonical path hashes to the same identity (same-layout devices); or, for
-legacy bundles only, a root identity that is provably the older
-group-plus-position derivation. Anything else stays deferred as
-mapping-required instead of guessing a folder by position. Mapping a group
-also records explicit per-root bindings from the staged entities, so the
-pending bundle's position correspondence is captured once, at mapping time.
-A device mapping overlays the received logical ID onto its local folder, so
-different absolute paths do not create duplicate entities.
+Each registered folder keeps its existing opaque project UUID, whether it is
+standalone, primary or secondary. New root records omit group and position
+hints so older receivers also require a per-folder mapping. Group instructions
+and group memory continue to use the separate group ID. Mapping a group does
+not authorize its root records. Binding a root to a local directory overlays
+its portable identity on subsequent captures.
 
-Revisions captured by older builds carry position-derived root identities.
-Before merging, Host rewrites legacy identities to current ones in the
-acknowledged baseline, its observed projection, the local capture, and the
-remote revision whenever the correspondence is provable locally (identical
-content under exactly one legacy and one current identity, or an explicit
-per-root mapping for the mapped folder of that slot). This keeps the first
-post-upgrade sync from publishing tombstones for roots that only changed
-identity. Ambiguous roots (for example, identical content on two roots) are
-not guessed: their legacy entities keep legacy handling until a peer captures
-them with current identities. Devices should upgrade before relying on
-reordered groups, because an older build still routes by position.
+Legacy position-derived records remain readable. An absent legacy key in a
+new capture is not a deletion: carry the acknowledged record forward without
+reapplying it in sync mode. Backup snapshots contain current keys only.
+Legacy imports require explicit binding and approval for the individual
+change; a previous slot mapping cannot authorize another change or deletion.
+Never infer bindings from order, name, or identical content. Existing remote
+history remains available. Upgrade all devices before reordering roots:
+older clients can still route older records by position.
 Incoming project-scoped executable content stays staged until a local folder
 mapping and approval exist. No local path is written into the encrypted
 portable entity payload. Plugin data that has no supported adapter is reported

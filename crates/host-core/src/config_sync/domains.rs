@@ -16,15 +16,8 @@ pub(crate) use capture_impl::{
     capture, global_instruction_path_for_sync, read_instruction_file, remove_instruction_file,
     write_instruction_file,
 };
-
-#[path = "domains_root_identity.rs"]
-mod root_identity;
 #[cfg(test)]
 pub(crate) use capture_impl::{capture_instructions, capture_memory};
-pub(crate) use root_identity::{
-    derive_root_aliases, entity_root_identity, path_root_id, position_root_id,
-    rewrite_manifest_root_ids,
-};
 
 pub const DOMAIN_APPLICATION: &str = "application";
 pub const DOMAIN_PROVIDERS: &str = "providers";
@@ -368,24 +361,18 @@ impl CategorySelection {
 #[derive(Debug, Clone, Default)]
 pub struct ProjectIdentityOverrides {
     pub project_ids: BTreeMap<String, String>,
-    pub group_ids: BTreeMap<String, String>,
 }
 
 impl ProjectIdentityOverrides {
-    pub fn from_mappings(
-        project_mappings: &BTreeMap<String, String>,
-        project_group_mappings: &BTreeMap<String, Vec<String>>,
-    ) -> Self {
+    pub fn from_mappings(project_mappings: &BTreeMap<String, String>) -> Self {
         let mut overrides = Self::default();
         for (logical_id, path) in project_mappings {
+            if logical_id.starts_with("project-root:") {
+                continue;
+            }
             overrides
                 .project_ids
                 .insert(path.clone(), logical_id.clone());
-        }
-        for (logical_id, paths) in project_group_mappings {
-            for path in paths {
-                overrides.group_ids.insert(path.clone(), logical_id.clone());
-            }
         }
         overrides
     }
@@ -539,38 +526,41 @@ fn project_identity_for_path(st: &mut AppState, path: &str) -> Result<String> {
     Ok(identity)
 }
 
-fn project_scope(
+pub(super) fn project_scope(
     st: &mut AppState,
     path: &str,
     overrides: &ProjectIdentityOverrides,
-) -> Result<(String, Option<String>, Option<usize>)> {
-    let mapped_project_id = overrides.project_ids.get(path).cloned();
-    let project_id = mapped_project_id
-        .clone()
-        .unwrap_or(project_identity_for_path(st, path)?);
-    let Some(group) = st.db.project_group_for_path(path)? else {
-        return Ok((project_id, None, None));
-    };
-    if group.legacy {
-        return Ok((project_id, None, None));
-    }
-    let group_id = match overrides
-        .group_ids
-        .get(path)
-        .or_else(|| overrides.group_ids.get(&group.primary_path))
-        .cloned()
-    {
-        Some(group_id) => group_id,
-        None => project_group_logical_id(st, &group)?,
-    };
+) -> Result<String> {
     let canonical = crate::db::canonical_project_path(path).unwrap_or_else(|| path.to_string());
-    let root_position = group.roots.iter().position(|root| root.path == canonical);
-    let project_id = mapped_project_id.unwrap_or_else(|| {
-        root_position
-            .map(|_| path_root_id(&canonical))
-            .unwrap_or(project_id)
-    });
-    Ok((project_id, Some(group_id), root_position))
+    match overrides.project_ids.get(&canonical) {
+        Some(identity) => Ok(identity.clone()),
+        None => project_identity_for_path(st, &canonical),
+    }
+}
+
+impl PortableEntity {
+    pub(crate) fn retired_root_key(&self) -> bool {
+        self.payload
+            .get("projectLogicalId")
+            .and_then(Value::as_str)
+            .is_some_and(|identity| identity.starts_with("project-root:"))
+    }
+
+    pub(crate) fn root_mapping_key(&self) -> Option<String> {
+        let identity = self
+            .payload
+            .get("projectLogicalId")
+            .or_else(|| self.payload.get("workspaceProjectLogicalId"))
+            .or_else(|| self.payload.get("logicalId"))
+            .and_then(Value::as_str)?;
+        if identity.starts_with("project-root:") {
+            return Some(format!(
+                "project-root:review:{}:{}",
+                self.digest, self.deleted
+            ));
+        }
+        Some(identity.to_string())
+    }
 }
 
 pub fn snapshot_digest(snapshot: &LocalSnapshot) -> String {
@@ -783,15 +773,15 @@ mod tests {
             &ProjectIdentityOverrides::default(),
         )
         .unwrap();
-        assert_eq!(first.0, second.0);
-        assert!(first.0.starts_with("project:"));
+        assert_eq!(first, second);
+        assert!(first.starts_with("project:"));
 
         let mut overrides = ProjectIdentityOverrides::default();
         overrides
             .project_ids
             .insert(stored_path.clone(), "project:from-other-device".into());
         let mapped = project_scope(&mut state, &stored_path, &overrides).unwrap();
-        assert_eq!(mapped.0, "project:from-other-device");
+        assert_eq!(mapped, "project:from-other-device");
     }
 
     #[test]
