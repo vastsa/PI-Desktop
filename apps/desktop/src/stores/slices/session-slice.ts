@@ -978,6 +978,8 @@ export function createSessionSlice({
       } finally {
         if (!deferred) transition?.finish(confirmed);
       }
+      // A queued prompt captures the deferred selection; the live turn keeps its frozen mode.
+      if (options?.confirmMode === "queue" && get().runningSessions[sessionId] && lock.deferred(sessionId, config.mode)) return;
       if (options?.confirmMode && (
         (confirmation && !await confirmation) ||
         get().sessions.find((session) => session.id === sessionId)?.mode !== config.mode

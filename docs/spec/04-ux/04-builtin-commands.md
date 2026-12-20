@@ -24,10 +24,10 @@ builtin command contracts.
 |---|---|---|---|---|---|
 | `builtin.session.new` | New Task | new, chat, task | Session | low | reuse the selected eligible empty session in the target group, else its latest empty session, or create a durable empty session, then focus the composer |
 | `builtin.agent.compact` | Compact Conversation Context | compact, context, tokens | Session | low | create a model-context checkpoint for the idle active session |
-| `builtin.mode.agent` | Switch to Agent | mode, agent | Session | low | set the idle session mode to Agent |
-| `builtin.mode.ptc` | Switch to PTC | mode, ptc, codemode | Session | low | set the idle session mode to PTC |
-| `builtin.mode.plan` | Switch to Plan | mode, plan, planning | Session | low | set the idle session mode to Plan |
-| `builtin.mode.goal` | Switch to Goal | mode, goal, objective, autonomous | Session | low | set the idle session mode to Goal |
+| `builtin.mode.agent` | Switch to Agent | mode, agent | Session | low | select Agent for subsequent input |
+| `builtin.mode.ptc` | Switch to PTC | mode, ptc, codemode | Session | low | select PTC for subsequent input |
+| `builtin.mode.plan` | Switch to Plan | mode, plan, planning | Session | low | select Plan for subsequent input |
+| `builtin.mode.goal` | Switch to Goal | mode, goal, objective, autonomous | Session | low | select Goal for subsequent input |
 | `builtin.session.fast` | Toggle Fast mode | fast, speed, priority, service tier | Session | medium | toggle the session's OpenAI priority service tier (ADR 0334) |
 
 ## 4. Visibility and execution rules
@@ -54,6 +54,10 @@ builtin command contracts.
   session, they update the persisted default for the next session. Commands
   never reconfigure a running turn or pending approval. A PTC switch during
   a turn selects the mode for subsequent input, following normal queue rules.
+  With a running local turn, a mode alias with text (e.g. `/plan-mode review this`)
+  queues the body under that selection without waiting for settlement. Clear
+  the draft only on acceptance. Send now appends ordinary input to the live
+  turn without switching its mode, tools, permissions or budget.
 - `Toggle Fast mode` flips the session's persisted `fastMode` through the same
   configuration path (ADR 0334). With no active session it records the switch on
   the new-task draft, and the created session starts with it. The selected
@@ -112,8 +116,9 @@ plugin commands. Selecting an alias inserts `/alias `; sending `/new`,
 `/compact`, or `/fast` alone executes locally without creating an empty prompt. The
 Agent/PTC/Plan/Goal aliases also support a prompt body:
 `/agent-mode <prompt>`, `/ptc-mode <prompt>`, `/plan-mode <prompt>`, or `/goal-mode <prompt>` switches
-the idle session (or the next-session default) and sends `<prompt>` through the
-normal prompt path. A mode alias sent with no body remains a local mode switch.
+the idle session or queues the body for the selected mode during a running
+turn. Without a session, the selection belongs to the first draft, not the
+global default. A mode alias sent with no body remains a local mode switch.
 The prompt body remains the visible user turn; a failed dispatch does not clear
 the composer draft. Former builtin aliases are no longer resolved and are
 handled as ordinary unknown slash text unless supplied by another command

@@ -1607,15 +1607,13 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   [E2E-1178: routing and approval](tools-and-workspace.md#e2e-1178-ptc-routing-approval-and-partial-execution)
 - **Acceptance**: C, E
 - **Milestone**: M2
-- **Status**: Partially automated. `pnpm test:e2e:ptc` covers Host refusal,
-  Stop and the idle switch; `pnpm test:e2e:plan` covers Plan policy.
+- **Status**: Partially automated. `pnpm test:e2e:ptc` covers PTC tool routing,
+  permissions and Stop; `pnpm test:e2e:plan` covers Plan policy.
   Run `node --test apps/desktop/test/composer-mode-menu.test.mjs apps/desktop/test/slash-command-source.test.mjs apps/desktop/test/session-draft-materialization.test.mjs`
-  for the menu contract, draft retry, palette and deferred configuration.
-  Desktop pass (2026-12-18, macOS arm64, isolated Electron, local streaming
-  fixture): checked the picker, expanded Read, busy notices during a nested
-  Bash call, Stop and single draft retry, staged Plan through palette reopen,
-  pending proposal lock and rejection, and Goal controls with Agent input.
-  This was a separate desktop run, not part of the headless commands above.
+  for the menu, busy mode aliases, draft retry, Send now and deferred configuration.
+  Manual check: select PTC during an Agent turn and repeat in reverse. Confirm
+  the chip changes immediately, Send now retains the live tools, and normally
+  queued input runs with its selected mode after settlement.
 
 ## E2E-088a: Composer configuration controls survive project/session initialization
 

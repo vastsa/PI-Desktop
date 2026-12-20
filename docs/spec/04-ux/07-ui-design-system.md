@@ -1081,7 +1081,8 @@ The composer renders only controls connected to the active pi session:
   popover.
 - While the active session is running, the draft and runtime controls stay
   editable as next-turn choices, including switches into or out of PTC.
-  Such a switch leaves the chip unchanged and asks the user to stop or wait.
+  The chip shows the next choice immediately without a stop-or-wait prompt.
+  The live turn keeps its frozen stage and tools.
   Host configuration remains pinned for the in-flight turn and the latest
   queued choice is persisted after its terminal event. Pending approval
   still blocks editing.

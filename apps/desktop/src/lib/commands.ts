@@ -43,7 +43,7 @@ export async function runPaletteCommand(commandId: string, composer?: {
           providerId: activeSession.providerId,
           modelId: activeSession.modelId,
           thinkingLevel: activeSession.thinkingLevel,
-        }, { confirmMode: Boolean(composer) });
+        }, { confirmMode: composer?.withPrompt ? "queue" : Boolean(composer) });
       } else if (composer?.withPrompt) {
         // The mode prefix belongs to this draft, including when it is the
         // first prompt; it must not override another session or global defaults.

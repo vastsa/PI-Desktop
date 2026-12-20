@@ -639,8 +639,15 @@ type QueuedTurnSummary = {
 // pi-desktop/agent/event/queueChanged -> { sessionId, entries }
 ```
 
-`push` returns `AGENT_BUSY` with `queueFull` once a session holds eight
+`push` returns `AGENT_BUSY` with `queueFull` once a session holds ten
 entries and `IDEMPOTENCY_CONFLICT` when a key is reused with other input.
+If a staged entry is queued or a staged child is open, another staged push
+fails with Host error 1008 (internal `STAGED_QUEUED`,
+`AGENT_BUSY`, `details.stagedQueued: true`). Staged entries cannot be promoted.
+The renderer supplies only the turn ID. For plain-input promotion the Host
+RPC accepts `plainInput: true` to clear `start_goal` persistently. This requires
+no linked session message, voice origin, idempotency key or permission ceiling;
+otherwise the Host rejects the change with `CONFLICT`.
 `entries` arrive in delivery order: promoted entries first in ascending
 `priority` (the order they were promoted), then every remaining entry by
 `position`. `prioritize` appends an entry to the end of that priority block

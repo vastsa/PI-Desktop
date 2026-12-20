@@ -15,7 +15,23 @@ const { createModeCatalogService } = await import("../electron/main/runtime/mode
 const { registerModesIpc } = await import("../electron/main/ipc/modes-ipc.ts");
 const { IPC } = await import("@pi-desktop/shared");
 const { parseModeTurnNotice, parseModeLaunchParams } = await import("../../../packages/agent-runtime/src/modes/mode-params.ts");
-const { toSidecarModeDefinition } = await import("../electron/main/runtime/mode-sidecar-definition.ts");
+const { applyStageExecution, toSidecarModeDefinition } = await import("../electron/main/runtime/mode-sidecar-definition.ts");
+
+test("direct stages remove bindings without mutating the PTC catalog or legacy launches", () => {
+  const scriptTools = [Object.freeze({ name: "lookup", ptcBinding: "lookup" })];
+  const sidecarParams = { codemodeEnabled: true, pluginTools: scriptTools };
+  const launch = { scriptTools, sidecarParams };
+  const definition = { composition: {}, stages: [{ id: "read", execution: "direct" }, { id: "run", execution: "ptc" }, { id: "default" }] };
+  applyStageExecution(launch, { ...definition, legacyPtc: true }, "read");
+  applyStageExecution(launch, definition, "default");
+  assert.equal(sidecarParams.pluginTools, scriptTools);
+  assert.equal(sidecarParams.codemodeEnabled, true);
+  applyStageExecution(launch, definition, "read");
+  assert.deepEqual(sidecarParams, { pluginTools: [{ name: "lookup" }] });
+  applyStageExecution(launch, definition, "run");
+  assert.equal(sidecarParams.pluginTools, scriptTools);
+  assert.equal(sidecarParams.codemodeEnabled, true);
+});
 const { MODE_STARTERS, workflowStarterDraft } = await import("../src/features/modes/mode-creation-templates.ts");
 
 const staged = {

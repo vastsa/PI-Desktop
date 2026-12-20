@@ -73,7 +73,7 @@ function enableModeCommands(context) {
   useModesStore.setState({ catalog: { modes, diagnostics: [] } });
 }
 
-test("a mode alias keeps the running PTC session and draft intact until confirmation", async context => {
+test("a mode alias queues its body before PTC settles and clears only an accepted draft", async context => {
   enableModeCommands(context);
   await i18n.init({ lng: "en", resources: { en: { translation: en } } });
   const initial = useAppStore.getState();
@@ -89,11 +89,16 @@ test("a mode alias keeps the running PTC session and draft intact until confirma
     effects.push(["configure", id, config.mode]);
     return { session: { ...session, ...config } };
   });
+  const queue = context.mock.method(api, "queuePrompt", async input => {
+    effects.push(["queue", input.sessionId, input.queuedModeId, input.content]);
+    return { ...input, id: "queued" };
+  });
+  context.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
   const submit = value => useComposerSubmit({
     value, draftKey: session.id, activeSessionId: session.id, modelReady: true,
     sendBlocked: false, invalidateComposerTransforms() {}, activeFileReferences: [],
     showToast: message => warnings.push(message),
-    sendPrompt: async body => { effects.push(["send", body]); return true; },
+    sendPrompt: useAppStore.getState().sendPrompt,
     draft: {
       ref: { current: null }, draftRevision: () => 1,
       draftSnapshot: text => ({ text, fileReferences: [] }),
@@ -110,11 +115,18 @@ test("a mode alias keeps the running PTC session and draft intact until confirma
     const submission = submit("/agent-mode read notes");
     await staged.promise;
     assert.equal(useAppStore.getState().sessions[0].mode, "ptc");
-    assert.deepEqual(effects, []);
-    assert.deepEqual(warnings, []);
-    await useAppStore.getState().abortSession(session.id);
+    await setImmediate();
+    assert.deepEqual(effects, [["queue", session.id, "agent", "read notes"], ["clear"]]);
     await submission;
-    assert.deepEqual(effects, [["stop", session.id], ["configure", session.id, "agent"], ["send", "read notes"], ["clear"]]);
+    assert.deepEqual(warnings, []);
+    queue.mock.mockImplementation(async () => { throw new Error("queue unavailable"); });
+    await submit("/agent-mode keep this");
+    assert.equal(queue.mock.callCount(), 2);
+    assert.equal(effects.length, 2);
+    assert.equal(useAppStore.getState().sessions[0].mode, "ptc");
+    await useAppStore.getState().abortSession(session.id);
+    await setImmediate();
+    assert.deepEqual(effects.slice(2), [["stop", session.id], ["configure", session.id, "agent"]]);
   });
 });
 

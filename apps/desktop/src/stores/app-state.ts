@@ -256,7 +256,7 @@ export type AppState = {
     thinkingLevel: SessionThinkingLevel;
     permissionMode?: PermissionMode;
     fastMode?: boolean;
-  }, targetOrOptions?: string | null | { confirmMode?: boolean }) => Promise<void>;
+  }, targetOrOptions?: string | null | { confirmMode?: boolean | "queue" }) => Promise<void>;
   /** Returns true once accepted unless concurrent smart Stop restores it. */
   sendPrompt: (
     content: string,

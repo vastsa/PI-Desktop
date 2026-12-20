@@ -197,6 +197,18 @@ jobs:
           node scripts/e2e-goal-run-repairs.mjs
           node scripts/e2e-goal-completion.mjs
 
+      - name: Run offline composition Host, sidecar and compatibility E2E
+        env:
+          PI_SCRATCH_DIR: ${{ runner.temp }}
+          PI_DESKTOP_HOST_BIN: ${{ github.workspace }}/target/debug/pi-desktop-host-core
+        run: |
+          pnpm test:e2e:mode-composition
+          pnpm test:e2e:mode-composition-sidecar
+          pnpm test:e2e:mode-composition-sidecar --builtin
+          pnpm test:e2e:builtin-overrides
+          pnpm test:e2e:mode-composition-matrix
+          PI_MODE_MATRIX_STRICT=1 pnpm test:e2e:mode-composition-matrix
+
       - name: Run composed Plan entry and queued turns Electron E2E
         timeout-minutes: 4
         env:

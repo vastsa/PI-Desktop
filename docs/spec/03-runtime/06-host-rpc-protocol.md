@@ -536,6 +536,14 @@ to later refresh and inference; the vendor picker does not collect them.
   key, bounded at ten entries per session. Desktop entries may carry
   `queuedModeId` and `queuedStaged`; these are routing metadata, not tool
   authority. Only one staged entry may wait, and it cannot be promoted.
+  A queued staged entry or an open staged child blocks another staged push
+  (internal `STAGED_QUEUED`): RPC 1008 (`errorCode: AGENT_BUSY`,
+  `details.stagedQueued: true`). `session.queuePrioritize({ id, plainInput? })`
+  preserves Goal intent by default. With `plainInput: true`, promotion and
+  clearing `start_goal` commit together, even if steering cannot deliver now.
+  This conversion requires null `session_message_id`, `voice_origin_json`,
+  `idempotency_key` and `permission_ceiling`. Ineligible conversions and staged
+  promotions fail with 1008 (`QUEUE_INPUT_NOT_EDITABLE`, `CONFLICT`).
   For other entries, `queuePrioritize` appends an entry
   to the end of its session's priority block (`priority = MAX + 1`) and refuses
   an already promoted entry with `CONFLICT`; `queueReorder` swaps one

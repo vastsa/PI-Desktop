@@ -10,7 +10,7 @@ export function toSidecarModeDefinition({ bundle: _bundle, ...definition }: Mode
 }
 
 /** Apply execution only after the Host has returned the frozen stage. */
-export function applyStageExecution<T>(launch: {
+export function applyStageExecution<T extends { ptcBinding?: string }>(launch: {
   scriptTools?: T[];
   sidecarParams: { codemodeEnabled?: boolean; pluginTools?: T[] };
 }, definition: ModeDefinition, stageId: string): void {
@@ -21,6 +21,13 @@ export function applyStageExecution<T>(launch: {
     if (launch.scriptTools) launch.sidecarParams.pluginTools = launch.scriptTools;
   } else if (execution === "direct") {
     delete launch.sidecarParams.codemodeEnabled;
+    if (launch.sidecarParams.pluginTools) {
+      launch.sidecarParams.pluginTools = launch.sidecarParams.pluginTools.map(tool => {
+        const direct = { ...tool };
+        delete direct.ptcBinding;
+        return direct;
+      });
+    }
   }
 }
 

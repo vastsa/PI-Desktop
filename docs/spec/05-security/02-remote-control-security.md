@@ -518,7 +518,7 @@ The Gateway and Host enforce the lower of their configured limits:
 |---|---:|
 | Control requests per principal | 120/minute |
 | Turn starts per Session | 20/minute |
-| Queued turns per Session | 8 |
+| Queued turns per Session | 10 |
 | Concurrent clients per Host | 16 |
 | Concurrent subscriptions per connection | 8 |
 | Request/event frame | 1 MiB |
