@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Windows can now use SSH password authentication with a compatible OpenSSH
+  client. Remote project creation distinguishes denied or missing directories
+  from connection failures, including paths entered by hand.
 - Trusted plugins can freeze their own system instructions per session, mode
   and context window. Restoring a session reuses the authorized sections
   without freezing Desktop rules or other plugins' dynamic hooks.
