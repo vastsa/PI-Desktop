@@ -154,6 +154,42 @@ export function createEventsSlice({
     }));
   };
 
+  const applySessionExpertOrTaskEvent = (envelope: AgentEventEnvelope): boolean => {
+    const { event } = envelope;
+    if (event.type === "expert_confirmation_request") {
+      useExpertsStore.getState().upsertConfirmation(event.request);
+      notifyInteractivePrompt(envelope.sessionId, "ask", {
+        question: event.request.title,
+      });
+      return true;
+    }
+    if (event.type === "expert_confirmation_resolved") {
+      if (event.status !== "pending") {
+        useExpertsStore
+          .getState()
+          .markConfirmationResolved(
+            envelope.sessionId,
+            event.confirmationId,
+            event.status,
+            event.actionId,
+            event.note,
+          );
+      }
+      return true;
+    }
+    if (event.type === "session_task_changed") {
+      set((state) => ({
+        sessions: state.sessions.map((session) =>
+          session.id === envelope.sessionId
+            ? { ...session, task: event.task }
+            : session,
+        ),
+      }));
+      return true;
+    }
+    return false;
+  };
+
   return {
     applyTodosChanged: (snapshot: SessionTodoSnapshot) => {
       if (!isSessionTodoSnapshot(snapshot)) return;
@@ -518,39 +554,7 @@ export function createEventsSlice({
         useExpertsStore.getState().clearInterruptedForSession(envelope.sessionId);
       }
 
-      if (event.type === "expert_confirmation_request") {
-        useExpertsStore.getState().upsertConfirmation(event.request);
-        notifyInteractivePrompt(envelope.sessionId, "ask", {
-          question: event.request.title,
-        });
-        return;
-      }
-
-      if (event.type === "expert_confirmation_resolved") {
-        if (event.status !== "pending") {
-          useExpertsStore
-            .getState()
-            .markConfirmationResolved(
-              envelope.sessionId,
-              event.confirmationId,
-              event.status,
-              event.actionId,
-              event.note,
-            );
-        }
-        return;
-      }
-
-      if (event.type === "session_task_changed") {
-        set((state) => ({
-          sessions: state.sessions.map((session) =>
-            session.id === envelope.sessionId
-              ? { ...session, task: event.task }
-              : session,
-          ),
-        }));
-        return;
-      }
+      if (applySessionExpertOrTaskEvent(envelope)) return;
 
       if (envelope.sessionId !== get().activeSessionId) {
         runtime.cacheBackgroundTranscriptEvent(envelope);

@@ -756,13 +756,16 @@ async function main() {
     const draftCreatedSession = draftCreatedSessionId
       ? await getSession(renderer, draftCreatedSessionId, 10)
       : null;
+    const submitDiag = draftCreatedSessionId
+      ? ""
+      : `, ipcSessions=${(await ipcInvoke(renderer, "pi-desktop/session/list", { limit: 20 }))?.data?.sessions?.length ?? "?"}, composerText=${JSON.stringify((await readComposerText(renderer))?.trim())}`;
 
     check(
       "3c. Submitting Draft atomically created exactly 1 session scoped to workspaceBeta",
       countAfterSubmit === sessionCountBefore + 1 &&
         Boolean(draftCreatedSessionId) &&
         normalizePath(draftCreatedSession?.projectPath) === normalizePath(beta),
-      `countBefore=${sessionCountBefore}, countAfter=${countAfterSubmit}, id=${draftCreatedSessionId}, projectPath=${draftCreatedSession?.projectPath}`,
+      `countBefore=${sessionCountBefore}, countAfter=${countAfterSubmit}, id=${draftCreatedSessionId}, projectPath=${draftCreatedSession?.projectPath}${submitDiag}`,
     );
 
     // =========================================================================
@@ -865,6 +868,9 @@ async function main() {
     if (agentOnlyExpertId) {
       sqliteExec(dbPath, `PRAGMA busy_timeout = 5000; UPDATE sessions SET expert_bound_version = '1.0.0' WHERE id = '${agentOnlyExpertId}';`);
     }
+    const dbBoundAfterExec = agentOnlyExpertId
+      ? sqliteJson(dbPath, `SELECT id, expert_bound_version FROM sessions WHERE id = '${agentOnlyExpertId}';`)[0]
+      : null;
     const rejectPtcRes = agentOnlyExpertId
       ? await ipcInvoke(renderer, "pi-desktop/session/configure", agentOnlyExpertId, { mode: "ptc" })
       : null;
@@ -873,7 +879,7 @@ async function main() {
       agentOnlyExpertRes?.ok === true &&
         rejectPtcRes?.ok === false &&
         rejectPtcRes?.error?.code === "EXPERT_BASE_MODE_NOT_ALLOWED",
-      `createOk=${agentOnlyExpertRes?.ok}, configureRes=${JSON.stringify(rejectPtcRes)}`,
+      `createOk=${agentOnlyExpertRes?.ok}, dbRow=${JSON.stringify(dbBoundAfterExec)}, configureRes=${JSON.stringify(rejectPtcRes)}`,
     );
 
     // =========================================================================
@@ -951,7 +957,7 @@ async function main() {
     check(
       "5b. Scheduled reusable_session positive control reuses non-Expert session on subsequent run",
       schedRun2Res?.ok === true && schedSession2Id === schedSession1Id,
-      `first=${schedSession1Id}, second=${schedSession2Id}`,
+      `first=${schedSession1Id}, second=${schedSession2Id}, run2Res=${JSON.stringify(schedRun2Res)}`,
     );
 
     // =========================================================================
@@ -1097,10 +1103,14 @@ async function main() {
       objective: "Verify Epoch 2 migration idempotency across real Electron restart",
       acceptance: "Goal task remains paused after restart and is never wiped by re-migration",
     });
+    const goalBeforeRestart = sqliteJson(
+      dbPath,
+      "SELECT session_id, status FROM session_goal_state WHERE session_id = 'legacy-ptc-pure-1';",
+    )[0];
     check(
       "8a. Started Epoch 2 Goal on legacy-ptc-pure-1 via task/startGoal",
       startGoalRes?.ok === true && startGoalRes?.data?.task?.kind === "goal",
-      JSON.stringify(startGoalRes?.data?.task ?? startGoalRes),
+      `task=${JSON.stringify(startGoalRes?.data?.task ?? startGoalRes)}, dbGoalBeforeRestart=${JSON.stringify(goalBeforeRestart)}`,
     );
 
     await safeShutdownDesktop(desktop);
