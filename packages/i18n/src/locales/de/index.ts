@@ -479,6 +479,7 @@ export const de = {
     "removeQueuedPrompt": "Nachricht in der Warteschlange entfernen",
     "sendNow": "Jetzt senden",
     sendNowPending: "Wartet auf Versand",
+    sendNowUncertain: "Vor erneutem Senden prüfen",
     queuedPromptStopFailed: "Die aktuelle Aufgabe konnte nicht gestoppt werden. Diese Nachricht wartet noch und kann abgebrochen werden.",
     queuedPromptAlreadyStarted: "Diese Nachricht wird bereits ausgeführt. Verwenden Sie Stopp, um die laufende Aufgabe zu stoppen.",
     "moveQueuedPromptUp": "Nach oben",

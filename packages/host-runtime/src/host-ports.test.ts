@@ -257,12 +257,22 @@ describe("host ports", () => {
                 permissionMode: "auto",
                 position: 1,
                 priority: 2,
+                steerAttempted: true,
+                steeringMessageId: "550e8400-e29b-41d4-a716-4466554400a1",
                 createdAt: "2026-09-18T00:00:00.000Z",
               },
             ],
           } as T;
         }
         if (method === "session.queueRemove") return { removed: true } as T;
+        if (method === "session.queuePrioritize") {
+          return {
+            entry: {
+              id: "q1",
+              steeringMessageId: "550e8400-e29b-41d4-a716-4466554400a1",
+            },
+          } as T;
+        }
         if (method === "session.queueReorder") return { moved: false } as T;
         return {} as T;
       },
@@ -273,6 +283,8 @@ describe("host ports", () => {
       principalSubject: "phone",
       effectivePermissionMode: "auto",
       priority: 2,
+      steerAttempted: true,
+      steeringMessageId: "550e8400-e29b-41d4-a716-4466554400a1",
     });
     expect(record?.createdAt).toBe(Date.parse("2026-09-18T00:00:00.000Z"));
     await store.push({
@@ -284,8 +296,20 @@ describe("host ports", () => {
       principal: "phone",
       permissionMode: "auto",
     });
+    expect(await store.prioritize!("q1")).toEqual({
+      steeringMessageId: "550e8400-e29b-41d4-a716-4466554400a1",
+    });
+    expect(calls.at(-1)).toMatchObject({
+      method: "session.queuePrioritize",
+      params: { id: "q1" },
+    });
     expect(await store.remove("q1")).toBe(true);
     expect(await store.reorder!("q1", "up")).toBe(false);
+    await store.markSteering!("q1", false);
+    expect(calls.at(-1)).toMatchObject({
+      method: "session.queueSteerAttempt",
+      params: { id: "q1", attempted: false },
+    });
     expect(
       fromHostQueueEntry({
         id: "q",
@@ -329,7 +353,7 @@ describe("host ports", () => {
 
   it("fails closed when the host is gone", async () => {
     const store = createHostQueueStore(() => null);
-    expect(await store.listAll()).toEqual([]);
+    await expect(store.listAll()).rejects.toMatchObject({ code: "AGENT_UNAVAILABLE" });
     await expect(store.remove("q1")).rejects.toMatchObject({
       code: "AGENT_UNAVAILABLE",
     });

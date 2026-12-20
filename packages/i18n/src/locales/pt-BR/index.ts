@@ -477,6 +477,7 @@ export const ptBR = {
     removeQueuedPrompt: "Remover prompt da fila",
     sendNow: "Enviar agora",
     sendNowPending: "Aguardando envio",
+    sendNowUncertain: "Verifique antes de reenviar",
     queuedPromptStopFailed: "Não foi possível parar a tarefa atual. Esta mensagem continua na fila e pode ser cancelada.",
     queuedPromptAlreadyStarted: "Esta mensagem já começou. Use Parar para interromper a tarefa em execução.",
     moveQueuedPromptUp: "Mover para cima",

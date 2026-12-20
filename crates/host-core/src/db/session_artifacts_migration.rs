@@ -51,10 +51,10 @@ pub(super) fn initialize(transaction: &rusqlite::Transaction<'_>) -> Result<()> 
 }
 
 pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
-    let backup = create_migration_backup(conn, path, 40)?;
+    let backup = create_migration_backup(conn, path, 41)?;
     let transaction = conn.unchecked_transaction()?;
     initialize(&transaction)?;
-    transaction.pragma_update(None, "user_version", 41)?;
+    transaction.pragma_update(None, "user_version", 42)?;
     transaction.commit().with_context(|| {
         format!(
             "commit session artifact migration; backup {} remains",
@@ -68,7 +68,7 @@ mod tests {
     use crate::db::{Database, SCHEMA_VERSION};
 
     #[test]
-    fn upgrades_v40_without_synthesizing_history_from_legacy_paths() {
+    fn upgrades_v41_without_changing_queued_prompts_or_synthesizing_history() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("pi.sqlite");
         let database = Database::open(&path).unwrap();
@@ -77,7 +77,10 @@ mod tests {
              DROP INDEX idx_messages_round; ALTER TABLE messages DROP COLUMN user_round;
              INSERT INTO sessions(id,title,mode,created_at,updated_at) VALUES ('session','','agent',1,1);
              INSERT INTO artifacts(session_id,path,op,updated_at) VALUES ('session','report.csv','write',1);
-             PRAGMA user_version=40;",
+             INSERT INTO turn_queue(id,session_id,principal,input_hash,content,permission_mode,position,
+               created_at,priority,user_message_id,steer_attempted,steering_message_id)
+               VALUES ('queued','session','desktop','hash','retain me','ask',1,1,1,'client',1,'steering');
+             PRAGMA user_version=41;",
         ).unwrap();
         drop(database);
         for _ in 0..2 {
@@ -90,8 +93,25 @@ mod tests {
             };
             assert_eq!(count("PRAGMA user_version"), SCHEMA_VERSION);
             assert_eq!(count("SELECT count(*) FROM artifacts"), 1);
+            assert_eq!(
+                count(
+                    "SELECT count(*) FROM turn_queue WHERE id='queued' AND steer_attempted=1
+                AND steering_message_id='steering' AND content='retain me' AND position=1"
+                ),
+                1
+            );
             assert_eq!(count("SELECT count(*) FROM session_artifact_versions"), 0);
         }
-        assert!(path.with_extension("sqlite.v40.bak").is_file());
+        let backup = rusqlite::Connection::open_with_flags(
+            path.with_extension("sqlite.v41.bak"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        assert_eq!(
+            backup
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            41
+        );
     }
 }

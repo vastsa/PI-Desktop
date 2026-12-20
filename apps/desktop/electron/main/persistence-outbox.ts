@@ -26,11 +26,20 @@ type QuarantinedAppend = MessageAppend & {
 
 type PendingQuarantine = QuarantinedAppend & { pendingQuarantineId: string };
 
+type AppendWaiter = {
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+};
+
 type OutboxLogger = (level: "warn" | "error", message: string, data?: unknown) => void;
 
 type OutboxOptions = {
   /** Current time in ms; a test seam for the retry backoff. */
   now?: () => number;
+  onSteeringAppendSettled?: (sessionId: string) => void;
+  /** Schedule the next outbox flush attempt. */
+  scheduleRetry?: (callback: () => void, delayMs: number) => () => void;
   /** Quarantined appends retained on disk, oldest discarded first. */
   maxDeadLetters?: number;
 };
@@ -61,9 +70,14 @@ export class PersistenceOutbox {
   private readonly tempDeadLetterPath: string;
   private readonly logger: OutboxLogger;
   private readonly now: () => number;
+  private readonly scheduleRetry: NonNullable<OutboxOptions["scheduleRetry"]>;
   private readonly maxDeadLetters: number;
+  private readonly onSteeringAppendSettled?: OutboxOptions["onSteeringAppendSettled"];
   private entries: MessageAppend[] = [];
   private deadLetters: QuarantinedAppend[] = [];
+  private persistedEntries = new Map<string, MessageAppend>();
+  private readonly appendWaiters = new Map<string, AppendWaiter>();
+  private cancelRetry: (() => void) | undefined;
   private flushing: Promise<void> | null = null;
   private readonly mutationDrains = new Map<string, number>();
   private persistChain = Promise.resolve();
@@ -82,7 +96,13 @@ export class PersistenceOutbox {
     this.tempDeadLetterPath = `${this.deadLetterPath}.tmp`;
     this.logger = logger;
     this.now = options.now ?? Date.now;
+    this.scheduleRetry = options.scheduleRetry ?? ((callback, delayMs) => {
+      const timer = setTimeout(callback, delayMs);
+      timer.unref?.();
+      return () => clearTimeout(timer);
+    });
     this.maxDeadLetters = options.maxDeadLetters ?? MAX_DEAD_LETTERS;
+    this.onSteeringAppendSettled = options.onSteeringAppendSettled;
     this.loaded = this.load();
     // Observe startup failures immediately while preserving rejection for every caller.
     void this.loaded.catch((error: unknown) => {
@@ -96,6 +116,7 @@ export class PersistenceOutbox {
   ): Promise<void> {
     await this.loaded;
     const existing = this.entries.findIndex((item) => item.key === entry.key && !isPendingQuarantine(item));
+    const previous = existing >= 0 ? this.entries[existing] : undefined;
     if (existing >= 0) this.entries[existing] = entry;
     else {
       if (this.entries.length >= MAX_ENTRIES) await this.flush(getHost);
@@ -110,10 +131,35 @@ export class PersistenceOutbox {
       }
       this.entries.push(entry);
     }
-    await this.persist();
+    try {
+      await this.persist();
+    } catch (error) {
+      if (this.persistedEntries.get(entry.key) !== entry) {
+        const index = this.entries.indexOf(entry);
+        if (index >= 0) {
+          if (previous) this.entries[index] = previous;
+          else this.entries.splice(index, 1);
+        }
+      }
+      throw error;
+    }
     void this.flush(getHost).catch((error: unknown) => {
       this.logger("error", "session persistence background flush failed", String(error));
     });
+  }
+
+  async enqueueAndConfirm(
+    entry: MessageAppend,
+    getHost: () => HostProcess | null,
+  ): Promise<void> {
+    const waiter = this.appendWaiters.get(entry.key) ?? this.createAppendWaiter(entry.key);
+    try {
+      await this.enqueue(entry, getHost);
+    } catch (error) {
+      this.rejectAppend(entry.key, error);
+      throw error;
+    }
+    return waiter.promise;
   }
 
   async flush(getHost: () => HostProcess | null): Promise<void> {
@@ -134,14 +180,20 @@ export class PersistenceOutbox {
     await this.loaded;
     const next = this.entries.filter((entry) => entry.sessionId !== sessionId);
     const nextDeadLetters = this.deadLetters.filter((entry) => entry.sessionId !== sessionId);
+    const removedKeys = [...this.entries, ...this.deadLetters]
+      .filter((entry) => entry.sessionId === sessionId)
+      .map((entry) => entry.key);
     const entriesChanged = next.length !== this.entries.length;
     const deadLettersChanged = nextDeadLetters.length !== this.deadLetters.length;
     if (!entriesChanged && !deadLettersChanged) return;
     this.entries = next;
     this.deadLetters = nextDeadLetters;
-    if (this.headRetry?.entry.sessionId === sessionId) this.headRetry = null;
+    if (this.headRetry?.entry.sessionId === sessionId) {
+      this.headRetry = null;
+    }
     if (entriesChanged) await this.persist();
     if (deadLettersChanged) await this.persistDeadLetters();
+    for (const key of removedKeys) this.rejectAppend(key, new Error("session deleted before transcript append"));
   }
 
   /**
@@ -176,11 +228,29 @@ export class PersistenceOutbox {
       const remaining = (this.mutationDrains.get(sessionId) ?? 1) - 1;
       if (remaining) this.mutationDrains.set(sessionId, remaining);
       else this.mutationDrains.delete(sessionId);
+      if (!remaining && this.entries.length > 0) {
+        const head = this.entries[0];
+        const retryAt = this.headRetry?.entry === head
+          ? this.headRetry.nextAttemptAt
+          : this.now() + RETRY_BACKOFF_MS;
+        this.scheduleFlushRetry(getHost, Math.max(0, retryAt - this.now()));
+      }
     }
   }
 
   size(): number {
     return this.entries.length;
+  }
+
+  async hasPendingMessage(sessionId: string, messageId: string): Promise<boolean> {
+    await this.loaded;
+    const key = `message:${sessionId}:${messageId}`;
+    return this.entries.some((entry) => entry.key === key) || this.deadLetters.some((entry) => entry.key === key);
+  }
+
+  async hasPendingAppend(sessionId: string, messageId: string): Promise<boolean> {
+    await this.loaded;
+    return this.entries.some((entry) => entry.key === `message:${sessionId}:${messageId}`);
   }
 
   private async flushLoop(getHost: () => HostProcess | null): Promise<void> {
@@ -200,16 +270,32 @@ export class PersistenceOutbox {
         this.headRetry.host === currentHost &&
         this.headRetry.nextAttemptAt > this.now()
       ) {
+        this.scheduleFlushRetry(getHost, this.headRetry.nextAttemptAt - this.now());
         return;
       }
+      this.cancelRetry?.();
+      this.cancelRetry = undefined;
       try {
-        await currentHost.call(current.usage ? "session.recordUsage" : "session.appendMessage", {
-          sessionId: current.sessionId,
-          ...(current.usage ? { usage: current.usage } : { message: current.message }),
-          turnId: current.turnId,
-        });
+        const receipt = await currentHost.call<{ insertedUserMessageId?: string | null }>(
+          current.usage ? "session.recordUsage" : "session.appendMessage",
+          {
+            sessionId: current.sessionId,
+            ...(current.usage ? { usage: current.usage } : { message: current.message }),
+            turnId: current.turnId,
+          },
+        );
+        // A steering delivery owns its server-minted message id. A null or
+        // remapped receipt means this append did not insert that row.
+        if (isSteeringAppend(current) &&
+            receipt?.insertedUserMessageId !== (current.message as { id?: string } | undefined)?.id) {
+          throw new Error("UNIQUE constraint failed: messages.id");
+        }
+        this.resolveAppend(current.key);
       } catch (error) {
         if (this.mutationDrains.has(current.sessionId) && !isDuplicateMessageIdError(error)) {
+          if (!isPoisonMessageError(error) && !isForeignKeyError(error)) {
+            this.noteTransientFailure(current, currentHost);
+          }
           this.logger("warn", "session persistence mutation drain paused", {
             key: current.key,
             sessionId: current.sessionId,
@@ -218,13 +304,24 @@ export class PersistenceOutbox {
           return;
         }
         // A duplicate message id means the host already has the row; drop it
-        // and keep draining (D318/#560).
+        // and keep draining (D318/#560). Steering deliveries cannot treat that
+        // as their own confirmation, so their waiter is rejected instead.
         if (isDuplicateMessageIdError(error)) {
-          this.logger("warn", "session persistence flush skipped duplicate message id", {
-            key: current.key,
-            data: String(error),
-          });
+          if (isSteeringAppend(current)) {
+            this.rejectAppend(current.key, error);
+            this.logger("warn", "session persistence steering append not confirmed", {
+              key: current.key,
+              data: String(error),
+            });
+          } else {
+            this.resolveAppend(current.key);
+            this.logger("warn", "session persistence flush skipped duplicate message id", {
+              key: current.key,
+              data: String(error),
+            });
+          }
         } else if (isPoisonMessageError(error)) {
+          this.rejectAppend(current.key, error);
           // The host will reject this row forever (provenance / permission
           // on this message). Drop only this entry and keep draining so one
           // poisoned head cannot starve later transcript rows (D597).
@@ -233,6 +330,7 @@ export class PersistenceOutbox {
             data: String(error),
           });
         } else if (isForeignKeyError(error)) {
+          this.rejectAppend(current.key, error);
           // The parent row (session or turn) was lost — typically after a
           // sidecar crash that restarted before the outbox could drain.
           // The host will never accept a child row whose parent is gone,
@@ -248,6 +346,7 @@ export class PersistenceOutbox {
           if (attempts < MAX_TRANSIENT_ATTEMPTS) {
             // Transient failure (host busy/overloaded/pipe dead). Keep the head
             // and retry it after this attempt's backoff.
+            this.scheduleFlushRetry(getHost, this.headRetry!.nextAttemptAt - this.now());
             this.logger("warn", "session persistence flush paused", {
               key: current.key,
               sessionId: current.sessionId,
@@ -270,6 +369,10 @@ export class PersistenceOutbox {
       if (this.entries[0] === current) this.entries.shift();
       this.headRetry = null;
       await this.persist();
+      if (isSteeringAppend(current)) {
+        // A duplicate is settled too; the Host must reconcile by message id.
+        this.onSteeringAppendSettled?.(current.sessionId);
+      }
     }
   }
 
@@ -279,6 +382,16 @@ export class PersistenceOutbox {
     const backoff = Math.min(RETRY_BACKOFF_MS * 2 ** (attempts - 1), MAX_RETRY_BACKOFF_MS);
     this.headRetry = { entry, attempts, nextAttemptAt: this.now() + backoff, host };
     return attempts;
+  }
+
+  private scheduleFlushRetry(getHost: () => HostProcess | null, delayMs: number): void {
+    if (this.cancelRetry) return;
+    this.cancelRetry = this.scheduleRetry(() => {
+      this.cancelRetry = undefined;
+      void this.flush(getHost).catch((error: unknown) => {
+        this.logger("error", "session persistence background retry failed", String(error));
+      });
+    }, delayMs);
   }
 
   private stageQuarantine(entry: MessageAppend, error: unknown): void {
@@ -319,6 +432,11 @@ export class PersistenceOutbox {
     await this.persistDeadLetters();
     if (this.entries[0] !== entry) return;
     await this.persist(entry);
+    this.rejectAppend(entry.key, new Error(entry.reason));
+    const message = entry.message as { role?: unknown; steering?: unknown } | undefined;
+    if (message?.role === "user" && message.steering === true) {
+      this.onSteeringAppendSettled?.(entry.sessionId);
+    }
     this.logger("error", "session persistence flush quarantined entry", {
       key: entry.key,
       sessionId: entry.sessionId,
@@ -407,6 +525,7 @@ export class PersistenceOutbox {
       }
       if (!Array.isArray(parsed)) throw new Error("Invalid session persistence outbox: expected an array");
       this.entries = parsed.map(decodeAppend);
+      this.persistedEntries = new Map(this.entries.map((entry) => [entry.key, entry]));
     } catch (error: unknown) {
       if (!isMissingFile(error)) {
         this.logger("warn", "session persistence outbox load failed", String(error));
@@ -446,9 +565,10 @@ export class PersistenceOutbox {
   private async persist(archived?: PendingQuarantine): Promise<void> {
     const write = this.persistChain.then(async () => {
       await mkdir(dirname(this.path), { recursive: true });
-      const entries = archived ? this.entries.filter((entry) => entry !== archived) : this.entries;
+      const entries = (archived ? this.entries.filter((entry) => entry !== archived) : this.entries).slice();
       await writeFile(this.tempPath, `${JSON.stringify(entries.map(encodeBinaryStorage))}\n`, "utf8");
       await rename(this.tempPath, this.path);
+      this.persistedEntries = new Map(entries.map((entry) => [entry.key, entry]));
       // Keep a failed cleanup visible to a later flush or session deletion.
       if (archived && this.entries[0] === archived) this.entries.shift();
     });
@@ -459,11 +579,39 @@ export class PersistenceOutbox {
   private async persistDeadLetters(): Promise<void> {
     const write = this.persistChain.then(async () => {
       await mkdir(dirname(this.deadLetterPath), { recursive: true });
-      await writeFile(this.tempDeadLetterPath, `${JSON.stringify(this.deadLetters.map(encodeBinaryStorage))}\n`, "utf8");
+      const entries = this.deadLetters.slice();
+      await writeFile(this.tempDeadLetterPath, `${JSON.stringify(entries.map(encodeBinaryStorage))}\n`, "utf8");
       await rename(this.tempDeadLetterPath, this.deadLetterPath);
     });
     this.persistChain = write.catch(() => undefined);
     await write;
+  }
+
+  private createAppendWaiter(key: string): AppendWaiter {
+    let resolve!: () => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<void>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    void promise.catch(() => {});
+    const waiter = { promise, resolve, reject };
+    this.appendWaiters.set(key, waiter);
+    return waiter;
+  }
+
+  private resolveAppend(key: string): void {
+    const waiter = this.appendWaiters.get(key);
+    if (!waiter) return;
+    this.appendWaiters.delete(key);
+    waiter.resolve();
+  }
+
+  private rejectAppend(key: string, error: unknown): void {
+    const waiter = this.appendWaiters.get(key);
+    if (!waiter) return;
+    this.appendWaiters.delete(key);
+    waiter.reject(error);
   }
 }
 
@@ -478,6 +626,11 @@ function isPendingQuarantine(entry: MessageAppend): entry is PendingQuarantine {
 
 function isDuplicateMessageIdError(error: unknown): boolean {
   return /UNIQUE constraint failed: messages\.id/i.test(String(error));
+}
+
+function isSteeringAppend(entry: MessageAppend): boolean {
+  const message = entry.message as { role?: unknown; steering?: unknown } | undefined;
+  return message?.role === "user" && message.steering === true;
 }
 
 /**
