@@ -1758,9 +1758,10 @@ Project drag/drop follows these patterns:
   laid out is measured once in idle time before it can be released. A hidden
   pane neither releases nor restores prose, even when focus, selection, or size
   changes reach it, schedules no decision frame while hidden, and decides it
-  again once shown. A width change releases mounted prose, while released prose
-  keeps its last placeholder and renders again only when it enters the entry
-  buffer; unknown or incomplete geometry is rendered, not estimated. Streaming, focus,
+  again once shown. Mounted prose stays rendered while its measured width does
+  not match the current width. Released prose keeps its last placeholder and
+  renders again only when it enters the entry buffer; unknown or incomplete
+  geometry is rendered, not estimated. Streaming, focus,
   selection, and search targets protect mounted content. Fenced blocks and
   tables also stay mounted because they can own diagram/plugin state or a
   portalled table preview. Collapsed disclosure scopes still release their prose
