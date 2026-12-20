@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Plugins with workspace read access can discover the active local session's
+  scratch directory without changing the project's registered folders.
+
 - Desktop conversations can switch model and thinking level during an active
   task. The saved selection applies at the next normal model request, preserving
   the current stream and its retries, already-started tools and results, and the

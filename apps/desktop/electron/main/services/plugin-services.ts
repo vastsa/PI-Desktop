@@ -57,6 +57,7 @@ import type { TurnEndedPayload } from "../runtime/session-coordination";
 import { resolveBuiltinPluginsDir, type HostProcess } from "../host-process";
 import { createBrowserPluginService } from "./browser-plugin-service";
 import { createPluginSessionContext } from "./plugin-session-context";
+import { createPluginSessionDirectory } from "./plugin-session-directory";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createPluginSessionProjectResolver } from "./plugin-session-project";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
@@ -738,11 +739,8 @@ export function createPluginServices({
       sendToRenderer(IPC.event.pluginChanged, { reason: "agentExtensions" }),
     /** `pi.session.getActive`: the selected session as the shell shows it. */
     getActiveSession: () => pluginSession.snapshot(),
-    /**
-     * The same project-scope check the view IPCs apply, so following a session
-     * and revealing a view stay inside the project the plugin was activated in.
-     */
-    isPluginActiveInProject: (pluginId) => isPluginActiveInProject(pluginId),
+    getActiveDirectory: createPluginSessionDirectory({ dataDir, getHost, pluginSession, pluginActiveInProject }),
+    isPluginActiveInProject,
     /**
      * #2377: the project-aware form backs the desktop.control session-read
      * gate, so a scoped plugin's `session/list` (including the reads a

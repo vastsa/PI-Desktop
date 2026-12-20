@@ -62,6 +62,7 @@ import {
   validateMcpServer,
   type ClipboardHistoryEntry,
   type PluginActiveSession,
+  type PluginSessionDirectory,
   type PluginContextCardInput, type PluginContextCardActionInput,
   type PluginCompleteInput,
   type PluginCompleteResult,
@@ -549,11 +550,8 @@ export type PluginHostServices = {
     deleteMessage: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
     truncateFrom: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
   };
-  /**
-   * The session the user is looking at, as the shell shows it. Read from the
-   * host's own selection and turn maps, so a plugin never infers it.
-   */
   getActiveSession?: () => PluginActiveSession | null;
+  getActiveDirectory?: (pluginId: string) => Promise<PluginSessionDirectory | null>;
   /**
    * Whether a plugin's contributions still apply to the shell's current
    * project. The same scope check every view IPC applies, so a project-scoped
@@ -700,6 +698,7 @@ const HOST_API_ALLOWLIST = new Set([
   "browser.cdp",
   "models.list",
   "session.getActive",
+  "session.getActiveDirectory",
   "session.getLlmContext",
   "session.getAutoTitleContext",
   "session.setAutoTitle",
@@ -3232,11 +3231,17 @@ export class PluginRuntime {
       case "session.getLlmContext": {
         return this.readSessionContext(loaded);
       }
-      case "session.getActive": {
-        // The selected session, not a session the plugin names: the host
-        // reports what the user is looking at and refuses to address anything
-        // else (spec 07-plugins/03 §session).
+      case "session.getActive":
         return this.readActiveSession(loaded);
+      case "session.getActiveDirectory": {
+        this.assertPermission(loaded, "fs.read");
+        if (loaded.fsPolicy.read?.root !== "workspace" || !this.services.isPluginActiveInProject?.(pluginId)) {
+          throw apiError("PERMISSION_DENIED", "active workspace read scope required");
+        }
+        const directory = await this.services.getActiveDirectory?.(pluginId);
+        if (this.loaded.get(pluginId) !== loaded || loaded.disposing || !this.services.isPluginActiveInProject?.(pluginId)) return null;
+        this.services.audit?.({ pluginId, api: "session.getActiveDirectory", ok: true, ts: Date.now() });
+        return directory ?? null;
       }
       case "session.getAutoTitleContext": {
         this.assertPermission(loaded, "session.autoTitle");
@@ -4713,14 +4718,6 @@ export class PluginRuntime {
     return current.count > MAX_COMPLETES_PER_WINDOW;
   }
 
-  /**
-   * `session.getActive`: the selected session as the shell shows it.
-   *
-   * Ungated like `workspace.get`, because it reports facts the user already
-   * sees — the session on screen and its project path — and never a session the
-   * plugin names. Turn identity comes from the host's live turn map, so a plugin
-   * does not have to infer a running task from the previous turn's end event.
-   */
   private async readActiveSession(loaded: LoadedPlugin): Promise<PluginActiveSession | null> {
     if (!this.services.getActiveSession) {
       throw apiError("UNSUPPORTED", "host api not available: session.getActive");
