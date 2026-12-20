@@ -220,7 +220,7 @@ function hasPathMarker(
   return { found: false, end: text.length, exhausted: false };
 }
 
-function isTerminalFileToken(token: string): boolean {
+export function isTerminalFileToken(token: string): boolean {
   return TERMINAL_FILE_RE.test(token) || KNOWN_BARE_CHAT_FILES.has(token);
 }
 
