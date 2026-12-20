@@ -792,6 +792,10 @@ Host execution baseline:
   read opened there is a visible read that survives the task ending. A task
   that had already finished when the renderer first loaded is registry history
   and never appears.
+- Background task rows are ordered newest-first by actual start time across
+  all states, never by running state or random task IDs, so a newly started
+  task appears at the top; the `Subagents` list and its newest-first start time
+  order remain unchanged.
 - **Removal is a view action with a live-task guard.** Only a terminal task
   (`exited`, `failed`, `stopped`) can be removed — in practice the expanded row
   of a task that just ended, the only ended row the container still shows; a
