@@ -25,7 +25,7 @@ Object.defineProperty(globalThis, "localStorage", {
 
 const DRAFT_TEXT = "half typed prompt";
 
-function fixture(t) {
+function fixture(t, options = {}) {
   const createRequests = [];
   const moveRequests = [];
   let created = 0;
@@ -110,6 +110,9 @@ function fixture(t) {
   t.mock.method(api, "moveSessionProject", async (sessionId, projectPath) => {
     moveRequests.push({ sessionId, projectPath });
     const session = state.sessions.find((item) => item.id === sessionId);
+    if (options.moveSessionProject) {
+      return options.moveSessionProject({ sessionId, projectPath, session });
+    }
     const { projectPath: _old, ...rest } = session;
     return {
       session: projectPath === null ? rest : { ...rest, projectPath },
@@ -250,6 +253,148 @@ test("a sidebar project switch and Temporary switch also carry the unsent draft"
     undefined,
   );
   assert.equal(readComposerDraft(draftKey).text, DRAFT_TEXT);
+});
+
+test("a stale project switch cannot overwrite newer draft ownership", async (t) => {
+  let f;
+  let finishFirstMove;
+  const firstMoveStarted = new Promise((resolve) => {
+    f = fixture(t, {
+      moveSessionProject: ({ projectPath, session }) => {
+        const { projectPath: _old, ...rest } = session;
+        if (projectPath === "/synthetic/first") {
+          resolve();
+          return new Promise((finish) => {
+            finishFirstMove = (resolvedProjectPath) =>
+              finish({
+                session: { ...rest, projectPath: resolvedProjectPath },
+              });
+          });
+        }
+        return Promise.resolve({
+          session: { ...rest, projectPath },
+        });
+      },
+    });
+  });
+
+  const firstSwitch = f.project.activateProject("/synthetic/first");
+  await firstMoveStarted;
+  const newerSwitch = f.project.activateProject("/synthetic/newer");
+  await Promise.resolve();
+  await Promise.resolve();
+  finishFirstMove("/synthetic/first");
+  await Promise.all([firstSwitch, newerSwitch]);
+
+  assert.equal(f.get().workspace?.path, "/synthetic/newer");
+  assert.equal(f.get().activeProjectPath, "/synthetic/newer");
+  assert.equal(
+    f.get().sessions.find((item) => item.id === "draft").projectPath,
+    "/synthetic/newer",
+  );
+  assert.deepEqual(f.moveRequests, [
+    { sessionId: "draft", projectPath: "/synthetic/first" },
+    { sessionId: "draft", projectPath: "/synthetic/project" },
+    { sessionId: "draft", projectPath: "/synthetic/newer" },
+  ]);
+});
+
+test("a refused draft move keeps the draft in its project and reports the refusal", async (t) => {
+  const toasts = [];
+  const f = fixture(t, {
+    moveSessionProject: async () => {
+      throw new Error("host refused the move");
+    },
+  });
+  f.set({
+    showToast: (message, options) => toasts.push({ message, options }),
+  });
+
+  const workspace = await f.project.activateProject("/synthetic/other");
+
+  assert.equal(workspace?.path, "/synthetic/other");
+  assert.equal(f.get().activeSessionId, undefined);
+  assert.equal(
+    f.get().sessions.find((item) => item.id === "draft").projectPath,
+    "/synthetic/project",
+  );
+  assert.deepEqual(toasts, [
+    {
+      message: "host refused the move",
+      options: { variant: "error" },
+    },
+  ]);
+});
+
+test("a failed stale-move rollback remains visible and the newer move still wins", async (t) => {
+  let f;
+  let finishFirstMove;
+  const toasts = [];
+  const firstMoveStarted = new Promise((resolve) => {
+    f = fixture(t, {
+      moveSessionProject: ({ projectPath, session }) => {
+        if (projectPath === "/synthetic/project") {
+          return Promise.reject(new Error("rollback failed"));
+        }
+        const { projectPath: _old, ...rest } = session;
+        if (projectPath === "/synthetic/first") {
+          resolve();
+          return new Promise((finish) => {
+            finishFirstMove = () =>
+              finish({
+                session: { ...rest, projectPath },
+              });
+          });
+        }
+        return Promise.resolve({
+          session: { ...rest, projectPath },
+        });
+      },
+    });
+  });
+  f.set({
+    showToast: (message, options) => toasts.push({ message, options }),
+  });
+
+  const firstSwitch = f.project.activateProject("/synthetic/first");
+  await firstMoveStarted;
+  const newerSwitch = f.project.activateProject("/synthetic/newer");
+  await Promise.resolve();
+  await Promise.resolve();
+  finishFirstMove();
+  await Promise.all([firstSwitch, newerSwitch]);
+
+  assert.equal(f.get().activeProjectPath, "/synthetic/newer");
+  assert.equal(
+    f.get().sessions.find((item) => item.id === "draft").projectPath,
+    "/synthetic/newer",
+  );
+  assert.deepEqual(toasts, [
+    {
+      message: "rollback failed",
+      options: { variant: "error" },
+    },
+  ]);
+});
+
+test("a local unsent draft stays local when switching to a remote project", async (t) => {
+  const f = fixture(t);
+  t.mock.method(api, "setProject", async (path) => ({
+    workspace: {
+      path,
+      name: "remote",
+      remote: { hostKey: "remote-host", workspaceId: "remote-workspace" },
+    },
+  }));
+
+  await f.project.activateProject("/remote/project");
+
+  assert.equal(f.moveRequests.length, 0);
+  assert.equal(f.get().activeSessionId, undefined);
+  assert.equal(
+    f.get().sessions.find((item) => item.id === "draft").projectPath,
+    "/synthetic/project",
+  );
 });
 
 test("only an unsent New Task slot follows a project switch", () => {

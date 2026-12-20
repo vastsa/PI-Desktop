@@ -1080,7 +1080,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `session-create.test.mjs`, `session-project-scope.test.mjs`); full UI
   scenario Draft
 
-## E2E-011h: An unsent New Task follows a project switch
+## E2E-SESSION-unsent-draft-follows-project-switch: An unsent New Task follows a project switch
 
 - **Preconditions**: Two projects are open plus the Temporary group; the active
   New Task has not sent a message yet.

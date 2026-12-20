@@ -5,6 +5,10 @@ import test from "node:test";
 import ts from "typescript";
 import { fileLineLabel, isRenderableAttachment } from "@pi-desktop/shared";
 import { localFileLabel } from "../src/lib/local-file-label.ts";
+import {
+  chatNodeKind,
+  chatNodeMonogram,
+} from "../src/lib/chat-node-kind.ts";
 import { snapshotComposerDraft } from "../src/lib/composer-draft-cache.ts";
 
 function loadFunction(path, name, globals = {}) {
@@ -59,11 +63,21 @@ test("file card shows size, remains removable, and does not expand or preview co
       append(...items) { this.children.push(...items); },
     };
   }
-  const globals = { document: { createElement: element }, chipIconKey: () => "file", chipSvg: () => "", isPluginMark: () => false, fileLineLabel, localFileLabel };
+  const globals = {
+    document: { createElement: element },
+    chipIconKey: () => "file",
+    chipKind: (value) => chatNodeKind(value),
+    chipMonogram: (value) => chatNodeMonogram(chatNodeKind(value), value.name),
+    chipSvg: () => "",
+    isPluginMark: () => false,
+    fileLineLabel,
+    localFileLabel,
+  };
   globals.isEditableTextReference = loadFunction("../src/features/chat/composer/editor.ts", "isEditableTextReference", globals);
   const build = loadFunction("../src/features/chat/composer/editor.ts", "buildChipElement", globals);
   let removed;
   const chip = build(reference, reference.token, "Remove", token => { removed = token; });
+  assert.equal(chip.dataset.kind, "file");
   assert.equal(chip.children[1].textContent, "large.bin · 64 MiB");
   assert.ok(chip.title.includes("67108865 B"));
   assert.equal(chip.attrs.role, "listitem");

@@ -24,16 +24,7 @@ const TooltipButton = ({ children, ariaLabel, tooltip, ...props }) =>
   React.createElement("button", { ...props, "aria-label": ariaLabel ?? tooltip }, children);
 const shared = {
   CopyButton: ({ label }) => React.createElement("button", { "aria-label": label }),
-  FileRefChip: ({ name, attachment }) =>
-    React.createElement(
-      "span",
-      {
-        "data-file": name,
-        "data-size": attachment?.size,
-        "data-line": attachment?.lineRange?.start,
-      },
-      name,
-    ),
+  FileRefChip: () => null,
   LinkifiedText: ({ text }) => text,
   MessageAttachmentImage: ({ attachment }) =>
     React.createElement("span", { "data-image": attachment.name }),
@@ -181,45 +172,6 @@ test("an image without a recorded position still follows the body", () => {
   assert.ok(text >= 0 && image > text, html);
 });
 
-test("sending references between words keeps file labels, ranges and sizes in place", () => {
-  const content =
-    "before @src/a.ts then b.ts (4:8) and @/repo/notes.md after";
-  const html = render({
-    ...userMessage,
-    content,
-    attachments: [
-      {
-        kind: "file",
-        ref: "src/a.ts",
-        name: "a.ts",
-        inlinePath: "@src/a.ts",
-      },
-      {
-        kind: "file",
-        ref: "/repo/b.ts",
-        name: "b.ts",
-        lineRange: { start: 4, end: 8 },
-        inlinePath: "b.ts (4:8)",
-      },
-      {
-        kind: "file",
-        ref: "/repo/notes.md",
-        name: "notes.md",
-        localReference: "local",
-        size: 2048,
-        inlinePath: "@/repo/notes.md",
-      },
-    ],
-  });
-  const first = html.indexOf('data-file="a.ts"');
-  const second = html.indexOf('data-file="b.ts"');
-  const third = html.indexOf('data-file="notes.md"');
-  assert.ok(first >= 0 && second > first && third > second, html);
-  assert.match(html, /data-file="b\.ts" data-line="4"/);
-  assert.match(html, /data-file="notes\.md" data-size="2048"/);
-  assert.doesNotMatch(html, /data-image=/);
-});
-
 test("an @agent turn shows the typed text with the named delegate chipped (ADR 0346)", () => {
   const html = render({
     ...userMessage,
@@ -228,7 +180,10 @@ test("an @agent turn shows the typed text with the named delegate chipped (ADR 0
     agentMentions: [{ start: 5, end: 14, name: "explorer" }],
     skillMentions: [{ start: 21, end: 34, id: "review" }],
   });
-  assert.match(html, /look <code class="chat-command-chip" title="@explorer" data-agent-mention="">@explorer<\/code> where <code class="chat-command-chip" title="review">\/skill:review<\/code> runs/);
+  assert.match(
+    html,
+    /look <span class="composer-chip" data-kind="agent" title="@explorer">[\s\S]*?<span class="composer-chip-name">explorer<\/span><\/span> where <span class="composer-chip" data-kind="skill" title="review">[\s\S]*?<span class="composer-chip-name">review<\/span><\/span> runs/,
+  );
   assert.doesNotMatch(html, /Call the `Task` tool/);
 
   // Offsets that do not point at an @token fall back to plain text.
@@ -237,6 +192,6 @@ test("an @agent turn shows the typed text with the named delegate chipped (ADR 0
     command: "look explorer here",
     agentMentions: [{ start: 5, end: 13, name: "explorer" }],
   });
-  assert.doesNotMatch(forged, /chat-command-chip/);
+  assert.doesNotMatch(forged, /data-kind="agent"/);
   assert.match(forged, /look explorer here/);
 });

@@ -21,7 +21,11 @@ import { flushSync } from "react-dom";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
-import { findAgentMentions, serializeComposerFileReferences } from "@pi-desktop/shared";
+import {
+  findAgentMentions,
+  MAX_FILE_LINE_REFERENCES,
+  serializeComposerFileReferences,
+} from "@pi-desktop/shared";
 import { useComposerDraft } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerDraft";
 import { useComposerAttachments } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerAttachments";
 import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
@@ -34,6 +38,8 @@ import {
 } from "../../apps/desktop/src/features/chat/composer/editor";
 import { api } from "../../apps/desktop/src/lib/api";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
+import "../../apps/desktop/src/styles/tokens.css";
+import "../../apps/desktop/src/styles/composer.css";
 
 let catalogReads = 0;
 api.fsIndex = async () => ({ entries: [
@@ -81,7 +87,7 @@ function Fixture({ agentsEnabled, sessionId = "s1", workspacePath = "/repo" }) {
   });
   const attachments = useComposerAttachments({
     draft, activeSessionId: sessionId, draftKey: draft.draftKey,
-    inputBlocked: false, largePasteThreshold: 600, t: (key) => key,
+    inputBlocked: false, largePasteThreshold: 600, t: i18n.t.bind(i18n),
   });
   const completions = useComposerCompletions({
     value: draft.value, cursor: draft.cursor, composing: draft.composing, enabled: true,
@@ -231,6 +237,24 @@ window.agentMentionProbe = async () => {
   press("Enter");
   await settle();
   check(draft.value === "@app" && !folder(), "a folder from another project root was attached");
+  useAppStore.setState({ toasts: [] });
+  api.fsResolveRef = async () => {
+    throw new Error("simulated resolution failure");
+  };
+  await type("");
+  await type("@app");
+  await until(() => options().includes("app"), "the folder was not offered before retrying");
+  press("Enter");
+  await until(
+    () => useAppStore.getState().toasts.some(
+      (toast) => toast.message === "Folder unavailable: app",
+    ),
+    "a rejected folder resolution did not surface its unavailable message",
+  );
+  check(
+    draft.value === "@app" && !folder(),
+    "a rejected folder resolution changed the draft or attached a card",
+  );
   api.fsResolveRef = resolveFolder;
   await type("@app/");
   press("ArrowUp");
@@ -248,6 +272,20 @@ window.agentMentionProbe = async () => {
   await until(() => options().includes("README.md"), "README.md was not offered");
   editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   await until(() => editor().querySelector(".composer-chip"), "accepting the file did not place a card");
+  const fileChip = editor().querySelector(".composer-chip");
+  const fileChipStyle = getComputedStyle(fileChip);
+  check(fileChip.dataset.kind === "file", "README.md did not use the document node family");
+  check(fileChipStyle.userSelect === "all", "a mouse selection cannot include the card");
+  check(
+    fileChipStyle.height === "21px" && fileChipStyle.marginLeft === "4px",
+    "the draft node lost its unified 21px geometry and 4px spacing",
+  );
+  const fileBadge = fileChip.querySelector(".composer-chip-icon");
+  check(fileBadge.dataset.mono === "MD", "the file node lost its extension badge");
+  check(
+    getComputedStyle(fileBadge, "::before").content.replace(/"/g, "") === "MD",
+    "the extension badge is not visibly painted",
+  );
   document.execCommand("insertText", false, " after");
   await settle();
   document.execCommand("selectAll");
@@ -291,6 +329,41 @@ window.agentMentionProbe = async () => {
   check(editor().querySelectorAll(".composer-chip").length === 0, "cross-session paste restored an internal card");
   check(draft.fileReferencesRef.current.length === 0, "cross-session paste leaked a reference");
 
+  useAppStore.setState({
+    activeSessionId: "s1",
+    toasts: [],
+    workspace: { path: "/repo", name: "repo" },
+  });
+  flushSync(() => rootNode.render(<Fixture agentsEnabled={false} sessionId="s1" workspacePath="/repo" />));
+  await settle();
+  const savedLines = Array.from(
+    { length: MAX_FILE_LINE_REFERENCES },
+    (_, index) => createFileReference("src/saved-" + index + ".ts", undefined, "s1", {
+      kind: "file",
+      token: nextChipToken(),
+      lineRange: { start: 1, end: 2 },
+    }),
+  );
+  const savedText = savedLines.map((reference) => reference.token).join("");
+  draft.applyEditorDraft(savedText, savedLines, savedText.length);
+  await settle();
+  document.execCommand("selectAll");
+  check(transfer("copy") === false, "copying saved line cards was not handled");
+  setEditorCaret(editor(), draft.value.length);
+  check(transfer("paste") === false, "overflowing copy-paste was not handled");
+  await until(
+    () => useAppStore.getState().toasts.some(
+      (toast) => toast.message.includes(String(MAX_FILE_LINE_REFERENCES)),
+    ),
+    "an overflowing line-reference paste did not explain the limit",
+  );
+  check(
+    draft.value === savedText &&
+      draft.fileReferencesRef.current.length === MAX_FILE_LINE_REFERENCES &&
+      editor().querySelectorAll(".composer-chip").length === MAX_FILE_LINE_REFERENCES,
+    "an overflowing line-reference paste changed the draft",
+  );
+
   // The same unsent session survives a project switch with text and absolute
   // local references; a workspace-relative chip follows the existing rule and
   // is removed when its owning workspace changes.
@@ -327,6 +400,24 @@ window.agentMentionProbe = async () => {
     "project switch lost an absolute local file, image, or folder card",
   );
 
+  useAppStore.setState({
+    activeSessionId: "s1",
+    workspace: { path: "/repo", name: "repo" },
+    sessions: [{ id: "s1", remoteWorkspace: true }],
+  });
+  flushSync(() => rootNode.render(<Fixture agentsEnabled={false} workspacePath="/repo" />));
+  await type("@app");
+  await until(() => options().includes("app"), "the remote folder was not offered for continuation");
+  check(
+    !document.querySelector(".composer-ac-browse"),
+    "a remote folder exposed the local-only attach-and-browse control",
+  );
+  press("Tab");
+  await until(
+    () => draft.value === "@app/" && !folder(),
+    "remote folder continuation attached a local card or stopped browsing",
+  );
+
   flushSync(() => rootNode.unmount());
   return { passed: true, serialized };
 };
@@ -356,7 +447,7 @@ test("the Composer preserves agent, card clipboard, folder, and project-switch b
       nodePaths: [join(root, "apps/desktop/node_modules")],
     });
     await writeFile(join(temp, "index.html"),
-      '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="renderer.js"></script>');
+      '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><div id="root"></div><script type="module" src="renderer.js"></script>');
     await writeFile(join(temp, "main.cjs"), `
 const { app, BrowserWindow } = require("electron");
 const path = require("node:path");

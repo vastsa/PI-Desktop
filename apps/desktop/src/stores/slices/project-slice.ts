@@ -287,8 +287,13 @@ export function createProjectSlice({
       const carried =
         switchesVisibleProject &&
         !preserveConversation &&
+        !workspace.remote &&
         opts?.carryUnsentDraft !== false &&
-        (await carryUnsentDraftSession({ get, set, runtime }, workspace.path));
+        (await carryUnsentDraftSession(
+          { get, set, runtime },
+          workspace.path,
+          intent,
+        ));
       if (!runtime.navigationIntentIsCurrent(intent)) return null;
       if (
         switchesVisibleProject &&
@@ -443,7 +448,7 @@ export function createProjectSlice({
       const carried =
         !preserveConversation &&
         opts?.carryUnsentDraft !== false &&
-        (await carryUnsentDraftSession({ get, set, runtime }, null));
+        (await carryUnsentDraftSession({ get, set, runtime }, null, intent));
       if (!runtime.navigationIntentIsCurrent(intent)) return;
       if (!preserveConversation) get().resetWorkPanelContext();
       set({

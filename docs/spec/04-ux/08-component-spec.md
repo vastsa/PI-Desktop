@@ -3809,8 +3809,9 @@ Anatomy:
   rewritten `content`.
 - Accepting other commands and browsing directories inserts text (`/name ` / `@dir/`);
   accepting a completed file inserts the inline chip rather than deleting the
-  trigger. Immediately
-  before dispatch, ordinary references serialize in stable order after the
+  trigger. Inline file cards separate adjoining prose from the emitted `@path`
+  without duplicating whitespace that is already present. Immediately before
+  dispatch, ordinary references serialize in stable order after the
   visible draft as complete `@path` text using D124's quoting. A generated
   large-paste token is resolved in place to its canonical scratch path exactly
   once; it is not also sent as a structured attachment or appended basename.

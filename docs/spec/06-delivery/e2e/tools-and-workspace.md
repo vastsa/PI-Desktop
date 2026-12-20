@@ -1558,10 +1558,14 @@ journeys cover successful reads, saves and directory browsing.
     original complete `entry.path` behind the chip. Local folder selection
     closes the menu and shows one removable card per folder. Browsing keeps
     the path editable and the current folder selectable after its children.
-    The sent message retains the folder card, and pasted file cards keep any
-    saved line range or live local size. The same-draft copy is independent
-    and removable; another draft receives plain visible text without hidden
-    tokens. The sent and persisted
+    Draft and sent user-message file nodes share the 21px outline-tag
+    geometry, family hue, and extension monogram; file nodes are
+    mouse-selectable as one unit. The sent message retains the folder
+    card, and pasted file cards keep any saved line range or live local size.
+    The same-draft copy is independent and removable; another draft receives
+    plain visible text without hidden tokens. A paste that would exceed the
+    saved line-reference limit shows that limit and leaves the draft unchanged.
+    The sent and persisted
     prompt contains each complete path with existing whitespace quoting, and
     the agent can read both selected files normally.
 - **Specs linked**: `04-ux/08-component-spec.md` §11.8,

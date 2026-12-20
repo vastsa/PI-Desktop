@@ -67,13 +67,12 @@ test("message image chips carry no tile or stroke of their own (D297)", () => {
   assert.match(block, /display: inline-flex;/);
 });
 
-test("a chip inside a message reads at that message's own type scale", () => {
-  const start = messages.indexOf(".message-row .composer-chip {");
-  assert.notEqual(start, -1, "message chip type rule is missing");
+test("a non-user message chip reads at that message's own type scale", () => {
+  const start = messages.indexOf(".message-row:not(.user) .composer-chip {");
+  assert.notEqual(start, -1, "non-user message chip type rule is missing");
   const block = messages.slice(start, messages.indexOf("}", start));
-  // The composer's fixed 11.5px/20px chip is a draft-only box. In a message the
-  // tile is sized by the inherited leading and sits on the line, so the label
-  // reads on the message's own baseline instead of poking out of a 20px tile.
+  // Non-user transcript references borrow the surrounding message typography;
+  // user-message file nodes keep the composer's shared 21px geometry.
   assert.match(block, /font: inherit;/);
   assert.match(block, /height: auto;/);
   assert.match(block, /line-height: inherit;/);
@@ -83,7 +82,7 @@ test("a chip inside a message reads at that message's own type scale", () => {
 });
 
 test("a conversation chip breaks with the line instead of emptying it", () => {
-  const selector = '.message-row .composer-chip[data-action="open-session-reference"]';
+  const selector = '.message-row:not(.user) .composer-chip[data-action="open-session-reference"]';
   const start = messages.indexOf(`${selector} {`);
   assert.notEqual(start, -1, "the conversation chip has no inline-run rule");
   const block = messages.slice(start, messages.indexOf("}", start));

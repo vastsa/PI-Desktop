@@ -7,6 +7,27 @@ import { normalizeProjectPath } from "../../lib/sidebar-session-groups";
 import type { StoreAccess } from "../slices/types";
 import type { SessionRuntime } from "./session-runtime";
 
+const projectMoveQueues = new WeakMap<object, Promise<void>>();
+
+function queueDraftProjectMove<T>(
+  runtime: object,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const previous = projectMoveQueues.get(runtime) ?? Promise.resolve();
+  const result = previous.then(operation);
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  projectMoveQueues.set(runtime, tail);
+  void tail.then(() => {
+    if (projectMoveQueues.get(runtime) === tail) {
+      projectMoveQueues.delete(runtime);
+    }
+  });
+  return result;
+}
+
 /**
  * The active "new conversation" while it is still an unsent draft.
  *
@@ -54,38 +75,54 @@ export async function carryUnsentDraftSession(
   }: StoreAccess & {
     runtime: Pick<
       SessionRuntime,
-      "liveMessageCountForSession" | "submittedComposerDrafts"
+      | "liveMessageCountForSession"
+      | "submittedComposerDrafts"
+      | "navigationIntentIsCurrent"
     >;
   },
   projectPath: string | null,
+  navigationIntent: number,
 ): Promise<boolean> {
+  if (!runtime.navigationIntentIsCurrent(navigationIntent)) return false;
   const draft = activeUnsentDraftSession({ get, runtime });
   if (!draft) return false;
   const destination = normalizeProjectPath(projectPath);
-  if (
-    (normalizeProjectPath(draft.projectPath) ?? null) ===
-    (destination ?? null)
-  ) {
+  const previousDestination = normalizeProjectPath(draft.projectPath) ?? null;
+  if (previousDestination === (destination ?? null)) {
     return true;
   }
-  try {
-    const result = await api.moveSessionProject(draft.id, destination);
-    set((state) => ({
-      sessions: state.sessions.map((session) =>
-        session.id === draft.id
-          ? {
-              ...session,
-              ...result.session,
-              projectPath: result.session.projectPath ?? undefined,
-            }
-          : session,
-      ),
-    }));
-    return true;
-  } catch (error) {
+  const reportError = (error: unknown) => {
     get().showToast(error instanceof Error ? error.message : String(error), {
       variant: "error",
     });
-    return false;
-  }
+  };
+  return queueDraftProjectMove(runtime, async () => {
+    if (!runtime.navigationIntentIsCurrent(navigationIntent)) return false;
+    try {
+      const result = await api.moveSessionProject(draft.id, destination);
+      if (!runtime.navigationIntentIsCurrent(navigationIntent)) {
+        try {
+          await api.moveSessionProject(draft.id, previousDestination);
+        } catch (error) {
+          reportError(error);
+        }
+        return false;
+      }
+      set((state) => ({
+        sessions: state.sessions.map((session) =>
+          session.id === draft.id
+            ? {
+                ...session,
+                ...result.session,
+                projectPath: result.session.projectPath ?? undefined,
+              }
+            : session,
+        ),
+      }));
+      return true;
+    } catch (error) {
+      if (runtime.navigationIntentIsCurrent(navigationIntent)) reportError(error);
+      return false;
+    }
+  });
 }

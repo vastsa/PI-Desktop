@@ -36,6 +36,7 @@ import {
 } from "../editor";
 import type { ComposerDraftController } from "./useComposerDraft";
 import {
+  CHIP_PASTE_LINE_LIMIT,
   copyChipSelection,
   pasteChipSelection,
 } from "../chip-clipboard";
@@ -307,6 +308,16 @@ export function useComposerAttachments({
         draft.fileReferencesRef.current,
         editorSelectionRange(editor),
       );
+      if (pasted === CHIP_PASTE_LINE_LIMIT) {
+        event.preventDefault();
+        useAppStore.getState().showToast(
+          t("chat.fileLineReferenceLimit", {
+            count: MAX_FILE_LINE_REFERENCES,
+          }),
+          { variant: "error" },
+        );
+        return;
+      }
       if (pasted) {
         event.preventDefault();
         draft.applyEditorDraft(pasted.text, pasted.references, pasted.caret);

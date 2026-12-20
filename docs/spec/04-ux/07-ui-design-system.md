@@ -956,10 +956,15 @@ model):
 ## 8.1 Composer transient file references
 
 The passive project / Local / branch rail remains removed under D095. When the
-draft references files, a transient wrapping row appears inside the composer
-above the textarea. Each quiet text chip uses the inset surface, a subtle
-border, a file glyph, an ellipsized leaf name, and a focus-visible remove
-action. No references means no reserved row or extra composer height. The
+composer references files, draft and sent user-message nodes share one outline
+tag: 21px high, with the compact radius, 4px inline margins, a 5% fill and 42%
+inset ring in one hue per node family, a 5px gap, and a 12px medium label.
+Code, archive, sheet, and document files wear their first three extension
+letters instead of a family glyph; media and identity nodes keep the glyph.
+The monogram is painted from generated content so selection never copies it.
+Saved line ranges keep a quiet mono `(start:end)` suffix, and live local files
+keep their visible size. No references means no reserved row or extra composer
+height. The
 canonical path is tooltip/accessibility metadata and never textarea body copy,
 including after unanswered smart-stop restoration. Dispatch and persisted user
 messages still carry the canonical path required by D124. After send, the

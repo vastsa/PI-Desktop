@@ -8,9 +8,11 @@ const { MAX_FILE_LINE_REFERENCES } = await import("@pi-desktop/shared");
 const { createFileReference } = await import(
   "../src/features/chat/composer/editor.ts"
 );
-const { copyChipSelection, pasteChipSelection } = await import(
-  "../src/features/chat/composer/chip-clipboard.ts"
-);
+const {
+  CHIP_PASTE_LINE_LIMIT,
+  copyChipSelection,
+  pasteChipSelection,
+} = await import("../src/features/chat/composer/chip-clipboard.ts");
 
 function clipboard() {
   const data = new Map();
@@ -130,6 +132,6 @@ test("pasting saved line references cannot exceed the existing limit", () => {
       start: prefix.length,
       end: prefix.length + lineReference.token.length,
     }),
-    null,
+    CHIP_PASTE_LINE_LIMIT,
   );
 });

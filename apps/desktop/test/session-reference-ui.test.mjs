@@ -108,6 +108,7 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
   "../../../lib/use-referenced-image-data-url": { useReferencedImageDataUrl: () => undefined },
   "../../../lib/chat-links": { isHtmlFilePath: () => false },
   "../../../lib/local-file-label": await import("../src/lib/local-file-label.ts"),
+  "../../../lib/chat-node-kind": await import("../src/lib/chat-node-kind.ts"),
   "../../../lib/context-usage": {
     calculateTokenRate: () => 0,
     turnUsageBreakdown: () => ({
@@ -258,6 +259,58 @@ test("a user message shows the reference as its body chip, not a second block", 
   assert.match(html, /data-session-id="session-a"/);
   assert.match(html, /Conversation · Nightly review/);
   assert.doesNotMatch(html, /pi-desktop:\/\/session\/session-a/, "the raw link is replaced by the chip");
+});
+
+test("sent file cards keep their saved line range and local file size", () => {
+  locale = "en";
+  store.sessions = [];
+  const html = renderRow({
+    id: "file-row",
+    role: "user",
+    content: "before @src/a.ts then b.ts (4:8) and @/repo/notes.md after",
+    status: "complete",
+    createdAt: "2026-09-26T10:00:00.000Z",
+    attachments: [
+      {
+        kind: "file",
+        ref: "src/a.ts",
+        name: "a.ts",
+        inlinePath: "@src/a.ts",
+      },
+      {
+        kind: "file",
+        ref: "/repo/b.ts",
+        name: "b.ts",
+        lineRange: { start: 4, end: 8 },
+        inlinePath: "b.ts (4:8)",
+      },
+      {
+        kind: "file",
+        ref: "/repo/notes.md",
+        name: "notes.md",
+        localReference: "local",
+        size: 2048,
+        inlinePath: "@/repo/notes.md",
+      },
+    ],
+  });
+
+  assert.match(
+    html,
+    />b\.ts<span class="composer-chip-extra"> \(4:8\)<\/span><\/span>/,
+  );
+  assert.match(html, />notes\.md · 2 KiB<\/span>/);
+  assert.match(html, /data-kind="code"[^>]*>[\s\S]*?data-mono="TS"/);
+  assert.match(html, /data-kind="file"[^>]*>[\s\S]*?data-mono="MD"/);
+  assert.match(
+    html,
+    /<span class="composer-chip-extra"> \(4:8\)<\/span>/,
+    "a saved line range remains a quieter suffix",
+  );
+  assert.ok(
+    html.indexOf(">b.ts (4:8)<") < html.indexOf(">notes.md · 2 KiB<"),
+    "file cards keep their message order",
+  );
 });
 
 test("an extra attachment chip continues the body text instead of heading it", () => {

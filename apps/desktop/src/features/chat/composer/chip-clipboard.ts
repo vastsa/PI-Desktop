@@ -6,6 +6,7 @@ import {
 } from "./editor";
 
 const CHIP_CLIPBOARD_TYPE = "application/x-pi-desktop-composer-selection";
+export const CHIP_PASTE_LINE_LIMIT = "line-reference-limit";
 
 export function copyChipSelection(
   clipboard: DataTransfer,
@@ -89,7 +90,7 @@ export function pasteChipSelection(
     references.filter((reference) => reference.lineRange).length >
     MAX_FILE_LINE_REFERENCES
   ) {
-    return null;
+    return CHIP_PASTE_LINE_LIMIT;
   }
   return {
     text: before + inserted + after,

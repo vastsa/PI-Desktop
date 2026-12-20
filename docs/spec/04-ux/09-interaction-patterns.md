@@ -1556,7 +1556,8 @@ Project drag/drop follows these patterns:
   paths. Pasting back into the same active draft restores independent,
   individually removable cards; pasting into another draft or application
   receives plain text. A stale selection or changed clipboard text cannot
-  restore a card, and copied saved line references respect the existing limit.
+  restore a card. Copied saved line references respect the existing limit;
+  overflowing paste shows that limit and leaves the draft unchanged.
 - A text/plain or `.txt` chip exposes button semantics and expands on click or
   Enter/Space. The read is bounded by the existing `fsRead` policy; binary,
   image, oversized, or failed reads show the normal error toast and preserve

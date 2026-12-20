@@ -2,7 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-20
-- Related: ADR 0113, ADR 0154, E2E-011d, E2E-011h, issue #2455
+- Related: ADR 0113, ADR 0154, E2E-011d,
+  E2E-SESSION-unsent-draft-follows-project-switch, issue #2455
 
 ## Context
 
@@ -37,6 +38,8 @@ join one.
 - A host refusal to move falls back to the previous behavior: the project
   switch completes, the active session clears, and the draft stays cached under
   its own session id.
+- A newer navigation supersedes an in-flight move: the stale result is not
+  applied, and its host-side assignment is restored before the newer move runs.
 - No protocol, storage, or host RPC change: the carry uses the existing
   `session.moveProject` mutation that already rejects running and isolated
   sessions.

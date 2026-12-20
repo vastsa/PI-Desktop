@@ -17,6 +17,8 @@ import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
 import { Markdown } from "../../../components/Markdown";
 import {
+  IconBookOpen,
+  IconBot,
   IconChevronLeft,
   IconChevronRight,
   IconPencil,
@@ -54,8 +56,20 @@ function MentionInvocationText({
 }) {
   const command = message.command ?? "";
   const mentions = [
-    ...(message.skillMentions ?? []).map((mention) => ({ ...mention, sigil: "/", title: mention.id, agent: false })),
-    ...(message.agentMentions ?? []).map((mention) => ({ ...mention, sigil: "@", title: `@${mention.name}`, agent: true })),
+    ...(message.skillMentions ?? []).map((mention) => ({
+      ...mention,
+      sigil: "/",
+      title: mention.id,
+      label: mention.id,
+      agent: false,
+    })),
+    ...(message.agentMentions ?? []).map((mention) => ({
+      ...mention,
+      sigil: "@",
+      title: `@${mention.name}`,
+      label: mention.name,
+      agent: true,
+    })),
   ].sort((a, b) => a.start - b.start);
   const parts: ReactNode[] = [];
   let cursor = 0;
@@ -73,14 +87,19 @@ function MentionInvocationText({
       parts.push(renderRange(cursor, mention.start));
     }
     parts.push(
-      <code
+      <span
         key={`mention-${mention.start}`}
-        className="chat-command-chip"
+        className="composer-chip"
+        data-kind={mention.agent ? "agent" : "skill"}
         title={mention.title}
-        {...(mention.agent ? { "data-agent-mention": "" } : {})}
       >
-        {command.slice(mention.start, mention.end)}
-      </code>,
+        <span className="composer-chip-icon" aria-hidden>
+          {mention.agent ? <IconBot size={13} /> : <IconBookOpen size={13} />}
+        </span>
+        <span className="composer-chip-name">
+          {mention.label}
+        </span>
+      </span>,
     );
     cursor = mention.end;
   }
