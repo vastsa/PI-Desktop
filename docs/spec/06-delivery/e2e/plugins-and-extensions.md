@@ -1,5 +1,20 @@
 # E2E Scenarios: Plugins and Extensions
 
+## E2E-plugin-active-directory
+
+In an isolated profile install a plugin with workspace `fs.read`. Select a
+local project chat and a temporary chat, each with its own scratch file. Ask
+the plugin process for `session.getActiveDirectory()` on activation. Verify
+the returned directory follows the selected session, the temporary chat has
+no project, and the project group and `pi.fs` roots do not change. Switch
+away and back while a lookup is pending: the stale result must be null.
+Check home, remote, missing grants, inactive scope and a symlink in place of
+scratch. Delete the session and retry discovery with the previous binding;
+no directory may be recreated. Automated coverage: `rpc::write_scope_tests`,
+`plugin-session-directory.test.mjs` and
+`plugin-session-follow.test.mjs`; installed consumer: File Manager's
+`tests/electron/verify-session-directories.mjs`.
+
 ## E2E-plugin-view-refresh-order
 
 Hold the first project's plugin view request, switch projects and complete the second request, then resolve or reject the first. Verify the production WorkPanel launcher retains only the current project's views. Also switch projects without another request and reject stale writes. Coverage: `plugin-view-refresh-order.test.mjs`, view contracts and `scripts/e2e-plugin-view-refresh-order.mjs` with production WorkPanel/useAppStore in Electron. Host view results are controlled.

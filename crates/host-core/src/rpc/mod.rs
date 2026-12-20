@@ -22,6 +22,7 @@ mod scheduled_tools;
 mod session_configuration;
 mod session_display;
 mod session_restore;
+mod session_scratch;
 mod session_turn_admission;
 mod todos;
 mod window_corner_rpc;
@@ -3225,15 +3226,9 @@ pub(crate) async fn handle_request(
             .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "messages": messages }))
         }
-        "session.getScratchPath" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+        "session.getScratchPath" | "session.ensureScratchDirectory" => {
             let st = state.lock().await;
-            let path = scratch::session_dir(&st.data_dir, session_id)
-                .ok_or_else(|| rpc_err(1002, "invalid session id", "INVALID_PARAMS"))?;
-            Ok(json!({ "path": path.to_string_lossy() }))
+            session_scratch::resolve(&st, &params, method == "session.ensureScratchDirectory")
         }
 
         "session.import" => {
