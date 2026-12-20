@@ -7,18 +7,36 @@
 
 - Enter an empty local conversation: no entry or popup, even with Git metadata.
   Enter one with historical groups: entry only. Add a new file snapshot or an
-  explicitly refreshed plugin item: reveal once without stealing focus. Repeat
-  while editing or after manual collapse: indicate new content without showing
-  the overlay or replaying it later. Measure the nav gap and unchanged
-  transcript/composer geometry at both widths.
+  explicitly refreshed plugin item: reveal once without stealing focus (idle
+  post-submit focus in an empty composer does not suppress reveal). Repeat while
+  editing a non-empty composer draft, when a modal is open, when the Work panel
+  already shows Review, when the Work panel narrows the main pane below 860px,
+  or after manual collapse: indicate new content without showing the overlay or
+  replaying it later. Measure the nav gap (including shifting clear of an active
+  `UpdateBanner`) and unchanged transcript/composer geometry at both widths.
 - Toggle groups independently; More / All must not double as disclosure. The
   branch is a text label. No native commit history appears with extensions
-  disabled. With a compatible File Manager in a supported local repository,
-  verify its contribution lists recent commits; **All** opens Source Control →
-  History without a host dialog, and a row opens that commit in File Manager.
+  disabled. With a compatible File Manager in a supported local primary
+  repository, verify its contribution lists recent commits; **All** opens
+  Source Control → History without a host dialog, and a row opens that commit
+  in File Manager with an explicit open-request receipt. Verify `pi.file-manager`
+  `history` is suppressed for isolated worktrees and mid-flight cross-project
+  transitions (including case-distinct paths on case-sensitive Linux).
+- Verify leading-edge pointer drag and keyboard resizing clamps width to
+  260–520px, persists globally across sessions, and resets to automatic sizing
+  on double-click. Verify bare clicks on the resize handle do not persist width.
+- Verify symmetric GPU-composited entrance and exit transitions (instant under
+  `prefers-reduced-motion`). Verify bounded per-session SWR display caching
+  keeps plugin action grants disabled (`grantsCurrent: false`) until a fresh
+  host read confirms them.
 - Seed more than 64 changed files. The preview reports the full count and its
   action opens the session's right-side Review tab without a modal. The card
-  remains open. A file opens its latest recorded snapshots.
+  remains open on wide panes and auto-folds when opening a Work panel view
+  narrows the main pane below 860px; transient Work panel maximize/restore
+  preserves an explicitly opened card. Opening the Work panel from the toolbar,
+  menu, or shortcut applies the same narrow-pane fold; switching sessions or
+  leaving chat while maximized never restores the old session's card. A file
+  opens its latest recorded snapshots.
 - Seed seven subagents with running, failed and completed outcomes. Verify
   distinct avatars and a running ring that stops animating with reduced motion.
   Each row shows its model and recorded elapsed time, total tokens and output
@@ -31,7 +49,8 @@
   opens the host list with source, count, rows and available details and status.
   A failing source/action leaves its peers usable. Closing a modal returns to
   its original control. Opening Review or a delegate does not dismiss the card.
-- Test the card's Collapse chevron and toolbar toggle. Escape, outside pointer
+- Test the card's Collapse chevron, toolbar toggle, and configurable
+  `toggleSessionContext` shortcut (default `Mod+Alt+B`). Escape, outside pointer
   and outside focus must not close it. Switch during reads/actions, change
   scope, leave chat or select a remote/imported session: no stale data.
 - In Recent and Projects, assert nine other roots plus one creator and all of
@@ -50,6 +69,15 @@
   two opens, retained draft, unload cleanup, cold load).
 - Plugin history routing: File Manager's `tests/electron/verify-history-location.cjs`.
 - Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
+
+Status: Automated (unit / component / Electron E2E):
+`apps/desktop/test/session-context-default.test.mjs`,
+`apps/desktop/test/session-context-improvements.test.mjs`,
+`apps/desktop/test/session-context-rows.test.mjs`,
+`apps/desktop/test/session-context-user-path.test.mjs`,
+`apps/desktop/test/plugin-context-cards.test.mjs`,
+`apps/desktop/test/file-manager-position-location-user-path.e2e.mjs`,
+`crates/host-core/src/rpc/review_rpc_tests.rs`.
 
 ## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#2607)
 
@@ -209,8 +237,8 @@
   4) Click `+` twice and verify each creates and activates a separate New
   launcher tab. Confirm its body lists Review and each in-scope plugin view
   exactly once. With 40 plugin views and long localized names, shrink the
-  window and narrow the panel: the New title stays pinned, the row list alone
-  scrolls, and 40px rows stay reachable by wheel, scrollbar, and Tab focus
+  window and narrow the panel: the panel header stays pinned, the card list
+  alone scrolls, and 46px cards stay reachable by wheel, scrollbar, and Tab focus
   (#2026). A quiet scrollbar thumb is visible before hover, its reserved
   gutter prevents label shifts, and there is no horizontal overflow or scroll
   chaining into the shell. Repeat with no explicit tab, a `+`-created New tab,
@@ -318,7 +346,7 @@
   `work-panel.test.mjs`, `plugin-work-panel-views.test.mjs`,
   `plugin-view-navigation.test.mjs`, `work-panel-tab-menu.test.mjs`);
   isolated Electron tab-menu, Browser native-menu page visibility, and close
-  geometry in `scripts/e2e-work-panel-tab-close.mjs`; launcher overflow,
+  geometry in `scripts/e2e-work-panel-tab-close.mjs`; centered cards, launcher overflow,
   native focus reveal, hit targets, and open/close user paths in
   `node scripts/e2e-work-panel-launcher-overflow.mjs`; full UI scenario Draft
 
@@ -967,7 +995,8 @@
      hero. Hover the mascot and verify that its cadence does not change.
   3. Switch the theme to dark (Settings → Appearance → Interface, or system appearance change).
   4. Re-inspect the same surfaces without reloading.
-  5. Switch back to light and re-inspect.
+  5. Switch back to light and re-inspect. In both themes, switch away from
+     the window, then focus it again with and without reduced motion.
 - **Expected**:
   - Light and dark mode render `src/assets/brand/logo-light.png` /
     `src/assets/brand/logo-dark.png`
@@ -976,7 +1005,8 @@
     active theme (`home-mascot-light.gif` / `home-mascot-dark.gif`) with a
     short idle hold and a looping wave. Switching theme swaps the pair live
     without a window reload. Pointer hover does not change the cadence;
-    under reduced motion the matching still first frame remains visible.
+    window blur, document hiding and reduced motion each select the matching
+    still first frame. See `apps/desktop/test/home-mascot-user-path.test.mjs`.
   - Sizes stay stable across theme changes (sidebar 20px, hero 100px, splash
     64px), and the marks stay decorative with no click, keyboard, or focus
     behavior.
@@ -1307,8 +1337,9 @@
 ## US-UI-04 Composer without workspace context
 - With a git workspace open, composer does not show project, Local, or branch
   labels above the prompt surface.
-- Operating-mode selector switches between Agent, Plan, and Goal; both contract
-  modes keep the permission-mode chip and explain their Bash tradeoff.
+- Switch between Agent, PTC, Plan and Goal. Agent, PTC and Plan offer the
+  permission menu; Plan explains the Bash tradeoff. Goal shows a disabled
+  Auto label and uses the run's stage and session policy.
 
 ## US-UI-05 Locale chrome
 - On a zh-CN system locale, sidebar labels render in Chinese (项目 / 临时会话),
@@ -1316,8 +1347,8 @@
   plus the version chip.
 - Empty-thread hero and supporting line are localized Chinese copy; project
   name remains a dotted-underline action when a workspace is open.
-- Composer omits the 本地 workspace label and shows Agent/Plan/Goal plus the
-  active model ID; both locales expose the Plan and Goal approval copy.
+- Composer omits the 本地 workspace label and shows Agent/PTC/Plan/Goal plus the
+  active model ID; both locales expose Plan and legacy Goal approval copy.
 
 ## US-UI-06 Session title plugin
 - Create a new task and send a first prompt such as "同步代码".
@@ -1394,8 +1425,8 @@
 - On empty chat home, the 100px `HomeMascotLogo` GIF renders above the title
   as an eight-frame waving mascot with a short idle hold. Light and dark
   themes each use a dedicated GIF and still PNG.
-- Pointer hover does not change the cadence or geometry; reduced motion shows
-  the matching still first frame. The mascot remains decorative.
+- Pointer hover keeps the cadence and geometry. Inactive windows and reduced
+  motion show the matching still first frame. The mascot remains decorative.
 - Title is 28px / weight 400; active project name uses dotted underline (1px, offset 4px).
 - Composer does not render attachment or appshot controls before their payload
   reaches pi end to end.
@@ -1404,7 +1435,7 @@
 - On chat home and a docked thread, inspect every composer control.
 - Expect no file, photo, or appshot controls while those payloads are
   unsupported by the pi runtime. Exact reasoning-capable models expose the
-  current Thinking level immediately to the right of Agent / Plan / Goal; unsupported
+  current Thinking level immediately to the right of Agent / PTC / Plan / Goal; unsupported
   models show no trigger. Unknown compatible models can explicitly enable
   thinking from the model menu, and changes update the durable session.
 - Expect no project, Local, or branch context labels in the composer.
@@ -1513,6 +1544,12 @@
 - The chat home shows no first-run checklist.
 
 ## US-UI-24b Release update cards and modal cooperation
+- With 0.25.0-beta.3 already seen, walk the five 0.25.0-beta.5 cards in
+  English and Simplified Chinese. Check the usage total (6,420), 14 days,
+  Codex style, joined status and example Chrome profile. Examples are inert:
+  no profile lookup, import, deletion or preference write. Verify the actions
+  target PR #2949, Behavior, Chat, About and System, in order. Close the last
+  card, relaunch and verify both versions can still be replayed from About.
 - With `RELEASE_UPDATE_CARDS` empty (default) nothing extra appears, and
   Settings → About shows no release-notes group.
 - With a release that ships cards (fixture build): first launch shows the
@@ -1524,7 +1561,7 @@
   scrim do not move, no second card peeks out, and nothing flashes.
 - Press `Mod+,` while a card is up: Settings opens, the cards step aside, and
   closing Settings brings back the same card. A card's *Open settings* link
-  does the same and lands on the anchored row.
+  does the same and lands on its tab or the anchored row if specified.
 - A card that links to a page or a plugin page navigates and retires the
   stack; a credit or action link to GitHub opens the system browser.
 - Relaunch: the cards do not reappear for the same release.
@@ -1537,7 +1574,7 @@
   each release that ships cards — version number, card count, *Open* — newest
   first, and at most five rows. A release without cards has no row.
 - The newest entry of the shipped build is marked *Upcoming* when the registry
-  says so (0.25.0-beta.3 today).
+  says so. Neither beta.5 nor beta.3 is marked upcoming.
 - Click *Open* on a row: Settings closes and that version's cards appear at
   their first card. Walking to the last card and closing returns to the app;
   the seeded release is not shown automatically again on the next launch.
@@ -1654,10 +1691,11 @@
   with the rail's glyph at page scale plus — where the destination declares one
   — a single subtitle line.
 - Appearance content: page header and an **Interface** card with working
-  system/light/dark controls, then Sidebar, Radial context menu and Startup.
+  system/light/dark controls, then Sidebar, Sidebar modules and Startup.
   Behavior holds Session defaults (default mode, permission mode, Command
-  shell), Execution and Computer use; Context management has no settings card.
-  Conversation holds Display and Input & links. System holds Network, Storage,
+  shell), Sessions, Execution and Computer use. Conversation holds Display,
+  Context management (one global Compression strategy selector) and Input & links.
+  System holds Network, Storage,
   Power and, on Windows/Linux, Close behavior. Shortcuts holds
   the Keyboard shortcuts card.
   File-open target, language
@@ -2084,7 +2122,7 @@
 ## US-UI-71 Composer runtime chip descenders (D150)
 - Open empty home and a docked thread with a model ID that contains descenders
   (for example `gpt`, `gemini`, or any id with `g`/`y`/`p`/`q`/`j`).
-- Inspect Agent/Plan/Goal, Thinking (when present), permission mode, and the
+- Inspect Agent/PTC/Plan/Goal, Thinking (when present), permission mode, and the
   model chip in light and dark.
 - Expect every chip label to show full glyph ink — bottoms of `g`/`y`/`p` are not
   clipped by the 28px capsule — while long model IDs still ellipsize horizontally.
@@ -2116,8 +2154,8 @@
 
 ## US-UI-73 Composer mode selector has stable width
 - Open the empty home and a docked thread in both English and zh-CN.
-- Open the Composer mode chip and switch between Agent/Plan/Goal several times.
-- Expect the chip to list the three modes as checked menu items, to name only
+- Open the Composer mode chip and switch between Agent/PTC/Plan/Goal several times.
+- Expect the chip to list the four builtins as checked menu items, to name only
   the committed mode, and to keep one fixed width sized for the longest built-in
   label (English "Agent" / zh-CN "智能体") plus its caret; the adjacent Thinking
   and permission controls, send button, and composer shell do not move or
@@ -2309,16 +2347,18 @@
 - **Milestone**: M5+
 - **Status**: Documented
 
-## E2E-193: Appearance card sets a global type scale
+## E2E-193: Appearance card sets the interface type scale
 
 - **Preconditions**: App running with a clean `~/.pi-desktop` profile and an
   open conversation that shows transcript text, the composer, and the sidebar.
 - **Steps**:
-  1) Open Settings → Appearance and confirm the Interface card shows a Font
-     size row below Font, with Grande selected and the slider at 100%.
-  2) Choose Venti. Confirm chat transcript, composer, settings labels,
-     sidebar session titles, and Lucide chrome icons all enlarge without a
-     reload, keeping their relative steps, and that the control shows 115%.
+  1) Open Settings → Appearance and confirm the Interface card shows an
+     Interface text size row below the font pickers, with Grande selected and
+     the slider at 100%.
+  2) Choose Venti. Confirm the composer, settings labels, sidebar session
+     titles, and Lucide chrome icons all enlarge without a reload, keeping
+     their relative steps, that the control shows 115%, and that the reply
+     body and the code inside it keep the size the reply axis owns.
   3) Drag the slider to 125%. Confirm Trenta becomes selected and
      every `--text-*` surface and icon grows further. Confirm the UI never
      shows a px field.
@@ -2335,8 +2375,10 @@
   Venti / Trenta
   plus a percentage slider 80%–150% in 2.5% steps. Selection persists as
   `AppSettings.fontScale` (absent means 1) and sets `--font-scale`, multiplying
-  every `--text-*` token and shared Lucide icon. Window Zoom In/Out/Reset remains
-  independent.
+  every interface `--text-*` token and shared Lucide icon. The reply surface
+  carries its own copy of the ramp, so the transcript is governed by the reply
+  axis alone (E2E-SETTINGS-three-typography-axes). Window Zoom In/Out/Reset
+  remains independent.
   Docked plugin work-panel views (the bundled Browser and Files pages) repeat
   that multiplier — times the window zoom — as their own page zoom instead of
   importing the app tokens, so they stay in proportion at every setting, and a
@@ -2350,8 +2392,61 @@
 - **Status**: Unit-covered (`packages/shared/src/font-size.test.ts`,
   `apps/desktop/test/settings-font-size.test.mjs`,
   `apps/desktop/test/plugin-view-scale.test.mjs`,
-  `apps/desktop/test/browser-guest-hole-scale.test.mjs`); full UI journey Draft
-  (run only in a capable environment when this surface changes)
+  `apps/desktop/test/browser-guest-hole-scale.test.mjs`); the separation from
+  the reply and code axes is measured in the production Desktop by
+  `node scripts/e2e-typography-axes.mjs`; the remaining steps (plugin pages,
+  window zoom) stay Draft (run only in a capable environment when this surface
+  changes)
+
+## E2E-SETTINGS-three-typography-axes: interface, reply, and code fonts are
+independent
+
+- **Preconditions**: Built Desktop (`pnpm build:js`) and a Host binary; an
+  isolated profile whose Appearance settings are at their defaults (system
+  stacks, 100%).
+- **Steps**:
+  1) Open a conversation whose AI reply contains a paragraph and a fenced code
+     block, then open Settings → Appearance.
+  2) Choose Trenta in Interface text size. Confirm interface labels grow to
+     125% while the reply paragraph, the code block inside it, and the prompt
+     bubble keep the 100% they started at — the reply scale has never been
+     set on this profile.
+  3) Choose Venti in Reply text size. Confirm the reply paragraph, the code
+     block inside it, and the prompt bubble grow to 115%, while interface
+     labels keep 125%.
+  4) Choose Grande in Reply text size. Confirm the reply surface returns to
+     100% while the interface keeps 125%.
+  5) Pick an installed family in Font, another in Reply font, and a third in
+     Code font. Confirm the interface labels use the first, the reply
+     paragraph and the prompt bubble the second, and the fenced code the
+     third, each pick leaving the other two surfaces unchanged.
+  6) Quit and relaunch on the same profile: Interface text size is still
+     Trenta, and the reply paragraph, the code block inside it, and the prompt
+     bubble still render at 100% — the stored interface scale does not drag the
+     reply with it on the next launch.
+  7) On a second profile whose Host data was seeded with only the pre-split
+     `fontScale` (125%) and no `typographyAxesVersion`, open the conversation:
+     the reply surface renders at 125% (the legacy pin). Choose Venti in
+     Interface text size: interface labels shrink to 115% while the reply keeps
+     its 125% pin; choose Grande in Reply text size: the reply returns to 100%.
+- **Expected**: Three independent axes. `AppSettings.fontFamily`,
+  `replyFontFamily`, and `codeFontFamily` drive `--font-sans`, `--font-reply`,
+  and `--font-mono`; `fontScale` drives the interface ramp and `fontScaleReply`
+  the reply ramp, which the reply scope re-declares in `styles/tokens.css`
+  because a custom property substitutes its `var()` references on the element
+  that declares it. Code inside a reply follows the reply size, an absent
+  `fontScaleReply` means 1 so the interface scale never moves the transcript;
+  every write from this build records `typographyAxesVersion` (2) and an
+  explicit reply scale, so only a document without that marker is legacy and
+  reads with its reply scale pinned to its stored interface scale once. No
+  reload, no protocol or schema change.
+- **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/07-ui-design-system.md`,
+  ADR 0180, D343
+- **Acceptance**: A (core shell), B (settings), H (localization)
+- **Milestone**: M5+
+- **Status**: E2E-covered in the production Desktop by
+  `node scripts/e2e-typography-axes.mjs` (`test:e2e:typography-axes`); the
+  source contracts live in `apps/desktop/test/settings-font-size.test.mjs`.
 
 ## E2E-128: Revealed work panel with no resource offers available views
 
@@ -2359,9 +2454,9 @@
   that has produced no file, URL, or review artifact, so the session's work
   panel context holds no tabs.
 - **Steps**:
-  1) Press `Cmd/Ctrl + J` and confirm the panel appears with an empty body that
-     shows the title "New" and Review plus Browser/in-scope plugin-view rows —
-     not a blank area below the title bar.
+  1) Press `Cmd/Ctrl + J` and confirm the panel body centers a vertical stack
+     of Review and in-scope plugin cards horizontally and vertically, without
+     a New heading. Check the leading monochrome icons and trailing chevrons.
   2) Tab into the available rows and confirm each takes a visible focus ring
      and that hovering a row shows only a background fill.
   3) Activate Browser or a plugin view and confirm its singleton tab is created
@@ -2371,15 +2466,17 @@
      second one.
   5) Close the view tab and confirm the panel remains open on the New launcher
      when it was the last tab; press `Cmd/Ctrl + J` again and confirm it hides.
-  6) Repeat step 1 in Chinese and in both light and dark themes, and at the
-     244px panel minimum, confirming the copy wraps rather than clipping.
+  6) Repeat step 1 in Chinese and in both light and dark themes. Resize from
+     244px to 360px and wider: the cards stay 224px wide with an 8px gap.
+     Below the regular minimum, check that cards retain 10px side insets and
+     long labels ellipsize. Below 210px, the chevron is hidden.
 - **Expected**: `Cmd/Ctrl + J` reveals the panel without creating a tab, and the
   New launcher lists the same Review/plugin-view entries as its `+`-created
   page; a row creates or selects that singleton view. Each `+` click creates a
   separate closable New tab. Closing the final tab leaves the panel open on New.
   The no-tab empty body is not exposed as a `tabpanel`; explicit New tabs are
   labelled tabpanels. Their rows are buttons in a `role="group"` labelled
-  Tools. Panel empty states share the app's empty-state
+  Tools & panels. Individual tool empty states share the app's empty-state
   proportions with no action button in the "open a project" states.
 - **Specs linked**: `04-ux/08-component-spec.md` §5.2, §5.2.1, §5.3, §5.4, §5.5,
   `04-ux/07-ui-design-system.md`, ADR 0108
@@ -3602,13 +3699,13 @@ PowerShell-launched fixture; activation must not restore the native outline.
   plus the 1px scroller gap read as an 8px tail to the group below it; the last
   group in the list has no neighbour, so it is checked against its own inset and
   clip instead. A folded group's tail leaves with its rows, its section is its
-  header plus the 1px scroller gap, and its rows stay mounted past the clipped
-  edge while the group is `aria-hidden` and `inert`. A reversal mid-flight turns
+  header plus the 1px scroller gap. It is `aria-hidden` and `inert` during the
+  fold and contains no session rows once settled. A reversal mid-flight turns
   on the frame it reached and settles back on the open height without
   overshooting, and the empty group folds its empty state the same way. Under
   reduced motion both endpoints are kept and the travel is dropped. The pinned
   list holds eight rows inside `min(233px, 30vh)` and scrolls to its remaining
-  rows, and the standalone list keeps its flex column and 146px budget. The group
+  rows, and the standalone list keeps its flex column and 291px budget. The group
   indent, ordering, and workspace state are unchanged. The five seeded project
   sessions remain in one flat list with no time headings and each has its own
   date label.
@@ -3617,8 +3714,8 @@ PowerShell-launched fixture; activation must not restore the native outline.
   (2026-09-16, sidebar list rhythm and project-group fold)
 - **Acceptance**: Quality
 - **Milestone**: Post-M6 desktop shell maintenance
-- **Status**: Automated (`scripts/e2e-three-column-layout.mjs` via
-  `pnpm test:e2e:layout` — host-seeded groups and pins, a hit-tested CDP pointer
+- **Status**: Automated (`scripts/e2e/sidebar-fold.mjs` via
+  `pnpm test:e2e:sidebar-sessions` or `pnpm test:e2e:layout` — host-seeded groups and pins, a hit-tested CDP pointer
   click, per-frame height and opacity sampling across the real fold, the
   transition's own reported duration, mid-flight reversal, and reduced-motion
   emulation). Unit coverage in
@@ -3671,16 +3768,42 @@ PowerShell-launched fixture; activation must not restore the native outline.
   `sidebar-navigation.test.mjs`, `sidebar-pinned-rendering.test.mjs`, and
   `sidebar-project-sessions.test.mjs`.
 
+## E2E-SESSION-auto-archive
+
+- **Preconditions**: A project contains a 20-day-old conversation and recent
+  sessions. Use a fresh profile and leave Show archived off.
+- **Steps**: Search Settings for Auto-archive after. In Behavior → Sessions,
+  switch from Off to 30 days, then 7 days. Close Settings and search for the
+  older title. Enable Show archived, restore the session via its menu, hide
+  archived sessions and reload. Set Off and reload again.
+- **Expected**: Only the shorter deadline hides the older row. Typed search
+  still finds it as archived. Restoration survives the next startup scan;
+  Off persists. At exactly the cutoff, or while work or interaction is pending,
+  scanning leaves a conversation alone. New activity ends a restore exemption.
+- **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/08-component-spec.md`
+- **Acceptance**: C, D, Quality
+- **Status**: Automated via `pnpm test:e2e:sidebar-sessions`; clock, eligibility,
+  persistence and snapshot boundaries in `apps/desktop/test/session-auto-archive.test.mjs`.
+
+## E2E-Recent-sessions-fold
+
+- **Steps:** Start with project and temporary sessions and a legacy setting
+  that disallowed folding. Collapse Recent, reopen it, then reload.
+- **Expected:** Recent starts expanded with a disclosure. Collapsing removes
+  only its body. Reopening restores its page and rows, the projects below are
+  unaffected, and the fold state is not saved.
+
 ## E2E-LAYOUT-sidebar-height
 
 - **Preconditions**: Pinned sessions, Recent sessions, and Projects are visible.
-  Seed one pinned conversation, at least seventeen unpinned conversations, and
-  an expanded project containing a conversation.
-- **Steps**: Click Load more in Recent sessions. Zoom in until the effective
+  Seed one pinned conversation and 199 unpinned conversations in one project.
+- **Steps**: Load more in Recent sessions and the project. Zoom in until the effective
   viewport height is roughly 490 CSS px. Click a conversation in the project.
   Zoom in further until the sidebar's minimum sizes overflow the viewport.
   Scroll to the Projects list and the Settings footer, then reset zoom.
-- **Expected**: Recent and Pinned sessions can scroll within their lists.
+- **Expected**: Recent grows from 10 to 20, the project from 10 to 199.
+  Selecting a session does not render every row again. Recent and Pinned
+  sessions can scroll within their lists.
   The project conversation opens at 490 CSS px. At extreme zoom the sidebar
   body scrolls and both Projects and Settings stay reachable. Resetting zoom
   restores space without resetting the loaded Recent sessions.
@@ -3797,14 +3920,14 @@ PowerShell-launched fixture; activation must not restore the native outline.
      Behavior, Models, Instructions, Skills, MCP, Subagents, Projects, System,
      Cloud sync, Remote Hosts, Info, in four titled clusters.
   2. Visit Appearance: Interface (theme, language, font, font size, and on
-     macOS translucency), Sidebar with its two indented sub-switches, Radial
-     context menu, Startup. No network, storage, power or close-behavior card.
-  3. Visit Conversation: Display (show thinking + sub-row, transcript display +
-     sub-row, context usage, smooth streaming, inline visualizations) under one
+     macOS translucency), Sidebar with its nested count badge, Sidebar modules
+     and Startup. No network, storage, power or close-behavior card.
+  3. Visit Conversation: Display (show thinking + sub-row, two transcript layouts,
+     context usage, inline visualizations) under one
      visible caption saying presentation only, then Input & links (enter to
      send, paste threshold, link open destination).
   4. Visit Behavior: Session defaults (default mode, permission mode, command
-     shell), Execution (infinite retry, scheduled tasks), Computer use last.
+     shell), Sessions (Auto-archive after), Execution (infinite retry), Computer use last.
   5. Visit System: Network, Storage, Power, and on Windows/Linux Close
      behavior.
   6. Search the rail for `theme`, `主题`, `proxy`, `scheduled`, `paste`, and

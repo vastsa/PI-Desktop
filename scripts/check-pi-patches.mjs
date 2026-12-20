@@ -25,7 +25,7 @@ function parseArgs(argv) {
 }
 
 const root = parseArgs(process.argv.slice(2));
-const targetVersion = "1.8.0";
+const targetVersion = "1.10.0";
 const entries = [
   {
     name: "@earendil-works/pi-agent-core",
@@ -78,7 +78,7 @@ for (const entry of entries) {
   }
 }
 
-// pi-ai 1.8.0 ships the DeepSeek Flash mid-conversation system capability
+// pi-ai 1.10.0 ships the DeepSeek Flash mid-conversation system capability
 // itself; flash-transcript.test.ts asserts it against the installed catalog.
 const piAiPatch = readFileSync(join(root, entries[1].patch), "utf8");
 for (const declarationPath of [

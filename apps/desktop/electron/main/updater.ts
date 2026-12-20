@@ -26,6 +26,7 @@ import type { AppUpdater, UpdateInfo, ProgressInfo } from "electron-updater";
 import {
   formatChangelogNotes,
   IPC,
+  type UpdateChannel,
   type UpdatePreference,
   type UpdateState,
 } from "@pi-desktop/shared";
@@ -45,7 +46,9 @@ import {
 import {
   resolveDefaultUpdatePreference,
   resolveEffectiveUpdatePreference,
+  resolveStoredUpdateChannel,
   resolveStoredUpdatePreference,
+  resolveUpdateChannelPolicy,
   resolveUpdateMode as resolveUpdateModePolicy,
   supportsAutomaticUpdates,
   type WindowsDistribution,
@@ -83,6 +86,7 @@ export const MANUAL_CHECK_TIMEOUT_MS = 15_000;
 
 export type UpdaterSettings = {
   updatePreference?: unknown;
+  updateChannel?: unknown;
   lastNotifiedUpdateVersion?: unknown;
   updateDismissedVersion?: unknown;
 };
@@ -132,6 +136,11 @@ export class AppUpdaterController {
   private readonly manualReminderTracker = new ManualUpdateReminderTracker();
   private preference: UpdatePreference;
   private preferenceRevision = 0;
+  private channel: UpdateChannel;
+  /** Bumped on a channel switch so a late settings read cannot undo it. */
+  private channelRevision = 0;
+  /** Settles with the running check so a channel switch can wait for it. */
+  private checkInFlight: Promise<void> | null = null;
   private settingsReady: Promise<void> | null = null;
   private autoCheckStarted = false;
   private disposed = false;
@@ -214,6 +223,7 @@ export class AppUpdaterController {
       distribution,
     );
     this.preference = this.defaultPreference;
+    this.channel = "stable";
     this.automaticSupported = supportsAutomaticUpdates(
       platform,
       isPackaged,
@@ -265,6 +275,7 @@ export class AppUpdaterController {
       mode,
       preference: this.preference,
       defaultPreference: this.defaultPreference,
+      channel: this.channel,
       automaticSupported: this.automaticSupported,
       manualReminder: false,
       status: "idle",
@@ -283,6 +294,7 @@ export class AppUpdaterController {
   private ensureSettingsLoaded(): Promise<void> {
     if (this.settingsReady) return this.settingsReady;
     const preferenceRevision = this.preferenceRevision;
+    const channelRevision = this.channelRevision;
     this.settingsReady = (async () => {
       if (!this.readUpdateSettings) {
         this.applyPreference(this.preference, false);
@@ -316,6 +328,10 @@ export class AppUpdaterController {
         );
         if (preferenceRevision === this.preferenceRevision) {
           this.applyPreference(preference, false);
+        }
+        const channel = resolveStoredUpdateChannel(settings.updateChannel);
+        if (channelRevision === this.channelRevision) {
+          void this.applyChannel(channel, false);
         }
       } catch (error) {
         this.logger.app("updater", "warn", "update preferences unavailable", {
@@ -403,6 +419,89 @@ export class AppUpdaterController {
     if (preference !== "automatic" && preference !== "manual") return;
     this.preferenceRevision += 1;
     this.applyPreference(preference, true);
+  }
+
+  /**
+   * Sets the release channel. Resolves once the follow-up check settled, so a
+   * settings write and its tests can observe the discovery it produced.
+   */
+  setChannel(channel: UpdateChannel): Promise<void> {
+    if (channel !== "stable" && channel !== "beta") return Promise.resolve();
+    return this.applyChannel(channel, true);
+  }
+
+  private applyChannel(
+    channel: UpdateChannel,
+    checkImmediately: boolean,
+  ): Promise<void> {
+    const changed = channel !== this.channel;
+    const downloadInFlight = this.state.status === "downloading";
+    this.channel = channel;
+    this.applyChannelPolicy();
+    if (!changed) return Promise.resolve();
+    this.channelRevision += 1;
+    const patch: Partial<UpdateState> = { channel };
+    // A release discovered on the previous channel is not a discovery for this
+    // one. A running or staged download keeps its state (#2725); only a notice
+    // that never started downloading is dropped here.
+    if (this.state.status === "available") {
+      patch.status = "idle";
+      patch.availableVersion = undefined;
+      patch.releaseNotes = undefined;
+      patch.progressPercent = undefined;
+      patch.manualReminder = false;
+      patch.dismissed = false;
+    }
+    this.setState(patch);
+    if (!checkImmediately) return Promise.resolve();
+    return this.recheckAfterChannelChange(downloadInFlight);
+  }
+
+  /** Push the channel into electron-updater, including the downgrade reset. */
+  private applyChannelPolicy(): void {
+    const policy = resolveUpdateChannelPolicy(this.channel);
+    this.autoUpdater.allowPrerelease = policy.allowPrerelease;
+    this.autoUpdater.channel = policy.channel;
+    // electron-updater's channel setter forces allowDowngrade, and Host data
+    // does not migrate backwards: an older stable must never replace a newer
+    // prerelease install.
+    this.autoUpdater.allowDowngrade = false;
+  }
+
+  /**
+   * Re-discovers after a channel switch.
+   *
+   * electron-updater runs one check at a time, so a check started on the
+   * previous channel has to settle first: the download it started belongs to
+   * that channel and is cancelled. A download that was already running before
+   * the switch is left alone, and so is a staged installer — both apply from
+   * the next check instead.
+   */
+  private async recheckAfterChannelChange(
+    downloadInFlight: boolean,
+  ): Promise<void> {
+    if (downloadInFlight) return;
+    const inFlight = this.checkInFlight;
+    if (inFlight) await inFlight;
+    if (this.disposed) return;
+    if (this.state.status === "downloading") {
+      this.cancelAutomaticDownload();
+      this.setState({
+        status: this.state.availableVersion ? "available" : "idle",
+        progressPercent: undefined,
+      });
+    }
+    if (this.state.status === "available") {
+      this.setState({
+        status: "idle",
+        availableVersion: undefined,
+        releaseNotes: undefined,
+        progressPercent: undefined,
+        manualReminder: false,
+        dismissed: false,
+      });
+    }
+    await this.check().catch(() => undefined);
   }
 
   /**
@@ -497,12 +596,10 @@ export class AppUpdaterController {
     // Do not let cached updates download or install before Host preferences load.
     this.autoUpdater.autoDownload = false;
     this.autoUpdater.autoInstallOnAppQuit = false;
-    // electron-updater defaults allowPrerelease=true when the installed
-    // version has a prerelease component (e.g. 0.2.0-rc.6). That pins the
-    // GitHub provider to the same custom channel ("rc") and never offers a
-    // newer stable release such as 0.2.2. Always track GitHub's latest
-    // stable release so RC installs can graduate to stable.
-    this.autoUpdater.allowPrerelease = false;
+    // Channel configuration owns allowPrerelease, channel, and allowDowngrade:
+    // the beta channel has to offer prereleases, while the stable channel still
+    // tracks GitHub's latest published release so prerelease installs graduate.
+    this.applyChannelPolicy();
     // Only automatic mode may install on quit; manual mode never hands an
     // installer a no-install/portable directory.
     this.autoUpdater.logger = {
@@ -699,6 +796,14 @@ export class AppUpdaterController {
       // first-window path. The race only bounds *our* wait; electron-updater
       // may still finish later and emit available/up-to-date.
       const checkPromise = this.autoUpdater.checkForUpdates();
+      const tracked = checkPromise.then(
+        () => undefined,
+        () => undefined,
+      );
+      this.checkInFlight = tracked;
+      void tracked.then(() => {
+        if (this.checkInFlight === tracked) this.checkInFlight = null;
+      });
       void checkPromise.then(
         (result) => this.trackAutomaticDownload(result),
         () => undefined,

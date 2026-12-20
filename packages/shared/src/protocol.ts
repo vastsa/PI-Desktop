@@ -1,8 +1,8 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 37 as const;
+export const SCHEMA_VERSION = 40 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.25.0-beta.3";
+export const APP_VERSION = "0.25.1-beta.1";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -75,6 +75,9 @@ export const IPC = {
     storageMigrate: "pi-desktop/storage/migrate",
     storageClearCache: "pi-desktop/storage/clearCache",
     storageRemoveBackup: "pi-desktop/storage/removeBackup",
+    browserCookiesStatus: "pi-desktop/browserCookies/status",
+    browserCookiesImport: "pi-desktop/browserCookies/import",
+    browserCookiesClear: "pi-desktop/browserCookies/clear",
     appGetVersion: "pi-desktop/app/getVersion",
     appOpenFeedback: "pi-desktop/app/openFeedback",
     appHealth: "pi-desktop/app/health",
@@ -191,6 +194,7 @@ export const IPC = {
     /** Deterministic first-prompt title for a session that is still untitled. */
     sessionDeriveTitle: "pi-desktop/session/deriveTitle",
     sessionConfigure: "pi-desktop/session/configure",
+    sessionConfigureModel: "pi-desktop/session/configureModel",
     sessionImportScan: "pi-desktop/session/importScan",
     sessionImportRun: "pi-desktop/session/importRun",
     modelConfigImportScan: "pi-desktop/modelConfig/importScan",
@@ -213,7 +217,9 @@ export const IPC = {
     backgroundTasksList: "pi-desktop/backgroundTasks/list",
     backgroundTasksOutput: "pi-desktop/backgroundTasks/output",
     backgroundTasksStop: "pi-desktop/backgroundTasks/stop",
+    backgroundTasksStopSession: "pi-desktop/backgroundTasks/stopSession",
     backgroundTasksCancelContinuation: "pi-desktop/backgroundTasks/cancelContinuation",
+    subagentsList: "pi-desktop/subagents/list",
     configSyncConfigure: "pi-desktop/configSync/configure",
     configSyncTest: "pi-desktop/configSync/test",
     configSyncSyncNow: "pi-desktop/configSync/syncNow",
@@ -535,6 +541,8 @@ export const IPC = {
     configSyncChanged: "pi-desktop/configSync/event/changed",
     /** A chat-started background task started, exited, or was stopped. */
     backgroundTasksChanged: "pi-desktop/backgroundTasks/event/changed",
+    /** Live subagent registry state changed for a session. */
+    subagentsChanged: "pi-desktop/subagents/event/changed",
     /** What a running sync is doing, while it is still running. */
     configSyncProgress: "pi-desktop/configSync/event/progress",
     extensionsUiPrompt: "pi-desktop/extensions/event/uiPrompt",

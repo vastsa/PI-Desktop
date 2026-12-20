@@ -19,7 +19,14 @@ export type MessageUsageCost = {
   total: number;
 };
 
+export type ModelCall = {
+  durationMs: number;
+  firstTokenMs?: number;
+  stopReason?: "stop" | "length" | "toolUse" | "error" | "aborted" | "deferred";
+};
+
 export type UsageProvenance = {
+  modelCall?: ModelCall;
   /** Identifies one physical request, not a tool, artifact, or logical retry group. */
   operationId?: string;
   usageOrigin?: "pi" | "legacy";
@@ -68,6 +75,7 @@ export type SessionUsageCost = {
 };
 
 export { addUsage, contextOccupancyTokens, withUsageIdentity } from "../message-usage.js";
+export { summarizeModelCalls, summarizeMessageUsage, summarizeUsageRows } from "../model-statistics.js";
 
 export type MessageAttachment = {
   localReference?: string;

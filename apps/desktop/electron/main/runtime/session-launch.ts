@@ -1,6 +1,11 @@
+import { runtimeToolDefinitions } from "./tool-binding";
+import { createSessionModelResolver } from "./session-model-resolution";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { sessionSubagents } from "./mode-subagents";
+import { currentModeBundle, sessionSubagents } from "./mode-subagents";
+import { enabledModeSkillsOrNone } from "./mode-skills";
+import type { ModeCatalogService } from "./mode-catalog";
+import { legacyPtcResources } from "./legacy-ptc";
 import {
   capabilitiesFromModelConfig,
   clampThinkingLevel,
@@ -16,8 +21,10 @@ import {
 import {
   type CommandShellCatalog,
   GEN_UI_DIRECTORY_NAME,
+  acceptsCodemodePreference,
   imageGenerationBindings,
   isActiveInProject,
+  isAgentLikeMode,
   isCommandShellCatalog,
   isImageOnlyChatModel,
   JEV_API_KEY_SECRET_REF,
@@ -28,7 +35,6 @@ import {
   type ModelInfo,
   modelWireIdsEqual,
   normalizeMode,
-  type Risk,
   type SessionThinkingLevel,
   ErrorCodes as SharedErrorCodes,
   trustedExtensionAgentKeyFromProviderId,
@@ -68,13 +74,7 @@ export type SessionLaunchRuntimeDependencies = {
   vendorOAuth: VendorOAuth;
   modelsDevCatalog: ModelsDevCatalog;
   getWorkspacePath: () => string | null;
-  getModeBundle?: (mode: string) => Promise<ModeDefinition["bundle"]>;
-  /** The mode's private skills, advertised to the model under scoped ids. */
-  getModeSkills?: (mode: string) => Promise<Array<{
-    id: string;
-    name: string;
-    description?: string;
-  }>>;
+  getModeCatalog?: () => ModeCatalogService;
   pluginActiveInProject: (
     pluginId: string,
     projectPath: string | null | undefined,
@@ -104,8 +104,7 @@ export function createSessionLaunchRuntime({
   vendorOAuth,
   modelsDevCatalog,
   getWorkspacePath,
-  getModeBundle,
-  getModeSkills,
+  getModeCatalog,
   pluginActiveInProject,
   bindingForModel,
   effectiveSubagentModelConfig,
@@ -358,6 +357,9 @@ export function createSessionLaunchRuntime({
     }
   }
 
+  const resolveSessionModel = createSessionModelResolver({ runtimeState, modelsDevCatalog, vendorOAuth,
+    bindingForModel, normalizeThinkingLevel, discoveredContextWindow });
+
   async function resolveAgentRuntimeLaunch(
     sessionId: string,
     session: any,
@@ -378,136 +380,8 @@ export function createSessionLaunchRuntime({
     const commandShell = remoteWorkspace
       ? await remoteBoot!.workspaceCommandShell(remoteWorkspace.hostKey)
       : (await resolveEffectiveCommandShell()).effective!;
-    const providers = await runtimeState.host!.call<{ providers: RuntimeProvider[] }>(
-      "providers.list",
-      { includeDisabled: false },
-    );
-    for (const row of providers.providers) modelsDevCatalog.configureAccount(row);
-    const requestedProviderId = overrides.providerId ?? session.providerId;
-    const extensionAgentKey = requestedProviderId
-      ? trustedExtensionAgentKeyFromProviderId(requestedProviderId)
-      : undefined;
-    const provider: RuntimeProvider = extensionAgentKey
-      ? {
-          id: requestedProviderId!,
-          name: "Plugin agent",
-          modelId: overrides.modelId ?? session.modelId,
-          authKind: "none",
-          extensionAgentKey,
-        }
-      : requestedProviderId
-        ? providers.providers.find((item) => item.id === requestedProviderId && item.enabled !== false)!
-        :
-        providers.providers.find((item) => item.id === settings.defaultProviderId) ||
-        providers.providers.find(
-          (item) => item.hasSecret || item.hasOauth || item.authKind === "none",
-        ) ||
-        providers.providers[0];
-    if (!provider) {
-      throw Object.assign(new Error("No provider configured"), {
-        errorCode: ErrorCodes.MODEL_NOT_CONFIGURED,
-      });
-    }
-    modelsDevCatalog.configureAccount(provider);
-    // Plugin-owned agents resolve credentials and transport inside the trusted
-    // extension; the host never reads or injects a secret for them.
-    const isExtensionAgent = Boolean(extensionAgentKey);
-    const isVendorAccount = !isExtensionAgent && provider.authKind === OAUTH_AUTH_KIND;
-    const secret = isExtensionAgent || isVendorAccount
-      ? { value: undefined }
-      : await runtimeState.host!.call<{ value?: string }>("providers.getSecret", {
-          id: provider.id,
-        });
-    if (!secret.value && !isExtensionAgent && !isVendorAccount && provider.authKind !== "none") {
-      throw Object.assign(new Error("Provider API key missing"), {
-        errorCode: ErrorCodes.PROVIDER_SECRET_MISSING,
-      });
-    }
-    const modelId = isExtensionAgent
-      ? overrides.modelId ?? session.modelId
-      : (provider.id === requestedProviderId
-        ? overrides.modelId ?? session.modelId
-        : undefined) ||
-      (provider.id === settings.defaultProviderId
-        ? settings.defaultModelId
-        : undefined) ||
-      provider.models?.[0]?.id ||
-      provider.defaultModelId;
-    if (!modelId) {
-      throw Object.assign(new Error("No model selected for provider"), {
-        errorCode: ErrorCodes.MODEL_NOT_CONFIGURED,
-      });
-    }
-    // The authenticated collection owns a vendor account's available model IDs
-    // and wire endpoint. models.dev owns metadata; one account can span multiple
-    // wire APIs and gateway catalogs.
-    const vendorBinding = isVendorAccount
-      ? await vendorOAuth
-          .bindingFor(provider.id, modelId)
-          .catch(() => undefined)
-      : undefined;
-    if (isVendorAccount && !vendorBinding) {
-      throw Object.assign(
-        new Error(`Vendor account does not offer model "${modelId}"`),
-        { errorCode: ErrorCodes.MODEL_NOT_CONFIGURED },
-      );
-    }
-    const storedModel = bindingForModel(provider, modelId);
-    const apiStyle = vendorBinding?.apiStyle ?? provider.apiStyle;
-    const baseUrl = vendorBinding?.baseUrl ?? provider.baseUrl;
-    const catalogModelConfig = vendorBinding?.modelConfig ??
-      catalogModelConfigFor(modelsDevCatalog, {
-        providerId: provider.id,
-        vendorKey: provider.vendorKey,
-        baseUrl,
-        apiStyle,
-        modelId,
-      });
-    // The stored binding owns the model's effective capabilities: an explicit
-    // supportsImages/supportsDocuments pin must reach the send path even when
-    // the catalog row (or a catalog miss on a custom provider) disagrees, and
-    // the alias/id spelling a custom endpoint serves must not pick a catalog
-    // row that would undo it (#2120). The subagent path and enrichProvider
-    // already apply the binding; the main session was the one path that
-    // dropped it. Without a stored binding the catalog answer stands.
-    const boundModelConfig = storedModel
-      ? modelConfigWithBinding(catalogModelConfig, storedModel)
-      : catalogModelConfig;
-    // The saved endpoint can serve a different window from the published model.
-    // Follow its discovered value for catalog-owned bindings, like the inspector.
-    const discoveredWindow = !isVendorAccount && storedModel?.contextWindowSource === "catalog"
-      ? await discoveredContextWindow(provider, modelId)
-      : undefined;
-    const modelConfig = discoveredWindow === undefined ? boundModelConfig : {
-      ...boundModelConfig,
-      contextWindow: discoveredWindow,
-      catalogContextWindow: discoveredWindow,
-      limit: { ...boundModelConfig.limit, context: discoveredWindow },
-    };
-    // Only a pure image-generation endpoint is rejected: a model the user
-    // marked for image generation that also supports conversation keeps its
-    // chat eligibility (#2253). The catalog row (or a catalog miss on a custom
-    // provider) owns the modalities answer; an unknown custom model stays
-    // chat-eligible.
-    if (isImageOnlyChatModel(
-      imageGenerationBindings(settings.imageGenerationModels, settings.imageGeneration),
-      provider.id,
-      modelId,
-      modelConfig,
-    )) {
-      throw Object.assign(new Error("The image model cannot be used for conversation; select a chat model"), {
-        errorCode: ErrorCodes.MODEL_NOT_CONFIGURED,
-      });
-    }
-    const thinkingCapabilities = capabilitiesFromModelConfig(modelConfig);
-    const thinkingLevel = clampThinkingLevel(
-      thinkingCapabilities,
-      normalizeThinkingLevel(
-        overrides.thinkingLevel ??
-          (provider.id === requestedProviderId ? session.thinkingLevel : undefined) ??
-          storedModel?.defaultThinkingLevel,
-      ),
-    );
+    const { provider, providers, secret, modelId, baseUrl, apiStyle, storedModel, modelConfig, thinkingCapabilities, thinkingLevel } =
+      await resolveSessionModel(sessionId, session, settings, overrides);
     const projectPath =
       typeof session.projectPath === "string" && session.projectPath.trim()
         ? session.projectPath.trim()
@@ -610,7 +484,9 @@ export function createSessionLaunchRuntime({
     // mode prefix, so a same-named global or plugin skill stays a different
     // entry and a disabled or moved document is simply absent (issue #2544 §3).
     const mode = normalizeMode(overrides.mode ?? session.mode ?? settings.defaultMode ?? "agent");
-    const modeSkillEntries = await getModeSkills?.(mode).catch(() => []) ?? [];
+    const catalog = getModeCatalog?.();
+    const legacy = await legacyPtcResources(runtimeState.host, catalog, mode, sessionId);
+    const modeSkillEntries = await enabledModeSkillsOrNone(legacy ? legacy.skills : catalog, mode);
     const pluginSkills = [
       ...builtinSkills({
         workspacePath: projectPath,
@@ -638,20 +514,22 @@ export function createSessionLaunchRuntime({
     // pinned model is resolved here because credentials and the models.dev catalog
     // live on this side. The user's own definitions (D202) are scope-filtered like the
     // skills above; a delegate the model can see is one it will try to call.
-    const bundle = await getModeBundle?.(mode);
+    const bundle = legacy ? legacy.bundle : catalog && await currentModeBundle(catalog, mode);
     const catalogFor = (policy: ModeDefinition["bundle"], root: string | undefined, id: string) =>
       sessionSubagents(policy, async () => loadSubagentDefinitions(root, {
         userDocuments: await activeUserSubagentDocuments(root),
         disabledBuiltins: await disabledBuiltinSubagents(),
       }), id);
     const subagentCatalog = await catalogFor(bundle, projectPath, mode);
-    if (getModeBundle) {
+    if (catalog) {
       runtimeState.sidecar?.setRoleValidator(async (sessionId, expectedMode, role) => {
         const detail = await runtimeState.host?.call<{ session?: { mode?: string; projectPath?: string } }>(
           "session.get", { id: sessionId, messageLimit: 1 },
         );
         if (!detail?.session || normalizeMode(detail.session.mode) !== expectedMode) return false;
-        const current = await catalogFor(await getModeBundle(expectedMode), detail.session.projectPath, expectedMode);
+        const saved = await legacyPtcResources(runtimeState.host, catalog, expectedMode, sessionId);
+        const policy = saved ? saved.bundle : await currentModeBundle(catalog, expectedMode);
+        const current = await catalogFor(policy, detail.session.projectPath, expectedMode);
         return current.definitions.some(candidate => isDeepStrictEqual(candidate, role));
       });
     }
@@ -793,8 +671,9 @@ export function createSessionLaunchRuntime({
             : [],
         ),
     );
+    const codemodeEnabled = !legacy && (mode === "ptc" || (acceptsCodemodePreference(mode) && settings.codemodeEnabled === true));
     let jevApiKey: string | undefined;
-    if (mode === "agent" && settings.jevEnabled === true) {
+    if (!legacy && isAgentLikeMode(mode) && settings.jevEnabled === true) {
       try {
         const saved = await runtimeState.host!.call<{ value?: string | null }>(
           "secrets.getForRuntime",
@@ -821,20 +700,17 @@ export function createSessionLaunchRuntime({
         ...(overrides.turnId ? { turnId: overrides.turnId } : {}),
         thinkingLevel,
         infiniteProviderRetry: settings.infiniteProviderRetry === true,
-        backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled === true && mode === "agent",
+        backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled !== false && mode === "agent",
         // The session `/fast` switch only reaches a model the user allowed it
         // for in model settings (ADR 0334).
         fastMode: session.fastMode === true && storedModel?.fastModeAllowed === true,
         ...(jevApiKey ? { jevApiKey } : {}),
         // A disabled feature is absent from the prompt rather than advertised
         // and refused on every call (ADR 0342 §13).
-        ...(mode === "agent" && settings.computerUse?.enabled === true
+        ...(!legacy && isAgentLikeMode(mode) && settings.computerUse?.enabled === true
           ? { computerUseEnabled: true }
           : {}),
-        // Codemode is opt-in and Agent-only (ADR codemode-sandbox-boundary).
-        ...(mode === "agent" && settings.codemodeEnabled === true
-          ? { codemodeEnabled: true }
-          : {}),
+        ...(codemodeEnabled ? { codemodeEnabled } : {}),
         commandShell,
         scratchDir: join(dataDir, "scratch", sessionId),
         // Remote-host tools write on that host; Main can only serve local files.
@@ -867,41 +743,21 @@ export function createSessionLaunchRuntime({
           supportedThinkingLevels: [...thinkingCapabilities.supportedThinkingLevels],
           ...(modelConfig ? { modelConfig } : {}),
         },
-        pluginTools: [
-          ...plugins
-            .getTools()
-            .filter((tool) => pluginActiveInProject(tool.pluginId, projectPath))
-            .map((tool) => ({
-              name: tool.fullName,
-              description: tool.description,
-              parameters: tool.schema ?? { type: "object", properties: {} },
-              ...(tool.risk === "low" || tool.risk === "medium" || tool.risk === "high"
-                ? { risk: tool.risk as Risk }
-                : {}),
-              // Plan-safe action list is forwarded to host-core so it can
-              // admit the tool in Plan/Goal modes (ADR 0211).
-              ...(tool.planSafeActions && tool.planSafeActions.length > 0
-                ? { planSafeActions: tool.planSafeActions }
-                : {}),
-            })),
-          ...userMcpTools.map((tool) => ({
-            name: tool.fullName,
-            mcpServerId: tool.serverId,
-            description: tool.description,
-            parameters: tool.schema ?? { type: "object", properties: {} },
-          })),
-        ],
+        pluginTools: runtimeToolDefinitions(
+          plugins.getTools().filter(tool => pluginActiveInProject(tool.pluginId, projectPath)),
+          userMcpTools, projectPath, codemodeEnabled || mode === "ptc",
+        ),
         // Plugin skills (D174): only the catalog crosses to the sidecar; the
         // document body is fetched on demand through the local `Skill` tool.
         pluginSkills,
-        // Trusted extensions enabled for this project (spec 16 §3.2). The set
-        // is part of the runtime match, so a toggle retires the runtime.
+        contextStrategy: settings.contextStrategy,
         trustedExtensions: plugins
           .getAgentExtensions()
           .filter((extension) => pluginActiveInProject(extension.pluginId, projectPath))
           .map((extension) => ({
-            id: extension.id,
-            entry: extension.entry,
+            id: extension.id, entry: extension.entry, pluginId: extension.pluginId,
+            pluginRuntimeId: plugins.getLoaded(extension.pluginId)?.runtimeId,
+            contextStrategies: plugins.getLoaded(extension.pluginId)?.manifest.contributes?.contextStrategies,
             label: extension.pluginName,
             source: "plugin" as const,
             root: extension.root,
@@ -923,5 +779,6 @@ export function createSessionLaunchRuntime({
     loadUserSkillBody,
     resolveEffectiveCommandShell,
     resolveAgentRuntimeLaunch,
+    resolveSessionModel,
   };
 }

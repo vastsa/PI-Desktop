@@ -230,6 +230,10 @@
           },
           {
             "type": "string",
+            "const": "ptc"
+          },
+          {
+            "type": "string",
             "const": "plan"
           },
           {
@@ -725,6 +729,10 @@
               {
                 "type": "string",
                 "const": "agent"
+              },
+              {
+                "type": "string",
+                "const": "ptc"
               },
               {
                 "type": "string",

@@ -10,6 +10,7 @@ import { cachedActivitySummary } from "../../../lib/transcript-activity-summary"
 import { IconChevronRight, IconSparkles } from "../../../components/icons";
 import { DisclosureCollapseRail } from "./shared";
 import { DisclosureScope, type useAutomaticDisclosure } from "./disclosure";
+import { FoldedScriptEffects } from "./ScriptActivityRow";
 
 /** Keep the body identity stable when a singleton grows into a group. */
 export function ProcessActivityGroup({
@@ -67,6 +68,7 @@ export function ProcessActivityGroup({
             </>
           ) : null}
           {active ? <span className="tool-activity-count">{t("chat.running")}</span> : null}
+          {!open && <FoldedScriptEffects items={items} />}
           <span className="tool-activity-caret" aria-hidden><IconChevronRight size={12} /></span>
         </button>
       ) : null}

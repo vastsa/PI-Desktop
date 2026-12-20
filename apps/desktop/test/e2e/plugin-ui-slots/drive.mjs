@@ -2,6 +2,7 @@
 // control plane, and every assertion reads the renderer DOM the host slots
 // draw into, by the lab's `data-lab="<slot>[:<side>]"` markers.
 import { driveComposerDraft } from "./composer-draft.mjs";
+import { driveDemand } from "./drive-demand.mjs";
 import { PROBE_TOOL } from "./stub-model.mjs";
 
 const LAB = "lab.ui-slots";
@@ -504,9 +505,10 @@ export async function drive({ control, renderer, check, project }) {
       if (!card) return null;
       const state = window.__labE2E.layers();
       const button = card.querySelector(".permission-card-actions button");
+      if (!button) return null;
       const box = button.getBoundingClientRect();
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-      return { ...state, cardReachable: Boolean(hit && button.contains(hit)) };
+      return hit && button.contains(hit) ? { ...state, cardReachable: true } : null;
     },
     null,
     "the permission card",
@@ -573,6 +575,7 @@ export async function drive({ control, renderer, check, project }) {
     30_000,
   );
   check("re-enabling loads the lab again with fresh samples", reloaded.includes("toolCard") && reloaded.includes("blockRenderer"), reloaded.join(","));
+  await driveDemand({ renderer, control, check, project, sessionId });
   return { sessionId };
 }
 

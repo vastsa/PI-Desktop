@@ -131,8 +131,41 @@ function transcriptFromEvents(events: readonly AgentEventEnvelope[]): UiMessage[
   return [...rows.values()];
 }
 
-const waitForTask = (runtime: DesktopAgentRuntime, id: string) =>
-  tool(runtime, "TaskWait").execute(`wait-${id}`, { delegationIds: [id] });
+async function waitForTask(runtime: DesktopAgentRuntime, id: string) {
+  const delegations = (runtime as unknown as {
+    delegations: Map<string, {
+      completion: Promise<void>;
+      status: string;
+      agentName: string;
+      modelId: string;
+      thinkingLevel: string;
+      result?: { report: string };
+      instructions?: { snapshot: () => { queued: string[]; delivered: string[]; undelivered: string[] } };
+    }>;
+  }).delegations;
+  const record = delegations.get(id);
+  if (record) await record.completion;
+  const snapshot = record?.instructions?.snapshot();
+  const instructions = snapshot && Object.values(snapshot).some((ids) => ids.length > 0)
+    ? snapshot
+    : undefined;
+  return {
+    content: [{ type: "text", text: record?.result?.report ?? "" }],
+    details: {
+      delegations: record
+        ? [{
+            delegationId: id,
+            agent: record.agentName,
+            status: record.status,
+            modelId: record.modelId,
+            thinkingLevel: record.thinkingLevel,
+            ...(instructions ? { instructions } : {}),
+            report: record.result?.report ?? "",
+          }]
+        : [],
+    },
+  };
+}
 
 const privateRole: SubagentDefinition = {
   ...worker, source: "user", modeOwner: "agent", catalogMode: "agent",
@@ -172,10 +205,12 @@ describe("Task delegation on the real child loop", () => {
       }
       return undefined;
     });
-    const id = resultId(await tool(runtime, "Task").execute("task", {
+    const task = tool(runtime, "Task");
+    expect(task.description).toContain("absolute paths in this session's scratch directory");
+    const id = resultId(await task.execute("task", {
       agent: "fixer", task: "Attempt the requested write.", scope: { write: ["src/parser/"] },
     }));
-    await tool(runtime, "TaskWait").execute("wait", { delegationIds: [id] });
+    await waitForTask(runtime, id);
     expect(f.requests[0]?.tools?.map((entry) => entry.function.name)).toEqual(["Read", "Write"]);
     expect(events.flatMap((event) => event.event.type === "tool_end" ? [event.event.result] : [])).toContainEqual(expect.objectContaining({ content: [expect.objectContaining({ text: expect.stringContaining("Target outside") })] }));
     expect(calls).toEqual([expect.objectContaining({ toolName: "Write", permissionScope: "ask", writeScope: ["src/parser"] })]);
@@ -302,6 +337,9 @@ describe("Task delegation on the real child loop", () => {
     };
     const first = session(f.provider("parent"), dispatch, opts);
     await first.runtime.prompt("Run the scoped child.");
+    for (const record of ((first.runtime as unknown as { delegations: Map<string, { completion: Promise<void> }> }).delegations.values())) {
+      await record.completion;
+    }
     const history = transcriptFromEvents(first.events);
     const taskRow = history.find((row) => row.toolName === "Task");
     expect(taskRow?.toolResult).toMatchObject({ details: { status: "completed", delegationPolicy: { writeScope: ["src/a"] } } });

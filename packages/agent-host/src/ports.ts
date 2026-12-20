@@ -1,4 +1,5 @@
 import type {
+  BuiltinMode,
   AgentPromptAttachment,
   AskToolResolution,
   VoiceOrigin,
@@ -41,7 +42,15 @@ export const TRUSTED_MODE_ORIGIN: unique symbol = Symbol("pi-desktop.modeOrigin"
 export type TrustedModeOrigin = "host" | "approval";
 /** Main-only identity: serialized input cannot request an automatic turn. */
 export const TRUSTED_BACKGROUND_CONTINUATION: unique symbol = Symbol("pi-desktop.backgroundContinuation");
-export type TrustedBackgroundContinuation = { id: string; host: object };
+export type TrustedBackgroundContinuation =
+  | { kind?: "bash"; id: string; ids?: string[]; host: object }
+  | {
+      kind: "subagent";
+      id: string;
+      ids: string[];
+      deliveries: import("@pi-desktop/shared").SubagentDeliveryItem[];
+      host: object;
+    };
 
 export type TurnStartRequest = {
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
@@ -144,7 +153,7 @@ export type SessionSummary = {
   workspaceLabel?: string;
   /** Private session-root identity used only for final local admission checks. */
   workspaceIdentity?: string | null;
-  mode: "agent" | "plan" | "goal";
+  mode: BuiltinMode;
   permissionMode: RacpPermissionMode;
   planningState?: RacpPlanningState;
   createdAt: string;

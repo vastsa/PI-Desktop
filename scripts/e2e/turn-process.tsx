@@ -186,7 +186,7 @@ export async function turnProcessProbe() {
   const contiguous = [read, grep, bash1, bash2, edit, answer];
 
   try {
-    setSettings({ smoothStreaming: false, showThinking: false });
+    setSettings({ showThinking: false });
     const progress = "Checking references.";
     const markdown = "**Ready.**";
     const marked = { type: "text" as const, length: progress.length,
@@ -592,7 +592,7 @@ export async function turnProcessProbe() {
         excerptTimers.clear();
         flushSync(() => callbacks.forEach((callback) => callback()));
       };
-      setSettings({ transcriptDisplayMode: "flat" });
+      setSettings();
       const painted = () => excerpt()?.textContent ?? "";
       const paintedChars = () => Array.from(painted()).length;
       const opening = "想".repeat(23) + "🙂";
@@ -651,7 +651,7 @@ export async function turnProcessProbe() {
         (excerpt()?.scrollWidth ?? 1) <= (excerpt()?.clientWidth ?? 0) + 1,
         "a narrower column refits the excerpt to fewer characters");
 
-      setSettings({ transcriptDisplayMode: "flat", showThinking: false });
+      setSettings({ showThinking: false });
       const indicator = liveRow.querySelector<HTMLElement>("[role=status]");
       click(indicator);
       check(earlierRow.hidden && visible(indicator) && visible(row("excerpt-read")) &&
@@ -681,7 +681,9 @@ export async function turnProcessProbe() {
       thinking(replacement + "最终结果", false);
       check(excerptTimers.size === 0 && liveRow.hidden && earlierRow.hidden && visible(row("excerpt-read")),
         "settling cancels a pending commit and keeps the tool visible with thinking off");
-      setSettings({ transcriptDisplayMode: "flat" });
+      setSettings();
+      const settledGroup = liveRow.closest(".process-activity-group")?.querySelector<HTMLElement>(".tool-activity-header");
+      if (settledGroup?.getAttribute("aria-expanded") === "false") click(settledGroup);
       const settledHeader = liveRow.querySelector<HTMLButtonElement>(".tool-row-header");
       check(visible(settledHeader) && painted().endsWith("最终结果") &&
         Array.from(painted()).length <= replacement.length + 5 &&
@@ -850,16 +852,6 @@ export async function turnProcessProbe() {
       "toggling command folding back restores standalone rows without a remount",
     );
 
-    // Flat keeps the outer process but suppresses nested activity groups and
-    // standalone run wrappers.
-    setSettings({ transcriptDisplayMode: "flat" });
-    render(contiguous, false, null, "flat-mode");
-    check(
-      container.querySelector(".turn-process") !== null &&
-        container.querySelectorAll(".process-activity-group").length === 0 &&
-        container.querySelectorAll(".turn-run-row").length === 0,
-      "flat mode renders one outer process with no nested activity groups",
-    );
     setSettings();
 
     // The active tail may be wrapped in a merged off-mode part; the merged group
@@ -979,23 +971,6 @@ export async function turnProcessProbe() {
       largeGroupHeader?.getAttribute("aria-expanded") === "false",
       "a settled group folds whatever its size",
     );
-    // The switch is the only tier: turning auto-collapse off opens every settled
-    // group, including a five-row one.
-    setSettings({ autoCollapseSettledGroups: false });
-    render(
-      [...largeGroup, thinkingAnswer],
-      false,
-      null,
-      "large-completed-activity-group-open",
-    );
-    click(processHeaders()[0] ?? null);
-    const openedLargeGroupHeader = row("large-group-0")?.closest<HTMLElement>(
-      ".process-activity-group.grouped",
-    )?.querySelector<HTMLElement>(".tool-activity-header");
-    check(
-      openedLargeGroupHeader?.getAttribute("aria-expanded") === "true",
-      "turning auto-collapse off leaves settled groups open",
-    );
     setSettings();
 
     // The header reports the turn's outcome, never the item it is working on.
@@ -1055,11 +1030,11 @@ export async function turnProcessProbe() {
       container.querySelectorAll<HTMLElement>('[role="radiogroup"] button'),
     );
     check(
-      modeButtons.length === 3 &&
-        modeButtons[1]?.getAttribute("aria-checked") === "true",
-      "the transcript-display row exposes flat, command-first and fully-folded with command-first selected",
+      modeButtons.length === 2 &&
+        modeButtons[0]?.getAttribute("aria-checked") === "true",
+      "the transcript-display row exposes command-first and fully-folded with command-first selected",
     );
-    click(modeButtons[2] ?? null);
+    click(modeButtons[1] ?? null);
     check(
       modeSaved?.transcriptDisplayMode === "fully-folded",
       "the transcript-display row saves the selected mode",

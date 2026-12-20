@@ -5,6 +5,8 @@
 - Amends: ADR 0049 (decision 1, the preflight guard), D203 / ADR 0064 (the
   summary family only)
 - Amended by: ADR 0302 (an oversized prompt is summarized in chunks)
+- Amended by: [Global context strategies](global-context-strategies.md). Retry
+  and sizing remain; the fallback below applies only to historical records.
 - Related: issue #543 · PR #554 (superseded) ·
   [03-runtime/02-agent-runtime](../spec/03-runtime/02-agent-runtime.md) ·
   E2E-084

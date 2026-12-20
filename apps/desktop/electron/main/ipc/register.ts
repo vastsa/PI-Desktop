@@ -1,3 +1,4 @@
+import { registerSessionModelIpc } from "./session-model-ipc";
 import { join } from "node:path";
 import { dialog, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
 import { err, ErrorCodes, IPC, ok, type LifecycleDialogChoice, type ModelInfo, type Result } from "@pi-desktop/shared";
@@ -23,13 +24,14 @@ import { registerComputerIpc } from "./computer-ipc";
 import { registerJevIpc } from "./jev-ipc";
 import { registerModesIpc } from "./modes-ipc";
 import type { ModeServices } from "../runtime/mode-services";
-import { enabledModeSkills } from "../runtime/mode-skills";
+import { createModeSkillRuntime } from "../runtime/mode-skills";
 import { registerProviderIpc } from "./provider-ipc";
 import { registerScheduledIpc } from "./scheduled-ipc";
 import { registerSessionIpc } from "./session-ipc";
 import { registerSettingsIpc } from "./settings-ipc";
 import { registerSidebarCollaborationIpc } from "./sidebar-collaboration-ipc";
 import { registerStorageIpc } from "../storage/ipc";
+import { registerBrowserCookiesIpc } from "../browser-cookies/ipc";
 import { registerConfigSyncIpc } from "./config-sync-ipc";
 import { registerBackgroundTasksIpc } from "./background-tasks-ipc";
 import { registerGoalsIpc } from "./goals-ipc";
@@ -286,6 +288,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     updater,
   });
   registerStorageIpc({ registrar, getMainWindow, restart: dependencies.restartForStorage });
+  registerBrowserCookiesIpc({ registrar, getHost });
   registerNotificationIpc({
     registrar,
     getHost,
@@ -298,6 +301,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sendToRenderer,
   });
   registerSidebarCollaborationIpc(registrar, getHost);
+  registerSessionModelIpc({ registrar, getHost, getSidecar, activeTurns, acquireSessionOperation,
+    enrichSession, plugins, isTurnDispatchable, approvedExecutionIdsBySession,
+    getTurnFinalization: dependencies.getTurnFinalization, resolveSessionModel: dependencies.resolveSessionModel });
   registerSessionIpc({
     registrar,
     getHost,
@@ -318,6 +324,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     onSessionDeleted: (sessionId) => {
       pluginViews.closeContext({ sessionId });
       getAgentHostBridge()?.agentHost.forgetSession(sessionId);
+      dependencies.continuationCircuitBreaker?.reset(sessionId);
     },
   });
   registerSettingsIpc({
@@ -337,6 +344,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     applyKeepAwakeWhileRunning,
     applyForegroundCacheWarming,
     applyUpdatePreference: (preference) => updater.setPreference(preference),
+    applyUpdateChannel: (channel) => void updater.setChannel(channel),
     resolveEffectiveCommandShell,
     liveCallService,
   });
@@ -349,9 +357,12 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registrar,
     getHost,
   });
-  // The session's durable goal (issue #1995): five pass-through channels; the
-  // Host owns every rule and its `goals.changed` push keeps the bar current.
-  registerGoalsIpc({ registrar, getHost });
+  // The Host returns the authoritative continuation decision after Goal resume.
+  registerGoalsIpc({
+    registrar,
+    getHost,
+    continueRun: (sessionId) => dependencies.modeServices.runs.continueResumedGoal(sessionId),
+  });
   const invalidateCacheWarming = async () => {
     await getSidecar()?.call("agent.invalidateCacheWarming", { all: true }).catch(() => undefined);
   };
@@ -399,7 +410,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     optionalWorkspaceRoot,
     activeUserSkills,
     disabledBuiltinSkills: runtimeDisabledBuiltinSkills,
-    modeSkills: (mode) => enabledModeSkills(dependencies.modeServices.catalog, mode).catch(() => []),
+    modeSkills: createModeSkillRuntime({ catalog: dependencies.modeServices.catalog, getHost }).catalog,
     pluginActiveInProject,
     loadComposerTemplatesCached,
   });
@@ -507,6 +518,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     composerCommandService,
     loadComposerTemplatesCached,
     modeRuns: dependencies.modeServices.runs,
+    continuationCircuitBreaker: dependencies.continuationCircuitBreaker,
+    onBackgroundWorkDrained: dependencies.onBackgroundWorkDrained,
   });
 
   registerPluginIpc({

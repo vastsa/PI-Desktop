@@ -409,6 +409,10 @@ function buildApi() {
               description: tool.description,
               risk: tool.risk,
               schema: tool.schema,
+              // The broker validates this list against the schema action
+              // enum (ADR 0211); dropping it here hides every declared
+              // plan-safe action from Plan and Goal.
+              planSafeActions: tool.planSafeActions,
             },
           ]);
         } catch (error) {
@@ -642,6 +646,9 @@ async function handleInit(message) {
 
 // Even a hook that ignores a host timeout cannot accumulate unbounded calls.
 let pendingCardHooks = 0;
+let unsettledCardHooks = 0;
+const MAX_PENDING_CARD_HOOKS = 16;
+const MAX_UNSETTLED_CARD_HOOKS = 64;
 
 async function handleParentCall(method, payload, invocationId, callId) {
   switch (method) {
@@ -649,15 +656,67 @@ async function handleParentCall(method, payload, invocationId, callId) {
     case "contextCards.action": {
       const items = method === "contextCards.items";
       const handler = items ? pluginModule?.onContextCardItems : pluginModule?.onContextCardAction;
-      if (typeof handler !== "function" || pendingCardHooks >= 16) throw new Error("Context card hook unavailable");
+      if (
+        typeof handler !== "function" ||
+        pendingCardHooks >= MAX_PENDING_CARD_HOOKS ||
+        unsettledCardHooks >= MAX_UNSETTLED_CARD_HOOKS
+      ) {
+        throw new Error("Context card hook unavailable");
+      }
       pendingCardHooks++;
+      unsettledCardHooks++;
+      let releasedPending = false;
+      const releasePending = () => {
+        if (releasedPending) return;
+        releasedPending = true;
+        pendingCardHooks = Math.max(0, pendingCardHooks - 1);
+      };
+      let releasedUnsettled = false;
+      const releaseUnsettled = () => {
+        if (releasedUnsettled) return;
+        releasedUnsettled = true;
+        unsettledCardHooks = Math.max(0, unsettledCardHooks - 1);
+      };
+      let controller;
+      if (items && typeof callId === "string" && callId && !parentCallControllers.has(callId)) {
+        controller = new AbortController();
+        parentCallControllers.set(callId, controller);
+      }
       try {
-        const answer = await handler(payload);
+        const runHandler = () =>
+          Promise.resolve()
+            .then(() => (controller ? handler(payload, { signal: controller.signal }) : handler(payload)))
+            .finally(releaseUnsettled);
+        const answer = controller
+          ? await new Promise((resolve, reject) => {
+              const onAbort = () => {
+                releasePending();
+                reject(controller.signal.reason ?? toolAbortedError("Context card hook cancelled"));
+              };
+              if (controller.signal.aborted) {
+                onAbort();
+                return;
+              }
+              controller.signal.addEventListener("abort", onAbort, { once: true });
+              runHandler().then(
+                (value) => {
+                  controller.signal.removeEventListener("abort", onAbort);
+                  resolve(value);
+                },
+                (err) => {
+                  controller.signal.removeEventListener("abort", onAbort);
+                  reject(err);
+                },
+              );
+            })
+          : await runHandler();
         return items ? parseContextCardItems(answer) : null;
-      } catch {
+      } catch (error) {
+        if (controller?.signal.aborted) throw error;
         throw new Error("Context card hook failed");
       } finally {
-        pendingCardHooks--;
+        if (controller) parentCallControllers.delete(callId);
+        releasePending();
       }
     }
     case "panel.invoke": {

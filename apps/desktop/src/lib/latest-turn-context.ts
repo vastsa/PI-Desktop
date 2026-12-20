@@ -56,7 +56,8 @@ export function latestTurnContextInspector(
     if (compaction && message.id === compaction.throughMessageId) {
       usagePredatesCompaction = true;
     }
-    if (!message.parentToolCallId && message.usage) {
+    if (message.role === "assistant" && message.status !== "streaming" && message.usage &&
+        !message.parentToolCallId && !message.nestedParentToolCallId) {
       latestUsageMessage = message;
       break;
     }

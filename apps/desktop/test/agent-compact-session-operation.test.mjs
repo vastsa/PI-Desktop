@@ -68,6 +68,9 @@ function buildHarness({ hostCall, sidecarCall }) {
     "../composer-mcp": { expandMcpInvocation: () => null },
     "../runtime/mode-runs": { modeContinuationOrigin: () => undefined },
     "../runtime/mode-sidecar-definition": load("../electron/main/runtime/mode-sidecar-definition.ts", {}),
+    "../runtime/background-stop": {
+      stopBackgroundWorkForTranscriptRewrite: async () => ({ ok: true }),
+    },
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,
       backgroundCompletionMessage: () => assert.fail("compaction must not deliver a background result"),

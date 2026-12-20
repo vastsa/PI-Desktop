@@ -473,9 +473,9 @@ no empty assistant message.
 Decision D193 and D446 (ADR 0239 amendment); see E2E-146 and
 E2E-SESSION-completion-notice-allows-silence.
 
-### 5e.1. Progress-only recovery for approved Plan/Goal execution
+### 5e.1. Progress-only recovery for approved Plan and legacy Goal execution
 
-An approved Plan or Goal can still stop after a visible progress update when
+An approved Plan or legacy Goal can still stop after a visible progress update when
 the model puts its narration in a text-only assistant message and emits the
 tool call in a later message. Ordinary Agent prompts do not use this recovery.
 The runtime only arms it for a successful, non-aborted message with no tool
@@ -533,10 +533,30 @@ preserve the existing session/checkpoint behavior while keeping the Rust host
 as the only durable session owner; OpenCode DCP remains an AGPL-3.0 behavioral
 reference only, not a linked or copied dependency.
 
-Compaction follows Codex's mechanism (ADR 0064, amended by D623): it remains
-inline at turn boundaries, and the model can request it through `new_context`.
-Automatic compaction starts at 90% of the derived `hardLimit`; there is no
-background pre-computation.
+**Global strategy.** `AppSettings.contextStrategy` is the only selection.
+Absent means `pi-desktop`; `codex` and `plugin:<pluginId>/<id>` are explicit
+choices. The runtime coordinator resolves it at acquisition. A changed choice
+or extension set retires the previous runtime at the next safe boundary, not
+halfway through a turn. If selection or permission changes while a plugin
+is projecting, the next host validation rejects the stale plan. A plugin
+outside its activation scope or absent from a headless launch with no trusted
+extensions is unavailable, not an invitation to fall back. The headless
+resolver rejects non-native selections with `CONTEXT_COMPACTION_FAILED`
+before it looks up provider credentials. There is no session or project override.
+
+Native strategies are internal policies, not bundled plugin packages. Both use
+inline automatic checkpoints at 90% of the derived `hardLimit` and accept
+`new_context` requests. Neither speculates in the background. A plugin strategy
+instead projects each logical request, including the first and tool follow-ups,
+using the plan contract in `07-plugins/16-trusted-extensions.md` §5.1. The host
+journals originals, validates the projection and checks the effective budget
+again after dynamic context contributions. A plan that changes the prefix is
+recounted without the original replies' usage anchors, which measured a different
+request. Stored usage and billing records are unchanged. Transport retries reuse the projection;
+plugin projections do not participate in idle cache warming. Explicit manual
+compaction goes through the same coordinator and host checkpoint writer.
+
+**Native checkpoint lifecycle.**
 
 pi 0.84.4+ invokes `prepareNextTurn` only when the loop will start another
 assistant turn in the same run — including between a completed tool batch and
@@ -549,7 +569,9 @@ For every pi loop turn:
 1. pi emits and awaits `turn_end` after the assistant message and all tool
    results for that turn are complete
 2. PI-Desktop rebuilds the context from the full transcript plus the newest
-   valid checkpoint and estimates the next request budget
+   valid checkpoint and estimates the next request budget. The estimate also
+   accounts for instruction and tool-schema history as projected for the
+   selected adapter, including chronological updates when it retains them.
 3. below 90% of `hardLimit`, and with no pending model request, the next turn
    proceeds unchanged (a budget reminder may be added to that request)
 4. at or above the 90% trigger, or when the model called `new_context`,
@@ -557,11 +579,10 @@ For every pi loop turn:
    summary family, generation is mandatory; the runtime preflights the summary
    input against the model window, reduces it once, and then splits a range that
    still does not fit into chunks that each do, so a prompt too large for one
-   request is summarized by several (ADR 0302). An automatic summary failure
-   first attempts a deterministic retained-tail checkpoint. If a soft-trigger
-   compaction fails but the request remains below `hardLimit`, the unchanged
-   context may proceed; once the hard boundary is reached, failure is terminal.
-5. successful generation or deterministic recovery first appends the
+   request is summarized by several (ADR 0302). A failed compaction stops the
+   request even below the hard limit. No fallback checkpoint or unchanged
+   request is substituted.
+5. successful generation first appends the
    checkpoint through host-core, then installs its summary plus the applicable
    retained tail as the runtime context for the next provider request; every
    checkpoint is re-estimated before persistence and continuation, and cannot
@@ -573,28 +594,21 @@ without persisting anything or changing the active checkpoint; installation
 re-estimates, appends through host-core, updates the active checkpoint, and
 emits `compaction_end`. The blocking path composes the two back to back.
 
-**What survives a checkpoint.** A successful checkpoint leaves the model context
+**What survives a checkpoint.** The default pi-desktop policy leaves model context
 as the summary plus, at most, one **user** message; assistant and tool messages
 are dropped from model context and remain in the visible transcript. The
 runtime-owned preparation chooses the cut point and preserves turn-boundary
 and split-turn handling, then folds the split-turn prefix and recent tail back
 into the summary input so the summary covers the whole compacted range.
 
-A **retained-tail fallback** is the exception, because no summary covers its
-range: it keeps the real recent window — the newest contiguous messages of the
-compacted range, every role, bounded by the keep-recent target and by what the
-safe budget leaves once the carried-forward summary and the recovery notice are
-paid for — and records `details.retainedTailShape` as `recent_window`, so a
-rebuild replays that window instead of narrowing it back to one user message
-(ADR 0302, issue #827). It drops the assistant messages pi drops from the
-rebuilt context anyway (error, aborted, deferred) and any tool result whose tool
-call is not in the window, because a provider rejects a result whose call is
-missing. An `active_turn` fallback also keeps the active task's user message
-ahead of the window when the window itself cannot hold it, so the continuation
-never loses its goal.
+**Codex-style compression** retains a bounded suffix of user messages in
+chronological order before the summary in both lifecycle modes. Non-text parts
+become omission markers. The newest messages take priority; the oldest included
+message may be truncated. `details.retainedTailShape = "codex-users-v1"` makes
+this shape replayable even if the global choice subsequently changes. This is
+local compression with the current provider, not a remote Codex endpoint.
 
-The retention mode is selected from the lifecycle that requested compaction. It
-decides what a *successful* checkpoint leaves behind:
+The default pi-desktop policy uses the following task boundary:
 
 - An `active_turn` checkpoint is created while the provider must continue the
   current task after a tool result, a `toolUse` turn, or overflow recovery. It
@@ -610,43 +624,18 @@ decides what a *successful* checkpoint leaves behind:
   a new user prompt, or for manual compaction. It carries no naked historical
   user messages. The summary is authoritative for completed work, and the next
   user prompt is the only new task after the checkpoint.
-- A retained-tail fallback carries its recent window in both modes, because the
-  alternative is an empty context; the mode still decides whether it has to
-  keep the active task's user message as well.
-  Its recovery notice precedes that window even if only the user message fits.
-- The `fresh_window` family remains the deliberate no-summary exception from
-  ADR 0064 and always carries an empty tail.
 
-The retained-tail mode and shape are stored in the checkpoint's opaque `details`
-field, so a restart preserves the same task boundary and the same treatment of
-the tail. A checkpoint without the shape marker — every successful checkpoint,
-and every record written before the marker existed — is normalized to its latest
-user message only, so a restart cannot restore a sequence of
-executable-looking old requests. Dropping an assistant message also drops its
-tool calls, and the fallback drops the results of calls it did not keep, so no
-orphaned tool call or unmatched result can reach the provider. Assistant
-thinking shares the same character budget as text. Answer text is reserved
-first; a thinking block that has to be shortened drops its provider signature,
-so the replay is not a mutated signed trace. A block that still fits keeps its
-signature, and redacted thinking is left unchanged. The retained tail
-is re-estimated with the summary before persistence and before continuation, so
-an oversized request still cannot pass the guard. A fallback also records
-`details.failureReason` — `no_new_history`, `summary_budget`,
-`summary_provider`, or `checkpoint_oversized` — a closed vocabulary rather than
-provider error text, which can carry endpoint details.
+The mode is stored in `details.retainedTailMode`. Unmarked old tails normalize
+to at most the latest user message and none for completed turns. Older recovery
+records marked `recent_window` continue to replay their bounded window, dropping
+orphan tool results and errored, aborted or deferred assistants. The recovery
+notice is not used as source material for a later summary. No new recovery
+windows are written. An oversized checkpoint is rejected before persistence.
 
-**Two compaction families.** Both run the same lifecycle — budget
-re-estimation, host-core append, `compaction_end`, transcript row, warning:
-
-- `summary` (the default) requests a summary from the model;
-- `fresh_window` requests nothing and installs a checkpoint with an empty
-  retained tail and a fixed marker text saying the history was reset without
-  being summarized.
-
-The family is resolved from a construction option, then
-`PI_DESKTOP_COMPACTION_STRATEGY`. It is not a setting, is absent from
-`AppSettings` and i18n, and exists so the no-summary mechanism is implemented
-and testable.
+The legacy construction-only `fresh_window` test mechanism remains separate
+from the settings picker. An explicit global choice takes precedence over
+`PI_DESKTOP_COMPACTION_STRATEGY`; neither native picker option clears history
+without generating a summary.
 
 **Model-facing surface.** `new_context` takes no parameters and starts a new
 context window at the next turn boundary; it never clears or resets environment
@@ -671,10 +660,8 @@ the runtime-owned preparation is derived from the model window as 20% of the har
 8,000–64,000 tokens, then capped at half the hard budget; it decides where the
 boundary falls, not what survives it. The active-user retention limit is
 20,000 tokens, capped at half the hard budget so retention alone cannot fill a
-small window and leave the summary no room. A fallback's window is capped by
-25% of the hard budget and by the room the carried-forward summary and the
-recovery notice leave, so recovery cannot install a checkpoint the guard
-rejects. None of these values are configurable.
+small window and leave the summary no room. Codex style shares this aggregate
+user budget. None of these values are configurable.
 
 **Estimate calibration (D606).** Every threshold above is compared against one
 number, corrected against observed request usage. The runtime estimator anchors
@@ -706,6 +693,12 @@ and cache-write counts, including zero, through physical-request observation,
 history replay and operation deduplication. Missing or invalid cache counts
 remain absent, so consumers can distinguish a known zero from unavailable
 usage. Previously stored missing fields are not backfilled as zero.
+
+The physical stream observer measures elapsed monotonic time from dispatch to
+the terminal message. Only a nonempty text or thinking delta establishes first
+token latency; starting a response, tool arguments and completion alone do not.
+The final provider stop reason is retained on that request's usage. Iteration
+and `result()` must not report twice or re-time a completed request.
 
 The calibration still measures the two errors separately — per-character bias
 as a scale-free ratio over the guessed tail, and an unanchored residual as a
@@ -751,24 +744,15 @@ range's file list appended on the last one, and the checkpoint reports the summe
 usage of the requests that produced it. A budget therefore decides how many
 requests a summary takes, not whether the model is asked at all (ADR 0302); only
 an empty range, or one past that request bound, still gives up on the summary
-(ADR 0282). If normal compaction still fails during an automatic threshold or
-overflow recovery, the runtime persists a short recovery checkpoint with the
-previous summary (when available) and the bounded recent window described above.
-The complete transcript remains durable and visible, while the next model
-request receives only that recovery checkpoint and applicable tail. The
-lifecycle event marks this as `fallback: "retained_tail"`, and the checkpoint's
-mark carries the same `fallback`, so the renderer shows a warning and labels
-the transcript row as a failed summary rather than a false success. The window
-is sized from the local estimate while installation re-estimates with the
-calibrated one, so a window the calibrated estimate still puts at or above the
-safe budget is halved and retried, down to 1/128 of its first size, before the
-recovery gives up (issue #2494). If the fallback cannot be prepared, persisted,
-or kept below the safe budget, the user row and an assistant error remain
-durable and no provider request starts. That `CONTEXT_COMPACTION_FAILED` error
-is classified as local (`details.origin: "local"`), so it carries no stream
-timings or HTTP status from an earlier request, and its message names the
-checkpoint failure that caused it.
-Provider-reported context overflow is the last recovery layer: omit the failed
+(ADR 0282). After bounded attempts, a failed automatic compaction ends the
+turn with a local `CONTEXT_COMPACTION_FAILED` error. No next provider request
+starts. The user row and error remain visible, and the most recent valid
+checkpoint stays in effect. A rejected plugin projection is a local,
+non-retryable `CONTEXT_COMPACTION_FAILED` on both ordinary and manual requests.
+The message directs the user to Conversation settings, never exposing plugin
+exceptions. Plugin strategies do not invoke native overflow recovery.
+
+For the native strategies, provider-reported context overflow is the last recovery layer: omit the failed
 assistant from model context, compact once, and retry once. A second overflow
 remains terminal and is reported as `CONTEXT_TOO_LARGE`: the error classifier
 recognizes every overflow wording pi-ai's `isContextOverflow` recognizes, so a
@@ -776,8 +760,9 @@ provider such as DashScope/Qwen or z.ai is not recovered as an overflow and then
 reported as a generic `PROVIDER_ERROR`. Bedrock's
 `prompt is too long: N tokens > M maximum` form maps to this path.
 
-Automatic protection is always enabled and is not user-configurable. The
-runtime still accepts a construction-time override that disables it, used by
+Users can select a global strategy, but cannot disable automatic protection
+or configure its thresholds. The runtime still accepts a construction-time
+override that disables protection, used by
 tests; persisted `contextCompaction` settings are ignored so a session cannot
 be left with the guard off and no way to restore it. Manual `/compact` remains
 available while the session is idle. Checkpoint generation is abortable and
@@ -809,17 +794,17 @@ its own (ADR 0299).
 ## 5b. Operating mode and planning state
 
 - Default product mode: **Agent**
-- The product selector is **Agent | Plan | Goal**; the internal conversation page
+- The product selector is **Agent | PTC | Plan | Goal**; the internal conversation page
   may still use `page = "chat"`
 - Mode is session-scoped and persisted with session metadata
 - Thinking level is session-scoped and persisted with session metadata
-- Host configuration is mutable only while the session is idle. The renderer
-  keeps mode/provider/model/thinking/permission controls editable during a run,
-  treats the latest selection as next-turn state, and flushes one full
-  configuration after the terminal event.
-- Changing mode/provider/model/thinking level applies to the next turn and
-  recreates the pi runtime when any runtime-affecting configuration changes;
-  no in-flight runtime observes a queued renderer choice.
+- Generic Host configuration retains its idle and approval/execution gates.
+  The renderer stages mode and permission choices for the next turn.
+- Desktop-owned runtimes support a model-only save during an admitted active
+  turn. The latest accepted provider, model and thinking level apply at the
+  next normal request. Current requests, recovery retries and existing children
+  retain their bindings. Other runtime owners keep their existing configuration
+  capabilities. See [Model Catalog and Selection](13-model-catalog-and-selection.md#4-session-model-binding).
 - The live planning indicator follows the turn that is actually running. A
   mode choice staged while a turn runs never flips the projected
   `planning`/`inactive` state mid-turn: the renderer keeps the state of the
@@ -830,10 +815,50 @@ its own (ADR 0299).
   projection: the chip label may already show the staged mode, but it does
   not pulse until the in-flight turn projects `planning`.
 
+The builtin Agent's user prompt override is sent as the current turn's mode
+definition and is parsed by the production sidecar before runtime admission.
+Because the builtin Agent is a simple mode whose normal return target is itself,
+the sidecar accepts that self-return only for an Agent definition with Agent
+permission and no stages. It does not relax self-return validation for Plan, a
+custom mode, or any staged workflow. Restoring the builtin removes the override
+from the next prompt; a failed definition never becomes a model request.
+
+PTC requires `builtinOverride: ptc` in the top-level `mode.yaml` map or the
+`mode.md` frontmatter of its own folder. An unmarked document there is a
+reserved user entry with rename guidance, not an override. Block file access
+through the builtin editor until the conflict is resolved. Duplication removes
+the override marker. A valid override retains the routing prompt exactly once
+when the user appends instructions to the shipped template.
+
+For a pre-upgrade `ptc` session, Main requests the saved definition alongside
+the open run. A matching snapshot or run, not the current catalog, identifies a
+legacy user mode. Pass `legacyPtc: true` only on that turn's user definition;
+this dispatch marker is not a YAML key or a database migration field. Preserve
+direct task calls under its original policy, with no builtin-only controls,
+Jev, or PTC routing prompt. Pre-PTC Desktop forwarded `codemodeEnabled` only
+for Agent. Do not give a saved custom `ptc` the new script tool for either
+preference value. Claim staged turns against the Host revision;
+never run a refused claim as the builtin. A new PTC session has no snapshot.
+Resolve this identity before reading Jev credentials or constructing launch
+parameters. Withhold Jev, Computer and script enablement from legacy sessions,
+but keep registration bindings on their direct plugin and MCP calls.
+At launch, role validation, menu lookup and skill load, only a unique, valid,
+unmarked YAML definition matching the saved definition can supply its bundle.
+Apply the union of saved and current disabled skill ids. Never substitute
+global roles for an unavailable bundle or accept a builtin override in its
+place. A historical Markdown definition without a bundle keeps its existing
+global role policy and owns no private skills.
+
+An extension calling `newSession` from a legacy `ptc` definition gets Plan,
+not an unsnapshotted session with the same id. For staged user documents,
+`returnTo: ptc` warns and resolves to Plan; `returnTo: builtin:ptc` compiles
+to the ordinary `ptc` id. Removal releases the live turn to the target from
+the claimed Host snapshot, never the source mode's current file.
+
 The live planning state is derived and projected as:
 
 ```ts
-type OperatingMode = "agent" | "plan" | "goal";
+type OperatingMode = "agent" | "ptc" | "plan" | "goal";
 type ProposalKind = "plan" | "goal";
 type PlanningState =
   | "inactive"
@@ -842,15 +867,12 @@ type PlanningState =
 type PlanExecutionState = "queued" | "running" | "completed" | "interrupted";
 ```
 
-Plan and Goal are the two **contract modes** (D198). They share one durable
-approval table, one projected `PlanningState`, one approval surface, and one
-execution queue; a `kind` discriminator (`plan` | `goal`) on the proposal selects
-the prompt, the artifact directory, and the user-facing copy. `Agent` is the only
-mode with no kind, and is the only mode that executes freely. Because the
-projection is shared, `planning` and `awaiting_approval` are always read together
-with the kind to know which durable mode a session is in.
+Only Plan negotiates new proposals. The `goal` proposal kind is retained for
+legacy records. New Goal sessions run a user-selected staged definition.
+Agent and PTC have no proposal kind and share the Agent permission policy.
+An inactive planning projection does not identify the session's durable mode.
 
-`Agent / inactive` enters `Plan / planning` either when the user selects Plan
+`Agent / inactive` or `PTC / inactive` enters `Plan / planning` either when the user selects Plan
 while idle or when the Agent calls `EnterPlanMode`. In Plan, the Agent can
 inspect, use context controls, run Bash through the selected permission mode,
 and call `SubmitPlan(title, markdown, question)`. Host-core preserves the
@@ -859,7 +881,7 @@ submitted Markdown bytes in a new immutable
 structured title/question in `plan_approvals`, and moves the live state to
 `awaiting_approval`.
 
-Plan/Goal requests retain Write/Edit and TaskWait/TaskList/TaskStop declarations,
+Contract requests retain Write/Edit and TaskWait/TaskList/TaskStop declarations,
 plus Task when subagents are configured. They are marked
 unavailable in the active mode. The execution allowlist remains unchanged:
 prohibited calls are blocked before extension call hooks and handlers, and a
@@ -869,7 +891,7 @@ no editing, delegation, fake user message or transcript deletion occurs.
 Other deferred/plugin tools keep their existing visibility rules. See
 [the declaration/permission decision](../../adr/plan-tool-declarations-and-execution-denials.md).
 
-Plan/Goal entry remains available without a project workspace. A submission
+Plan entry remains available without a project workspace. A submission
 requires a persisted session workspace for its approval artifact.
 `PLAN_WORKSPACE_REQUIRED` from submission is a recoverable tool error: it
 explains how to bind a workspace and directs the agent to present the proposal
@@ -909,24 +931,8 @@ session has one active turn, one pending approval, and one queued/running
 execution; a second prompt or execution is rejected, while staged
 configuration is submitted only after the session is idle.
 
-`Agent / inactive` enters `Goal / planning` the same two ways, by user selection
-while idle or by the Agent calling `EnterGoalMode`. Goal has the identical tool
-surface as Plan, except that its submit tool is
-`SubmitGoal(title, markdown, question)` and its artifact is written to
-`.pi/goal/<unique-name>.md`. The submitted Markdown is a **goal contract** — the
-outcome to reach, the acceptance criteria that prove it was reached, and the
-boundaries that must not be crossed — not a list of implementation steps. A
-submit tool is rejected with `PLAN_KIND_MISMATCH` when the session's active kind
-is the other one, and with `PLAN_NOT_ACTIVE` when no contract is active.
-
-Goal approval commits exactly what Plan approval commits: `mode = agent`, the
-explicit permission mode, an execution ID, and `execution_state = queued` on the
-same row. The queued execution instruction differs by kind. An approved plan is
-replayed as steps to follow; an approved goal instructs the Agent to choose its
-own approach, verify every acceptance criterion by running the checks the
-contract names, keep working while a criterion is unmet and an untried approach
-remains, stop early only when a boundary blocks it, and close with a
-criterion-by-criterion report of what was met and the evidence observed.
+Neither Agent nor PTC offers `EnterGoalMode` or `SubmitGoal`. See the
+[session state machine](10-session-state-machine.md) for staged Goal runs.
 
 ## 5c. Thinking capability and stream contract
 
@@ -1142,9 +1148,13 @@ Execution requires an agent-level mode or stage:
   sent.
   When the user names an expert, `userRequest` contains only the original words
   addressed to that expert. `task` supplies the coordinator's separate context.
-  A quote does not grant permission. A new task may set `scope.write` to a list
-  of workspace paths. Omission preserves existing access, an empty list denies
-  all writes, and opaque tools are withheld when their writes cannot be checked.
+  A quote does not grant permission. In a local project session, a new task may
+  set `scope.write` to workspace paths and explicit absolute paths in the
+  current session's scratch directory. To collect a report, pass the absolute
+  report filename in the scope and brief, then `Read` it after `TaskWait`.
+  Relative entries and `.` cover only the delegate's workspace. Omission
+  preserves existing access, an empty list denies all writes, and tools such
+  as Bash are withheld when their writes cannot be checked.
   A resume cannot change the original role, model selection or write boundary.
 - `TaskSend(delegationId, instruction)` queues a correction for the same running
   child in this conversation. `TaskList` and `TaskWait` distinguish queued,
@@ -1219,7 +1229,8 @@ keyboard-focus, and reduced-motion checks require project-provided browser
 tests or other tooling. Its statuses are `completed`, `failed`,
 `aborted`, `timed_out` and the registry-only `stopped`;
 the terminal ones surface through `TaskWait`, whose text is
-the report (bounded to `MAX_SUBAGENT_REPORT_CHARS`, 12k; when exceeded, persisted to session scratch with a pointer notice per ADR 0062) and whose details
+the report (bounded to `MAX_SUBAGENT_REPORT_CHARS`, 12k; only unscoped delegates
+can automatically spill a longer report to scratch per ADR 0062) and whose details
 carry `delegationId`, `agent`, `modelId`, `thinkingLevel`, `status`, `startedAt`,
 `completedAt` when settled, `turns`, `toolCalls`, and `scratchReportPath` when
 the full report was spilled to scratch; on failure or timeout they carry
@@ -1448,7 +1459,7 @@ external paths. A `project` definition's declared scope is dropped at parse
 time with a warning, so opening an untrusted repository cannot escalate its
 own delegates past the session mode. Two gates stay above any explicit scope,
 exactly as they stay above the session mode: the contract modes' hard deny
-(delegation only exists in Agent mode) and the external-path gate. An explicit
+(delegation requires Agent-level permission) and the external-path gate. An explicit
 `accept-edits` still means "Write/Edit inside the workspace resolve without a
 prompt; external paths and other tools keep their normal approval behavior";
 an explicit scope remains an intentional override.
@@ -1629,7 +1640,7 @@ gains no affinity header or body key.
 
 ```text
 [base product prompt in English]
-+ [operating-state prompt: agent/plan/goal]
++ [operating-state prompt: agent/ptc/plan/goal]
 + [workspace info]
 + [tool instructions]
 + [project instruction chain, when present]
@@ -1768,29 +1779,34 @@ declares the mode's core set plus activated deferred tools. The verified Flash
 binding uses the fixed-declaration policy below, while preserving the same
 execution activation rules:
 
-- Agent: `Read`, `Bash`, `Edit`, and `Write` (matching pi's coding-agent core)
-- Agent: `Skill` whenever the skill catalog is non-empty (D404, ADR 0230) — the
+- Agent: `Read`, `Glob`, `Grep`, `Bash`, `Edit`, and `Write`
+- PTC: `codemode` and applicable control functions only. See [the routing matrix](03-tools-and-permissions.md) §2.3.
+- Agent and PTC: `Skill` whenever the skill catalog is non-empty (D404, ADR 0230) — the
   `# Skills` section and a user-typed `/skill:<skill-id>` both ask the model to call
   it, and a tool that is missing from the schema cannot be called at all
-- Agent: `TaskWait`, `TaskList` and `TaskStop` for session jobs, plus `Task`
-  when the subagent catalog is non-empty (§5f)
+- Agent and PTC: `TaskWait`, `TaskList` and `TaskStop` for session jobs, plus
+  `Task` and `TaskSend` when the subagent catalog is non-empty (§5f). In PTC
+  these are direct controls; a delegate does not inherit PTC routing.
 - Plan: `Read`, `Glob`, `Grep`, `BrowserPreview`, and `Bash`
-- both modes: `ToolSearch` when at least one deferred capability exists
+- all modes: `ToolSearch` when at least one deferred capability exists
 
-In Agent mode, `Glob` and `Grep` join `BrowserPreview`, plugin tools,
-and plugin-development helpers in the deferred set. Both contract modes keep
-their read/inspection core available, while the kind's submit tool
-(`SubmitPlan` or `SubmitGoal`) is exposed only during the planning state, and
-only for the active kind. Deferred tools are registered but their names and
-compact
+In Agent mode, `BrowserPreview`, plugin tools and plugin-development helpers
+are deferred. In PTC, filter declarations before applying provider count and
+context budgets. Preserve the complete schema fingerprint for activation
+replay, including hidden tools. Without matching evidence, do not infer PTC
+activation from another mode's declarations. ToolSearch changes the activation
+section and result, not the tool array. Keep nested results out of model replay.
+No prompt transformation guarantees a provider cache hit. Contract stages keep
+their inspection core. Only Plan offers `SubmitPlan`; a claimed staged run
+offers `CompleteStage` instead. Deferred tools are registered but their names and compact
 one-line descriptions appear in an `# On-demand tools` catalog; parameter
 schemas do not. The catalog is bounded so a plugin with many tools cannot
 recreate the original prompt bloat.
 The model calls `ToolSearch` with an exact name or a short capability query.
 The sidecar activates up to four matches, records their names in the canonical
-`details.addedToolNames` field, and rebuilds the next-turn context with those
-schemas. Providers with native deferred-tool search receive the definitions at
-that load point; other providers receive the active definitions normally.
+`details.addedToolNames` field, and updates the next script's SDK in PTC.
+Outside PTC, providers with native deferred-tool search receive the definitions
+at that load point; other providers receive the active definitions normally.
 
 Deferred activation is sticky for the live runtime. At restoration, recorded
 system messages (including a compaction checkpoint) define the active baseline
@@ -1867,22 +1883,14 @@ must not describe Plan as a strict read-only security boundary.
 
 ### 7.2a Goal prompt requirements
 
-The Goal prompt tells the same Agent to negotiate a goal contract before any
-autonomous work. It asks for what to achieve rather than how: the outcome, the
-acceptance criteria, and the boundaries. It must not enumerate implementation
-steps, because the Agent decides those itself after approval. Every acceptance
-criterion must be objectively checkable by the Agent after execution — a command
-that must pass, or an observable behavior. The Agent inspects the workspace and
-asks about anything ambiguous first, then calls `SubmitGoal` immediately exactly
-once in the current turn with one complete Markdown snapshot.
-
-The one-submit rule, the historical-checkpoint rule, the revise-after-close rule,
-the no-chat-confirmation rule, and the host-writes-the-artifact rule are the same
-as Plan's, with `SubmitGoal` and `.pi/goal/*.md` in place of their Plan
-equivalents. The prompt additionally states that once approved, the contract is
-the standard the Agent works against: it pursues the goal autonomously, chooses
-its own approach, and stops only when every acceptance criterion is verified or a
-boundary blocks it.
+The shipped Goal prompt follows the user-selected staged run. Without a run
+section, answer directly rather than reporting progress. During the `work`
+stage, pursue the objective in the run input, clarify genuine ambiguities and
+record the objective, checkable acceptance criteria and evidence in the
+declared `.pi/goals/<run-id>.md` artifact. Use `CompleteStage` to report
+completion or a blocker. The Host enforces the run budget, checks the artifact
+and decides whether to continue. A report is not independent verification.
+Legacy proposal history does not instruct the model to submit a new Goal.
 
 ### 7.2b Subagent prompt composition (D201, ADR 0062)
 
@@ -1904,7 +1912,8 @@ Guidance blocks are the same text the session prompt uses, included only when
 the resolved tools include the matching name: search/read scoping for
 Read/Grep/Glob, edit discipline for Edit/Write, the command shell contract for
 Bash, the `# Skills` catalog when `Skill` is present, and the scratch-directory
-rule when the session has a scratch directory and the delegate can write. The
+rule when the session has a scratch directory and the delegate can write
+without a scope. A scoped delegate receives its explicit list instead. The
 project instruction chain (§7.3) is appended last, so a delegate follows the
 same project rules as its session.
 
@@ -2040,6 +2049,24 @@ requests that need a live turn (`agent.steer`, `asktool.resolve`,
   reconciliation after abort; they do not change runtime cancellation or roll
   back completed tool effects
 
+### Durable Goal round lifecycle
+
+The Host owns the persisted Goal status, budget and the staged Goal run state.
+One completed durable turn is one round; model/tool sub-steps are not separate
+rounds. A completed but unmet Goal may continue only when Host settlement allows
+it and the budget remains. Blocked, approval-waiting, paused, aborted, failed,
+stopped and budget-exhausted runs do not dispatch automatically. Null token
+budget means unlimited; zero is a strict zero cap.
+
+The Host returns the persisted acceptance text and its dedicated acceptance
+revision in the same transaction as each successful claim. Main forwards this
+frozen contract in the validated `ModeTurnContext`; a completion must present
+the matching acceptance revision. Changing acceptance increments that revision,
+invalidating an in-flight report even if the text is later restored. Pause and
+Resume do not change the contract revision. The Goal row presents durable Goal
+identity and the active Goal run's state together, while other staged modes keep
+their normal status controls.
+
 ## 10. Explicit non-goals
 
 - no DOM knowledge
@@ -2164,83 +2191,85 @@ future adoption conditions.
 
 ### Session job controls
 
-Agent-mode TaskWait, TaskList and TaskStop are available even without configured
-subagents. Task itself still requires a subagent catalog. Plan/Goal retain the
-declarations for conversation compatibility and reject their execution.
+Agent and PTC decouple background Bash controls from subagent controls and expose
+no blocking `Wait` tool to the model:
+
+- **Bash background domain:** `Bash`, `BashOutput` (0ms non-blocking snapshot),
+  `BashList`, and `BashStop`. `BashWait` is never declared to the model.
+- **Subagent domain:** `Task`, `TaskSend`, `TaskList`, and `TaskStop` (require a
+  subagent catalog for spawning/messaging). `TaskWait` is removed from the model
+  surface; historical `TaskWait`/`BashWait` transcript rows remain read-only
+  renderable for compatibility.
+
+Contract-level modes and stages retain tool declarations for conversation
+compatibility but reject execution. The shipped Goal `work` stage uses Agent
+policy.
 
 Bash background startup and Task startup return an additive `job: {kind, id}`
 reference, where kind is `bash` or `delegation`; their original identifiers
-remain available. TaskList preserves `delegations` and `resumable` and adds
-`backgroundJobs: {supported, tasks}`. Delegation summaries also include job
-references. Bash summaries contain no logs. The command preview retains the
-first 1 KiB at a UTF-8 boundary. `commandTruncated` marks a shortened command
-independently of output truncation; older Hosts may omit the field.
+remain available. `BashList` returns session-owned Bash job summaries without
+logs (1 KiB UTF-8 command preview; `commandTruncated` tracks shortening
+independently of output truncation). `TaskList` preserves `delegations` and
+`resumable` and adds `backgroundJobs: {supported, tasks}` for compatibility.
 
-TaskWait and TaskStop accept one explicit `job`. For a delegation job,
-`delegationIds` may be omitted, empty, or contain only that job's id (duplicates
-are harmless); conflicting or malformed selectors fail before dispatch with
-instructions to omit `job` for multi-subagent selection. `mode` and
-`minCompleted` are ignored for this single-target form; TaskWait still honors
-`timeoutSeconds`. For a Bash job, `delegationIds` may be omitted or empty,
-`mode` may be omitted, `all`, or `any`, and `minCompleted` may be omitted or 1.
-These redundant single-target options do not change the selected Bash job.
-Nonempty delegation IDs (even the Bash job ID), malformed options, or a
-completion count other than 1 fail before dispatch with corrective usage
-instructions. Omitting
-`job` preserves the existing delegation defaults, including stop-all-delegates.
-A Bash job never joins those implicit target sets. A legacy backgroundTaskId
-can be addressed as `{kind: "bash", id: backgroundTaskId}`.
+`BashOutput` and `BashStop` accept `{id}` (and legacy `{job: {kind: "bash", id}}`).
+For Bash, `BashOutput` returns an immediate, repeatable snapshot with `state`,
+nullable `exitCode`, `stopRequested`, separate `stdout`/`stderr` tails, and
+`truncated` (each stream bounded to 8 KiB at UTF-8 boundaries; truncation also
+reflects Host ring loss). Reads do not consume desktop output or block the turn.
+`BashStop` returns `completed` or `stopPending` based on the actual snapshot;
+cancelling the caller releases only the wait while Host finishes the stop.
+`TaskStop` targets subagent delegations (model-initiated `TaskStop` suppresses
+redundant self-delivery back to the AI) and never implicitly stops Bash jobs.
 
-For Bash, TaskWait returns a snapshot with state, nullable exitCode,
-stopRequested, separate stdout/stderr tails and truncated. Each stream is
-bounded to 8 KiB at UTF-8 boundaries; truncation also reflects Host ring loss.
-Reads are repeatable and do not consume desktop output. The wait defaults to
-600 seconds and accepts 1–900 seconds. `details.status` describes the wait
-(completed/timeout/interrupted), independently of the job's state. New input
-interrupts the wait; cancelling the parent releases it without stopping Bash.
-TaskStop returns completed or stopPending based on the actual snapshot. A
-stopRequested flag alone does not confirm termination. Cancelling TaskStop
-before dispatch leaves the job alone. After dispatch, cancellation releases
-the caller's wait while Host continues processing the stop request.
-
-The wait deadline includes capability discovery and in-flight requests.
-On timeout the tool returns its last observed snapshot. If the first
-observation has not arrived, it returns the job reference with
-`snapshotAvailable: false` and no process state. Transcript rows identify
-explicit Bash targets and include background commands in mixed job lists.
-
-Bash is still owned by Host and does not keep the parent turn open. Completion
-is not auto-delivered by default; the opt-in continuation contract below is separate. Delegation report delivery and resumability retain their
-existing lifecycle. Runtime capability probing is connection-scoped; older
-Hosts and remote workspaces explicitly report Bash controls unavailable,
-while delegation controls remain usable. Transport and Host failures propagate.
+Bash is owned by Host and does not keep the parent turn open. Subagents are
+owned by a process-level `SubagentScheduler` in the agent sidecar and outlive
+main turn completion, fatal parent errors, turn-scoped aborts, and runtime
+rebuilds. Runtime capability probing is connection-scoped; older Hosts and
+remote workspaces explicitly report Bash controls unavailable while delegation
+controls remain usable. Transport and Host failures propagate.
 
 ### Shared prefix and scratch identity (#1926)
 
 The base runtime system section keeps shell dialect, scratch-variable syntax and temporary-file policy stable across sessions. The exact scratch directory is appended after project/memory context rather than embedded twice in the leading runtime rules. Bash tool descriptions retain their exact path guidance. This preserves a shared system-text prefix, without promising provider cache hits or changing history reconstruction.
 
 
-### Opt-in background completion continuation (#2143)
+### Automatic background continuation (supersedes opt-in #2143)
 
-`backgroundJobContinuationEnabled` defaults to false, including absent legacy settings.
-When enabled, local parent Agent Bash exposes optional `notifyOnExit` alongside
-`runInBackground`. The assistant may register follow-up for finite tests/builds;
-this is not another human approval. Existing session tool permissions still apply.
-Servers/watchers keep ordinary background behavior unless a continuation is explicitly
-registered. Remote, native-pi, delegated and contract-mode execution are out of scope.
+`backgroundJobContinuationEnabled` now defaults to `true` (including absent
+legacy settings); only an explicit `false` disables automatic background Bash
+continuation. Legacy `notifyOnExit` is removed from the model `Bash` schema.
 
-Host retains the original result while pending (at most 64 intents per Host). Both
-process exit/output drain and successful completion of the originating turn are
-required. Main uses trusted in-process identity through AgentHost admission; active
-work and queued user input win. Before dispatch Host atomically checks the intent,
-setting, source turn and destination turn, then marks it started. Results enter the
-transcript/context as a TaskWait tool result, not as a new user instruction. Output
-remains untrusted data and does not grant additional authority.
+- **Yielded finite Bash (`BackgroundTaskKind::Yielded`):** Foreground commands
+  start with a 60s budget (explicit cap raised to 24h / `86_400`s). If a finite
+  command yields to the background at 10s without an explicit timeout, its
+  default timeout auto-extends to 30m (`1_800_000`ms), and its terminal outcome
+  (`exited`, `failed`, or single-item user `stopped`) auto-delivers to the main
+  AI.
+- **Explicit daemon Bash (`runInBackground: true`, `BackgroundTaskKind::Daemon`):**
+  Auto-delivers only on abnormal failure (`failed`); clean exits (`exit 0`) stay
+  quiet.
+- **Cross-turn subagents:** Settled subagents (`completed`, `failed`,
+  `timed_out`, or single-item user `stopped`) auto-deliver via Main's
+  `SubagentContinuationCoordinator` (~350ms batch debounce). Model-initiated
+  `TaskStop` suppresses redundant self-delivery.
 
-A terminal TaskWait/TaskStop result observed by Main consumes pending delivery;
-raw RPC reads, UI log reads and timeouts do not. Failed acknowledgement suppresses
-local dispatch while it is retried. Stop, source-turn cancellation, session loss,
-leaving Agent mode, explicit cancellation and disabling the setting withdraw pending
-continuation. Withdrawal does not kill the process. Started turns are not interrupted
-by disabling the setting. Failed/ambiguous dispatch is not automatically retried;
-the original result remains available via TaskWait. Intent lives only with the Host.
+Host retains pending Bash intents (at most 64 per Host) and supports atomic
+batched claiming via `backgroundContinuations.claimBatch` (returning terminal
+`state` and `exitCode`). Main uses trusted in-process identity through
+AgentHost admission; active turns and queued user input win, and a shared
+`ContinuationCircuitBreaker` pauses automatic loops after 8 consecutive
+auto-continuations or 3 consecutive identical failures (reset on user prompt).
+Bash results enter the transcript as `BashOutput` tool results; subagent reports
+enter as structured JSON `TaskReport` tool results (never synthetic user
+instructions). Output remains untrusted tool data and grants no new authority.
+
+`agent.abort({ scope: "turn" })` (default) stops only the main turn while
+preserving running subagents, background Bash, and subagent permission prompts.
+`agent.abort({ scope: "all" })` aborts the main turn, stops all running
+subagents and background Bash tasks for the session (`backgroundTasks.stopSession`
+with `suppressDelivery: true`), and suppresses all pending deliveries.
+Explicit `backgroundJobContinuationEnabled: false` or transcript truncation
+withdraws pending intents without killing daemon processes. Deferred Goal/Mode
+and scheduled runs reconcile cleanly when background work drains via Stop all,
+circuit breaker, or fatal dispatch failure.

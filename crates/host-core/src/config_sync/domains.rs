@@ -33,13 +33,15 @@ pub(crate) const PORTABLE_APPLICATION_FIELDS: &[&str] = &[
     "theme",
     "language",
     "fontFamily",
+    "replyFontFamily",
     "codeFontFamily",
     "fontScale",
+    "fontScaleReply",
+    "typographyAxesVersion",
     "showThinking",
     "thinkingDisplayMode",
     "transcriptDisplayMode",
     "keepCommandsExpanded",
-    "autoCollapseSettledGroups",
     "autoCollapseThinking",
     "sessionContextDefaultOpen",
     "enterToSend",
@@ -104,14 +106,16 @@ pub const DOMAIN_ADAPTERS: &[DomainAdapterSpec] = &[
             "theme",
             "language",
             "fontFamily",
+            "replyFontFamily",
             "codeFontFamily",
             "fontScale",
+            "fontScaleReply",
+            "typographyAxesVersion",
             "showThinking",
             "thinkingDisplayMode",
             "transcriptDisplayMode",
             "enterToSend",
             "keepCommandsExpanded",
-            "autoCollapseSettledGroups",
             "autoCollapseThinking",
             "sessionContextDefaultOpen",
             "keybindings",
@@ -657,6 +661,16 @@ mod tests {
         assert!(application
             .exportable_fields
             .contains(&"keepCommandsExpanded"));
+        // The reply typography axes and the marker that says the document
+        // already split them travel with the interface ones, so a restore to
+        // another device keeps the reply size and font the user chose.
+        for field in ["replyFontFamily", "fontScaleReply", "typographyAxesVersion"] {
+            assert!(PORTABLE_APPLICATION_FIELDS.contains(&field), "{field}");
+            assert!(
+                application.exportable_fields.contains(&field),
+                "application adapter advertises {field}"
+            );
+        }
         for domain in ALL_DOMAINS {
             let adapter = adapter_for(domain).expect("portable domain adapter");
             assert_eq!(adapter.schema_version, 1);

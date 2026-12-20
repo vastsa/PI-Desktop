@@ -46,7 +46,12 @@ directory listings or file previews indefinitely (Refs #1731).
 
 Native folder paste adds compact cards in a wrapping row above the editable
 text. Each card shows a folder icon, ellipsized name, localized Folder type,
-full-path tooltip and accessible remove button. Short names use their natural
+full-path tooltip and accessible remove button. Since D693 (#2978) the card
+wears the same outline as the composer nodes in the folder hue:
+`data-kind="dir"`, a 5% fill and 42% inset ring of `--ds-chip-hue-dir`, the
+folder icon in that hue, hover at 74%, keyboard focus at 55% and the remove
+button's 18% fill; the two-line layout, reveal action and remove behavior are
+unchanged. Short names use their natural
 width. In mixed pastes, folders keep their selection order in the row and
 regular files remain inline at the caret. A folder-only paste preserves the
 selected text. The source draft/session owns pending results and newer edits
@@ -304,7 +309,9 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
 ### Native tray session menu
 
 The Main-owned native menu contains Open, non-empty Running/Unread/Pinned
-sections, and Quit. Each section has a disabled localized heading, single-line
+sections, Reload interface, and Quit. Reload interface asks for confirmation
+in a native dialog; it does not depend on renderer menu readiness.
+Each section has a disabled localized heading, single-line
 session rows up to the share allocated to that group, and View more only when
 it overflows that share. Session rows are globally deduplicated before
 truncation. View more expands session navigation;
@@ -319,7 +326,7 @@ See [ADR tray-session-shortcuts](/adr/tray-session-shortcuts).
 
 Global controls bar: the conversation's project breadcrumb, its task title, and
 window actions. A local task title is editable in place. The active session's
-Agent/Plan/Goal control and model selection belong to the Composer. (Settings is
+Agent/PTC/Plan/Goal control and model selection belong to the Composer. (Settings is
 reached from the command palette / application menu, not the top bar.)
 
 ### 2.2 Anatomy
@@ -348,7 +355,7 @@ project path and naming preference — and is omitted for a temporary chat with
 no project. Before the first prompt there is no session yet, so the active
 workspace names the draft. The title follows the crumb after a `/` separator.
 Its full text remains in the native tooltip as `Project · Task title`. The
-Composer owns the Agent/Plan/Goal control and the combined model × reasoning
+Composer owns the Agent/PTC/Plan/Goal control and the combined model × reasoning
 selection (§11).
 
 The local task title is a rename trigger. Activating it swaps the heading for a
@@ -806,8 +813,10 @@ visually distinct from list content.
   `document.documentElement[data-theme]` without a reload; anything other than
   `light` uses the dark artwork. The mascot loops a processed wave with a
   short idle hold on the first frame. Playback is native to the GIF and does
-  not change on pointer hover; reduced motion swaps to the matching still
-  first-frame PNG. The expanded/collapsed sidebar remains 20px/18px and the
+  not change on pointer hover. Window blur, a hidden document or reduced
+  motion selects the matching first-frame PNG. Playback resumes when the
+  window is visible and focused with motion enabled.
+  The expanded/collapsed sidebar remains 20px/18px and the
   startup splash 64px.
   Home and thread-docked composer prompt rows do not render a leading brand
   icon.
@@ -900,35 +909,53 @@ reading surface of the workstation.
 #### Session context
 
 The New / Search group in the conversation header has one **Session context**
-entry for the visible eligible local message pane. There is no open-on-entry
-setting. Load a bounded snapshot while closed, but hide the entry when there
-are no displayable groups; a branch alone is not content. Historical content
-and native subagents make the entry available without opening it. A new file
-snapshot or an explicitly refreshed plugin group with a new row can open once
-per visit, without moving focus. If the window is unfocused, an editor is
-focused, or a modal is open, indicate new content on the entry instead. Never
-replay a suppressed reveal. A manual collapse blocks more automatic reveals
-for that visit. Clearing all groups folds the surface. Keep manual retry on
-read failures. Unchanged reopens reuse the latest snapshot; never dispatch a
-superseded plugin grant or reuse another owner's data. The overlay sits
-12px below the navigation, 340–410px wide subject to the available space.
-It does not move the transcript, composer or resize handles. Only the toolbar
-toggle or card Collapse chevron dismisses it. Outside clicks, Escape, focus
-changes, and opening a detail or work panel view do not. Closing a detail dialog
-returns to its originating control. Switching sessions or leaving chat discards
-the old owner's context.
+entry for the visible eligible local message pane (also toggleable via the
+configurable `toggleSessionContext` keyboard shortcut, default `Mod+Alt+B`).
+There is no open-on-entry setting. Load bounded change and plugin snapshots
+while closed, deferring the Git branch probe until the card is opened, and hide
+the entry when there are no displayable groups; a branch alone is not content.
+Historical content and native subagents make the entry available without
+opening it. A new file snapshot or an explicitly refreshed plugin group with a
+new row can open once per visit, without moving focus. If the window is
+unfocused, an actively typed editor or non-empty composer draft is focused, a
+modal is open, or the Work panel already shows Review or narrows the main pane
+below 860px, indicate new content on the entry instead. Idle post-submit focus
+in an empty composer does not suppress automatic reveal. Never replay a
+suppressed reveal. A manual collapse blocks more automatic reveals for that
+visit. Clearing all groups folds the surface. Keep manual retry on read
+failures. Unchanged reopens reuse the latest snapshot, and bounded per-session
+SWR display caching avoids blank flashes on session re-entry while keeping
+plugin action grants disabled (`grantsCurrent: false`) until a fresh host read
+confirms them; never dispatch a superseded plugin grant or reuse another
+owner's data. The overlay sits 12px below the navigation (shifting clear of an
+active `UpdateBanner`), 280–410px wide automatically using the true half-gutter
+subject to available space, and supports leading-edge drag/keyboard resizing
+(260–520px, persisted globally per card and double-click resettable to auto).
+It does not move the transcript, composer or resize handles, and stays below
+the docked composer. Only the toolbar toggle, shortcut, card Collapse chevron,
+or opening a Work panel view when the main pane is narrower than 860px
+dismisses it. Outside clicks, Escape, focus changes, and opening a detail or
+wide Work panel view do not. Closing a detail dialog returns to its originating
+control. Switching sessions or leaving chat discards the old owner's active
+session surface, while transient Work panel maximize/restore preserves an
+explicitly opened card.
 
 The overlay is an opaque plate without backdrop blur, because it stays open
-over a streaming, scrolling transcript. Rows the card does not read (replies,
-prompts, a delegate reply's streamed text) neither re-render the entry nor
-re-read its sources; a tool row re-reads changes and the branch when it
-settles, not when it starts.
+over a streaming, scrolling transcript, with symmetric GPU-composited entrance
+and exit transitions (instant under `prefers-reduced-motion`). Rows the card
+does not read (replies, prompts, unrelated tools, running `Write`/`Edit`/`Bash`
+stream chunks, a delegate reply's streamed text) neither re-render the entry
+nor re-read its sources; `Write`/`Edit` settlement re-reads changes, while
+`Bash` settlement refreshes Git and plugin context without rescanning Review.
 
 The header labels the session checkout's branch without a click action. The
 host does not list commits; a compatible File Manager may contribute a history
-preview. Its **All** opens Source Control → History, and a row opens the
-corresponding commit in that view. The session changes group still opens native
-Review directly, and each file opens its recorded snapshots.
+preview for primary checkouts (suppressed for isolated worktrees and mid-flight
+cross-project transitions so the header branch and commit list never disagree).
+Its **All** opens Source Control → History, and a row opens the corresponding
+commit in that view with an explicit open-request receipt. The session changes
+group still opens native Review directly, and each file opens its recorded
+snapshots.
 
 Subagents are a live list of deduplicated delegations in the loaded transcript,
 not lifecycle polls, the agent catalog or sibling sessions. The list grows to
@@ -1057,24 +1084,18 @@ is not duplicated inside an ordinary group. With **Single rows**, each `Task`
 becomes a compact card in the process. `command-first` keeps those groups but lifts every
 `Bash`/run alias into a standalone row beside them: adjacent calls stay separate,
 a row's detail stays closed until the user opens it, and a normal assistant
-progress message or a command ends the current group. `flat` renders no nested
-activity groups; the outer disclosure lists tools, commands, thinking and
-progress rows in transcript order. In `command-first` and `fully-folded`, a group
+progress message or a command ends the current group. In both layouts, a group
 header appears only when at least two items are visible under the current
 thinking preference; a singleton uses its item disclosure directly, and hidden
-thinking never creates an empty wrapper. All three modes render exactly one
+thinking never creates an empty wrapper. Both modes render exactly one
 top-level process disclosure and change neither what a tool received nor what is
 stored.
 
-`Auto-fold finished groups` (`autoCollapseSettledGroups`, on by default) folds
-an untouched group when it is no longer current and has no live work, even while
-its turn continues. The current group and groups with running tools, searches,
-or delegations stay open by default. Turning the switch off leaves finished
-groups open regardless of size. `Auto-fold finished thinking`
-(`autoCollapseThinking`, on by default) keeps only reasoning the live turn is
-still streaming expanded. Each switch is a sub-row of the setting that gates it
-(`Show thinking`, and a non-flat `Transcript display`), it disappears with that
-parent, and hiding it never rewrites the stored value. A group does not inherit
+An untouched group folds when it is no longer current and has no live work,
+even while its turn continues. The current group and groups with running tools,
+searches or delegations stay open by default. `Auto-fold finished thinking`
+(`autoCollapseThinking`, on by default) keeps only streaming reasoning expanded.
+It is nested under `Show thinking`; hiding it preserves its stored value. A group does not inherit
 open state from its reasoning: folding a group hides expanded reasoning inside
 it. Explicit user choices remain authoritative, and focus or text selection
 in the group temporarily defers automatic folding. The group header
@@ -1261,20 +1282,25 @@ singleton without duplicating it:
 
 ```text
 +---------------------------------------+
-|                 New                   |  launcher title
-|        ◫ Review   ▤ Files              |
-|        ◉ Browser                       |  tool rows
+|         [ ± Review         › ]        |
+|         [ ◉ Browser        › ]        |  centered card list
+|         [ ▤ File Manager   › ]        |
 +---------------------------------------+
 ```
 
-The launcher fills and is bounded by the panel body: the title does not shrink
-or scroll, while the tool list uses the remaining height. Rows retain their
-40px hit targets and scroll independently when the data-driven set outgrows
-the available height, so every row remains reachable (#2026). The list reserves
-a stable scrollbar gutter and shows a quiet, theme-aware thumb whenever it
-overflows, even before hover; short lists have no scrollbar. Long labels stay
-ellipsized without horizontal scrolling, and wheel input at either end does
-not chain into the surrounding shell.
+The body centers a single vertical stack of monochrome card buttons on both
+axes, without repeating the New tab title. Cards are 46px high, 8px apart,
+and fixed at the regular panel minimum minus two 10px insets (224px). Below
+the regular minimum they shrink to preserve the insets. Each has an 18px
+leading icon (file diff, globe, open folder, or the contributed icon / initial),
+a single-line label and a decorative trailing chevron. Below 210px panel width
+the chevron yields to the label. The group retains its accessible name.
+
+When the stack outgrows the body, the list starts at the first card and scrolls
+independently without shrinking hit targets (#2026). Symmetric stable gutters
+keep the cards centered. A quiet, theme-aware thumb appears only on overflow,
+even before hover. Long labels ellipsize without horizontal scrolling, and
+wheel input at either end does not chain into the surrounding shell.
 
 The Work panel's read-only file viewer wraps source text to the available
 width, including long tokens without spaces. Original line breaks,
@@ -1300,8 +1326,8 @@ indentation, and line-link targets are preserved.
   the solid accent reserved for keyboard focus and an in-progress drag
 - Browser URL and empty-tool chrome share the light inset field treatment used
   by Settings controls (D148)
-- Every empty state in the panel — the no-resource body and each tab's own —
-  uses the proportions the rest of the app already uses (`.ext-empty`,
+- Empty states inside individual tools, unlike the New launcher, use the
+  proportions the rest of the app already uses (`.ext-empty`,
   `.projects-empty`): a 38px round tiled icon, a title at
   `--text-base-plus` / `--font-weight-medium-plus`, and muted `--text-md` copy.
   Copy wraps at 34ch rather than 48ch because the panel can be 244px wide. No
@@ -1337,6 +1363,11 @@ entirely inside the plugin's isolated page:
   being decoded, and every viewer names its own bound — 2 MiB for text, 8 MiB
   for images, 24 MiB for media, none for databases, whose bytes stay out of
   the page.
+- The sidebar can be docked on the left or right (persisted per installation), and the activity rail sits in a compact horizontal bottom bar aligned with the docked side.
+- Markdown Preview uses `react-markdown` and GitHub Flavored Markdown. Bare
+  HTTP and HTTPS URLs and ordinary Markdown links open through the existing
+  Host external-link permission. URLs in code remain literal. Raw HTML
+  displays as text, and project-relative images still use scoped reads.
 - The local Git sidebar shows changes, diffs and history. Repository setup,
   staging, commits, fetch, pull and push are explicit user actions; force push
   requires confirmation and a lease for the reviewed remote commit. Remote SSH
@@ -1726,8 +1757,19 @@ by an inner box with `min-height: 0`, never faded — opacity stays 1 for the wh
 fold — and the 2px / 7px inset lives on the list inside that clip, so it travels
 with the rows instead of holding the closed row open. Under
 `prefers-reduced-motion: reduce` the fold keeps both endpoints and runs in a
-near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
-`inert`, so they leave the tab order as well as the accessibility tree.
+near-zero duration. Local and remote project bodies become `aria-hidden` and
+`inert` at the start of a fold. Keep children only for the running transition,
+then unmount them. Initially folded groups and folds without motion have no
+rows. Expanding or reversing restores the rows before the first open frame;
+an obsolete transition must not unmount them.
+
+Memoized session rows receive scalar display state and use current action
+handlers. A catalog refresh reuses unchanged summaries by ID, including nested
+fields and sidebar flags, and keeps the array when order and contents match.
+Recent and project occurrences remain independent. While eligible rows are
+visible, read collaboration data on activation, plugin changes, collaboration
+events and worker settlement, not every session refresh. Filter the snapshot
+by current eligibility.
 
 ### 6.3 States
 
@@ -1806,16 +1848,20 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with one page —
-  ten roots unless Appearance → Sidebar sets another page size (3–50) — and
-  Load more appends that same number of roots per click. The section header is
-  its fold control (#2706 / #2811): a folded section renders no rows at all,
-  and its sessions stay reachable from their project groups. In Recent and
+  a temporary conversation appears only in Recent. Recent opens with ten roots
+  and appends ten more whenever the Load more row at its end scrolls into view
+  (or is clicked). The section header (label first, trailing chevron) is always
+  a fold control; a folded section renders no rows and reserves no height, and
+  its sessions stay reachable from their project groups. Below the list a
+  `role="separator"` handle resizes it by drag or ArrowUp/ArrowDown (one row per
+  step); double-click, Home or Enter restores the 146px (five-row) default. Height
+  (59–1600px) and fold are remembered in renderer-local storage
+  (`pi.desktop.sidebarRecentSessions`), never in host settings. In Recent and
   each project, group eligible reciprocal creator/worker links before
   pagination: all children of
   a visible creator share its single slot, folded or expanded. Pinned, archived,
   orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
-  shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions
+  shown, Recent sessions grows to its remembered height (five rows, 146px, by default), and both Recent and Pinned sessions
   shrink into independently scrolling lists when the sidebar runs out of room.
   The Projects list uses the remaining height and reserves room for a project
   header and one conversation row. When the minimum sizes exceed the
@@ -2083,14 +2129,20 @@ Single message render — either user (plaintext) or assistant (markdown streami
   (D439 / ADR 0277). Assistant, tool, decision, and structured assistant-error
   rows follow the band; error cards fill their message column without a second
   fixed width cap. User plates stay `min(82%, 600px)`.
-- The live band is `min(available pane, preferred)`. Collapsing the sidebar
-  no longer tightens a 640px ceiling; the outer pane stays fluid and the
-  width transition follows the sidebar dock.
-- Dual 12px handles sit on the band edges: invisible at rest; hover/focus
-  reveals a short 2×40px capsule mixed from `--ds-text-primary` (18% dark /
-  12% light). Dragging lengthens it to 56px at a slightly stronger mix.
-  Double-click resets to 760px. Arrow keys step the width; Home restores the
-  default; End fills the pane.
+- The live band is `min(pane - 2 × 24px gutter, preferred)`. Collapsing the
+  sidebar no longer tightens a 640px ceiling; the outer pane stays fluid and
+  the width transition follows the sidebar dock. The gutter is the shared
+  `CHAT_CONTENT_WIDTH_GUTTER` (24px), published as
+  `--chat-width-handle-gutter`, so the transcript, home stack, settle band and
+  handles all stop short of the pane seams.
+- Dual 16px hit-area handles sit on the band edges, always at least 24px inside
+  the pane so they never overlap the sidebar / work-panel seam handles.
+  Invisible at rest; hover or focus reveals a full-height dashed column track
+  with a small three-dot grip capsule (2px dots, 2px gap) riding on it, cut from
+  the track by a ring of `--ds-bg-primary`. Dragging fills the grip and track
+  with `--ds-accent`, inverts the dots, and shows a width hint pill on the
+  dragged side only. Double-click resets to 760px. Arrow keys step the width;
+  Home restores the default; End fills the pane.
 
 - User: right-aligned, theme-neutral soft plate (`color-mix` on primary ink,
   never a fixed accent tint), borderless, `radius-lg-plus` with a tighter
@@ -2102,8 +2154,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   preserved hard newlines (`white-space: pre-wrap`);
   only trailing/leading composer trim is applied, never internal newline
   collapse. Serialized `@path` file references render as compact leaf-name
-  chips matching the composer node (icon + ellipsized name; canonical path in
-  the tooltip and accessible name). An image the draft named inline (`inlinePath`
+  chips matching the composer node (a badge carrying the file's extension
+  monogram, or its family glyph, plus an ellipsized name, all in the node's
+  fixed type hue — classification reads the leaf extension, image extensions
+  included, plus an attachment's `kind`/`mimeType` when the reference travels
+  as one; see `07-ui-design-system.md` §8.1; canonical path in the tooltip and
+  accessible name). An image the draft named inline (`inlinePath`
   on the attachment) renders as the same compact image chip at that position in
   the body, so a sent message keeps the order the Composer showed. An image
   attachment without a recorded position continues the message text instead of
@@ -2112,10 +2168,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
   (`fs/readImageDataUrl`) in a read-only preview card above it (below it when
   the chip sits at the top), and an unresolved load leaves the chip alone. A
   referenced
-  conversation (`kind: "session"`) renders as a chat-icon chip labeled with the
-  shared reference label and the referenced title; the tooltip and accessible
-  name come from the catalog, and activating it opens that conversation
-  (§20B). Bare path tokens in message text recognize Unicode letters and
+  conversation (`kind: "session"`) renders as a chat-icon chip in the session
+  hue, labeled with the shared reference label and the referenced title; the
+  tooltip and accessible name come from the catalog, and activating it opens
+  that conversation (§20B). Bare path tokens in message text recognize Unicode letters and
   digits. In user-message prose,
   these are candidates only: show a chip after the existing `fs/resolveRef`
   lookup confirms a real file. Pending, missing, or failed lookups preserve
@@ -2292,16 +2348,31 @@ Single message render — either user (plaintext) or assistant (markdown streami
   contentful fragment so existing durable transcript semantics remain intact
   (D157).
 - Assistant meta: optional model badge under the answer, followed immediately
-  by the turn usage capsule whenever that completed visual turn has usage. The
+  by the turn usage capsule whenever that completed visual turn has usage. A
+  completed turn with only activity rows (reasoning or hosted search) or only
+  filtered-out assistant replies that recorded usage or timing (such as a
+  replay placeholder with empty text) and no prose still shows the meta row,
+  using the turn's latest model and usage. The
   capsule always shows the turn's average generation speed and compact total
-  tokens; hovering or keyboard-focusing it opens a fixed-position popover with
-  the compact total, the cache-read/input/output composition bar, exact
-  cache-read/input/output counts (cache write only when non-zero), and an
-  exact total. The total is `input + output + cacheRead + cacheWrite` summed
-  across the visual turn's assistant messages; `output` already carries the
+  tokens. Hover for 100 ms or focus to inspect the exact total. A 160 ms
+  entrance rises from the capsule, with its lower edge anchored 8 px above
+  the trigger. Cap height, scroll internally and keep the heading visible;
+  prefer below only if less than 152 px is available above and below is larger.
+  Group read, uncached and written tokens under input. Use all three for the
+  cache-share bar. Split output only when reasoning is known. Preserve reported
+  zeroes. The total is `input + output + cacheRead + cacheWrite` summed
+  across the visual turn's assistant messages, including reasoning-only
+  intermediate replies rendered as activity rows and filtered-out assistant
+  replies carrying usage or timing (each message counted once); `output`
+  already carries the
   reasoning tokens, so `reasoningTokens` is never added again, and subagent
-  spend is not included (D103). Speed is summed output tokens over summed
-  response duration. When pay-as-you-go requests in the turn have a price, the
+  spend is not included (D103). The model-call row is a click toggled
+  disclosure: hover never expands it, and activation opens or closes it
+  (expanding in 150 ms, staying open until activated again). Show
+  observed call count, elapsed request time, total output divided by total
+  request time including wait, per-call speed extrema, first-token mean/range
+  and stop-reason counts. Missing call data falls back to legacy capsule
+  throughput, not invented samples. When pay-as-you-go requests in the turn have a price, the
   capsule appends the turn cost after the total and its accessible name ends
   with it; the popover then adds a cost row and a one-line explanation
   (provider-billed, catalog estimate, lower bound, or subscription). Turns with
@@ -2311,14 +2382,13 @@ Single message render — either user (plaintext) or assistant (markdown streami
   accessible name states the speed and total and that activating it shows the
   breakdown. The popover portals to the document body, clamps to the
   conversation pane, repositions on scroll, resize, and pane geometry, closes
-  on pointer leave after a short grace delay (unless the trigger still has
+  on pointer leave after 140 ms grace and 90 ms exit (unless the dialog or trigger has
   keyboard focus), Escape, or an outside pointer press, and disables its
-  transition under reduced motion. The compact
+  animations under reduced motion. The compact
   Codex-style context inspector lives in the composer right toolbar,
   immediately left of the model × reasoning chip, and always mirrors the
   newest assistant turn that reported usage (D347). Occupancy, remaining
-  capacity, used/window counts, turn total, and provider
-  input/output/cache/reasoning/hit-rate are that turn's newest usage-bearing
+  capacity and used/window counts use that turn's newest usage-bearing
   assistant message (the last model request), using
   `input + output + cacheRead + cacheWrite` (D355; `output` already carries the
   reasoning tokens, so `reasoningTokens` is never added again). They are not
@@ -2334,7 +2404,7 @@ Single message render — either user (plaintext) or assistant (markdown streami
   regardless of display mode, without making color the only signal.
   Clicking the trigger (or activating it from the keyboard) toggles a
   non-modal panel whose heading follows the same display-mode figure,
-  followed by used/window counts, unboxed turn/speed summary values, a cost
+  followed by used/window counts, a capacity bar, turn total and speed, a cost
   row, and the elapsed session time. The cost row shows the newest turn's cost
   and the whole-session total; the session figure is read from Host
   (`session/usageCost`) only while the panel is open, refreshes in place when
@@ -2344,16 +2414,24 @@ Single message render — either user (plaintext) or assistant (markdown streami
   prefixed `≥`, and usage on a subscription account (OAuth sign-in, or Kimi
   Coding) reads "Subscription" with its API-price equivalent in the tooltip and
   is never added to the pay-as-you-go amount. A scope with nothing to price is
-  left out. Three compact timing rows show request-to-first-response
-  wait, streamed model response time (thinking plus answer), and top-level tool
-  execution time, each with its share of the session span. Network/provider wait
-  and streamed response are separate; parallel top-level tools count overlapping
-  time once, and nested delegate timing is excluded. Older messages retain the
+  left out. Four compact timing rows show request-to-first-response wait,
+  streamed model response time (thinking plus answer), top-level tool execution
+  time, and the remaining "other" session time, each with its share of the
+  session span. The shares are apportioned by largest remainder so the rows add
+  up to 100%, and the session-total row shows `100%` beside its duration once
+  earlier history has loaded and the rows close the split. The other-time row
+  exists only for that closed split: while history is loading, or when the
+  span carries no timing signal (zero elapsed time, or no timed provider wait,
+  model response, or tool row), it is omitted and the total keeps no `100%`.
+  Network/provider wait and streamed response are separate; parallel top-level
+  tools count overlapping time once, and nested delegate timing is excluded. Older messages retain the
   existing response duration for the model row but cannot contribute request
-  wait. Model usage is compressed into one
-  inline summary row that retains exact last-request
-  input/output/cache/reasoning values
-  and the provider-reported cache hit rate when available. Tool usage is
+  wait. A scope selector switches the shared token and call breakdown between
+  the last request, visual turn and full session (default) without changing
+  capacity. Session usage shares the timing history read, counts only settled
+  parent messages and deduplicates physical operation IDs across pages.
+  Pending history and initial cost reads use the localized loading label,
+  not partial session totals. Failed history reads show unavailable. Tool usage is
   compressed into one aggregate row showing tool types, calls, and estimated
   tokens; per-tool rows, share bars, source badges, and the explanatory
   estimate note are intentionally omitted from the default view. Rows below
@@ -2386,6 +2464,23 @@ Single message render — either user (plaintext) or assistant (markdown streami
 - Tool activity: tool-name classification selects a semantic 15px icon;
   `fork`, `fork_agent`, `fork_task`, and `fork_session` use the GitFork branch
   icon instead of the generic tool glyph.
+
+### 8.3a Tool scripts
+
+Group a `codemode` call and its `nestedParentToolCallId` children into one
+keyboard-operable disclosure. Match within the same turn only. Leave orphaned
+or ambiguous rows visible and keep `Task` lineage separate. Collapsed running
+scripts show up to three recent tool names and, for Read/Edit/Write, the target
+path. Do not preview arbitrary arguments, output or source. Show a pending
+approval only for the matching request; the existing permission card owns it.
+Keep counts for distinct confirmed file writes, failures and denials visible
+after folding. A stop is not rollback: flag unsettled calls for verification.
+
+Enter on the focused disclosure button toggles it. Keep `aria-expanded` in
+sync with the visible content. Expand to show escaped source, normal child
+tool or Review cards and script output. Search opens the parent for a matched
+child. Preserve image placement, per-call audit records, usage and navigation
+when grouping or streaming updates.
 
 ### 8.4 States
 
@@ -2495,11 +2590,20 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   changing literal code/escaped markers; shared by splitting and rendering),
   `remark-math` + `rehype-katex` (inline `$…$` or `\(…\)`, display `$$…$$`
   or `\[…\]`). Raw HTML is
-  parsed by `rehype-raw` and immediately constrained by the extended
+  parsed by `rehype-raw`, normalized as described below and constrained by the extended
   `rehype-sanitize` default schema; only the renderer-owned audio/video/source
   additions and the `math-inline`/`math-display` classes on `code` (which keep
   TeX `\[…\]` in display layout) are admitted. KaTeX's Vite-inlined WOFF2 fonts
   are allowed by the renderer's `font-src 'self' data:` CSP directive.
+- **Malformed HTML and rendering failures**: A raw name such as `<input.json>`
+  or `<video#file>` is not a native control or media element. Recover the name
+  from its parser offset, preserve bare placeholders as text, and move any
+  children of actual HTML void elements immediately after them, in order.
+  All resulting nodes still pass through the same sanitizer. Real GFM task
+  checkboxes remain disabled and retain their checked state. If parsing or
+  rendering still throws, only that Markdown instance shows a localized notice
+  and the full, inert source with its original offsets. A changed source retries
+  rich rendering without remounting healthy messages on each streaming update.
 - **Copying a formula (D619)**: a selection that covers rendered math reaches
   the clipboard as the TeX it was written in — `$…$` inline, `$$…$$` on its own
   lines, each run widened past any run inside the formula the way a code span's
@@ -2630,6 +2734,13 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   growth trigger. `content-visibility` alone does not bound this cost — it skips
   layout and paint for offscreen rows while retaining their React trees, Markdown
   ASTs, and highlighting tokens.
+- **Return to latest**: after a completed jump or manual scroll restores follow
+  at the bottom of an idle pane, release offscreen history above the most recent
+  60 history entries and the tail. Keep the expanded window while reading,
+  restoring a bookmark, navigating, paging, streaming or holding an anchor.
+  Selection, focus, editing, media and embedded controls in the entries being
+  removed also keep them mounted. The retained entries keep their DOM identity.
+  The loaded messages and pagination cursor remain available for another ascent.
 - **Minimap describes mounted rows**: the minimap resolves a click by finding the
   marker's `data-minimap-id` node inside the scroller, so its message markers are
   built from the mounted entries. Built from every loaded message while the window
@@ -2688,14 +2799,10 @@ contiguous tool/search/thinking segment between ordinary progress paragraphs
 becomes an ordinary processing group only when it has two or more visible items
 under the current thinking preference, and `Bash`/run aliases stay inside their
 group. With `command-first`, the groups remain but each `Bash`/run alias renders
-as its own row beside them, and a progress message or command ends a group. With
-`flat`, no group renders and the rows keep transcript order inside the outer
-disclosure. A singleton uses its item disclosure directly, and Task topology
+as its own row beside them, and a progress message or command ends a group. A singleton uses its item disclosure directly, and Task topology
 keeps its existing container. A Bash-only turn still has its one disclosure.
-While the turn is active, its ordinary group opens. After completion, ordinary
-groups with at most four visible items remain open; larger groups start closed,
-and Task topology groups remain open. These group defaults do not depend on the
-thinking preference. No item payload opens itself, except the display mode's
+Current or still-running groups start open. Untouched settled groups fold
+regardless of size or thinking visibility. No item payload opens itself, except the display mode's
 Thinking default: a tool, hosted-search or plan row stays a header row until the
 user opens it, whichever item of the group it is, including a Bash row whose
 detail stays closed until opened.
@@ -2727,18 +2834,15 @@ seconds when non-zero) from one hour onward. Zero-value units are omitted, so
 - The leading Lucide icon reflects the action type: file, folder, search,
   edit, terminal, web, or generic tool.
 - A multi-item group header owns elapsed time plus item and issue counts and stays
-  in the transcript after completion. Active groups stay open; after completion,
-  groups with at most four visible items and Task topology groups remain open,
-  while larger ordinary groups start closed. These defaults do not depend on the
-  thinking preference. A singleton has no group header.
+  in the transcript after completion. Only current or still-running groups
+  start open, independently of thinking visibility. A singleton has no group header.
 - Tool/search payloads stay collapsed until the user opens them; no tool/search
   row auto-opens, so a final thinking item never selects an earlier tool. With
   `Show thinking` on, streaming reasoning starts expanded in every display mode
   and finished reasoning follows `Auto-fold finished thinking`.
 - `Bash` and run rows are revealed by the turn's process disclosure. In
   `fully-folded` they sit inside their group; in `command-first` they sit at its
-  top level beside the groups with adjacent rows separate; in `flat` no groups
-  exist, so they follow transcript order inside the disclosure. They are never
+  top level beside the groups with adjacent rows separate. They are never
   siblings of the turn's process, and their details stay closed until opened.
 - The processing group spans the full available assistant column, so expanded
   result details keep a usable width even when the header or payload is short.
@@ -2834,9 +2938,7 @@ twice.
   disclosure, and a reference that matches nothing reports itself without
   opening a panel. A tool surface picks no destination of its own.
 - Click the processing header: expand/collapse only that ordered activity list.
-  Active groups stay open; after completion, ordinary groups with at most four
-  visible items and Task topology groups remain open, while larger ordinary
-  groups start closed. Opening a group does not expand every item, and sibling
+  Active groups stay open; untouched settled groups fold. Opening a group does not expand every item, and sibling
   groups remain independent.
 - Click or keyboard-activate the left rule beside expanded thinking, tool details,
   delegated work, or processing steps: collapse that owning disclosure without
@@ -2978,7 +3080,7 @@ as a conversation:
 
 - Every `Task` call in the resume chain starts its own turn: the task prompt
   is a user bubble, followed by the shared assistant process and answer.
-  Settings → Conversation controls the same three layouts, thinking visibility,
+  Settings → Conversation controls the same two layouts, thinking visibility,
   and automatic folding as in MainChat. A turn has at most one outer process,
   activity groups where the selected layout allows them, and individual tool
   and thinking details. The final answer stays outside the process. Search
@@ -3080,12 +3182,22 @@ as a conversation:
   state (`running`, `error`, `denied`, `success`). Clicking the node expands the
   existing brief/report/counters and nested rows; the report remains printed
   exactly once.
-- Local Desktop running nodes with a delegation handle expose a separate Stop
-  button; the delegate detail panel exposes the same action. The group header
-  offers Stop all subagents for the current session. These actions do not open
-  a model turn or stop the coordinator. Pending cancellation disables duplicate
-  submission and reads Stopping; terminal nodes have no Stop action. Existing
-  output remains readable, including partial output from stopped delegates.
+- Stop controls follow a clear three-tier scope:
+  - **Single-item Stop** (TaskDock `Subagents`/`Tasks` rows, topology node, and
+    `SubagentTranscriptTab`): stops only that subagent or Bash task and reports
+    `stopped` automatically to the main AI.
+  - **Group-header `Stop all subagents`** (topology card header): stops all
+    running subagents for the current session without aborting the parent turn.
+  - **Composer `Stop` vs `Stop all`**: `Stop` sends `agent.abort({ scope: "turn" })`
+    (aborts only the main turn; running subagents, background Bash, and subagent
+    permission prompts stay alive). Secondary `Stop all` appears only when the
+    session has running subagents or background Bash tasks and sends
+    `agent.abort({ scope: "all" })` (aborts the main turn, stops all running
+    subagents and background Bash for the session, and suppresses all pending
+    auto-deliveries).
+  Pending cancellation disables duplicate submission and reads Stopping;
+  terminal nodes have no Stop action. Existing output remains readable,
+  including partial output from stopped delegates.
 - A topology that first appears while the turn is active opens once so progress
   is visible, then closes when its activity settles if the user has not
   interacted with the card. Reloaded history remains collapsed by default. A
@@ -3304,7 +3416,7 @@ reasoning-level control.
 
 ```text
 +----------------------------------------------------------+
-| [Agent/Plan/Goal] [permission mode]     | [ring %] [model · reasoning ▾] |
+| [Agent/PTC/Plan/Goal] [permission mode]     | [ring %] [model · reasoning ▾] |
 | queued messages (optional; one row per item) | [⏹ Stop / → Send] (one submit slot) |
 | textarea (auto-growing, 1 line → max 7)                         |
 | placeholder: welcome → command/file hint → keyboard hint        |
@@ -3314,6 +3426,15 @@ reasoning-level control.
 
 ### 11.3 Layout
 
+- Session-retained suggestions show the selected candidate in the empty
+  placeholder. Optional previous / accept / next and independent regenerate
+  actions use the existing left `composerControl` slot, never a second inline
+  button row. The navigation buttons use labeled up/down chevron icons.
+  A single candidate hides the arrows. Accept fills the draft
+  without sending. Switching away and back restores an unhandled selection.
+- When a `composerControl` slot is mounted and the two toolbar groups cannot
+  fit side by side, move the right group to a trailing-aligned second line
+  rather than clipping individual controls. Without slots the layout is unchanged.
 - Height: compact one-line shell by default; textarea auto-grows through seven
   visible lines, then the textarea scrolls internally
 - Workspace context: no project, Local, or branch rail is rendered or
@@ -3328,23 +3449,23 @@ reasoning-level control.
   layer.
 - Border: border-default top
 - Padding: px-4 py-3 inner textarea
-- Font: text-sm for Agent, Plan, and Goal; mode changes semantics and tool
+- Font: text-sm for Agent, PTC, Plan, and Goal; mode changes semantics and tool
   controls, not the typography
-- The Agent/Plan/Goal mode chip reserves one fixed 96px width, sized from the
+- The Agent/PTC/Plan/Goal mode chip reserves one fixed 96px width, sized from the
   longest built-in label in English and zh-CN ("Agent" / "智能体") plus its
   menu caret. Its label stays single-line and ellipsizes if a future locale
   exceeds that budget, so switching modes never reflows the adjacent Composer
   controls. The chip names the committed mode and opens one menu listing the
-  three modes, each a checked menu item; choosing one closes the menu and
+  four builtins, each a checked menu item; choosing one closes the menu and
   configures the active session. While the live turn is
   `planning`, the chip pulses on its icon (purple) instead of leaving a
   second status row parked above the composer; a staged mode choice still
   updates the chip immediately and does not start that pulse until the
   in-flight turn actually projects `planning`.
-- The permission chip remains visible in Agent, Plan, and Goal for a stable
-  toolbar rhythm. Agent and Plan expose the effective selectable permission;
-  Goal displays the localized Auto label as a disabled, non-opening chip while
-  the approval card remains the separate place for choosing execution policy.
+- The permission chip remains visible in Agent, PTC, Plan, and Goal for a stable
+  toolbar rhythm. Agent, PTC, and Plan expose the effective selectable permission;
+  Goal displays the localized Auto label as a disabled, non-opening chip.
+  The label does not override the Host's stage and session policy.
   The permission menu stays 120px wide; its Chinese Composer short label for
   Accept edits is `允许编辑` / `允許編輯` so the option remains single-line
   beside its selection indicator.
@@ -3352,13 +3473,12 @@ reasoning-level control.
   The run status bar remains visible and its controls target the Host run.
   A newer picker selection is not overwritten by a delayed send response;
   queued model/thinking/permission changes are retained.
-- The session's goal bar is the first row of the composer stack, above the
-  mode-run status bar: the goal outlives the run that carries it. It renders
-  nothing when the session has no goal, so every non-Goal session keeps the
-  composer it had. Collapsed it is one line: a status dot and badge
-  (`active` / `paused` / `achieved` / `abandoned`), the objective on one line
-  with the full text in `title`, `turns_used` (or `used/max` once the goal has
-  a turn budget), then Expand, Pause or Resume, Edit and Clear.
+- The durable Goal and its open Goal run share one compact composer row; the
+  Goal's objective persists while the run badge reports current execution state,
+  stage, rounds, elapsed time and error. A session without a Goal remains
+  unchanged, and a non-Goal staged run retains its ordinary status bar. When no
+  run is open, the row shows durable Goal status and cumulative usage. Null
+  budget means unlimited; a zero token budget is exhausted.
 - Expanded, the goal bar adds the full objective, the acceptance criteria when
   the goal has any, both budget limits, the usage so far, and one sentence that
   stays literal in every locale: completion evidence is self-reported by the
@@ -3367,11 +3487,10 @@ reasoning-level control.
 - A final goal (`achieved` / `abandoned`) shows its status and Clear only, never
   an edit, pause or resume: the Host's status machine cannot reopen it. Clear
   asks for confirmation in the row before the goal is removed.
-- Edit opens the inline editor for the objective, the acceptance criteria and
-  both budget limits, and saves with the revision that was on screen. A conflict
-  says the goal changed and offers Reload instead of retrying silently. When the
-  session has an open Goal run, the same save also gives that run the new
-  objective, so the next turn works on it.
+- Edit opens the inline editor for objective, acceptance criteria and budgets,
+  saving against the displayed revision. Each newly claimed Goal turn receives
+  the durable acceptance criteria. Editing acceptance invalidates completion
+  evidence from a prior contract revision; conflicts offer Reload.
 - Every goal control is keyboard reachable and named by a localized label; the
   details toggle carries `aria-expanded` and `aria-controls`, and no label is
   hard-coded.
@@ -3519,8 +3638,8 @@ reasoning-level control.
 | Home/new-session initialization | textarea and mode/model × reasoning/permission triggers remain available while the durable empty session is loading; the session row is already present and the first configuration selection applies to that session | Configure the session, then send |
 | New session (reasoning model) | Combined model × reasoning chip shows the model and its binding default thinking level; an unmatched model starts at Off while keeping the manual ladder available | User may select any level enabled in the model binding, or any canonical level for an unmatched model |
 | New session / switch while another session is running | textarea active, send button enabled for the destination session's own run state | Send active, Stop hidden unless the destination session itself is running with an empty draft |
-| Running | textarea and mode/model × reasoning/permission controls remain editable for the next turn; the single submit slot shows Stop only with an empty draft | Send queues text or attachments; Stop when both are empty |
-| Context checkpoint | Same as Running until durable checkpoint completion; intermediate `turn_end` does not reactivate controls. A retained-tail fallback remains Running and shows a warning toast | Same single-slot Stop/Send behavior as Running |
+| Running | draft and mode/permission remain editable for the next turn; Desktop model × reasoning saves immediately for the next normal request; the single submit slot shows Stop only with an empty draft | Send queues text or attachments; Stop when both are empty |
+| Context checkpoint | Same as Running until checkpoint completion; intermediate `turn_end` does not reactivate controls. Failure stops the request without a fallback checkpoint. | Same single-slot Stop/Send behavior as Running |
 | Permission pending | textarea disabled (per [03-permission-ux.md](03-permission-ux.md) §7) | Send disabled; Stop remains active whenever the running empty-draft condition is met |
 | Plan / Goal / planning | textarea active while idle; contract badge and permission chip visible; mode chip pulses while the live turn projects `planning` | inspect, send, or submit a contract |
 | Local Plan awaiting approval | Chat input accepts revision instructions when the displayed proposal matches the session's pending Plan. The card shows the title and artifact opener. Configuration controls stay locked. | Send revision request, approve, or reject. An empty composer keeps Stop available while the original turn finishes. |
@@ -3648,18 +3767,28 @@ reasoning-level control.
   permission, and mode triggers in the Composer use compact line-height rather
   than `leading-none` under overflow. The Composer model label ellipsizes long
   IDs.
-- Mode, provider/model, thinking, and permission changes update the active
-  session immediately while idle. During a turn, the renderer applies the
-  latest selection optimistically as a next-turn choice and persists it only
-  after `agent_end` or `error`; the host never mutates the running turn's pinned
-  configuration. An optimistic model or thinking pin must not keep capability
-  fields computed for an unpinned or previous model. The Composer falls back to
-  the selected model's catalog/binding levels whenever the session snapshot has
-  no usable thinking menu (`supportsReasoning: false`, a missing level list, or
-  an empty list), so changing a level during a turn cannot collapse the submenu
-  to Off-only. An active pending Plan or Goal approval still disables these
+- Mode and permission changes update the active session immediately while idle;
+  during a turn they retain the latest deferred next-turn choice. Switching
+  into or out of PTC is idle-only: refuse the mode change without staging it,
+  keep the current mode and draft, and prompt the user to stop or wait. Refreshing
+  the session list, including from the command palette or provider refresh,
+  preserves staged choices without masking fresh metadata. In the same mode,
+  Desktop model and thinking changes save immediately through model-only
+  configuration and take effect on the next normal request. The current request/retries and already-started
+  tools continue. Show a compact `role=status` Queued label with the
+  request-boundary tooltip until actual adapter dispatch. A local preparation
+  failure for the matching queued selection shows the failed label with the
+  error code in its tooltip while preserving the saved preference. Unknown delivery stays visible as unknown. Applied state
+  removes the indicator. Late ACKs cannot restore a finalized, superseded or
+  different turn. Model changes remove stale deferred model fields so policy
+  flushes cannot overwrite the accepted selection. An optimistic selection must
+  not reuse capabilities from the previous model. If the session snapshot has no
+  usable thinking menu (`supportsReasoning: false` or a missing or empty level
+  list), the Composer falls back to the thinking levels in the selected model's
+  catalog entry or binding. Changing a level during a turn must not collapse
+  the submenu to Off-only. An active pending Plan or Goal approval still disables these
   controls. Approval actions are the exception while awaiting approval. The
-  Composer-left Agent/Plan/Goal chip is the sole mode
+  Composer-left Agent/PTC/Plan/Goal chip is the sole mode
   control and opens the mode menu on click. The Composer-right
   model × reasoning chip owns both selections. Palette and Composer slash mode commands use the
   same active-session configuration path; after host confirmation resolves an
@@ -3754,12 +3883,12 @@ reasoning-level control.
 - The combined menu closes on outside mousedown or Escape. In a submenu,
   Up/Down moves the highlighted row, Enter selects from the model search/list,
   and Left returns to the root.
-- The permission chip remains visible beside the mode selector. Agent and Plan
+- The permission chip remains visible beside the mode selector. Agent, PTC, and Plan
   show the effective Ask / Accept edits / Auto posture. Goal keeps the same
-  geometry but is fixed to the localized Auto label and cannot open a menu;
-  its approval card remains the separate place for choosing execution policy.
+  geometry but is fixed to the localized Auto label and cannot open a menu.
+  New Goal input starts a staged run rather than opening a proposal card.
   The control does not imply that Write/Edit/plugin tools are available.
-- Goal shares the Plan approval surface (D198). The bar reads its copy from the
+- Legacy Goal approvals share the Plan surface (D198). The bar reads its copy from the
   proposal's `kind`, so a goal contract shows the matching approval label and
   artifact opener while the layout and Session-default permission split-button stay
   identical. The bar sits in the transparent composer dock, so it paints
@@ -3799,7 +3928,11 @@ reasoning-level control.
   `largePasteThreshold` keeps the browser's native textarea behavior; a paste
   above it is saved as UTF-8 in the session's scratch `pasted/` directory and
   inserts an inline temporary-file token at the paste position (D197, D209,
-  D262, ADR 0059, ADR 0070, ADR 0131)
+  D262, ADR 0059, ADR 0070, ADR 0131). A session bound to a remote workspace,
+  or a home draft that will materialize into one, keeps oversized text-only
+  pastes as plain editor text instead, because its agent file tools run on the
+  remote host and cannot read local scratch; this matches remote sessions,
+  which never stage attachments
 - The Composer `+` button opens one native file picker with no type-choice menu.
   While that picker or its import is in flight, repeated clicks are ignored so
   only one composer picker can be active at a time.
@@ -3929,7 +4062,7 @@ Anatomy:
   `argument-hint` ghost text + description, project source before
   user-global), app commands (builtin slash aliases), plugin commands,
   extension commands, connected MCP servers, then Skills.
-  The core aliases remain `/new`, `/compact`, `/agent-mode`, `/plan-mode`, and
+  The core aliases remain `/new`, `/compact`, `/agent-mode`, `/ptc-mode`, `/plan-mode`, and
   `/goal-mode`; matched characters highlight in accent.
 - Catalog discovery refreshes MCP records and initializes enabled in-scope
   servers through the existing runtime connection path, including on cold start.
@@ -3976,15 +4109,17 @@ Anatomy:
   (Enter, Tab, or click) replaces the `@` token with an inline leaf-name chip
   at the caret — the same sentinel-backed chip as a pasted file — whose
   canonical value is the original `entry.path`; the menu closes and that Enter
-  does not send. Accepting a directory keeps the literal path in the draft so
-  completion can continue. Entries come from `fs/index` (D124, D209, D362).
+  does not send. Enter or clicking a local directory creates the same removable
+  folder card as pasting it. Tab or the row's browse button continues into
+  that directory. Remote directories only support continuation.
+  Entries come from `fs/index` (D124, D209, D362).
   When that index is capped, a typed query is also searched over the whole
   listing through `fs/search` once typing pauses, and the found rows merge
   with the local matches (D669). A truncation footnote appears while the list
   may be incomplete — the bare `@`, until the first search for the token
   answers, and when a search is itself capped or unavailable, as in remote
   sessions; without a workspace the menu shows an "open a project" empty state.
-- `@agent` mentions (ADR 0346): in Agent mode the `@` menu lists an
+- `@agent` mentions (ADR 0346): in Agent and PTC the `@` menu lists an
   **Agents** group above the files — the catalog `Task` is built from, each
   row `@name` + description with the bot glyph — and the file rows gain a
   **Files** heading only beside it. Plan and Goal omit the group. An agent
@@ -3992,7 +4127,7 @@ Anatomy:
   belongs to the file. Accepting an agent inserts an atomic inline chip that
   serializes to `@name`, with a separating space before and after when a
   neighbor is not whitespace. At send, main rewrites a draft whose `@name`
-  tokens name catalog subagents (Agent mode, no same-named root entry) into an
+  tokens name catalog subagents (Agent or PTC, no same-named root entry) into an
   explicit `Task` instruction followed by the unchanged draft; the typed text
   persists as `command` with `agentMentions` offsets, and the transcript chips
   each mention. Skill and agent mentions combine; a leading template or app
@@ -4000,7 +4135,7 @@ Anatomy:
   rewritten `content`.
 - Accepting a Skill inserts an atomic inline chip with its catalog title and an
   editable space for arguments; it serializes to `/skill:<id>`, not a file.
-  Accepting other commands and directories inserts text (`/name ` / `@dir/`);
+  Accepting other commands and browsing directories inserts text (`/name ` / `@dir/`);
   accepting a completed file inserts the inline chip rather than deleting the
   trigger. Immediately
   before dispatch, ordinary references serialize in stable order after the
@@ -4017,8 +4152,8 @@ Anatomy:
   main resolves each link to another conversation in the same project into a
   bounded excerpt attachment (§20B). An unknown id, a self-reference, and a
   conversation in another project stay plaintext.
-- The Agent/Plan/Goal mode aliases can prefix a prompt in the same draft:
-  `/agent-mode <prompt>`, `/plan-mode <prompt>`, and `/goal-mode <prompt>` apply
+- The Agent/PTC/Plan/Goal mode aliases can prefix a prompt in the same draft:
+  `/agent-mode <prompt>`, `/ptc-mode <prompt>`, `/plan-mode <prompt>`, and `/goal-mode <prompt>` apply
   the mode first, then send `<prompt>` plus any serialized references through
   the normal prompt path so the user turn remains in the transcript.
   An alias-only mode command remains local. The composer is cleared only after
@@ -4048,8 +4183,9 @@ Anatomy:
   as model images, regardless of vision capability (see
   `03-runtime/svg-attachment-input.md`). Removing
   a chip does not delete
-  scratch bytes. A text-only paste longer than `largePasteThreshold` follows
-  the same bounded session bridge with generated `text/plain` UTF-8 bytes,
+  scratch bytes. A text-only paste longer than `largePasteThreshold` (outside
+  remote-workspace sessions, which keep it as plain text) follows the same
+  bounded session bridge with generated `text/plain` UTF-8 bytes,
   inserts a sentinel-backed `pasted-text-*.txt` chip at the original selection,
   and keeps its canonical path mapping in the renderer draft. Clicking the chip
   or activating it with Enter/Space reads the bounded text file, replaces the
@@ -4157,7 +4293,7 @@ there is no separate top-bar model selector.
 |---|---|
 | Configured | shows the current model and reasoning level, clickable from the Composer |
 | No provider | muted model text with a settings entry in the Composer menu |
-| Running | remains available for next-turn configuration |
+| Running | Desktop-owned model selection saves for the next normal request; other engines retain their existing capabilities |
 | Dropdown open | model and reasoning entries open in-place submenus |
 
 ### 12.4 Interactions
@@ -4263,7 +4399,7 @@ Guidance surfaces when key data is absent. Must always provide an **action link*
 |---|---|---|
 | No sessions | "Start your first conversation" | "New Task" button → focus composer |
 | No provider | "No model provider configured" | "Add provider" link → Settings → Agent → Providers |
-| No project (Agent, Plan, or Goal) | "No project open — workspace tools unavailable" | "Open folder" button → ProjectPicker |
+| No project (Agent, PTC, Plan, or Goal) | "No project open — workspace tools unavailable" | "Open folder" button → ProjectPicker |
 | Session empty (first message) | Contextual placeholder guidance (`chat.placeholder`, command/file hint, or keyboard hint) | N/A |
 | Home empty (first message) | Contextual placeholder guidance (`chat.placeholderHome`, home command/file hint, or keyboard hint) | N/A |
 
@@ -4815,6 +4951,23 @@ TASKS (2)                     │ Nightly dependency check   [Enabled] [Run now]
                               │  ASSISTANT  Scheduled review complete.
 ```
 
+Empty state with no tasks (loaded, no editor open, no error shown):
+
+```text
+                  (clock)
+             No scheduled tasks
+  Run recurring agent tasks while PI-Desktop is open.
+
+  START FROM A TEMPLATE
+  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐
+  │ Clean up         │  │ Weekly project   │  │ Daily GitHub     │
+  │ worktrees weekly │  │ report           │  │ digest           │
+  │ Weekly · 22:00   │  │ Weekly · 19:00   │  │ Daily · 09:00    │
+  │ Lists this…      │  │ Collects this…   │  │ Summarizes new…  │
+  │            Use → │  │            Use → │  │            Use → │
+  └──────────────────┘  └──────────────────┘  └──────────────────┘
+```
+
 ### 20A.3 States
 
 | State | Appearance |
@@ -4830,6 +4983,9 @@ TASKS (2)                     │ Nightly dependency check   [Enabled] [Run now]
 | Empty history | The history card states the task has no runs |
 | No transcript | The run content card states the run stored no transcript |
 | Read failure | The card reports the failure instead of showing an empty pane |
+| Empty task list | Loaded, zero tasks, no error, no editor open: the empty panel plus a "Start from a template" heading and three template cards in a three-column grid (one column below 720px) |
+| Error with empty list | Any displayed page error (task list, latest-run, or history reads alike) shows the error panel; template cards are not rendered, so the empty state never stacks over an error |
+| Template opened | The create form opens prefilled with the template's title, instruction, cadence and schedule; project, permission, model and conversation mode keep their defaults; nothing is saved until Save task |
 
 ### 20A.4 Interaction
 
@@ -4842,9 +4998,23 @@ TASKS (2)                     │ Nightly dependency check   [Enabled] [Run now]
   the reader on the route.
 - The conversation mode decides who owns a run's transcript: `perRun` opens a
   conversation for each run, and `reuse` continues the task's previous one while
-  it still exists and still belongs to the same project.
+  it still exists and still belongs to the same project and built-in mode.
+  Otherwise open a new conversation; never resume an older matching run.
 - The task form owns the page while it is open: the task column and the task
   page are not rendered, so the draft never competes with the page it came from.
+- When the loaded task list is empty, three template cards sit beneath the empty
+  panel. Each card is one `<button type="button">` with the template title,
+  a cadence line generated from the template's own cadence and schedule
+  (`Weekly · 22:00` style), a description clamped to three lines, and a
+  `Use →` hint; hover uses the tile hover fill, `:focus-visible` shows the
+  accent focus ring, and only the background transitions.
+- Activating a template (click, Enter or Space) opens the create form with the
+  template's title, instruction, cadence and schedule (hour, minute, weekdays)
+  prefilled and focus on the title; the form remounts per template so the
+  prefilled values follow the clicked card. No task is created until Save task,
+  and project, permission, model and conversation mode keep their existing
+  defaults. The cards are not rendered while loading, after a failed load, when
+  any task exists, or while the editor is open.
 - An interval task states a count with a minute or hour unit (5 minutes to 24
   hours, stored as minutes, refused outside that range). The value rides along
   with every armed cadence, so switching between a calendar and an interval
@@ -4928,11 +5098,16 @@ Conversation overflow                    Composer draft (unsent)
   unknown id, or a `remote:` identifier stays plaintext rather than becoming a
   reference. A paste cannot make the app read a transcript its reader could not
   open.
-- A chip inside a message borrows that message's own face, size and leading, and
-  its tile is sized and aligned by that leading so it covers exactly one line of
-  message text: the label sits on the line's baseline instead of poking out of
-  the composer's compact box. The 11.5px/20px metric is draft-only.
-- A conversation reference is an inline run rather than an atomic chip: it breaks
+- User-message chips retain the draft's compact atomic outline, badge, label
+  scale and 4px side margins, without the editing control. File and session
+  markers are separated from adjoining words on send so they remain distinct.
+  A mouse selection or Select All in the composer copies the selected text and
+  node labels. Pasting back into that draft restores independent references;
+  other apps and unrelated drafts receive plain text, not internal tokens.
+  Skill and agent mentions keep their type icons and inline attachment order.
+  A Skill uses its matching workspace and mode catalog title when available,
+  otherwise its recorded ID. No catalog request is made for historical rows.
+- In non-user prose a conversation reference is an inline run: it breaks
   with the line it sits on, so a reference too wide for the line continues on the
   next line and leaves the line it started on filled. Chromium never fragments a
   `<button>`, so this chip carries the button role and its Enter and Space
@@ -5098,6 +5273,18 @@ rows omit the separate add/delete sign column but retain change backgrounds and
 summary signs; chat inline rows are unchanged. Word wrap toggles wrapping without
 introducing nested vertical scrolling. Unsupported
 historical context has an explicit explanation and retains recorded evidence.
+Expanded local Review hunks share the normal code block's syntax grammars,
+selecting the language from the recorded file path. Each hunk highlights its old
+and new sides independently using only recorded lines; context uses the new side.
+For solid row backgrounds, only syntax colors below 4.5:1 are adjusted against
+the composited context, added or deleted row. Open hunks remeasure when the
+renderer reapplies its palette, including switches and edits to plugin themes
+that keep the same light or dark mode. Diff backgrounds, line numbers,
+copied patch text and normal code blocks stay intact. Headers, EOF markers and
+unsupported or over-limit source remain plain text.
+Syntax highlighting is on by default. Its checked menu item immediately below
+Word wrap toggles the current expanded diff without closing it. The choice is
+profile-wide and survives closing Review, switching sessions and renderer reload.
 Remote Review retains its existing presentation. Chat inline review rows retain
 their default layout and hash-guarded rollback; no Git or model behavior changes.
 

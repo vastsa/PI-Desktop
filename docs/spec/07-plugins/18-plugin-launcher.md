@@ -47,15 +47,16 @@ ADR 0086.
 ## 3. Layout
 
 The panel renders one search field at the top, a scrolling results region, and a
-footer of keyboard hints. The search field carries the shortcut hint
-(`⌥ Space` / `Alt + Space`).
+footer of keyboard hints. The search field carries the active `openPluginLauncher`
+shortcut hint (defaulting to `⌥ Space` / `Alt + Space`, updating when rebound,
+and hidden when unbound).
 
 Grid geometry (`apps/desktop/src/lib/launcher-search.ts`):
 
 | Region | Rows | Tiles | Header actions |
 |---|---|---|---|
 | `Recently used` (empty input) | 2 | 16 | `Show all {count} →` — `count` is the true number of remembered items; `All plugins →` — the full plugin list |
-| `Pinned` (empty input) | 1 | 8 | none |
+| `Pinned` (empty input) | 1 | 8 | `All plugins →` when `Recently used` is empty and plugins are installed |
 | Matches (non-empty input) | 3 | 24 | `{count} more — keep typing to narrow it down` |
 | All plugins (view) | — | every installed plugin | none |
 
@@ -64,14 +65,18 @@ results, so the grid does not reflow as the user types or resizes.
 
 `Show all {count} →` sets an expanded view whose action becomes `Collapse`. The
 pinned section renders nothing at all — not even its header — while the user has
-no pins, and it never carries a header action: it is always exactly one row.
+no pins; it stays one row and carries `All plugins →` only when `Recently used`
+is empty so the full plugin grid remains reachable.
 
 `All plugins →` replaces the recent and pinned sections with one grid of every
 installed **plugin** in the same results region; local applications are not
 included. Recently opened plugins come first and the rest keep catalog order. The
 grid stays scrollable once the window reaches its height cap, and every tile in
 it can be opened with `Enter` or pinned. Typing returns to the hit view, and `Esc`
-leaves the view before it dismisses the panel.
+leaves the view before it dismisses the panel when `Recently used` or `Pinned`
+has items. When both `Recently used` and `Pinned` are empty but launchable panel
+plugins exist, the panel falls back to this grid directly instead of showing an
+empty state.
 
 While the input is non-empty the panel shows the hit view only: the total number
 of matches is reported in the header action so a query that had to drop tiles
@@ -334,7 +339,7 @@ the command list inside global search; this document describes the launcher.
 | Matching, ranking, sections, all-plugins view | `apps/desktop/src/lib/launcher-search.ts`, `apps/desktop/test/launcher-search.test.mjs` |
 | Pins, recents, migration | `apps/desktop/src/lib/launcher-store.ts`, `apps/desktop/test/launcher-store.test.mjs` |
 | Content height arithmetic and clamping (pure) | `apps/desktop/src/lib/launcher-height.ts`, `apps/desktop/electron/main/plugin-launcher-state.ts`, `apps/desktop/test/plugin-launcher-height.test.mjs` |
-| Surface rendering and keyboard | `apps/desktop/src/components/PluginLauncher.tsx`, `apps/desktop/src/components/launcher/LauncherTileButton.tsx`, `apps/desktop/src/styles/plugin-launcher.css` |
+| Surface rendering and keyboard | `apps/desktop/src/components/PluginLauncher.tsx`, `apps/desktop/src/lib/launcher-view.ts`, `apps/desktop/src/components/launcher/LauncherTileButton.tsx`, `apps/desktop/src/styles/plugin-launcher.css`, `apps/desktop/test/plugin-launcher-view.test.mjs` |
 | Payload transport | `apps/desktop/electron/main/plugin-panel-host.ts`, `apps/desktop/electron/preload/plugin-panel.ts` |
 | Trigger validation (host) | `crates/host-core/src/plugins/validation/launcher_triggers.rs` |
 | Shared contract | `packages/shared/src/types/launcher.ts` |

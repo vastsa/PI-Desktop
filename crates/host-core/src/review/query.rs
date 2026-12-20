@@ -116,7 +116,7 @@ fn owner(
 }
 
 fn project(
-    db: &Database,
+    data_dir: &Path,
     session_id: &str,
     record: &MessageRecord,
     block: &Value,
@@ -130,7 +130,7 @@ fn project(
         return Ok(None);
     }
     // The native snapshot's execution root wins over transcript annotations.
-    match read_meta(db.data_dir(), session_id, &review.snapshot_id) {
+    match read_meta(data_dir, session_id, &review.snapshot_id) {
         Ok(meta) => {
             review.root = meta.root.or(review.root);
             review.reversible &= meta.reversible;
@@ -199,19 +199,26 @@ fn project(
     Ok(Some((snapshot, result)))
 }
 
-fn collect_with<T>(
+pub(crate) fn load_indexed_turns(
     db: &Database,
     session_id: &str,
-    mut project_change: impl FnMut(&MessageRecord, &Value, &Value) -> Result<Option<(String, T)>>,
-) -> Result<Vec<Turn<T>>> {
-    let records =
-        sessions::dedupe_records(transcripts::read_transcript(db.data_dir(), session_id)?);
+) -> Result<HashMap<String, String>> {
     let mut stmt = db.conn().prepare(
         "SELECT id, turn_id FROM messages WHERE session_id = ?1 AND turn_id IS NOT NULL",
     )?;
     let indexed: HashMap<String, String> = stmt
         .query_map([session_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    Ok(indexed)
+}
+
+fn collect_with_detached<T>(
+    data_dir: &Path,
+    indexed: &HashMap<String, String>,
+    session_id: &str,
+    mut project_change: impl FnMut(&MessageRecord, &Value, &Value) -> Result<Option<(String, T)>>,
+) -> Result<Vec<Turn<T>>> {
+    let records = sessions::dedupe_records(transcripts::read_transcript(data_dir, session_id)?);
     let mut turns: Vec<Turn<T>> = Vec::new();
     let mut turn_users = HashMap::new();
     let mut fallback = Vec::with_capacity(records.len());
@@ -276,7 +283,7 @@ fn collect_with<T>(
         {
             continue;
         }
-        let Some(turn) = owner(index, &records, &calls, &indexed, &turn_users, &fallback) else {
+        let Some(turn) = owner(index, &records, &calls, indexed, &turn_users, &fallback) else {
             continue;
         };
         for raw in reviews(block) {
@@ -302,23 +309,49 @@ fn collect_with<T>(
         .collect())
 }
 
-fn collect(db: &Database, session_id: &str, workspace_root: Option<&Path>) -> Result<Vec<Turn>> {
-    collect_with(db, session_id, |record, block, raw| {
-        project(db, session_id, record, block, raw, workspace_root)
+fn collect_detached(
+    data_dir: &Path,
+    indexed: &HashMap<String, String>,
+    session_id: &str,
+    workspace_root: Option<&Path>,
+) -> Result<Vec<Turn>> {
+    collect_with_detached(data_dir, indexed, session_id, |record, block, raw| {
+        project(data_dir, session_id, record, block, raw, workspace_root)
     })
+}
+
+fn collect(db: &Database, session_id: &str, workspace_root: Option<&Path>) -> Result<Vec<Turn>> {
+    let indexed = load_indexed_turns(db, session_id)?;
+    collect_detached(db.data_dir(), &indexed, session_id, workspace_root)
 }
 
 mod file_summary;
 
+#[cfg(test)]
 pub(crate) fn execute(
     db: &Database,
     method: &str,
     request: Request,
     workspace_root: Option<&Path>,
 ) -> Result<Value> {
+    let indexed = if method == "review.context" {
+        HashMap::new()
+    } else {
+        load_indexed_turns(db, &request.session_id)?
+    };
+    execute_detached(db.data_dir(), &indexed, method, request, workspace_root)
+}
+
+pub(crate) fn execute_detached(
+    data_dir: &Path,
+    indexed: &HashMap<String, String>,
+    method: &str,
+    request: Request,
+    workspace_root: Option<&Path>,
+) -> Result<Value> {
     if method == "review.context" {
         return context::load(
-            db.data_dir(),
+            data_dir,
             &request.session_id,
             request
                 .snapshot_id
@@ -328,9 +361,9 @@ pub(crate) fn execute(
         );
     }
     if method == "review.sessionFiles" {
-        return file_summary::session_files(db, &request.session_id);
+        return file_summary::session_files_detached(data_dir, indexed, &request.session_id);
     }
-    let turns = collect(db, &request.session_id, workspace_root)?;
+    let turns = collect_detached(data_dir, indexed, &request.session_id, workspace_root)?;
     let limit = request.limit.unwrap_or(50).clamp(1, 100) as usize;
     if method == "review.turns" {
         let eligible: Vec<_> = turns

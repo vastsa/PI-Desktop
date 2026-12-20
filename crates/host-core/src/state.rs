@@ -15,6 +15,8 @@ use crate::user_skills::UserSkillRegistry;
 use crate::user_subagents::UserSubagentRegistry;
 use crate::workspace::WorkspaceState;
 
+mod model_execution_turns;
+
 pub const PROTOCOL_VERSION: u32 = 11;
 pub const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
 const BASH_ABORT_TOMBSTONE_TTL: Duration = Duration::from_secs(60);
@@ -97,6 +99,7 @@ pub struct AppState {
     /// never persisted: a restart must not hand a new process authority over
     /// the user's screen.
     pub computer_grant: Option<crate::computer::Grant>,
+    pub computer_press: crate::computer::long_press::PressSlot,
     /// When the user last stopped computer use. The grant is automatic
     /// (ADR 0344), so Stop has to block the agent's next mint for a cooldown —
     /// otherwise the same turn re-grants itself and Stop means nothing.
@@ -104,6 +107,8 @@ pub struct AppState {
     /// Exit codes of staged-mode `run` gate commands, keyed by
     /// (session_id, tool_call_id), until `modes.gateResult` consumes them.
     pub mode_gate_executions: crate::mode_runs::GateExecutions,
+    /// Approved executions actually admitted to a turn by this Host process.
+    pub(crate) model_execution_turns: model_execution_turns::ModelExecutionTurns,
 }
 
 impl AppState {
@@ -193,8 +198,10 @@ impl AppState {
             pending_tool_aborts: HashMap::new(),
             hashline: crate::tools::HashlineStore::new(),
             computer_grant: None,
+            computer_press: Default::default(),
             computer_stopped_at: None,
             mode_gate_executions: crate::mode_runs::GateExecutions::default(),
+            model_execution_turns: model_execution_turns::ModelExecutionTurns::default(),
         })
     }
 
