@@ -59,6 +59,7 @@ export function ComposerStatus({
             const promoted = isPromotedQueuedPrompt(item);
             const deliveryUncertain = item.deliveryUncertain === true;
             const pending = isPendingQueuedPrompt(item);
+            const remoteReadOnly = item.sessionId.startsWith("remote:");
             const actionsLocked = promoted || pending;
             const sendNowLocked = approvalPending || actionsLocked;
             // Pending rows have no Host id. Promoted rows keep their order,
@@ -85,6 +86,7 @@ export function ComposerStatus({
                   className="composer-queued-prompt-action composer-queued-prompt-move-up"
                   tooltip={actionLabel(t("chat.moveQueuedPromptUp"))}
                   ariaLabel={actionLabel(t("chat.moveQueuedPromptUp"))}
+                  hidden={remoteReadOnly}
                   disabled={actionsLocked}
                   aria-disabled={actionsLocked}
                   onClick={() => void moveQueuedPrompt(item.id, "up")}
@@ -96,6 +98,7 @@ export function ComposerStatus({
                   className="composer-queued-prompt-action composer-queued-prompt-move-down"
                   tooltip={actionLabel(t("chat.moveQueuedPromptDown"))}
                   ariaLabel={actionLabel(t("chat.moveQueuedPromptDown"))}
+                  hidden={remoteReadOnly}
                   disabled={actionsLocked}
                   aria-disabled={actionsLocked}
                   onClick={() => void moveQueuedPrompt(item.id, "down")}
@@ -107,6 +110,7 @@ export function ComposerStatus({
                   className="composer-queued-prompt-send-now"
                   tooltip={actionLabel(t("chat.sendNow"))}
                   ariaLabel={actionLabel(t("chat.sendNow"))}
+                  hidden={remoteReadOnly}
                   disabled={sendNowLocked}
                   aria-disabled={sendNowLocked}
                   onClick={() => void sendQueuedNow(item.id)}
@@ -122,6 +126,7 @@ export function ComposerStatus({
                   className="composer-queued-prompt-action composer-queued-prompt-edit"
                   tooltip={actionLabel(t("chat.editQueuedPrompt"))}
                   ariaLabel={actionLabel(t("chat.editQueuedPrompt"))}
+                  hidden={remoteReadOnly}
                   disabled={actionsLocked}
                   aria-disabled={actionsLocked}
                   onClick={() => editQueuedPrompt(item.id)}
@@ -133,6 +138,7 @@ export function ComposerStatus({
                   className="composer-queued-prompt-action composer-queued-prompt-remove"
                   tooltip={pending ? actionLabel(t("chat.removeQueuedPrompt")) : t("chat.removeQueuedPrompt")}
                   ariaLabel={pending ? actionLabel(t("chat.removeQueuedPrompt")) : t("chat.removeQueuedPrompt")}
+                  hidden={remoteReadOnly}
                   disabled={pending}
                   aria-disabled={pending}
                   onClick={() => removeQueuedPrompt(item.id)}

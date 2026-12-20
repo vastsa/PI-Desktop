@@ -197,6 +197,29 @@ test("remote Files and Review always send session identity and relative paths to
   assert.deepEqual(calls.map((call) => call.input), [{ sessionId: session.id, path: "" }, { sessionId: session.id, path: "readme.md" }, { sessionId: session.id }]);
 });
 
+test("remote queue refresh attaches through the renderer and shows read-only rows", async () => {
+  initialize();
+  useAppStore.setState({ activeSessionId: session.id, sessions: [session], page: "chat" });
+  const calls = bridge((channel) => {
+    if (channel === IPC.invoke.agentQueueList) {
+      return { entries: [{ id: "remote-queued-turn", sessionId: session.id, content: "", position: 1, createdAt: "2026-12-20T00:00:00Z" }] };
+    }
+    return defaultRead(channel);
+  });
+
+  await useAppStore.getState().refreshQueuedPrompts(session.id);
+
+  assert.deepEqual(
+    calls.filter((call) => call.channel === IPC.invoke.agentQueueList),
+    [{ channel: IPC.invoke.agentQueueList, input: { sessionId: session.id, attach: true } }],
+  );
+  const html = await fixture.render("chat", { session });
+  assert.match(html, /class="composer-queued-prompt-text"[^>]*>Queued message/);
+  const remoteActions = html.match(/<button\b(?=[^>]*composer-queued-prompt-(?:move-up|move-down|send-now|edit|remove))[^>]*>/g) ?? [];
+  assert.equal(remoteActions.length, 5);
+  assert.ok(remoteActions.every((action) => action.includes("hidden=\"\"")));
+});
+
 test("a slow remote detail cannot replace a later selected conversation", async () => {
   initialize();
   const slow = deferred();
