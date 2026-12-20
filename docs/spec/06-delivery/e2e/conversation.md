@@ -321,6 +321,17 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   settlement, snapshots arriving during a drain, failure recovery and throttling.
 - **Specs:** `03-runtime/04-data-storage.md` §4.7, ADR 0153.
 
+## E2E-AGENT-background-handoff
+
+- **Run:** `pnpm test:e2e:background-continuation` with built packages, a real
+  Host and a local deterministic provider. Run both the daemon and finite cases.
+- **Expected:** An ordinary Bash command yields with `delivery=on_settle`. The
+  provider asks for `BashOutput` twice while the process is held open. The
+  source turn ends without a third query or any user input. Release the process:
+  exactly one later turn receives the same job's exit code and final output.
+  A daemon advertises `on_failure`; disabling continuation changes observations
+  and new launches to `none` without killing the existing process.
+
 ## E2E-QUEUE-send-now-wakes-subagents
 
 - **Preconditions:** Dedicated request worktree with built workspace packages,
@@ -346,8 +357,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   their reports arrive; the ordinary queued row remains until settlement.
 - **Coverage:** `pnpm test:e2e:async-scheduling` is the **current scheduling
   Electron E2E** against built Desktop, real Main/sidecar/Host, and a local
-  deterministic provider: it starts two non-blocking delegates, ends the parent
-  turn, releases both reports, and verifies one batched automatic `TaskReport`
+  deterministic provider: it starts two non-blocking delegates, requests
+  `TaskList` twice, verifies normal parent settlement with both delegates still
+  running, releases both reports, and verifies one batched automatic `TaskReport`
   continuation persisted to session history. It also asserts the sidecar
   acknowledgement routes through the dispatch layer with
   `pendingDeliveryCount === 0` and no duplicate continuation, then exercises
@@ -423,11 +435,16 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   bottom with a draft, plugin slot or media in an older row, then with a
   selection spanning the window boundary. Keep a card inside the trailing
   window, and click the jump-to-latest button. Expand again and scroll back
-  to the bottom manually.
+  to the bottom manually. Expand again while reading, hide the pane, reveal
+  it, then return to the bottom. Expand again, return to the bottom, and hide
+  the pane while it is pinned.
 - **Expected:** Keep selected and edited history and retain the expanded rows
   during native motion. Once follow settles without a protected older row,
   mount 60 history entries and the same tail. Keep the card and the complete
-  300-message data set. Earlier rows can be mounted again.
+  300-message data set. Earlier rows can be mounted again. A hidden pane that
+  was reading keeps its mounted history and its revealed reading position; a
+  pane hidden while pinned releases to the 60-entry window without geometry and
+  stays at the live tail when revealed.
 - **Automation:** `pnpm test:e2e:transcript-minimap-jump` in Electron.
 
 ## E2E-IMAGES-provider-save-feedback
@@ -4243,17 +4260,23 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 - **Preconditions**: A plugin that contributes a Composer transform is
   installed, enabled, and granted `composer.transform`. An Agent session has a
-  draft with ordinary prompt text and inline file and image chips.
+  draft with ordinary prompt text and inline file and image chips, and its
+  transcript holds a running tool call so the shared spinner is visible in a
+  tool row.
 - **Steps**: 1) Add file and image chips to the draft. 2) Invoke the plugin's
-  Composer action. 3) Observe the plugin request and updated draft. 4) Undo the
-  transform and confirm the draft and chips return.
+  Composer action. 3) Observe the action while the request is pending, and the
+  running tool row's spinner. 4) Observe the plugin request and updated draft.
+  5) Undo the transform and confirm the draft and chips return.
 - **Expected**: The plugin action is visible only while its plugin is loaded and
   its permission is granted. The transform callback receives the visible draft
   text and optional model key, but no image bytes, attachment metadata, file
-  reference token, session id, or conversation history. The file and image
-  chips remain in place and removable through the transform and its one-step
-  undo. The transform does not create a transcript row. Without the plugin, no
-  prompt-enhancement action appears.
+  reference token, session id, or conversation history. While the request is
+  pending the action keeps its square footprint and shows the shared spinner
+  centred inside it, and it stays disabled until the transform completes or is
+  invalidated; the running tool row keeps its right-aligned spinner (#2966). The
+  file and image chips remain in place and removable through the transform and
+  its one-step undo. The transform does not create a transcript row. Without the
+  plugin, no prompt-enhancement action appears.
 - **Specs linked**: `04-ux/12-prompt-enhancement.md`,
   `07-plugins/02-plugin-manifest-schema.md`,
   `07-plugins/03-plugin-api.md`,
@@ -4262,8 +4285,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Milestone**: M6+
 - **Status**: Covered by `test:e2e:plugin-ui-slots` for plugin-process dispatch,
   draft-only update, inline file/image chip preservation, one-step undo, and no
-  transcript row. Attachment sending is covered by the separate Composer send
-  E2E.
+  transcript row. The pending spinner's centring is covered by
+  `composer-transform-spinner.test.mjs` and was captured in Electron against
+  both revisions of #2971. Attachment sending is covered by the separate
+  Composer send E2E.
 
 ## E2E-SESSION-independent-top-level-communication: SessionTask discovers and communicates with existing sessions
 

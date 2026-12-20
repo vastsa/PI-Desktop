@@ -29,9 +29,10 @@ lifetimes:
    - Subagent domain exposes `Task`, `TaskSend`, `TaskList`, and `TaskStop`.
 2. **Automatic push-based delivery with user-only Cancel/Stop authority**:
    - Ordinary foreground Bash yields to the background at 10s, automatically extends its
-     default timeout from 60s to 30m (explicit timeout cap raised to 24h), and always
-     auto-delivers its terminal outcome (`exited`, `failed`, or single-item user `stopped`)
-     to the main AI.
+     default timeout from 60s to 30m (explicit timeout cap raised to 24h). A registered
+     continuation delivers its terminal outcome (`exited`, `failed`, or single-item
+     user `stopped`) to the main AI. Registration, not the job kind or launch request,
+     determines whether the runtime can rely on that handoff.
    - Explicit daemon Bash (`runInBackground: true`) auto-delivers only on abnormal
      failure (`failed`).
    - Subagents are owned by a process-level `SubagentScheduler` in the sidecar (keyed
@@ -60,8 +61,11 @@ lifetimes:
 
 ## Consequences
 
-- Main turns finish immediately after spawning subagents or yielding long Bash commands,
-  keeping the composer free for user input without blocking turns or wasted tokens.
+- Launch does not force the main turn to end: independent work can continue. Delivery
+  requires an idle session, so the parent should yield when blocked. The runtime ends
+  repeated observation-only batches for pending automatic results at a normal turn
+  boundary. This trades one repeated snapshot for preserving one-off diagnostics,
+  terminal output and steering without treating a handoff as cancellation.
 - Cross-turn subagent token usage is emitted via independent `subagent_usage` events
   attributed to `originTurnId` so accounting survives parent turn completion.
 - Scheduled runs and staged Goal/Mode runs defer premature finalization while active

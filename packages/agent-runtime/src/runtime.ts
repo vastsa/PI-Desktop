@@ -14,6 +14,7 @@ import {
   BASH_STOP_TOOL_NAME,
   buildBashJobTools,
 } from "./bash-job-tools.js";
+import { BACKGROUND_HANDOFF, BACKGROUND_WORKFLOW, BackgroundHandoff } from "./background-handoff.js";
 import { SubagentScheduler } from "./subagent-scheduler.js";
 import {
   BASH_PATCH_FAILURE_KEY, MutationRecoveryGuard, mutationFailureKey, isPatchCommand,
@@ -104,7 +105,6 @@ import type {
 } from "./extensions/runner.js";
 import type {
   AgentActivity,
-  AgentActivityAgent,
   AgentActivityAgentPhase,
   AgentActivityError,
   AgentEventEnvelope,
@@ -582,26 +582,11 @@ type ToolStartEvent = {
 };
 
 export const ASK_TOOL_NAME = "asktool";
-/**
- * Delegation lifecycle (ADR 0089): `Task` starts a subagent in the background
- * and returns immediately; `TaskWait` converges on running delegations;
- * `TaskList` reports on them; `TaskStop` stops them. Records are kept for the
- * session's lifetime (bounded by pruning below), so a settled delegation can
- * be re-read by id without re-running it.
- */
 const MAX_RETAINED_DELEGATIONS = 100;
 const DELEGATION_MODEL_OPT_IN_GUIDANCE =
   'To authorize a model override, open Settings → Models, edit the service or account, expand its model Advanced settings, enable "Available for AI delegation", and save. Use an exact key from the delegation catalog; never guess a provider/model key.';
 const DELEGATION_DEFAULT_MODEL_GUIDANCE =
   "Omit the `model` parameter on Task to use the definition's default model, or inherit the parent conversation's selected model when no default is pinned. Repeating the definition's own Default model key is the same as omitting `model`.";
-/**
- * `TaskWait` blocks the turn, and the model picks the timeout, so the ceiling
- * is what bounds how long a session can look hung with no way to intervene.
- * Expiry is not a failure and does not stop the delegates (D328) — the wait
- * returns a heartbeat plus any finished reports, and the runtime delivers the
- * rest when they finish even if the parent already stopped calling tools.
- */
-const MAX_TASKWAIT_RESULT_CHARS = 50_000;
 
 export type DelegationStatus =
   | "running"
@@ -651,9 +636,6 @@ export type DelegationRecord = {
   /** `prompt()` / `executeApprovedPlan()` generation that started this run.
    * Resume-after-idle only waits for the current turn's delegates (D352). */
   startedEpoch: number;
-  /** The settled report reached the parent's context once: through a
-   * `TaskWait` result or the resume-after-idle prompt. Auto-delivery is a
-   * single shot per record. */
   reportDelivered: boolean;
   /** Stable chain identity; never appears in a tool parameter (ADR 0279). */
   delegateSessionId: string;
@@ -730,31 +712,6 @@ function agentActivityEqual(
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-function waitingSubagentSnapshot(
-  record: DelegationRecord,
-): AgentActivityAgent {
-  return {
-    name: record.agentName,
-    ...(record.lastPhase ? { lastPhase: record.lastPhase } : {}),
-    ...(record.lastToolName ? { lastToolName: record.lastToolName } : {}),
-  };
-}
-
-function waitingSubagentsActivity(
-  targets: DelegationRecord[],
-  since: number,
-): Extract<AgentActivity, { phase: "waiting-subagents" }> {
-  const running = targets.filter((record) => record.status === "running");
-  return {
-    phase: "waiting-subagents",
-    since,
-    subagentCount: running.length,
-    ...(running.length > 0
-      ? { agents: running.map(waitingSubagentSnapshot) }
-      : {}),
-  };
-}
-
 function formatDelegationHeartbeat(record: DelegationRecord): string {
   const parts = [
     `${record.agentName} (${record.delegationId})`,
@@ -769,38 +726,6 @@ function formatDelegationHeartbeat(record: DelegationRecord): string {
   return parts.join(", ");
 }
 
-const DELEGATION_RESUME_PROMPT =
-  "The following subagents have finished. Integrate their reports and continue the user's original task. Call TaskStop only if you have decided a still-running delegate should not continue.";
-
-/** Join delegation results into one bounded text block for the model. */
-function formatDelegationResults(
-  results: Array<{ delegationId: string; agent: string; status: string; report: string }>,
-  note?: string,
-): { text: string; includedDelegationIds: Set<string> } {
-  const parts: string[] = [];
-  const includedDelegationIds = new Set<string>();
-  let total = 0;
-  let omitted = 0;
-  for (const result of results) {
-    const block = `## ${result.agent} (${result.delegationId}) — ${result.status}\n${result.report}`;
-    if (total + block.length > MAX_TASKWAIT_RESULT_CHARS) {
-      omitted += 1;
-      continue;
-    }
-    parts.push(block);
-    includedDelegationIds.add(result.delegationId);
-    total += block.length + 2;
-  }
-  if (omitted > 0) {
-    parts.push(
-      `[${omitted} more result${omitted === 1 ? "" : "s"} omitted to protect this context; call TaskWait with their delegationIds to re-read one.]`,
-    );
-  }
-  return {
-    text: [note, ...parts].filter((part) => part?.trim()).join("\n\n"),
-    includedDelegationIds,
-  };
-}
 export const COMPACTION_FALLBACK_MARKER =
   "[automatic context recovery: older context was omitted after summary generation failed]";
 /** Stored in place of a carried-forward summary when a fallback had none. */
@@ -1409,7 +1334,7 @@ function commandShellToolDescription(
     shellSyntaxGuidance(shell),
     `The session scratch directory variable is ${shellScratchVariable(shell)}.`,
     `An optional timeout from 1 to ${MAX_COMMAND_TIMEOUT_SECONDS} seconds may be supplied; without it, foreground commands start with a 60-second budget and auto-extend to 30 minutes if they yield to the background.`,
-    `In a local Agent session, ordinary Bash yields to the background after 10 seconds and returns a backgroundTaskId immediately. Do NOT sleep-poll or block waiting for it — continue independent work or finish your response; its final result will be delivered automatically when it settles. Use BashOutput for a non-blocking snapshot, BashList to list jobs, and BashStop to cancel. Set runInBackground: true for long-lived daemon processes (dev servers, watchers) that should outlive the turn; daemons report back automatically only on abnormal failure.`,
+    "Use ordinary Bash for finite work such as tests and builds. In a local Agent session it may yield after 10 seconds with a backgroundTaskId. Do not poll. For delivery=on_settle, continue independent work or end this turn for automatic delivery. Reserve runInBackground: true for long-lived daemons (servers, watchers); on_failure reports only abnormal failure. If delivery is none or absent, do not promise automatic delivery. Use BashStop to cancel.",
     ...(formattedScratch ? [`The session scratch directory is ${formattedScratch}.`] : []),
   ].join(" ");
 }
@@ -1951,6 +1876,7 @@ export class DesktopAgentRuntime {
   private progressTurnRerunInProgress = false;
   private suppressProgressTurnRunEnd = false;
   private bashYieldCalls = new Set<string>();
+  private readonly backgroundHandoff = new BackgroundHandoff();
   private activeToolCalls = new Map<string, ActiveSessionToolCall>();
   private pendingAskTools = new Map<
     string,
@@ -2113,6 +2039,7 @@ export class DesktopAgentRuntime {
       DEFAULT_RUNTIME_SYSTEM_PROMPT,
       // Workflow rules.
       "Complete the requested work and relevant checks without expanding scope. Preserve unrelated user changes. Resolve recoverable blockers yourself.",
+      BACKGROUND_WORKFLOW,
       // Visibility rules.
       "Before each tool batch, briefly state its purpose. Keep the user informed during long work. The final response must state the outcome, verification, and remaining blockers. Never claim actions or checks you did not perform.",
       // File-reference formatting.
@@ -2457,11 +2384,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // pi-agent-core 0.87 replaces shouldStopAfterTurn with finishTurn. A
       // queued renderer prompt ends a completed turn at the next boundary,
       // without treating an error or abort as a graceful stop.
-      finishTurn: async ({ message }) => {
+      finishTurn: async ({ message, toolResults }) => {
         if (message.stopReason === "error" || message.stopReason === "aborted") return;
         // A paused run's turn has used its wrap-up requests (ADR mode-definitions).
         if (this.modeState.closeoutExhausted()) return { action: "end" };
-        if (!this.gracefulStopRequested) return;
+        if (!this.gracefulStopRequested) {
+          if (this.mode === "agent" && !this.pendingSteering.size && !this.runCancelled &&
+            this.backgroundHandoff.shouldEnd(toolResults)) return { action: "end" };
+          return;
+        }
         this.gracefulStopRequested = false;
         return { action: "end" };
       },
@@ -3795,7 +3726,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         runInBackground: Type.Optional(
           Type.Boolean({
             description:
-              "Start a long-lived daemon process in the background (dev servers, watchers). Returns backgroundTaskId immediately; reports back automatically only on abnormal exit. Ignored with timeout.",
+              "Only for long-lived daemons (dev servers, watchers), not tests or builds. Returns backgroundTaskId immediately. Only delivery=on_failure reports abnormal failure; normal exit does not resume you. Ignored with timeout.",
           }),
         ),
       },
@@ -5088,7 +5019,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       case "running":
         return {
           ok: false,
-          message: `Delegation ${error.delegationId} is still running. Use TaskSend to append a correction, or wait for its automatic report once finished. Resuming a running delegation is not queued.`,
+          message: `Delegation ${error.delegationId} is still running. Resuming it is not queued. Use TaskSend for corrections. ${BACKGROUND_HANDOFF}`,
         };
       case "not-resumable":
         return {
@@ -5250,7 +5181,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       name: SUBAGENT_TOOL_NAME,
       label: "Task",
       description: [
-        "Start one subagent in the background and return immediately; you keep working or finish your turn while it runs, and its final report will be delivered automatically when it finishes.\n\nPrefer doing the work yourself. Only delegate when it saves significant context or enables genuine parallelism — not for tasks you can finish in a few tool calls.",
+        "Start one subagent in the background and return immediately. Agent mode delivers its final report automatically after this turn ends.\n\nPrefer doing the work yourself. Only delegate when it saves significant context or enables genuine parallelism — not for tasks you can finish in a few tool calls.",
         "Use it only when the work is genuinely separable and substantial: parallel exploration of independent directions that each need many tool calls (one Task per direction in the same assistant message), a large multi-file implementation with a complete spec (fixer), an adversarial read-only review of a non-trivial change you already finished (code-reviewer), or a wide search whose raw output would fill this context (explorer, test-runner). A single file lookup or a small edit does not warrant delegation.",
         "Do not delegate what you can finish in a couple of tool calls, and do not delegate anything that needs the user — a subagent cannot ask a question or propose a plan on your behalf.",
         ...(this.availableSubagentModelKeys().length
@@ -5262,7 +5193,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ]),
         "The delegate cannot see this conversation. If the user explicitly names an expert, use that exact role and copy only the relevant, contiguous user text into `userRequest` (required for @expert). Put your paths, assumptions and reporting instructions in `task`, not in `userRequest`. Preserve all user restrictions; report conflicts, and ask for clarification rather than inventing a quote or substituting a role.",
         "Use `scope.write` on a new Task to narrow the role's existing access to workspace paths or explicit absolute paths in this session's scratch directory. Relative paths are workspace-only. Tools such as Bash that cannot enforce the boundary are withheld. An empty write list forbids writing; omitting scope keeps existing behavior.",
-        "Make several Task calls in one assistant message to run them concurrently. Do NOT sleep-poll or block waiting for delegates — reports are pushed automatically when they finish. Use TaskSend for corrections to a running delegate, TaskList to inspect progress, and TaskStop to cancel. For a settled delegate, pass its `resume` delegationId and omit `model`, `thinkingLevel`, and `scope`; its original role and restrictions still apply.",
+        `Make several Task calls in one assistant message to run them concurrently. ${BACKGROUND_HANDOFF} Use TaskSend for corrections and TaskStop to cancel. For a settled delegate, pass its \`resume\` delegationId and omit \`model\`, \`thinkingLevel\`, and \`scope\`; its original role and restrictions still apply.`,
         `Available subagents:\n${catalog}`,
       ].join("\n\n"),
       parameters: Type.Object({
@@ -5459,7 +5390,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             if (currentChain.chain !== resumedChain) return "The delegate's history changed while preparing the resume. Read TaskList before trying again.";
           }
           if (this.runningDelegations().length >= MAX_SUBAGENT_CONCURRENCY) {
-            return `${MAX_SUBAGENT_CONCURRENCY} subagents are already running for this session. Wait for one to finish automatically or use TaskStop before delegating more.`;
+            return `${MAX_SUBAGENT_CONCURRENCY} subagents are already running for this session. ${BACKGROUND_HANDOFF}`;
           }
           return undefined;
         };
@@ -5693,7 +5624,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           content: [
             {
               type: "text",
-              text: `Delegation ${delegationId} started: the ${definition.name} subagent is working asynchronously in the background${label ? ` (${label})` : ""}. Do not wait or sleep-poll — its final report will be delivered automatically when it finishes. Use TaskSend to correct it, TaskList to check status, or TaskStop to cancel.${scopeNote} Job reference: ${JSON.stringify({ kind: "delegation", id: delegationId })}.`,
+              text: `Delegation ${delegationId} started: the ${definition.name} subagent is working asynchronously in the background${label ? ` (${label})` : ""}. ${BACKGROUND_HANDOFF} Use TaskSend to correct it or TaskStop to cancel.${scopeNote} Job reference: ${JSON.stringify({ kind: "delegation", id: delegationId })}.`,
             },
           ],
           details: {
@@ -5793,7 +5724,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
   }
 
-  /** Records a settled run and wakes every TaskWait waiting on it. */
   private settleDelegation(
     record: DelegationRecord,
     result: SubagentRunResult,
@@ -6032,7 +5962,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return {
       name: SUBAGENT_SEND_TOOL_NAME,
       label: "Task Send",
-      description: "Queue a coordinator instruction for a running Task in this conversation. It can reach the same run only at the next model or tool boundary. A queued reply is not delivery confirmation; use TaskList to check status. This does not change the role, model, or write permissions.",
+      description: "Queue a coordinator instruction for a running Task in this conversation. It can reach the same run only at the next model or tool boundary. A queued reply is not delivery confirmation; do not poll for acknowledgement. This does not change the role, model, or write permissions.",
       parameters: Type.Object({
         delegationId: Type.String({ description: "The running delegationId returned by Task." }),
         instruction: Type.String({ maxLength: MAX_DELEGATE_INSTRUCTION_CHARS, description: "The correction or additional context, not a new task or a user quote." }),
@@ -6053,7 +5983,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           return this.subagentToolError(toolCallId, "The delegation already ended. The instruction was not delivered.");
         }
         return {
-          content: [{ type: "text", text: `Instruction ${id} queued for ${delegationId}, not yet delivered. Check TaskList for delivery status.` }],
+          content: [{ type: "text", text: `Instruction ${id} queued for ${delegationId}, not yet delivered. ${BACKGROUND_HANDOFF}` }],
           details: { delegationId, instructionId: id, status: "queued" },
         };
       },
@@ -6083,7 +6013,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       name: SUBAGENT_LIST_TOOL_NAME,
       label: "Task List",
       description:
-        "List the subagents started by Task in this session with their status, plus the subagent sessions that `Task(resume: ...)` can continue. Use it to check progress without waiting, to find a resumable delegation id, or before TaskStop to choose what to stop.",
+        "List subagent status once for a user request, a diagnostic, or to find a delegation ID for Task(resume: ...), TaskSend or TaskStop. Do not poll. Reports arrive automatically in a later turn.",
       parameters: Type.Object({}),
       executionMode: "sequential",
       execute: async () => {
@@ -6099,7 +6029,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const resumable = this.delegationChains.resumableList({
           runningDelegationIds,
         });
+        const reportPending = this.mode === "agent" && (delegations.some(record =>
+          record.status === "running" && !record.suppressDelivery && !record.reportDelivered) ||
+          this.subagentScheduler.outstandingDeliveryCount(this.sessionId) > 0);
         const text = [
+          reportPending ? BACKGROUND_HANDOFF : "",
           delegations.length === 0
             ? "No subagents have been started in this session."
             : delegations
@@ -6112,6 +6046,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         return {
           content: [{ type: "text", text }],
           details: {
+            reportPending,
             delegations: delegations.map(record => ({ ...delegationSummary(record), job: { kind: "delegation", id: record.delegationId } })),
             resumable: resumable.map((chain) => ({
               agent: chain.agentName,
@@ -6936,6 +6871,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * following turn ends invisibly even though nothing went wrong in it.
    */
   private resetRunRecoveryState(): void {
+    this.backgroundHandoff.reset();
     this.pendingOverflow = false;
     this.overflowRecoveryAttempted = false;
     this.overflowRecoveryInProgress = false;
@@ -8348,6 +8284,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               this.setAgentTools();
             }
             this.pendingSteering.delete(event.message);
+            this.backgroundHandoff.reset();
             const prompt = steering.delegationPrompt;
             this.delegationPrompt = prompt && (() => Promise.resolve(prompt));
             // User input is now part of the model context: whatever the model
@@ -8484,7 +8421,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           // tool batch, so later replies in the same run answer tool results
           // or user input under the ordinary contract. A provider failure
           // keeps it for the retried attempt.
-          const exemptSilence = silence && this.allowSilentCompletion;
+          const exemptSilence = silence && (this.allowSilentCompletion || this.backgroundHandoff.canEndSilently);
           if (!failed && !aborted) this.allowSilentCompletion = false;
           const silentTurn = silence && !exemptSilence;
           if (silentTurn && !this.silentTurnRerunAttempted) {
@@ -8535,6 +8472,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             !aborted &&
             !silentTurn &&
             this.autonomousExecution &&
+            !this.backgroundHandoff.canEndSilently &&
             !this.silentTurnRerunAttempted &&
             !this.progressTurnRerunAttempted &&
             isProgressOnlyAssistantTurn(event.message);
