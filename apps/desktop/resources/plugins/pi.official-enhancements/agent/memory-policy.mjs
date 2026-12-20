@@ -38,18 +38,19 @@ function policy(mode, state) {
 }
 
 export default function memoryPolicy(pi) {
-  const guidanceFor = (mode) => {
-    if (pi.getAllTools && !pi.getAllTools().some((tool) => tool.name === TOOL)) return;
-    return policy(mode, switches());
-  };
-  if (switches()?.sessionInstructions === true) {
-    pi.on("session_instructions", ({ mode }) => ({ text: guidanceFor(mode) }));
+  const available = () => !pi.getAllTools || pi.getAllTools().some((tool) => tool.name === TOOL);
+  const state = switches();
+  if (state?.sessionInstructions === true) {
+    const flags = [state.enabled, state.aiReadEnabled, state.aiWriteEnabled, state.userEnabled,
+      state.projectEnabled, Boolean(state.accessKey), available()];
+    const revision = `v1-${flags.map(flag => Number(flag === true)).join("")}`;
+    pi.on("session_instructions", ({ mode }) => ({ text: available() ? policy(mode, state) : undefined }), { revision });
     return;
   }
   pi.on("before_agent_start", (event) => {
     const base = event?.systemPrompt;
     if (typeof base !== "string" || !base.trim() || base.includes(HEADER)) return;
-    const guidance = guidanceFor(event.mode);
+    const guidance = available() && policy(event.mode, switches());
     if (!guidance) return;
     return { systemPrompt: `${base}\n\n${guidance}` };
   });

@@ -9,6 +9,7 @@ export type ReadPluginModelContext = (input: {
   window?: string;
   anchor?: number;
   verifyLease?: string;
+  instructionOwners?: { pluginId: string; runtimeId: string }[];
 }, signal?: AbortSignal) => Promise<{
   contributions: unknown[];
   hasProviders: boolean;
@@ -16,6 +17,15 @@ export type ReadPluginModelContext = (input: {
   lease?: string;
   valid?: boolean;
 } | undefined>;
+
+export async function readAuthorizedContext(read: ReadPluginModelContext, request: Parameters<ReadPluginModelContext>[0], signal?: AbortSignal) {
+  const result = await read(request, signal).catch(() => undefined);
+  signal?.throwIfAborted();
+  if (request.instructionOwners?.length && result?.valid !== true) {
+    throw new LocalRequestError("request-preparation", { cause: new Error("Plugin instruction authorization expired") });
+  }
+  return result;
+}
 
 export function contextAnchor(messages: Message[]): number {
   return messages.reduce((count, message) => count + Number(message.role === "user"), -1);

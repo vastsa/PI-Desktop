@@ -4077,7 +4077,11 @@ registry-only installation and credential isolation.
   turn preserves the original prefix; a new session sees the saved fact.
   With `--memory-off` no snapshot, policy or tool is present. Also verify cold
   restore, new checkpoint, empty snapshots, scope changes, canceled reads and
-  lease revocation with the host and runtime integration suites.
+  lease revocation with the host and runtime integration suites. Test multiple
+  trusted instruction owners, independent revision changes, mode isolation,
+  checkpoint refresh and denial of stale owners on retry and warming.
+  `node scripts/e2e-sidecar-idle-release.mjs` checks cold instruction replay
+  with a non-memory plugin and the real system journal.
   Reach the capacity threshold, compact and reload: the reduced
   level and pending write survive together. A rejected summary must leave
   the original file unchanged. Prompt enhancement preserves the user's goal,

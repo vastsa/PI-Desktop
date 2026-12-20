@@ -500,6 +500,15 @@ See E2E-146a.
 
 ### 5.1 Context checkpoint protection (D158/D203, ADR 0030/0049/0061/0064)
 
+Trusted `session_instructions` use reserved `plugin-instructions:` sections
+in the existing hidden system journal. Resolve them before checking the budget;
+defer reconciliation until the trusted registrations are known on cold restore.
+Reusing a section must not append a remove/add pair. A checkpoint excludes
+these sections and the next window resolves them again. Only the outgoing
+copy uses stable plugin/mode labels without local scope digests. Main checks
+live ownership on dispatch and warming; a failed check prevents replay.
+Desktop policy, tools and per-turn prompt hooks remain independently mutable.
+
 Managed model requests may include frozen plugin references (ADR
 frozen-plugin-session-context). The runtime sends the active checkpoint ID
 and last user ordinal to Main, never user text. Main resolves registered

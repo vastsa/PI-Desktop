@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Trusted plugins can freeze their own system instructions per session, mode
+  and context window. Restoring a session reuses the authorized sections
+  without freezing Desktop rules or other plugins' dynamic hooks.
 - Official Enhancements can include a bounded user/project memory overview
   when AI recall is enabled. The overview stays fixed across turns and restarts
   until the next context checkpoint. Recall reads current facts, including in

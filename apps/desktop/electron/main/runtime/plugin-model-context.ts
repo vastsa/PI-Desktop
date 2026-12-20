@@ -23,6 +23,7 @@ export function createPluginModelContext(deps: {
   isDispatchable: (sessionId: string, turnId: string) => boolean;
   projectFor: (sessionId: string) => string | null | undefined;
   inProject: (pluginId: string, projectPath: string | null) => boolean;
+  instructionOwner?: (pluginId: string) => { runtimeId: string; permissions: ReadonlySet<string>; disposing?: boolean } | undefined;
   providers: (inScope: (pluginId: string) => boolean) => ContextProvider[];
   sessionProviders?: (inScope: (pluginId: string) => boolean) => ReturnType<typeof contextProviders>;
   cache?: ContextCache;
@@ -42,7 +43,18 @@ export function createPluginModelContext(deps: {
     if (typeof sessionId !== "string" || typeof turnId !== "string") return unavailable;
     const projectPath = deps.projectFor(sessionId);
     if (projectPath === undefined) return unavailable;
+    const owners = params.instructionOwners;
+    const authorized = () => Array.isArray(owners) && owners.length > 0 && deps.projectFor(sessionId) === projectPath &&
+      owners.every(owner => {
+        if (typeof owner?.pluginId !== "string" || typeof owner.runtimeId !== "string") return false;
+        const plugin = deps.instructionOwner?.(owner.pluginId);
+        return plugin && !plugin.disposing && plugin.runtimeId === owner.runtimeId &&
+          plugin.permissions.has("agent.extension") && deps.inProject(owner.pluginId, projectPath);
+      });
+    const checkInstructions = owners !== undefined && !(Array.isArray(owners) && owners.length === 0);
+    if (checkInstructions && !authorized()) return { ...unavailable, valid: false };
     if (typeof params.verifyLease === "string") {
+      if (!params.verifyLease) return { ...unavailable, valid: checkInstructions };
       const current = deps.sessionProviders?.((id) => deps.inProject(id, projectPath)) ?? [];
       return { ...unavailable, valid: current.length > 0 && contextLease(sessionId, projectPath, current) === params.verifyLease };
     }
@@ -90,7 +102,7 @@ export function createPluginModelContext(deps: {
       return [{ pluginId: entry.provider.pluginId, text: entry.text }];
     });
     return turns.get(sessionId) === frozen && frozen.window === snapshot
-      ? { contributions, hasProviders: frozen.hasProviders, ...session } : unavailable;
+      ? { contributions, hasProviders: frozen.hasProviders, ...session, ...(checkInstructions ? { valid: authorized() } : {}) } : unavailable;
   };
 
   return { read, end };

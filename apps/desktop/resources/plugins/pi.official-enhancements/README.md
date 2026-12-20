@@ -285,7 +285,9 @@ shape is how records get lost.
 ### What the model is told
 
 The extension (`agent/memory-policy.mjs`) uses `memory-policy.json` to build
-static guidance once per runtime mode. No memory body or user-provided prompt
+static guidance per mode. Desktop can restore it from the session's system
+journal until compaction. The policy revision tracks tool availability, scopes
+and permitted actions, not edits to facts. No memory body or user-provided prompt
 is interpolated. A missing tool, missing or invalid state, disabled memory,
 no enabled scopes or no usable actions means no policy. There is no static
 skill catalog entry. The tool is registered dynamically with the permitted

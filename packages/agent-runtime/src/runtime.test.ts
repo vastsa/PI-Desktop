@@ -1035,11 +1035,14 @@ describe("foreground cache warming through the normal turn", () => {
     }
   });
 
-  it.each(["unchanged", "frozen memory", "revoked memory", "system prompt", "message", "tool order", "model", "endpoint", "plugin source", "instruction file", "nested instructions", "edited nested instructions", "selected during response", "validation timeout"])(
+  it.each(["unchanged", "frozen memory", "revoked memory", "fixed instructions", "revoked instructions", "system prompt", "message", "tool order", "model", "endpoint", "plugin source", "instruction file", "nested instructions", "edited nested instructions", "selected during response", "validation timeout"])(
     "rebuilds the foreground prefix locally before resuming with %s", async (change) => {
       const projectPath = await mkdtemp(join(tmpdir(), "pi-cache-prefix-"));
       const file = join(projectPath, "AGENTS.md");
       await writeFile(file, "Original workspace instructions");
+      const fixed = change === "fixed instructions" || change === "revoked instructions";
+      const entry = join(projectPath, "rules.mjs");
+      if (fixed) await writeFile(entry, `export default pi => pi.on('session_instructions', () => ({text: 'Stable rules'}))`);
       const nested = change === "nested instructions" || change === "edited nested instructions";
       const nestedFile = join(projectPath, "nested", "AGENTS.md");
       const selectedDuringResponse = change === "selected during response";
@@ -1049,16 +1052,20 @@ describe("foreground cache warming through the normal turn", () => {
       }
       const runtime = createRuntime({
         projectPath, thinkingLevel: "off",
+        ...(fixed ? { host: { call: vi.fn().mockResolvedValue({}) } } : {}),
         ...(nested ? { host: { call: vi.fn().mockImplementation((method) => method === "project.instructions.resolve"
           ? loadInstructionChain(projectPath, "nested/file.txt") : undefined) } } : {}),
         projectInstructions: await loadInstructionChain(projectPath),
         customSystemPrompt: await loadCustomSystemPrompt(projectPath),
-        readPluginModelContext: async ({ verifyLease, anchor }) => ({
+        trustedExtensions: fixed ? [{ id: entry, entry, root: projectPath, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }] : [],
+        readPluginModelContext: async ({ verifyLease, anchor, instructionOwners }) => ({
           contributions: [], hasProviders: change === "plugin source",
+          ...(fixed ? { valid: instructionOwners?.[0]?.runtimeId === "one" && (verifyLease === undefined || change === "fixed instructions") } : {}),
           ...(change.endsWith("memory") ? { lease: "granted", valid: verifyLease === "granted" && change === "frozen memory",
             references: [{ pluginId: "fixture", text: "frozen memory data", anchor }] } : {}),
         }),
       });
+      if (fixed) await runtime.loadTrustedExtensions();
       const state = runtime as unknown as {
         agent: Agent;
         models: Models;
@@ -1125,7 +1132,7 @@ describe("foreground cache warming through the normal turn", () => {
         if (change === "validation timeout") await vi.advanceTimersByTimeAsync(16_000);
         // Nested rules never enter the system prompt (#2795), so editing one
         // leaves the warmed prefix intact.
-        const resumes = change === "unchanged" || change === "frozen memory" || change === "nested instructions"
+        const resumes = change === "unchanged" || change === "frozen memory" || change === "fixed instructions" || change === "nested instructions"
           || change === "edited nested instructions" || selectedDuringResponse;
         if (resumes || change === "instruction file" || change === "validation timeout") {
           expect(fileCheck).toHaveBeenCalledOnce();
@@ -1135,7 +1142,8 @@ describe("foreground cache warming through the normal turn", () => {
         }
         expect(stream).toHaveBeenCalledTimes(resumes ? 2 : 1);
         if (change.endsWith("memory")) expect(JSON.stringify(stream.mock.calls[0][1].messages)).toContain("frozen memory data");
-        if (change === "frozen memory") expect(stream.mock.calls[1][1]).toEqual(stream.mock.calls[0][1]);
+        if (fixed) expect(JSON.stringify(stream.mock.calls[0][1].messages)).toContain("Stable rules");
+        if (change === "frozen memory" || change === "fixed instructions") expect(stream.mock.calls[1][1]).toEqual(stream.mock.calls[0][1]);
       } finally {
         await runtime.dispose();
         vi.useRealTimers();

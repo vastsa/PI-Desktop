@@ -14,8 +14,18 @@ short-lived and cannot silently acquire durable storage semantics.
 
 ## Decision
 
-Keep fixed guidance in a bounded trusted extension event. Add a separate,
-opt-in process hook under `agent.modelContext` for untrusted reference data.
+Keep fixed guidance in a bounded trusted extension event. Save each plugin's
+contribution as a distinct section in the chronological system journal, not
+as a copy of the assembled prompt. The session, project, window, mode, plugin,
+relative entry names and registration revisions identify a reusable section.
+Process IDs authorize live requests but are not stable snapshot identities.
+The outgoing copy omits obsolete sections and replaces local scope digests
+with stable section labels. Checkpoints drop these window-scoped sections.
+Do not cache arbitrary `before_agent_start` transformations: their output can
+depend on user text, current host policy or earlier extensions.
+
+Use a separate, opt-in process hook under `agent.modelContext` for untrusted
+reference data.
 Main owns dispatch and eligibility. Host Core stores one versioned snapshot
 and user ordinal per session and plugin in a reserved namespace of the existing
 context cache. The runtime projects the snapshot onto an outgoing copy only.
@@ -27,8 +37,12 @@ and dynamic context providers do not gain new warming privileges.
 ## Consequences
 
 Ordinary edits do not move or regenerate memory in existing request prefixes.
-Freshness within a window requires a tool lookup. Snapshots are local cached
-copies, not transcript entries or a second memory store. History replacement,
-session deletion and uninstall follow cache cleanup. Authorization loss blocks
+Freshness within a window requires a tool lookup. Unlike fixed guidance, data
+snapshots are local cached copies, not transcript entries or a second memory
+store. History replacement, session deletion and uninstall follow cache
+cleanup. Authorization loss blocks
 reuse even before eviction. No schema migration or extra model call is needed.
 Older hosts can still use the memory tool and the existing prompt hook.
+Trusted plugin authors must keep changing content and secrets out of system
+instructions. Changing one policy revision does not invalidate other plugins.
+Freezing the final system string would also freeze tool and safety changes.

@@ -273,7 +273,10 @@ by the 4 MiB file limit.
 ### What the model is told
 
 The extension (`agent/memory-policy.mjs`) reads `memory-policy.json` to compose
-`session_instructions` once per runtime mode. No memory body or user-provided prompt
+`session_instructions` per mode and context window. A registration revision
+identifies the allowed scopes, actions, tool availability and automatic recall
+support. A compatible host restores the fixed instructions from its system
+journal without running the handler again. No memory body or user-provided prompt
 is interpolated. A missing tool, missing or invalid state, disabled memory,
 no enabled scopes or no usable actions means no policy. There is no static
 skill catalog entry. The tool is registered dynamically with the permitted

@@ -6,7 +6,7 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { createPluginModelContext } = await import("../electron/main/runtime/plugin-model-context.ts");
 const { contextProviders } = await import("../electron/main/runtime/context-providers.ts");
 const { sessionContextCache } = await import("../electron/main/runtime/frozen-plugin-context.ts");
-const { preparePluginModelContext, contextAnchor } = await import("../../../packages/agent-runtime/src/plugin-model-context.ts");
+const { preparePluginModelContext, contextAnchor, readAuthorizedContext } = await import("../../../packages/agent-runtime/src/plugin-model-context.ts");
 
 function harness() {
   const plugin = {
@@ -29,6 +29,7 @@ function harness() {
   };
   state.create = () => createPluginModelContext({
     isDispatchable: () => true, projectFor: () => state.project, inProject: () => state.allowed,
+    instructionOwner: id => id === "mem" ? plugin : undefined,
     providers: () => state.turnProviders ?? [], projectId: async () => undefined, cache,
     sessionProviders: (scope) => contextProviders(new Map([["mem", plugin]]), scope, "sessionContext", call),
   });
@@ -37,6 +38,34 @@ function harness() {
 
 const request = { sessionId: "one", turnId: "turn", window: "", anchor: 1 };
 const expected = (text, anchor = 1) => [{ text, anchor, pluginId: "mem" }];
+
+test("trusted guidance requires a live scoped extension on dispatch, retries and warming", async () => {
+  const input = { ...request, instructionOwners: [{ pluginId: "mem", runtimeId: "one" }] };
+  for (const change of ["scope", "permission", "process", "disposing"]) {
+    const state = harness();
+    state.plugin.permissions.add("agent.extension");
+    const { read } = state.create();
+    const { lease } = await readAuthorizedContext(read, input);
+    for (const verifyLease of ["", lease]) assert.equal((await read({ ...input, verifyLease })).valid, true);
+    if (change === "scope") state.allowed = false;
+    if (change === "permission") state.plugin.permissions.delete("agent.extension");
+    if (change === "process") state.plugin.runtimeId = "replacement";
+    if (change === "disposing") state.plugin.disposing = true;
+    for (const verifyLease of ["", lease]) assert.equal((await read({ ...input, verifyLease })).valid, false);
+    await assert.rejects(readAuthorizedContext(read, input));
+  }
+  await assert.rejects(readAuthorizedContext(async () => undefined, input));
+  const pending = harness();
+  pending.plugin.permissions.add("agent.extension");
+  pending.started = Promise.withResolvers();
+  const facts = Promise.withResolvers();
+  pending.facts = facts.promise;
+  const attempt = readAuthorizedContext(pending.create().read, input);
+  await pending.started.promise;
+  pending.plugin.permissions.delete("agent.extension");
+  facts.resolve("late");
+  await assert.rejects(attempt);
+});
 
 test("a snapshot anchors once, survives a cold restore, and refreshes only at boundaries", async () => {
   const state = harness();

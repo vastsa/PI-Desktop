@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reuse fixed guidance across session restores on compatible hosts. Changes
+  to actions, scopes or tool availability invalidate the guidance separately.
 - With AI recall enabled, send one bounded user/project overview per context
   window on compatible hosts. Reuse it after writes and restarts; use recall
   for current details. Background tools now follow their own session.

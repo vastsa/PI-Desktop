@@ -524,8 +524,6 @@ export function createPluginServices({
     log: (level, message, data) => logger.app("plugin", level, message, { data }),
   });
   /**
-   * Activation scopes for the loaded plugins, keyed by plugin id.
-   *
    * host-core is the source of truth; this cache exists because scope has to be
    * consulted on every session assembly and every tool dispatch, which are hot
    * paths that must not wait on an RPC round trip. It is refreshed whenever the
@@ -538,6 +536,7 @@ export function createPluginServices({
     isDispatchable: isTurnDispatchable,
     projectFor: (sessionId) => sessionProjects.get(sessionId),
     inProject: pluginActiveInProject,
+    instructionOwner: (id) => plugins.getLoaded(id),
     providers: (inScope) => plugins.modelContextProviders(inScope),
     sessionProviders: (inScope) => plugins.modelContextProviders(inScope, "sessionContext"),
     cache: sessionContextCache(
@@ -555,7 +554,9 @@ export function createPluginServices({
       }
     },
   });
-  const emitBrowserState = (state: BrowserState) => sendToRenderer(IPC.event.browserState, state);
+  const emitBrowserState = (state: BrowserState) => {
+    sendToRenderer(IPC.event.browserState, state);
+  };
   const emitBrowserPresentationState = (state: BrowserState) => {
     pluginPanels.broadcast("browser:state", state);
     pluginViews.broadcast("browser:state", state);

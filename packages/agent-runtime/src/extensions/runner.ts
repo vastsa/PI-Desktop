@@ -50,7 +50,7 @@ import {
 import { HandlerLifecycle } from "./handler-lifecycle.js";
 import { waitForOperation } from "./operation.js";
 import {
-  isKnownExtensionEvent,
+  ExtensionHandlers, type ExtensionHandler,
   TRUSTED_EXTENSION_EVENT_CAPABILITIES,
   type TrustedExtensionEventName,
 } from "./event-capabilities.js";
@@ -203,14 +203,12 @@ type RegisteredCommandLike = {
   getArgumentCompletions?: (prefix: string) => unknown;
 };
 
-type Handler = (event: unknown, ctx: unknown) => unknown;
-
 type LoadedExtension = {
   spec: TrustedExtensionSpec;
   tools: Map<string, ToolDefinitionLike>;
   commands: Map<string, RegisteredCommandLike>;
   agents: Map<string, RegisteredTrustedExtensionAgent>;
-  handlers: Map<string, Handler[]>;
+  handlers: ExtensionHandlers;
   flags: Map<string, { type: "boolean" | "string"; default?: boolean | string }>;
 };
 function extensionErrorResult(model: Model<Api>, error: unknown): AssistantMessage {
@@ -337,7 +335,7 @@ export class TrustedExtensionRunner {
         tools: new Map(),
         commands: new Map(),
         agents: new Map(),
-        handlers: new Map(),
+        handlers: new ExtensionHandlers(),
         flags: new Map(),
       };
       const reportedStubs = new Set<string>();
@@ -471,10 +469,16 @@ export class TrustedExtensionRunner {
   }
 
   hasHandlers(event: string): boolean {
-    for (const extension of this.loaded.values()) {
-      if ((extension.handlers.get(event)?.length ?? 0) > 0) return true;
-    }
+    for (const extension of this.loaded.values()) if (extension.handlers.has(event)) return true;
     return false;
+  }
+
+  instructionSources() {
+    return Array.from(this.loaded.values()).filter(entry => entry.handlers.has("session_instructions")).map(entry => ({
+      spec: entry.spec, revisions: entry.handlers.instructionRevisions,
+      read: (mode: string, accept: (result: unknown) => void) => this.dispatch<unknown>(
+        "session_instructions", { type: "session_instructions", mode }, (_, result) => accept(result), [entry]),
+    }));
   }
 
   /** Tools as pi-agent-core sees them (spec §7). */
@@ -601,10 +605,11 @@ export class TrustedExtensionRunner {
     event: TrustedExtensionEventName,
     payload: Record<string, unknown>,
     fold?: (acc: R | undefined, next: R) => R,
+    entries: Iterable<LoadedExtension> = this.loaded.values(),
   ): Promise<R | undefined> {
     const signal = this.lifecycle.signal;
     let acc: R | undefined;
-    for (const extension of this.loaded.values()) {
+    for (const extension of entries) {
       const handlers = extension.handlers.get(event);
       if (!handlers?.length) continue;
       for (const handler of handlers) {
@@ -861,18 +866,9 @@ export class TrustedExtensionRunner {
     const bridge = this.operationBridge();
     const api: Record<string, unknown> & Pick<ContextStrategyScope, "registerTool" | "on"> = {
       registerContextStrategy: (strategy: ContextStrategy) => this.options.coordinator?.register(extension.spec, strategy, api),
-      on: (event: string, handler: Handler) => {
-        if (typeof handler !== "function") return;
-        if (!isKnownExtensionEvent(event)) {
-          this.report(extension.spec.id, "unsupported_api", `unknown event "${event}"`, `on:${event}`);
-          return;
-        }
-        if (TRUSTED_EXTENSION_EVENT_CAPABILITIES[event] === "deferred") {
-          this.report(extension.spec.id, "unsupported_api", `event "${event}" is not emitted by Desktop`, `on:${event}`);
-        }
-        const list = extension.handlers.get(event) ?? [];
-        list.push(handler);
-        extension.handlers.set(event, list);
+      on: (event: string, handler: ExtensionHandler, options?: { revision?: string }) => {
+        const issue = extension.handlers.register(event, handler, options);
+        if (issue) this.report(extension.spec.id, "unsupported_api", issue, `on:${event}`);
       },
       registerTool: (tool: ToolDefinitionLike) => {
         const name = typeof tool?.name === "string" ? tool.name : "";
