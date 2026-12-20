@@ -125,6 +125,50 @@ it.each([undefined, "codex"])("restores the %s checkpoint shape without changing
   } else expect(wire).not.toContain("first request");
 });
 
+it("restores trusted guidance without rerunning its handler or appending prompt churn", async () => {
+  const run = await fixture({ source: `
+    pi.on('session_instructions', async (_event, ctx) => {
+      const { readFileSync } = await import('node:fs');
+      return { text: readFileSync(ctx.cwd + '/rules.txt', 'utf8') };
+    });
+  ` });
+  const file = join(run.base.projectPath!, "rules.txt");
+  writeFileSync(file, "frozen-guidance-original");
+  const first = await run.start();
+  await first.prompt("start");
+  await first.dispose();
+  expect(run.requests[0]).toContain("frozen-guidance-original");
+  writeFileSync(file, "frozen-guidance-changed");
+  const systemRows = () => run.writes.flatMap(item => {
+    const { method, params } = item as { method: string; params: { message?: UiMessage } };
+    return method === "session.appendMessage" && params.message?.modelSystem ? [params.message] : [];
+  });
+  const rows = systemRows();
+  run.base.history = [...history, ...rows];
+  const restored = await run.start();
+  await restored.prompt("continue");
+  expect(run.requests[1]!.match(/frozen-guidance-\w+/g)).toEqual(["frozen-guidance-original"]);
+  expect(systemRows()).toEqual(rows);
+  await restored.dispose();
+  run.base.trustedExtensions = [];
+  const revoked = await run.start();
+  await revoked.prompt("without the plugin");
+  expect(run.requests[2]).not.toContain("frozen-guidance-");
+});
+
+it("refreshes a trusted section at a successful checkpoint, not at each turn", async () => {
+  const run = await fixture({ source: `let calls = 0;
+    pi.on('session_instructions', () => ({ text: 'rule-generation-' + ++calls }));` });
+  const runtime = await run.start();
+  await runtime.prompt("before checkpoint");
+  await runtime.prompt("same window");
+  expect(run.requests.at(-1)).toContain("rule-generation-1");
+  await runtime.compactManually();
+  expect(run.checkpoint).toBeDefined();
+  await runtime.prompt("after checkpoint");
+  expect(run.requests.at(-1)!.match(/rule-generation-\d+/g)).toEqual(["rule-generation-2"]);
+});
+
 const selected = "plugin:demo/notes";
 const spec: TrustedExtensionSpec = {
   source: "plugin", id: "entry", pluginId: "demo", label: "Demo", root: "root", entry: "entry",

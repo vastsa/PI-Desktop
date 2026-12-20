@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Trusted plugins can freeze their own system instructions per session, mode
+  and context window. Restoring a session reuses the authorized sections
+  without freezing Desktop rules or other plugins' dynamic hooks.
+- Official Enhancements can include a bounded user/project memory overview
+  when AI recall is enabled. The overview stays fixed across turns and restarts
+  until the next context checkpoint. Recall reads current facts, including in
+  background conversations. AI writes remain a separate opt-in.
 - Desktop conversations can switch model and thinking level during an active
   task. The saved selection applies at the next normal model request, preserving
   the current stream and its retries, already-started tools and results, and the
