@@ -267,7 +267,13 @@ test("settings writes validate without applying read defaults", async () => {
   assert.match(settingsIpc, /\.call(?:<[^>\n]+>)?\("settings\.set", validatedSettings\)/);
   assert.doesNotMatch(settingsIpc, /\("settings\.set", normalizedSettings\)/);
   assert.match(apiSource, /export function validateSettingsWrite/);
-  assert.match(apiSource, /invoke\(IPC\.invoke\.settingsSet, validateSettingsWrite\(settings\)\)/);
+  // The write payload carries the one write-shape default (an explicit reply
+  // scale) and is then validated as-is; read normalization stays out of the
+  // write path.
+  assert.match(
+    apiSource,
+    /invoke\(\s*IPC\.invoke\.settingsSet,\s*validateSettingsWrite\(settingsWritePayload\(settings\)\),?\s*\)/,
+  );
   assert.match(mainSource, /hasOwnProperty\.call\(value, "defaultCommandShell"\)/);
   assert.match(mainSource, /COMMAND_SHELL_INVALID/);
   assert.match(apiSource, /hasOwnProperty\.call\(value, "defaultCommandShell"\)/);
