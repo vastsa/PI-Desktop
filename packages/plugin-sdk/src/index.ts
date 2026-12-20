@@ -982,6 +982,10 @@ export type PluginLlmContext = {
 };
 
 
+export type PluginSessionDirectory = Pick<PluginActiveSession, "sessionId" | "projectPath"> & {
+  readonly path: string;
+};
+
 /** What `pi.ui.revealView` accepts: which of the plugin's views, showing what. */
 export type PluginRevealViewInput = {
   /**
@@ -1479,15 +1483,10 @@ export type PluginHostApi = {
   };
   session: {
     getLlmContext: () => Promise<PluginLlmContext>;
-    /**
-     * The session the user is looking at, or `null` at home and while no chat
-     * session is selected. This is the snapshot the `session:activated` event
-     * carries, so a plugin that subscribes does not need to poll.
-     *
-     * It takes no session id: the host reports the selection instead of letting
-     * a plugin address a session the user is not looking at.
-     */
+    /** The `session:activated` snapshot, or null without a selection. Neither method accepts a session id. */
     getActive: () => Promise<PluginActiveSession | null>;
+    /** Local scratch location only. Requires workspace fs.read; does not extend the plugin's file grants. */
+    getActiveDirectory?: () => Promise<PluginSessionDirectory | null>;
     artifacts?: import("./session-artifacts.js").PluginSessionArtifacts;
     getAutoTitleContext: (input: { sessionId: string }) => Promise<PluginAutoTitleContext | null>;
     setAutoTitle: (input: {

@@ -126,6 +126,9 @@ plugin, so it carries three bounds the other modes do not:
 - `ui.view` also covers `pi.ui.revealView`, which shows one of the plugin's own
   work panel views in a session's work panel; following the selected session
   (`pi.session.getActive`, `session:activated`) needs no permission
+- `pi.session.getActiveDirectory()` requires workspace-rooted `fs.read` and
+  activation in the selected local session's project. It reports a path, not
+  an additional `pi.fs` grant. It cannot target a session by id.
 - `agent.tool.register` is required to contribute agentTools
 - When `fs.write` is present, it is recommended to also declare `fs.read`
 - `manifest.fs.<mode>` requires the matching `fs.<mode>` permission; a scope

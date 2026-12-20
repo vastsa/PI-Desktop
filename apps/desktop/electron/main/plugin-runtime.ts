@@ -64,6 +64,7 @@ import {
   validateMcpServer,
   type ClipboardHistoryEntry,
   type PluginActiveSession,
+  type PluginSessionDirectory,
   type PluginContextCardInput, type PluginContextCardActionInput,
   type PluginCompleteInput,
   type PluginCompleteResult,
@@ -551,12 +552,9 @@ export type PluginHostServices = {
     deleteMessage: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
     truncateFrom: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
   };
-  /**
-   * The session the user is looking at, as the shell shows it. Read from the
-   * host's own selection and turn maps, so a plugin never infers it.
-   */
   getActiveSession?: () => PluginActiveSession | null;
   artifacts?: ArtifactDependencies;
+  getActiveDirectory?: (pluginId: string) => Promise<PluginSessionDirectory | null>;
   /**
    * Whether a plugin's contributions still apply to the shell's current
    * project. The same scope check every view IPC applies, so a project-scoped
@@ -704,6 +702,7 @@ const HOST_API_ALLOWLIST = new Set([
   "models.list",
   "session.getActive",
   ...artifactChannels,
+  "session.getActiveDirectory",
   "session.getLlmContext",
   "session.getAutoTitleContext",
   "session.setAutoTitle",
@@ -3231,11 +3230,19 @@ export class PluginRuntime {
         });
         return models;
       }
-      case "session.getLlmContext": {
+      case "session.getLlmContext":
         return this.readSessionContext(loaded);
-      }
-      case "session.getActive": {
+      case "session.getActive":
         return this.readActiveSession(loaded);
+      case "session.getActiveDirectory": {
+        this.assertPermission(loaded, "fs.read");
+        if (loaded.fsPolicy.read?.root !== "workspace" || !this.services.isPluginActiveInProject?.(pluginId)) {
+          throw apiError("PERMISSION_DENIED", "active workspace read scope required");
+        }
+        const directory = await this.services.getActiveDirectory?.(pluginId);
+        if (this.loaded.get(pluginId) !== loaded || loaded.disposing || !this.services.isPluginActiveInProject?.(pluginId)) return null;
+        this.services.audit?.({ pluginId, api: "session.getActiveDirectory", ok: true, ts: Date.now() });
+        return directory ?? null;
       }
       case "session.getAutoTitleContext": {
         this.assertPermission(loaded, "session.autoTitle");
@@ -4722,12 +4729,7 @@ export class PluginRuntime {
       throw apiError("PERMISSION_DENIED", "plugin is not active in this project");
     }
     const snapshot = this.services.getActiveSession();
-    this.services.audit?.({
-      pluginId: loaded.manifest.id,
-      api: "session.getActive",
-      ok: true,
-      ts: Date.now(),
-    });
+    this.services.audit?.({ pluginId: loaded.manifest.id, api: "session.getActive", ok: true, ts: Date.now() });
     return snapshot;
   }
 

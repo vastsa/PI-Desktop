@@ -880,6 +880,22 @@ After a selection change, discard the list, version IDs and preview together.
   session and project scope. It reaches processes and docked views, not detached
   panels. Requery on activation or turn completion too: empty rounds matter.
 
+### Active session directory (workspace `fs.read`)
+
+`await pi.session.getActiveDirectory?.()` returns `{ sessionId, projectPath,
+path }` for the selected local Desktop session. `path` is its absolute scratch
+directory, created on demand only while the session still exists with the
+same project binding. `projectPath` remains null for temporary chats.
+This process API takes no target id. Older hosts omit the method. Refresh on
+`session:activated`; compare the returned identity before using cached state.
+No selection, a native or remote session, stale selection, missing metadata or
+an unsafe directory yields null. A missing workspace read grant or inactive
+plugin is refused. Unexpected I/O or RPC errors reject the call.
+
+Discovery is metadata only: neither `workspace.get()` nor project roots,
+`pi.fs` containment, permissions, or session cleanup change. Do not persist the
+directory as a project or infer another session's path from it.
+
 ### session follow (no extra permission)
 
 The selected session is what the user is looking at, and the host already shows

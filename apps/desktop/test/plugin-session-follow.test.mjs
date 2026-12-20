@@ -28,7 +28,7 @@ function forkPluginProcess({ entry }) {
 }
 
 /** A plugin that contributes views, so `ui.revealView` has something to name. */
-function writeViewPlugin({ id, permissions, views, main }) {
+function writeViewPlugin({ id, permissions, views, main, fs }) {
   const dir = mkdtempSync(join(tmpdir(), "pi-session-follow-"));
   writeFileSync(
     join(dir, "manifest.json"),
@@ -39,6 +39,7 @@ function writeViewPlugin({ id, permissions, views, main }) {
       version: "0.0.1",
       main: "main.js",
       permissions,
+      fs,
       contributes: { views },
     }),
     "utf8",
@@ -133,6 +134,34 @@ test("artifact notifications disclose only the selected session and revision", a
   send({ sessionId: "current", revision: 1.5 });
   send({ sessionId: "current", revision: 4, path: "/private" });
   assert.deepEqual(events, [["session:artifactsChanged", { sessionId: "current", revision: 4 }]]);
+});
+
+test("a plugin can discover only the selected directory with a workspace read grant", async (context) => {
+  const directory = { sessionId: "selected", projectPath: null, path: "/scratch/selected" };
+  let active = true;
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry, spawnProcess: forkPluginProcess,
+    isPluginActiveInProject: () => active,
+    getActiveDirectory: async () => directory,
+  });
+  context.after(async () => {
+    for (const plugin of runtime.listLoaded()) await runtime.unload(plugin.manifest.id);
+  });
+  for (const granted of [true, false]) {
+    const id = `demo.directory-${granted}`;
+    const permissions = granted ? ["ui.view", "fs.read"] : ["ui.view"];
+    const dir = writeViewPlugin({ id, permissions, views: [CHANGES_VIEW],
+      fs: granted ? { read: { root: "workspace", scope: ["**"] } } : undefined,
+      main: `module.exports = { async onPanelInvoke() {
+        try { return await pi.session.getActiveDirectory({ sessionId: 'other' }); }
+        catch (error) { return error.code; }
+      } };`,
+    });
+    await runtime.loadFromPath(dir, permissions);
+    assert.deepEqual(await runtime.invokePanelBridge(id, "inspect"), granted ? directory : "PERMISSION_DENIED");
+  }
+  active = false;
+  assert.equal(await runtime.invokePanelBridge("demo.directory-true", "inspect"), "PERMISSION_DENIED");
 });
 
 test("session snapshot reports the selection and the running turn", () => {
