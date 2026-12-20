@@ -4096,11 +4096,18 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   example `[readme.md](<C:\workspace with spaces\readme.md>)`. 3) Click a
   relative path whose middle directory contains a space, then a first-segment
   spaced path using an explicit `@"..."` reference. 4) Click the outside
-  absolute path.
+  absolute path. 5) In a Windows temporary session, open a Markdown link to
+  `C:\Users\Alice\.pi-desktop\scratch\demo\report.md:12:3` using the fixture's
+  actual user and session ID. Repeat with an image in the same directory,
+  a reference definition and a bare path. Put `Alice.pi-desktop` and
+  `Alice\.pi-desktop` variants side by side and check Copy full path.
 - **Expected**: Every allowed reference opens the exact file in the existing
   side file view; no path is truncated to its suffix or redirected to the
   same-name file. The Windows Markdown link keeps a valid sanitized address
-  and reaches the existing file opener with the original drive path. The outside
+  and reaches the existing file opener with the original drive path. Scratch
+  links preserve the separator before `.pi-desktop` and any line and column;
+  the image loads through the contained reader. Each bare path shows and
+  targets its own file. A missing path reports the original name. The outside
   path opens that exact file in the host file view (ADR 0339), dotfile folders
   such as `.ssh` included, while a missing file reports that no file matches.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` § fs,
@@ -4108,7 +4115,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Acceptance**: C (conversation & stream), D (workspace), Quality
 - **Milestone**: M5
 - **Status**: Unit/component-covered (`chat-links.test.mjs`,
-  `chat-ref-resolve.test.mjs`, `tool-row-file-refs.test.mjs`); full UI journey Draft.
+  `chat-ref-resolve.test.mjs`, `markdown-image-paths.test.mjs`,
+  `tool-row-file-refs.test.mjs`); `scripts/e2e-file-ref-line-scroll.mjs`
+  checks the Windows scratch link through the renderer with a fixture host;
+  full Windows filesystem journey Draft.
 
 ## E2E-CHAT-file-ref-opens-the-surface-that-owns-it
 
