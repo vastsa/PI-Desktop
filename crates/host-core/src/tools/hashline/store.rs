@@ -10,6 +10,7 @@ use super::tag::{split_lines, NormalizedFile};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -41,24 +42,15 @@ pub struct Register {
     pub lines: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
-struct PersistedSeen {
-    path: String,
-    tag: String,
-    digest: String,
-    seen: BTreeSet<u32>,
-}
-
 #[derive(Serialize, Deserialize)]
 struct PersistedFile {
     version: u32,
     entries: Vec<PersistedEntry>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct PersistedEntry {
     path: String,
-    tag: String,
     digest: String,
     /// Inclusive 1-based line ranges, sorted and non-overlapping.
     seen: Vec<[u32; 2]>,
@@ -74,12 +66,12 @@ struct SessionData {
     registers: HashMap<String, Register>,
     register_lru: VecDeque<String>,
     retained_bytes: usize,
-    persisted: Vec<PersistedSeen>,
+    persisted: Vec<PersistedEntry>,
     persisted_dirty: bool,
 }
 
 impl SessionData {
-    fn new(persisted: Vec<PersistedSeen>) -> Self {
+    fn new(persisted: Vec<PersistedEntry>) -> Self {
         Self {
             paths: HashMap::new(),
             lru: VecDeque::new(),
@@ -111,23 +103,22 @@ impl SessionData {
         }
     }
 
-    fn persisted_lines(&self, path: &str, digest: &str) -> Option<&BTreeSet<u32>> {
+    fn persisted_lines(&self, path: &str, digest: &str) -> impl Iterator<Item = u32> + '_ {
         self.persisted
             .iter()
             .find(|entry| entry.path == path && entry.digest == digest)
-            .map(|entry| &entry.seen)
+            .into_iter()
+            .flat_map(|entry| entry.seen.iter().flat_map(|[start, end]| *start..=*end))
     }
 
     /// Record displayed lines for `(path, digest)` and return whether the
     /// persisted set changed.
-    fn record_persisted(
-        &mut self,
-        path: &str,
-        tag: &str,
-        digest: &str,
-        seen: &BTreeSet<u32>,
-    ) -> bool {
-        if seen.is_empty() {
+    fn record_persisted(&mut self, path: &str, digest: &str, seen: &BTreeSet<u32>) -> bool {
+        if seen.is_empty() || seen.len() > MAX_PERSISTED_LINES {
+            return false;
+        }
+        let ranges = encode_ranges(seen);
+        if ranges.len() > MAX_PERSISTED_RANGES {
             return false;
         }
         let mut changed = false;
@@ -138,18 +129,16 @@ impl SessionData {
         {
             Some(index) => {
                 let entry = &mut self.persisted[index];
-                if entry.tag != tag || entry.seen != *seen {
-                    entry.tag = tag.to_string();
-                    entry.seen = seen.clone();
+                if entry.seen != ranges {
+                    entry.seen = ranges;
                     changed = true;
                 }
             }
             None => {
-                self.persisted.push(PersistedSeen {
+                self.persisted.push(PersistedEntry {
                     path: path.to_string(),
-                    tag: tag.to_string(),
                     digest: digest.to_string(),
-                    seen: seen.clone(),
+                    seen: ranges,
                 });
                 changed = true;
             }
@@ -194,6 +183,9 @@ impl SessionData {
             kept.push(entry);
         }
         self.persisted = kept;
+        if changed {
+            limit_entries(&mut self.persisted);
+        }
         changed
     }
 }
@@ -226,9 +218,8 @@ impl HashlineStore {
     }
 
     pub fn drop_session(&self, session_id: &str) {
-        if let Ok(mut map) = self.inner.lock() {
-            map.remove(session_id);
-        }
+        let mut map = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        map.remove(session_id);
         let Some(data_dir) = self.data_dir.as_deref() else {
             return;
         };
@@ -289,17 +280,6 @@ impl HashlineStore {
         let session = session_or_load(&mut map, data_dir, session_id);
         session.touch_path(canonical_path);
 
-        let merged_seen = match (&digest, &seen_lines) {
-            (Some(digest), Some(seen)) => {
-                let mut merged = seen.clone();
-                if let Some(persisted) = session.persisted_lines(canonical_path, digest) {
-                    merged.extend(persisted.iter().copied());
-                }
-                Some(merged)
-            }
-            _ => seen_lines.clone(),
-        };
-
         if let Some(existing) = session.paths.get_mut(canonical_path).and_then(|history| {
             history
                 .versions
@@ -308,7 +288,7 @@ impl HashlineStore {
         }) {
             existing.recorded_at = Instant::now();
             let mut to_persist: Option<BTreeSet<u32>> = None;
-            match (&mut existing.seen_lines, merged_seen) {
+            match (&mut existing.seen_lines, seen_lines) {
                 (Some(set), Some(extra)) => {
                     set.extend(extra);
                     to_persist = Some(set.clone());
@@ -320,7 +300,7 @@ impl HashlineStore {
                 _ => {}
             }
             if let (Some(digest), Some(seen)) = (digest.as_deref(), to_persist.as_ref()) {
-                if session.record_persisted(canonical_path, tag, digest, seen) {
+                if session.record_persisted(canonical_path, digest, seen) {
                     session.persisted_dirty = true;
                 }
             }
@@ -336,7 +316,10 @@ impl HashlineStore {
         if retain {
             session.retained_bytes = session.retained_bytes.saturating_add(stored_text.len());
         }
-        let snapshot_seen = if retain { merged_seen } else { seen_lines };
+        let mut snapshot_seen = seen_lines;
+        if let (Some(digest), Some(seen)) = (&digest, &mut snapshot_seen) {
+            seen.extend(session.persisted_lines(canonical_path, digest));
+        }
         let history = session
             .paths
             .entry(canonical_path.to_string())
@@ -359,7 +342,7 @@ impl HashlineStore {
             }
         }
         if let (Some(digest), Some(seen)) = (digest.as_deref(), snapshot_seen.as_ref()) {
-            if session.record_persisted(canonical_path, tag, digest, seen) {
+            if session.record_persisted(canonical_path, digest, seen) {
                 session.persisted_dirty = true;
             }
         }
@@ -414,7 +397,7 @@ impl HashlineStore {
         let Some(session) = map.get_mut(session_id) else {
             return;
         };
-        let mut persisted_update: Option<(String, BTreeSet<u32>)> = None;
+        let mut persisted_update = None;
         if let Some(snap) = session.paths.get_mut(canonical_path).and_then(|history| {
             history
                 .versions
@@ -425,20 +408,20 @@ impl HashlineStore {
                 Some(set) => {
                     set.extend(extra.iter().copied());
                     if data_dir.is_some() {
-                        persisted_update = Some((snap.tag.clone(), set.clone()));
+                        persisted_update = Some(set.clone());
                     }
                 }
                 None => {
                     snap.seen_lines = Some(extra.clone());
                     if data_dir.is_some() {
-                        persisted_update = Some((snap.tag.clone(), extra.clone()));
+                        persisted_update = Some(extra.clone());
                     }
                 }
             }
         }
-        if let Some((tag, seen)) = persisted_update {
+        if let Some(seen) = persisted_update {
             let digest = text_digest(text);
-            if session.record_persisted(canonical_path, &tag, &digest, &seen) {
+            if session.record_persisted(canonical_path, &digest, &seen) {
                 session.persisted_dirty = true;
             }
         }
@@ -571,25 +554,39 @@ fn encode_ranges(lines: &BTreeSet<u32>) -> Vec<[u32; 2]> {
     ranges
 }
 
-fn decode_ranges(ranges: &[[u32; 2]], remaining: &mut usize) -> Option<BTreeSet<u32>> {
-    if ranges.len() > MAX_PERSISTED_RANGES {
-        return None;
-    }
-    let mut lines = BTreeSet::new();
+fn range_count(ranges: &[[u32; 2]]) -> Option<usize> {
+    let mut lines = 0usize;
     let mut previous_end = 0u32;
     for [start, end] in ranges {
         if *start == 0 || end < start || *start <= previous_end {
             return None;
         }
-        let count = (*end - *start) as usize + 1;
-        if count > *remaining {
-            return None;
-        }
-        *remaining -= count;
-        lines.extend(*start..=*end);
+        lines = lines.checked_add((*end - *start) as usize + 1)?;
         previous_end = *end;
     }
     Some(lines)
+}
+
+fn limit_entries(entries: &mut Vec<PersistedEntry>) {
+    let mut lines = MAX_PERSISTED_LINES;
+    let mut ranges = MAX_PERSISTED_RANGES;
+    let mut bytes = MAX_PROVENANCE_BYTES - 64;
+    entries.retain(|entry| {
+        if entry.seen.is_empty() || entry.seen.len() > ranges {
+            return false;
+        }
+        let Some(count) = range_count(&entry.seen) else {
+            return false;
+        };
+        let upper_bound = 128 + entry.path.len() * 6 + entry.seen.len() * 24;
+        if count > lines || upper_bound > bytes {
+            return false;
+        }
+        lines -= count;
+        ranges -= entry.seen.len();
+        bytes -= upper_bound;
+        true
+    });
 }
 
 /// Session ids come from our own DB (UUIDs), but stay defensive: an id that
@@ -612,12 +609,16 @@ fn provenance_file(data_dir: &Path, session_id: &str) -> Option<PathBuf> {
     )
 }
 
-fn load_provenance(data_dir: &Path, session_id: &str) -> Vec<PersistedSeen> {
+fn load_provenance(data_dir: &Path, session_id: &str) -> Vec<PersistedEntry> {
     let Some(path) = provenance_file(data_dir, session_id) else {
         return Vec::new();
     };
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
+    let mut bytes = Vec::new();
+    match std::fs::File::open(&path).and_then(|file| {
+        file.take(MAX_PROVENANCE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+    }) {
+        Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         Err(error) => {
             tracing::warn!(path = %path.display(), %error, "hashline provenance read failed");
@@ -643,21 +644,15 @@ fn load_provenance(data_dir: &Path, session_id: &str) -> Vec<PersistedSeen> {
         );
         return Vec::new();
     }
-    let mut entries: Vec<PersistedSeen> = Vec::new();
+    let mut entries: Vec<PersistedEntry> = Vec::new();
     let mut versions_for_path: HashMap<String, usize> = HashMap::new();
     for entry in file.entries {
-        if entry.path.is_empty() || entry.tag.len() != 4 || entry.digest.len() != 64 {
+        if entry.path.is_empty()
+            || entry.digest.len() != 64
+            || !entry.digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
             continue;
         }
-        let mut remaining = MAX_PERSISTED_LINES;
-        let Some(seen) = decode_ranges(&entry.seen, &mut remaining) else {
-            tracing::warn!(
-                path = %path.display(),
-                entry = %entry.path,
-                "invalid hashline provenance ranges; skipping entry"
-            );
-            continue;
-        };
         if entries
             .iter()
             .any(|existing| existing.path == entry.path && existing.digest == entry.digest)
@@ -673,23 +668,19 @@ fn load_provenance(data_dir: &Path, session_id: &str) -> Vec<PersistedSeen> {
             continue;
         }
         *count += 1;
-        entries.push(PersistedSeen {
-            path: entry.path,
-            tag: entry.tag,
-            digest: entry.digest,
-            seen,
-        });
+        entries.push(entry);
         if entries.len() >= MAX_PERSISTED_ENTRIES {
             break;
         }
     }
+    limit_entries(&mut entries);
     entries
 }
 
 fn write_provenance(
     data_dir: &Path,
     session_id: &str,
-    entries: &[PersistedSeen],
+    entries: &[PersistedEntry],
 ) -> std::io::Result<()> {
     let Some(path) = provenance_file(data_dir, session_id) else {
         return Err(std::io::Error::new(
@@ -699,23 +690,23 @@ fn write_provenance(
     };
     let file = PersistedFile {
         version: PROVENANCE_VERSION,
-        entries: entries
-            .iter()
-            .map(|entry| PersistedEntry {
-                path: entry.path.clone(),
-                tag: entry.tag.clone(),
-                digest: entry.digest.clone(),
-                seen: encode_ranges(&entry.seen),
-            })
-            .collect(),
+        entries: entries.to_vec(),
     };
     let bytes = serde_json::to_vec(&file).map_err(std::io::Error::other)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, &bytes)?;
-    std::fs::rename(&temp, &path)
+    let temp = path.with_extension(format!("{}.json.tmp", uuid::Uuid::new_v4()));
+    let mut output = std::fs::File::create_new(&temp)?;
+    let written = output.write_all(&bytes);
+    drop(output);
+    written
+        .and_then(|()| std::fs::rename(&temp, &path))
+        .inspect_err(|_| {
+            if let Err(error) = std::fs::remove_file(&temp) {
+                tracing::warn!(%error, "hashline temporary file cleanup failed");
+            }
+        })
 }
 
 fn save_session(data_dir: Option<&Path>, session_id: &str, session: &mut SessionData) {
@@ -878,8 +869,9 @@ mod tests {
         let lines = BTreeSet::from([1, 2, 3, 5, 7, 8]);
         let ranges = encode_ranges(&lines);
         assert_eq!(ranges, vec![[1, 3], [5, 5], [7, 8]]);
-        let mut remaining = MAX_PERSISTED_LINES;
-        assert_eq!(decode_ranges(&ranges, &mut remaining), Some(lines));
+        assert_eq!(range_count(&ranges), Some(lines.len()));
+        assert_eq!(range_count(&[[0, 1]]), None);
+        assert_eq!(range_count(&[[1, 2], [2, 3]]), None);
     }
 
     #[test]
@@ -918,6 +910,46 @@ mod tests {
         assert_eq!(paths.len(), MAX_PATHS_PER_SESSION);
         assert!(!paths.contains("/ws/f0.txt"));
         assert!(parsed.entries.len() <= MAX_PERSISTED_ENTRIES);
+    }
+
+    #[test]
+    fn persisted_line_budget_is_shared_across_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = provenance_file(dir.path(), "s").unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let entries = ["first", "second"].map(|name| {
+            serde_json::json!({
+                "path": name, "tag": "abcd", "digest": text_digest(name),
+                "seen": [[1, MAX_PERSISTED_LINES / 2 + 1]]
+            })
+        });
+        std::fs::write(
+            path,
+            serde_json::json!({
+                "version": PROVENANCE_VERSION, "entries": entries
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let loaded = load_provenance(dir.path(), "s");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].path, "first");
+    }
+
+    #[test]
+    fn persisted_ranges_fit_the_session_budget_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = HashlineStore::with_data_dir(dir.path());
+        let file = normalize_file("a\n".repeat(MAX_PERSISTED_RANGES + 2).as_bytes());
+        let tag = tag_of_lf_text(&file.text);
+        for path in ["first", "second"] {
+            let seen = (1..=MAX_PERSISTED_RANGES as u32 + 2).step_by(2).collect();
+            store.record("s", path, &file, &tag, Some(seen));
+        }
+        let bytes = std::fs::read(provenance_file(dir.path(), "s").unwrap()).unwrap();
+        let parsed: PersistedFile = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed.entries.len(), 1);
+        assert_eq!(load_provenance(dir.path(), "s")[0].path, "second");
     }
 
     #[test]

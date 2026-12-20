@@ -3211,4 +3211,6 @@ session data is used.
 - Automated coverage: `hashline_provenance_survives_workspace_reset`,
   `hashline_provenance_survives_process_restart`, and the
   `tools::hashline::store::tests` persistence, digest isolation, bounds,
-  corrupt-file, drop, and sweep cases.
+  corrupt-file, drop, and sweep cases. Run `node scripts/e2e-hashline-provenance.mjs`
+  against a built host for the real RPC reset, restart, changed-text rejection,
+  and session deletion path.

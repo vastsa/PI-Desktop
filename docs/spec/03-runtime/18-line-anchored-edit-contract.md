@@ -173,6 +173,10 @@ content never inherits another version's `seen_lines`. The file is written
 atomically (temp file + rename), removed with the session, and orphan files are
 swept at host startup alongside scratch and visualization directories. A
 missing, corrupt, or unknown-version file degrades to empty provenance.
+Reading and writing share a session-wide limit of 1,000,000 displayed lines,
+65,536 inclusive ranges and 8 MiB of encoded data. Prefer recent entries,
+skip malformed or over-budget records, and expand only the requested path
+and exact digest when reconstructing a snapshot. No file text or tag is saved.
 
 Eviction is safe by construction. Losing a snapshot loses the ability to
 *recover* from drift, and losing persisted provenance degrades to a fresh

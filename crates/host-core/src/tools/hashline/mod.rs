@@ -5,6 +5,8 @@
 
 mod apply;
 mod parse;
+#[cfg(test)]
+mod provenance_tests;
 mod store;
 mod tag;
 
