@@ -138,9 +138,13 @@ root first. The primary path is the default builtin-tool workspace. The runtime
 advertises all registered roots; an absolute path under an additional root is
 canonicalized and executed against that root, while arbitrary external paths
 still require the ordinary permission flow.
-roots; an absolute path under an additional root is canonicalized and executed
-against that root, while arbitrary external paths still require the ordinary
-permission flow.
+
+Desktop compares registered roots after normalizing separators, trailing
+slashes and Windows extended drive and UNC prefixes. Preserve drive roots,
+case, and opaque remote IDs. For workspace display or an editor target without
+a group ID, prefer exact spelling; only a unique Windows drive or UNC match
+may fall back to case-insensitive comparison. Never probe an offline share
+or use this fallback to authorize access or merge persistent records.
 
 ## 4. Common Response Envelope
 
