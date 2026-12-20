@@ -556,7 +556,9 @@ the SQLite schema, plugin enablement and private settings, Office Runtime
 scope, settings, browser storage, user Skill, settled session, project, and a
 recoverable backup. The desktop launch, clean-quit, and CDP lifecycle is shared
 by the baseline, offline workbench, and Office harnesses. The tested baseline
-harness blob was `054a6175a83181538fdcefd50f27a230093273b7`.
+harness blob was `054a6175a83181538fdcefd50f27a230093273b7`. Forced cleanup,
+timeout, and cleanup-error preservation have five regression tests in
+`scripts/e2e/pie-code-desktop-lifecycle.test.mjs`.
 
 | Mode | Data and browser roots | Sample manifest SHA-256 | Backup |
 | --- | --- | --- | --- |

@@ -150,32 +150,9 @@ export async function launchPieCodeDesktop({
 
     async function forceStop() {
       try {
-        if (
-          child.exitCode === null &&
-          child.signalCode === null &&
-          !exitResult
-        ) {
-          child.kill("SIGTERM");
-          await Promise.race([
-            exitPromise,
-            delay(5_000, undefined, { ref: false }),
-          ]);
-        }
-        if (
-          child.exitCode === null &&
-          child.signalCode === null &&
-          !exitResult
-        ) {
-          child.kill("SIGKILL");
-          await Promise.race([
-            exitPromise,
-            delay(5_000, undefined, { ref: false }).then(() => {
-              throw new Error(
-                `Pie Code did not exit after forced cleanup:\n${output.slice(-4000)}`,
-              );
-            }),
-          ]);
-        }
+        await stopChildProcess(child, exitPromise, {
+          output: () => output.slice(-4000),
+        });
       } finally {
         socket.close();
       }
@@ -228,13 +205,8 @@ export async function launchPieCodeDesktop({
           socket.close();
           if (!exitResult) await forceStop();
         } catch (cleanupError) {
-          if (primaryError instanceof Error) {
-            if (primaryError.cause === undefined) {
-              primaryError.cause = cleanupError;
-            }
-          } else {
-            throw cleanupError;
-          }
+          if (primaryError === undefined) throw cleanupError;
+          attachCleanupError(primaryError, cleanupError);
         }
       }
     }
@@ -265,4 +237,67 @@ function assertCleanExit(result, output) {
     `Pie Code must exit normally before the next launch:\n${output.slice(-4000)}`,
   );
   assert.equal(result?.signal, null, "Pie Code quit was interrupted by a signal.");
+}
+
+export async function stopChildProcess(
+  child,
+  exitPromise,
+  { graceMs = 5_000, forceMs = 5_000, output = () => "" } = {},
+) {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return { ...(await exitPromise), escalated: false };
+  }
+  child.kill("SIGTERM");
+  try {
+    return {
+      ...(await waitForExit(exitPromise, graceMs, "SIGTERM", output)),
+      escalated: false,
+    };
+  } catch (error) {
+    if (!(error instanceof Error) || error.code !== "CHILD_EXIT_TIMEOUT") {
+      throw error;
+    }
+  }
+  child.kill("SIGKILL");
+  return {
+    ...(await waitForExit(exitPromise, forceMs, "SIGKILL", output)),
+    escalated: true,
+  };
+}
+
+export function attachCleanupError(primaryError, cleanupError) {
+  if (!(primaryError instanceof Error)) {
+    return new AggregateError(
+      [primaryError, cleanupError],
+      "Pie Code quit and cleanup failed.",
+    );
+  }
+  primaryError.cause =
+    primaryError.cause === undefined
+      ? cleanupError
+      : new AggregateError(
+          [primaryError.cause, cleanupError],
+          "Pie Code quit cleanup had multiple errors.",
+        );
+  return primaryError;
+}
+
+async function waitForExit(exitPromise, timeoutMs, signal, output) {
+  let timer;
+  try {
+    return await Promise.race([
+      exitPromise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const error = new Error(
+            `Pie Code did not exit after ${signal}:\n${output()}`,
+          );
+          error.code = "CHILD_EXIT_TIMEOUT";
+          reject(error);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

@@ -159,10 +159,12 @@
   },
   "harnesses": {
     "baselineBlob": "054a6175a83181538fdcefd50f27a230093273b7",
-    "desktopHelperBlob": "c74c8d8dcfffb69f94788e667492f1b2f78be76e",
+    "desktopHelperBlob": "5ed5a6acd267fb3dde3c203e20ea82540ee1a712",
     "offlineWorkbenchBlob": "a1b90530c18c15fd363d125556f4fcd815168e96",
     "officeWorkbenchBlob": "f1509513e4a60a7d9292ecd83a839e29e96f8cae",
     "egressCheckerBlob": "d1759f014226e96735287bd8d52f832a022f29f6",
-    "egressRegressionTests": 7
+    "egressRegressionTests": 7,
+    "desktopLifecycleTestsBlob": "d15621a9830559658c827d3a94e8d6c48001a306",
+    "desktopLifecycleRegressionTests": 5
   }
 }
