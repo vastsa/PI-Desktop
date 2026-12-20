@@ -1614,7 +1614,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Milestone**: M2
 - **Status**: Partially automated. `pnpm test:e2e:ptc` covers PTC tool routing,
   permissions and Stop; `pnpm test:e2e:plan` covers Plan policy.
-  Run `node --test apps/desktop/test/composer-mode-menu.test.mjs apps/desktop/test/slash-command-source.test.mjs apps/desktop/test/session-draft-materialization.test.mjs`
+  Run `node --test apps/desktop/test/e2e/composer-mode-menu.test.mjs apps/desktop/test/slash-command-source.test.mjs apps/desktop/test/session-draft-materialization.test.mjs`
   for the menu, busy mode aliases, draft retry, Send now and deferred configuration.
   Manual check: select PTC during an Agent turn and repeat in reverse. Confirm
   the chip changes immediately, Send now retains the live tools, and normally

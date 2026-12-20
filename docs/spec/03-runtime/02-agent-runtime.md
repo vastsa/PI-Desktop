@@ -928,12 +928,13 @@ compaction, session reselection, and host restart; deleting an artifact does not
 remove the stored Markdown. Hosts without approval metadata show snapshot text
 with unavailable status rather than presenting a stale pending result as truth.
 
-Manual mode and configuration selection may be staged by the renderer while a
-turn runs, but host persistence remains idle-only. Selecting Agent is an
-intentional user override and does not synthesize a plan or approval. Each
-session has one active turn, one pending approval, and one queued/running
-execution; a second prompt or execution is rejected, while staged
-configuration is submitted only after the session is idle.
+A local session runs one turn at a time but can queue up to ten waiting
+messages. A mode selection during a turn applies to subsequent input. Normal
+sends capture the selection immediately without waiting for the deferred
+mode save or changing the live stage, tools or permissions. Selecting Agent
+does not synthesize a plan or approval. A queued or open staged child blocks
+another staged admission. Approval and required manual Start take precedence
+at settlement; see [mode composition](mode-composition.md) for queue routing.
 
 Neither Agent nor PTC offers `EnterGoalMode` or `SubmitGoal`. See the
 [session state machine](10-session-state-machine.md) for staged Goal runs.

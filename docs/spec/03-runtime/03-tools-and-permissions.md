@@ -944,10 +944,11 @@ Rules:
   under `ask`) or `autonomous-in-scope` policy. Plan and Goal deny the tool
   outright ([computer-use](computer-use.md)).
 - UI: Settings → Behavior → Session defaults sets the global policy. In Agent,
-  PTC and Plan the Composer chip offers the three effective modes without an
-  inherit entry. Choosing one stores an explicit session override. Inherited
-  sessions resolve through the global setting until then. Goal shows a
-  disabled Auto label, not a policy override; see §10 for claimed turns.
+  PTC, Plan and Goal the Composer chip shows the effective session permission
+  and offers the three modes without an inherit entry. Choosing one stores an
+  explicit session override. Inherited sessions use the global setting.
+  Selecting Goal does not select Auto or override Host policy; see §10 for
+  claimed turns.
 - Enforcement lives in host-core only; the sidecar/model is never told the
   mode and cannot influence it.
 

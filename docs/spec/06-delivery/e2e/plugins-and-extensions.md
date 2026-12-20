@@ -1208,9 +1208,11 @@ window; opening a normal panel afterward must still work.
     most-recently-used history across restarts; typing a query still ranks
     relevance first. Escape and focus loss hide it without closing the main
     application.
-  - No running turn observes the staged mode/model/thinking/permission change,
-    and a second prompt cannot be sent concurrently. A PTC selection applies
-    only to subsequent input (E2E-088).
+  - During a local turn, select PTC and submit ordinary prompts. Up to ten
+    waiting entries are accepted; the next is refused without clearing the
+    draft. No second turn executes concurrently. The active turn keeps its
+    execution mode, tools and permissions. Verify queued input uses the
+    selected mode after settlement (E2E-088).
   - Changing Thinking during a stream keeps the selected model's enabled levels
     visible. The submenu never collapses to Off-only, including for unpinned
     sessions that inherit the app default model.

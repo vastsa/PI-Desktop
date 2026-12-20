@@ -89,7 +89,11 @@ manual Start, and the normal queue drain remain unchanged.
 
 The picker selects the mode for subsequent input only. An active Goal does not rename Plan or add insertion actions. Selecting Plan never schedules a pause, interrupts a turn or changes the workflow's stage order.
 
-Composer sending, normal queue submission and immediate delivery wait for an in-progress mode selection in the same session. A failed mode selection retains the draft or queue entry and does not send using the previous mode. If the active reply must settle before the selection is saved, waiting input does not change that reply. Once the Host acknowledges the selected mode, the send again follows ordinary queue and approval rules.
+An in-flight mode save must be confirmed before sending under that selection.
+When a live turn defers the save, normal sends (including mode aliases with
+text) instead queue immediately with the selected mode. Send now can append
+only ordinary input to that turn. A failed selection retains the draft or
+queue entry rather than silently using the previous mode.
 
 ### Existing built-in overrides
 
