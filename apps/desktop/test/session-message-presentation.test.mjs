@@ -43,6 +43,9 @@ function loadComponent(name, extras = {}) {
     "react/jsx-runtime": jsxRuntime,
     "react-i18next": { useTranslation: () => ({ t }) },
     "../../../stores/app-store": { useAppStore },
+    "../../experts/experts-store": {
+      useExpertsStore: (selector) => selector({ resolutions: {} }),
+    },
     "../../../lib/remote-session-safety": { isRemoteSession, safeSessionSummary, sessionAllows },
     "../../../plugins/renderer-slots/use-slots": {
       useSlotSessionId: () => "local-session",
