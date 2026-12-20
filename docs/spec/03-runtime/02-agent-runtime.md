@@ -111,8 +111,10 @@ An admission after pi's last queue poll suppresses the terminal event and
 continues once pi has released the run, with the same turn identity and without
 a second public `agent_start`. Existing context/provider recovery takes
 precedence over that continuation. Steering takes precedence over a background
-handoff and resets the parent's observation history. The same durable turn,
-delegates and pending reports remain.
+handoff and resets the parent's observation history. It delivers input into the
+same durable turn without cancelling background delegates; later delegate
+reports deliver in a separate automatic `TaskReport` continuation turn, with
+pending reports preserved.
 
 Abort, graceful stop, fatal errors and terminal settlement close admission.
 Accepted but unconsumed input remains transcript/context history and is removed

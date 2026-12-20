@@ -248,6 +248,72 @@ test("pending queue actions stay locked until admission succeeds", async (t) => 
   }
 });
 
+test("promoted rows lock move, edit and Send now with the uncertain label", async () => {
+  const server = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false },
+    esbuild: { jsx: "automatic" },
+    appType: "custom",
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  try {
+    const { ComposerStatus } = await server.ssrLoadModule("/src/features/chat/composer/ComposerStatus.tsx");
+    const noop = () => {};
+    const base = {
+      id: "row-1",
+      sessionId: "session-a",
+      content: "Check this",
+      draft: { text: "Check this", fileReferences: [] },
+      createdAt: 1,
+    };
+    const markupFor = (item) => renderToStaticMarkup(createElement(ComposerStatus, {
+      t: (key) => key,
+      queuedPrompts: [item],
+      removeQueuedPrompt: noop,
+      moveQueuedPrompt: async () => {},
+      editQueuedPrompt: noop,
+      sendQueuedNow: async () => {},
+      approvalPending: false,
+      droppedDirectories: [],
+      openDroppedFolderAsProject: async () => {},
+      insertDroppedDirectoryPaths: noop,
+      dismissDroppedDirectories: noop,
+    }));
+    const buttonsOf = (markup) => markup.match(/<button\b[^>]*>/g) ?? [];
+    const actionState = (markup, action) => {
+      const button = buttonsOf(markup).find((tag) => tag.includes(`composer-queued-prompt-${action}`));
+      assert.ok(button, `missing ${action} action`);
+      return { disabled: / disabled=""/.test(button), tag: button };
+    };
+
+    const uncertain = markupFor({ ...base, priority: 1, deliveryUncertain: true });
+    for (const action of ["move-up", "move-down", "send-now", "edit"]) {
+      assert.equal(actionState(uncertain, action).disabled, true, `uncertain row must lock ${action}`);
+    }
+    assert.equal(actionState(uncertain, "remove").disabled, false, "uncertain row keeps Remove available");
+    assert.match(uncertain, /aria-label="chat\.sendNow · chat\.sendNowUncertain"/);
+    assert.match(uncertain, /class="composer-queued-prompt-send-now"[^>]*>chat\.sendNowUncertain<\/button>/);
+    assert.doesNotMatch(uncertain, /chat\.sendNowPending/);
+
+    const promoted = markupFor({ ...base, priority: 1 });
+    for (const action of ["move-up", "move-down", "send-now", "edit"]) {
+      assert.equal(actionState(promoted, action).disabled, true, `promoted row must lock ${action}`);
+    }
+    assert.equal(actionState(promoted, "remove").disabled, false, "promoted row keeps Remove available");
+    assert.match(promoted, /aria-label="chat\.sendNow · chat\.sendNowPending"/);
+    assert.match(promoted, /class="composer-queued-prompt-send-now"[^>]*>chat\.sendNowPending<\/button>/);
+
+    const waiting = markupFor(base);
+    for (const action of ["move-up", "move-down", "send-now", "edit", "remove"]) {
+      assert.equal(actionState(waiting, action).disabled, false, `waiting row keeps ${action} available`);
+    }
+    assert.match(waiting, /class="composer-queued-prompt-send-now"[^>]*>chat\.sendNow<\/button>/);
+  } finally {
+    await server.close();
+  }
+});
+
 test("editing a restored queue preserves attachments when resubmitted", async (t) => {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),

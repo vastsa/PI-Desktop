@@ -3183,8 +3183,8 @@ session data is used.
   legacy extension context use Plan. The old script cannot make another model
   request or write after a runtime mode change, even after switching back.
   Only opted-in Agent and PTC launches receive Jev and
-  Computer. Each older Host refuses a v40 copy without changing records.
-  The v39 backup and, when starting from v38, the v38 backup remain readable.
+  Computer. Each older Host refuses a v41 copy without changing records.
+  The v40 and v39 backups and, when starting from v38, the v38 backup remain readable.
   The damaged run stops with `MODE_SNAPSHOT_INVALID` and its session opens in
   Plan. Its original snapshot remains intact. The healthy workflow survives
   both upgrades and the restore probe leaves the backup byte-for-byte intact.
