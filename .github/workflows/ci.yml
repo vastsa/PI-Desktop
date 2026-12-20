@@ -50,7 +50,9 @@ jobs:
 
       - name: Check architecture budgets
         env:
-          ARCHITECTURE_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+          # PR payloads can retain an old base SHA after main advances. Checkout
+          # tests the merge ref; its first parent is the base actually integrated.
+          ARCHITECTURE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before || 'HEAD^' }}
         run: node scripts/check-architecture.mjs
 
       - name: Unit-test the architecture checks
