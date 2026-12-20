@@ -133,7 +133,13 @@ function cleanProjectMeta(value: unknown): Record<string, ProjectMeta> {
     if (archived !== undefined) item.archived = archived;
     if (collapsed !== undefined) item.collapsed = collapsed;
     if (order !== undefined) item.order = order;
-    if (Object.keys(item).length) output[path] = item;
+    if (!Object.keys(item).length) continue;
+    const previous = output[path];
+    if (previous && path.startsWith("//")) {
+      output[path] = rawPath === path ? { ...previous, ...item } : { ...item, ...previous };
+    } else {
+      output[path] = item;
+    }
   }
   return output;
 }
