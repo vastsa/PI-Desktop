@@ -129,6 +129,9 @@ jobs:
       - name: Build Host RPC helper dependency
         run: pnpm --filter @pi-desktop/shared build
 
+      - name: Test native Windows OpenSSH askpass
+        run: node --test apps/desktop/test/remote-host-windows-askpass.test.mjs
+
       - name: Test GenUI document file boundaries on Windows
         run: node --test apps/desktop/test/gen-ui-file-safety.test.mjs
 
