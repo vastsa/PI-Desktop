@@ -387,7 +387,12 @@ async function main() {
     );
     await renderer.click('[data-testid="composer-plus-trigger"]');
     const summonVisible = await renderer.until(
-      () => Boolean(document.querySelector('[data-testid="composer-plus-summon-expert"]')),
+      () =>
+        Boolean(
+          document.querySelector(
+            '.composer-plus-menu.is-open [data-testid="composer-plus-summon-expert"]',
+          ),
+        ),
       null,
       "composer-plus-summon-expert visible in + drop-up menu",
       5_000,
