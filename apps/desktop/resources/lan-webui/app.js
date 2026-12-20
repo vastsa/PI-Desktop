@@ -135,6 +135,21 @@
     for (const button of app.querySelectorAll("[data-mutation]")) button.disabled = lost || approving.has(button.dataset.approval);
     state.syncComposer?.();
   }
+  // Safari's keyboard does not resize any layout viewport: the layout viewport
+  // keeps the whole page while the visual viewport shrinks and the page scrolls.
+  // A plain dvh or sticky bottom would therefore leave a blank strip below the
+  // composer, so the visible height drives both the page's min-height and the
+  // dock's bottom inset instead.
+  function syncViewportInsets() {
+    const viewport = window.visualViewport;
+    const visible = viewport?.height ?? window.innerHeight;
+    const root = document.documentElement.style;
+    root.setProperty("--viewport-h", `${Math.round(visible)}px`);
+    root.setProperty("--keyboard-inset", `${Math.max(0, Math.round(window.innerHeight - visible))}px`);
+  }
+  window.addEventListener("resize", syncViewportInsets);
+  window.visualViewport?.addEventListener("resize", syncViewportInsets);
+  syncViewportInsets();
   const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, "");
 
   async function copyWithFeedback(text, button) {

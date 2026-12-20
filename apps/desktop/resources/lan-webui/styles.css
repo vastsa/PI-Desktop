@@ -245,7 +245,10 @@ main {
   flex-direction: column;
   width: 100%;
   max-width: var(--column);
-  min-height: 100dvh;
+  /* `dvh` resolves against the layout viewport, which keeps the whole page
+     while the keyboard is open, so a plain dvh min-height leaves a blank
+     strip below the composer. --viewport-h tracks the visible area instead. */
+  min-height: var(--viewport-h, 100dvh);
   margin: 0 auto;
   padding: 0 var(--pad-right) 0 var(--pad-left);
 }
@@ -1246,11 +1249,14 @@ main:has(> .fab)::after {
   }
 }
 
-/* The dock fades the transcript out above the composer; taps on the faded
-   strip reach the transcript beneath. */
+/* The dock fades the transcript out above the composer and pins to the visible
+   bottom edge: the layout viewport keeps the whole page (Safari's keyboard
+   leaves innerHeight untouched and scrolls instead), so a plain sticky bottom
+   would float above the keyboard and leave a gap; taps on the faded strip
+   reach the transcript beneath. */
 .chat-dock {
   position: sticky;
-  bottom: 0;
+  bottom: var(--keyboard-inset, 0px);
   z-index: 2;
   display: flex;
   flex-direction: column;
