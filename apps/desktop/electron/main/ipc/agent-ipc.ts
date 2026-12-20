@@ -738,7 +738,7 @@ export function registerAgentIpc({
         {
           ...launch.sidecarParams,
           mode: preparedMode?.modeTurn ? preparedMode.definition.id : promptMode,
-          baseMode: launch.sidecarParams.mode,
+          baseMode: launch.sidecarParams.baseMode ?? (launch.sidecarParams.mode === "ptc" ? "ptc" : "agent"),
           ...(modeDefinition ? { modeDefinition: toSidecarModeDefinition(modeDefinition) } : {}),
           ...(preparedMode?.modeTurn ? { modeTurn: preparedMode.modeTurn } : {}),
           // The host-created durable turn is the approval identity used by

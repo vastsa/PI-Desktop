@@ -168,10 +168,9 @@ turn that has ended.
     (spec 13 §4). While running, the renderer refuses entry into or exit from
     PTC without staging the mode change or altering the draft. Queue admission
     is not execution.
-16. A later Plan turn may revise a
-    rejected/expired/interrupted checkpoint and
-    must create a new immutable artifact rather than overwrite the earlier
-    snapshot.
+16. A later Plan turn may revise a rejected/expired/interrupted checkpoint by
+    reusing and updating the session's single `.pi/plan/*.md` file in place,
+    while recording a new immutable approval snapshot/hash per submission.
 17. A terminal parent provider/stream error aborts leftover delegates and
     returns the session to idle so Continue is accepted. Parent idle with
     running delegates still keeps the turn open (D328 / D352). System-interrupted
@@ -213,9 +212,9 @@ transcript-file line first, index transaction second.
 - temporary-session tool binding: a path-less session uses its own
   `<data_dir>/scratch/<sessionId>` root while keeping `projectPath` absent;
   Plan/Goal workspace validation continues to require a persisted project
-- Plan submission: write exact Markdown bytes to a new unique `.pi/plan/*.md`,
-  record path/hash/size plus the kind and structured title/question, and insert
-  a `pending`
+- Plan submission: create or update the session's single `.pi/plan/*.md` file
+  in place, record path plus an immutable per-approval snapshot/hash/size and
+  the kind and structured title/question, and insert a `pending`
   `plan_approvals` row before the approval event
 - Plan or legacy Goal approval: approval outcome, mode transition, permission mode,
   execution
@@ -246,12 +245,15 @@ transcript-file line first, index transaction second.
    leaves the queue intact
 9. Agent, PTC, Plan and Goal share one pi Agent. Selecting Plan and calling
    `EnterPlanMode` from Agent or PTC converge on planning. Approval resumes
-   in Agent. Selecting Goal and sending input starts a staged run, not planning.
+   in the session's preserved Base Mode (`Agent` or `PTC`). Selecting Goal and
+   sending input starts a staged run, not planning.
 10. Contract policy gates Bash by permission mode and denies Write/Edit and
     non-plan-safe plugin actions even with `auto` or session grants. A Goal
-    claim uses the frozen stage policy even after the input resets to Agent.
-11. `SubmitPlan` writes an exact unique `.pi/plan/*.md` artifact with hash/size,
-    keeps title/question structured, and only approve/reject can resolve its
+    claim uses the frozen stage policy even after the input resets to the
+    session's Base Mode (`Agent` or `PTC`).
+11. `SubmitPlan` writes or updates the session's single `.pi/plan/*.md` file in
+    place while recording an immutable per-approval snapshot/hash/size, keeps
+    title/question structured, and only approve/reject can resolve its
     `plan_approvals` row
 12. Expiry uses `PLAN_APPROVAL_TIMEOUT`; startup interruption, shell failure,
     and process recovery are fail closed, and restart does not replay pending,

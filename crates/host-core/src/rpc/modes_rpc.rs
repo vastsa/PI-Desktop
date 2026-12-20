@@ -100,7 +100,11 @@ pub(super) async fn handle(
                         crate::session_experts::SessionTaskSlot::None
                     )
                 {
-                    return Err(rpc_err(1008, "Task slot is occupied", "TASK_SLOT_OCCUPIED"));
+                    return Err(rpc_err(
+                        crate::task_slot::TASK_SLOT_OCCUPIED_RPC_CODE,
+                        "Task slot is occupied",
+                        crate::task_slot::TASK_SLOT_OCCUPIED_CODE,
+                    ));
                 }
                 let value = params
                     .get("modeSnapshot")

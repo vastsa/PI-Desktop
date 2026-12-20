@@ -18,6 +18,8 @@ use crate::session_goals::{self, GoalBudget};
 
 pub const GOAL_DEFAULT_MAX_ROUNDS: i64 = 256;
 pub const GOAL_BLOCKED_AFTER_CONSECUTIVE_ROUNDS: i64 = 3;
+pub const TASK_SLOT_OCCUPIED_CODE: &str = "TASK_SLOT_OCCUPIED";
+pub const TASK_SLOT_OCCUPIED_RPC_CODE: i64 = 1009;
 
 pub fn read_slot(conn: &Connection, session_id: &str) -> Result<SessionTaskSlot> {
     let row = conn

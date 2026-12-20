@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type {
@@ -95,10 +95,32 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [exitingKeepFile, setExitingKeepFile] = useState(false);
-  const [fileModified, setFileModified] = useState<PlanFileModifiedDetail | null>(null);
+  const [fileModifiedState, setFileModifiedState] = useState<{
+    proposalId: string;
+    sessionId: string;
+    version: number;
+    detail: PlanFileModifiedDetail;
+  } | null>(null);
   const [approvalMode, setApprovalMode] = useState<GlobalPermissionMode>(
     readPlanApprovalMode(permissionMode, defaultPermissionMode),
   );
+  const activeProposalRef = useRef({
+    proposalId: proposal.id,
+    sessionId: proposal.sessionId,
+    version: proposal.version,
+  });
+  activeProposalRef.current = {
+    proposalId: proposal.id,
+    sessionId: proposal.sessionId,
+    version: proposal.version,
+  };
+  const fileModified =
+    fileModifiedState &&
+    fileModifiedState.proposalId === proposal.id &&
+    fileModifiedState.sessionId === proposal.sessionId &&
+    fileModifiedState.version === proposal.version
+      ? fileModifiedState.detail
+      : null;
   const kind: ProposalKind = proposal.kind === "goal" ? "goal" : "plan";
   const copy = (name: string) => t(copyKey(kind, name));
   const artifactPath = proposal.artifact?.relativePath?.trim() || null;
@@ -108,13 +130,14 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
   useEffect(() => {
     setApprovalMode(readPlanApprovalMode(permissionMode, defaultPermissionMode));
     setMenuOpen(false);
-    setFileModified(null);
+    setFileModifiedState(null);
   }, [proposal.id, permissionMode, defaultPermissionMode]);
 
   useEffect(() => {
     setResolving(false);
     setExitingKeepFile(false);
-  }, [proposal.id]);
+    setFileModifiedState(null);
+  }, [proposal.id, proposal.sessionId, proposal.version]);
 
   const focusComposer = () => {
     if (useAppStore.getState().activeSessionId !== proposal.sessionId) return;
@@ -134,6 +157,15 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
       const selectedMode = targetPermissionMode ?? PLAN_APPROVAL_DEFAULT_MODE;
       setApprovalMode(selectedMode);
     }
+    const target = {
+      proposalId: proposal.id,
+      sessionId: proposal.sessionId,
+      version: proposal.version,
+    };
+    const isCurrentProposal = () =>
+      activeProposalRef.current.proposalId === target.proposalId &&
+      activeProposalRef.current.sessionId === target.sessionId &&
+      activeProposalRef.current.version === target.version;
     setResolving(true);
     try {
       const identity = {
@@ -154,36 +186,49 @@ export function PlanApprovalBar({ proposal }: { proposal: PlanProposal }) {
             }
           : { ...identity, action },
       );
+      if (!isCurrentProposal()) return;
       if (result && result.ok === false && result.fileModified) {
-        setFileModified(result.fileModified);
+        setFileModifiedState({ ...target, detail: result.fileModified });
         return;
       }
-      setFileModified(null);
+      setFileModifiedState(null);
       focusComposer();
     } catch (error) {
+      if (!isCurrentProposal()) return;
       showToast?.(error instanceof Error ? error.message : String(error), {
         variant: "error",
       });
     } finally {
-      setResolving(false);
+      if (isCurrentProposal()) setResolving(false);
     }
   };
 
   const exitPlanKeepFile = async () => {
     if (busy || !isPending || kind !== "plan") return;
     setMenuOpen(false);
+    const target = {
+      proposalId: proposal.id,
+      sessionId: proposal.sessionId,
+      version: proposal.version,
+    };
+    const isCurrentProposal = () =>
+      activeProposalRef.current.proposalId === target.proposalId &&
+      activeProposalRef.current.sessionId === target.sessionId &&
+      activeProposalRef.current.version === target.version;
     setExitingKeepFile(true);
     try {
       await exitPlan(proposal.sessionId);
-      setFileModified(null);
+      if (!isCurrentProposal()) return;
+      setFileModifiedState(null);
       showToast(copy("exitedKeepFile"), { variant: "info" });
       focusComposer();
     } catch (error) {
+      if (!isCurrentProposal()) return;
       showToast(error instanceof Error ? error.message : String(error), {
         variant: "error",
       });
     } finally {
-      setExitingKeepFile(false);
+      if (isCurrentProposal()) setExitingKeepFile(false);
     }
   };
 

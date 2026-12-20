@@ -9,6 +9,7 @@ import type { PluginRuntime } from "../plugin-runtime";
 import type { UserMcpRuntime } from "../user-mcp";
 import type { ExpertServices } from "../experts";
 import type { RuntimeState } from "./context";
+import { isBackgroundSubagentTurnActive } from "./background-subagent-registry";
 import type { FinishTurn } from "./plans";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
 import { createRemoteWorkspaceToolRelay, type RemoteWorkspaceToolRequest } from "../remote/remote-workspace-tools";
@@ -42,6 +43,8 @@ export type HostRuntimeDependencies = {
    * dispatch.
    */
   isTurnDispatchable: (sessionId: string, turnId: string | null | undefined) => boolean;
+  /** Optional override for background subagent turn verification (defaults to sidecar registry). */
+  isBackgroundSubagentDispatchable?: (sessionId: string, turnId: string | null | undefined) => boolean;
   /** Identity of the turn a host crash interrupted, captured before teardown. */
   activeTurns: Map<string, string>;
   approvedExecutionIdsBySession: Map<string, string>;
@@ -71,6 +74,7 @@ export function createHostRuntime({
   togglePluginLauncher,
   finishTurn,
   isTurnDispatchable,
+  isBackgroundSubagentDispatchable,
   finishApprovedExecution,
   activeTurns,
   approvedExecutionIdsBySession,
@@ -201,11 +205,18 @@ export function createHostRuntime({
         let payload: Record<string, unknown>;
         const bound = q.mode === "ptc" || q.ptcBinding != null;
         const backgroundSubagent = q.backgroundSubagent === true;
-        // A background subagent outlives its parent turn. It still needs a live
-        // session/project, but must not be rejected once the parent turn ends.
+        const hasTrustedBackgroundSubagent = () =>
+          backgroundSubagent &&
+          !!q.sessionId &&
+          !!q.turnId &&
+          (isBackgroundSubagentDispatchable
+            ? isBackgroundSubagentDispatchable(q.sessionId, q.turnId)
+            : isBackgroundSubagentTurnActive(runtimeState, q.sessionId, q.turnId));
+        // A background subagent outlives its parent turn, but only while the
+        // trusted live sidecar still reports a running delegation for that turn.
         const ownsTurn = () =>
           !!q.sessionId &&
-          (backgroundSubagent ? sessionProjects.has(q.sessionId) : isTurnDispatchable(q.sessionId, q.turnId)) &&
+          (isTurnDispatchable(q.sessionId, q.turnId) || hasTrustedBackgroundSubagent()) &&
           (sessionProjects.get(q.sessionId) ?? null) === projectPath;
         const cancelledTurn = () => ({
           executionId: q.executionId,

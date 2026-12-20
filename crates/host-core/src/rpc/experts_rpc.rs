@@ -11,13 +11,24 @@ use crate::state::AppState;
 use crate::task_slot;
 use crate::tools::ToolsExecuteParams;
 
+pub(super) fn task_slot_occupied_err(message: impl Into<String>) -> JsonRpcError {
+    rpc_err(
+        task_slot::TASK_SLOT_OCCUPIED_RPC_CODE,
+        message,
+        task_slot::TASK_SLOT_OCCUPIED_CODE,
+    )
+}
+
 pub(super) fn map_err(err: anyhow::Error) -> JsonRpcError {
     let msg = err.to_string();
     let code_str = msg.split(':').next().unwrap_or("INTERNAL").trim();
     let (num, detail) = match code_str {
         "INVALID_ARGUMENT" => (1002, "INVALID_ARGUMENT"),
         "SESSION_NOT_FOUND" => (1003, "SESSION_NOT_FOUND"),
-        "TASK_SLOT_OCCUPIED" => (1009, "TASK_SLOT_OCCUPIED"),
+        task_slot::TASK_SLOT_OCCUPIED_CODE => (
+            task_slot::TASK_SLOT_OCCUPIED_RPC_CODE,
+            task_slot::TASK_SLOT_OCCUPIED_CODE,
+        ),
         "EXPERT_CONFIRMATION_STALE" => (1009, "EXPERT_CONFIRMATION_STALE"),
         "EXPERT_LOCKED" => (1009, "EXPERT_LOCKED"),
         "EXPERT_UNSUPPORTED_SURFACE" => (1012, "EXPERT_UNSUPPORTED_SURFACE"),
@@ -568,5 +579,106 @@ mod tests {
         let with = build_plugin_execute_payload("exec-2", &params, "agent");
         assert_eq!(with["expertRole"], json!("auditor"));
         assert_eq!(with["backgroundSubagent"], json!(true));
+    }
+
+    #[tokio::test]
+    async fn task_slot_occupied_rpc_code_is_consistent_across_modes_task_goals_and_plans() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let mut app = AppState::open(dir.path()).unwrap();
+        app.handshook = true;
+        let s = crate::sessions::create_session(
+            &app.db,
+            Some("slot-consistency".to_string()),
+            None,
+            None,
+            None,
+            Some(ws.to_string_lossy().to_string()),
+        )
+        .unwrap();
+        let state = Arc::new(Mutex::new(app));
+        let (tx, _rx) = mpsc::unbounded_channel();
+
+        handle_request(
+            state.clone(),
+            "task.startGoal",
+            json!({
+                "sessionId": s.id,
+                "objective": "Hold slot",
+                "acceptance": "Verify consistent RPC numeric code",
+            }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+
+        let goal_def = json!({
+            "id": "goal",
+            "name": "Goal",
+            "permission": "agent",
+            "stages": [{ "id": "work", "permission": "agent", "prompt": "Work" }]
+        });
+        let modes_err = handle_request(
+            state.clone(),
+            "modes.startGoal",
+            json!({
+                "sessionId": s.id,
+                "turnId": "other-turn",
+                "input": "competing goal",
+                "modeSnapshot": goal_def,
+            }),
+            tx.clone(),
+        )
+        .await
+        .unwrap_err();
+        let task_err = handle_request(
+            state.clone(),
+            "task.enterPlan",
+            json!({ "sessionId": s.id }),
+            tx.clone(),
+        )
+        .await
+        .unwrap_err();
+        let goals_err = handle_request(
+            state.clone(),
+            "goals.start",
+            json!({ "sessionId": s.id, "objective": "competing goal" }),
+            tx.clone(),
+        )
+        .await
+        .unwrap_err();
+        let turn = handle_request(
+            state.clone(),
+            "session.beginTurn",
+            json!({ "sessionId": s.id, "providerId": "p", "modelId": "m" }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        let plans_err = handle_request(
+            state.clone(),
+            "plans.enter",
+            json!({
+                "sessionId": s.id,
+                "turnId": turn["turnId"],
+                "toolCallId": "tc-enter-plan",
+                "kind": "plan",
+            }),
+            tx.clone(),
+        )
+        .await
+        .unwrap_err();
+
+        for err in [&modes_err, &task_err, &goals_err, &plans_err] {
+            assert_eq!(err.code, task_slot::TASK_SLOT_OCCUPIED_RPC_CODE);
+            assert_eq!(
+                err.data
+                    .as_ref()
+                    .and_then(|d| d.get("errorCode"))
+                    .and_then(Value::as_str),
+                Some(task_slot::TASK_SLOT_OCCUPIED_CODE)
+            );
+        }
     }
 }

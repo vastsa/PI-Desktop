@@ -589,6 +589,10 @@ async fn bind_existing_goal_starts_a_run_without_replacing_the_goal() {
         .await
         .unwrap_err();
     assert_eq!(error_code(&conflict), "TASK_SLOT_OCCUPIED");
+    assert_eq!(
+        conflict["code"],
+        crate::task_slot::TASK_SLOT_OCCUPIED_RPC_CODE
+    );
 
     let started = h
         .call(

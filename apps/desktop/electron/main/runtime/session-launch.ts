@@ -634,6 +634,7 @@ export function createSessionLaunchRuntime({
         ),
     );
     const codemodeEnabled = !legacy && (mode === "ptc" || (acceptsCodemodePreference(mode) && settings.codemodeEnabled === true));
+    const baseMode = normalizeBaseMode(session.baseMode ?? mode);
     let expertPayload: ExpertSidecarPayload | undefined;
     const expertBinding = session.expert as SessionExpertBinding | null | undefined;
     const expertSvc = getExpertServices?.();
@@ -641,7 +642,7 @@ export function createSessionLaunchRuntime({
       expertPayload = await prepareExpertForTurnLaunch({
         sessionId,
         binding: expertBinding,
-        baseMode: normalizeBaseMode(session.baseMode ?? mode),
+        baseMode,
         projectPath: projectPath ?? null,
         workspacePath: workspaceRoot ?? projectPath,
         remoteWorkspace: Boolean(remoteWorkspace),
@@ -691,6 +692,7 @@ export function createSessionLaunchRuntime({
         sessionId,
         pluginModelContextEnabled: true,
         mode,
+        baseMode,
         ...(planTaskActive ? { planTaskActive: true } : {}),
         ...(overrides.turnId ? { turnId: overrides.turnId } : {}),
         thinkingLevel,

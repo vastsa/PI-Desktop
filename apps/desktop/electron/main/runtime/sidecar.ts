@@ -33,6 +33,7 @@ import type { FinishTurn } from "./plans";
 import { formatSkillToolContent, type LoadedSkillDocument } from "../skill-document";
 import { currentSystemProxyRelayUrl } from "../network-proxy";
 import type { ExpertServices } from "../experts";
+import { clearActiveBackgroundSubagents, recordActiveBackgroundSubagents } from "./background-subagent-registry";
 
 export type SidecarRuntimeDependencies = {
   runtimeState: RuntimeState;
@@ -229,6 +230,7 @@ export function createSidecarRuntime({
     }
     if (method === "subagent.statusChanged") {
       if (runtimeState.sidecar !== s) return;
+      recordActiveBackgroundSubagents(runtimeState, params);
       sendToRenderer(IPC.event.subagentsChanged, params);
       return;
     }
@@ -341,6 +343,7 @@ export function createSidecarRuntime({
     logger.flushChild("agent");
     const interruptedToolCalls = [...activeToolCalls.values()];
     activeToolCalls.clear();
+    clearActiveBackgroundSubagents(runtimeState);
     runtimeState.sidecar = null;
     steeringReplies.clear();
     if (intentional || isQuitting()) return;
@@ -782,7 +785,7 @@ export function createSidecarRuntime({
       sendToRenderer(IPC.event.pluginChanged,{ reason: "scaffold" });
     },
   });
-  runtimeState.sidecar = s;
+  clearActiveBackgroundSubagents(runtimeState); runtimeState.sidecar = s;
   if (runtimeState.host) s.setHost(runtimeState.host);
   await s.call("sidecar.configure", {
     hostBinary: runtimeState.host?.binaryPath,

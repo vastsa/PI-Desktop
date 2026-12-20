@@ -1400,9 +1400,11 @@ fn shell_changed_result(
 
 fn plan_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
-    let error_code = message
-        .split_whitespace()
-        .next()
+    let token = message.split_whitespace().next();
+    if token == Some(crate::task_slot::TASK_SLOT_OCCUPIED_CODE) {
+        return experts_rpc::task_slot_occupied_err(message);
+    }
+    let error_code = token
         .filter(|code| code.starts_with("PLAN_"))
         .unwrap_or("PLAN_INTERNAL")
         .to_string();

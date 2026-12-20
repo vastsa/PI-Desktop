@@ -300,7 +300,8 @@ being fetched on every subsequent poll.
   entered CDP or output. The no-key run also covers
   `E2E-106-session-permissions`: eight native main-button/menu/rejection cases
   verify explicit Ask/Accept edits/Auto, inherited global modes, ignored legacy
-  device history, durable Plan-to-Agent permission and renderer reload. Run
+  device history, durable Plan-to-Base-Mode (`Agent` / `PTC`) approval
+  permission and renderer reload. Run
   `node scripts/e2e-plan-ui.mjs --permissions-only` for this focused gate.
   Each seeded Session owns a distinct probe tool-call identity. No provider is
   configured for these cases; automatic execution reports the expected missing
@@ -556,8 +557,10 @@ being fetched on every subsequent poll.
 
 - **Preconditions**: Idle project session, shipped Goal definition, isolated
   writable workspace and deterministic model fixture.
-- **Steps**: Select Goal in the Composer or use `/goal-mode`, then send an
-  objective with checkable criteria. Observe the `work` claim and Agent input
+- **Steps**: Select Goal via the Composer `+` menu or use `/goal` (confirming
+  legacy `/goal-mode` is no longer registered), then send an
+  objective with checkable criteria. Observe the `work` claim and Base Mode
+  (`Agent` or `PTC`) input
   reset. Continue once under the same run and stage policy. Finish via
   `CompleteStage` with the declared goal artifact and per-criterion evidence.
   Reload and inspect the run and transcript. Repeat with a blocked report.

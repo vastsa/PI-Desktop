@@ -220,5 +220,6 @@ Host/app restart.
    a pending Plan or legacy Goal approval without granting execution; a
    later Plan prompt may revise the same file and submit a new approval snapshot
 9. host restart interrupts pending/queued/running work without replay or stale
-   action and keeps already-approved interrupted sessions in Agent; no terminal
-   card restoration is required after restart
+   action, preserves the session's Base Mode (`Agent` or `PTC`), and releases
+   the task slot to `none`; no terminal card restoration is required after
+   restart

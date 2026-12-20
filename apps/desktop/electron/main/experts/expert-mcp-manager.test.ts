@@ -524,7 +524,10 @@ describe("Expert Private MCP Manager (all 4 modes, egress, role isolation, PTC b
     } as any;
 
     let activeProjectScope = true;
-    const runtimeState = { host: fakeHost } as any;
+    const runtimeState = { host: fakeHost, sidecar: {} } as any;
+    const { recordActiveBackgroundSubagents, clearActiveBackgroundSubagents } = await import(
+      "../runtime/background-subagent-registry"
+    );
     const { wireHost } = createHostRuntime({
       runtimeState,
       dataDir: dir,
@@ -612,7 +615,9 @@ describe("Expert Private MCP Manager (all 4 modes, egress, role isolation, PTC b
     expect(r4).toMatchObject({ executionId: "e4", ok: false, errorCode: "PLUGIN_DISABLED_IN_PLAN" });
 
     // 3b. A delegated background subagent keeps running after its parent turn
-    // ends, while an ordinary stale turn call is still rejected.
+    // ends ONLY while the trusted live sidecar tracks a running delegation for
+    // that origin turn; a spoofed backgroundSubagent flag on an ended/cancelled
+    // turn is still rejected with TOOL_TURN_CANCELLED.
     const r4Stale = await dispatch({
       executionId: "e4-stale",
       sessionId: "s-route",
@@ -624,6 +629,22 @@ describe("Expert Private MCP Manager (all 4 modes, egress, role isolation, PTC b
     });
     expect(r4Stale).toMatchObject({ executionId: "e4-stale", ok: false, errorCode: "TOOL_TURN_CANCELLED" });
 
+    const r4Spoofed = await dispatch({
+      executionId: "e4-spoofed",
+      sessionId: "s-route",
+      turnId: "turn-ended",
+      toolName: privTool.fullName,
+      expertRole: "main",
+      mode: "agent",
+      backgroundSubagent: true,
+      args: {},
+    });
+    expect(r4Spoofed).toMatchObject({ executionId: "e4-spoofed", ok: false, errorCode: "TOOL_TURN_CANCELLED" });
+
+    recordActiveBackgroundSubagents(runtimeState, {
+      sessionId: "s-route",
+      subagents: [{ delegationId: "del-1", status: "running", taskTurnId: "turn-ended" }],
+    });
     const r4Subagent = await dispatch({
       executionId: "e4-subagent",
       sessionId: "s-route",
@@ -635,6 +656,25 @@ describe("Expert Private MCP Manager (all 4 modes, egress, role isolation, PTC b
       args: {},
     });
     expect(r4Subagent).toMatchObject({ executionId: "e4-subagent", ok: true });
+
+    // Once the delegation settles (or the sidecar clears/restarts), the ended
+    // turn can no longer dispatch even with backgroundSubagent: true.
+    recordActiveBackgroundSubagents(runtimeState, {
+      sessionId: "s-route",
+      subagents: [{ delegationId: "del-1", status: "completed", taskTurnId: "turn-ended" }],
+    });
+    const r4Settled = await dispatch({
+      executionId: "e4-settled",
+      sessionId: "s-route",
+      turnId: "turn-ended",
+      toolName: privTool.fullName,
+      expertRole: "main",
+      mode: "agent",
+      backgroundSubagent: true,
+      args: {},
+    });
+    expect(r4Settled).toMatchObject({ executionId: "e4-settled", ok: false, errorCode: "TOOL_TURN_CANCELLED" });
+    clearActiveBackgroundSubagents(runtimeState);
 
     // 4. Plugin inactive in project -> TOOL_NOT_FOUND
     activeProjectScope = false;

@@ -24,8 +24,12 @@ fn parse<T: DeserializeOwned>(value: Value) -> Result<T, JsonRpcError> {
 pub(super) fn error(error: anyhow::Error) -> JsonRpcError {
     let message = error.to_string();
     let code = message.split(':').next().unwrap_or_default().trim();
-    if code == "TASK_SLOT_OCCUPIED" {
-        return rpc_err(1009, message, "TASK_SLOT_OCCUPIED");
+    if code == crate::task_slot::TASK_SLOT_OCCUPIED_CODE {
+        return rpc_err(
+            crate::task_slot::TASK_SLOT_OCCUPIED_RPC_CODE,
+            message,
+            crate::task_slot::TASK_SLOT_OCCUPIED_CODE,
+        );
     }
     if code == "SESSION_NOT_FOUND" {
         return rpc_err(1007, message, "GOAL_SESSION_NOT_FOUND");
