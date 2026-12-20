@@ -1145,6 +1145,10 @@ publishes a new proposal only after writing the exact Markdown bytes to the
 Plan task's file. Revisions reuse its path, not its proposal identity. If the
 file changed before approval, `PLAN_FILE_MODIFIED` leaves the proposal pending
 until the user confirms the current file hash or rejects the proposal.
+An explicit `acknowledgeModifiedSha256` must match the bytes read for this
+approval, even when the file reverted to the submitted snapshot. External
+edits must also be nonblank UTF-8 Markdown within 512 KiB; invalid or oversized
+edits leave the proposal pending without queuing execution.
 The `goal` kind remains readable for legacy rows; `SubmitGoal` is
 not offered and the Host rejects new Goal proposals.
 
@@ -1291,20 +1295,22 @@ the shared `IPC.event.plansChanged` renderer channel.
 proposal, session, turn, tool-call, and version match. `approve` requires an
 explicit permission mode and atomically commits the `plan_approvals` row to
 `status = approved`, assigns `execution_id`, sets `execution_state = queued`,
-sets `sessions.mode = agent`, and stores the selected
+restores `sessions.mode` from the Plan's `base_mode` (Agent or PTC), and stores the selected
 `sessions.permission_mode`; that selection is not written into app settings
 as the next approval default. The renderer defaults approval to the owning
-Session's effective permission, with Ask as the final fallback. The same Agent then receives a new provider
-request with Agent tools.
+Session's effective permission, with Ask as the final fallback. Execution uses
+the tool surface of the restored base mode.
 
 `reject` records `rejected` and leaves the session in its contract mode (Plan or
-Goal). The absolute
+Goal). Plan rejection returns the task to `writing`; execution finish releases
+the Plan slot. Both transitions commit the task update and approval record
+together or roll both back so the caller can retry. The absolute
 30-minute deadline records `expired` with `PLAN_APPROVAL_TIMEOUT`. Abort, host
 restart, sidecar restart, or persistence failure records `interrupted`. Before
 serving RPC after startup, the host transactionally interrupts prior pending
 approvals and queued/running execution states. Pending, queued, and running
-work is never replayed; queued/running interruption after approval leaves the
-session in Agent. The process epoch is internal and is not a wire or database
+work is never replayed; queued/running interruption after Plan approval leaves the
+session in its base mode. The process epoch is internal and is not a wire or database
 field.
 
 ### 5.2 Shell catalog

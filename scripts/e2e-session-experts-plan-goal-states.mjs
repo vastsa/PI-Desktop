@@ -33,6 +33,7 @@
  *        paused Goal paused, terminal `achieved` & real DOM `GoalBar` Clear releasing
  *        Task Slot, and bidirectional `task/startGoal` + `goals/start` mutual exclusion.
  */
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -692,11 +693,8 @@ async function main() {
     );
 
     // External disk edit -> non-default approval mode `accept-edits` -> PLAN_FILE_MODIFIED banner -> confirm latest file -> execution.
-    writeFileSync(
-      absPlanPath1,
-      `${diskContentIter3}\n## External Operator Amendment\nDISK-EDIT-ACCEPT-EDITS\n`,
-      "utf8",
-    );
+    const editedPlan = `${diskContentIter3}\n## External Operator Amendment\nDISK-EDIT-ACCEPT-EDITS\n`;
+    writeFileSync(absPlanPath1, editedPlan, "utf8");
 
     const hasApprovalMenuBtn = await app.renderer.run(() =>
       Boolean(document.querySelector(".plan-approval-approve-menu")),
@@ -747,6 +745,28 @@ async function main() {
       JSON.stringify(modifiedBanner),
     );
 
+    writeFileSync(absPlanPath1, diskContentIter3, "utf8");
+    const staleApproval = await ipcInvoke(app.renderer, "pi-desktop/plans/resolve", {
+      proposalId: proposal3.id,
+      sessionId: sessionP2Id,
+      turnId: proposal3.turnId,
+      toolCallId: proposal3.toolCallId,
+      version: proposal3.version,
+      action: "approve",
+      targetPermissionMode: "accept-edits",
+      acknowledgeModifiedSha256: createHash("sha256").update(editedPlan).digest("hex"),
+    });
+    check(
+      "P2d-revert. Restoring the submitted file invalidates confirmation of the external edit",
+      staleApproval?.ok &&
+        staleApproval.data?.ok === false &&
+        staleApproval.data.errorCode === "PLAN_FILE_MODIFIED" &&
+        staleApproval.data.fileModified?.currentSha256 === sha256V3 &&
+        staleApproval.data.proposal?.status === "pending" &&
+        !staleApproval.data.execution,
+      `status=${staleApproval?.data?.proposal?.status}, code=${staleApproval?.data?.errorCode}`,
+    );
+    writeFileSync(absPlanPath1, editedPlan, "utf8");
     const reqIdxBeforeExec = stub.requests.length;
     await clickSelectorCentered(app.renderer, '[data-testid="plan-confirm-latest-file"]');
 

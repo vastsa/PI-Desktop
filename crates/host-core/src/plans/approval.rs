@@ -457,7 +457,12 @@ impl PlanManager {
                 .artifact
                 .clone()
                 .ok_or_else(|| plan_error("PLAN_ARTIFACT_NOT_READY"))?;
-            match check_artifact_for_approval(workspace_root, kind, &artifact)? {
+            match check_artifact_for_approval(
+                workspace_root,
+                kind,
+                &artifact,
+                acknowledge_modified_sha256,
+            )? {
                 ArtifactCheckOutcome::Unchanged => {}
                 ArtifactCheckOutcome::Modified {
                     current_sha256,
@@ -532,7 +537,7 @@ impl PlanManager {
                 )?;
             }
         } else if kind == KIND_PLAN {
-            let _ = crate::task_slot::sync_plan_phase(&tx, session_id, Some("writing"), None);
+            crate::task_slot::sync_plan_phase(&tx, session_id, Some("writing"), None)?;
         }
         let changed = tx
             .prepare_cached(

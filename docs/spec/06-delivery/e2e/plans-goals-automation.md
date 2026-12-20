@@ -282,6 +282,13 @@ being fetched on every subsequent poll.
   card is rejected and superseded, retaining the original Markdown and hash.
   Only one file remains, with the new bytes and hash. Approving the second
   proposal with Auto preserves the base mode and queues execution.
+  For an externally edited file, restore the submitted bytes before confirming
+  the edit. The stale confirmation must return `PLAN_FILE_MODIFIED` with the
+  restored hash, without changing permission or queuing execution. Confirming
+  the actual current edit executes that exact snapshot. Oversized and blank
+  edits must leave the pending proposal recoverable.
+  Host fault-injection tests also verify that a failed task-phase write leaves
+  rejection or execution completion uncommitted and retryable.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `03-runtime/02-agent-runtime.md`, `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, `04-ux/03-permission-ux.md`,

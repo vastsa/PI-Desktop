@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Read;
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -244,18 +245,35 @@ pub(crate) fn check_artifact_for_approval(
     workspace_root: &Path,
     kind: &'static str,
     artifact: &PlanArtifact,
+    acknowledged_sha256: Option<&str>,
 ) -> Result<ArtifactCheckOutcome> {
     let path = safe_artifact_path(workspace_root, kind, &artifact.relative_path)?;
-    let bytes = fs::read(path).map_err(|_| plan_error("PLAN_ARTIFACT_NOT_READY"))?;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| {
+            file.take(PLAN_MAX_MARKDOWN_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| plan_error("PLAN_ARTIFACT_NOT_READY"))?;
+    if bytes.len() > PLAN_MAX_MARKDOWN_BYTES {
+        return Err(plan_error("PLAN_MARKDOWN_TOO_LARGE"));
+    }
     let current_sha256 = sha256_hex(&bytes);
-    if bytes.len() as u64 == artifact.size_bytes && current_sha256 == artifact.sha256 {
+    let current_size_bytes = bytes.len() as u64;
+    if current_size_bytes == artifact.size_bytes
+        && current_sha256 == artifact.sha256
+        && acknowledged_sha256.is_none_or(|hash| hash == current_sha256)
+    {
         return Ok(ArtifactCheckOutcome::Unchanged);
     }
     let current_markdown =
-        String::from_utf8(bytes.clone()).map_err(|_| plan_error("PLAN_ARTIFACT_INVALID"))?;
+        String::from_utf8(bytes).map_err(|_| plan_error("PLAN_ARTIFACT_INVALID"))?;
+    if current_markdown.trim().is_empty() {
+        return Err(plan_error("PLAN_ARTIFACT_INVALID"));
+    }
     Ok(ArtifactCheckOutcome::Modified {
         current_sha256,
-        current_size_bytes: bytes.len() as u64,
+        current_size_bytes,
         current_markdown,
     })
 }
@@ -266,7 +284,7 @@ pub(crate) fn verify_artifact(
     kind: &'static str,
     artifact: &PlanArtifact,
 ) -> Result<()> {
-    match check_artifact_for_approval(workspace_root, kind, artifact)? {
+    match check_artifact_for_approval(workspace_root, kind, artifact, None)? {
         ArtifactCheckOutcome::Unchanged => Ok(()),
         ArtifactCheckOutcome::Modified { .. } => Err(plan_error("PLAN_ARTIFACT_HASH_MISMATCH")),
     }

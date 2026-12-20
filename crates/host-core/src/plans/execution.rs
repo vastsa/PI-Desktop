@@ -151,7 +151,7 @@ impl PlanManager {
             return Err(plan_error("PLAN_EXECUTION_STALE"));
         }
         if current.kind == KIND_PLAN {
-            let _ = crate::task_slot::sync_plan_phase(&tx, &current.session_id, None, None);
+            crate::task_slot::sync_plan_phase(&tx, &current.session_id, None, None)?;
         }
         audit::append_tx(
             &tx,
