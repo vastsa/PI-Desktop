@@ -9,6 +9,7 @@ import { RemoteHostSessions } from "../../apps/desktop/src/components/settings/R
 import { AgentSkillsPage } from "../../apps/desktop/src/components/settings/AgentSkillsPage";
 import { RemoteHostsPage } from "../../apps/desktop/src/components/settings/RemoteHostsPage";
 import { ChatSurface } from "../../apps/desktop/src/components/ChatSurface";
+import { ensureLiveSubagentsSubscribed } from "../../apps/desktop/src/features/chat/subagents/live-subagents-store";
 import { catalogs } from "@pi-desktop/i18n";
 import { api } from "../../apps/desktop/src/lib/api";
 import { subscribeRemoteInteractions } from "../../apps/desktop/src/lib/remote-interactions";
@@ -132,6 +133,16 @@ globalThis.remoteMvpProbe = async () => {
     interpolation: { escapeValue: false },
   });
   useAppStore.setState({ sessions: [], activeSessionId: undefined, selectingSessionId: undefined, messages: [], retainedSessionIds: [], retainedTranscripts: {}, sessionHistory: {}, sessionMeta: {}, runningSessions: {}, pendingPlans: {}, pendingPermissions: {}, pendingAsks: {}, planningStates: {}, providers: [provider], workspace: { path: "/local/private", name: "Local only" }, activeProjectPath: "/local/private", page: "settings", settings: { defaultMode: "agent" } });
+  ensureLiveSubagentsSubscribed();
+  const appListeners = new Map([...listeners].map(([channel, group]) => [channel, [...group]]));
+  const assertUnmounted = surface => {
+    assert(listeners.size === appListeners.size, `${surface} changed the subscribed channels`);
+    for (const [channel, expected] of appListeners) {
+      const actual = listeners.get(channel);
+      assert(actual?.size === expected.length && expected.every(listener => actual.has(listener)),
+        `${surface} changed the app listeners on ${channel}`);
+    }
+  };
   const unsubscribe = subscribeRemoteInteractions();
   const root = createRoot(document.getElementById("root"));
   root.render(<Fixture />);
@@ -167,7 +178,7 @@ globalThis.remoteMvpProbe = async () => {
   assert(calls.filter(call => call.channel === IPC.invoke.agentPrompt).length === 1, "reconnect replayed a prompt");
   assert(!calls.some(call => [IPC.invoke.projectActivate, IPC.invoke.sessionConfigure].includes(call.channel)), "remote UI called a local workspace/model operation");
   root.unmount(); unsubscribe();
-  assert(listeners.size === 0, "component listeners leaked");
+  assertUnmounted("remote chat");
 
   const settingsRoot = createRoot(document.getElementById("root"));
   settingsRoot.render(<RemoteHostsPage />);
@@ -260,7 +271,7 @@ globalThis.remoteMvpProbe = async () => {
   await until(() => !dialog(), "Escape did not close the SSH dialog");
   await waitForFocus(sshAction, "Final Escape did not restore SSH trigger focus");
   settingsRoot.unmount();
-  assert(listeners.size === 0, "remote hosts page listeners leaked");
+  assertUnmounted("remote hosts page");
   await i18n.changeLanguage("en");
   const skillsRoot = createRoot(document.getElementById("root"));
   useAppStore.setState({ workspace: { path: "/local", name: "Local" } });
@@ -290,6 +301,6 @@ globalThis.remoteMvpProbe = async () => {
   await until(() => row("Second skill"), "second host did not refresh");
   assert(!row("SSH skill"), "late result crossed remote project boundaries");
   skillsRoot.unmount();
-  assert(listeners.size === 0, "skill page listeners leaked");
+  assertUnmounted("skill page");
   return { ok: true, scenarios: ["remote skills read-only and retry", "history without model transfer", "open", "send", "approve", "peer resolution", "reconnect without replay", "local isolation", "Add actions precede inventory", "SSH and Pair dialog flows", "success and cancel clear drafts", "Escape and backdrop dismissal", "focus restoration", "cleanup"] };
 };
