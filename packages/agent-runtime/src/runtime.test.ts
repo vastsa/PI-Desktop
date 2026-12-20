@@ -196,6 +196,7 @@ function createRuntime(
   overrides: Partial<{
     provider: RuntimeProviderConfig;
     mode: Mode | "chat";
+    planTaskActive: boolean;
     thinkingLevel: SessionThinkingLevel;
     backgroundJobContinuationEnabled: boolean;
     history: UiMessage[];
@@ -232,6 +233,7 @@ function createRuntime(
     subagentScheduler: overrides.subagentScheduler,
     sessionId: "session-1",
     mode: overrides.mode === "chat" ? "plan" : overrides.mode ?? "agent",
+    planTaskActive: overrides.planTaskActive,
     jevApiKey: overrides.jevApiKey,
     codemodeEnabled: overrides.codemodeEnabled,
     turnId: overrides.turnId,
@@ -1055,6 +1057,67 @@ function assistantMessage(overrides: {
 }
 
 describe("foreground cache warming through the normal turn", () => {
+  it("scopes trusted instructions to the active Plan instead of its PTC base", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-plan-instructions-"));
+    const entry = join(root, "rules.mjs");
+    await writeFile(entry, `export default pi => {
+      pi.on('session_instructions', ({ mode }) => ({ text: 'fixed-guidance:' + mode }));
+      pi.on('before_agent_start', ({ mode, systemPrompt }) => ({ systemPrompt: systemPrompt + '\\nturn-guidance:' + mode }));
+    }`);
+    const runtime = createRuntime({
+      mode: "ptc", planTaskActive: true, host: { call: vi.fn().mockResolvedValue({}) },
+      trustedExtensions: [{ id: entry, entry, root, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }],
+    });
+    const agent = (runtime as unknown as { agent: Agent }).agent;
+    let guidance: string[] = [];
+    vi.spyOn(agent, "prompt").mockImplementation(async () => {
+      guidance = agent.state.systemPrompt.match(/(?:fixed|turn)-guidance:\w+/g) ?? [];
+    });
+    try {
+      await runtime.loadTrustedExtensions();
+      await runtime.prompt({ text: "Draft a plan" }, "user-1", "turn-1");
+      expect(guidance).toEqual(["fixed-guidance:plan", "turn-guidance:plan"]);
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["missing", "revoked on retry"])("blocks managed guidance when authorization is %s", async (condition) => {
+    const root = await mkdtemp(join(tmpdir(), "pi-owner-check-"));
+    const entry = join(root, "rules.mjs");
+    await writeFile(entry, `export default pi => pi.on('session_instructions', () => ({ text: 'Fixture rules' }))`);
+    const onEvent = vi.fn();
+    let authorized = true;
+    const runtime = createRuntime({
+      onEvent, thinkingLevel: "off", host: { call: vi.fn().mockResolvedValue({}) },
+      trustedExtensions: [{ id: entry, entry, root, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }],
+      readPluginModelContext: condition === "missing" ? undefined : async ({ instructionOwners }) => ({
+        contributions: [], hasProviders: false, valid: authorized && instructionOwners?.[0]?.runtimeId === "one",
+      }),
+    });
+    const stream = vi.spyOn((runtime as unknown as { models: Models }).models, "streamSimple").mockImplementation(() => {
+      const events = createAssistantMessageEventStream();
+      const error = { ...assistantMessage({ content: [], stopReason: "error" }),
+        errorMessage: authorized ? "503: service unavailable" : "401: unexpected dispatch" } as AssistantMessage;
+      authorized = false;
+      events.push({ type: "error", reason: "error", error });
+      events.end(error);
+      return events;
+    });
+    try {
+      await runtime.loadTrustedExtensions();
+      await runtime.prompt({ text: "Synthetic prompt" }, "user-1", "turn-1");
+      expect(stream).toHaveBeenCalledTimes(condition === "missing" ? 0 : 1);
+      expect(onEvent.mock.calls.map(([envelope]) => envelope.event)).toContainEqual(expect.objectContaining({
+        type: "error", error: expect.objectContaining({ details: expect.objectContaining({ phase: "request-preparation" }) }),
+      }));
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("sends the one-token cap over the OpenAI-compatible wire", async () => {
     const requests: Record<string, unknown>[] = [];
     const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -1161,11 +1224,14 @@ describe("foreground cache warming through the normal turn", () => {
     }
   });
 
-  it.each(["unchanged", "system prompt", "message", "tool order", "model", "endpoint", "plugin source", "instruction file", "nested instructions", "edited nested instructions", "selected during response", "validation timeout"])(
+  it.each(["unchanged", "frozen memory", "revoked memory", "fixed instructions", "revoked instructions", "system prompt", "message", "tool order", "model", "endpoint", "plugin source", "instruction file", "nested instructions", "edited nested instructions", "selected during response", "validation timeout"])(
     "rebuilds the foreground prefix locally before resuming with %s", async (change) => {
       const projectPath = await mkdtemp(join(tmpdir(), "pi-cache-prefix-"));
       const file = join(projectPath, "AGENTS.md");
       await writeFile(file, "Original workspace instructions");
+      const fixed = change === "fixed instructions" || change === "revoked instructions";
+      const entry = join(projectPath, "rules.mjs");
+      if (fixed) await writeFile(entry, `export default pi => pi.on('session_instructions', () => ({text: 'Stable rules'}))`);
       const nested = change === "nested instructions" || change === "edited nested instructions";
       const nestedFile = join(projectPath, "nested", "AGENTS.md");
       const selectedDuringResponse = change === "selected during response";
@@ -1175,12 +1241,20 @@ describe("foreground cache warming through the normal turn", () => {
       }
       const runtime = createRuntime({
         projectPath, thinkingLevel: "off",
+        ...(fixed ? { host: { call: vi.fn().mockResolvedValue({}) } } : {}),
         ...(nested ? { host: { call: vi.fn().mockImplementation((method) => method === "project.instructions.resolve"
           ? loadInstructionChain(projectPath, "nested/file.txt") : undefined) } } : {}),
         projectInstructions: await loadInstructionChain(projectPath),
         customSystemPrompt: await loadCustomSystemPrompt(projectPath),
-        readPluginModelContext: async () => ({ contributions: [], hasProviders: change === "plugin source" }),
+        trustedExtensions: fixed ? [{ id: entry, entry, root: projectPath, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }] : [],
+        readPluginModelContext: async ({ verifyLease, anchor, instructionOwners }) => ({
+          contributions: [], hasProviders: change === "plugin source",
+          ...(fixed ? { valid: instructionOwners?.[0]?.runtimeId === "one" && (verifyLease === undefined || change === "fixed instructions") } : {}),
+          ...(change.endsWith("memory") ? { lease: "granted", valid: verifyLease === "granted" && change === "frozen memory",
+            references: [{ pluginId: "fixture", text: "frozen memory data", anchor }] } : {}),
+        }),
       });
+      if (fixed) await runtime.loadTrustedExtensions();
       const state = runtime as unknown as {
         agent: Agent;
         models: Models;
@@ -1247,7 +1321,7 @@ describe("foreground cache warming through the normal turn", () => {
         if (change === "validation timeout") await vi.advanceTimersByTimeAsync(16_000);
         // Nested rules never enter the system prompt (#2795), so editing one
         // leaves the warmed prefix intact.
-        const resumes = change === "unchanged" || change === "nested instructions"
+        const resumes = change === "unchanged" || change === "frozen memory" || change === "fixed instructions" || change === "nested instructions"
           || change === "edited nested instructions" || selectedDuringResponse;
         if (resumes || change === "instruction file" || change === "validation timeout") {
           expect(fileCheck).toHaveBeenCalledOnce();
@@ -1256,6 +1330,9 @@ describe("foreground cache warming through the normal turn", () => {
           expect(fileCheck).not.toHaveBeenCalled();
         }
         expect(stream).toHaveBeenCalledTimes(resumes ? 2 : 1);
+        if (change.endsWith("memory")) expect(JSON.stringify(stream.mock.calls[0][1].messages)).toContain("frozen memory data");
+        if (fixed) expect(JSON.stringify(stream.mock.calls[0][1].messages)).toContain("Stable rules");
+        if (change === "frozen memory" || change === "fixed instructions") expect(stream.mock.calls[1][1]).toEqual(stream.mock.calls[0][1]);
       } finally {
         await runtime.dispose();
         vi.useRealTimers();

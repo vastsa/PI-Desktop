@@ -4063,24 +4063,47 @@ registry-only installation and credential isolation.
   response. Select the second suggestion in the left `composerControl` slot,
   switch sessions and return, refresh, then accept.
 - **Expected**: Recall guidance, not memory bodies or save instructions, reaches
-  the system prompt. A real tool invocation returns the matching fact. One
+  the system prompt. The first outbound user message and tool follow-ups carry
+  the same bounded, untrusted snapshot. The stored user message contains no
+  injected data. A real tool invocation returns the matching fact. One
   completion yields three lines. The other session shows none of them; return
   restores the selected line at no cost. Refresh replaces the group once.
   Accept fills only the draft and creates no user message.
 - **Additional checks**: With memory off there is no memory tool or policy.
+  Seed distinct facts in two projects and a shared user preference. Keep the
+  first session selected and prompt the second through the renderer bridge.
+  Both its outgoing snapshots and the real recall tool result must contain
+  the second project's fact and the shared preference, never the selected
+  project's fact. The foreground selection must not change.
   Enable writes in Agent, save and delete a fact, and verify Plan and Goal
   cannot write. Repeat with `--enhancements --ptc`: the provider gets write
   guidance but not the memory tool declaration. ToolSearch activates the tool
-  and the next script saves exactly one user fact through the plugin.
+  and the next script saves exactly one user fact through the plugin. A later
+  turn preserves the original prefix; a new session sees the saved fact.
+  With `--memory-off` no snapshot, policy or tool is present. Also verify cold
+  restore, new checkpoint, empty snapshots, scope changes, canceled reads and
+  lease revocation with the host and runtime integration suites. Test multiple
+  trusted instruction owners, independent revision changes, mode isolation,
+  checkpoint refresh, denial before dispatch without an owner verifier,
+  and denial of stale owners on retry and warming. A settled turn permits
+  only read-only lease verification, never new snapshot reads or writes.
+  `node scripts/e2e-sidecar-idle-release.mjs` checks cold instruction replay
+  with a non-memory plugin and the real system journal. Change its policy,
+  disable it and re-enable it with new guidance: no removed section may
+  resurface on the wire. Verify that changed tool permissions invalidate
+  warming without rotating the read key, and that repeated identical settings
+  leave it eligible. Reject stale, replayed and cross-turn writes in Host tests.
   Reach the capacity threshold, compact and reload: the reduced
   level and pending write survive together. A rejected summary must leave
   the original file unchanged. Prompt enhancement preserves the user's goal,
   scope, negations and approval boundaries; a custom template still wins.
 - **Coverage**: `node scripts/e2e-plugin-ui-slots.mjs --enhancements` (Electron
   recall and slot journey, repeat with `--memory-off` to verify exclusion),
+  `node scripts/e2e-plugin-ui-slots.mjs --enhancements --ptc` (deferred save),
   `apps/desktop/test/bundled-official-enhancements.test.mjs`
   (process lifecycle and compaction), and upstream plugin contract tests.
-- **Specs linked**: `07-plugins/03-plugin-api.md`, `07-plugins/16-trusted-extensions.md`.
+- **Specs linked**: `07-plugins/03-plugin-api.md`, `07-plugins/16-trusted-extensions.md`,
+  [frozen plugin session context](../../../adr/frozen-plugin-session-context.md).
 
 ## E2E-1175: A plugin suggestion rides in the Composer placeholder and is taken with Tab
 
@@ -4380,6 +4403,9 @@ bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
      `TOOL_TURN_CANCELLED` without executing a tool. Controlled checks:
      `apps/desktop/test/plugin-execute-notification.test.mjs` and
      `packages/agent-runtime/src/subagent-scheduler.test.ts`.
+  7. Draft a Plan in PTC with trusted instruction hooks enabled. Check that
+     both fixed and per-turn guidance use Plan mode, not the underlying PTC
+     mode. After approval verify PTC execution and Expert tools remain scoped.
 - **Expected**: Every invariant holds end-to-end across Renderer, Electron
   Main, Rust `host-core`, SQLite, and Agent Runtime sidecar.
 - **Specs linked**: `docs/spec/07-plugins/19-session-experts.md`,

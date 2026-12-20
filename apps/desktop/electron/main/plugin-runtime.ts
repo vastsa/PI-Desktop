@@ -11,6 +11,7 @@ import {
 import type { Stats } from "node:fs";
 import { open as openFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { MAX_PLUGIN_BINARY_RESPONSE_BYTES, pluginNetFetch, parseFetchRedirect, type PluginFetchTransport } from "./plugin-net-fetch";
 import type { LoadedSkillDocument } from "./skill-document";
@@ -88,7 +89,6 @@ import {
   type PluginComposerSuggestInput,
   type PluginComposerSuggestResult,
   type PluginComposerClearSuggestionInput,
-  type PluginModelContextInput,
   PLUGIN_COMPOSER_SUGGESTION_MAX_CHARS,
   PLUGIN_COMPOSER_SUGGESTION_TTL_MS,
   PLUGIN_COMPOSER_SUGGESTION_TTL_MIN_MS,
@@ -97,6 +97,7 @@ import {
   type PluginThemeVariableContrib,
   type PluginToolExecContext,
 } from "@pi-desktop/plugin-sdk";
+import { contextProviders } from "./runtime/context-providers";
 import {
   isAllowedKeybinding,
   isReservedKeybinding,
@@ -874,6 +875,8 @@ type PendingCall = {
 };
 
 export type LoadedPlugin = {
+  sessionContextKey?: string;
+  sessionContextGeneration?: number;
   manifest: PluginManifest;
   runtimeId: string;
   path: string;
@@ -1896,41 +1899,14 @@ export class PluginRuntime {
     }
   }
 
-  /** Capture only providers permitted at the first request of a durable turn. */
-  modelContextProviders(inScope: (pluginId: string) => boolean) {
-    return [...this.loaded.values()]
-      .filter((loaded) => loaded.manifest.contributes?.modelContext === true && loaded.child &&
-        !loaded.disposing && loaded.permissions.has("agent.modelContext") && inScope(loaded.manifest.id))
-      .sort((a, b) => a.manifest.id.localeCompare(b.manifest.id))
-      .slice(0, 8)
-      .map((loaded) => {
-        const pluginId = loaded.manifest.id;
-        const eligible = () => this.loaded.get(pluginId) === loaded && Boolean(loaded.child) &&
-          !loaded.disposing && loaded.permissions.has("agent.modelContext") && inScope(pluginId);
-        return {
-          pluginId,
-          eligible,
-          read: async (input: PluginModelContextInput, signal: AbortSignal): Promise<string | undefined> => {
-            if (!eligible() || signal.aborted) return undefined;
-            try {
-              const result = await this.sendToChild(loaded,
-                { t: "call", method: "agent.modelContext", payload: input }, 250, signal);
-              if (!eligible() || signal.aborted || result === null) return undefined;
-              const text = (result as { text?: unknown } | undefined)?.text;
-              if (typeof text !== "string" || text.length > 4096 || Buffer.byteLength(text, "utf8") > 4096) {
-                throw apiError("PLUGIN_INVALID_RESULT", "invalid model context contribution");
-              }
-              return text.trim() || undefined;
-            } catch (error) {
-              if (!signal.aborted) this.services.audit?.({
-                pluginId, api: "agent.modelContext", ok: false,
-                errorCode: (error as PluginApiError)?.code ?? "PLUGIN_CONTEXT_FAILED", ts: Date.now(),
-              });
-              return undefined;
-            }
-          },
-        };
-      });
+  private invalidateSessionContext(loaded: LoadedPlugin) {
+    loaded.sessionContextGeneration = (loaded.sessionContextGeneration ?? 0) + 1;
+    this.services.onPluginSettingsChanged?.(loaded.manifest.id);
+  }
+
+  modelContextProviders(inScope: (pluginId: string) => boolean, kind: "modelContext" | "sessionContext" = "modelContext") {
+    return contextProviders(this.loaded, inScope, kind, (loaded, message, signal) =>
+      this.sendToChild(loaded, message, 250, signal), this.services.audit);
   }
 
   callExpertMethod(
@@ -3091,6 +3067,19 @@ export class PluginRuntime {
           throw apiError(code, (error as Error).message);
         }
       }
+      case "agent.setSessionContext": {
+        this.assertPermission(loaded, "agent.modelContext");
+        if (!loaded.manifest.contributes?.sessionContext) throw apiError("PERMISSION_DENIED", "Undeclared session context");
+        const key = args[0];
+        if (key !== null && (typeof key !== "string" || !/^[a-zA-Z0-9._-]{1,128}$/.test(key))) {
+          throw apiError("INVALID_ARGUMENT", "Invalid session context key");
+        }
+        if (loaded.sessionContextKey !== (key ?? undefined)) {
+          loaded.sessionContextKey = key ?? undefined;
+          this.invalidateSessionContext(loaded);
+        }
+        return { ok: true };
+      }
       case "agent.registerTool": {
         this.assertPermission(loaded, "agent.tool.register");
         const descriptor = (args[0] ?? {}) as {
@@ -3108,7 +3097,7 @@ export class PluginRuntime {
           descriptor.schema,
           name,
         );
-        this.tools.set(fullName, {
+        const tool: RegisteredPluginTool = {
           fullName,
           pluginId,
           name,
@@ -3178,11 +3167,18 @@ export class PluginRuntime {
               this.toolInvocations.finish(invocation);
             }
           },
-        });
+        };
+        const previous = this.tools.get(fullName);
+        this.tools.set(fullName, tool);
+        if (loaded.manifest.contributes?.sessionContext && (!previous || !isDeepStrictEqual(previous, { ...tool, execute: previous.execute }))) {
+          this.invalidateSessionContext(loaded);
+        }
         return { ok: true };
       }
       case "agent.unregisterTool": {
-        this.tools.delete(pluginToolName(pluginId, String(args[0] ?? "")));
+        if (this.tools.delete(pluginToolName(pluginId, String(args[0] ?? ""))) && loaded.manifest.contributes?.sessionContext) {
+          this.invalidateSessionContext(loaded);
+        }
         return { ok: true };
       }
       case "speech.registerAdapter": {

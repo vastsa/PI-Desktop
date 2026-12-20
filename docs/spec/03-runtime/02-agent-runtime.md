@@ -504,6 +504,34 @@ See E2E-146a.
 
 ### 5.1 Context checkpoint protection (D158/D203, ADR 0030/0049/0061/0064)
 
+Trusted `session_instructions` use reserved `plugin-instructions:` sections
+in the existing hidden system journal. Resolve them before checking the budget;
+defer reconciliation until the trusted registrations are known on cold restore.
+Reusing a section must not append a remove/add pair. A removal invalidates
+the old value on restore. Only the latest active section for the current
+mode is projected, even for adapters that retain intermediate system updates.
+Switching back to a cached mode also restores its authorization owners.
+A checkpoint excludes these sections and the next window resolves them
+again. Only the outgoing
+copy uses stable plugin/mode labels without local scope digests. Main checks
+live ownership on every dispatch, retry and warming refresh. Managed sections
+require a positive check; a missing verifier, transport failure or revoked
+owner blocks the provider request. Optional reference data without managed
+sections may still be omitted when a reader is unavailable.
+Desktop policy, tools and per-turn prompt hooks remain independently mutable.
+
+Managed model requests may include [frozen plugin references](../../adr/frozen-plugin-session-context.md).
+The runtime sends the active checkpoint ID
+and last user ordinal to Main, never user text. Main resolves registered
+snapshots through Host Core. The runtime attaches quoted, low-trust data to
+copies of the original anchor messages, not the journal or system instructions.
+Missing anchors and optional blocks over budget are skipped. Tool pairs keep
+their order. Only a still-valid provider lease permits warming a frozen request;
+per-turn context and opaque extension hooks retain their existing restrictions.
+Snapshot dispatch requires a live turn. A read-only warming check can run
+after settlement, but cannot carry a window or anchor, invoke providers,
+return references or access the snapshot store.
+
 The complete visible transcript and the model context are separate views of
 the same session. A durable checkpoint summarizes older model context while
 the renderer continues to show every original user, assistant, and tool row.
