@@ -8,8 +8,10 @@
  * `--font-scale-reply` to reach it. Source-contract tests cannot see that, so
  * this suite seeds an isolated Host with a conversation that shows an AI reply
  * plus a fenced code block, boots the built Desktop against it, drives the real
- * Appearance settings, and measures the computed family and size of the chrome,
- * the reply prose, the code inside that reply, and the prompt bubble.
+ * Appearance settings, measures the computed family and size of the chrome,
+ * the reply prose, the code inside that reply, and the prompt bubble, and
+ * relaunches once to prove the stored interface scale does not re-couple the
+ * reply after a restart.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -100,25 +102,30 @@ const env = {
   PI_DESKTOP_START_MAXIMIZED: "0",
 };
 delete env.ELECTRON_RUN_AS_NODE;
-const child = spawn(
-  electronBinary,
-  [
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${join(directory, "profile")}`,
-    ".",
-  ],
-  { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] },
-);
 let output = "";
-for (const stream of [child.stdout, child.stderr]) {
-  stream.on("data", (chunk) => {
-    output += chunk;
-  });
-}
-const ws = { current: null };
 const report = { steps: [], ok: false };
 let diagnose = null;
-try {
+
+/**
+ * Boot the built Desktop against the seeded profile and attach to its window.
+ * `close` waits for the process to exit, so the persistence step can restart
+ * the same profile.
+ */
+async function launchDesktop() {
+  const child = spawn(
+    electronBinary,
+    [
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${join(directory, "profile")}`,
+      ".",
+    ],
+    { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on("data", (chunk) => {
+      output += chunk;
+    });
+  }
   let target;
   await waitFor(
     async () => {
@@ -140,7 +147,6 @@ try {
     "production Desktop page",
   );
   const socket = new WebSocket(target.webSocketDebuggerUrl);
-  ws.current = socket;
   await once(socket, "open");
   let sequence = 0;
   const pending = new Map();
@@ -177,6 +183,21 @@ try {
     }
     return response.result.value;
   };
+  return {
+    evaluate,
+    async close() {
+      socket.close();
+      if (child.exitCode !== null) return;
+      const closed = once(child, "close");
+      child.kill("SIGKILL");
+      await Promise.race([closed, delay(5_000)]);
+    },
+  };
+}
+
+let desktop = await launchDesktop();
+let evaluate = desktop.evaluate;
+try {
 
   /** Failure diagnostics: what the app actually showed when a step timed out. */
   diagnose = () =>
@@ -260,8 +281,8 @@ try {
   // A fresh profile has no usable model, so the first-run guide opens and
   // holds the settings overlay pending. Skip it the way a reader would, then
   // let the settings request land.
-  let guideSkipped = false;
   const openAppearance = async () => {
+    let guideSkipped = false;
     await evaluate(`document.querySelector('[data-nav="settings"]').click(), true`);
     await waitFor(
       async () => {
@@ -369,30 +390,30 @@ try {
   /** The measurement the previous step settled on. */
   const previous = () => report.steps.at(-1)?.measured ?? baseline;
 
-  // 1. Reply text size moves the reply body, the code inside it, and the
+  // 1. Interface text size moves chrome only. This runs before the reply scale
+  //    is ever touched, so it proves the default too: on a profile that never
+  //    stored a reply scale, the reply does not follow the interface slider.
+  await chooseSizePreset("Interface text size", "Trenta");
+  await expectTypography("interface scale leaves the reply surface alone", (now) => {
+    assert.ok(near(now.chrome.size, baseline.chrome.size * 1.25), "interface text must follow the interface scale");
+    assert.ok(near(now.reply.size, baseline.reply.size), "interface scale must not rescale the reply body");
+    assert.ok(near(now.code.size, baseline.code.size), "interface scale must not rescale code inside the reply");
+    assert.ok(near(now.user.size, baseline.user.size), "interface scale must not rescale the prompt bubble");
+  });
+  const interfaceOnly = report.steps.at(-1).measured;
+
+  // 2. Reply text size moves the reply body, the code inside it, and the
   //    prompt bubble — and nothing in the interface.
   await chooseSizePreset("Reply text size", "Venti");
   await expectTypography("reply scale enlarges the reply surface only", (now) => {
     assert.ok(near(now.reply.size, baseline.reply.size * 1.15), "reply body must follow the reply scale");
     assert.ok(near(now.code.size, baseline.code.size * 1.15), "code inside the reply must follow the reply scale");
     assert.ok(near(now.user.size, baseline.user.size * 1.15), "the prompt bubble must follow the reply scale");
-    assert.ok(near(now.chrome.size, baseline.chrome.size), "interface text must not follow the reply scale");
-  });
-
-  // 2. Interface text size moves chrome only; the reply keeps the scale the
-  //    reply axis owns instead of multiplying by both.
-  const replyOnly = report.steps.at(-1).measured;
-  await chooseSizePreset("Interface text size", "Trenta");
-  await expectTypography("interface scale leaves the reply surface alone", (now) => {
-    assert.ok(near(now.chrome.size, baseline.chrome.size * 1.25), "interface text must follow the interface scale");
-    assert.ok(near(now.reply.size, replyOnly.reply.size), "interface scale must not rescale the reply body");
-    assert.ok(near(now.code.size, replyOnly.code.size), "interface scale must not rescale code inside the reply");
-    assert.ok(near(now.user.size, replyOnly.user.size), "interface scale must not rescale the prompt bubble");
+    assert.ok(near(now.chrome.size, interfaceOnly.chrome.size), "interface text must not follow the reply scale");
   });
 
   // 3. Reply back to the default: the reply returns to its baseline size while
   //    the interface keeps the scale chosen above.
-  const interfaceOnly = report.steps.at(-1).measured;
   await chooseSizePreset("Reply text size", "Grande");
   await expectTypography("reply scale returns to 100% independently", (now) => {
     assert.ok(near(now.reply.size, baseline.reply.size), "reply body must return to 100%");
@@ -429,6 +450,21 @@ try {
     assert.equal(now.chrome.family, previous().chrome.family, "chrome must keep the interface family");
   });
 
+  // 5. Restart the app on the same profile: the reply scale this build wrote
+  //    explicitly (100%) stays in charge, so the stored interface scale (125%)
+  //    does not drag the reply with it one launch later.
+  await desktop.close();
+  desktop = await launchDesktop();
+  evaluate = desktop.evaluate;
+  await clickSidebarSession();
+  await openAppearance();
+  await expectTypography("after a restart the reply stays detached from the interface scale", (now) => {
+    assert.ok(near(now.chrome.size, interfaceOnly.chrome.size), "the interface scale must persist across a restart");
+    assert.ok(near(now.reply.size, baseline.reply.size), "the reply body must keep its own scale after a restart");
+    assert.ok(near(now.code.size, baseline.code.size), "code inside the reply must keep its own scale after a restart");
+    assert.ok(near(now.user.size, baseline.user.size), "the prompt bubble must keep its own scale after a restart");
+  });
+
   report.ok = true;
   console.log("TYPOGRAPHY_AXES " + JSON.stringify(report));
 } catch (error) {
@@ -437,10 +473,7 @@ try {
   console.error(output.slice(-4000));
   process.exitCode = 1;
 } finally {
-  ws.current?.close();
-  const closed = once(child, "close");
-  child.kill("SIGKILL");
-  await Promise.race([closed, delay(5_000)]);
+  await desktop?.close();
   // Windows keeps a killed Electron profile locked for a moment; retry rather
   // than fail a suite whose assertions already settled.
   await rm(directory, {

@@ -405,12 +405,17 @@ The two type-scale rows (D343 / ADR 0180) persist optional multipliers.
 root and scales every interface `--text-*` token (and `--leading-row`) plus the
 shared Lucide icons. `AppSettings.fontScaleReply` sets `--font-scale-reply` and
 governs only the reply surface — `.prose-chat`, the prompt bubble, and the code
-inside them; an absent value inherits `fontScale`. The reply scope re-declares
-the whole `--text-*` ramp against `--font-scale-reply` at the end of
-`styles/tokens.css`, because a custom property substitutes its `var()`
-references on the element that declares it: `--text-base` computed on `:root`
-stays at the interface factor no matter what a descendant rebinds. Window zoom
-remains independent, and the UI never asks for a px value.
+inside them; absent means 1, so the interface scale never resizes the
+transcript. An installation that stored only `fontScale` before the split is
+pinned to that value once when its settings are normalized, which keeps the
+transcript size it already showed without re-coupling the two axes; every
+settings write from this build stores the reply scale explicitly, so a fresh
+profile that enlarges the interface never reads back as pre-split data. The
+reply scope re-declares the whole `--text-*` ramp against `--font-scale-reply`
+at the end of `styles/tokens.css`, because a custom property substitutes its
+`var()` references on the element that declares it: `--text-base` computed on
+`:root` stays at the interface factor no matter what a descendant rebinds.
+Window zoom remains independent, and the UI never asks for a px value.
 
 ### 5.2 Type scale
 

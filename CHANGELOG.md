@@ -13,7 +13,8 @@
   resizes the AI reply, the code blocks inside it, and the prompt bubble, while
   Interface text size moves only the interface, and the reply and code font
   pickers style their own text instead of inheriting the interface stack.
-  Settings that were already stored read back unchanged.
+  An installation that only had an interface size keeps the transcript size it
+  already showed, and from then on the two sizes are independent.
 
 Stable release notes shown in the app remain in
 `packages/shared/src/changelog-*.ts`; this unreleased entry does not change the

@@ -2407,26 +2407,33 @@ independent
 - **Steps**:
   1) Open a conversation whose AI reply contains a paragraph and a fenced code
      block, then open Settings → Appearance.
-  2) Choose Venti in Reply text size. Confirm the reply paragraph, the code
-     block inside it, and the prompt bubble grow to 115%, while every
-     interface label keeps its size.
-  3) Choose Trenta in Interface text size. Confirm interface labels grow to
-     125% while the reply paragraph, the code inside it, and the prompt bubble
-     keep the 115% they already had.
+  2) Choose Trenta in Interface text size. Confirm interface labels grow to
+     125% while the reply paragraph, the code block inside it, and the prompt
+     bubble keep the 100% they started at — the reply scale has never been
+     set on this profile.
+  3) Choose Venti in Reply text size. Confirm the reply paragraph, the code
+     block inside it, and the prompt bubble grow to 115%, while interface
+     labels keep 125%.
   4) Choose Grande in Reply text size. Confirm the reply surface returns to
      100% while the interface keeps 125%.
   5) Pick an installed family in Font, another in Reply font, and a third in
      Code font. Confirm the interface labels use the first, the reply
      paragraph and the prompt bubble the second, and the fenced code the
      third, each pick leaving the other two surfaces unchanged.
+  6) Quit and relaunch on the same profile: Interface text size is still
+     Trenta, and the reply paragraph, the code block inside it, and the prompt
+     bubble still render at 100% — the stored interface scale does not drag the
+     reply with it on the next launch.
 - **Expected**: Three independent axes. `AppSettings.fontFamily`,
   `replyFontFamily`, and `codeFontFamily` drive `--font-sans`, `--font-reply`,
   and `--font-mono`; `fontScale` drives the interface ramp and `fontScaleReply`
   the reply ramp, which the reply scope re-declares in `styles/tokens.css`
   because a custom property substitutes its `var()` references on the element
-  that declares it. Code inside a reply follows the reply size, and an absent
-  `fontScaleReply` still inherits `fontScale`. No reload, no protocol or schema
-  change.
+  that declares it. Code inside a reply follows the reply size, an absent
+  `fontScaleReply` means 1 so the interface scale never moves the transcript;
+  an installation that stored only `fontScale` before the split reads with its
+  reply scale pinned to that value once, and every write from this build stores
+  the reply scale explicitly. No reload, no protocol or schema change.
 - **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/07-ui-design-system.md`,
   ADR 0180, D343
 - **Acceptance**: A (core shell), B (settings), H (localization)

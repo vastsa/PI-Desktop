@@ -194,7 +194,12 @@ D684.
     proportion without a reload. Reply selection persists as
     `AppSettings.fontScaleReply` (`--font-scale-reply`) and reaches only the
     reply surface — assistant prose, the prompt bubble, and the code inside
-    them; absent inherits `fontScale`. The reply scope re-declares the
+    them; absent means 1 (Grande), so the interface slider never resizes the
+    transcript. An installation that stored only `fontScale` before the split
+    reads with its reply scale pinned to that value once, keeping the
+    transcript size it already showed; every write from this build stores the
+    reply scale explicitly, so a fresh profile that enlarges the interface
+    never reads back as a pre-split installation. The reply scope re-declares the
     `--text-*` ramp in `styles/tokens.css`, because a custom property
     substitutes its `var()` references on the element that declares it, so
     rebinding `--font-scale` on a descendant would not re-resolve the ramp.

@@ -187,6 +187,7 @@ import {
   normalizeNetworkProxy,
   normalizeNetworkPolicy,
   normalizeSidebarModulePreferences,
+  DEFAULT_FONT_SCALE,
   sidebarModulesWriteError,
   resolveFontScale,
   resolveFontScaleReply,
@@ -459,6 +460,19 @@ export type SessionHistoryReadOptions = {
 };
 
 /**
+ * Settings payload this build writes: the reply scale is always explicit.
+ * Without it, a stored interface scale cannot be told apart from a pre-split
+ * installation, and the one-time pin in `normalizeSettings` would re-couple
+ * the reply to the interface scale on the next launch.
+ */
+export function withExplicitReplyScale(settings: AppSettings): AppSettings {
+  return {
+    ...settings,
+    fontScaleReply: settings.fontScaleReply ?? DEFAULT_FONT_SCALE,
+  };
+}
+
+/**
  * A font stack is stored as free text. Only a string can be applied, so any
  * other type reads as the built-in stack rather than failing the settings read.
  */
@@ -494,13 +508,17 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       (settings as { largePasteThreshold?: unknown }).largePasteThreshold,
     ),
     fontScale: resolveFontScale(settings),
-    // Only an explicit body scale is written back: absent means "inherit the
-    // interface scale", and materializing the inherited number here would cut
-    // that link the next time the interface scale changes.
+    // Reply scale: explicit wins; absent keeps the default so interface and
+    // reply stay independent. Before the split an installation rendered its
+    // transcript at the interface scale it stored, so pin that same number
+    // once here: it keeps the size it already showed, and from then on the
+    // interface scale no longer moves the reply.
     fontScaleReply:
-      settings.fontScaleReply === undefined
-        ? undefined
-        : resolveFontScaleReply(settings),
+      settings.fontScaleReply !== undefined
+        ? resolveFontScaleReply(settings)
+        : settings.fontScale !== undefined || settings.fontSize !== undefined
+          ? resolveFontScale(settings)
+          : undefined,
     // A font stack is free text; an unknown type (a hand-edited or older
     // settings file) reads as the built-in stack instead of failing the read.
     codeFontFamily: normalizeFontStack(settings.codeFontFamily),
@@ -625,7 +643,8 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
   if (
     Object.prototype.hasOwnProperty.call(value, "fontScaleReply") &&
     value.fontScaleReply !== undefined &&
-    resolveFontScaleReply({ fontScale: value.fontScaleReply }) !== value.fontScaleReply
+    resolveFontScaleReply({ fontScaleReply: value.fontScaleReply }) !==
+      value.fontScaleReply
   ) {
     throw Object.assign(new Error("fontScaleReply is invalid"), {
       errorCode: "INVALID_PARAMS",
@@ -968,7 +987,10 @@ export const api = {
   removeStorageBackup: (input: { language: string }) =>
     invoke<void>(IPC.invoke.storageRemoveBackup, input),
   setSettings: (settings: AppSettings) =>
-    invoke(IPC.invoke.settingsSet, validateSettingsWrite(settings)),
+    invoke(
+      IPC.invoke.settingsSet,
+      validateSettingsWrite(withExplicitReplyScale(settings)),
+    ),
   /** Store the Jev key in Host secure storage; it is never returned to renderer state. */
   setJevApiKey: (value: string) =>
     invoke<void>(IPC.invoke.secretsSet, { secretRef: JEV_API_KEY_SECRET_REF, value }),

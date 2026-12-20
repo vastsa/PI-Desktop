@@ -522,9 +522,13 @@
 
   Both lists are one ramp. `apps/desktop/test/settings-font-size.test.mjs`
   fails when a step here and the `@theme` ramp above disagree.
+
+  One `:is()` scope covers both reply surfaces, so the tokens layer never
+  repeats a component rule's own selector: `.prose-chat` owns the reply
+  typography (`styles/prose.css`), the prompt bubble owns its plate
+  (`styles/chat-shell.css`), and both only opt into this token block.
 */
-.prose-chat,
-.message-row.user .message-bubble {
+:is(.prose-chat, .message-row.user .message-bubble) {
   --font-scale: var(--font-scale-reply);
   --text-3xs: calc(10.5px * var(--font-scale));
   --text-2xs: calc(11px * var(--font-scale)); /* alias kept: --text-xs */

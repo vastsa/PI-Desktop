@@ -174,8 +174,12 @@ export type AppSettings = {
   fontScale?: number;
   /**
    * Reply type scale, applied only inside `.prose-chat` and the prompt
-   * message bubbles. Absent inherits `fontScale`, so splitting the axes never
-   * changes the size an existing installation already shows.
+  /**
+   * Reply type scale, applied only inside `.prose-chat`, the prompt message
+   * bubbles, and the code inside them. Absent means 1 (the default ramp):
+   * the reply axis is independent of `fontScale`. An installation that only
+   * stored `fontScale` reads with its reply scale pinned to that value once,
+   * so its transcript keeps the size it already showed.
    */
   fontScaleReply?: number;
   /**
