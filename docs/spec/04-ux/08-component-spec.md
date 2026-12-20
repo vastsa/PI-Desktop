@@ -2233,7 +2233,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   project (ADR 0263): the resolved file in the bundled
   `pi.file-manager` view (the host `file:` tab without it), a `.html`/`.htm`
   page of the primary folder in the side browser, and nothing plus a report when
-  the reference matches no file. Local markdown images render
+  the reference matches no file. Windows absolute paths in Markdown links,
+  definitions, local images and bare text retain separators before punctuation
+  (e.g. `C:\Users\Alice\.pi-desktop\scratch\demo\report.md`). The visible
+  path, click and file menu must agree even when two paths would otherwise
+  decode to the same text. Ordinary prose escapes and image access rules are
+  unchanged. Local markdown images render
   inline via the same contained data-URL channel, with a chip fallback.
   Right-clicking a loaded inline image offers Copy image (PNG bytes on the
   system clipboard, reported by toast) and Download image (saved under the
