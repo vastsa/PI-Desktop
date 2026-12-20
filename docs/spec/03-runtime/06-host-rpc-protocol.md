@@ -925,6 +925,17 @@ against a live host, and replaying one after the final row would be wrong.
   `skills.update` / `skills.remove` / `skills.import` /
   `skills.setEnabled` / `skills.setScope` / `skills.transfer` — user skill
   documents (`SKILL_INVALID` on validation failure)
+- `skills.workspaceList({ path })` / `skills.workspaceRead({ path, id })` —
+  private paired-Host RPCs behind the owner-only, read-only
+  [`workspace/files` Skill operations](19-remote-agent-control-protocol.md).
+  They return `{ skills }` (metadata only) or `{ skill, body }` (both null
+  when absent) under the same canonical-root, path and size constraints.
+- `skills.remoteBinding({ projectPath })` resolves a Desktop project identity
+  to `{ remote: { hostKey, path } }`. `skills.remoteCatalog({ projectPath,
+  skills })` validates remote metadata and returns `{ active, project }`
+  using Desktop activation and project shadowing. Partial lists never prune
+  project preferences. Neither private RPC is exposed directly over RACP or
+  renderer IPC. See [remote project Skills](../../adr/remote-project-skills.md).
 - `agents.list` / `agents.active` / `agents.read` / `agents.create` /
   `agents.update` / `agents.remove` / `agents.setEnabled` /
   `agents.setScope` — user subagent documents (`SUBAGENT_INVALID`)

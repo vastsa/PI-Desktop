@@ -117,6 +117,7 @@ export type SessionIpcDependencies = {
   modeCatalog: Pick<ModeCatalogService, "snapshotFor">;
   /** Release what other surfaces keep for a deleted session (plugin view pages). */
   onSessionDeleted?: (sessionId: string) => void;
+  onSessionMoved?: (sessionId: string) => void;
 };
 
 export function registerSessionIpc({
@@ -137,6 +138,7 @@ export function registerSessionIpc({
   stripWinLongPrefix,
   modeCatalog,
   onSessionDeleted,
+  onSessionMoved,
 }: SessionIpcDependencies): void {
   let host: HostProcess | null = null;
   let sidecar: AgentSidecar | null = null;
@@ -458,8 +460,7 @@ export function registerSessionIpc({
       const res = await host.call("session.delete", { id });
       await persistenceOutbox.dropSession(id);
       forgetTranscriptRewriteHistory(id);
-      // Drop the session's pi-agent so a later session with the same id (or a
-      // stale runtime) can't answer with this session's context.
+      // Retire the runtime before releasing this session identity.
       if (sidecar) {
         sidecar.clearProjectInstructionRoot(id);
         sidecar.clearVendorAuthBindings(id);
@@ -535,10 +536,9 @@ export function registerSessionIpc({
       }
       if (!result.session) return result;
       const movedProjectPath = result.session.projectPath?.trim() || null;
+      onSessionMoved?.(sessionId);
       sessionProjects.set(sessionId, movedProjectPath);
-      // The live pi-agent caches the project instruction root and vendor auth
-      // bindings. Drop it after a successful move so the next turn is rebuilt
-      // from the moved session's own project instead of the previous one.
+      // Drop cached instruction roots and vendor bindings when the project changes.
       if (sidecar) {
         sidecar.clearProjectInstructionRoot(sessionId);
         sidecar.clearVendorAuthBindings(sessionId);

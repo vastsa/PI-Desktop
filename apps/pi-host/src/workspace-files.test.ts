@@ -1,17 +1,87 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWorkspaceFiles } from "./workspace-files.js";
 
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
 const fixture = async () => {
-  const path = await mkdtemp(join(tmpdir(), "workspace-files-")); dirs.push(path);
+  const path = await mkdtemp(join(await realpath(tmpdir()), "workspace-files-")); dirs.push(path);
   await mkdir(join(path, "src")); await writeFile(join(path, "src", "main.ts"), "remote source");
   return path;
 };
 describe("sessionless SSH file views", () => {
+  it("routes only the canonical selected root and Skill id to dedicated Host RPCs", async () => {
+    const path = await fixture(); const outside = await fixture();
+    const calls: unknown[] = [];
+    const files = createWorkspaceFiles({ browseRoot: path, getHost: () => ({ async call(method, params) {
+      calls.push([method, params]);
+      return method === "skills.workspaceList" ? { skills: [] } : { skill: null, body: null };
+    } }) });
+    expect(await files.read({ path, operation: "skills.list" })).toEqual({ skills: [] });
+    expect(await files.read({ path, operation: "skills.read", id: "missing" })).toEqual({ skill: null, body: null });
+    await expect(files.read({ path: outside, operation: "skills.list" })).rejects.toMatchObject({ code: "REMOTE_PATH_FORBIDDEN" });
+    const root = await realpath(path);
+    expect(calls).toEqual([["skills.workspaceList", { path: root }], ["skills.workspaceRead", { path: root, id: "missing" }]]);
+  });
+  it("reads Skills from a registered project outside the browse root, never an unregistered one", async () => {
+    const browse = await fixture(); const registered = await fixture(); const stray = await fixture();
+    const call = vi.fn(async () => ({ skills: [] }));
+    const canonical = await realpath(registered);
+    const files = createWorkspaceFiles({
+      browseRoot: browse,
+      isRegisteredRoot: async (root) => root === canonical,
+      getHost: () => ({ call }),
+    });
+    expect(await files.read({ path: registered, operation: "skills.list" })).toEqual({ skills: [] });
+    await expect(files.read({ path: stray, operation: "skills.list" })).rejects.toMatchObject({ code: "REMOTE_PATH_FORBIDDEN" });
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+  it("refuses a selected Skill root redirected to another browsable project", async () => {
+    const browseRoot = await realpath(await fixture());
+    const path = join(browseRoot, "selected");
+    await mkdir(path);
+    const call = vi.fn(async () => ({ skills: [] }));
+    const files = createWorkspaceFiles({ browseRoot, getHost: () => ({ call }) });
+    await files.read({ path, operation: "skills.list" });
+    await rm(path, { recursive: true });
+    await symlink(join(browseRoot, "src"), path, "junction");
+    await expect(files.read({ path, operation: "skills.read", id: "deploy" }))
+      .rejects.toMatchObject({ code: "REMOTE_PATH_FORBIDDEN" });
+    await expect(files.read({ path, operation: "skills.list" }))
+      .rejects.toMatchObject({ code: "REMOTE_PATH_FORBIDDEN" });
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    ["Permission denied", "REMOTE_PATH_FORBIDDEN"],
+    ["unknown method", "CAPABILITY_UNAVAILABLE"],
+    ["SKILL_LIMIT_EXCEEDED", "PAYLOAD_TOO_LARGE"],
+    ["unexpected", "INTERNAL"],
+  ])("maps %s without exposing RPC diagnostics", async (reason, code) => {
+    const path = await fixture();
+    const files = createWorkspaceFiles({ browseRoot: path, getHost: () => ({ async call() {
+      throw new Error(`${reason}: sensitive diagnostic`);
+    } }) });
+    await expect(files.read({ path, operation: "skills.list" })).rejects.toMatchObject({
+      code, message: expect.not.stringContaining("sensitive diagnostic"),
+    });
+  });
+  it("bounds the wait for an unresponsive Skill RPC", async () => {
+    const path = await fixture();
+    const started = Promise.withResolvers<void>();
+    const files = createWorkspaceFiles({ browseRoot: path, getHost: () => ({ call() {
+      started.resolve();
+      return new Promise<never>(() => {});
+    } }) });
+    vi.useFakeTimers();
+    try {
+      const result = expect(files.read({ path, operation: "skills.list" })).rejects.toMatchObject({ code: "AGENT_UNAVAILABLE" });
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(10_000);
+      await result;
+    } finally { vi.useRealTimers(); }
+  });
   it("lists, indexes, resolves shorthand and reads the chosen root with the local file contract", async () => {
     const path = await fixture(); const files = createWorkspaceFiles();
     expect(await files.read({ path, operation: "list" })).toMatchObject({ entries: [{ name: "src", kind: "dir" }] });

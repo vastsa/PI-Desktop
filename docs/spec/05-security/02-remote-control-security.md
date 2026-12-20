@@ -254,6 +254,19 @@ merges it after local global defaults; remote HOME defaults and nested directory
 traversal are excluded. Instruction text is untrusted repository data, not a grant
 of tool, filesystem or credential authority.
 
+Project Skill access uses owner-only `workspace/files`. The Host accepts the
+selected canonical root inside the browse root or as a registered project root.
+If the selected path now resolves elsewhere, reject both listing and reading
+even when the new target is also a browsable project.
+Only `.agents/skills/*.md` and `.agents/skills/<directory>/SKILL.md` qualify.
+The caller supplies no document path, glob, HOME override or write operation.
+Reject escaping links and non-regular files. Bound enumeration to 1,024
+directory entries, 256 records, 128 KiB per document and 768 KiB of list
+metadata; an oversized or non-UTF-8 document is skipped, an exceeded catalog
+limit fails. Validate replies before use. Skill text grants no new permissions;
+a missing, moved, disabled or disconnected remote source cannot redirect a call
+to a local document.
+
 Loss of a Write/Edit/Bash transport reply yields the Desktop-side
 `REMOTE_MUTATION_OUTCOME_UNKNOWN` error with `retriable: false`, not an automatic
 retry or a rollback claim. Readiness for browse/files does not replay tools.
