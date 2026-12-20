@@ -17,7 +17,9 @@ check passes. The default headings are `Objective`, `Acceptance criteria`, and
 of these defaults changes tool permission policy or rewrites existing run snapshots.
 
 A stage may set `execution: direct` or `execution: ptc`. Omission preserves the
-existing tool policy. The shipped PTC recipe selects `ptc` on its work stage.
+existing tool policy. Direct execution strips `ptcBinding` from the launch
+descriptors without changing the script catalog used by later PTC stages.
+The shipped PTC recipe selects `ptc` on its work stage.
 Execution is frozen with the stage, not taken from the current picker. A new
 claim can change routing after settlement; appending input cannot. Script
 children remain subject to the stage and session permissions.

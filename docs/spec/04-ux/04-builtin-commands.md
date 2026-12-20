@@ -51,8 +51,9 @@ builtin command contracts.
   contract.
 - Mode commands use the same active-session configuration path as the Composer
   Agent/PTC/Plan/Goal chip. They update an idle session immediately. With no active
-  session, they update the persisted default for the next session. Commands
-  never reconfigure a running turn or pending approval. A PTC switch during
+  session, a standalone switch updates the persisted default; an alias with
+  text applies only to that draft. Commands never reconfigure a running turn
+  or pending approval. A PTC switch during
   a turn selects the mode for subsequent input, following normal queue rules.
   With a running local turn, a mode alias with text (e.g. `/plan-mode review this`)
   queues the body under that selection without waiting for settlement. Clear
