@@ -85,3 +85,60 @@ test("cup-size preset labels stay on one line", () => {
     /\.settings-row:has\(\.settings-font-size\) \.settings-row-control\s*\{[^}]*max-width:\s*none;/s,
   );
 });
+
+/**
+ * The `--text-*` steps a rule block multiplies with `var(--font-scale)`, as
+ * `step=px` pairs in declaration order.
+ */
+function rampSteps(block) {
+  return [
+    ...block.matchAll(
+      /--(text-[a-z0-9-]+):\s*calc\(([\d.]+)px \* var\(--font-scale\)\);/g,
+    ),
+  ].map(([, step, px]) => `${step}=${px}`);
+}
+
+/** The declarations of the first rule that starts at `open` in `source`. */
+function ruleBody(source, open) {
+  const close = source.indexOf("\n}", open);
+  assert.ok(open >= 0 && close > open, "the rule block is present");
+  return source.slice(open, close);
+}
+
+test("the reply scope re-declares every step of the interface ramp", () => {
+  // A custom property resolves its `var()` references where it is declared, so
+  // the reply surface needs its own copy of the ramp: `--text-*` written on
+  // `:root` keeps the interface factor no matter what a descendant rebinds.
+  const themeStart = tokensSource.indexOf("@theme {");
+  const replyScope = tokensSource.indexOf(".message-row.user .message-bubble {");
+  assert.ok(themeStart >= 0, "the @theme ramp is part of the tokens");
+  assert.ok(replyScope > themeStart, "the reply ramp follows the @theme ramp");
+
+  const interfaceRamp = rampSteps(ruleBody(tokensSource, themeStart));
+  const replyRamp = rampSteps(ruleBody(tokensSource, replyScope));
+  assert.ok(interfaceRamp.length >= 15, "the interface ramp is parsed");
+  assert.deepEqual(
+    replyRamp,
+    interfaceRamp,
+    "every --text-* step in the reply scope must match the interface ramp",
+  );
+});
+test("the reply ramp binds the reply axis once, in the token scope", () => {
+  const replyScope = tokensSource.indexOf(".message-row.user .message-bubble {");
+  const body = ruleBody(tokensSource, replyScope);
+  assert.match(body, /(^|\s)--font-scale:\s*var\(--font-scale-reply\);/);
+  assert.match(
+    tokensSource.slice(0, replyScope),
+    /\.prose-chat,\s*$/,
+    "the reply ramp covers the prose surface and the prompt bubble together",
+  );
+  // The cascade must not bind the reply axis anywhere else: a second binding
+  // is how the rule silently stayed inert while looking installed. The
+  // production measurement of the rendered result is
+  // `scripts/e2e-typography-axes.mjs`.
+  assert.equal(
+    styles.split("--font-scale: var(--font-scale-reply);").length - 1,
+    1,
+    "only the token reply scope binds --font-scale to the reply axis",
+  );
+});

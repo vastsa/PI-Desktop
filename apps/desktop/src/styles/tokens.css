@@ -278,10 +278,11 @@
   --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
   --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
   /*
-   * Type scales. `--font-scale` is the interface ramp (D343): every `--text-*`
-   * step multiplies it. `--font-scale-reply` is the reply surface only and is
-   * applied by scoping `--font-scale` inside `.prose-chat` / `.message-bubble`,
-   * which re-resolves the same ramp for that subtree. Both default to 1.
+   * Type scales (D343). `--font-scale` is the interface ramp: every `--text-*`
+   * step multiplies it. `--font-scale-reply` is the reply surface only, and it
+   * reaches that surface through the "Reply type scale" block at the end of
+   * this file, which re-declares the ramp inside the reply scope. Both default
+   * to 1.
    */
   --font-scale: 1;
   --font-scale-reply: 1;
@@ -505,4 +506,39 @@
   --tracking-tight: -0.02em;
   --tracking-normal: 0em;
   --tracking-wide: 0.02em;
+}
+
+/*
+  Reply type scale (D343).
+
+  A custom property substitutes its own `var()` references where it is
+  declared, so a `--text-*` step written on `:root` keeps the interface factor
+  forever: rebinding `--font-scale` on a descendant re-resolves nothing, which
+  is how the reply scale used to reach no element at all. The reply surface
+  therefore carries the same ramp itself, with `--font-scale` bound to the
+  reply axis, and every reply descendant inherits those steps. That is what
+  makes the code, headings, tables, and quotes inside a reply follow the reply
+  size while the interface keeps its own.
+
+  Both lists are one ramp. `apps/desktop/test/settings-font-size.test.mjs`
+  fails when a step here and the `@theme` ramp above disagree.
+*/
+.prose-chat,
+.message-row.user .message-bubble {
+  --font-scale: var(--font-scale-reply);
+  --text-3xs: calc(10.5px * var(--font-scale));
+  --text-2xs: calc(11px * var(--font-scale)); /* alias kept: --text-xs */
+  --text-xs: calc(11px * var(--font-scale));
+  --text-xs-plus: calc(11.5px * var(--font-scale));
+  --text-sm: calc(12px * var(--font-scale));
+  --text-sm-plus: calc(12.5px * var(--font-scale));
+  --text-md: calc(13px * var(--font-scale));
+  --text-md-plus: calc(13.5px * var(--font-scale));
+  --text-base: calc(14px * var(--font-scale));
+  --text-base-plus: calc(15px * var(--font-scale));
+  --text-lg: calc(16px * var(--font-scale));
+  --text-lg-plus: calc(18px * var(--font-scale));
+  --text-xl: calc(20px * var(--font-scale));
+  --text-2xl: calc(28px * var(--font-scale));
+  --text-4xs: calc(8.5px * var(--font-scale));
 }

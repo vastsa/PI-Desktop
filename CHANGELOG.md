@@ -9,6 +9,11 @@
 - Tasks that finish before another request keep the choice for the next user
   turn. Existing subagents keep their own model. Native Pi, remote Host-owned
   sessions and headless runtimes retain their current capabilities.
+- Reply typography now reaches the surface it belongs to: Reply text size
+  resizes the AI reply, the code blocks inside it, and the prompt bubble, while
+  Interface text size moves only the interface, and the reply and code font
+  pickers style their own text instead of inheriting the interface stack.
+  Settings that were already stored read back unchanged.
 
 Stable release notes shown in the app remain in
 `packages/shared/src/changelog-*.ts`; this unreleased entry does not change the
