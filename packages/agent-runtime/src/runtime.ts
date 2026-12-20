@@ -203,7 +203,8 @@ import {
   estimateTokens,
 } from "./pi-runtime-estimates.js";
 import { convertToLlm } from "./pi-runtime-messages.js";
-import { preparePluginModelContext, type ReadPluginModelContext } from "./plugin-model-context.js";
+import { contextAnchor, preparePluginModelContext, readAuthorizedContext, type ReadPluginModelContext } from "./plugin-model-context.js";
+import { hasOpaqueCachePrefixHooks, SessionInstructions } from "./extensions/session-instructions.js";
 import type {
   CompactionEntry,
   CompactionPreparation,
@@ -220,6 +221,7 @@ import {
   rebuildSystemTranscript,
   replaceSystemPrompt,
   systemPromptContent,
+  usesTranscriptSystemMessages,
 } from "./system-transcript.js";
 import {
   dedupeToolCallMessages,
@@ -1714,6 +1716,7 @@ export class DesktopAgentRuntime {
   private pluginSkills: PluginSkillDef[];
   private trustedExtensionSpecs: TrustedExtensionSpec[];
   private extensionRunner?: TrustedExtensionRunner;
+  private readonly sessionInstructions = new SessionInstructions();
   private trustedExtensionLoad?: Promise<void>;
   private extensionSessionName?: string;
   private extensionTurnIndex = 0;
@@ -2194,9 +2197,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           maxTokens: clampOutputToContext(m, requestContext, hookedOptions.maxTokens),
         };
         const usageTurnId = this.turnId;
-        const readPluginContext = opts.readPluginModelContext;
+        const readPluginContext = usageTurnId && this.activeTurnSettlements.has(usageTurnId) ? opts.readPluginModelContext : undefined;
+        const instructionOwners = this.sessionInstructions.owners;
         const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext,
-          pluginContextCanChange = readPluginContext !== undefined) => {
+          pluginContextCanChange = readPluginContext !== undefined, lease?: string) => {
           if (estimateOutputCapInputTokens(input, m) >= contextBudgetLimitsFor(m).hardLimit) {
             this.rejectModelPreparation(
               binding,
@@ -2231,13 +2235,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           const idleEligible = this.idleCacheWarming.isForeground;
           if (this.coordinator.usesCheckpoints && usageTurnId && usageTurnId === this.cacheWarmingTurnId &&
               (idleEligible || this.cacheWarmingEnabled) &&
-              input === requestContext && !m.webSearch && !copilotHeaders && m.provider !== "github-copilot") {
+              (input === requestContext || (lease && !pluginContextCanChange)) && !m.webSearch && !copilotHeaders && m.provider !== "github-copilot") {
             const model = thinkingLevel === "omit" ? omitThinkingModel(m) : m;
             const omitThinking = thinkingLevel === "omit";
             const messageCount = this.agent.state.messages.length;
-            const prefix = !pluginContextCanChange && !this.hasOpaqueCachePrefixHooks()
+            const prefix = !pluginContextCanChange && !hasOpaqueCachePrefixHooks(this.extensionRunner)
               ? this.cacheWarmingPrefix(messageCount) : undefined;
-            const canResume = () => prefix !== undefined && !this.hasOpaqueCachePrefixHooks() &&
+            const canResume = () => prefix !== undefined && !hasOpaqueCachePrefixHooks(this.extensionRunner) &&
               prefix === this.cacheWarmingPrefix(messageCount);
             const foregroundRevision = this.idleCacheWarming.foregroundRevision;
             const replayOptions = {
@@ -2262,6 +2266,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                   provider.authKind !== "none" && provider.modelConfig?.nativeCost !== undefined &&
                   /^(?:https:\/\/api\.anthropic\.com|https:\/\/api\.openai\.com)(?:\/v1)?\/?$/.test(model.baseUrl),
                 refresh: async (signal, deadline, checkPrefix) => {
+                  if (lease || instructionOwners.length) await readAuthorizedContext(readPluginContext, { sessionId: this.sessionId,
+                    turnId: usageTurnId, modelKey: `${provider.id}/${m.id}`, verifyLease: lease ?? "", instructionOwners }, signal);
                   if (checkPrefix) {
                     if (!await this.cacheWarmingInstructionSourcesMatch() || !canResume()) {
                       throw new Error("Cache warming prefix changed");
@@ -2287,20 +2293,20 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           m,
           requestContext,
           attemptOptions,
-          readPluginContext && usageTurnId && this.activeTurnSettlements.has(usageTurnId)
+          readPluginContext || instructionOwners.length
             ? async (retryOptions) => {
                 const signal = retryOptions.signal;
-                const pluginContext = await readPluginContext({
-                  sessionId: this.sessionId, turnId: usageTurnId,
+                const pluginContext = await readAuthorizedContext(readPluginContext, {
+                  sessionId: this.sessionId, turnId: usageTurnId ?? "", instructionOwners,
                   modelKey: `${provider.id}/${m.id}`,
-                }, signal).catch(() => undefined);
-                signal?.throwIfAborted();
+                  window: this.activeCompaction?.id ?? "", anchor: contextAnchor(requestContext.messages),
+                }, signal);
                 let input = requestContext;
                 if (this.turnId === usageTurnId && !this.runCancelled) {
-                  try { input = preparePluginModelContext(m, requestContext, pluginContext?.contributions); }
+                  try { input = preparePluginModelContext(m, requestContext, pluginContext?.contributions, pluginContext?.references); }
                   catch (error) { this.rejectModelPreparation(binding, error, signal); }
                 }
-                return openAttempt(retryOptions, input, pluginContext?.hasProviders !== false);
+                return openAttempt(retryOptions, input, pluginContext?.hasProviders !== false, pluginContext?.lease);
               }
             : openAttempt,
           {
@@ -2480,28 +2486,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return this.mode;
   }
 
-  private agentUsesTranscriptSystemMessages(): boolean {
-    let current: object | null = this.agent.state as unknown as object;
-    while (current) {
-      const descriptor = Object.getOwnPropertyDescriptor(current, "systemPrompt");
-      if (descriptor) return typeof descriptor.get === "function" && !descriptor.set;
-      current = Object.getPrototypeOf(current) as object | null;
-    }
-    return false;
-  }
-
   private setAgentSystemPrompt(prompt: string): void {
-    if (!this.agentUsesTranscriptSystemMessages()) {
+    if (!usesTranscriptSystemMessages(this.agent.state)) {
       (this.agent.state as unknown as { systemPrompt: string }).systemPrompt = prompt;
       return;
     }
     this.agent.state.messages = prompt === this.composedSystemPrompt
-      ? syncSystemSections(this.agent.state.messages, this.composedSections)
+      ? syncSystemSections(this.agent.state.messages, this.composedSections, this.sessionInstructions.ready)
       : replaceSystemPrompt(this.agent.state.messages, prompt);
   }
 
   private setAgentMessages(messages: AgentMessage[]): void {
-    if (!this.agentUsesTranscriptSystemMessages()) {
+    if (!usesTranscriptSystemMessages(this.agent.state)) {
       this.agent.state.messages = messages;
       return;
     }
@@ -2561,7 +2557,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     throw error;
   }
 
+  private async prepareInstructions(modeChanged = false) {
+    const scope = { sessionId: this.sessionId, projectPath: this.projectPath, window: this.activeCompaction?.id ?? "", mode: this.mode };
+    const cancelled = () => this.runCancelled || this.disposed || scope.mode !== this.mode || scope.window !== (this.activeCompaction?.id ?? "");
+    const changed = await this.sessionInstructions.load(this.extensionRunner, scope, this.agent.state.messages, cancelled);
+    if (cancelled()) throw turnAbortedError("Turn aborted during session instructions");
+    if (modeChanged || changed) this.setAgentSystemPrompt(this.composeSystemPrompt());
+  }
+
   private async prepareUpcomingModelRequest(retention: CompactionRetentionMode, additional: AgentMessage[] = [], signal?: AbortSignal): Promise<void> {
+    if (this.extensionRunner && !this.sessionInstructions.get(this.mode)) await this.prepareInstructions();
     if (!this.coordinator.usesCheckpoints) return;
     const binding = this.modelSwitch.preview(() => this.currentModelBinding());
     const requested = this.pendingModelCompaction;
@@ -2641,7 +2646,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private agentSystemPromptContent(): string {
-    return this.agentUsesTranscriptSystemMessages()
+    return usesTranscriptSystemMessages(this.agent.state)
       ? systemPromptContent(this.agent.state.messages)
       : this.agent.state.systemPrompt;
   }
@@ -2675,13 +2680,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private modelRequestMessages(messages: AgentMessage[]): ReturnType<typeof convertToLlm> {
-    return alignRetainedReasoningIdentity(convertToLlm(messages), this.reasoningReplayIdentity());
-  }
-
-  private hasOpaqueCachePrefixHooks(): boolean {
-    const runner = this.extensionRunner;
-    return runner !== undefined && (runner.hasHandlers("before_agent_start") || runner.hasHandlers("context") ||
-      runner.hasHandlers("before_provider_headers") || runner.hasHandlers("before_provider_request"));
+    return alignRetainedReasoningIdentity(convertToLlm(this.sessionInstructions.project(messages)), this.reasoningReplayIdentity());
   }
 
   private composeSystemPrompt(): string {
@@ -2694,10 +2693,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         [TOOL_ACTIVATION_SECTION]: toolActivationSection(this.declarationPolicy.key, this.activeDeferredToolNames),
       } : {}),
       ...pluginSkillsPromptSections(this.pluginSkills),
-      // The resumable-delegation list deliberately stays out: it changes on
-      // every settlement, and a system-prompt change rewrites the request
-      // prefix provider prompt caches key on (ADR 0337). `TaskList` carries it
-      // instead, so the parent pays for it only when it reads it.
       context: composeModeSystemPrompt(this.mode, [
         ...(this.customSystemPrompt?.append ? [this.customSystemPrompt.append] : []),
         ...(optional ? [optional] : []),
@@ -2707,6 +2702,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           `Your scratch directory for this session is \`${formatScratchDirForShell(this.commandShell, this.scratchDir)}\` (in Bash: ${shellScratchVariable(this.commandShell)}).`,
         ] : []),
       ].join("\n\n"), this.modeState.instructions()),
+      ...this.sessionInstructions.get(this.mode),
     };
     const composed = Object.values(this.composedSections).filter(Boolean).join("\n\n");
     this.composedSystemPrompt = composed;
@@ -7398,9 +7394,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       if (compacted) this.projectInstructionUpdates.reset(this.projectInstructions);
       // A run stage re-reads its `on.compaction` context into the prompt of
       // the new window (ADR mode-definitions).
-      if (compacted && await this.modeState.afterCompaction(this.modeArtifactReader())) {
-        this.setAgentSystemPrompt(this.composeSystemPrompt());
-      }
+      if (compacted) await this.prepareInstructions(await this.modeState.afterCompaction(this.modeArtifactReader()));
       if (runner) {
         void runner.emit(compacted ? "session_compact" : "session_compact_failed", {
           type: compacted ? "session_compact" : "session_compact_failed",
@@ -9143,7 +9137,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.resetDeferredToolsForPrompt();
       if (selectedTools.length) this.activateDeferredTools(selectedTools);
       this.setAgentTools();
-      if (modePromptChanged) this.setAgentSystemPrompt(this.composeSystemPrompt());
+      await this.prepareInstructions(modePromptChanged);
       const completion = typeof input === "string" ? undefined : input.backgroundCompletion;
       const completionEntries = completion ? this.historyToEntries([completion]) : [];
       if (typeof modelInput !== "string" && modelInput.attachments?.some(attachment => attachment.lineRange !== undefined)) {

@@ -217,6 +217,7 @@ export type PluginManifest = {
     composerTransforms?: PluginComposerTransformContrib[];
     /** Opt into the process-only `onModelContext` hook (`agent.modelContext`). */
     modelContext?: true;
+    sessionContext?: true;
     /** Opt in to a native worker hierarchy; no session data is sent to the plugin. */
     sessionCollaborationSidebar?: true;
     /**
@@ -1494,6 +1495,7 @@ export type PluginHostApi = {
   };
   agent: {
     registerTool: (tool: PluginTool) => Promise<void>;
+    setSessionContext?: (accessKey: string | null) => Promise<void>;
     unregisterTool: (name: string) => Promise<void>;
     complete: (input: PluginCompleteInput) => Promise<PluginCompleteResult>;
   };
@@ -1680,12 +1682,11 @@ export type PluginModule = PluginContextCardHooks & {
   onComposerTransform?: (
     input: PluginComposerTransformInput,
   ) => Promise<string> | string;
-  /** Return optional lower-trust text for one managed session turn. */
-  onModelContext?: (
-    input: PluginModelContextInput,
-    context: { signal: AbortSignal },
-  ) => Promise<PluginModelContextResult | void> | PluginModelContextResult | void;
+  onModelContext?: ContextHook<PluginModelContextInput>;
+  onSessionContext?: ContextHook<PluginModelContextInput & { reason: "initial" | "after_compaction" }>;
 };
+
+type ContextHook<Input> = (input: Input, context: { signal: AbortSignal }) => PluginModelContextResult | void | Promise<PluginModelContextResult | void>;
 
 /** Upper bound on system-wide accelerators one plugin may declare. */
 export const MAX_GLOBAL_SHORTCUTS_PER_PLUGIN = 8;
@@ -1862,14 +1863,13 @@ export function validateManifest(raw: unknown): {
   if (m.contributes?.contextCards?.length && !(Array.isArray(m.permissions) && m.permissions.includes("ui.contextCards"))) {
     return { ok: false, error: "contributes.contextCards requires the ui.contextCards permission" };
   }
-  if (m.contributes?.modelContext !== undefined && m.contributes.modelContext !== true) {
-    return { ok: false, error: "contributes.modelContext must be true" };
-  }
-  if (m.contributes?.modelContext === true && !Array.isArray(m.permissions)) {
-    return { ok: false, error: "contributes.modelContext requires the agent.modelContext permission" };
-  }
-  if (m.contributes?.modelContext === true && !m.permissions?.includes("agent.modelContext")) {
-    return { ok: false, error: "contributes.modelContext requires the agent.modelContext permission" };
+  for (const name of ["modelContext", "sessionContext"] as const) {
+    const value = m.contributes?.[name];
+    if (value === undefined) continue;
+    if (value !== true) return { ok: false, error: `contributes.${name} must be true` };
+    if (!Array.isArray(m.permissions) || !m.permissions.includes("agent.modelContext")) {
+      return { ok: false, error: `contributes.${name} requires the agent.modelContext permission` };
+    }
   }
   if (
     !contributesError &&

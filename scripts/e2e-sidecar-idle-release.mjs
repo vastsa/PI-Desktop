@@ -102,7 +102,13 @@ try {
       }
       if (event.type === "agent_end") turn?.resolve();
     });
-    const params = (sessionId) => ({ sessionId, mode: "agent", provider, thinkingLevel: "high", projectPath: workspace,
+    let trustedExtensions = [];
+    sidecar.setPluginModelContextReader(async ({ instructionOwners, turnId }) => ({
+      contributions: [], hasProviders: false,
+      valid: turns.has(turnId) && instructionOwners.every(owner => trustedExtensions.some(extension =>
+        extension.pluginId === owner.pluginId && extension.pluginRuntimeId === owner.runtimeId)),
+    }));
+    const params = (sessionId) => ({ sessionId, mode: "agent", provider, thinkingLevel: "high", projectPath: workspace, trustedExtensions, pluginModelContextEnabled: true,
       commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true } });
     const start = async (sessionId, id, content) => {
       const { turnId } = await host.call("session.beginTurn", { sessionId });
@@ -174,6 +180,46 @@ try {
         "the rebuilt runtime sends the same history a kept runtime does");
       assert.match(JSON.stringify(releasedSecond[0].messages), /reasoning_content/);
       console.log("PASS: the released session's next turn extends its earlier request, so the prompt cache still applies");
+
+      const entry = join(root, "rules.mjs");
+      const rules = join(root, "rules.txt");
+      const revision = join(root, "revision.txt");
+      await writeFile(revision, "v1");
+      await writeFile(entry, `import { readFileSync } from "node:fs";
+        export default function(pi) {
+          pi.on("session_instructions", () => ({ text: readFileSync(${JSON.stringify(rules)}, "utf8") }),
+            { revision: readFileSync(${JSON.stringify(revision)}, "utf8") });
+        }`);
+      await writeFile(rules, "fixture-original-policy");
+      trustedExtensions = [{ id: entry, entry, root, label: "Rules", source: "plugin", pluginId: "fixture.rules", pluginRuntimeId: "first" }];
+      const session = (await createSession(host, workspace, "Frozen instructions")).id;
+      const [original] = await prompt(session, "rules-1", "Start with rules.");
+      assert.match(JSON.stringify(original.messages), /fixture-original-policy/);
+      await sidecar.call("agent.disposeSession", { sessionId: session });
+      await writeFile(rules, "fixture-edited-policy");
+      trustedExtensions[0].pluginRuntimeId = "restarted";
+      const [restored] = await prompt(session, "rules-2", "Resume with rules.");
+      assertCachePrefix("restored plugin instructions", original, restored);
+      assert.equal(restored.messages.length, original.messages.length + 2, "no spurious instruction deltas on restore");
+      assert.doesNotMatch(JSON.stringify(restored.messages), /fixture-edited-policy/);
+      const other = (await createSession(host, workspace, "New instructions")).id;
+      const [fresh] = await prompt(other, "other-1", "Start fresh.");
+      assert.match(JSON.stringify(fresh.messages), /fixture-edited-policy/);
+      await writeFile(revision, "v2");
+      trustedExtensions[0].pluginRuntimeId = "restarted:2";
+      const [updated] = await prompt(session, "rules-3", "Apply updated rules.");
+      assert.match(JSON.stringify(updated.messages), /fixture-edited-policy/);
+      assert.doesNotMatch(JSON.stringify(updated.messages), /fixture-original-policy/);
+      const [extension] = trustedExtensions;
+      trustedExtensions = [];
+      const [disabled] = await prompt(session, "rules-4", "Continue without rules.");
+      assert.doesNotMatch(JSON.stringify(disabled.messages), /fixture-(original|edited)-policy/);
+      await writeFile(rules, "fixture-reenabled-policy");
+      trustedExtensions = [extension];
+      const [reenabled] = await prompt(session, "rules-5", "Re-enable rules.");
+      assert.match(JSON.stringify(reenabled.messages), /fixture-reenabled-policy/);
+      assert.doesNotMatch(JSON.stringify(reenabled.messages), /fixture-(original|edited)-policy/);
+      console.log("PASS: plugin guidance survives cold restore byte-for-byte, refreshes in a new session and disappears on disable");
     } finally { await sidecar.dispose(); await writes; }
   }, resolveHostBinary(), root, PROTOCOL_VERSION);
 } finally {

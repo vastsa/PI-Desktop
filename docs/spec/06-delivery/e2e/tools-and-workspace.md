@@ -2592,6 +2592,10 @@ are withdrawn with ADR 0165.
   the transcript, and the first request of the new turn extends the last request
   of the earlier turn byte for byte with the same tool declarations, as the kept
   session's does.
+- In a separate session register a trusted instruction source, dispose the
+  runtime, change its backing text and recreate the owner. The next request
+  extends the original prefix without extra instruction deltas. A new session
+  gets the edit; removing the plugin omits both versions on continuation.
 - Automated: `pnpm test:e2e:sidecar-idle-release` with built
   shared/host-runtime/agent-runtime and the candidate Host binary;
   `idle-runtimes.test.ts` covers the TTL, in-flight requests, pins, and release

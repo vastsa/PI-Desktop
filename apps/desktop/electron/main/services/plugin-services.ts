@@ -63,6 +63,7 @@ import { createPluginSessionProjectResolver } from "./plugin-session-project";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
 import { createPluginModelContext } from "../runtime/plugin-model-context";
 import type { Logger } from "../logger";
+import { type ContextResult, sessionContextCache } from "../runtime/frozen-plugin-context";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
 
 import { addFileLinesFromView, type FileManagerComposerContext } from "../file-line-reference";
@@ -524,25 +525,24 @@ export function createPluginServices({
     log: (level, message, data) => logger.app("plugin", level, message, { data }),
   });
   /**
-   * Activation scopes for the loaded plugins, keyed by plugin id.
-   *
    * host-core is the source of truth; this cache exists because scope has to be
    * consulted on every session assembly and every tool dispatch, which are hot
    * paths that must not wait on an RPC round trip. It is refreshed whenever the
    * plugin list is read.
    */
   const pluginScopes = new Map<string, ActivationScope>();
-  /**
-   * Project path per live session, so a tool dispatch can be scope-checked
-   * without asking host-core which project the session belongs to. Two windows
-   * can hold sessions on different projects, so this cannot be a single value.
-   */
+  /** Scope-check dispatch against the invoking session, not the selected window. */
   const sessionProjects = new Map<string, string | null>();
   const modelContext = createPluginModelContext({
     isDispatchable: isTurnDispatchable,
     projectFor: (sessionId) => sessionProjects.get(sessionId),
     inProject: pluginActiveInProject,
+    instructionOwner: (id) => plugins.getLoaded(id),
     providers: (inScope) => plugins.modelContextProviders(inScope),
+    sessionProviders: (inScope) => plugins.modelContextProviders(inScope, "sessionContext"),
+    cache: sessionContextCache(
+      async (input) => getHost()?.call<ContextResult>("plugin.sessionContext", input, 150),
+      (pluginId) => logger.app("plugin", "warn", "plugin.sessionContext.failed", { pluginId })),
     projectId: async (projectPath) => {
       try {
         const result = await getHost()?.call<{ projects: ProjectRecord[] }>("projects.list", undefined, 100);

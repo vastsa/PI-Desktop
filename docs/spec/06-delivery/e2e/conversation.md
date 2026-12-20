@@ -435,11 +435,16 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   bottom with a draft, plugin slot or media in an older row, then with a
   selection spanning the window boundary. Keep a card inside the trailing
   window, and click the jump-to-latest button. Expand again and scroll back
-  to the bottom manually.
+  to the bottom manually. Expand again while reading, hide the pane, reveal
+  it, then return to the bottom. Expand again, return to the bottom, and hide
+  the pane while it is pinned.
 - **Expected:** Keep selected and edited history and retain the expanded rows
   during native motion. Once follow settles without a protected older row,
   mount 60 history entries and the same tail. Keep the card and the complete
-  300-message data set. Earlier rows can be mounted again.
+  300-message data set. Earlier rows can be mounted again. A hidden pane that
+  was reading keeps its mounted history and its revealed reading position; a
+  pane hidden while pinned releases to the 60-entry window without geometry and
+  stays at the live tail when revealed.
 - **Automation:** `pnpm test:e2e:transcript-minimap-jump` in Electron.
 
 ## E2E-IMAGES-provider-save-feedback
@@ -3837,6 +3842,14 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   `node scripts/e2e-transcript-prose-state.mjs` opens a table preview and Mermaid
   source view, moves their prose offscreen and back, and verifies both states
   survive while ordinary prose still recycles.
+  `apps/desktop/test/transcript-content-recycling-user-path.test.mjs` uses the
+  production row and hidden-pane containment: far rows release at their
+  measured height, traversal does not accumulate rendered rows, a selection
+  holds prose until it collapses, a hidden pane changes nothing while a
+  selection collapses or the pane narrows, a width change while hidden does not
+  render released rows once shown, prose added to a skipped long turn
+  is released once the turn is laid out, and 300 composer selection changes
+  read no prose geometry.
   A separate variant includes a 1,600-paragraph final answer. `--manual-smoke` drives the
   manual toolbar through two 100-message pages and reset, sending 24 native
   wheel events in each direction per pending page; directional movement,
