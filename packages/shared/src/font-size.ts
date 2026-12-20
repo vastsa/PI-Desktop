@@ -80,9 +80,14 @@ export function resolveFontScaleUi(settings: {
  * used to render its transcript at that scale; `normalizeSettings` pins the
  * same value into `fontScaleReply` once on read, which keeps the size that
  * installation already showed without re-coupling the two axes.
+ *
+ * `fontScale` and `fontSize` are in the parameter shape only so a whole
+ * settings object can be passed; they are deliberately never read here.
  */
 export function resolveFontScaleReply(settings: {
   fontScaleReply?: unknown;
+  fontScale?: unknown;
+  fontSize?: unknown;
 }): number {
   if (settings.fontScaleReply !== undefined) {
     return normalizeFontScale(settings.fontScaleReply);

@@ -665,7 +665,7 @@ export function useAppShellRuntime() {
     );
   }, [settings?.fontScale, settings?.fontSize]);
 
-  // Reply type scale: the token review scope re-declares the `--text-*` ramp
+  // Reply type scale: the reply token scope re-declares the `--text-*` ramp
   // against this value (styles/tokens.css), so body copy moves without moving
   // chrome, and the interface scale never moves the transcript.
   useEffect(() => {
