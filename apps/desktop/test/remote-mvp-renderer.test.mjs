@@ -215,9 +215,7 @@ test("remote queue refresh attaches through the renderer and shows read-only row
   );
   const html = await fixture.render("chat", { session });
   assert.match(html, /class="composer-queued-prompt-text"[^>]*>Queued message/);
-  const remoteActions = html.match(/<button\b(?=[^>]*composer-queued-prompt-(?:move-up|move-down|send-now|edit|remove))[^>]*>/g) ?? [];
-  assert.equal(remoteActions.length, 5);
-  assert.ok(remoteActions.every((action) => action.includes("hidden=\"\"")));
+  assert.doesNotMatch(html, /composer-queued-prompt-(?:move-up|move-down|send-now|edit|remove)/);
 });
 
 test("a slow remote detail cannot replace a later selected conversation", async () => {

@@ -107,11 +107,6 @@
     color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.composer-queued-prompt-action[hidden],
-.composer-queued-prompt-send-now[hidden] {
-  display: none;
-}
-
 .composer-queued-prompt-action {
   width: 24px;
   height: 24px;
