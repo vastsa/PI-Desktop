@@ -6,23 +6,38 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { McpServerClient, describeMcpContent } from "../electron/main/plugin-mcp.ts";
+import { UserMcpRuntime } from "../electron/main/user-mcp.ts";
 
 /**
  * An MCP server that only speaks the 2024-11-05 HTTP+SSE transport (issue
  * #2528): `GET <url>` opens the event stream and announces a message endpoint;
  * `POST <url>` is not routed, so a streamable-HTTP client gets 405.
  */
-async function startLegacySseServer(t, { postStatus = 405, endpoint = "/messages?session=abc" } = {}) {
+async function startLegacySseServer(t, {
+  postStatus = 405,
+  endpoint = "/messages?session=abc",
+  holdEndpoint = false,
+} = {}) {
   const posts = [];
   const streams = new Set();
+  let announceEndpoint = () => {};
+  let signalStreamOpened = () => {};
+  let signalStreamClosed = () => {};
+  const streamOpened = new Promise((resolve) => { signalStreamOpened = resolve; });
+  const streamClosed = new Promise((resolve) => { signalStreamClosed = resolve; });
   const server = createServer((req, res) => {
     const path = new URL(req.url, "http://localhost").pathname;
     if (path === "/mcp" && req.method === "GET") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-      res.write(`: connected\n\nevent: endpoint\ndata: ${endpoint}\n\n`);
+      res.on("error", () => {});
+      res.write(": connected\n\n");
+      announceEndpoint = () => res.write(`event: endpoint\ndata: ${endpoint}\n\n`);
+      if (!holdEndpoint) announceEndpoint();
       streams.add({ req, res });
+      signalStreamOpened();
       req.on("close", () => {
         for (const entry of streams) if (entry.res === res) streams.delete(entry);
+        signalStreamClosed();
       });
       return;
     }
@@ -58,10 +73,18 @@ async function startLegacySseServer(t, { postStatus = 405, endpoint = "/messages
     () =>
       new Promise((resolve) => {
         for (const entry of streams) entry.res.destroy();
+        server.closeAllConnections();
         server.close(resolve);
       }),
   );
-  return { url: `http://127.0.0.1:${server.address().port}/mcp`, posts, streams };
+  return {
+    url: `http://127.0.0.1:${server.address().port}/mcp`,
+    posts,
+    streams,
+    streamOpened,
+    streamClosed,
+    announceEndpoint,
+  };
 }
 
 function client(url, values = {}) {
@@ -72,6 +95,20 @@ function client(url, values = {}) {
     connectTimeoutMs: 5_000,
     callTimeoutMs: 5_000,
   });
+}
+
+async function settlesWithin(promise, timeoutMs, message) {
+  let timer;
+  try {
+    await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 for (const status of [405, 404, 400]) {
@@ -102,6 +139,104 @@ test("closing a legacy SSE client ends its event stream", async (t) => {
     await new Promise((resolve) => setImmediate(resolve));
   }
   assert.equal(streams.size, 0);
+});
+
+test("closing during the fallback endpoint wait tears the legacy stream down", async (t) => {
+  const { url, posts, streamOpened, streamClosed, announceEndpoint } =
+    await startLegacySseServer(t, { holdEndpoint: true });
+  const mcp = client(url);
+  const connecting = mcp.connect().then(
+    () => "resolved",
+    (error) => `rejected:${error.code ?? error.message}`,
+  );
+  await streamOpened;
+  mcp.close();
+  const outcome = await connecting;
+  assert.equal(outcome, "rejected:UNAVAILABLE");
+  await settlesWithin(
+    streamClosed,
+    200,
+    "the pending legacy stream stayed open until the handshake timeout",
+  );
+  announceEndpoint();
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(posts.length, 0);
+});
+
+test("a 405 whose body settles after close starts no legacy traffic", async (t) => {
+  const methods = [];
+  let releaseCancel = () => {};
+  const cancelSettled = new Promise((resolve) => { releaseCancel = resolve; });
+  const fetchImpl = async (_url, init) => {
+    methods.push(init?.method ?? "GET");
+    return {
+      ok: false,
+      status: 405,
+      body: { cancel: () => cancelSettled },
+    };
+  };
+  const mcp = new McpServerClient({
+    rootPath: mkdtempSync(join(tmpdir(), "pi-mcp-sse-")),
+    server: { id: "legacy", transport: "http", url: "http://127.0.0.1:9/mcp" },
+    values: {},
+    fetchImpl,
+    connectTimeoutMs: 5_000,
+  });
+  t.after(() => mcp.close());
+  const connecting = mcp.connect().then(
+    () => "resolved",
+    (error) => `rejected:${error.code ?? error.message}`,
+  );
+  for (let i = 0; i < 50 && methods.length === 0; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(methods, ["POST"]);
+  mcp.close();
+  const outcome = await connecting;
+  assert.equal(outcome, "rejected:UNAVAILABLE");
+  releaseCancel();
+  for (let i = 0; i < 10; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(methods, ["POST"]);
+});
+
+test("disabling a legacy SSE server before its endpoint arrives leaves no live connection", async (t) => {
+  const { url, posts, streamOpened, streamClosed, announceEndpoint } =
+    await startLegacySseServer(t, { holdEndpoint: true });
+  const runtime = new UserMcpRuntime({
+    createClient: (config) => new McpServerClient(config),
+    connectTimeoutMs: 5_000,
+  });
+  t.after(() => runtime.disposeAll());
+  runtime.setRecords([
+    {
+      id: "legacy",
+      label: "Legacy SSE",
+      transport: "http",
+      url,
+      enabled: true,
+      scope: { mode: "global", projects: [] },
+    },
+  ], "/repo");
+
+  const connecting = runtime.toolsForProject("/repo");
+  await streamOpened;
+  runtime.setRecords([], "/repo");
+  assert.deepEqual(await connecting, []);
+  await settlesWithin(
+    streamClosed,
+    200,
+    "disabling the server left its pending legacy stream open",
+  );
+  announceEndpoint();
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(posts.length, 0);
+  assert.equal(runtime.hasTool("mcp_legacy_echo"), false);
 });
 
 test("a legacy SSE endpoint on another origin is refused", async (t) => {

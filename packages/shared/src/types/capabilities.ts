@@ -102,6 +102,12 @@ export type McpServerStatus = {
   updatedAt: number;
   hasOauth?: boolean;
   authRequired?: boolean;
+  /**
+   * The server stayed above the per-workspace active-server cap, so it was
+   * excluded from that workspace's session. It may still be connected for
+   * another workspace; its configuration is intact.
+   */
+  skippedOverCap?: boolean;
 };
 
 /** A user MCP server plus whatever the runtime knows about its connection. */
