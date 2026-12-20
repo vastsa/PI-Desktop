@@ -1,4 +1,4 @@
-# Bind portable root content to the registered project
+# ADR: Bind portable root content to the registered project
 
 - Status: Proposed (amends ADR 0300; issue #2932)
 - Date: 2026-12-20
