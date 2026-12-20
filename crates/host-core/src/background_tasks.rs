@@ -223,9 +223,12 @@ impl BackgroundTaskRegistry {
     }
 
     pub fn summaries(&self) -> Vec<BackgroundTaskSummary> {
-        let mut list: Vec<BackgroundTaskSummary> = self
-            .tasks
-            .values()
+        let mut tasks: Vec<&BackgroundTask> = self.tasks.values().collect();
+        // Newest starts first, regardless of state. Map iteration and UUIDs
+        // (generated independently of creation order) must not set the bar order.
+        tasks.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        tasks
+            .into_iter()
             .map(|task| {
                 let (state, exit_code) = Self::snapshot(task);
                 BackgroundTaskSummary {
@@ -240,19 +243,7 @@ impl BackgroundTaskRegistry {
                     continuation: self.continuations.get(&task.id).map(|entry| entry.state),
                 }
             })
-            .collect();
-        // Running tasks first, then newest first, so the bar reads naturally.
-        list.sort_by(|a, b| {
-            let rank = |s: &BackgroundTaskSummary| {
-                if s.state == BackgroundTaskState::Running {
-                    0
-                } else {
-                    1
-                }
-            };
-            rank(a).cmp(&rank(b)).then_with(|| b.id.cmp(&a.id))
-        });
-        list
+            .collect()
     }
 }
 
@@ -652,6 +643,61 @@ mod tests {
         crate::sessions::create_session(&st.db, Some("test".into()), None, None, None, None)
             .unwrap()
             .id
+    }
+
+    fn task_with_id(id: &str, started_at: Instant, state: BackgroundTaskState) -> BackgroundTask {
+        let (stop, _) = watch::channel(false);
+        let (settled, _) = watch::channel(None);
+        BackgroundTask {
+            id: id.to_string(),
+            session_id: "session-order".into(),
+            command: format!("echo {id}"),
+            command_shell_id: "bash".into(),
+            kind: BackgroundTaskKind::Daemon,
+            started_at,
+            shared: Arc::new(Mutex::new(TaskShared {
+                state,
+                exit_code: None,
+                stdout: VecDeque::new(),
+                stderr: VecDeque::new(),
+                stdout_bytes: 0,
+                stderr_bytes: 0,
+                stdout_total: 0,
+                stderr_total: 0,
+                truncated: false,
+            })),
+            stop,
+            settled,
+        }
+    }
+
+    #[test]
+    fn summaries_put_the_newest_started_task_first() {
+        let mut registry = BackgroundTaskRegistry::default();
+        let base = Instant::now();
+        // IDs are deliberately opposite to start order: ordering by running
+        // state or by random UUID assignment would put an older row first.
+        let older = task_with_id("zzz-older", base, BackgroundTaskState::Running);
+        let middle = task_with_id(
+            "mmm-middle",
+            base + Duration::from_millis(10),
+            BackgroundTaskState::Exited,
+        );
+        let newer = task_with_id(
+            "aaa-newer",
+            base + Duration::from_millis(20),
+            BackgroundTaskState::Running,
+        );
+        for task in [older, middle, newer] {
+            registry.order.push(task.id.clone());
+            registry.tasks.insert(task.id.clone(), task);
+        }
+        let ids: Vec<String> = registry
+            .summaries()
+            .into_iter()
+            .map(|summary| summary.id)
+            .collect();
+        assert_eq!(ids, ["aaa-newer", "mmm-middle", "zzz-older"]);
     }
 
     #[tokio::test]
