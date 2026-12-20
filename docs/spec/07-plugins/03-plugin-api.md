@@ -852,6 +852,22 @@ session (D333 / D336). Calling this outside a tool execution fails with
 plugin's own tool is stripped from the tail. A compaction summary replaces
 pre-checkpoint history. Combined content is capped at 200k characters.
 
+### Active session directory (workspace `fs.read`)
+
+`await pi.session.getActiveDirectory?.()` returns `{ sessionId, projectPath,
+path }` for the selected local Desktop session. `path` is its absolute scratch
+directory, created on demand only while the session still exists with the
+same project binding. `projectPath` remains null for temporary chats.
+This process API takes no target id. Older hosts omit the method. Refresh on
+`session:activated`; compare the returned identity before using cached state.
+No selection, a native or remote session, stale selection, missing metadata or
+an unsafe directory yields null. A missing workspace read grant or inactive
+plugin is refused. Unexpected I/O or RPC errors reject the call.
+
+Discovery is metadata only: neither `workspace.get()` nor project roots,
+`pi.fs` containment, permissions, or session cleanup change. Do not persist the
+directory as a project or infer another session's path from it.
+
 ### session follow (no extra permission)
 
 The selected session is what the user is looking at, and the host already shows
@@ -1873,6 +1889,29 @@ The model receives a tagged, lower-trust reference text block on the outgoing
 user message only. The system instructions, durable transcript, renderer, and
 subagents are unchanged. The hook does not run for `pi.agent.complete`, native
 Pi sessions, standalone requests, or compaction summaries.
+
+### Frozen session context (`agent.modelContext`)
+
+With `contributes.sessionContext: true` and the grant, a process plugin can
+call `await pi.agent.setSessionContext?.(accessKey)` to register its read
+policy. Use 1–128 ASCII letters, digits, dots, underscores or hyphens. Keep the
+key stable across restarts and ordinary content edits. Pass `null` to stop
+sharing and rotate the key when changing scope or restoring access. Never
+put a credential or memory text in this key. No registration means no reads.
+
+`onSessionContext(input, { signal })` receives the session and turn IDs and
+`reason: "initial" | "after_compaction"`. It returns `{ text }` or no value.
+The same process isolation, 250 ms timeout, eight-provider limit and 4,096
+UTF-8 byte limit apply independently of `onModelContext`. An empty string
+freezes an empty window. Missing, late or failed results are not persisted.
+
+The first accepted snapshot and its user ordinal are saved locally for the
+session, plugin, project, read policy and checkpoint. Subsequent requests,
+including cold restores, replay it as untrusted reference data on the same
+outgoing user message. A new window refreshes the snapshot. The host checks
+eligibility on replay and skips optional data that would exceed model limits.
+It never edits history or sends this hook's result to standalone completions.
+Data already sent to a provider cannot be withdrawn.
 
 ## 6. Panel bridge API
 

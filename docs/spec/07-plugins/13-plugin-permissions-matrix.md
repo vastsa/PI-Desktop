@@ -25,7 +25,7 @@ Provide a permission–capability–risk–default-policy reference table for re
 | `fs.delete.workspace` | high | — | Downgraded on load to `fs.delete` with `own: true` | Legacy name; only the plugin's own output goes without asking |
 | `agent.tool.register` | high | Register an agent tool | Confirm at install | Tool execution is audited separately |
 | `agent.prompt.inject` | high | Activate the catalog and on-demand bodies from `contributes.skills` | Deny by default / strong confirmation | Easily leads to behavior hijacking |
-| `agent.modelContext` | high | `contributes.modelContext: true` and `onModelContext` | Confirm at install | Bounded, lower-trust context data for active managed turns in the plugin's project scope. No transcript, prompt, or draft read; never runs for standalone completion. |
+| `agent.modelContext` | high | `modelContext` + `onModelContext`, or `sessionContext` + `agent.setSessionContext` + `onSessionContext` | Confirm at install | Bounded, lower-trust data for active managed turns in scope. The session variant caches a snapshot locally per context window. No transcript, prompt, or draft read; never runs for standalone completion. |
 | `composer.transform` | medium | `contributes.composerTransforms` and `onComposerTransform` | Confirm at install | Runs only after an explicit Composer action. Receives the draft and optional model key, not session history or separate attachment/file-reference metadata; request and result are capped at 100,000 characters and audited |
 | `composer.suggest` | medium | `pi.composer.suggest` / `pi.composer.clearSuggestion` | Confirm at install | Writes one dismissible line into the placeholder layer of the Composer for the session on screen, only while the draft is empty and only for the turn the plugin names. The user takes it with Tab, drops it with Esc, and typing, sending, a session switch, a new turn, the plugin stopping, a reload or a window close all end it. The plugin never sends it and never reads the draft. Text is folded to one line and cut at 200 characters; the lifetime defaults to 120 s and is capped at 10 minutes. Audited; a place that will not show it answers `{ shown: false, reason }` instead of throwing |
 | `agent.extension` | high | Run `contributes.agentExtensions` modules inside the agent process | Explicit confirmation; local imports and development plugins only in v1.1 | Same access as the agent's own tools; the plugin sandbox does not apply (spec 16) |
@@ -124,6 +124,9 @@ plugin, so it carries three bounds the other modes do not:
 - `ui.view` also covers `pi.ui.revealView`, which shows one of the plugin's own
   work panel views in a session's work panel; following the selected session
   (`pi.session.getActive`, `session:activated`) needs no permission
+- `pi.session.getActiveDirectory()` requires workspace-rooted `fs.read` and
+  activation in the selected local session's project. It reports a path, not
+  an additional `pi.fs` grant. It cannot target a session by id.
 - `agent.tool.register` is required to contribute agentTools
 - When `fs.write` is present, it is recommended to also declare `fs.read`
 - `manifest.fs.<mode>` requires the matching `fs.<mode>` permission; a scope

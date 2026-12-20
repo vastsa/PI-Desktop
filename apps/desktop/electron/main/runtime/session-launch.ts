@@ -1,4 +1,5 @@
 import { runtimeToolDefinitions } from "./tool-binding";
+import { instructionRuntimeId } from "./context-providers";
 import { createSessionModelResolver } from "./session-model-resolution";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -754,14 +755,16 @@ export function createSessionLaunchRuntime({
         trustedExtensions: plugins
           .getAgentExtensions()
           .filter((extension) => pluginActiveInProject(extension.pluginId, projectPath))
-          .map((extension) => ({
-            id: extension.id, entry: extension.entry, pluginId: extension.pluginId,
-            pluginRuntimeId: plugins.getLoaded(extension.pluginId)?.runtimeId,
-            contextStrategies: plugins.getLoaded(extension.pluginId)?.manifest.contributes?.contextStrategies,
-            label: extension.pluginName,
-            source: "plugin" as const,
-            root: extension.root,
-          })),
+          .flatMap((extension) => {
+            const loaded = plugins.getLoaded(extension.pluginId);
+            if (!loaded || loaded.disposing || !loaded.permissions.has("agent.extension")) return [];
+            return [{
+              id: extension.id, entry: extension.entry, pluginId: extension.pluginId,
+              pluginRuntimeId: instructionRuntimeId(loaded),
+              contextStrategies: loaded.manifest.contributes?.contextStrategies,
+              label: extension.pluginName, source: "plugin" as const, root: extension.root,
+            }];
+          }),
         subagents: subagentCatalog.definitions,
         subagentProviders: subagentBindings.providers,
         subagentModelKeys,

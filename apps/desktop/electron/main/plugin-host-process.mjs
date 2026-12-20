@@ -388,6 +388,7 @@ function buildApi() {
       requestDirectory: () => call("fs.requestDirectory"),
     },
     agent: {
+      setSessionContext: async (key) => { await call("agent.setSessionContext", [key]); },
       registerTool: async (tool) => {
         if (!tool || typeof tool.name !== "string" || !tool.name) {
           throw new Error("tool.name is required");
@@ -427,6 +428,7 @@ function buildApi() {
       // The selected session, as the shell shows it. A snapshot is a value: a
       // plugin compares `sessionId` rather than assuming the session still holds.
       getActive: () => call("session.getActive"),
+      getActiveDirectory: () => call("session.getActiveDirectory"),
       getLlmContext: () => call("session.getLlmContext"),
       getAutoTitleContext: (input) => call("session.getAutoTitleContext", [input ?? {}]),
       setAutoTitle: (input) => call("session.setAutoTitle", [input ?? {}]),
@@ -854,8 +856,9 @@ async function handleParentCall(method, payload, invocationId, callId) {
       }
       return answer;
     }
+    case "agent.sessionContext":
     case "agent.modelContext": {
-      const handler = pluginModule?.onModelContext;
+      const handler = method === "agent.sessionContext" ? pluginModule?.onSessionContext : pluginModule?.onModelContext;
       if (typeof handler !== "function") return null;
       const controller = new AbortController();
       parentCallControllers.set(callId, controller);
@@ -868,7 +871,7 @@ async function handleParentCall(method, payload, invocationId, callId) {
         // Reject before crossing IPC; don't copy arbitrary plugin objects.
         const text = answer.text;
         if (typeof text !== "string" || text.length > 4096 || Buffer.byteLength(text, "utf8") > 4096) {
-          throw Object.assign(new Error("onModelContext requires text of at most 4096 UTF-8 bytes"), {
+          throw Object.assign(new Error(`${method} requires text of at most 4096 UTF-8 bytes`), {
             code: "PLUGIN_INVALID_RESULT",
           });
         }

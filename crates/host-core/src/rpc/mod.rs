@@ -21,6 +21,7 @@ mod scheduled_tools;
 mod session_configuration;
 mod session_display;
 mod session_restore;
+mod session_scratch;
 mod session_turn_admission;
 mod todos;
 mod window_corner_rpc;
@@ -874,7 +875,7 @@ fn permission_parent_param(params: &Value) -> Result<Option<String>, JsonRpcErro
 /// already goes through. The stop is a signal only — the supervisor kills and
 /// reaps — so deletion neither blocks on a task settling nor fails with it.
 fn drop_session_side_data(st: &mut AppState, id: &str) {
-    st.model_execution_turns.release_session(id);
+    st.release_session_admissions(id);
     st.background_tasks.stop_session_running(id);
     scratch::retire_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
@@ -2878,9 +2879,9 @@ pub(crate) async fn handle_request(
         "contextStrategy.read"
         | "contextStrategy.validate"
         | "contextStrategy.write"
-        | "contextStrategy.history" => {
-            let st = state.lock().await;
-            context_strategy::handle(&st, method, &params)
+        | "contextStrategy.history"
+        | "plugin.sessionContext" => {
+            context_strategy::dispatch(&mut *state.lock().await, method, &params)
         }
         "session.restoreContext" => {
             let st = state.lock().await;
@@ -3223,15 +3224,9 @@ pub(crate) async fn handle_request(
             .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "messages": messages }))
         }
-        "session.getScratchPath" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+        "session.getScratchPath" | "session.ensureScratchDirectory" => {
             let st = state.lock().await;
-            let path = scratch::session_dir(&st.data_dir, session_id)
-                .ok_or_else(|| rpc_err(1002, "invalid session id", "INVALID_PARAMS"))?;
-            Ok(json!({ "path": path.to_string_lossy() }))
+            session_scratch::resolve(&st, &params, method == "session.ensureScratchDirectory")
         }
 
         "session.import" => {

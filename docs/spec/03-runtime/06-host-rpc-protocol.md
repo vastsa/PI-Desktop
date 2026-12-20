@@ -388,8 +388,14 @@ to later refresh and inference; the vendor picker does not collect them.
   cursors. Ordinary and uncapped reads omit this navigation-only field.
 - `session.delete` — for an isolated session, also removes its worktree and
   branch (discarding unmerged work)
-- `session.getScratchPath` — the session's scratch directory (D114), created
-  on demand
+- `session.getScratchPath({ sessionId })` — resolve the scratch path (D114)
+  without creating it or checking whether the session still exists.
+- `session.ensureScratchDirectory({ sessionId, projectPath })` — internal
+  request for a local session. Require the exact persisted project path or
+  explicit `null` for temporary sessions. Check the binding and lazily create
+  the directory under the session deletion lock. Return `{ path }`, with a
+  null path for missing sessions, stale bindings, remote projects or unsafe
+  directories. Invalid inputs and unexpected I/O failures are RPC errors.
 - `session.usageCost({ sessionId })` — read-only cost rollup of the session's
   `turns.usage_json` ledgers, grouped by `providerId`: `{ sessionId, turnCount,
   requestCount, providers: [{ providerId?, total, pricedRequests,
@@ -554,6 +560,18 @@ to later refresh and inference; the vendor picker does not collect them.
 Plugin-owned session methods are additive to protocol v11 and are called only by
 Electron main after plugin permission and manifest-source checks:
 
+- `plugin.sessionContext` — resolve a [frozen reference](../../adr/frozen-plugin-session-context.md).
+  Main supplies `sessionId`, `turnId`, `projectPath` (nullable), `pluginId`,
+  `key`, `window` (active checkpoint ID or `""`), `lease` (64 hex digits)
+  and `anchor` (the last projected user ordinal, zero-based). Host Core checks
+  the running turn, declared contribution, grant, scope, checkpoint and bounds.
+  A hit returns `{ text, anchor }`; a miss returns `{ permit }`. To publish,
+  repeat the same request with `snapshot: { text, permit }` (up to 4,096 UTF-8
+  bytes). Only the most recent permit for the session and plugin is valid;
+  publication consumes it and returns the saved snapshot. The permit is never
+  stored in the database or sent to a plugin or model. A settled turn, stale window,
+  mismatched request or replay cannot publish. The existing cache format is
+  unchanged. Main omits optional data when this method is unavailable.
 - `plugin.session.import` — import one host-owned session with an idempotency
   key `(pluginId, source, externalId)`; the host generates ids and binds to a
   project only when the caller supplies an existing `projectId` created by
