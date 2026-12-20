@@ -1,4 +1,6 @@
 import type { WebContents } from "electron";
+import { MAX_PICKED_HTML_CHARS, SERIALIZE_PICKED_ELEMENT, serializeAtPoint } from "./browser-element-markup";
+export { MAX_PICKED_HTML_CHARS } from "./browser-element-markup";
 
 /**
  * User-driven element picking on a Browser guest page (#2393).
@@ -13,9 +15,6 @@ import type { WebContents } from "electron";
  * leave this module.
  */
 
-/** Characters of serialized HTML kept for one picked element. */
-export const MAX_PICKED_HTML_CHARS = 100_000;
-const MAX_ATTRIBUTE_CHARS = 2_048;
 const MAX_SELECTOR_CHARS = 2_048;
 // A data: or blob-heavy URL must not dwarf the markup it introduces.
 const MAX_URL_CHARS = 2_048;
@@ -29,7 +28,6 @@ export type PickedElement = {
   frameUrl?: string;
   tagName: string;
   selector: string;
-  /** Accessibility role and name, matching what `browser_snapshot` prints. */
   role?: string;
   name?: string;
   html: string;
@@ -59,91 +57,16 @@ const HIGHLIGHT_CONFIG = {
   marginColor: { r: 246, g: 178, b: 107, a: 0.4 },
 };
 
-/**
- * Runs in the page with `this` bound to the picked node. Strips scripts and
- * inline handlers, redacts credential-shaped input values, caps long
- * attribute values and the total markup, and builds a CSS selector path
- * (`>>>` crosses an open shadow root).
- */
-export const SERIALIZE_PICKED_ELEMENT = `function () {
-  const MAX_HTML = ${MAX_PICKED_HTML_CHARS};
-  const MAX_ATTRIBUTE = ${MAX_ATTRIBUTE_CHARS};
-  const SENSITIVE_AUTOCOMPLETE = /(^|\\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\\s|$)/i;
-  const element = this && this.nodeType === 1 ? this : this && this.parentElement;
-  if (!element) return null;
-  const segment = (node) => {
-    const tag = node.localName;
-    if (node.id) return tag + "#" + CSS.escape(node.id);
-    const parent = node.parentElement;
-    if (!parent) return tag;
-    let index = 0;
-    let count = 0;
-    for (const sibling of parent.children) {
-      if (sibling.localName !== tag) continue;
-      count += 1;
-      if (sibling === node) index = count;
-    }
-    return count > 1 ? tag + ":nth-of-type(" + index + ")" : tag;
-  };
-  const pathWithin = (node) => {
-    const parts = [];
-    for (let current = node; current && parts.length < 12; current = current.parentElement) {
-      parts.unshift(segment(current));
-      if (current.id) break;
-    }
-    return parts.join(" > ");
-  };
-  let selector = pathWithin(element);
-  let root = element.getRootNode();
-  for (let hops = 0; root instanceof ShadowRoot && hops < 4; hops += 1) {
-    selector = pathWithin(root.host) + " >>> " + selector;
-    root = root.host.getRootNode();
-  }
-  const clone = element.cloneNode(true);
-  if (clone.localName === "script") clone.textContent = "";
-  for (const script of clone.querySelectorAll("script")) script.remove();
-  for (const node of [clone, ...clone.querySelectorAll("*")]) {
-    for (const attribute of [...node.attributes]) {
-      try {
-        if (attribute.name.toLowerCase().startsWith("on")) {
-          node.removeAttribute(attribute.name);
-        } else if (attribute.value.length > MAX_ATTRIBUTE) {
-          node.setAttribute(attribute.name, attribute.value.slice(0, MAX_ATTRIBUTE) + "…");
-        }
-      } catch {
-        node.removeAttribute(attribute.name);
-      }
-    }
-    if (node.localName === "input" && node.hasAttribute("value")) {
-      const type = (node.getAttribute("type") || "").toLowerCase();
-      if (type === "password" || type === "hidden" || SENSITIVE_AUTOCOMPLETE.test(node.getAttribute("autocomplete") || "")) {
-        node.setAttribute("value", "[redacted]");
-      }
-    }
-  }
-  const html = clone.outerHTML;
-  const frameUrl = window !== window.top ? document.URL : undefined;
-  return { tagName: element.localName, selector, html: html.slice(0, MAX_HTML), length: html.length, frameUrl };
-}`;
-
-/**
- * Inspect mode reports the node under the pointer, which can be a
- * pseudo-element (a `::before` overlay on a styled button, a `::marker`) or
- * a text node. Both stand for the element they belong to; no element's own
- * name starts with a colon.
- */
-const OWNING_ELEMENT = `function () {
-  let node = this;
-  while (node && (node.nodeType !== 1 || node.localName.charAt(0) === ":")) node = node.parentElement;
-  return node;
-}`;
 
 function errorWithCode(message: string, code: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
 }
 
 function boundedUrl(value: string): string {
-  return value.length > MAX_URL_CHARS ? `${value.slice(0, MAX_URL_CHARS - 1)}…` : value;
+  const url = URL.parse(value);
+  if (!url || !["https:", "http:", "file:"].includes(url.protocol)) return "[redacted]";
+  url.username = url.password = url.search = url.hash = "";
+  return url.href.length > MAX_URL_CHARS ? `${url.href.slice(0, MAX_URL_CHARS - 1)}…` : url.href;
 }
 
 function boundedLabel(value: unknown): string | undefined {
@@ -157,7 +80,6 @@ function boundedLabel(value: unknown): string | undefined {
 export function toPickedElement(
   raw: unknown,
   page: { url: string; title: string },
-  ax: { role?: string; name?: string } = {},
 ): PickedElement | null {
   if (!raw || typeof raw !== "object") return null;
   const record = raw as Record<string, unknown>;
@@ -166,11 +88,11 @@ export function toPickedElement(
   if (typeof selector !== "string" || typeof html !== "string" || !html) return null;
   const kept = html.slice(0, MAX_PICKED_HTML_CHARS);
   const total = typeof length === "number" && Number.isFinite(length) ? length : html.length;
-  const role = boundedLabel(ax.role);
-  const name = boundedLabel(ax.name);
+  const role = boundedLabel(record.role);
+  const name = boundedLabel(record.name);
   return {
     url: boundedUrl(page.url),
-    title: boundedLabel(page.title) ?? "",
+    title: page.title === page.url || /^(https?:|file:|data:|blob:)/i.test(page.title.trimStart()) ? "" : boundedLabel(page.title) ?? "",
     ...(typeof frameUrl === "string" && frameUrl ? { frameUrl: boundedUrl(frameUrl) } : {}),
     tagName: tagName.toLowerCase(),
     selector: selector.slice(0, MAX_SELECTOR_CHARS),
@@ -182,7 +104,7 @@ export function toPickedElement(
 }
 
 function commentSafe(value: string): string {
-  return value.replace(/[\r\n]+/g, " ").replace(/-(?=-)/g, "- ");
+  return value.replace(/[\r\n]+/g, " ").replace(/--(?=!?>)/g, "- -");
 }
 
 /** Text for a picked element: a context header, then its markup. */
@@ -198,9 +120,10 @@ export function formatPickedElement(element: PickedElement): string {
       : []),
   ];
   const truncation = element.truncated
-    ? `\n<!-- Markup truncated to the first ${MAX_PICKED_HTML_CHARS} characters. -->`
+    ? "\n<!-- Markup truncated at the capture limit. -->"
     : "";
-  return `<!-- ${header.join("\n")} -->\n${element.html}${truncation}\n`;
+  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  return `<!-- ${header.join("\n")} -->\n${policy}\n${element.html}${truncation}\n`;
 }
 
 function isDebuggerAttached(wc: WebContents): boolean {
@@ -219,6 +142,9 @@ class InspectSessions {
   /** Attached iframe session → the session that attached it (undefined = page). */
   private readonly frames = new Map<string, string | undefined>();
   private inspecting = false;
+  private readonly starting = new Set<Promise<void>>();
+  private report?: (ready: boolean) => void;
+  private fail?: (error: unknown) => void;
 
   private readonly wc: WebContents;
   private readonly send: ElementPickSend;
@@ -234,16 +160,19 @@ class InspectSessions {
     return !sessionId || this.frames.has(sessionId);
   }
 
-  async start(): Promise<void> {
+  async start(fail: (error: unknown) => void, report?: (ready: boolean) => void): Promise<void> {
+    this.fail = fail;
+    this.report = report;
     this.inspecting = true;
-    await this.inspect(undefined);
+    await this.begin(undefined);
   }
 
   /** Leave inspect mode everywhere; the frames stay attached for reading. */
   async stop(): Promise<void> {
     this.inspecting = false;
+    await Promise.allSettled(this.starting);
     if (!isDebuggerAttached(this.wc)) return;
-    for (const sessionId of [undefined, ...this.frames.keys()]) {
+    await Promise.all([undefined, ...this.frames.keys()].map(async sessionId => {
       try {
         await this.send("Overlay.setInspectMode", { mode: "none", highlightConfig: HIGHLIGHT_CONFIG }, sessionId);
         await this.send("Overlay.disable", undefined, sessionId);
@@ -251,12 +180,12 @@ class InspectSessions {
         // A frame session only refuses once its frame is gone (a navigation
         // tears cross-origin frames down before their detach event arrives),
         // and its inspect mode went with it.
-        if (sessionId) continue;
+        if (sessionId) return;
         // The page is gone, navigating, or its debugger session was
         // recovered; inspect mode does not outlive either. Keep it visible.
         console.warn("Browser element pick cleanup failed", error);
       }
-    }
+    }));
   }
 
   async release(): Promise<void> {
@@ -273,17 +202,32 @@ class InspectSessions {
     // Nested frames first, each through the session that attached it. A
     // refusal means the frame (or the frame holding it) is already gone,
     // which detached its session too.
-    for (const [sessionId, parent] of frames) {
+    await Promise.all(frames.map(async ([sessionId, parent]) => {
       if (!isDebuggerAttached(this.wc)) return;
       await this.send("Target.detachFromTarget", { sessionId }, parent).catch(() => undefined);
+    }));
+  }
+
+  private async begin(sessionId: string | undefined): Promise<void> {
+    if (this.starting.size === 0) this.report?.(false);
+    const pending = this.inspect(sessionId);
+    this.starting.add(pending);
+    try {
+      await pending;
+    } finally {
+      this.starting.delete(pending);
     }
+    if (this.inspecting && !this.starting.size) this.report?.(true);
   }
 
   private async inspect(sessionId: string | undefined): Promise<void> {
     // A frame session starts with its DOM agent off, and Overlay needs it.
     if (sessionId) await this.send("DOM.enable", undefined, sessionId);
+    if (!this.inspecting || !this.owns(sessionId)) return;
     await this.send("Overlay.enable", undefined, sessionId);
+    if (!this.inspecting || !this.owns(sessionId)) return;
     await this.send("Overlay.setInspectMode", { mode: "searchForNode", highlightConfig: HIGHLIGHT_CONFIG }, sessionId);
+    if (!this.inspecting || !this.owns(sessionId)) return;
     await this.send("Target.setAutoAttach", { autoAttach: true, ...AUTO_ATTACH }, sessionId);
   }
 
@@ -306,15 +250,15 @@ class InspectSessions {
     }
     this.frames.set(sessionId, parent);
     if (!this.inspecting) return;
-    this.inspect(sessionId).catch((error: unknown) => {
-      // That frame stays unpickable (it may already be gone); the page and
-      // other frames keep working.
-      console.warn("Browser element pick could not inspect a frame", error);
+    this.begin(sessionId).catch((error: unknown) => {
+      if (this.inspecting && this.owns(sessionId)) this.fail?.(error);
+      else if (this.inspecting && !this.starting.size) this.report?.(true);
     });
   };
 }
 
-type InspectedNode = { backendNodeId: number; sessionId?: string };
+type Point = { x: number; y: number };
+type InspectedNode = { backendNodeId: number; sessionId?: string; point?: Point };
 
 /**
  * Resolve with the backend node the user clicked, or null when the pick ends
@@ -325,16 +269,23 @@ function waitForInspectedNode(
   wc: WebContents,
   signal: AbortSignal,
   sessions: InspectSessions,
+  report?: (ready: boolean) => void,
 ): Promise<InspectedNode | null> {
   return new Promise((resolve, reject) => {
+    let point: Point | undefined;
+    const onMouse = (_event: unknown, input: Electron.MouseInputEvent) => {
+      if (input.type === "mouseDown") point = { x: input.x, y: input.y };
+    };
     let settled = false;
     const finish = (node: InspectedNode | null, error?: unknown) => {
       if (settled) return;
       settled = true;
+      if (node) report?.(false);
       wc.debugger.removeListener("message", onMessage);
       wc.debugger.removeListener("detach", onEnd);
       wc.removeListener("did-start-navigation", onNavigation);
       wc.removeListener("before-input-event", onInput);
+      wc.removeListener("before-mouse-event", onMouse);
       wc.removeListener("destroyed", onEnd);
       signal.removeEventListener("abort", onEnd);
       void sessions.stop().then(() => {
@@ -349,7 +300,7 @@ function waitForInspectedNode(
       if (method === "Overlay.inspectModeCanceled") { finish(null); return; }
       if (method !== "Overlay.inspectNodeRequested") return;
       const id = Number((params as { backendNodeId?: unknown } | null)?.backendNodeId);
-      if (Number.isInteger(id) && id > 0) finish({ backendNodeId: id, ...(sessionId ? { sessionId } : {}) });
+      if (Number.isInteger(id) && id > 0) finish({ backendNodeId: id, sessionId, point: sessionId ? undefined : point });
     };
     const onNavigation = (_event: unknown, _url: string, isInPlace: boolean, isMainFrame: boolean) => {
       if (isMainFrame && !isInPlace) finish(null);
@@ -363,42 +314,44 @@ function waitForInspectedNode(
     wc.debugger.on("detach", onEnd);
     wc.on("did-start-navigation", onNavigation);
     wc.on("before-input-event", onInput);
+    wc.on("before-mouse-event", onMouse);
     wc.once("destroyed", onEnd);
     signal.addEventListener("abort", onEnd, { once: true });
     if (signal.aborted) { finish(null); return; }
-    sessions.start().catch((error: unknown) => finish(null, error));
+    const fail = (error: unknown) => finish(null, error);
+    sessions.start(fail, report).catch(fail);
   });
 }
 
-async function accessibilityOf(
-  objectId: string,
-  send: ElementPickSend,
-): Promise<{ role?: string; name?: string }> {
-  try {
-    const tree = await send("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false }) as {
-      nodes?: Array<{ ignored?: boolean; role?: { value?: unknown }; name?: { value?: unknown } }>;
-    };
-    const node = tree?.nodes?.find((candidate) => !candidate.ignored);
-    return {
-      ...(typeof node?.role?.value === "string" ? { role: node.role.value } : {}),
-      ...(typeof node?.name?.value === "string" ? { name: node.name.value } : {}),
-    };
-  } catch (error) {
-    // Role and name are optional context; the markup alone is still useful.
-    console.warn("Browser element pick accessibility lookup failed", error);
-    return {};
-  }
-}
 
-type CallResult = { result?: { value?: unknown; objectId?: unknown }; exceptionDetails?: unknown };
+type CallResult = { result?: { value?: unknown }; exceptionDetails?: unknown };
 
 /** Read the element the picked node stands for: its role and name, and its markup. */
 async function readElement(
-  backendNodeId: number,
+  { backendNodeId, point }: InspectedNode,
   send: ElementPickSend,
   signal: AbortSignal,
-): Promise<{ raw: unknown; ax: { role?: string; name?: string } } | null> {
-  const resolved = await send("DOM.resolveNode", { backendNodeId, objectGroup: PICK_OBJECT_GROUP }) as {
+): Promise<unknown> {
+  if (!point) {
+    const box = await send("DOM.getBoxModel", { backendNodeId }) as { model?: { border?: number[] } };
+    const quad = box.model?.border;
+    if (!quad || quad.length !== 8) throw errorWithCode("The picked element has no box.", "UNAVAILABLE");
+    point = { x: Math.floor((quad[0] + quad[4]) / 2), y: Math.floor((quad[1] + quad[5]) / 2) };
+  }
+  const hitTest = async () => await send("DOM.getNodeForLocation", point) as { frameId?: string; backendNodeId?: number };
+  const { frameId, backendNodeId: hit } = await hitTest();
+  if (!frameId) throw errorWithCode("The picked frame is unavailable.", "UNAVAILABLE");
+  if (signal.aborted) return null;
+  const world = await send("Page.createIsolatedWorld", { frameId, worldName: "pi-browser-element-pick" }) as { executionContextId?: number };
+  if (!world.executionContextId) throw errorWithCode("No isolated context for the picked element.", "UNAVAILABLE");
+  if (hit === backendNodeId) {
+    const direct = await send("Runtime.evaluate", {
+      contextId: world.executionContextId, expression: serializeAtPoint(point), returnByValue: true, silent: true,
+    }) as CallResult;
+    if (signal.aborted) return null;
+    if (direct.result?.value && (await hitTest()).backendNodeId === backendNodeId) return direct.result.value;
+  }
+  const resolved = await send("DOM.resolveNode", { backendNodeId, executionContextId: world.executionContextId, objectGroup: PICK_OBJECT_GROUP }) as {
     object?: { objectId?: unknown };
   };
   const nodeId = resolved?.object?.objectId;
@@ -407,24 +360,15 @@ async function readElement(
   }
   const unreadable = () => errorWithCode("The selected element could not be read.", "UNAVAILABLE");
   try {
-    // The owner joins the node's object group, so one release frees both.
-    const owner = await send("Runtime.callFunctionOn", {
-      objectId: nodeId,
-      functionDeclaration: OWNING_ELEMENT,
-      silent: true,
-    }) as CallResult;
-    const objectId = owner?.result?.objectId;
-    if (owner?.exceptionDetails || typeof objectId !== "string") throw unreadable();
-    const ax = await accessibilityOf(objectId, send);
     if (signal.aborted) return null;
     const result = await send("Runtime.callFunctionOn", {
-      objectId,
+      objectId: nodeId,
       functionDeclaration: SERIALIZE_PICKED_ELEMENT,
       returnByValue: true,
       silent: true,
     }) as CallResult;
     if (result?.exceptionDetails) throw unreadable();
-    return { raw: result?.result?.value, ax };
+    return result?.result?.value;
   } finally {
     await send("Runtime.releaseObjectGroup", { objectGroup: PICK_OBJECT_GROUP }).catch((error: unknown) => {
       console.warn("Browser element pick release failed", error);
@@ -441,20 +385,22 @@ export async function pickElement(
   wc: WebContents,
   signal: AbortSignal,
   send: ElementPickSend,
+  report?: (ready: boolean) => void,
 ): Promise<ElementPickResult> {
   const sessions = new InspectSessions(wc, send);
+  let picked: PickedElement | null = null;
   try {
-    const node = await waitForInspectedNode(wc, signal, sessions);
+    const node = await waitForInspectedNode(wc, signal, sessions, report);
     if (node === null || signal.aborted || wc.isDestroyed()) return CANCELLED;
     // The node id is only meaningful in the session that reported it.
     const inNodeSession: ElementPickSend = (method, params) => send(method, params, node.sessionId);
     const page = { url: wc.getURL(), title: wc.getTitle() };
-    const read = await readElement(node.backendNodeId, inNodeSession, signal);
-    if (read === null || signal.aborted) return CANCELLED;
-    const element = toPickedElement(read.raw, page, read.ax);
-    if (!element) throw errorWithCode("The selected element could not be read.", "UNAVAILABLE");
-    return { status: "picked", element };
+    const read = await readElement(node, inNodeSession, signal);
+    if (signal.aborted) return CANCELLED;
+    picked = toPickedElement(read, page);
+    if (!picked) throw errorWithCode("The selected element could not be read.", "UNAVAILABLE");
   } finally {
     await sessions.release();
   }
+  return signal.aborted || wc.isDestroyed() ? CANCELLED : { status: "picked", element: picked };
 }

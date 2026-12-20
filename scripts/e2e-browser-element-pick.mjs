@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveElectronBinary } from "./e2e/boot.mjs";
+import { buildComposerFixture } from "./e2e/build-composer-fixture.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Reuse compatible installed dependencies without importing their app source.
@@ -15,6 +16,7 @@ const { build } = require("esbuild");
 const { electronBinary } = resolveElectronBinary(dependencyRoot);
 const artifacts = mkdtempSync(join(tmpdir(), "pi-browser-element-pick-"));
 const main = join(artifacts, "main.cjs");
+await buildComposerFixture(build, root, artifacts);
 await build({
   entryPoints: [join(root, "scripts/e2e/browser-element-pick.ts")],
   outfile: main, bundle: true, platform: "node", format: "cjs", external: ["electron"],

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- In the built-in Browser, choose **Select an element** and click an
+  element to attach its HTML to the current draft. Review or remove the
+  file before sending. Press Escape to cancel selection.
 - Desktop conversations can switch model and thinking level during an active
   task. The saved selection applies at the next normal model request, preserving
   the current stream and its retries, already-started tools and results, and the

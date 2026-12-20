@@ -22,6 +22,9 @@ function fakeGuest(sent) {
   wc.debugger.sendCommand = async (method, params, sessionId) => {
     const detail = params?.mode ? `:${params.mode}` : typeof params?.autoAttach === "boolean" ? `:${params.autoAttach ? "on" : "off"}` : "";
     sent.push(`${method}${detail}${sessionId ? `@${sessionId}` : ""}`);
+    if (method === "DOM.getBoxModel") return { model: { border: [0, 0, 8, 0, 8, 8, 0, 8] } };
+    if (method === "DOM.getNodeForLocation") return { frameId: "root" };
+    if (method === "Page.createIsolatedWorld") return { executionContextId: 42 };
     if (method === "DOM.resolveNode") return { object: { objectId: "node" } };
     if (method === "Runtime.callFunctionOn") {
       if (!params.returnByValue) return { result: { objectId: "element" } };
@@ -30,6 +33,7 @@ function fakeGuest(sent) {
     return {};
   };
   wc.isDestroyed = () => false;
+  wc.isLoadingMainFrame = () => false;
   wc.getURL = () => "https://fixture.invalid/";
   wc.getTitle = () => "Fixture";
   return wc;
@@ -43,6 +47,7 @@ function harness() {
     guests.push(wc);
     const pane = {
       visible: false, disposed: false,
+      isVisible() { return this.visible; },
       setWindow: () => {}, setBounds: () => {},
       setVisible(value) { this.visible = value; },
       getState: () => state,
@@ -83,6 +88,99 @@ function harness() {
   const listening = (wc) => wc.debugger.listenerCount("message") + wc.listenerCount("before-input-event");
   return { host, guests, sent, surface, open, listening };
 }
+
+test("an explicit cancel fences a rapid restart until the old overlay is off", async () => {
+  const { open, host, guests, sent } = harness();
+  await open("A", "one");
+  const cleanup = deferred();
+  const debuggerApi = guests[0].debugger;
+  const send = debuggerApi.sendCommand;
+  debuggerApi.sendCommand = async (method, params, frame) => {
+    const result = await send(method, params, frame);
+    if (params.mode === "none") await cleanup.promise;
+    return result;
+  };
+  const first = host.pickElement();
+  await settled();
+  host.cancelElementPick();
+  const second = host.pickElement();
+  await settled();
+  cleanup.resolve();
+  await first;
+  await settled();
+  assert.equal(sent.at(-1), "Target.setAutoAttach:on");
+  host.cancelElementPick();
+  assert.equal((await second).status, "cancelled");
+  host.dispose();
+});
+
+test("hiding the guest invalidates picks even when the chrome still has bounds", async () => {
+  const { host, open } = harness();
+  await open("A", "one");
+  host.setGuestVisible("pi.browser", false);
+  await assert.rejects(host.pickElement(), { code: "UNAVAILABLE" });
+  host.dispose();
+});
+
+test("an old page remains fenced during cleanup even after a pick in another tab", async () => {
+  const { host, open, guests } = harness();
+  await open("A", "one");
+  const cleanup = deferred();
+  const debuggerApi = guests[0].debugger;
+  const send = debuggerApi.sendCommand;
+  debuggerApi.sendCommand = (method, params, frame) => params.mode === "none" ? cleanup.promise : send(method, params, frame);
+  const previous = host.pickElement();
+  await settled();
+  await open("A", "two");
+  const current = host.pickElement();
+  try {
+    await assert.rejects(host.click("e1", "A", "one"), { code: "UNAVAILABLE" });
+  } finally {
+    cleanup.resolve();
+    host.cancelElementPick();
+    await Promise.all([previous, current]);
+    host.dispose();
+  }
+});
+
+test("picking excludes automation input on its page only, in both directions", async () => {
+  const { open, host } = harness();
+  await open("B", "two");
+  await open("A", "one");
+  const click = host.click("e1", "A", "one");
+  await assert.rejects(host.pickElement(), { code: "UNAVAILABLE" });
+  await click;
+  const pick = host.pickElement();
+  await assert.rejects(host.click("e1", "A", "one"), { code: "UNAVAILABLE" });
+  await assert.rejects(host.cdpCommand("Input.dispatchMouseEvent", {}, "A", "one"), { code: "UNAVAILABLE" });
+  await host.click("e1", "B", "two");
+  host.cancelElementPick();
+  await pick;
+  await host.click("e1", "A", "one");
+  host.dispose();
+});
+
+test("a second click cannot reach page handlers during delivery", async () => {
+  const { open, host, guests } = harness();
+  await open("A", "one");
+  const delivery = deferred();
+  const pick = host.pickElement("A", "one", () => delivery.promise);
+  const clickBlocked = () => {
+    let blocked = false;
+    guests[0].emit("before-mouse-event", { preventDefault() { blocked = true; } }, { type: "mouseDown", x: 1, y: 1 });
+    return blocked;
+  };
+  assert(clickBlocked());
+  await settled();
+  assert(!clickBlocked());
+  guests[0].debugger.emit("message", {}, "Overlay.inspectNodeRequested", { backendNodeId: 3 }, "");
+  await settled();
+  assert(clickBlocked());
+  delivery.resolve();
+  await pick;
+  assert(!clickBlocked());
+  host.dispose();
+});
 
 test("picking reads the element the user clicks on the visible page", async () => {
   const h = harness();
@@ -131,6 +229,7 @@ test("picking needs the visible Browser page", async () => {
 
 test("switching, hiding, or closing the page cancels a pending pick", async (t) => {
   const endings = {
+    "start resolving another URL": (h) => h.host.navigate({ url: "https://fixture.invalid/next" }, "A", "one"),
     "switch session": (h) => h.host.setChromeSession("B", "two"),
     "hide the guest": (h) => h.host.setGuestVisible("pi.browser", false),
     "hide the Browser view": (h) => h.surface(false),

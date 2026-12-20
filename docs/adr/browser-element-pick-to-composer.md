@@ -18,22 +18,29 @@ the page.
 ## Decision
 
 Main owns picking. The chrome asks Main to start Chromium's inspect mode
-(`Overlay`) on the visible page. Main serializes the clicked element and its
-descendants once, removes scripts and event-handler attributes, redacts
-secret input values, and bounds the markup. The markup never passes through
+(`Overlay`) on the visible page. The chrome waits for inspect mode before
+inviting the click. Automated pointer input must not become a user's pick.
+Main serializes the element in an isolated world in its document, with
+bounded traversal and output. It omits active content, redacts credential
+controls and strips URL credentials, queries and fragments. It does not
+capture the computed accessibility tree: a name derived from a different
+control can include its live value. The markup never passes through
 the chrome view. The panel channels are answered only for the bundled
 `pi.browser` chrome view that holds `browser.cdp`. They are not a plugin API.
 
 Clicking the element is the user's choice to reference it, so a completed
 pick adds it to the chat at once, with no second choice or confirmation.
-Main checks that the Browser page still belongs to the session where the
-element was picked, relays `{ sessionId, markup }` to the main window over a
-one-way event, and focuses it; the chrome restores its address bar. The
-Composer of that session stores the markup as a pasted
-`<date>_<time>_<label>.html` file in the session scratch (ADR 0059) and
-inserts its file card at the caret, where the user writes the request. If
-the Composer cannot accept input, it shows an error toast. The card in the
-Composer is the confirmation.
+Main opens a one-use message port to the main window. An eligible Composer
+requests a localized file name. Main uses the existing pasted-file writer
+to save the HTML in that session's scratch directory (ADR 0059). Only after
+checking ownership and cancellation again does Main hand off the file for
+insertion. This grant is the commit point. Before it, cancellation discards
+the temporary file; after it, the Renderer rechecks the intended draft and
+acknowledges insertion or refusal. A reload or destroyed Renderer loses its
+in-memory draft, so unacknowledged files are discarded. A live Renderer
+that misses the acknowledgement deadline can still own a reference, so
+that case follows normal session scratch retention. The card is
+the confirmation; the Browser shows failure if no insertion is confirmed.
 
 ## Consequences
 
@@ -42,8 +49,9 @@ turn. The agent reads the file through normal attachment and tool paths. What
 the user says about the element is ordinary prompt text in the Composer, not
 a structured annotation. This change does not restore the annotations
 removed by ADR 0268. The file reaches the session scratch only after the user
-clicks an element in inspect mode; Escape, navigation, or any other
-cancellation adds nothing. An unwanted card is removed like any other card.
+clicks an element in inspect mode. An unwanted card is removed like any other card.
+This is a reference to page content, not a guarantee that arbitrary text
+in the selected subtree contains no private data. The user reviews it before sending.
 Picking needs no new plugin permission or clipboard grant. A third-party
 plugin gains neither the channels nor Composer access.
 

@@ -44,17 +44,58 @@ function guest({ responses = {}, failOn, gone = new Set() } = {}) {
   return { wc, send, sent, methods, listeners, event };
 }
 
-// Runtime.callFunctionOn first finds the element the node stands for (a
-// remote object), then serializes it by value.
-const reading = (value) => (params) => (params.returnByValue ? { result: { value } } : { result: { objectId: "element-7" } });
+const reading = (value) => ({ result: { value } });
 
 const readable = {
-  "Accessibility.getPartialAXTree": {
-    nodes: [{ ignored: false, role: { value: "button" }, name: { value: "Save\n draft" } }],
-  },
+  "DOM.getBoxModel": { model: { border: [0, 0, 8, 0, 8, 8, 0, 8] } },
+  "DOM.getNodeForLocation": { frameId: "document" },
+  "Page.createIsolatedWorld": { executionContextId: 42 },
   "DOM.resolveNode": { object: { objectId: "node-7" } },
-  "Runtime.callFunctionOn": reading({ tagName: "BUTTON", selector: "main > form > button", html: "<button>Save</button>", length: 21 }),
+  "Runtime.callFunctionOn": reading({ tagName: "BUTTON", selector: "main > form > button", role: "button", name: "Save\n draft", html: "<button>Save</button>", length: 21 }),
 };
+
+test("cancel fences delayed initialization and late results during release", async () => {
+  for (const stage of ["Overlay.enable", "DOM.enable", "Target.setAutoAttach"]) {
+    let release;
+    const barrier = new Promise(resolve => { release = resolve; });
+    const controller = new AbortController();
+    const guestPage = guest({ responses: { ...readable, [stage]: params => params?.autoAttach === true ? {} : barrier } });
+    const pending = pickElement(guestPage.wc, controller.signal, guestPage.send);
+    await settled();
+    if (stage === "DOM.enable") guestPage.event("Target.attachedToTarget", { sessionId: "child", targetInfo: { type: "iframe" } });
+    if (stage === "Target.setAutoAttach") guestPage.event("Overlay.inspectNodeRequested", { backendNodeId: 5 });
+    await settled();
+    controller.abort();
+    const index = guestPage.sent.length;
+    release({});
+    assert.equal((await pending).status, "cancelled");
+    await settled();
+    assert(!guestPage.sent.slice(index).some(call => call.params?.mode === "searchForNode" || call.params?.autoAttach === true), stage);
+    assert.equal(guestPage.listeners(), 0);
+  }
+});
+
+test("metadata strips URL secrets without changing selector hyphens", () => {
+  const element = toPickedElement({ tagName: "div", selector: "div#save--primary", html: "<div></div>", frameUrl: "https://frame.invalid/?token=frame-example" },
+    { url: "https://user:example@fixture.invalid/path?access_token=page-example#fragment-example", title: "Fixture" });
+  const file = formatPickedElement(element);
+  assert.doesNotMatch(file, /example|user:/);
+  assert.match(file, /Selector: div#save--primary/);
+  const url = "https://fixture.invalid/path?token=title-secret";
+  assert.doesNotMatch(formatPickedElement(toPickedElement(element, { url, title: url })), /title-secret/);
+});
+
+test("a stable direct hit needs no unbounded remote node descriptions", async () => {
+  const button = { tagName: "button", selector: "button", html: "<button>Pick</button>" };
+  const page = guest({ responses: {
+    ...readable, "DOM.getNodeForLocation": { frameId: "root", backendNodeId: 7 }, "Runtime.evaluate": reading(button),
+  } });
+  const pending = pickElement(page.wc, new AbortController().signal, page.send);
+  await settled();
+  page.event("Overlay.inspectNodeRequested", { backendNodeId: 7 });
+  assert.equal((await pending).element.html, button.html);
+  assert(!page.methods().includes("DOM.resolveNode"));
+});
 
 test("a click in inspect mode returns the element after leaving inspect mode", async () => {
   const g = guest({ responses: readable });
@@ -71,17 +112,12 @@ test("a click in inspect mode returns the element after leaving inspect mode", a
       html: "<button>Save</button>", truncated: false,
     },
   });
-  assert.deepEqual(g.methods(), [
-    "Overlay.enable", "Overlay.setInspectMode:searchForNode", "Target.setAutoAttach:on",
-    "Overlay.setInspectMode:none", "Overlay.disable",
-    "DOM.resolveNode", "Runtime.callFunctionOn", "Accessibility.getPartialAXTree", "Runtime.callFunctionOn",
-    "Runtime.releaseObjectGroup", "Target.setAutoAttach:off",
-  ], "inspect mode must be off before the page is read, the remote objects released, and frames let go");
-  const [owner, read] = g.sent.filter((call) => call.method === "Runtime.callFunctionOn").map((call) => call.params);
-  assert.equal(owner.objectId, "node-7", "the reported node is resolved to the element it stands for");
-  assert.notEqual(owner.returnByValue, true);
-  assert.deepEqual(g.sent.find((call) => call.method === "Accessibility.getPartialAXTree").params, { objectId: "element-7", fetchRelatives: false });
-  assert.equal(read.objectId, "element-7", "that element is what gets serialized");
+  assert(g.methods().indexOf("Overlay.disable") < g.methods().indexOf("DOM.resolveNode"));
+  assert.deepEqual(g.methods().slice(-2), ["Runtime.releaseObjectGroup", "Target.setAutoAttach:off"]);
+  assert(!g.methods().includes("Page.getFrameTree") && !g.methods().includes("Accessibility.getPartialAXTree"));
+  const read = g.sent.find(call => call.method === "Runtime.callFunctionOn").params;
+  assert.equal(g.sent.find(call => call.method === "Page.createIsolatedWorld").params.frameId, "document");
+  assert.equal(read.objectId, "node-7", "resolve the owner inside the isolated world, not as another remote object");
   assert.equal(read.returnByValue, true);
   assert.equal(g.listeners(), 0, "a finished pick must not leave listeners on the guest");
 });
@@ -156,7 +192,7 @@ test("cross-origin frames are inspected in their own sessions and the element is
   const g = guest({
     responses: {
       ...readable,
-      "Runtime.callFunctionOn": reading({ tagName: "button", selector: "button#inner", html: "<button>Inner</button>", frameUrl: "https://ads.invalid/frame" }),
+      "Runtime.callFunctionOn": reading({ tagName: "button", role: "button", selector: "button#inner", html: "<button>Inner</button>", frameUrl: "https://ads.invalid/frame" }),
     },
   });
   const pending = pickElement(g.wc, new AbortController().signal, g.send);
@@ -181,13 +217,10 @@ test("cross-origin frames are inspected in their own sessions and the element is
   assert.equal(result.element.frameUrl, "https://ads.invalid/frame");
   assert.equal(result.element.selector, "button#inner");
   assert.match(formatPickedElement(result.element), /\nTitle: Fixture form\nFrame: https:\/\/ads\.invalid\/frame\nSelector: button#inner\n/);
-  assert.deepEqual(g.methods().slice(12), [
-    "Overlay.setInspectMode:none", "Overlay.disable",
-    "Overlay.setInspectMode:none@f1", "Overlay.disable@f1",
-    "Overlay.setInspectMode:none@f2", "Overlay.disable@f2",
-    "DOM.resolveNode@f2", "Runtime.callFunctionOn@f2", "Accessibility.getPartialAXTree@f2", "Runtime.callFunctionOn@f2",
-    "Runtime.releaseObjectGroup@f2", "Target.setAutoAttach:off", "Target.detachFromTarget@f1", "Target.detachFromTarget",
-  ], "inspect mode ends everywhere, the node is read in its own session, then nested frames detach first");
+  for (const suffix of ["", "@f1", "@f2"]) assert(g.methods().includes(`Overlay.disable${suffix}`));
+  for (const method of ["DOM.getNodeForLocation", "Page.createIsolatedWorld", "DOM.resolveNode", "Runtime.releaseObjectGroup"]) {
+    assert(g.methods().includes(`${method}@f2`));
+  }
   assert.deepEqual(g.sent.slice(-2).map((call) => call.params.sessionId), ["f2", "f1"]);
   assert.equal(g.listeners(), 0);
   assert.equal(warnings.mock.callCount(), 0);
@@ -223,7 +256,7 @@ test("a navigation that tears a frame down ends the pick without cleanup noise",
   g.wc.emit("did-start-navigation", {}, "https://fixture.invalid/next", false, true);
   assert.deepEqual(await pending, { status: "cancelled" });
   assert.deepEqual(g.methods().slice(-5), [
-    "Overlay.setInspectMode:none", "Overlay.disable", "Overlay.setInspectMode:none@f1",
+    "Overlay.setInspectMode:none", "Overlay.setInspectMode:none@f1", "Overlay.disable",
     "Target.setAutoAttach:off", "Target.detachFromTarget",
   ], "the page leaves inspect mode and the gone frame is still let go");
   assert.equal(warnings.mock.callCount(), 0, "a gone frame is expected, not a failure");
@@ -243,38 +276,43 @@ test("page-provided element data is validated and its header cannot break out of
 
   const text = formatPickedElement({ ...element, html: "<div>ok</div>" });
   const header = text.slice(0, text.indexOf("-->") + 3);
-  assert.match(header, /^<!-- Picked element\nURL: https:\/\/fixture\.invalid\/\?q=- ->/);
+  assert.match(header, /^<!-- Picked element\nURL: https:\/\/fixture\.invalid\/\n/);
   assert.match(header, /Title: A - -!> title second line\nSelector: body > div -->$/);
-  assert.match(text, /<div>ok<\/div>\n<!-- Markup truncated to the first 100000 characters\. -->\n$/);
+  assert.match(text, /<div>ok<\/div>\n<!-- Markup truncated at the capture limit\. -->\n$/);
 });
 
 test("page URL and title are bounded", () => {
   const page = { url: `data:text/html,${"a".repeat(5_000)}`, title: `  ${"T".repeat(300)}\n` };
   const element = toPickedElement({ tagName: "p", selector: "p", html: "<p>x</p>", frameUrl: 42 }, page);
   assert.equal(element.frameUrl, undefined, "a non-string frame URL is dropped");
-  assert.equal(toPickedElement({ tagName: "p", selector: "p", html: "<p>x</p>", frameUrl: page.url }, page).frameUrl.length, 2_048);
-  assert.equal(element.url.length, 2_048);
-  assert.ok(element.url.endsWith("…"));
+  assert.equal(toPickedElement({ tagName: "p", selector: "p", html: "<p>x</p>", frameUrl: page.url }, page).frameUrl, "[redacted]");
+  assert.equal(element.url, "[redacted]");
   assert.equal(element.title.length, 200);
 
-  assert.ok(formatPickedElement(element).endsWith("-->\n<p>x</p>\n"));
+  assert.match(formatPickedElement(element), /default-src 'none'.*\n<p>x<\/p>\n$/);
 });
 
-function channelHarness(results, granted = { value: true }) {
+function channelHarness(results, granted = { value: true }, accept = async () => true) {
   const calls = [];
   const published = [];
   const context = { value: { sessionId: "s1", tabId: "t1" } };
   const host = {
-    async pickElement(sessionId, tabId) { calls.push(["pick", sessionId, tabId]); return results.shift(); },
+    async pickElement(sessionId, tabId, deliver) {
+      calls.push(["pick", sessionId, tabId]);
+      const result = await results.shift();
+      if (result.status === "picked") await deliver(result.element, new AbortController().signal);
+      return result;
+    },
     cancelElementPick() { calls.push(["cancel"]); },
     getContext: () => context.value,
   };
   const channels = createBrowserElementPickChannels({
-    host: () => host, canUseBrowser: () => granted.value, publish: (attachment) => published.push(attachment),
+    host: () => host, canUseBrowser: sender => sender === 7 && granted.value,
+    publish: async attachment => { published.push(attachment); return accept(); },
   });
   return {
     calls, published, context,
-    invoke: (channel, payload, pluginId = "pi.browser") => channels.invoke(pluginId, channel, payload),
+    invoke: (channel, payload, pluginId = "pi.browser", sender = 7) => channels.invoke(pluginId, channel, { request: 1, ...payload }, sender),
   };
 }
 
@@ -296,13 +334,12 @@ test("picker channels belong to the Browser chrome; a completed pick goes straig
     "the chrome learns only the outcome, never the page markup");
   assert.deepEqual(h.published, [{ sessionId: "s1", markup: formatPickedElement(pickedButton.element) }]);
 
-  assert.deepEqual(await h.invoke(BROWSER_PICK_ELEMENT_CHANNEL, { sessionId: "s1" }), { status: "cancelled" });
-  assert.deepEqual(h.calls, [["pick", "s1", "t1"], ["pick", undefined, undefined]],
-    "a partial context is ignored like the chrome's other browser calls");
+  await assert.rejects(h.invoke(BROWSER_PICK_ELEMENT_CHANNEL, { sessionId: "s1" }), { code: "UNAVAILABLE" });
+  assert.deepEqual(await h.invoke(BROWSER_PICK_ELEMENT_CHANNEL, h.context.value), { status: "cancelled" });
   assert.equal(h.published.length, 1, "a cancelled pick adds nothing");
 
   assert.deepEqual(await h.invoke(BROWSER_CANCEL_ELEMENT_PICK_CHANNEL, {}), { ok: true });
-  assert.deepEqual(h.calls.at(-1), ["cancel"]);
+  assert.equal(h.calls.length, 2, "stale cancellations do not affect another request");
 });
 
 test("a pick is added only to the conversation that owns the visible page", async () => {
@@ -315,9 +352,26 @@ test("a pick is added only to the conversation that owns the visible page", asyn
   assert.deepEqual(h.published, []);
 
   h.context.value = { sessionId: "s3", tabId: "t3" };
-  assert.deepEqual(await h.invoke(BROWSER_PICK_ELEMENT_CHANNEL, {}), { status: "added" },
-    "without a chrome context the visible page's conversation is used");
-  assert.equal(h.published[0].sessionId, "s3");
+  const stale = h.invoke(BROWSER_PICK_ELEMENT_CHANNEL, h.context.value);
+  h.context.value = { sessionId: "s3", tabId: "other" };
+  await assert.rejects(stale, { code: "UNAVAILABLE" });
+  assert.equal(h.published.length, 0);
+});
+
+test("the visible sender owns cancellation and only a real insertion confirms delivery", async () => {
+  let respond;
+  const pending = new Promise(resolve => { respond = resolve; });
+  const picker = channelHarness([pickedButton], { value: true }, () => pending);
+  const outcome = picker.invoke(BROWSER_PICK_ELEMENT_CHANNEL, picker.context.value);
+  await settled();
+  assert.equal(picker.published.length, 1);
+  await assert.rejects(picker.invoke(BROWSER_CANCEL_ELEMENT_PICK_CHANNEL, {}, "pi.browser", 2), { code: "PERMISSION_DENIED" });
+  await picker.invoke(BROWSER_CANCEL_ELEMENT_PICK_CHANNEL, { request: 2 });
+  assert.equal(picker.calls.length, 1);
+  await picker.invoke(BROWSER_CANCEL_ELEMENT_PICK_CHANNEL, {});
+  assert.deepEqual(picker.calls.at(-1), ["cancel"]);
+  respond(false);
+  await assert.rejects(outcome, { code: "UNAVAILABLE" });
 });
 
 test("picking needs the Browser chrome's browser.cdp grant", async () => {

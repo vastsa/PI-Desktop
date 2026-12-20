@@ -1,18 +1,15 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { app, BrowserWindow, ipcMain } from "electron";
 import type { BrowserElementAttachment } from "@pi-desktop/shared";
 import { createBrowserElementPickChannels } from "../../apps/desktop/electron/main/browser-element-pick-channels";
+import { deliverBrowserElement } from "../../apps/desktop/electron/main/browser-element-delivery";
+import { saveComposerPasteFiles } from "../../apps/desktop/electron/main/composer-paste";
 import { BrowserHost } from "../../apps/desktop/electron/main/browser-host";
 import { BrowserPane } from "../../apps/desktop/electron/main/browser-view";
-
-// E2E-BROWSER-element-pick-adds-reference-to-composer (#2393): the shipped
-// Browser chrome page, the real BrowserHost/BrowserPane guest, and Chromium's
-// own inspect mode. Only the plugin panel bridge is replaced by a minimal
-// preload, and an added element lands in a captured relay instead of a Composer.
 
 const artifactDir = process.env.BROWSER_PICK_ARTIFACT_DIR;
 const repoRoot = process.env.BROWSER_PICK_REPO_ROOT;
@@ -34,7 +31,18 @@ const FIXTURE = `<!doctype html><title>Pick fixture</title>
   <input type="password" name="pass" value="hunter2">
   <input name="otp" autocomplete="one-time-code" value="424242">
   <button type="button" onclick="alert(1)" aria-label="Save draft">Save</button>
-  <script>window.fixtureScript = true;</script>
+  <div hidden>
+    <input name="nodeType"><input name="id">
+    <template><input type="hidden" value="template-secret"></template>
+    <iframe srcdoc="srcdoc-secret"></iframe>
+    <textarea autocomplete="one-time-code">textarea-secret</textarea>
+    <input autocomplete="${"section-a ".repeat(250)}one-time-code" value="long-secret">
+    <save--primary data-src="/download?sig=data-secret" style="background:url(/image?sig=style-secret)"></save--primary>
+  </div>
+  <script>
+    window.fixtureScript = true;
+    Object.defineProperty(HTMLFormElement.prototype, "outerHTML", { get() { return "override-secret"; } });
+  </script>
 </form><ul id="items"><li>One</li><li>Two</li></ul>
 <a id="cta" href="/download" onclick="window.ctaClicks = (window.ctaClicks || 0) + 1">Download</a>
 <iframe id="ad" title="Partner" src="__FRAME__"></iframe></main>`;
@@ -78,10 +86,24 @@ async function probe() {
   assert(address && typeof address !== "string");
   const origin = `http://127.0.0.1:${address.port}`;
   const frameUrl = `http://localhost:${address.port}/frame`;
+  const sibling = createServer((_request, response) => response.end(FRAME));
+  sibling.listen(0, "127.0.0.1");
+  await once(sibling, "listening");
+  const siblingAddress = sibling.address();
+  assert(siblingAddress && typeof siblingAddress !== "string");
+  const siblingUrl = `http://127.0.0.1:${siblingAddress.port}/frame`;
 
   const preload = join(artifactDir, "bridge-preload.cjs");
   writeFileSync(preload, PRELOAD);
   const window = new BrowserWindow({ width: 900, height: 640, show: true, webPreferences: { preload } });
+  const composer = new BrowserWindow({ show: false, webPreferences: {
+    preload: join(repoRoot, "apps/desktop/out/preload/index.cjs"), backgroundThrottling: false,
+  } });
+  const renderer = (script: string) => composer.webContents.executeJavaScript(script);
+  const composerPage = join(artifactDir, "composer.html");
+  writeFileSync(composerPage, '<!doctype html><body><script src="renderer.js"></script>');
+  const deliver = (attachment: BrowserElementAttachment, signal = new AbortController().signal, current = () => true) =>
+    deliverBrowserElement(composer, attachment, signal, artifactDir, current);
   const panes: BrowserPane[] = [];
   const host = new BrowserHost({
     createPane: (onState, onOpenUrl) => {
@@ -96,10 +118,16 @@ async function probe() {
   });
   const sent: BrowserElementAttachment[] = [];
   const picks = createBrowserElementPickChannels({
-    host: () => host, canUseBrowser: () => true, publish: (attachment) => { sent.push(attachment); },
+    host: () => host, canUseBrowser: sender => sender === window.webContents.id,
+    report: (request, ready) => window.webContents.send("e2e-bridge-event:browser:pickReady", { request, ready }),
+    publish: async (attachment, signal, current) => {
+      if (!await deliver(attachment, signal, current)) return false;
+      sent.push(attachment);
+      return true;
+    },
   });
   ipcMain.handle("e2e-bridge", async (_event, channel: string, payload: Record<string, unknown> | undefined) => {
-    const handled = picks.invoke("pi.browser", channel, payload);
+    const handled = picks.invoke("pi.browser", channel, payload, _event.sender.id);
     if (handled) return handled;
     switch (channel) {
       case "app.getAppearance": return { base: "light", locale: "en" };
@@ -111,6 +139,12 @@ async function probe() {
   });
 
   try {
+    await composer.loadFile(composerPage);
+    const sample = { sessionId: "element-pick", markup: "<p>test</p>" };
+    assert.equal(await deliver(sample), false);
+    await renderer("mountPickComposer('element-pick')");
+    assert.equal(await deliver({ ...sample, sessionId: "other" }), false);
+    stage("composer-ready");
     await window.loadFile(join(repoRoot, "apps/desktop/resources/plugins/pi.browser/views/browser.html"));
     const [width, height] = window.getContentSize();
     host.setWindow(window);
@@ -141,9 +175,10 @@ async function probe() {
     };
     const startPick = async () => {
       const before = inspect.length;
+      await waitFor("the page to accept picks", pickUi, ui => !ui.pickDisabled && ui.barHidden);
       await chrome("document.getElementById('pick').click()");
       await waitFor("inspect mode", async () => inspect.slice(before), (modes) => modes.includes("searchForNode"));
-      const ui = await pickUi();
+      const ui = await waitFor("picker ready", pickUi, state => state.status.startsWith("Click an element"));
       assert.equal(ui.barHidden, false);
       assert.equal(ui.status, "Click an element on the page · Esc to cancel");
       return before;
@@ -157,6 +192,8 @@ async function probe() {
     //    adds it to the chat and gives the address bar back.
     await startPick();
     const x = 40 + 420, y = 40 + 230;
+    await assert.rejects(host.click("1", "element-pick", "page"), { code: "UNAVAILABLE" });
+    await assert.rejects(host.cdpCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, "element-pick", "page"), { code: "UNAVAILABLE" });
     wc.sendInputEvent({ type: "mouseMove", x, y });
     wc.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
     wc.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
@@ -170,10 +207,15 @@ async function probe() {
     assert.match(text, /<form id="target">/, "the element and its descendants are added");
     assert.match(text, /name="user" value="alice"/);
     assert.match(text, /<button type="button" aria-label="Save draft">Save<\/button>/);
-    for (const forbidden of ["onsubmit", "onclick", "<script", "fixtureScript", "hunter2", "424242"]) {
+    for (const forbidden of ["onsubmit", "onclick", "<script", "fixtureScript", "hunter2", "424242", "-secret"]) {
       assert(!text.includes(forbidden), `picked markup must not contain ${forbidden}`);
     }
-    assert.equal(text.match(/\[redacted\]/g)?.length, 2, "password and one-time-code values are redacted");
+    assert.equal(text.match(/\[redacted\]/g)?.length, 4, "password and one-time-code values are redacted");
+    const [saved] = await renderer("pickComposerFiles()");
+    assert.equal(readFileSync(saved, "utf8"), text);
+    const prompt = await renderer("submitPickComposer()");
+    assert(prompt.startsWith("Check ") && prompt.includes(saved) && prompt.endsWith("this"), "submit preserves caret placement and path");
+    assert(!prompt.includes("<form"));
     stage("picked-form");
 
     // 1b. Pick the list the same way.
@@ -203,7 +245,7 @@ async function probe() {
     await waitFor("the address bar to return after the frame", pickUi, (ui) => ui.barHidden);
     const framed = sent[2].markup;
     assert.match(framed, new RegExp(`^<!-- Picked element\\nURL: ${origin}/\\nTitle: Pick fixture\\nFrame: ${frameUrl}\\nSelector: button#inner\\nAccessibility: button "Inner" -->\\n`));
-    assert.match(framed, /<button id="inner" style="[^"]*">Inner<\/button>/);
+    assert.match(framed, /<button id="inner">Inner<\/button>/);
     assert(!framed.includes("onclick"), "frame markup is sanitized the same way");
     assert.equal(await frame.executeJavaScript("window.clicks || 0"), 0, "the pick click never reaches the frame's own handler");
     stage("picked-frame");
@@ -224,6 +266,46 @@ async function probe() {
     assert.equal(await wc.executeJavaScript("window.ctaClicks || 0"), 0);
     stage("picked-pseudo-element");
 
+    const pickAt = async (x: number, y: number) => {
+      const index = sent.length;
+      await startPick();
+      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+        await wc.debugger.sendCommand("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+      }
+      await waitFor("fixture selection", pickUi, ui => ui.barHidden || ui.status.startsWith("Could not"));
+      assert(sent[index], "the selected node must reach the Composer");
+      return sent[index].markup;
+    };
+    await wc.executeJavaScript(`new Promise(resolve => {
+      const frame = document.querySelector('#ad');
+      frame.onload = () => resolve(true);
+      frame.src = ${JSON.stringify(siblingUrl + "?sig=frame-secret")};
+    })`);
+    const localFrame = wc.mainFrame.framesInSubtree.find(candidate => candidate.url.startsWith(siblingUrl));
+    assert.equal(localFrame?.osProcessId, wc.mainFrame.osProcessId);
+    const localPick = await pickAt(inner.x, inner.y);
+    assert(localPick.includes(`Frame: ${siblingUrl}\nSelector: button#inner`));
+    assert(!localPick.includes("frame-secret"));
+    await wc.executeJavaScript(`(() => {
+      document.body.innerHTML = '<button style="width:200px;height:80px" aria-labelledby="code">Confirm</button>' +
+        '<input id="code" autocomplete="one-time-code">' +
+        '<select style="display:block;width:200px;font-size:20px" size="3" autocomplete="cc-number"><option value="card-secret">card-secret</option></select>' +
+        '<div id="large" style="position:absolute;top:240px;left:0;width:200px;height:100px"><div hidden></div></div>';
+      document.querySelector('#code').value = '913742';
+      document.querySelector('button').className = 'z'.repeat(1024 * 1024);
+      document.querySelector('#large div').innerHTML = '<span>bounded</span>'.repeat(50000);
+    })()`);
+    const confirm = await pickAt(50, 40);
+    assert.doesNotMatch(confirm, /913742/);
+    assert(confirm.length < 3000 && confirm.includes("Confirm"));
+    const option = await pickAt(50, 94);
+    assert.match(option, /\[redacted\]/);
+    assert.doesNotMatch(option, /card-secret/);
+    const large = await pickAt(50, 270);
+    assert(large.includes("Markup truncated") && large.length < 101000);
+    stage("bounded-and-private");
+    const added = sent.length;
+
     // 2. Escape in the page ends inspect mode without selecting anything.
     let before = await startPick();
     wc.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
@@ -240,14 +322,35 @@ async function probe() {
     await wc.executeJavaScript("location.href = '/next'");
     await assertEnded("navigation", before);
     await waitFor("the next page", async () => wc.getURL(), (url) => url.endsWith("/next"));
-    assert.equal(sent.length, 4, "cancelled picks never add anything to the chat");
+    assert.equal(sent.length, added, "cancelled picks never add anything to the chat");
     stage("cancellations");
+
+    const started = Promise.withResolvers<string>();
+    const release = Promise.withResolvers<void>();
+    const cancellation = new AbortController();
+    const delivery = deliverBrowserElement(composer, sample, cancellation.signal, artifactDir, () => true, async (...args) => {
+      const files = await saveComposerPasteFiles(...args);
+      started.resolve(files[0].path);
+      await release.promise;
+      return files;
+    });
+    const discarded = await started.promise;
+    cancellation.abort();
+    assert.equal(await delivery, false);
+    release.resolve();
+    await waitFor("cancelled write to be removed", async () => existsSync(discarded), exists => !exists);
+    assert.equal(await deliver(sample, undefined, () => false), false);
+    assert.equal((await renderer("pickComposerFiles()")).length, added - 1);
+    composer.destroy();
+    assert.equal(await deliver(sample), false);
 
     console.log(`BROWSER_ELEMENT_PICK ${JSON.stringify({ ok: true, addedCharacters: sent.map((entry) => entry.markup.length) })}`);
   } finally {
+    if (!composer.isDestroyed()) composer.destroy();
     host.dispose();
     window.destroy();
     server.close();
+    sibling.close();
   }
 }
 

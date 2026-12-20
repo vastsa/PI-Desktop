@@ -3,7 +3,8 @@ import type { BrowserAction, BrowserState } from "@pi-desktop/shared";
 import type { BrowserPane } from "./browser-view";
 import { BrowserCdp } from "./browser-cdp";
 import { captureScreenshotWithDeadline, withCdpDeadline } from "./browser-cdp-deadline";
-import { pickElement as runElementPick, type ElementPickResult } from "./browser-element-picker";
+import type { ElementPickResult } from "./browser-element-picker";
+import { BrowserElementPickSession, type AcceptPick } from "./browser-element-pick-session";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -155,7 +156,7 @@ export class BrowserHost {
   private chrome: ChromeSurface | null = null;
   private hole: BrowserRect | null = null;
   private holePluginId: string | null = null;
-  private elementPick: { page: BrowserPage; controller: AbortController; settled: Promise<void> } | null = null;
+  private readonly elementPick = new BrowserElementPickSession();
   private idleSweep: ReturnType<typeof setInterval> | null = null;
 
   constructor(deps: BrowserHostDeps) { this.deps = deps; }
@@ -402,6 +403,7 @@ export class BrowserHost {
   }
 
   private async navigatePage(page: BrowserPage, target: string): Promise<BrowserState | null> {
+    this.elementPick.cancel(page);
     const version = ++page.navigationVersion;
     page.navigating = true;
     page.released = false;
@@ -618,9 +620,9 @@ export class BrowserHost {
   }
 
   async click(uid: string, sessionId?: string, tabId?: string): Promise<void> {
-    return this.withPage(sessionId, tabId, (page) => page.pane.withStableViewport((wc) =>
+    return this.withPage(sessionId, tabId, (page) => this.elementPick.automate(page, () => page.pane.withStableViewport((wc) =>
       withCdpDeadline(page, wc, () => page.cdp.click(wc, uid), "click"),
-    ));
+    )));
   }
   async fill(uid: string, text: string, sessionId?: string, tabId?: string): Promise<void> {
     return this.withPage(sessionId, tabId, (page) => {
@@ -659,7 +661,8 @@ export class BrowserHost {
       if (method === "Page.captureScreenshot") {
         return captureScreenshotWithDeadline(page, (view) => page.cdp.send(view, method, params));
       }
-      return withCdpDeadline(page, wc, () => page.cdp.send(wc, method, params), `cdp ${method}`);
+      const send = () => withCdpDeadline(page, wc, () => page.cdp.send(wc, method, params), `cdp ${method}`);
+      return method.trim().startsWith("Input.") ? this.elementPick.automate(page, send) : send();
     });
   }
 
@@ -668,38 +671,17 @@ export class BrowserHost {
    * at a time; switching or hiding the page, closing the tab, or a new pick
    * cancels it. Only the CDP round trips are bounded, not the user's choice.
    */
-  async pickElement(sessionId?: string, tabId?: string): Promise<ElementPickResult> {
+  async pickElement(sessionId?: string, tabId?: string, accept?: AcceptPick, report?: (ready: boolean) => void): Promise<ElementPickResult> {
     const page = this.operationPage(sessionId, tabId);
-    if (page !== this.active || !this.guestBounds()) {
+    if (page !== this.active || !isBrowserChromeVisible(this.chrome) || !page.pane.isVisible() ||
+        !page.started || page.navigating || page.state?.loadError || this.requireWebContents(page).isLoadingMainFrame()) {
       throw this.unavailableError("Element picking needs the visible Browser page.");
     }
-    const previous = this.elementPick;
-    this.cancelElementPick();
-    const controller = new AbortController();
-    const run = (async (): Promise<ElementPickResult> => {
-      // The previous pick turns inspect mode and frame attaching off
-      // asynchronously; starting before it finishes would let its cleanup
-      // end this pick's.
-      await previous?.settled;
-      if (controller.signal.aborted) return { status: "cancelled" };
-      const wc = this.requireWebContents(page);
-      await withCdpDeadline(page, wc, () => page.cdp.attach(wc), "pick attach");
-      return runElementPick(wc, controller.signal, (method, params, frameSession) =>
-        withCdpDeadline(page, wc, () => wc.debugger.sendCommand(method, params ?? {}, frameSession), `pick ${method}`));
-    })();
-    const pick = { page, controller, settled: run.then(() => undefined, () => undefined) };
-    this.elementPick = pick;
-    try {
-      return await run;
-    } finally {
-      if (this.elementPick === pick) this.elementPick = null;
-    }
+    return this.elementPick.start(page, this.requireWebContents(page), accept, report);
   }
 
   cancelElementPick(): void {
-    const pick = this.elementPick;
-    this.elementPick = null;
-    pick?.controller.abort();
+    this.elementPick.cancel();
   }
 
   /** Resolve containment roots from the owning session, not the visible UI. */
@@ -718,7 +700,7 @@ export class BrowserHost {
     const key = this.key(sessionId, tabId);
     const page = this.pages.get(key);
     if (page) {
-      if (this.elementPick?.page === page) this.cancelElementPick();
+      this.elementPick.cancel(page);
       this.pages.delete(key);
       page.navigationVersion += 1;
       page.cdp.detach(page.pane.getWebContents() ?? undefined);

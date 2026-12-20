@@ -51,12 +51,11 @@ import { SESSION_SCOPED_EVENTS, sessionEventScopeFilter } from "../plugin-sessio
 import { BrowserPane } from "../browser-view";
 import { BrowserBackingHost } from "../browser-backing-host";
 import { BrowserHost, BROWSER_PLUGIN_ID } from "../browser-host";
-import { createBrowserElementPickChannels } from "../browser-element-pick-channels";
 import type { VendorOAuth } from "../oauth";
 import type { ClipboardHistory } from "../clipboard-history";
 import type { TurnEndedPayload } from "../runtime/session-coordination";
 import { resolveBuiltinPluginsDir, type HostProcess } from "../host-process";
-import { createBrowserPluginService } from "./browser-plugin-service";
+import { createBrowserPanelPicker, createBrowserPluginService } from "./browser-plugin-service";
 import { createPluginSessionContext } from "./plugin-session-context";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createPluginSessionProjectResolver } from "./plugin-session-project";
@@ -139,7 +138,7 @@ export function createPluginServices({
   const isHostUnavailable = (error: unknown): boolean =>
     (error as { errorCode?: string } | null | undefined)?.errorCode ===
     ErrorCodes.HOST_UNAVAILABLE;
-  const fileManagerComposerContext: FileManagerComposerContext = {
+  const fileManagerComposerContext: FileManagerComposerContext & { pluginViews: PluginViewHost } = {
     get plugins() { return plugins; },
     get pluginViews() { return pluginViews; },
     get pluginSession() { return pluginSession; },
@@ -153,10 +152,15 @@ export function createPluginServices({
       ? fileManagerComposerDrag.begin(event.sender.id, payload)
       : null;
   });
+  const browserElementPicks = createBrowserPanelPicker(() => browserHost, fileManagerComposerContext, resolveBuiltinPluginsDir(), getMainWindow, dataDir);
   const pluginPanels = new PluginPanelHost(
     async (pluginId, channel, payload, context) => {
-      if (channel === FILE_LINES_ADD_CHANNEL) return addFileLinesFromView(pluginId, context?.senderId, payload, { ...fileManagerComposerContext, publish: (selection) => sendToRenderer(IPC.event.composerFileLines, selection) });
-      return browserElementPicks.invoke(pluginId, channel, payload) ?? plugins.invokePanelBridge(pluginId, channel, payload, context);
+      if (channel === FILE_LINES_ADD_CHANNEL) return addFileLinesFromView(pluginId, context?.senderId, payload, {
+        ...fileManagerComposerContext,
+        publish: (selection) => sendToRenderer(IPC.event.composerFileLines, selection),
+      });
+      return browserElementPicks.invoke(pluginId, channel, payload, context?.senderId)
+        ?? plugins.invokePanelBridge(pluginId, channel, payload, context);
     },
     // A panel reaching for an undeclared host is the shape an exfiltration
     // attempt takes, so it is logged like a denied API call rather than dropped
@@ -701,8 +705,6 @@ export function createPluginServices({
     onRevealView: (sessionId, tabId, location) =>
       sendToRenderer(IPC.event.browserPreview, { sessionId, tabId, ...(location ?? { revealOnly: true }) }),
   });
-  const browserElementPicks = createBrowserElementPickChannels({ host: () => browserHost, canUseBrowser: () => plugins.getLoaded(BROWSER_PLUGIN_ID)?.permissions.has("browser.cdp") === true,
-    publish: (attachment) => { getMainWindow()?.webContents.focus(); sendToRenderer(IPC.event.composerBrowserElement, attachment); } });
   pluginViews.onSurface = (surface) => browserHost.setChromeSurface(surface);
   plugins.setServices({
     readRemoteWorkspaceFiles: createPluginWorkspaceReader({ getHost, getBoot: getActiveRemoteHostsBoot }),
