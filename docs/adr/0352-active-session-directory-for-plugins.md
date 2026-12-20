@@ -18,11 +18,15 @@ host-core metadata and scratch resolution, rejects linked directories, and
 checks selection revision across asynchronous work. The query does not
 broadcast paths to all subscribers or accept plugin-supplied session IDs.
 
-## Alternatives and consequences
+## Alternatives
 
 Adding scratch to registered project roots would widen filesystem access and
 change the meaning of a project. Deriving paths inside each plugin would tie
-them to a private data layout. Instead, directory discovery costs a host
-lookup and may create an empty session directory. It does not grant a new
-filesystem capability. Existing plugins, projects, persisted preferences,
-session cleanup and hosts without the optional query need no migration.
+them to a private data layout.
+
+## Consequences
+
+Directory discovery costs a host lookup and may create an empty session
+directory. It does not grant a new filesystem capability. Existing plugins,
+projects, persisted preferences, session cleanup and hosts without the
+optional query need no migration.
