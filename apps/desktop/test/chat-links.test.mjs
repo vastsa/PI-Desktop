@@ -12,6 +12,7 @@ import {
   handleMarkdownFileLinkClick,
   isHttpUrl,
   linkifyMdastTree,
+  markdownLinkFileTarget,
   parseFileRef,
   parseFileRefPosition,
   remarkChatFileLinks,
@@ -1142,5 +1143,41 @@ test("deliberately double-escaped Windows Markdown paths are not double-backslas
   ]) {
     const markup = renderSanitizedMarkdown(source);
     assertMarkdownLinkClick(markup, expected);
+  }
+});
+
+test("Windows paths with identical parsed text keep their own click and menu targets", () => {
+  const plain = String.raw`C:\Users\Alice.pi-desktop\scratch\demo\report.md`;
+  const hidden = String.raw`C:\Users\Alice\.pi-desktop\scratch\demo\report.md`;
+  for (const paths of [[plain, hidden], [hidden, plain]]) {
+    const markup = renderSanitizedMarkdown(`Compare ${paths.join(" and ")}`, null);
+    const links = [...markup.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)];
+    assert.deepEqual(links.map(([, , label]) => label), paths);
+    for (const [index, [anchor, href]] of links.entries()) {
+      assertMarkdownLinkClick(anchor, paths[index]);
+      assert.equal(markdownLinkFileTarget(href, null, undefined)?.path, paths[index]);
+    }
+  }
+  const prefixed = renderSanitizedMarkdown(`prefix${plain} and ${hidden}`, null);
+  assert.ok(prefixed.startsWith(`<p>prefix${plain} and `), prefixed);
+  assertMarkdownLinkClick(prefixed, hidden);
+  assertMarkdownLinkClick(renderSanitizedMarkdown(`A &amp; B: ${hidden}`), hidden);
+});
+
+test("Windows file references do not restore unrelated Markdown escapes after the file", () => {
+  const path = String.raw`C:\Users\Alice Smith\.pi-desktop\scratch\report.md`;
+  const markup = renderSanitizedMarkdown(`${path} and ` + String.raw`1\. hello\_there`);
+  assertMarkdownLinkClick(markup, path);
+  assert.ok(markup.endsWith("</a> and 1. hello_there</p>"), markup);
+});
+
+test("mixed Windows separators preserve hidden segments without doubling explicit escapes", () => {
+  for (const [source, expected] of [
+    [String.raw`C:/Users/Alice\.pi-desktop\report.md`, String.raw`C:/Users/Alice\.pi-desktop\report.md`],
+    [String.raw`C:\\Users\\Alice\.pi-desktop\report.md`, String.raw`C:\Users\Alice\.pi-desktop\report.md`],
+  ]) {
+    for (const markdown of [source, `[report](${source})`]) {
+      assertMarkdownLinkClick(renderSanitizedMarkdown(markdown), expected);
+    }
   }
 });

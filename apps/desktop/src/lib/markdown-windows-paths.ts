@@ -9,6 +9,8 @@
  * the original unescaped path token before link normalization and encoding.
  */
 
+import { CHAT_LINK_SCAN_LIMITS, isTerminalFileToken } from "./chat-link-scanner.ts";
+
 export type MarkdownSourcePosition = {
   start?: { offset?: number };
   end?: { offset?: number };
@@ -31,10 +33,8 @@ export type MarkdownFileLike = {
   value?: unknown;
 };
 
-const MAX_TEXT_PATH_SCAN_CODE_UNITS = 512;
 const COMMONMARK_ASCII_ESCAPE_RE = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g;
-const DRIVE_ROOT_PREFIX_RE = /^[A-Za-z]:\\/;
-const MIXED_DRIVE_PREFIX_RE = /^[A-Za-z]:\//;
+const DRIVE_ROOT_PREFIX_RE = /^[A-Za-z]:[\\/]/;
 const UNC_PREFIX_RE = /^\\\\[^\\/\s]/;
 const DRIVE_LEFT_BOUNDARY_RE = /[\p{L}\p{N}_/\\]/u;
 const UNC_HOST_CHAR_RE = /^[\p{L}\p{N}._-]$/u;
@@ -48,17 +48,10 @@ function unescapeCommonMark(value: string): string {
   return value.replace(COMMONMARK_ASCII_ESCAPE_RE, "$1");
 }
 
-function isUnescapedWindowsPath(raw: string): boolean {
-  if (DRIVE_ROOT_PREFIX_RE.test(raw)) {
-    return !raw.includes("\\\\");
-  }
-  if (MIXED_DRIVE_PREFIX_RE.test(raw)) {
-    return raw.includes("\\") && !raw.includes("\\\\");
-  }
-  if (UNC_PREFIX_RE.test(raw)) {
-    return !raw.slice(2).includes("\\\\");
-  }
-  return false;
+function windowsPathFromSource(raw: string): string | undefined {
+  const prefix = UNC_PREFIX_RE.test(raw) ? 2 : 0;
+  if (!prefix && !DRIVE_ROOT_PREFIX_RE.test(raw)) return undefined;
+  return raw.slice(0, prefix) + raw.slice(prefix).replaceAll("\\\\", "\\");
 }
 
 function isAsciiWhitespace(ch: string | undefined): boolean {
@@ -219,7 +212,7 @@ export function restoreWindowsMarkdownDestination(
   source?: string,
 ): string | undefined {
   const url = node.url;
-  if (!source || typeof url !== "string" || !url) return url;
+  if (!source || typeof url !== "string" || !/^(?:[A-Za-z]:|\\)/.test(url)) return url;
 
   const start = node.position?.start?.offset;
   const end = node.position?.end?.offset;
@@ -238,17 +231,15 @@ export function restoreWindowsMarkdownDestination(
 
   const raw = extractDestinationToken(source, range.start, range.limit);
   if (!raw || raw === url || !raw.includes("\\")) return url;
-  if (!isUnescapedWindowsPath(raw)) return url;
   if (unescapeCommonMark(raw) !== url) return url;
-  return raw;
+  return windowsPathFromSource(raw) ?? url;
 }
 
 function isDriveRootAt(line: string, index: number): boolean {
   if (index + 3 >= line.length) return false;
   const drive = line.charCodeAt(index);
   const isAlpha = (drive >= 65 && drive <= 90) || (drive >= 97 && drive <= 122);
-  if (!isAlpha || line[index + 1] !== ":" || line[index + 2] !== "\\") return false;
-  if (line[index + 3] === "\\") return false;
+  if (!isAlpha || line[index + 1] !== ":" || !/[\\/]/.test(line[index + 2])) return false;
   return index === 0 || !DRIVE_LEFT_BOUNDARY_RE.test(line[index - 1]);
 }
 
@@ -263,6 +254,7 @@ function restoreLineWindowsPaths(valueLine: string, rawLine: string): string {
   if (rawLine === valueLine || !rawLine.includes("\\")) return valueLine;
 
   let out = "";
+  let rawFrom = 0;
   let searchFrom = 0;
   let changed = false;
   let i = 0;
@@ -276,9 +268,10 @@ function restoreLineWindowsPaths(valueLine: string, rawLine: string): string {
     }
 
     const start = i;
-    const limit = Math.min(rawLine.length, start + MAX_TEXT_PATH_SCAN_CODE_UNITS);
+    const limit = Math.min(rawLine.length, start + CHAT_LINK_SCAN_LIMITS.maxFileCandidateCodeUnits);
     let j = uncStart ? start + 2 : start + 3;
     let lastTokenEnd = j;
+    let tokenStart = start;
     let inSpaceGap = false;
     let hasInnerSlash = false;
 
@@ -288,8 +281,10 @@ function restoreLineWindowsPaths(valueLine: string, rawLine: string): string {
         break;
       }
       if (ch === " " || ch === "\t") {
+        if (isTerminalFileToken(rawLine.slice(tokenStart, j))) break;
         inSpaceGap = true;
         j += 1;
+        tokenStart = j;
         continue;
       }
       if (inSpaceGap && (isDriveRootAt(rawLine, j) || isUncRootAt(rawLine, j))) {
@@ -299,11 +294,6 @@ function restoreLineWindowsPaths(valueLine: string, rawLine: string): string {
         // A backslash immediately preceded by whitespace opens a Markdown
         // escape in prose (e.g. `C:\a\b.md \*bold\*`), not a path segment.
         if (rawLine[j - 1] === " " || rawLine[j - 1] === "\t") {
-          break;
-        }
-        // Double backslashes signal an explicit Markdown escape (`\\`), not a
-        // raw single-backslash path segment.
-        if (rawLine[j + 1] === "\\") {
           break;
         }
         inSpaceGap = false;
@@ -320,17 +310,17 @@ function restoreLineWindowsPaths(valueLine: string, rawLine: string): string {
 
     if (lastTokenEnd > start && (!uncStart || hasInnerSlash)) {
       const candidate = rawLine.slice(start, lastTokenEnd);
-      if (isUnescapedWindowsPath(candidate)) {
-        const unescaped = unescapeCommonMark(candidate);
-        if (unescaped !== candidate) {
-          const matchIndex = valueLine.indexOf(unescaped, searchFrom);
-          if (matchIndex >= 0) {
-            out += valueLine.slice(searchFrom, matchIndex) + candidate;
-            searchFrom = matchIndex + unescaped.length;
-            changed = true;
-          }
-        }
-      }
+      const unescaped = unescapeCommonMark(candidate);
+      const prefix = unescapeCommonMark(rawLine.slice(rawFrom, start));
+      const matchIndex = valueLine.startsWith(prefix, searchFrom)
+        ? searchFrom + prefix.length
+        : valueLine.indexOf(unescaped, searchFrom);
+      if (matchIndex < 0 || !valueLine.startsWith(unescaped, matchIndex)) break;
+      const restored = windowsPathFromSource(candidate) ?? unescaped;
+      out += valueLine.slice(searchFrom, matchIndex) + restored;
+      rawFrom = lastTokenEnd;
+      searchFrom = matchIndex + unescaped.length;
+      if (restored !== unescaped) changed = true;
     }
 
     i = Math.max(lastTokenEnd, start + 1);
