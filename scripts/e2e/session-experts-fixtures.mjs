@@ -214,14 +214,23 @@ export function createE2EHarness(prefix = "pi-experts-suite-") {
     const mcpPort = await freePort();
     const cdpPort = await freePort();
     const electron = launchElectron(mcpPort, cdpPort, extraEnv);
-    const control = await waitForControl(mcpPort, electron);
-    const renderer = await waitForRenderer(cdpPort, electron);
-    await renderer.until(
-      () => Boolean(window.piDesktop?.invoke),
-      undefined,
-      "preload bridge ready",
-      30_000,
-    );
+    let control = null;
+    let renderer = null;
+    try {
+      control = await waitForControl(mcpPort, electron);
+      renderer = await waitForRenderer(cdpPort, electron);
+      await renderer.until(
+        () => Boolean(window.piDesktop?.invoke),
+        undefined,
+        "preload bridge ready",
+        30_000,
+      );
+    } catch (error) {
+      try { await renderer?.close?.(); } catch {}
+      try { await control?.close?.(); } catch {}
+      await stopChild(electron.child);
+      throw error;
+    }
     return {
       electron,
       control,

@@ -269,6 +269,106 @@ jobs:
       - name: Run File Manager directory location E2E
         run: xvfb-run --auto-servernum pnpm test:e2e:file-manager-directory
 
+  session-experts-mcp-e2e:
+    name: Session Experts MCP Host/Sidecar E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace packages and sidecar bundle
+        run: |
+          pnpm build:js
+          pnpm --filter @pi-desktop/agent-runtime bundle
+
+      - name: Build host-core
+        run: cargo build -p host-core --locked
+
+      - name: Run Session Experts private MCP E2E
+        run: pnpm test:e2e:session-experts:mcp
+
+  session-experts-electron-e2e:
+    name: Session Experts Electron E2E · ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core, ux-lifecycle]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes openbox xauth x11-utils xvfb
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Electron binary
+        run: pnpm --filter @pi-desktop/desktop exec install-electron
+
+      - name: Configure Chromium SUID sandbox
+        run: |
+          sandbox=apps/desktop/node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
+
+      - name: Build workspace packages and Desktop bundle
+        run: |
+          pnpm build:js
+          pnpm --filter @pi-desktop/agent-runtime bundle
+          pnpm --filter @pi-desktop/desktop build
+
+      - name: Build host-core
+        run: cargo build -p host-core --locked
+
+      - name: Run Session Experts core Electron E2E shard
+        if: matrix.shard == 'core'
+        run: |
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:tasks-guards
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:subagents
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:loop-defense
+
+      - name: Run Session Experts UX & lifecycle Electron E2E shard
+        if: matrix.shard == 'ux-lifecycle'
+        run: |
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:lifecycle
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:plan-goal
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:migration-sending
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:composer-ux
+
   ui-paths:
     if: github.event_name == 'pull_request'
     permissions:

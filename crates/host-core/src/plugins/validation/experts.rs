@@ -311,21 +311,81 @@ fn check_avatar_asset(
     validate_avatar_bytes(&ext, &bytes, label)
 }
 
+fn validate_non_empty_string_array(value: &Value, label: &str) -> Result<Vec<String>> {
+    let entries = array_of(value, label)?;
+    let mut out = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let s = entry
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| anyhow!("PLUGIN_INVALID: {label} entries must be non-empty strings"))?;
+        out.push(s.to_string());
+    }
+    Ok(out)
+}
+
+struct DeclaredExpertResources {
+    tools: HashSet<String>,
+    mcp: HashSet<String>,
+    skills: HashSet<String>,
+}
+
+fn validate_role_grant_refs(
+    grant_obj: &Map<String, Value>,
+    declared: &DeclaredExpertResources,
+    label: &str,
+) -> Result<()> {
+    if let Some(tools_val) = grant_obj.get("tools") {
+        for tool in array_of(tools_val, &format!("{label}.tools"))? {
+            let name = tool
+                .as_str()
+                .filter(|s| declared.tools.contains(*s))
+                .ok_or_else(|| {
+                    anyhow!("PLUGIN_INVALID: {label}.tools references undeclared private tool")
+                })?;
+            let _ = name;
+        }
+    }
+    if let Some(mcp_val) = grant_obj.get("mcp") {
+        for mcp_id in array_of(mcp_val, &format!("{label}.mcp"))? {
+            let id = mcp_id
+                .as_str()
+                .filter(|s| declared.mcp.contains(*s))
+                .ok_or_else(|| {
+                    anyhow!("PLUGIN_INVALID: {label}.mcp references undeclared private MCP server")
+                })?;
+            let _ = id;
+        }
+    }
+    if let Some(skills_val) = grant_obj.get("skills") {
+        for skill in array_of(skills_val, &format!("{label}.skills"))? {
+            let path = skill
+                .as_str()
+                .filter(|s| declared.skills.contains(*s))
+                .ok_or_else(|| {
+                    anyhow!("PLUGIN_INVALID: {label}.skills references undeclared private skill")
+                })?;
+            let _ = path;
+        }
+    }
+    Ok(())
+}
+
 fn validate_private_tools(
     plugin_id: &str,
     expert_id: &str,
     ver: &str,
     v_obj: &Map<String, Value>,
-) -> Result<()> {
+) -> Result<HashSet<String>> {
+    let mut seen_names = HashSet::new();
     let Some(raw) = v_obj.get("privateTools") else {
-        return Ok(());
+        return Ok(seen_names);
     };
     let label = format!("experts.{expert_id}.{ver}.privateTools");
     let entries = array_of(raw, &label)?;
     if entries.len() > MAX_PRIVATE_TOOLS {
         bail!("PLUGIN_INVALID: {label} exceeds limit of {MAX_PRIVATE_TOOLS}");
     }
-    let mut seen_names = HashSet::new();
     let mut seen_wire_names = HashSet::new();
     let plugin_seg = normalize_wire_segment(plugin_id);
     let expert_seg = normalize_wire_segment(expert_id);
@@ -338,7 +398,31 @@ fn validate_private_tools(
             .and_then(Value::as_str)
             .filter(|n| is_safe_identifier(n))
             .ok_or_else(|| anyhow!("PLUGIN_INVALID: {label} entry has missing or invalid name"))?;
-        if !seen_names.insert(name) {
+        let desc = obj
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if desc.is_none() {
+            bail!("PLUGIN_INVALID: {label}.{name} requires a non-empty description");
+        }
+        if let Some(risk) = obj.get("risk") {
+            let Some(risk_str) = risk.as_str() else {
+                bail!("PLUGIN_INVALID: {label}.{name}.risk must be low, medium, or high");
+            };
+            if !matches!(risk_str, "low" | "medium" | "high") {
+                bail!("PLUGIN_INVALID: {label}.{name}.risk must be low, medium, or high");
+            }
+        }
+        if let Some(plan_safe) = obj.get("planSafeActions") {
+            validate_non_empty_string_array(plan_safe, &format!("{label}.{name}.planSafeActions"))?;
+        }
+        if let Some(schema) = obj.get("schema") {
+            if !schema.is_object() {
+                bail!("PLUGIN_INVALID: {label}.{name}.schema must be an object");
+            }
+        }
+        if !seen_names.insert(name.to_string()) {
             bail!("PLUGIN_INVALID: {label} contains duplicate tool {name}");
         }
         let wire_name = format!(
@@ -349,7 +433,7 @@ fn validate_private_tools(
             bail!("PLUGIN_INVALID: {label} tool {name} collides with another tool's wire name");
         }
     }
-    Ok(())
+    Ok(seen_names)
 }
 
 fn validate_private_mcp_servers(
@@ -358,16 +442,16 @@ fn validate_private_mcp_servers(
     expert_id: &str,
     ver: &str,
     v_obj: &Map<String, Value>,
-) -> Result<()> {
+) -> Result<HashSet<String>> {
+    let mut seen_ids = HashSet::new();
     let Some(raw) = v_obj.get("privateMcpServers") else {
-        return Ok(());
+        return Ok(seen_ids);
     };
     let label = format!("experts.{expert_id}.{ver}.privateMcpServers");
     let entries = array_of(raw, &label)?;
     if entries.len() > MAX_PRIVATE_MCP_SERVERS {
         bail!("PLUGIN_INVALID: {label} exceeds limit of {MAX_PRIVATE_MCP_SERVERS}");
     }
-    let mut seen_ids = HashSet::new();
     let mut seen_normalized_ids = HashSet::new();
     for entry in entries {
         let obj = entry
@@ -378,7 +462,7 @@ fn validate_private_mcp_servers(
             .and_then(Value::as_str)
             .filter(|id| is_safe_identifier(id))
             .ok_or_else(|| anyhow!("PLUGIN_INVALID: {label} server id is missing or invalid"))?;
-        if !seen_ids.insert(id) {
+        if !seen_ids.insert(id.to_string()) {
             bail!("PLUGIN_INVALID: {label} contains duplicate server id {id}");
         }
         let normalized_id = normalize_wire_segment(id);
@@ -478,7 +562,7 @@ fn validate_private_mcp_servers(
             _ => bail!("PLUGIN_INVALID: {label}.{id} transport must be stdio or http"),
         }
     }
-    Ok(())
+    Ok(seen_ids)
 }
 
 fn validate_subagents(
@@ -487,22 +571,28 @@ fn validate_subagents(
     expert_id: &str,
     ver: &str,
     v_obj: &Map<String, Value>,
-) -> Result<()> {
+    declared: &DeclaredExpertResources,
+) -> Result<HashSet<String>> {
+    let mut seen_names = HashSet::new();
     let Some(raw) = v_obj.get("subagents") else {
-        return Ok(());
+        return Ok(seen_names);
     };
     let label = format!("experts.{expert_id}.{ver}.subagents");
     let obj = raw
         .as_object()
         .ok_or_else(|| anyhow!("PLUGIN_INVALID: {label} must be an object"))?;
+    if let Some(inherit_global) = obj.get("inheritGlobal") {
+        if !inherit_global.is_boolean() {
+            bail!("PLUGIN_INVALID: {label}.inheritGlobal must be a boolean");
+        }
+    }
     let Some(local_raw) = obj.get("local") else {
-        return Ok(());
+        return Ok(seen_names);
     };
     let entries = array_of(local_raw, &format!("{label}.local"))?;
     if entries.len() > MAX_LOCAL_SUBAGENTS {
         bail!("PLUGIN_INVALID: {label}.local exceeds limit of {MAX_LOCAL_SUBAGENTS}");
     }
-    let mut seen_names = HashSet::new();
     for entry in entries {
         let sub = entry
             .as_object()
@@ -517,8 +607,21 @@ fn validate_subagents(
         if name == "main" {
             bail!("PLUGIN_INVALID: {label}.local cannot use reserved role name \"main\"");
         }
-        if !seen_names.insert(name) {
+        let desc = sub
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if desc.is_none() {
+            bail!("PLUGIN_INVALID: {label}.local.{name} requires a non-empty description");
+        }
+        if !seen_names.insert(name.to_string()) {
             bail!("PLUGIN_INVALID: {label}.local contains duplicate role {name}");
+        }
+        if let Some(prompt_val) = sub.get("prompt") {
+            if !prompt_val.is_string() {
+                bail!("PLUGIN_INVALID: {label}.local.{name}.prompt must be a string");
+            }
         }
         if let Some(prompt_val) = sub.get("promptFile").filter(|v| !v.is_null()) {
             check_relative_asset(
@@ -528,11 +631,46 @@ fn validate_subagents(
                 &format!("{label}.local.{name}.promptFile"),
             )?;
         }
+        if let Some(builtin_tools) = sub.get("builtinTools") {
+            validate_non_empty_string_array(
+                builtin_tools,
+                &format!("{label}.local.{name}.builtinTools"),
+            )?;
+        }
+        if let Some(model) = sub.get("model") {
+            if model
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_none()
+            {
+                bail!("PLUGIN_INVALID: {label}.local.{name}.model must be a non-empty string");
+            }
+        }
+        if let Some(thinking) = sub.get("thinkingLevel") {
+            if thinking
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_none()
+            {
+                bail!(
+                    "PLUGIN_INVALID: {label}.local.{name}.thinkingLevel must be a non-empty string"
+                );
+            }
+        }
+        validate_role_grant_refs(sub, declared, &format!("{label}.local.{name}"))?;
     }
-    Ok(())
+    Ok(seen_names)
 }
 
-fn validate_roles_and_checks(expert_id: &str, ver: &str, v_obj: &Map<String, Value>) -> Result<()> {
+fn validate_roles_and_checks(
+    expert_id: &str,
+    ver: &str,
+    v_obj: &Map<String, Value>,
+    declared: &DeclaredExpertResources,
+    local_subagents: &HashSet<String>,
+) -> Result<()> {
     if let Some(roles_val) = v_obj.get("roles") {
         let label = format!("experts.{expert_id}.{ver}.roles");
         let roles = roles_val
@@ -542,9 +680,13 @@ fn validate_roles_and_checks(expert_id: &str, ver: &str, v_obj: &Map<String, Val
             if !is_safe_identifier(role_key) {
                 bail!("PLUGIN_INVALID: {label} has invalid role key {role_key}");
             }
-            if !grant_val.is_object() {
-                bail!("PLUGIN_INVALID: {label}.{role_key} must be an object");
+            if role_key != "main" && !local_subagents.contains(role_key) {
+                bail!("PLUGIN_INVALID: {label} references unknown role {role_key}");
             }
+            let grant_obj = grant_val
+                .as_object()
+                .ok_or_else(|| anyhow!("PLUGIN_INVALID: {label}.{role_key} must be an object"))?;
+            validate_role_grant_refs(grant_obj, declared, &format!("{label}.{role_key}"))?;
         }
     }
     if let Some(checks_val) = v_obj.get("checks") {
@@ -567,6 +709,36 @@ fn validate_roles_and_checks(expert_id: &str, ver: &str, v_obj: &Map<String, Val
                 })?;
             if !seen_ids.insert(id) {
                 bail!("PLUGIN_INVALID: {label} contains duplicate check id {id}");
+            }
+            let applies_raw = obj.get("appliesTo").ok_or_else(|| {
+                anyhow!("PLUGIN_INVALID: {label}.{id}.appliesTo must be a non-empty array")
+            })?;
+            let applies = array_of(applies_raw, &format!("{label}.{id}.appliesTo"))?;
+            if applies.is_empty() {
+                bail!("PLUGIN_INVALID: {label}.{id}.appliesTo must be a non-empty array");
+            }
+            for surface in applies {
+                let Some(s) = surface.as_str() else {
+                    bail!("PLUGIN_INVALID: {label}.{id}.appliesTo contains invalid surface");
+                };
+                if !matches!(s, "delivery" | "planDraft" | "goalStage") {
+                    bail!("PLUGIN_INVALID: {label}.{id}.appliesTo contains invalid surface {s}");
+                }
+            }
+            if let Some(required) = obj.get("required") {
+                if !required.is_boolean() {
+                    bail!("PLUGIN_INVALID: {label}.{id}.required must be a boolean");
+                }
+            }
+            if let Some(timeout_ms) = obj.get("timeoutMs") {
+                let valid = timeout_ms
+                    .as_f64()
+                    .is_some_and(|v| v.is_finite() && v > 0.0);
+                if !valid {
+                    bail!(
+                        "PLUGIN_INVALID: {label}.{id}.timeoutMs must be a positive finite number"
+                    );
+                }
             }
         }
     }
@@ -659,6 +831,7 @@ pub(crate) fn validate(
                     &format!("experts.{id}.{ver}.promptFile"),
                 )?;
             }
+            let mut declared_skills = HashSet::new();
             if let Some(skills_val) = v_obj.get("skills") {
                 for skill in array_of(skills_val, &format!("experts.{id}.{ver}.skills"))? {
                     check_relative_asset(
@@ -667,12 +840,19 @@ pub(crate) fn validate(
                         skill,
                         &format!("experts.{id}.{ver}.skills"),
                     )?;
+                    if let Some(rel) = skill.as_str() {
+                        declared_skills.insert(rel.to_string());
+                    }
                 }
             }
-            validate_private_tools(&manifest.id, id, ver, v_obj)?;
-            validate_private_mcp_servers(root, &canonical_root, id, ver, v_obj)?;
-            validate_subagents(root, &canonical_root, id, ver, v_obj)?;
-            validate_roles_and_checks(id, ver, v_obj)?;
+            let declared = DeclaredExpertResources {
+                tools: validate_private_tools(&manifest.id, id, ver, v_obj)?,
+                mcp: validate_private_mcp_servers(root, &canonical_root, id, ver, v_obj)?,
+                skills: declared_skills,
+            };
+            let local_subagents =
+                validate_subagents(root, &canonical_root, id, ver, v_obj, &declared)?;
+            validate_roles_and_checks(id, ver, v_obj, &declared, &local_subagents)?;
         }
     }
     Ok(())

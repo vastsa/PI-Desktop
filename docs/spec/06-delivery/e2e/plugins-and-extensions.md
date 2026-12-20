@@ -4388,5 +4388,5 @@ bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
   `scripts/e2e-session-experts-loop-defense.mjs` (`test:e2e:session-experts:loop-defense`, 21 checks),
   `scripts/e2e-session-experts-plan-goal-states.mjs` (`test:e2e:session-experts:plan-goal`, 28 checks),
   `scripts/e2e-session-experts-composer-ux.mjs` (`test:e2e:session-experts:composer-ux`, 29 checks),
-  `scripts/e2e-session-experts-mcp.mjs` (`test:e2e:session-experts:mcp`, 16 checks covering real stdio bare/relative commands, real loopback Streamable HTTP/SSE, remote HTTPS egress/redirects, Host Core `ask`/`auto`/`plan` permissions, PTC QuickJS projection, subagent role isolation, and child PID cleanup).
+  `scripts/e2e-session-experts-mcp.mjs` (`test:e2e:session-experts:mcp`, 18 checks covering real stdio bare/relative commands, real loopback Streamable HTTP, remote HTTPS `netGrant` egress denial and cross-origin `302` redirect rejection, Host Core `ask`/`auto`/`plan` permissions, PTC QuickJS projection, subagent role isolation, and child PID cleanup).
 - **Status**: Automated & Passed (all 9 scripts present and passing).

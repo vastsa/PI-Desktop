@@ -16,7 +16,7 @@ Every local session combines three orthogonal choices:
 | Concept | What it controls | When you can change it |
 |---|---|---|
 | **Base Mode** (`Agent` / `PTC`) | How ordinary turns execute tools (direct calls vs. JavaScript scripts in a sandbox) | Switch between turns in the Composer Base Mode selector (subject to the Expert's allowed modes) |
-| **Task** (`Plan` / `Goal`) | Structured, host-managed workflow occupying the session's single task slot | Start via `+`, Command Palette (`Cmd+K`), or `/plan` / `/goal`; mutually exclusive while active |
+| **Task** (`Plan` / `Goal`) | Structured, host-managed workflow occupying the session's single task slot | Start via `+`, Command Palette (`Cmd/Ctrl + Shift + P` or `Cmd/Ctrl + K`), or `/plan` / `/goal`; mutually exclusive while active |
 | **Session Expert** | Plugin-provided specialist with its own instructions, private tools/MCP/skills, saved state, and pre-completion checks | Pick on a New Task Draft before sending the first message; locked to that session afterwards |
 
 ## New Task Draft
@@ -50,7 +50,7 @@ When you open a new local task, it starts as a pure in-memory **New Task Draft**
 You can activate a **Plan** or **Goal** task in any of three ways:
 
 - Open the bottom-left **`+`** menu and choose **Plan** or **Goal**.
-- Open the Command Palette (`Cmd+K`) and run the corresponding task action.
+- Open the Command Palette (`Cmd/Ctrl + Shift + P`, or global search with `Cmd/Ctrl + K`) and run the corresponding task action.
 - Type `/plan` or `/goal` anywhere in the Composer (followed by a space or picked
   from the autocomplete menu).
 

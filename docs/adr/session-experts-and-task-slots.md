@@ -70,6 +70,34 @@ We split session execution into three orthogonal axes under Schema v41 (Epoch 2)
 - Schema v40 -> v41 Epoch 2 migration creates a pre-migration DB backup, preserves all chat history and historical tasks, archives active legacy Plan/Goal/`mode_runs`, resets `task_kind = 'none'`, invalidates pending approvals / Goal timers / `turn_queue.start_goal`, and normalizes legacy session modes and `defaultMode` to `agent | ptc`.
 - In v1, Session Experts are gated off on headless remote hosts, `remote-project:` workspaces, and scheduled tasks (`reusable_session` filters `expert_plugin_id IS NULL`), and Expert sessions are exposed read-only in LAN WebUI (`readOnlyReason: "expert"`).
 
+## Alternatives Considered and Trade-offs
+
+### 1. In-Plugin Multi-Version `versions` Map vs. Host-Managed Backup Package Pool
+
+- **Rejected alternative:** Keep a single version per plugin manifest and have Host Core snapshot/copy full plugin packages into a private version archive whenever a plugin upgrades so historical sessions can still run older versions.
+- **Why rejected:** Copying whole plugin trees (including bundled dependencies and native/stdio MCP binaries) duplicates storage on disk, complicates plugin uninstall/security patching (vulnerabilities in cached copies linger after an author pushes a fix), and creates opaque lifecycle drift between the Plugins manager and hidden archives.
+- **Trade-off accepted:** Authors explicitly choose between smooth upgrades (replace `latest` only, keeping package size small while older sessions lazily upgrade on next send) and breaking upgrades (retain prior entries in `versions`). Historical sessions stay readable even if a plugin is disabled or removed, failing closed with `EXPERT_UNAVAILABLE` instead of silently mutating behavior.
+
+### 2. Exclusive Host Task Slot vs. Overloading `sessions.mode` or Concurrent Plan + Goal
+
+- **Rejected alternatives:**
+  1. Keep `plan` and `goal` as values inside `sessions.mode`.
+  2. Allow Plan and Goal to run simultaneously in the same session.
+- **Why rejected:** Overloading `sessions.mode` made `PTC + Plan`, `PTC + Goal`, and `Expert + Plan/Goal` mutually impossible. Allowing concurrent Plan and Goal inside one session would create conflicting tool policies (`ToolPolicy::Contract` read-only plan authoring vs. autonomous Goal execution), ambiguous approval/pause state, and tangled recovery semantics on restart.
+- **Trade-off accepted:** Separating `base_mode` (`agent | ptc`) from a single exclusive `task_kind` (`none | plan | goal`) gives full orthogonality with Base Modes and Experts while keeping transaction, crash-recovery, and UI semantics unambiguous (`TASK_SLOT_OCCUPIED` until the active task completes or terminates).
+
+### 3. Retiring `~/.pi/modes/` and `Settings -> Modes` vs. Keeping Dual Mode Systems
+
+- **Rejected alternative:** Preserve mutable `~/.pi/modes/` overrides and `Settings -> Modes` alongside plugin-contributed Session Experts.
+- **Why rejected:** Maintaining two parallel customization mechanisms (unversioned local markdown overrides + versioned plugin Experts) splits documentation, confuses prompt precedence, lacks permission/sandbox governance, and breaks reproducibility when sharing workflows across machines.
+- **Trade-off accepted:** Retire `~/.pi/modes/` and `Settings -> Modes` cleanly in Epoch 2, keep legacy write IPC channels registered to fail closed with structured `MODES_RETIRED`, and migrate legacy `sessions.mode` / `defaultMode` values to `agent | ptc` with an automatic pre-migration v40 SQLite backup so users can roll back safely.
+
+### 4. Pure In-Memory New Task Draft vs. Eager SQLite Placeholder Sessions
+
+- **Rejected alternative:** Continue inserting an empty session row into SQLite immediately on clicking "New Task" and clean up empty rows later.
+- **Why rejected:** Eager rows cluttered the sidebar, forced premature locking/mutation of Expert bindings before the user finished composing, and left orphan rows on quit or project switch.
+- **Trade-off accepted:** Keep unsent drafts strictly in window memory (`activeSessionId: undefined`), persisting the session and permanently locking its `(pluginId, expertId, boundVersion)` binding atomically only on first send. Unsent drafts are intentionally discarded on app quit.
+
 ## Consequences
 
 - Users can freely combine `Agent`/`PTC`, `Plan`/`Goal`, and plugin-provided Session Experts without mode collisions.

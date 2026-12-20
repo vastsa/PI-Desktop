@@ -166,9 +166,58 @@ fn binding_validation_enforces_strict_identifier_rules() {
 }
 
 #[test]
+fn legacy_kv_json_preserved_on_corrupt_non_object_or_invalid_key() {
+    let (_dir, db) = new_test_db();
+
+    // 1. Corrupt JSON must fail and preserve kv.json on disk.
+    let s1 = new_session(&db, "CorruptKV");
+    let p1 = legacy_kv_file_path(db.data_dir(), &s1.id).unwrap();
+    fs::create_dir_all(p1.parent().unwrap()).unwrap();
+    fs::write(&p1, "{not-valid-json").unwrap();
+    assert!(state_get(&db, &s1.id, "any").is_err());
+    assert!(p1.exists(), "corrupt kv.json must be preserved");
+
+    // 2. Non-object JSON must fail and preserve kv.json on disk.
+    let s2 = new_session(&db, "ArrayKV");
+    let p2 = legacy_kv_file_path(db.data_dir(), &s2.id).unwrap();
+    fs::create_dir_all(p2.parent().unwrap()).unwrap();
+    fs::write(&p2, "[1, 2, 3]").unwrap();
+    assert!(state_list(&db, &s2.id).is_err());
+    assert!(p2.exists(), "non-object kv.json must be preserved");
+
+    // 3. Oversized or empty key must fail atomically and preserve kv.json on disk.
+    let s3 = new_session(&db, "OversizedKeyKV");
+    let p3 = legacy_kv_file_path(db.data_dir(), &s3.id).unwrap();
+    fs::create_dir_all(p3.parent().unwrap()).unwrap();
+    let long_key = "k".repeat(MAX_SESSION_STATE_KEY_CHARS + 1);
+    fs::write(
+        &p3,
+        serde_json::to_string(&json!({ "okKey": 1, long_key: 2 })).unwrap(),
+    )
+    .unwrap();
+    assert!(state_list(&db, &s3.id).is_err());
+    assert!(p3.exists(), "kv.json with oversized key must be preserved");
+    let imported: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM session_expert_kv WHERE session_id = ?1",
+            params![s3.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(imported, 0, "failed import must not partially write rows");
+}
+
+#[test]
 fn confirmation_create_resolve_and_list_filters_are_strictly_validated() {
     let (_dir, db) = new_test_db();
-    let s = new_session(&db, "Confirm");
+    let mut s = new_session(&db, "Confirm");
+    let binding = SessionExpertBinding {
+        plugin_id: "acme.rust".into(),
+        expert_id: "rust-reviewer".into(),
+        bound_version: "1.0.0".into(),
+    };
+    bind_created_session(&db, &mut s, Some(&binding)).unwrap();
 
     let make = |title: &str, summary: &str, preview: Option<&str>, actions: &Value| {
         create_confirmation(
@@ -298,16 +347,156 @@ fn confirmation_create_resolve_and_list_filters_are_strictly_validated() {
 }
 
 #[test]
-fn startup_fence_interrupts_pending_confirmations_and_pauses_goal() {
+fn confirmation_create_rejects_missing_deleted_unbound_and_mismatched_sessions() {
     let (_dir, db) = new_test_db();
-    let s = new_session(&db, "S");
-    let sid = s.id;
+    let valid_actions = json!([{ "id": "ok", "label": "OK" }]);
+
+    // 1. Nonexistent session -> SESSION_NOT_FOUND
+    let err = create_confirmation(
+        &db,
+        CreateConfirmationInput {
+            session_id: "does-not-exist",
+            turn_id: "t1",
+            check_id: "c1",
+            plugin_id: "acme.rust",
+            expert_id: "rust-reviewer",
+            expert_label: "Rust Reviewer",
+            expert_version: "1.0.0",
+            kind: "expert_confirmation",
+            title: "Confirm",
+            summary: "ok",
+            preview_file_path: None,
+            actions: &valid_actions,
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("SESSION_NOT_FOUND"));
+
+    // 2. Unbound session -> INVALID_ARGUMENT
+    let unbound = new_session(&db, "Unbound");
+    let err = create_confirmation(
+        &db,
+        CreateConfirmationInput {
+            session_id: &unbound.id,
+            turn_id: "t1",
+            check_id: "c1",
+            plugin_id: "acme.rust",
+            expert_id: "rust-reviewer",
+            expert_label: "Rust Reviewer",
+            expert_version: "1.0.0",
+            kind: "expert_confirmation",
+            title: "Confirm",
+            summary: "ok",
+            preview_file_path: None,
+            actions: &valid_actions,
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("INVALID_ARGUMENT"));
+
+    // 3. Mismatched expert identity -> INVALID_ARGUMENT and does not cancel valid pending confirmation.
+    let mut bound = new_session(&db, "Bound");
+    bind_created_session(
+        &db,
+        &mut bound,
+        Some(&SessionExpertBinding {
+            plugin_id: "acme.rust".into(),
+            expert_id: "rust-reviewer".into(),
+            bound_version: "1.0.0".into(),
+        }),
+    )
+    .unwrap();
+    let pending = create_confirmation(
+        &db,
+        CreateConfirmationInput {
+            session_id: &bound.id,
+            turn_id: "t1",
+            check_id: "c1",
+            plugin_id: "acme.rust",
+            expert_id: "rust-reviewer",
+            expert_label: "Rust Reviewer",
+            expert_version: "1.0.0",
+            kind: "expert_confirmation",
+            title: "Original",
+            summary: "ok",
+            preview_file_path: None,
+            actions: &valid_actions,
+        },
+    )
+    .unwrap();
+    let err = create_confirmation(
+        &db,
+        CreateConfirmationInput {
+            session_id: &bound.id,
+            turn_id: "t1",
+            check_id: "c1",
+            plugin_id: "acme.other",
+            expert_id: "other-expert",
+            expert_label: "Other",
+            expert_version: "1.0.0",
+            kind: "expert_confirmation",
+            title: "Spoofed",
+            summary: "ok",
+            preview_file_path: None,
+            actions: &valid_actions,
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("INVALID_ARGUMENT"));
+    assert_eq!(
+        get_confirmation(&db, &pending.confirmation_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        "pending"
+    );
+
+    // 4. Soft-deleted session -> SESSION_NOT_FOUND
     db.conn()
         .execute(
-            "UPDATE sessions SET task_kind = 'goal', task_phase = 'running' WHERE id = ?1",
-            [&sid],
+            "UPDATE sessions SET deleted_at = 1 WHERE id = ?1",
+            params![bound.id],
         )
         .unwrap();
+    let err = create_confirmation(
+        &db,
+        CreateConfirmationInput {
+            session_id: &bound.id,
+            turn_id: "t2",
+            check_id: "c1",
+            plugin_id: "acme.rust",
+            expert_id: "rust-reviewer",
+            expert_label: "Rust Reviewer",
+            expert_version: "1.0.0",
+            kind: "expert_confirmation",
+            title: "Deleted",
+            summary: "ok",
+            preview_file_path: None,
+            actions: &valid_actions,
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("SESSION_NOT_FOUND"));
+}
+
+#[test]
+fn startup_fence_interrupts_pending_confirmations_and_pauses_goal() {
+    let (_dir, db) = new_test_db();
+    let mut s = new_session(&db, "S");
+    bind_created_session(
+        &db,
+        &mut s,
+        Some(&SessionExpertBinding {
+            plugin_id: "acme.rust".into(),
+            expert_id: "rust-reviewer".into(),
+            bound_version: "1.0.0".into(),
+        }),
+    )
+    .unwrap();
+    let sid = s.id;
+    let (_slot, started_goal) =
+        crate::task_slot::start_goal(&db, &sid, "Finish release".to_string(), None, None).unwrap();
+    let rev_before = started_goal.revision;
     let created = create_confirmation(
         &db,
         CreateConfirmationInput {
@@ -346,6 +535,14 @@ fn startup_fence_interrupts_pending_confirmations_and_pauses_goal() {
         )
         .unwrap();
     assert_eq!(phase, "paused");
+
+    let goal_after = crate::session_goals::read_goal(&db, &sid).unwrap().unwrap();
+    assert_eq!(goal_after.status, crate::session_goals::GoalStatus::Paused);
+    assert_eq!(
+        goal_after.revision,
+        rev_before + 1,
+        "pausing active Goal on startup fence must increment CAS revision"
+    );
 }
 
 #[test]

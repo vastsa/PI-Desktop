@@ -5,7 +5,7 @@
 Define the five first-party command palette entries available without plugins.
 The same entries are available in the composer `/` menu.
 
-Shortcut: **Cmd/Ctrl + Shift + P** (D014)
+Shortcuts: **Cmd/Ctrl + Shift + P** (`openCommandPalette`, D014) and **Cmd/Ctrl + K** (`openSearch`, global search Commands section)
 
 ## 2. Command ID convention
 

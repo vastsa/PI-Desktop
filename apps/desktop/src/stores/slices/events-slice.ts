@@ -518,6 +518,40 @@ export function createEventsSlice({
         useExpertsStore.getState().clearInterruptedForSession(envelope.sessionId);
       }
 
+      if (event.type === "expert_confirmation_request") {
+        useExpertsStore.getState().upsertConfirmation(event.request);
+        notifyInteractivePrompt(envelope.sessionId, "ask", {
+          question: event.request.title,
+        });
+        return;
+      }
+
+      if (event.type === "expert_confirmation_resolved") {
+        if (event.status !== "pending") {
+          useExpertsStore
+            .getState()
+            .markConfirmationResolved(
+              envelope.sessionId,
+              event.confirmationId,
+              event.status,
+              event.actionId,
+              event.note,
+            );
+        }
+        return;
+      }
+
+      if (event.type === "session_task_changed") {
+        set((state) => ({
+          sessions: state.sessions.map((session) =>
+            session.id === envelope.sessionId
+              ? { ...session, task: event.task }
+              : session,
+          ),
+        }));
+        return;
+      }
+
       if (envelope.sessionId !== get().activeSessionId) {
         runtime.cacheBackgroundTranscriptEvent(envelope);
         if (event.type === "tool_end") {
@@ -718,34 +752,6 @@ export function createEventsSlice({
           notifyInteractivePrompt(envelope.sessionId, "ask", {
             question: event.request.questions?.[0]?.question,
           });
-          break;
-        case "expert_confirmation_request":
-          useExpertsStore.getState().upsertConfirmation(event.request);
-          notifyInteractivePrompt(envelope.sessionId, "ask", {
-            question: event.request.title,
-          });
-          break;
-        case "expert_confirmation_resolved":
-          if (event.status !== "pending") {
-            useExpertsStore
-              .getState()
-              .markConfirmationResolved(
-                envelope.sessionId,
-                event.confirmationId,
-                event.status,
-                event.actionId,
-                event.note,
-              );
-          }
-          break;
-        case "session_task_changed":
-          set((state) => ({
-            sessions: state.sessions.map((session) =>
-              session.id === envelope.sessionId
-                ? { ...session, task: event.task }
-                : session,
-            ),
-          }));
           break;
         case "error": {
           const aborted = event.error.code === "TURN_ABORTED";

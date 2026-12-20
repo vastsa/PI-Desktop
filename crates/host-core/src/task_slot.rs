@@ -331,29 +331,69 @@ pub fn sync_plan_phase(
     Ok(())
 }
 
+const MAX_SAFE_GOAL_REVISION: i64 = 9_007_199_254_740_991;
+
+/// Atomically pause a session's active Goal within an existing transaction,
+/// advancing its CAS `revision` (bounded by JavaScript's `Number.MAX_SAFE_INTEGER`)
+/// and synchronizing `sessions.task_phase`.
+pub(crate) fn pause_active_goal_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+    now: i64,
+) -> Result<bool> {
+    let session_changed = tx.execute(
+        "UPDATE sessions SET task_phase = 'paused', updated_at = ?1
+         WHERE id = ?2 AND task_kind = 'goal' AND task_phase = 'running'",
+        params![now, session_id],
+    )?;
+    let current_rev: Option<i64> = tx
+        .prepare_cached(
+            "SELECT revision FROM session_goal_state
+             WHERE session_id = ?1 AND status = 'active'",
+        )?
+        .query_row(params![session_id], |r| r.get(0))
+        .optional()?;
+    let goal_changed = if let Some(rev) = current_rev {
+        let next_rev = rev
+            .checked_add(1)
+            .filter(|next| *next <= MAX_SAFE_GOAL_REVISION)
+            .ok_or_else(|| {
+                anyhow!("GOAL_REVISION_OVERFLOW: goal revision exceeds safe integer range")
+            })?;
+        tx.execute(
+            "UPDATE session_goal_state
+             SET status = 'paused', updated_at = ?1, revision = ?2
+             WHERE session_id = ?3 AND status = 'active'",
+            params![now, next_rev, session_id],
+        )?
+    } else {
+        0
+    };
+    Ok(session_changed > 0 || goal_changed > 0)
+}
+
 /// Pause any Goal task that was `running` when the host process terminated so
 /// restart never silently resumes autonomous work (D5, D6). Timed checkpoints
 /// (`next_due_at IS NOT NULL`) retain their schedule and stay in sync.
 pub fn pause_running_goals_on_startup(db: &Database) -> Result<usize> {
     let now = now_ms();
     let tx = db.conn().unchecked_transaction()?;
-    let paused_sessions = tx.execute(
-        "UPDATE sessions SET task_phase = 'paused', updated_at = ?1
-         WHERE task_kind = 'goal' AND task_phase = 'running'
-           AND id IN (
-               SELECT session_id FROM session_goal_state
-               WHERE status = 'active' AND next_due_at IS NULL
-           )",
-        params![now],
-    )?;
-    let paused_goals = tx.execute(
-        "UPDATE session_goal_state
-         SET status = 'paused', updated_at = ?1, revision = revision + 1
-         WHERE status = 'active' AND next_due_at IS NULL",
-        params![now],
-    )?;
+    let session_ids: Vec<String> = {
+        let mut stmt = tx.prepare(
+            "SELECT session_id FROM session_goal_state
+             WHERE status = 'active' AND next_due_at IS NULL",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut paused = 0usize;
+    for sid in session_ids {
+        if pause_active_goal_in_tx(&tx, &sid, now)? {
+            paused += 1;
+        }
+    }
     tx.commit()?;
-    Ok(paused_sessions.max(paused_goals))
+    Ok(paused)
 }
 
 #[cfg(test)]

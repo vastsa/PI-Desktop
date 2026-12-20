@@ -403,6 +403,8 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// One-time automatic import of legacy on-disk `kv.json` into `session_expert_kv`.
+/// Preserves the legacy file on parse errors, non-object payloads, or invalid/oversized
+/// keys so original session state is never silently discarded.
 fn import_legacy_kv_if_needed(db: &Database, session_id: &str) -> Result<()> {
     let legacy_path = legacy_kv_file_path(db.data_dir(), session_id)?;
     if !legacy_path.exists() {
@@ -415,26 +417,40 @@ fn import_legacy_kv_if_needed(db: &Database, session_id: &str) -> Result<()> {
         return Ok(());
     }
     let raw = fs::read(&legacy_path)?;
-    if let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&raw) {
-        let updated_at = ms_to_ts(now_ms());
-        let tx = db.conn().unchecked_transaction()?;
-        {
-            let mut stmt = tx.prepare_cached(
-                "INSERT OR IGNORE INTO session_expert_kv
-                 (session_id, key, value_json, size_bytes, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-            )?;
-            for (k, v) in map {
-                if k.is_empty() || k.chars().count() > MAX_SESSION_STATE_KEY_CHARS {
-                    continue;
-                }
-                let encoded = serde_json::to_string(&v)?;
-                let size_bytes = (k.len() + encoded.len()) as i64;
-                stmt.execute(params![session_id, k, encoded, size_bytes, updated_at])?;
-            }
+    let parsed: Value = serde_json::from_slice(&raw).map_err(|err| {
+        anyhow!(
+            "INTERNAL: failed to parse legacy kv.json for session {session_id} (file preserved): {err}"
+        )
+    })?;
+    let Value::Object(map) = parsed else {
+        bail!(
+            "INTERNAL: legacy kv.json for session {session_id} must be a JSON object (file preserved)"
+        );
+    };
+    let mut entries: Vec<(String, String, i64)> = Vec::with_capacity(map.len());
+    for (k, v) in map {
+        if k.is_empty() || k.chars().count() > MAX_SESSION_STATE_KEY_CHARS {
+            bail!(
+                "INTERNAL: legacy kv.json for session {session_id} contains invalid key length (file preserved)"
+            );
         }
-        tx.commit()?;
+        let encoded = serde_json::to_string(&v)?;
+        let size_bytes = (k.len() + encoded.len()) as i64;
+        entries.push((k, encoded, size_bytes));
     }
+    let updated_at = ms_to_ts(now_ms());
+    let tx = db.conn().unchecked_transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT OR IGNORE INTO session_expert_kv
+             (session_id, key, value_json, size_bytes, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for (k, encoded, size_bytes) in entries {
+            stmt.execute(params![session_id, k, encoded, size_bytes, updated_at])?;
+        }
+    }
+    tx.commit()?;
     let _ = fs::remove_file(&legacy_path);
     Ok(())
 }

@@ -458,6 +458,95 @@ describe("plugin-sdk multi-version experts validation", () => {
     }
   });
 
+  it("enforces full privateTools, subagents.local, and checks contract alignment with Host validator", () => {
+    const version = (spec: Record<string, unknown>) =>
+      validateExpertContributions([
+        { id: "aligned", label: "Aligned", latest: "1.0.0", versions: { "1.0.0": spec } },
+      ]);
+
+    // privateTools: risk, planSafeActions, schema
+    expect(
+      version({ privateTools: [{ name: "t1", description: "ok", risk: "critical" }] }),
+    ).toContain("risk");
+    expect(
+      version({ privateTools: [{ name: "t1", description: "ok", planSafeActions: ["ok", ""] }] }),
+    ).toContain("planSafeActions");
+    expect(
+      version({ privateTools: [{ name: "t1", description: "ok", schema: ["not-an-object"] }] }),
+    ).toContain("schema");
+
+    // subagents: inheritGlobal, description, builtinTools, inline tools/mcp/skills
+    expect(version({ subagents: { inheritGlobal: "true" } })).toContain("inheritGlobal");
+    expect(version({ subagents: { local: [{ name: "auditor" }] } })).toContain("description");
+    expect(
+      version({
+        subagents: { local: [{ name: "auditor", description: "Audit", builtinTools: [""] }] },
+      }),
+    ).toContain("builtinTools");
+    expect(
+      version({
+        subagents: { local: [{ name: "auditor", description: "Audit", tools: ["undeclared"] }] },
+      }),
+    ).toContain("undeclared private tool");
+    expect(
+      version({
+        subagents: { local: [{ name: "auditor", description: "Audit", mcp: ["undeclared"] }] },
+      }),
+    ).toContain("undeclared private MCP");
+    expect(
+      version({
+        subagents: { local: [{ name: "auditor", description: "Audit", skills: ["./missing.md"] }] },
+      }),
+    ).toContain("undeclared private skill");
+
+    // checks: required, timeoutMs
+    expect(
+      version({ checks: [{ id: "c1", appliesTo: ["delivery"], required: "yes" }] }),
+    ).toContain("required");
+    expect(
+      version({ checks: [{ id: "c1", appliesTo: ["delivery"], timeoutMs: 0 }] }),
+    ).toContain("timeoutMs");
+    expect(
+      version({ checks: [{ id: "c1", appliesTo: ["delivery"], timeoutMs: -10 }] }),
+    ).toContain("timeoutMs");
+    expect(
+      version({ checks: [{ id: "c1", appliesTo: ["delivery"], timeoutMs: Number.NaN }] }),
+    ).toContain("timeoutMs");
+
+    // Valid combined declaration passes.
+    expect(
+      version({
+        skills: ["./skills/s1.md"],
+        privateTools: [
+          {
+            name: "scan",
+            description: "Run scan",
+            risk: "low",
+            planSafeActions: ["read"],
+            schema: { type: "object" },
+          },
+        ],
+        privateMcpServers: [{ id: "mcp1", transport: "stdio", command: "node" }],
+        subagents: {
+          inheritGlobal: false,
+          local: [
+            {
+              name: "auditor",
+              description: "Audit code",
+              builtinTools: ["Read", "Grep"],
+              tools: ["scan"],
+              mcp: ["mcp1"],
+              skills: ["./skills/s1.md"],
+              model: "claude",
+              thinkingLevel: "medium",
+            },
+          ],
+        },
+        checks: [{ id: "c1", appliesTo: ["delivery"], required: true, timeoutMs: 15000 }],
+      }),
+    ).toBeUndefined();
+  });
+
   it("validates all bundled and example Session Expert plugin manifests and avatar assets", () => {
     const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
     const pluginDirs = [

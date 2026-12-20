@@ -3028,6 +3028,22 @@ fn expert_identifiers_reject_prototype_pollution_wire_collisions_and_reserved_ro
         json!({ "checks": [{ "id": "prototype", "appliesTo": ["delivery"] }] }),
         // Forbidden JS key in roles
         json!({ "roles": { "constructor": {} } }),
+        // Invalid privateTools risk / planSafeActions / schema
+        json!({ "privateTools": [{ "name": "t1", "description": "ok", "risk": "critical" }] }),
+        json!({ "privateTools": [{ "name": "t1", "description": "ok", "planSafeActions": [""] }] }),
+        json!({ "privateTools": [{ "name": "t1", "description": "ok", "schema": [] }] }),
+        // Invalid subagents.inheritGlobal, missing description, invalid builtinTools, undeclared inline grant
+        json!({ "subagents": { "inheritGlobal": "yes" } }),
+        json!({ "subagents": { "local": [{ "name": "auditor" }] } }),
+        json!({ "subagents": { "local": [{ "name": "auditor", "description": "ok", "builtinTools": [123] }] } }),
+        json!({ "subagents": { "local": [{ "name": "auditor", "description": "ok", "tools": ["missing_tool"] }] } }),
+        json!({ "subagents": { "local": [{ "name": "auditor", "description": "ok", "mcp": ["missing_mcp"] }] } }),
+        json!({ "subagents": { "local": [{ "name": "auditor", "description": "ok", "skills": ["missing.md"] }] } }),
+        // Invalid checks required / timeoutMs / appliesTo
+        json!({ "checks": [{ "id": "c1", "appliesTo": ["delivery"], "required": "yes" }] }),
+        json!({ "checks": [{ "id": "c1", "appliesTo": ["delivery"], "timeoutMs": 0 }] }),
+        json!({ "checks": [{ "id": "c1", "appliesTo": ["delivery"], "timeoutMs": -5 }] }),
+        json!({ "checks": [{ "id": "c1", "appliesTo": [] }] }),
     ];
     for version_spec in bad_versions {
         let experts = json!([{

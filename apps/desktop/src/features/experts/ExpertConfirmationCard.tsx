@@ -21,11 +21,24 @@ import { preferredFileWorkPanelTab } from "../../lib/work-panel-tabs";
 import { expertsApi } from "./experts-api";
 import { useExpertsStore } from "./experts-store";
 
-function loopGuardRevisionCount(confirmation: ExpertConfirmationRequest): number {
+const HOST_LOOP_GUARD_TITLE_RE = /^Suspected revision loop \((\d+)\s+revisions?\)$/;
+const HOST_LOOP_GUARD_SUMMARY_RE = /\bhas requested \*\*(\d+)\*\* consecutive revisions?\b/;
+
+export function loopGuardRevisionCount(
+  confirmation: Pick<ExpertConfirmationRequest, "title" | "summary"> & {
+    revisionCount?: number;
+  },
+): number {
+  if (
+    typeof confirmation.revisionCount === "number" &&
+    Number.isSafeInteger(confirmation.revisionCount) &&
+    confirmation.revisionCount > 0
+  ) {
+    return confirmation.revisionCount;
+  }
   const match =
-    confirmation.title.match(/\((\d+)/) ??
-    confirmation.summary.match(/\*\*(\d+)\*\*/) ??
-    confirmation.summary.match(/\b(\d+)\b/);
+    HOST_LOOP_GUARD_TITLE_RE.exec(confirmation.title.trim()) ??
+    HOST_LOOP_GUARD_SUMMARY_RE.exec(confirmation.summary);
   const parsed = match ? Number(match[1]) : NaN;
   return Number.isSafeInteger(parsed) && parsed > 0
     ? parsed

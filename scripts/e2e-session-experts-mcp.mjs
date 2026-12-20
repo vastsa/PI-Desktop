@@ -114,7 +114,13 @@ rl.on("line", (line) => {
 
 function startLocalHttpMcpServer() {
   let callCount = 0;
+  let redirectHits = 0;
   const server = createServer(async (req, res) => {
+    if (req.url === "/redirect") {
+      redirectHits += 1;
+      res.writeHead(302, { location: "https://unallowed.example.invalid/mcp" });
+      return void res.end();
+    }
     if (req.url !== "/mcp" || req.method !== "POST") return void res.writeHead(404).end();
     const msg = JSON.parse(await readBody(req));
     if (msg.method === "initialize") {
@@ -140,7 +146,9 @@ function startLocalHttpMcpServer() {
       resolve({
         server,
         url: `http://127.0.0.1:${server.address().port}/mcp`,
+        redirectUrl: `http://127.0.0.1:${server.address().port}/redirect`,
         callCount: () => callCount,
+        redirectHits: () => redirectHits,
       });
     });
   });
@@ -308,6 +316,61 @@ async function main() {
         record(`1b. Rust rejects ${tc.name}`, true, String(err?.message ?? "").slice(0, 80));
       }
       if (!rejected) record(`1b. Rust rejects ${tc.name}`, false, "expected rejection");
+    }
+
+    // 1c. Runtime remote HTTPS egress policy & cross-origin redirect rejection
+    const egressAudit = [];
+    const egressMcp = createExpertMcpManager({
+      audit: (entry) => egressAudit.push(entry),
+      connectTimeoutMs: 5_000,
+    });
+    try {
+      const remoteBlockedSnap = await egressMcp.connectForInstance({
+        sessionId: "egress-remote-denied",
+        pluginId: PLUGIN_ID,
+        expertId: EXPERT_ID,
+        version: VERSION,
+        generation: "gen-egress-1",
+        rootPath: validPluginDir,
+        servers: [
+          { id: "remote_denied", transport: "http", url: "https://blocked.example.invalid/mcp" },
+        ],
+        roles: { main: { mcp: ["remote_denied"] } },
+        netGrant: { domains: ["api.allowed.example"], anyHost: false },
+        settings: {},
+      });
+      const deniedAudit = egressAudit.find((e) => e.serverId === "remote_denied");
+      record(
+        "1c. Remote HTTPS MCP outside plugin netGrant is blocked with PERMISSION_DENIED",
+        remoteBlockedSnap.allTools.length === 0 && deniedAudit?.errorCode === "PERMISSION_DENIED",
+        `errorCode=${deniedAudit?.errorCode ?? "none"} msg=${String(deniedAudit?.message ?? "").slice(0, 80)}`,
+      );
+
+      const redirectSnap = await egressMcp.connectForInstance({
+        sessionId: "egress-redirect-denied",
+        pluginId: PLUGIN_ID,
+        expertId: EXPERT_ID,
+        version: VERSION,
+        generation: "gen-egress-2",
+        rootPath: validPluginDir,
+        servers: [
+          { id: "redirect_mcp", transport: "http", url: httpMcp.redirectUrl },
+        ],
+        roles: { main: { mcp: ["redirect_mcp"] } },
+        netGrant: { domains: ["127.0.0.1"], anyHost: false },
+        settings: {},
+      });
+      const redirectAudit = egressAudit.find((e) => e.serverId === "redirect_mcp");
+      record(
+        "1d. Cross-origin HTTP redirect (302 -> unallowed HTTPS origin) is rejected",
+        httpMcp.redirectHits() >= 1 &&
+          redirectSnap.allTools.length === 0 &&
+          Boolean(redirectAudit) &&
+          redirectAudit.ok === false,
+        `hits=${httpMcp.redirectHits()} err=${String(redirectAudit?.message ?? "").slice(0, 80)}`,
+      );
+    } finally {
+      egressMcp.dispose();
     }
 
     // -----------------------------------------------------------------------

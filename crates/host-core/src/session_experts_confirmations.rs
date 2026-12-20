@@ -179,6 +179,32 @@ pub fn create_confirmation(
     let id = Uuid::new_v4().to_string();
     let now = now_ms();
     let tx = db.conn().unchecked_transaction()?;
+    let session_binding: Option<(Option<i64>, Option<String>, Option<String>)> = tx
+        .prepare_cached(
+            "SELECT deleted_at, expert_plugin_id, expert_id FROM sessions WHERE id = ?1",
+        )?
+        .query_row(params![input.session_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    let Some((deleted_at, bound_plugin_id, bound_expert_id)) = session_binding else {
+        bail!(
+            "SESSION_NOT_FOUND: session {} does not exist",
+            input.session_id
+        );
+    };
+    if deleted_at.is_some() {
+        bail!("SESSION_NOT_FOUND: session {} is deleted", input.session_id);
+    }
+    if bound_plugin_id.as_deref() != Some(input.plugin_id)
+        || bound_expert_id.as_deref() != Some(input.expert_id)
+    {
+        bail!(
+            "INVALID_ARGUMENT: confirmation expert ({}/{}) does not match session binding",
+            input.plugin_id,
+            input.expert_id
+        );
+    }
     tx.execute(
         "UPDATE expert_confirmations
          SET status = 'cancelled', resolved_at = ?1
@@ -348,16 +374,7 @@ pub fn interrupt_pending_on_startup(db: &Database) -> Result<usize> {
         params![now],
     )?;
     for sid in affected_sessions {
-        tx.execute(
-            "UPDATE sessions SET task_phase = 'paused', updated_at = ?1
-             WHERE id = ?2 AND task_kind = 'goal' AND task_phase = 'running'",
-            params![now, sid],
-        )?;
-        tx.execute(
-            "UPDATE session_goal_state SET status = 'paused', updated_at = ?1
-             WHERE session_id = ?2 AND status = 'active'",
-            params![now, sid],
-        )?;
+        crate::task_slot::pause_active_goal_in_tx(&tx, &sid, now)?;
     }
     tx.commit()?;
     Ok(changed)
