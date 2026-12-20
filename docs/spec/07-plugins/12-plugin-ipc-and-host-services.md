@@ -205,6 +205,22 @@ the drop is ignored.
 If the drop target changes while Main stores the reference, Main discards the
 unclaimed record only if its path still resolves to the original record path.
 
+The bundled Browser chrome (`pi.browser/browser`) also has host-owned panel
+channels: `browser.pickElement` and `browser.cancelElementPick`. Main answers
+them before the plugin runtime for the visible built-in sender with live
+project and permission checks. The start payload identifies the request,
+session and tab. Only its sender and request can cancel it. Readiness events
+are scoped to that request. Other plugins fall through to their own channels.
+`pi-desktop/composer/event/browserElement` transfers `{ attachment, expiresAt }`
+and a one-use message port to the main window, never to the panel. The
+Composer requests a localized HTML name; Main writes the bounded attachment
+and revalidates ownership before granting the file. A boolean reply confirms
+insertion or refusal. Preparation and acknowledgement each have their own
+ten-second deadline; the insertion grant expires one second before the
+acknowledgement deadline. See
+`03-plugin-api.md` (browser element picking) and the
+[element pick ADR](../../adr/browser-element-pick-to-composer.md).
+
 ## 4.1 Events (host → plugin process)
 
 The broker also pushes one-way frames down to a plugin's `utilityProcess`:

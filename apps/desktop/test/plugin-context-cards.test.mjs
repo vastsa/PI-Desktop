@@ -18,7 +18,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
 } });
 let preload;
 const { contextBridge, ipcRenderer } = await import("electron");
-ipcRenderer.on = (channel) => assert.equal(channel, RENDERER_HEALTH_PORT);
+ipcRenderer.on = (channel) => assert([RENDERER_HEALTH_PORT, IPC.event.composerBrowserElement].includes(channel));
 contextBridge.exposeInMainWorld = (key, bridge) => { assert.equal(key, "piDesktop"); preload = bridge; };
 await import("../electron/preload/index.ts");
 const { registerPluginUiIpc } = await import("../electron/main/ipc/plugin-ui-ipc.ts");

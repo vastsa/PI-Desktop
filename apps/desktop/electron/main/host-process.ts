@@ -13,38 +13,15 @@ import {
 import { DbSchemaTooNewError, parseSchemaTooNew } from "./host-boot-diagnostics";
 import { redactValue } from "./logger";
 import { getModuleDirectory } from "./module-path";
+import { resolveHostBinary } from "./host-binary";
+
+export { resolveHostBinary };
 
 export type {
   HostNotificationHandler,
   ProcessExitHandler,
   StderrHandler,
 } from "@pi-desktop/host-runtime";
-
-export function resolveHostBinary(): string {
-  if (process.env.PI_DESKTOP_HOST_BIN && existsSync(process.env.PI_DESKTOP_HOST_BIN)) {
-    return process.env.PI_DESKTOP_HOST_BIN;
-  }
-  const exe = process.platform === "win32" ? ".exe" : "";
-  const candidates = [
-    // packaged resources
-    join(process.resourcesPath || "", `bin/pi-desktop-host-core${exe}`),
-    // monorepo dev/build
-    join(
-      getModuleDirectory(import.meta.url),
-      `../../../../target/debug/pi-desktop-host-core${exe}`,
-    ),
-    join(
-      getModuleDirectory(import.meta.url),
-      `../../../../target/release/pi-desktop-host-core${exe}`,
-    ),
-  ];
-  for (const c of candidates) {
-    if (c && existsSync(c)) return c;
-  }
-  throw new Error(
-    "host-core binary not found. Run `cargo build -p host-core` first.",
-  );
-}
 
 /**
  * Directory holding the plugins this build ships, or null when it ships none.

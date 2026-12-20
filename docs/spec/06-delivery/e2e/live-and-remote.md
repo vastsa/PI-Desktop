@@ -488,11 +488,16 @@ browser milestones are scheduled.
 - **Steps**: Open Settings → Remote Hosts and click **New project** on the
   intended host. Confirm the shared Create project dialog has Remote selected
   and that host preselected. Browse through a separate folder dialog,
-  cancel/reopen, navigate parent/child and confirm a directory. Enter a custom
+  cancel/reopen and navigate parent/child. At the Host browse root check that
+  Parent is disabled. Enter its parent in both the picker and the project form,
+  then retry with an allowed directory. Enter a custom
   name, create, rename and reopen the project. Start a normal local chat, choose
   a local model and send a request that invokes Read and Bash remotely. Approve
   locally, cancel a command, disconnect/reconnect and retry explicitly.
-- **Expected**: Focus and drafts survive picker cancellation. Late host responses
+- **Expected**: Both out-of-root attempts show a localized access error, not a
+  connection failure or raw diagnostic. Neither creates a project. Retrying
+  within the root succeeds without reconnecting. Focus and drafts survive
+  picker cancellation. Late host responses
   cannot replace the current host selection. Project metadata and sessions are
   local and stable after reload, including name/memory/instructions and ordinary
   sidebar/archive operations. Model requests and provider secrets never appear
@@ -663,7 +668,10 @@ require a separately authorized target; loopback is not that acceptance.
   reconnect. 7) Bootstrap the key-only machine with a password supplied.
   8) Inspect the desktop's process arguments and `remote-hosts.json` while a
   password-authenticated host is connected. 9) Attempt to submit a password
-  containing a newline through the IPC channel directly.
+  containing a newline through the IPC channel directly. 10) On a Windows
+  client with forced askpass support, repeat the password steps and check that
+  the native helper does not open a database or write a password file. Try a
+  wrong pipe capability, a confirmation prompt and a request after disposal.
 - **Expected**: Key mode lets the user choose a local identity file; its path
   is read-only in the form and is passed to the existing `ssh -i` flow. The app
   never reads or uploads the key contents. Cancel preserves the prior choice, the
@@ -682,7 +690,8 @@ require a separately authorized target; loopback is not that acceptance.
   `ssh` argument contains the password, no askpass file or directory remains
   after the connect completes, and the on-disk record stores the password only
   as keychain ciphertext — never in cleartext. A password containing a newline
-  is refused with `INVALID_ARGUMENT` before any remote command runs.
+  is refused with `INVALID_ARGUMENT` before any remote command runs. An invalid
+  capability, confirmation or expired pipe returns no password.
 - **Specs linked**: `05-security/02-remote-control-security.md` §§3.4 and 13
   (gate 21), `02-architecture/05-remote-agent-control.md` §5.2,
   `06-delivery/07-remote-control-rollout.md` §2
@@ -692,6 +701,8 @@ require a separately authorized target; loopback is not that acceptance.
   required. The chooser control is covered by
   `apps/desktop/test/settings-remote-hosts.test.mjs`; the SSH credential seam is
   covered offline by `apps/desktop/test/remote-host-ssh-password.test.mjs`.
+  `apps/desktop/test/remote-host-windows-askpass.test.mjs` exercises the pipe
+  and, on Windows CI, the native helper with OpenSSH `ssh-keygen` offline.
 
 ## E2E-REMOTE-HOST-settings-compact-inventory
 

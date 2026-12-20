@@ -1375,6 +1375,40 @@ sends `Runtime.enable` through `cdp` opts its page into that observable state.
 `BrowserPreview` remains confined to its session's workspace/scratch roots and
 loads independently of renderer mounting.
 
+Element picking (#2393) is a host-owned affordance of the bundled Browser
+chrome, not a `pi.browser` API. Main answers the panel channels
+`browser.pickElement` and `browser.cancelElementPick` only for the
+visible bundled `pi.browser` chrome with `ui.view`, `browser.cdp`, and an
+active grant in the selected project; other plugins' calls
+fall through to the normal panel bridge. A pick runs Chromium inspect mode on
+the visible page only, one at a time. Out-of-process (cross-origin) iframes,
+including nested ones, are auto-attached for the duration of the pick and
+inspected in their own CDP sessions; other auto-attached targets are detached
+at once, and every frame session is detached when the pick ends. The chrome
+waits for `browser:pickReady` for its request before prompting for a click.
+Agent clicks and raw CDP input are mutually exclusive with a pick on the
+same page, including setup and teardown. A pick ends on a click, Escape (page or
+chrome), main-frame navigation, a tab/session switch, hiding or closing the
+page, renderer reload, or a newer pick. A pseudo-element or text node under
+the pointer stands for the element it belongs to. The picked element and its
+descendants are read in the clicked document's isolated world, without
+cloning or serializing the entire subtree first. Stop after 12,000 nodes
+and attributes, depth 128, or 100,000 markup characters and mark truncation.
+Omit scripts, styles, event handlers, custom data attributes, templates and
+embedded documents; redact password, hidden and credential-autocomplete
+controls. Strip credentials, queries and fragments from URL metadata.
+The comment header includes page and optional frame context, selector and
+bounded role/label hints from the selected subtree, not computed names from
+other controls. A restrictive content security policy precedes the markup.
+
+Main saves the reference as `<date>_<time>_<label>.html` in the session's
+paste scratch only for an accepting Composer with local scratch access.
+The Composer inserts its file card at the current caret, preserving other
+references. Main focuses the window and reports `{ status: "added" }` only
+on acknowledgement; `{ status: "cancelled" }` restores the address bar
+without adding a card. A refused add stays in the pick bar until closed.
+Picking never submits a prompt or changes the clipboard.
+
 Full-page `screenshot` captures are proportionally scaled to no more than
 1280×2048 output pixels. Viewport screenshots and raw `Page.captureScreenshot`
 CDP calls retain their existing dimensions.
