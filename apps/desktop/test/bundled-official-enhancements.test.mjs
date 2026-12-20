@@ -34,7 +34,9 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   const contextReads = [];
   const transcriptReads = [];
   const suggestions = [];
+  const invalidations = [];
   const runtime = new PluginRuntime({
+    onPluginSettingsChanged: pluginId => invalidations.push(pluginId),
     hostEntry,
     spawnProcess,
     getActiveSession: () => ({ sessionId: "session-1", modelKey: "fixture/model" }),
@@ -52,6 +54,7 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
       return { text: completions.length === 1 ? "New generated title" : "Improved draft" };
     },
     session: {
+      get: async (_id, { sessionId }) => ({ sessionId, projectPath: null }),
       getAutoTitleContext: async (_id, { sessionId }) => {
         contextReads.push(sessionId);
         return sessionId === "session-1"
@@ -89,23 +92,31 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   assert.equal(memoryState.ok, true, JSON.stringify(memoryState));
   assert.equal(memoryState.settings.enabled, false);
   const findMemory = () => runtime.getTools().find((tool) => tool.pluginId === id && tool.name === "memory");
+  const providers = () => runtime.modelContextProviders(() => true, "sessionContext");
+  assert.deepEqual(providers(), []);
   assert.equal(findMemory(), undefined);
   await invoke("memory.settings", { partial: { enabled: true, aiWriteEnabled: true } });
   const memory = findMemory();
   assert.ok(memory);
   const { default: registerPolicy } = await import("../resources/plugins/pi.official-enhancements/agent/memory-policy.mjs");
   const handlers = new Map();
-  registerPolicy({
-    on: (event, handler) => handlers.set(event, handler),
+  const revisions = [];
+  const reloadPolicy = () => registerPolicy({
+    on: (event, handler, options) => { handlers.set(event, handler); revisions.push(options?.revision); },
     getAllTools: () => runtime.getTools().map((tool) => ({ name: tool.fullName })),
   });
-  const guidance = (mode) => handlers.get("before_agent_start")({ mode, systemPrompt: "Base" })?.systemPrompt;
+  reloadPolicy();
+  const guidance = (mode) => handlers.get("session_instructions")({ mode })?.text;
+  assert.equal(handlers.has("before_agent_start"), false);
   assert.match(guidance("agent"), /## Save/);
   assert.match(guidance("ptc"), /## Save/);
   assert.match(guidance("ptc"), /ToolSearch.*codemode.*tools\.plugin_pi_official_enhancements_memory/);
   assert.doesNotMatch(guidance("agent"), /codemode/);
   const ctx = { sessionId: "session-1", mode: "agent" };
   const savedFact = await memory.execute({ action: "save", scope: "user", content: "Use pnpm" }, ctx);
+  const [provider] = providers();
+  assert.match(await provider.read({ ...ctx, turnId: "turn", reason: "initial" }, new AbortController().signal), /Use pnpm/);
+  assert.doesNotMatch(guidance("agent"), /Use pnpm|Recall once/);
   const deletion = { action: "delete", scope: "user", id: savedFact.memory.id, expectedRevision: 1 };
   for (const mode of ["plan", "goal"]) {
     assert.doesNotMatch(guidance(mode), /## Save/);
@@ -115,7 +126,29 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   }
   await memory.execute(deletion, ctx);
   assert.equal((await invoke("memory.state")).entries.length, 0);
+  const readKey = provider.key;
+  const before = invalidations.length;
+  await invoke("memory.settings", { partial: { aiWriteEnabled: true } });
+  assert.equal(invalidations.length, before);
+  assert.equal(provider.eligible(), true);
+  await invoke("memory.settings", { partial: { aiWriteEnabled: false } });
+  assert.ok(invalidations.length > before);
+  assert.equal(providers()[0].key, readKey);
+  assert.equal(provider.eligible(), false);
+  reloadPolicy();
+  assert.notEqual(revisions.at(-1), revisions[0]);
+  assert.doesNotMatch(guidance("agent"), /## Save/);
+  await invoke("memory.settings", { partial: { projectEnabled: false } });
+  reloadPolicy();
+  assert.notEqual(revisions.at(-1), revisions.at(-2));
+  assert.doesNotMatch(guidance("agent"), /`project`/);
+  await invoke("memory.settings", { partial: { projectEnabled: true, aiWriteEnabled: true } });
+  reloadPolicy();
+  assert.equal(revisions.at(-1), revisions[0]);
+  assert.match(guidance("agent"), /## Save/);
   await invoke("memory.settings", { partial: { enabled: false } });
+  assert.equal(provider.eligible(), false);
+  assert.deepEqual(providers(), []);
   assert.equal(findMemory(), undefined);
   assert.equal(guidance("ptc"), undefined);
   await assert.rejects(memory.execute({ action: "recall" }, { sessionId: "session-1" }));

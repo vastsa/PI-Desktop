@@ -1,10 +1,5 @@
-import {
-  DEFAULT_RECENT_SESSIONS_PAGE_SIZE,
-  resolveRecentSessionsPageSize,
-} from "./sidebar-recent-sessions-settings.ts";
-
-/** Page sizes count top-level sessions, regardless of disclosure state. */
-export const RECENT_SESSIONS_PAGE_SIZE = DEFAULT_RECENT_SESSIONS_PAGE_SIZE;
+/** Rows the list starts with and adds whenever its end scrolls into view. */
+export const RECENT_SESSIONS_PAGE_SIZE = 10;
 export const RECENT_SESSIONS_INITIAL_COUNT = RECENT_SESSIONS_PAGE_SIZE;
 
 interface RecentSessionLike {
@@ -48,28 +43,19 @@ export function selectRecentSessions<T extends RecentSessionLike>(
   return ordered;
 }
 
-/**
- * The current page of recent sessions and how many rows "load more" adds.
- *
- * `pageSize` is the user's configured page size (issue #2714); it is resolved
- * through the same normalizer the settings read uses, so an out-of-range or
- * non-numeric value falls back to the released ten-row page instead of
- * changing the step.
- */
+/** The rows rendered so far and how many the next step adds. */
 export function getVisibleRecentSessions<T>(
   sessions: readonly T[],
   limit: number,
-  pageSize?: number,
 ): { visibleSessions: T[]; nextPageCount: number } {
-  const page = resolveRecentSessionsPageSize(pageSize);
   const visibleSessions = sessions.slice(0, Math.max(0, limit));
   const hidden = sessions.length - visibleSessions.length;
   return {
     visibleSessions,
-    nextPageCount: Math.min(hidden, page),
+    nextPageCount: Math.min(hidden, RECENT_SESSIONS_PAGE_SIZE),
   };
 }
 
-export function nextRecentSessionsLimit(limit: number, pageSize?: number): number {
-  return limit + resolveRecentSessionsPageSize(pageSize);
+export function nextRecentSessionsLimit(limit: number): number {
+  return limit + RECENT_SESSIONS_PAGE_SIZE;
 }

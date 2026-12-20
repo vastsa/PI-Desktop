@@ -59,7 +59,7 @@ function fixture({ onTurnEnded } = {}) {
         return { session: { id: params.id, permissionMode: "ask" } };
       }
       if (method === "session.queuePush") {
-        const entry = { ...params, position: persistedQueue.size + 1, createdAt: new Date().toISOString() };
+        const entry = { ...params, position: persistedQueue.size + 1, steerAttempted: false, createdAt: new Date().toISOString() };
         persistedQueue.set(params.id, entry);
         return { entry };
       }
@@ -79,6 +79,11 @@ function fixture({ onTurnEnded } = {}) {
       if (method === "session.queuePrioritize") {
         return {};
       }
+      if (method === "session.queueSteerAttempt") {
+        const entry = persistedQueue.get(params.id);
+        if (entry) entry.steerAttempted = params.attempted;
+        return { updated: !!entry };
+      }
       if (method === "session.queueList") {
         return { entries: [...persistedQueue.values()] };
       }
@@ -94,6 +99,9 @@ function fixture({ onTurnEnded } = {}) {
     isSessionBusy: coordination.isSessionBusy,
     log() {},
     async invoke(channel, [request]) {
+      if (channel === IPC.invoke.agentSteer) {
+        return { accepted: false };
+      }
       assert.equal(channel, IPC.invoke.agentPrompt);
       assert.equal(
         activeTurns.has(request.sessionId),

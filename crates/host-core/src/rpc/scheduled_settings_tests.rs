@@ -29,7 +29,8 @@ async fn seed_legacy_settings(state: &State) {
                 "scheduledTasksEnabled":false, "sidebarModules":{"scheduled":false},
                 "defaultPermissionMode":"auto", "theme":"dark", "transcriptDisplayMode":"flat",
                 "sidebarRecentSessionsFoldable":false, "radialMenu":{}, "smoothStreaming":false,
-                "autoCollapseSettledGroups":false, "sidebarRunningRail":true
+                "autoCollapseSettledGroups":false, "sidebarRunningRail":true,
+                "recentSessionsPageSize":20
             }),
         )
         .unwrap();
@@ -191,6 +192,7 @@ async fn scheduled_settings_retired_writes_are_atomic_and_legacy_reads_preserve_
         "sidebarRecentSessionsFoldable",
         "smoothStreaming",
         "autoCollapseSettledGroups",
+        "recentSessionsPageSize",
         "transcriptDisplayMode",
     ] {
         let value = match key {

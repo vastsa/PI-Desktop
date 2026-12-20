@@ -4,6 +4,7 @@ import test from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import * as markdownWindowsPaths from "../src/lib/markdown-windows-paths.ts";
 import { isRemoteSession, safeSessionSummary, sessionAllows } from "../src/lib/remote-session-safety.ts";
 import * as workPanelTabs from "../src/lib/work-panel-tabs.ts";
 import { createFileManagerLoader } from "../src/lib/file-manager-open.ts";
@@ -115,6 +116,7 @@ const { useOpenPreviewTarget } = loadModule("../src/hooks/use-preview-target.ts"
     "./chat-link-scanner.ts": loadModule("../src/lib/chat-link-scanner.ts", {
       "./render-diagnostics.ts": { beginRenderDiagnostic: () => () => {} },
     }),
+    "./markdown-windows-paths.ts": markdownWindowsPaths,
     "./render-diagnostics.ts": { beginRenderDiagnostic: () => () => {} },
   }),
   "../lib/open-http-url": { openHttpUrl: (...args) => calls.urls.push(args) },

@@ -321,6 +321,17 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   settlement, snapshots arriving during a drain, failure recovery and throttling.
 - **Specs:** `03-runtime/04-data-storage.md` §4.7, ADR 0153.
 
+## E2E-AGENT-background-handoff
+
+- **Run:** `pnpm test:e2e:background-continuation` with built packages, a real
+  Host and a local deterministic provider. Run both the daemon and finite cases.
+- **Expected:** An ordinary Bash command yields with `delivery=on_settle`. The
+  provider asks for `BashOutput` twice while the process is held open. The
+  source turn ends without a third query or any user input. Release the process:
+  exactly one later turn receives the same job's exit code and final output.
+  A daemon advertises `on_failure`; disabling continuation changes observations
+  and new launches to `none` without killing the existing process.
+
 ## E2E-QUEUE-send-now-wakes-subagents
 
 - **Preconditions:** Dedicated request worktree with built workspace packages,
@@ -329,28 +340,49 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Host and agent sidecar are used; no installed app or real account is used.
   The fixture requires Linux/macOS HOME isolation and refuses Windows before
   Host startup because known-folder lookup does not honor that isolation.
-- **Steps:** Start two background delegates and let the parent enter TaskWait.
-  Submit ordinary FIFO input and a correction, then choose Send now on the
-  correction. Hold both delegate responses until the parent answers the
-  correction. Release both responses and observe report delivery and FIFO drain.
-- **Expected:** The correction reaches the same durable turn, TaskWait returns
-  interrupted, and neither delegate is aborted. The correction appears once
-  in history and leaves the durable queue only after acceptance. Ordinary
-  input remains queued until parent settlement. Both reports reach the parent
-  and the remaining FIFO input runs once. No graceful stop is requested.
-  In rendered Electron, expand the earlier process after the steering reply:
-  both delegate nodes remain running with Stop controls, then become completed
-  after their reports arrive; the ordinary queued row remains until settlement.
-- **Coverage:** `pnpm test:e2e:send-now-subagents` runs the headless process
-  journey; append `-- --auto` to repeat with the session in auto mode.
+- **Steps:** Start two background delegates in a turn that ends without a
+  blocking `TaskWait` tool (historical `TaskWait` rows remain read-only
+  renderable), and hold the parent's first post-delegation model request open
+  so the turn stays active. Submit ordinary FIFO input and a correction, then
+  choose Send now on the correction. Hold the transcript append confirmation,
+  verify the correction remains in both queues, then release it. Release the
+  parent's model request and observe the correction answered in the same turn.
+  Hold both delegate responses until the parent turn and the ordinary FIFO
+  follow-up settle, then release both and observe automatic batched `TaskReport`
+  delivery in one continuation turn.
+- **Expected:** The correction reaches the same durable turn and neither
+  delegate is aborted. The correction appears once in history and leaves the
+  in-memory and durable queues only after its transcript append is confirmed.
+  Ordinary input remains queued until parent settlement. Both reports are
+  automatically delivered as structured
+  `TaskReport` tool data (merged within the ~350ms batch window) and the
+  remaining FIFO input runs once. No graceful stop is requested.
+  In rendered Electron, both delegate nodes remain running with Stop controls
+  (including cross-turn after the parent ends), then become completed after
+  their reports arrive; the ordinary queued row remains until settlement.
+- **Coverage:** `pnpm test:e2e:async-scheduling` is the **current scheduling
+  Electron E2E** against built Desktop, real Main/sidecar/Host, and a local
+  deterministic provider: it starts two non-blocking delegates, requests
+  `TaskList` twice, verifies normal parent settlement with both delegates still
+  running, releases both reports, and verifies one batched automatic `TaskReport`
+  continuation persisted to session history. It also asserts the sidecar
+  acknowledgement routes through the dispatch layer with
+  `pendingDeliveryCount === 0` and no duplicate continuation, then exercises
+  Composer **Stop all** while delegates are running to confirm abort and
+  pending-delivery suppression. `pnpm test:e2e:send-now-subagents` exercises
+  the production Composer queue, Main IPC, AgentHost, Rust Host and sidecar
+  with a local SSE provider and a held steering transcript append. It checks
+  durable queue retention until acknowledgement and automatic `TaskReport`
+  delivery without the removed `TaskWait` tool.
   `queue-pending-actions.test.mjs` covers normal send followed by Send
   now through the production renderer service. AgentHost tests cover click
   order, concurrent delivery/cancellation, stale targets, and permission-mode
-  preservation; runtime tests cover input before/during TaskWait and existing
-  stop/dispose behavior. `send-now-subagent-rendering.test.mjs` covers the
-  steering transcript path, parent settlement, ordinary-turn boundaries,
-  compaction, and terminal Task snapshots through the real React rendering.
-  The headless command does not replace the rendered Electron check above.
+  preservation; `subagent-scheduler.test.ts` and
+  `async-scheduling-coordinators.test.mjs` cover cross-turn delivery, batching,
+  acknowledgement retries and stop/dispose behavior. `send-now-subagent-rendering.test.mjs`
+  covers the steering transcript path, parent settlement, ordinary-turn
+  boundaries, compaction, and terminal Task snapshots through the real React
+  rendering. The Electron E2E does not replace the rendered Send now check above.
 
 ## E2E-CHAT-fork-completed-reply-while-running
 
@@ -410,11 +442,16 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   bottom with a draft, plugin slot or media in an older row, then with a
   selection spanning the window boundary. Keep a card inside the trailing
   window, and click the jump-to-latest button. Expand again and scroll back
-  to the bottom manually.
+  to the bottom manually. Expand again while reading, hide the pane, reveal
+  it, then return to the bottom. Expand again, return to the bottom, and hide
+  the pane while it is pinned.
 - **Expected:** Keep selected and edited history and retain the expanded rows
   during native motion. Once follow settles without a protected older row,
   mount 60 history entries and the same tail. Keep the card and the complete
-  300-message data set. Earlier rows can be mounted again.
+  300-message data set. Earlier rows can be mounted again. A hidden pane that
+  was reading keeps its mounted history and its revealed reading position; a
+  pane hidden while pinned releases to the 60-entry window without geometry and
+  stays at the live tail when revealed.
 - **Automation:** `pnpm test:e2e:transcript-minimap-jump` in Electron.
 
 ## E2E-IMAGES-provider-save-feedback
@@ -1316,15 +1353,23 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (`⌥/Alt+Enter`): verify the first row is promoted, press it again to promote
   the second, then repeat with only a saving row present. 14) Repeat with a
   draft in the composer and confirm the shortcut steers the draft and leaves
-  both rows waiting.
+  both rows waiting. 15) Queue two rows, choose Send now on one, withhold its
+  transcript append confirmation, and restart the Host. Reopen A and verify the
+  promoted row shows "Check before resending" and the queue stays paused; attach
+  after the server-minted steering message id appears in the transcript and
+  observe reconciliation, then remove an unresolved row and observe the
+  remaining row continue.
+  16) Repeat Send now during a turn that has already ended and observe the
+  refusal clear to a boundary delivery.
 - **Expected**: The single submit slot contains exactly one button in every
   state: disabled Send while idle and empty, enabled Send while running with
   content (which queues the prompt), and Stop while running with an empty
   draft. A's two prompts appear in FIFO order, the removed row never sends,
   and B's queue remains independent. Send now delivers promoted input in click
-  order into the current turn without requesting a stop. An active TaskWait
-  yields to the input while delegates keep running. Refused input or input
-  with a different permission mode remains queued for a later turn.
+  order into the current turn without requesting a stop. An active steering
+  delivery reaches the current turn while background delegates keep running.
+  Refused input or input with a different permission mode remains queued for a
+  later turn.
   A promoted row locks move/edit and Send now, but permits removal; promotion is
   one-way. Move up/down swaps only waiting rows, never crosses the promoted
   block, and persists. Edit is refused with a visible message while the input
@@ -1345,51 +1390,35 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   the rejected composer draft; retry can queue normally. With an empty composer
   the steering shortcut promotes the first waiting row exactly as its Send now
   action does, skipping rows that are saving or already promoted; with a draft
-  present it steers the draft and leaves the queue untouched.
+  present it steers the draft and leaves the queue untouched. A Send now row
+  stays visible in both queues until its transcript append is confirmed. After
+  a restart with an unconfirmed append, the row restores as "Check before
+  resending" and keeps the queue paused across attach; a matching transcript
+  message reconciles it, explicit removal resumes remaining rows, and a refused
+  steering attempt clears the marker so the row runs at the boundary.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` (§5.6),
   `04-ux/08-component-spec.md` (§11),
   `04-ux/09-interaction-patterns.md` (§3.4), ADR 0118, ADR 0213, ADR 0265
 - **Acceptance**: C (chat, stream, and session isolation), Quality
 - **Milestone**: M6+
-- **Status**: Source-level regression and deterministic desktop finalization /
-  Agent Host integration covered (`queued-turn-finalization.test.mjs`);
-  promotion, reorder, and edit contracts covered at source level
-  (`composer-send-state.test.mjs`); the empty-composer send-now shortcut is
-  covered by `composer-queued-send-now-shortcut.test.mjs`; full UI scenario Draft
 
 ## E2E-QUEUE-promote-orders-delivery-by-click: Two Send now clicks deliver in click order
 
 - **Preconditions**: Provider configured; session A is running a turn with at
-  least one completed tool batch; three prompts are queued behind it.
-  the first queued row. 3) Confirm the promoted block orders third → first, that
-  both rows lock their move/edit actions, and that the remaining row is
-  still editable. 4) Observe steering delivery at the next model request.
-- **Expected**: The first click is delivered first and the second second — the
-  click order is the delivery order, not "last click wins" and not the original
-  queue order. Both rows appear as user messages in the same active turn;
-  the queue no longer lists either accepted promoted row. Both
-  promoted rows show as waiting and cannot be edited or reordered. Removal
-  remains available until delivery. Refused steering retains the row for the
-  next turn and leaves it cancelable. If cancellation wins admission,
-  the input never executes; if delivery wins, cancellation reports that it
-  already started. The row disappears only after Host acknowledgement.
-  A stalled steering delivery does not block admission or cancellation of other
-  queued inputs. Failed durable removal after acceptance reports an error and
-  rejects cancellation; a subsequent drain retries cleanup without re-executing
-  the accepted input in the live Host. The waiting row keeps its actions and is not delivered before
-  either promoted row.
+  least one completed tool batch; prompts A, B, and C are queued behind it.
+- **Steps**: 1) Choose Send now for B. 2) Choose Send now for A. 3) Confirm
+  the promoted block orders B then A, both rows lock their move/edit actions,
+  and C remains editable. 4) Observe steering delivery at the next model
+  request.
+- **Expected**: Both rows appear as user messages in the active turn in B then
+  A order. C remains queued until both promoted rows are delivered. Promoted
+  rows lock move/edit and show Waiting to send; Remove remains available until
+  the Host confirms delivery, and a lost cancellation race reports that the
+  message has already started.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` (§5.6),
   `04-ux/08-component-spec.md` (§11), ADR 0265
 - **Acceptance**: C (chat, stream)
 - **Milestone**: M6+
-- **Status**: Draft; ordering and the adjacent delivery are covered by
-  `turn_queue`, `turn-queue`, and `agent-host` unit tests
-- **Specs linked**: `03-runtime/01-ipc-protocol.md` (§5.6),
-  `04-ux/08-component-spec.md` (§11), ADR 0265
-- **Acceptance**: C (chat, stream)
-- **Milestone**: M6+
-- **Status**: Draft; underlying ordering covered by `turn_queue`,
-  `turn-queue`, and `agent-host` unit tests
 
 ## E2E-QUEUE-reorder-moves-plain-neighbours: Move up/down reorders the waiting queue
 
@@ -3812,6 +3841,14 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   `node scripts/e2e-transcript-prose-state.mjs` opens a table preview and Mermaid
   source view, moves their prose offscreen and back, and verifies both states
   survive while ordinary prose still recycles.
+  `apps/desktop/test/transcript-content-recycling-user-path.test.mjs` uses the
+  production row and hidden-pane containment: far rows release at their
+  measured height, traversal does not accumulate rendered rows, a selection
+  holds prose until it collapses, a hidden pane changes nothing while a
+  selection collapses or the pane narrows, a width change while hidden does not
+  render released rows once shown, prose added to a skipped long turn
+  is released once the turn is laid out, and 300 composer selection changes
+  read no prose geometry.
   A separate variant includes a 1,600-paragraph final answer. `--manual-smoke` drives the
   manual toolbar through two 100-message pages and reset, sending 24 native
   wheel events in each direction per pending page; directional movement,
@@ -4059,11 +4096,18 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   example `[readme.md](<C:\workspace with spaces\readme.md>)`. 3) Click a
   relative path whose middle directory contains a space, then a first-segment
   spaced path using an explicit `@"..."` reference. 4) Click the outside
-  absolute path.
+  absolute path. 5) In a Windows temporary session, open a Markdown link to
+  `C:\Users\Alice\.pi-desktop\scratch\demo\report.md:12:3` using the fixture's
+  actual user and session ID. Repeat with an image in the same directory,
+  a reference definition and a bare path. Put `Alice.pi-desktop` and
+  `Alice\.pi-desktop` variants side by side and check Copy full path.
 - **Expected**: Every allowed reference opens the exact file in the existing
   side file view; no path is truncated to its suffix or redirected to the
   same-name file. The Windows Markdown link keeps a valid sanitized address
-  and reaches the existing file opener with the original drive path. The outside
+  and reaches the existing file opener with the original drive path. Scratch
+  links preserve the separator before `.pi-desktop` and any line and column;
+  the image loads through the contained reader. Each bare path shows and
+  targets its own file. A missing path reports the original name. The outside
   path opens that exact file in the host file view (ADR 0339), dotfile folders
   such as `.ssh` included, while a missing file reports that no file matches.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` § fs,
@@ -4071,7 +4115,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Acceptance**: C (conversation & stream), D (workspace), Quality
 - **Milestone**: M5
 - **Status**: Unit/component-covered (`chat-links.test.mjs`,
-  `chat-ref-resolve.test.mjs`, `tool-row-file-refs.test.mjs`); full UI journey Draft.
+  `chat-ref-resolve.test.mjs`, `markdown-image-paths.test.mjs`,
+  `tool-row-file-refs.test.mjs`); `scripts/e2e-file-ref-line-scroll.mjs`
+  checks the Windows scratch link through the renderer with a fixture host;
+  full Windows filesystem journey Draft.
 
 ## E2E-CHAT-file-ref-opens-the-surface-that-owns-it
 
@@ -4230,17 +4277,23 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 - **Preconditions**: A plugin that contributes a Composer transform is
   installed, enabled, and granted `composer.transform`. An Agent session has a
-  draft with ordinary prompt text and inline file and image chips.
+  draft with ordinary prompt text and inline file and image chips, and its
+  transcript holds a running tool call so the shared spinner is visible in a
+  tool row.
 - **Steps**: 1) Add file and image chips to the draft. 2) Invoke the plugin's
-  Composer action. 3) Observe the plugin request and updated draft. 4) Undo the
-  transform and confirm the draft and chips return.
+  Composer action. 3) Observe the action while the request is pending, and the
+  running tool row's spinner. 4) Observe the plugin request and updated draft.
+  5) Undo the transform and confirm the draft and chips return.
 - **Expected**: The plugin action is visible only while its plugin is loaded and
   its permission is granted. The transform callback receives the visible draft
   text and optional model key, but no image bytes, attachment metadata, file
-  reference token, session id, or conversation history. The file and image
-  chips remain in place and removable through the transform and its one-step
-  undo. The transform does not create a transcript row. Without the plugin, no
-  prompt-enhancement action appears.
+  reference token, session id, or conversation history. While the request is
+  pending the action keeps its square footprint and shows the shared spinner
+  centred inside it, and it stays disabled until the transform completes or is
+  invalidated; the running tool row keeps its right-aligned spinner (#2966). The
+  file and image chips remain in place and removable through the transform and
+  its one-step undo. The transform does not create a transcript row. Without the
+  plugin, no prompt-enhancement action appears.
 - **Specs linked**: `04-ux/12-prompt-enhancement.md`,
   `07-plugins/02-plugin-manifest-schema.md`,
   `07-plugins/03-plugin-api.md`,
@@ -4249,8 +4302,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Milestone**: M6+
 - **Status**: Covered by `test:e2e:plugin-ui-slots` for plugin-process dispatch,
   draft-only update, inline file/image chip preservation, one-step undo, and no
-  transcript row. Attachment sending is covered by the separate Composer send
-  E2E.
+  transcript row. The pending spinner's centring is covered by
+  `composer-transform-spinner.test.mjs` and was captured in Electron against
+  both revisions of #2971. Attachment sending is covered by the separate
+  Composer send E2E.
 
 ## E2E-SESSION-independent-top-level-communication: SessionTask discovers and communicates with existing sessions
 
@@ -5122,13 +5177,18 @@ renderer's durable transcript reads. No real model or provider is contacted.
 - Environment: isolated Desktop profile, real Main/sidecar/Host and a local
   streaming provider fixture; no real API account or user data.
 - Start two delegates, open A's detail panel and stop A. Verify B and the parent
-  remain active, A's partial output remains readable, and no model request was
-  needed. Stop all from the group header; B stops and the parent remains active.
+  remain active, A's partial output remains readable, and A's single-item stop
+  queues a `stopped` report automatically for the main AI. Stop all subagents
+  from the topology group header: B stops while the parent turn remains active.
+  Trigger Composer **Stop** (`scope: "turn"`): only the main turn stops while
+  running subagents, background Bash, and subagent permission prompts survive.
+  Trigger Composer **Stop all** (`scope: "all"`): the main turn aborts, all
+  running subagents and background Bash tasks for the session stop, and all
+  pending auto-deliveries are suppressed.
 - Terminal cards remove their Stop controls and persisted Task snapshots record
   `stopped`. An empty explicit ID list is rejected rather than stopping all.
-- Run `node scripts/e2e-subagent-stop.mjs`. Runtime tests additionally cover
-  cross-session isolation and uncooperative cancellation remaining pending;
-  `e2e-subagent-parent-error.mjs` covers explicit cancellation/resume semantics.
+- **Automated E2E coverage:** `node scripts/e2e-subagent-stop.mjs` covers two delegates, detail/header single-item and session-wide subagent stops, parent/turn preservation, partial output, persisted `stopped` snapshots, and an immediate follow-up prompt. `pnpm test:e2e:async-scheduling` exercises Composer **Stop all** (`scope: "all"`) against the real built Desktop/Main/sidecar/Host while delegates run, verifying delegate aborts, no automatic `TaskReport` continuation and suppression of pending deliveries; it also covers current cross-turn automatic delivery and sidecar acknowledgement. Background Bash stopping/suppression is not part of the Electron E2E scripts.
+- **Renderer/runtime coverage for the remaining steps:** Composer Stop (`scope: "turn"`) vs Stop all renderer click wiring is covered by `taskdock-and-context-ui.test.mjs` (renderer interaction with mocked IPC/abort). Background Bash stop/suppression and continuation cancellation are covered by host-core Rust tests and `background-continuations.test.mjs` / `async-scheduling-coordinators.test.mjs`. Uncooperative cancellation remaining pending, lease reclaim, and in-flight requeue suppression are covered by `subagent-scheduler.test.ts` and `async-scheduling-coordinators.test.mjs`.
 
 ## Regenerate archival during quit
 

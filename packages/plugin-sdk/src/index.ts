@@ -217,6 +217,7 @@ export type PluginManifest = {
     composerTransforms?: PluginComposerTransformContrib[];
     /** Opt into the process-only `onModelContext` hook (`agent.modelContext`). */
     modelContext?: true;
+    sessionContext?: true;
     /** Opt in to a native worker hierarchy; no session data is sent to the plugin. */
     sessionCollaborationSidebar?: true;
     /**
@@ -1003,6 +1004,10 @@ export type PluginActiveSession = {
   readonly activeTurn: PluginActiveTurn | null;
 };
 
+export type PluginSessionDirectory = Pick<PluginActiveSession, "sessionId" | "projectPath"> & {
+  readonly path: string;
+};
+
 /** What `pi.ui.revealView` accepts: which of the plugin's views, showing what. */
 export type PluginRevealViewInput = {
   /**
@@ -1490,6 +1495,7 @@ export type PluginHostApi = {
   };
   agent: {
     registerTool: (tool: PluginTool) => Promise<void>;
+    setSessionContext?: (accessKey: string | null) => Promise<void>;
     unregisterTool: (name: string) => Promise<void>;
     complete: (input: PluginCompleteInput) => Promise<PluginCompleteResult>;
   };
@@ -1498,15 +1504,10 @@ export type PluginHostApi = {
   };
   session: {
     getLlmContext: () => Promise<PluginLlmContext>;
-    /**
-     * The session the user is looking at, or `null` at home and while no chat
-     * session is selected. This is the snapshot the `session:activated` event
-     * carries, so a plugin that subscribes does not need to poll.
-     *
-     * It takes no session id: the host reports the selection instead of letting
-     * a plugin address a session the user is not looking at.
-     */
+    /** The `session:activated` snapshot, or null without a selection. Neither method accepts a session id. */
     getActive: () => Promise<PluginActiveSession | null>;
+    /** Local scratch location only. Requires workspace fs.read; does not extend the plugin's file grants. */
+    getActiveDirectory?: () => Promise<PluginSessionDirectory | null>;
     getAutoTitleContext: (input: { sessionId: string }) => Promise<PluginAutoTitleContext | null>;
     setAutoTitle: (input: {
       sessionId: string;
@@ -1681,12 +1682,11 @@ export type PluginModule = PluginContextCardHooks & {
   onComposerTransform?: (
     input: PluginComposerTransformInput,
   ) => Promise<string> | string;
-  /** Return optional lower-trust text for one managed session turn. */
-  onModelContext?: (
-    input: PluginModelContextInput,
-    context: { signal: AbortSignal },
-  ) => Promise<PluginModelContextResult | void> | PluginModelContextResult | void;
+  onModelContext?: ContextHook<PluginModelContextInput>;
+  onSessionContext?: ContextHook<PluginModelContextInput & { reason: "initial" | "after_compaction" }>;
 };
+
+type ContextHook<Input> = (input: Input, context: { signal: AbortSignal }) => PluginModelContextResult | void | Promise<PluginModelContextResult | void>;
 
 /** Upper bound on system-wide accelerators one plugin may declare. */
 export const MAX_GLOBAL_SHORTCUTS_PER_PLUGIN = 8;
@@ -1863,14 +1863,13 @@ export function validateManifest(raw: unknown): {
   if (m.contributes?.contextCards?.length && !(Array.isArray(m.permissions) && m.permissions.includes("ui.contextCards"))) {
     return { ok: false, error: "contributes.contextCards requires the ui.contextCards permission" };
   }
-  if (m.contributes?.modelContext !== undefined && m.contributes.modelContext !== true) {
-    return { ok: false, error: "contributes.modelContext must be true" };
-  }
-  if (m.contributes?.modelContext === true && !Array.isArray(m.permissions)) {
-    return { ok: false, error: "contributes.modelContext requires the agent.modelContext permission" };
-  }
-  if (m.contributes?.modelContext === true && !m.permissions?.includes("agent.modelContext")) {
-    return { ok: false, error: "contributes.modelContext requires the agent.modelContext permission" };
+  for (const name of ["modelContext", "sessionContext"] as const) {
+    const value = m.contributes?.[name];
+    if (value === undefined) continue;
+    if (value !== true) return { ok: false, error: `contributes.${name} must be true` };
+    if (!Array.isArray(m.permissions) || !m.permissions.includes("agent.modelContext")) {
+      return { ok: false, error: `contributes.${name} requires the agent.modelContext permission` };
+    }
   }
   if (
     !contributesError &&

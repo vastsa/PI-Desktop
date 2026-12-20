@@ -35,10 +35,10 @@ export type UpdateCardLocaleCopy = {
       codeLang: string;
       codeLine: string;
     };
-    /** The sidebar's Recent sessions section and the settings that shape it. */
+    /** The sidebar's Recent sessions section and its drag handle. */
     recent: {
-      listed: string;
-      all: string;
+      /** `{{rows}}`: rows the dragged height shows. */
+      height: string;
       folded: string;
       note: string;
       sessions: readonly {

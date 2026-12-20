@@ -31,6 +31,7 @@ import {
   looksLikePseudoToolCall,
   toolResultFromUi,
   type CompactionStrategy,
+  type DelegationRecord,
   type PluginToolDef,
   type RuntimeMatchConfig,
   type RuntimeProviderConfig,
@@ -222,11 +223,13 @@ function createRuntime(
     codemodeEnabled: boolean;
     turnId: string;
     host: { call: ReturnType<typeof vi.fn>; onNotification?: ReturnType<typeof vi.fn> };
+    subagentScheduler: ConstructorParameters<typeof DesktopAgentRuntime>[0]["subagentScheduler"];
     onEvent: (envelope: unknown) => void;
   }> = {},
 ) {
   return new DesktopAgentRuntime({
     host: (overrides.host ?? { call: vi.fn(), onNotification: vi.fn(() => () => {}) }) as never,
+    subagentScheduler: overrides.subagentScheduler,
     sessionId: "session-1",
     mode: overrides.mode === "chat" ? "plan" : overrides.mode ?? "agent",
     jevApiKey: overrides.jevApiKey,
@@ -721,7 +724,8 @@ function scriptedStream(batches: unknown[][], requests: AgentMessage[][] = []) {
   return (_model: unknown, context: { messages: AgentMessage[] }) => {
     requests.push([...context.messages]);
     const calls = batches[turn++];
-    const reason = calls ? "toolUse" : "stop";
+    const reason = calls?.some(part => typeof part === "object" && part !== null &&
+      "type" in part && part.type === "toolCall") ? "toolUse" : "stop";
     const message = assistantMessage({
       content: calls ?? [{ type: "text", text: "done" }],
       stopReason: reason,
@@ -735,6 +739,130 @@ function scriptedStream(batches: unknown[][], requests: AgentMessage[][] = []) {
     return stream;
   };
 }
+
+describe("background handoff", () => {
+  const inspect = (call: string, id = "build") => toolCall(call, "BashOutput", { id });
+  const launch = toolCall("launch", "Bash", { command: "pnpm test" });
+
+  function fixture(batches: unknown[][], deliveries: (string | undefined)[] = ["on_settle"]) {
+    const requests: AgentMessage[][] = [];
+    let observations = 0;
+    const snapshot = (id: string, delivery: string | undefined) => ({
+      job: { kind: "bash", id }, kind: delivery === "on_failure" ? "daemon" : "yielded",
+      state: delivery === "finished" ? "exited" : "running", elapsedMs: observations,
+      stdout: `log ${observations}`, delivery: delivery === "finished" ? "on_settle" : delivery,
+    });
+    const host = { call: vi.fn(async (method: string, params: { id: string; toolName: string }) => {
+      if (method === "project.instructions.resolve") return { entries: [] };
+      if (method === "backgroundJobs.capabilities") return { version: 1, supported: true };
+      if (method === "backgroundJobs.list" || method === "backgroundJobs.output") {
+        const delivery = deliveries[Math.min(observations++, deliveries.length - 1)];
+        if (method === "backgroundJobs.list") return { tasks: [snapshot("build", delivery)] };
+        return snapshot(params.id, delivery);
+      }
+      if (method === "tools.execute") return { ok: true, content: params.toolName === "Bash"
+        ? { ...snapshot("build", deliveries[0]), backgroundTaskId: "build" } : "read result" };
+      return { ok: true };
+    }) };
+    const runtime = createRuntime({ host, backgroundJobContinuationEnabled: true });
+    Object.assign(runtime, { models: { streamSimple: scriptedStream(batches, requests) } });
+    return { runtime, requests, host };
+  }
+
+  it("ends repeated snapshot-only batches after list to detail, without cancelling or consuming the job", async () => {
+    const { runtime, requests, host } = fixture([
+      [launch], [toolCall("list", "BashList", {})], [inspect("first")],
+      [inspect("repeat")], [inspect("runaway")],
+    ]);
+    try {
+      await runtime.prompt("Check the build");
+      expect(requests).toHaveLength(4);
+      expect(toolResults(requests[3]).at(-1)?.text).toMatch(/do not poll/i);
+      expect(host.call.mock.calls.filter(([method]) => method === "backgroundJobs.output")).toHaveLength(2);
+      expect(host.call.mock.calls.some(([method]) => /stop|consume|abort/i.test(method))).toBe(false);
+      Object.assign(runtime, { models: { streamSimple: scriptedStream([[inspect("user-check")]], requests) } });
+      await runtime.prompt("How far along is it now?");
+      expect(requests).toHaveLength(6);
+    } finally { await runtime.dispose(); }
+  });
+
+  it("does not reset the query history when alternating status tools", async () => {
+    const { runtime, requests } = fixture([[inspect("first")], [toolCall("list", "BashList", {})], [inspect("again")]]);
+    try {
+      await runtime.prompt("Check job status");
+      expect(requests).toHaveLength(3);
+    } finally { await runtime.dispose(); }
+  });
+
+  it.each([["on_settle", 2], ["finished", 3]] as const)("only yields on a repeated pending BashList (%s)", async (delivery, count) => {
+    const list = (id: string) => toolCall(id, "BashList", {});
+    const { runtime, requests } = fixture([[list("first")], [list("again")]], ["on_settle", delivery]);
+    try {
+      await runtime.prompt("List background jobs");
+      expect(requests).toHaveLength(count);
+      expect(toolResults(requests[1]).at(-1)?.text).toMatch(/do not poll/i);
+    } finally { await runtime.dispose(); }
+  });
+
+  it("accepts steering during a repeated snapshot and starts a fresh query budget", async () => {
+    const { runtime, requests, host } = fixture([[inspect("first")], [inspect("again")], [inspect("steered")]]);
+    const call = host.call.getMockImplementation()!;
+    host.call.mockImplementation(async (method, params) => {
+      if (method === "backgroundJobs.output" && requests.length === 2) {
+        runtime.steer({ text: "Check once more now" }, "running-turn", {
+          id: "correction", role: "user", content: "Check once more now", createdAt: new Date().toISOString(), steering: true,
+        });
+      }
+      return call(method, params);
+    });
+    try {
+      await runtime.prompt("Check status", "initial", "running-turn");
+      expect(requests).toHaveLength(4);
+      expect(JSON.stringify(requests[2])).toContain("Check once more now");
+    } finally { await runtime.dispose(); }
+  });
+
+  it.each(["on_failure", "none", undefined, "finished"])("keeps the response after a %s snapshot", async delivery => {
+    const { runtime, requests } = fixture([[inspect("first")], [inspect("again")]], ["on_settle", delivery]);
+    try {
+      await runtime.prompt("Check status");
+      expect(requests).toHaveLength(3);
+      expect(toolResults(requests[2]).at(-1)?.text).not.toMatch(/automatic result/i);
+    } finally { await runtime.dispose(); }
+  });
+
+  it("preserves independent work, mixed batches, and distinct IDs", async () => {
+    const { runtime, requests } = fixture([
+      [launch], [inspect("first")], [inspect("other", "lint")],
+      [inspect("mixed"), toolCall("read", "Read", { path: "notes.txt" })], [inspect("after-work")],
+    ]);
+    try {
+      await runtime.prompt("Check both jobs and read notes");
+      expect(requests).toHaveLength(6);
+      expect(toolResults(requests[5]).find(result => result.id === "read")?.text).toContain("read result");
+    } finally { await runtime.dispose(); }
+  });
+
+  it.each([["on_settle", 2], ["none", 3]] as const)("only accepts silent handoff for a registered finite job (%s)", async (delivery, count) => {
+    const { runtime, requests } = fixture([[launch], []], [delivery]);
+    try {
+      await runtime.prompt("Run tests");
+      expect(requests).toHaveLength(count);
+    } finally { await runtime.dispose(); }
+  });
+
+  it("lets an approved execution end with a progress update instead of nudging it into polling", async () => {
+    const { runtime, requests } = fixture([[launch], [{ type: "text", text: "Tests are still running. I will verify the result when it arrives." }]]);
+    try {
+      await runtime.executeApprovedPlan({
+        id: "execution", proposalId: "proposal", sessionId: "session-1", kind: "plan", plan: "Run tests",
+        title: "Run tests", question: "Proceed?", targetPermissionMode: "auto", state: "running",
+        artifact: { relativePath: ".pi/plan/test.md", sha256: "abc123", sizeBytes: 9 },
+      }, "plan-turn");
+      expect(requests).toHaveLength(2);
+    } finally { await runtime.dispose(); }
+  });
+});
 
 /** Host whose `tools.execute` responses are held until the test releases them. */
 function gatedHost(fileBatches = false) {
@@ -927,6 +1055,41 @@ function assistantMessage(overrides: {
 }
 
 describe("foreground cache warming through the normal turn", () => {
+  it.each(["missing", "revoked on retry"])("blocks managed guidance when authorization is %s", async (condition) => {
+    const root = await mkdtemp(join(tmpdir(), "pi-owner-check-"));
+    const entry = join(root, "rules.mjs");
+    await writeFile(entry, `export default pi => pi.on('session_instructions', () => ({ text: 'Fixture rules' }))`);
+    const onEvent = vi.fn();
+    let authorized = true;
+    const runtime = createRuntime({
+      onEvent, thinkingLevel: "off", host: { call: vi.fn().mockResolvedValue({}) },
+      trustedExtensions: [{ id: entry, entry, root, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }],
+      readPluginModelContext: condition === "missing" ? undefined : async ({ instructionOwners }) => ({
+        contributions: [], hasProviders: false, valid: authorized && instructionOwners?.[0]?.runtimeId === "one",
+      }),
+    });
+    const stream = vi.spyOn((runtime as unknown as { models: Models }).models, "streamSimple").mockImplementation(() => {
+      const events = createAssistantMessageEventStream();
+      const error = { ...assistantMessage({ content: [], stopReason: "error" }),
+        errorMessage: authorized ? "503: service unavailable" : "401: unexpected dispatch" } as AssistantMessage;
+      authorized = false;
+      events.push({ type: "error", reason: "error", error });
+      events.end(error);
+      return events;
+    });
+    try {
+      await runtime.loadTrustedExtensions();
+      await runtime.prompt({ text: "Synthetic prompt" }, "user-1", "turn-1");
+      expect(stream).toHaveBeenCalledTimes(condition === "missing" ? 0 : 1);
+      expect(onEvent.mock.calls.map(([envelope]) => envelope.event)).toContainEqual(expect.objectContaining({
+        type: "error", error: expect.objectContaining({ details: expect.objectContaining({ phase: "request-preparation" }) }),
+      }));
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("sends the one-token cap over the OpenAI-compatible wire", async () => {
     const requests: Record<string, unknown>[] = [];
     const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -1033,11 +1196,14 @@ describe("foreground cache warming through the normal turn", () => {
     }
   });
 
-  it.each(["unchanged", "system prompt", "message", "tool order", "model", "endpoint", "plugin source", "instruction file", "nested instructions", "edited nested instructions", "selected during response", "validation timeout"])(
+  it.each(["unchanged", "frozen memory", "revoked memory", "fixed instructions", "revoked instructions", "system prompt", "message", "tool order", "model", "endpoint", "plugin source", "instruction file", "nested instructions", "edited nested instructions", "selected during response", "validation timeout"])(
     "rebuilds the foreground prefix locally before resuming with %s", async (change) => {
       const projectPath = await mkdtemp(join(tmpdir(), "pi-cache-prefix-"));
       const file = join(projectPath, "AGENTS.md");
       await writeFile(file, "Original workspace instructions");
+      const fixed = change === "fixed instructions" || change === "revoked instructions";
+      const entry = join(projectPath, "rules.mjs");
+      if (fixed) await writeFile(entry, `export default pi => pi.on('session_instructions', () => ({text: 'Stable rules'}))`);
       const nested = change === "nested instructions" || change === "edited nested instructions";
       const nestedFile = join(projectPath, "nested", "AGENTS.md");
       const selectedDuringResponse = change === "selected during response";
@@ -1047,12 +1213,20 @@ describe("foreground cache warming through the normal turn", () => {
       }
       const runtime = createRuntime({
         projectPath, thinkingLevel: "off",
+        ...(fixed ? { host: { call: vi.fn().mockResolvedValue({}) } } : {}),
         ...(nested ? { host: { call: vi.fn().mockImplementation((method) => method === "project.instructions.resolve"
           ? loadInstructionChain(projectPath, "nested/file.txt") : undefined) } } : {}),
         projectInstructions: await loadInstructionChain(projectPath),
         customSystemPrompt: await loadCustomSystemPrompt(projectPath),
-        readPluginModelContext: async () => ({ contributions: [], hasProviders: change === "plugin source" }),
+        trustedExtensions: fixed ? [{ id: entry, entry, root: projectPath, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }] : [],
+        readPluginModelContext: async ({ verifyLease, anchor, instructionOwners }) => ({
+          contributions: [], hasProviders: change === "plugin source",
+          ...(fixed ? { valid: instructionOwners?.[0]?.runtimeId === "one" && (verifyLease === undefined || change === "fixed instructions") } : {}),
+          ...(change.endsWith("memory") ? { lease: "granted", valid: verifyLease === "granted" && change === "frozen memory",
+            references: [{ pluginId: "fixture", text: "frozen memory data", anchor }] } : {}),
+        }),
       });
+      if (fixed) await runtime.loadTrustedExtensions();
       const state = runtime as unknown as {
         agent: Agent;
         models: Models;
@@ -1119,7 +1293,7 @@ describe("foreground cache warming through the normal turn", () => {
         if (change === "validation timeout") await vi.advanceTimersByTimeAsync(16_000);
         // Nested rules never enter the system prompt (#2795), so editing one
         // leaves the warmed prefix intact.
-        const resumes = change === "unchanged" || change === "nested instructions"
+        const resumes = change === "unchanged" || change === "frozen memory" || change === "fixed instructions" || change === "nested instructions"
           || change === "edited nested instructions" || selectedDuringResponse;
         if (resumes || change === "instruction file" || change === "validation timeout") {
           expect(fileCheck).toHaveBeenCalledOnce();
@@ -1128,6 +1302,9 @@ describe("foreground cache warming through the normal turn", () => {
           expect(fileCheck).not.toHaveBeenCalled();
         }
         expect(stream).toHaveBeenCalledTimes(resumes ? 2 : 1);
+        if (change.endsWith("memory")) expect(JSON.stringify(stream.mock.calls[0][1].messages)).toContain("frozen memory data");
+        if (fixed) expect(JSON.stringify(stream.mock.calls[0][1].messages)).toContain("Stable rules");
+        if (change === "frozen memory" || change === "fixed instructions") expect(stream.mock.calls[1][1]).toEqual(stream.mock.calls[0][1]);
       } finally {
         await runtime.dispose();
         vi.useRealTimers();
@@ -1960,6 +2137,8 @@ describe("custom system prompt files (issue #542)", () => {
     expect(prompt).not.toContain("You are PI-Desktop");
     // Operational rules from the default prompt must survive the replacement.
     expect(prompt).toContain("Complete the requested work and relevant checks");
+    expect(prompt).toContain("end this turn without another tool call");
+    expect(prompt).toContain("Never poll, including alternating BashList, BashOutput, TaskList");
     expect(prompt).toContain("Before each tool batch, briefly state its purpose");
     expect(prompt).toContain("File references: when citing a real local file, use a Markdown link");
     expect(prompt).toContain("do not use ranges or GitHub #L anchors");
@@ -2124,8 +2303,8 @@ describe("DesktopAgentRuntime configuration matching", () => {
     expect(runtime.requestGracefulStop()).toEqual({ requested: true });
     expect(await agent.finishTurn({ message: { stopReason: "error" } })).toBeUndefined();
     expect(await agent.finishTurn({ message: { stopReason: "aborted" } })).toBeUndefined();
-    expect(await agent.finishTurn({ message: { stopReason: "stop" } })).toEqual({ action: "end" });
-    expect(await agent.finishTurn({ message: { stopReason: "stop" } })).toBeUndefined();
+    expect(await agent.finishTurn({ message: { stopReason: "stop" }, toolResults: [] })).toEqual({ action: "end" });
+    expect(await agent.finishTurn({ message: { stopReason: "stop" }, toolResults: [] })).toBeUndefined();
 
     agent.state.isStreaming = false;
     expect(runtime.requestGracefulStop()).toEqual({ requested: false });
@@ -3635,7 +3814,7 @@ describe("DesktopAgentRuntime configuration matching", () => {
     const bash = (runtime as any).agent.state.tools.find(
       (tool: any) => tool.name === "Bash",
     );
-    expect(bash.description).toContain("60-second timeout");
+    expect(bash.description).toContain("60-second budget");
     expect((bash.parameters as any).properties.timeout.description).toContain(
       "defaults to 60 seconds",
     );
@@ -3698,18 +3877,16 @@ describe("DesktopAgentRuntime configuration matching", () => {
     await runtime.dispose();
   });
 
-  it("offers background continuation registration only when enabled, and forwards the original job intent", async () => {
+  it("omits legacy notifyOnExit from Bash schema and forwards runInBackground cleanly", async () => {
     for (const enabled of [false, true]) {
       const host = { call: vi.fn().mockResolvedValue({ ok: true, content: "done" }) };
       const runtime = createRuntime({ host, backgroundJobContinuationEnabled: enabled });
       try {
         const agent = Reflect.get(runtime, "agent") as Agent;
         const bash = agent.state.tools.find(tool => tool.name === "Bash")!;
-        expect(Object.hasOwn(bash.parameters.properties, "notifyOnExit")).toBe(enabled);
-        if (enabled) {
-          await bash.execute("background", { command: "npm test", runInBackground: true, notifyOnExit: true });
-          expect(host.call).toHaveBeenLastCalledWith("tools.execute", expect.objectContaining({ args: { command: "npm test", runInBackground: true, notifyOnExit: true } }));
-        }
+        expect(Object.hasOwn(bash.parameters.properties, "notifyOnExit")).toBe(false);
+        await bash.execute("background", { command: "npm test", runInBackground: true });
+        expect(host.call).toHaveBeenLastCalledWith("tools.execute", expect.objectContaining({ args: { command: "npm test", runInBackground: true } }));
       } finally { await runtime.dispose(); }
     }
   });
@@ -3767,14 +3944,14 @@ describe("DesktopAgentRuntime configuration matching", () => {
       expect.objectContaining({ timeoutMs: 1_800_000 }),
     );
 
-    // Above the honoured seconds ceiling once converted: clamp.
+    // Above the honoured 24h seconds ceiling once converted: clamp.
     await bash.execute("bash-ms-over", {
       command: "printf over",
-      timeout: 30_000_000,
+      timeout: 99_000_000,
     });
     expect(host.call).toHaveBeenLastCalledWith(
       "tools.execute",
-      expect.objectContaining({ timeoutMs: 21_600_000 }),
+      expect.objectContaining({ timeoutMs: 86_400_000 }),
     );
 
     expect(host.call).toHaveBeenCalledTimes(3);
@@ -4607,12 +4784,16 @@ describe("DesktopAgentRuntime live activity", () => {
     await runtime.dispose();
   });
 
-  it("refreshes waiting-subagents with the child tool currently running", async () => {
-    const onEvent = vi.fn();
-    const runtime = createRuntime({ onEvent });
+  it("updates delegation phase and notifies subagent scheduler on child activity", async () => {
+    const onStatusChanged = vi.fn();
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const subagentScheduler = new SubagentScheduler({ onStatusChanged });
+    const runtime = createRuntime({ subagentScheduler: subagentScheduler as any });
     const record = {
       delegationId: "explorer-id",
       agentName: "explorer",
+      modelId: "local-model",
+      thinkingLevel: "off",
       status: "running",
       startedAt: 1,
       completion: Promise.resolve(),
@@ -4623,19 +4804,14 @@ describe("DesktopAgentRuntime live activity", () => {
       toolCalls: 0,
       lastActivityAt: 1,
       lastPhase: "waiting-model",
+      lastToolName: undefined as string | undefined,
       startedEpoch: 1,
+      reportDelivered: false,
     };
     (runtime as any).delegations.set(record.delegationId, record);
-    (runtime as any).beginDelegationWait([record]);
-    expect(runtime.getStatus().activity).toEqual({
-      phase: "waiting-subagents",
-      since: expect.any(Number),
-      subagentCount: 1,
-      agents: [{ name: "explorer", lastPhase: "waiting-model" }],
-    });
 
     (runtime as any).noteDelegationActivity(record, {
-      sessionId: "s",
+      sessionId: "session-1",
       ts: 1,
       event: {
         type: "tool_start",
@@ -4644,16 +4820,13 @@ describe("DesktopAgentRuntime live activity", () => {
         args: { path: "a.ts" },
       },
     });
-    expect(runtime.getStatus().activity).toMatchObject({
-      phase: "waiting-subagents",
-      subagentCount: 1,
-      agents: [
-        { name: "explorer", lastPhase: "tool", lastToolName: "Read" },
-      ],
-    });
+    expect(record.lastPhase).toBe("tool");
+    expect(record.lastToolName).toBe("Read");
+    expect(onStatusChanged).toHaveBeenCalled();
 
+    const countBefore = onStatusChanged.mock.calls.length;
     (runtime as any).noteDelegationActivity(record, {
-      sessionId: "s",
+      sessionId: "session-1",
       ts: 2,
       event: {
         type: "message_update",
@@ -4668,36 +4841,8 @@ describe("DesktopAgentRuntime live activity", () => {
         deltaThinking: "scan",
       },
     });
-    expect(runtime.getStatus().activity).toMatchObject({
-      agents: [
-        { name: "explorer", lastPhase: "thinking", lastToolName: "Read" },
-      ],
-    });
-
-    const statusCount = onEvent.mock.calls.filter(
-      ([envelope]) => (envelope as any).event?.type === "status",
-    ).length;
-    (runtime as any).noteDelegationActivity(record, {
-      sessionId: "s",
-      ts: 3,
-      event: {
-        type: "message_update",
-        message: {
-          id: "m1",
-          role: "assistant",
-          content: "",
-          thinking: "scan more",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          status: "streaming",
-        },
-        deltaThinking: " more",
-      },
-    });
-    expect(
-      onEvent.mock.calls.filter(
-        ([envelope]) => (envelope as any).event?.type === "status",
-      ).length,
-    ).toBe(statusCount);
+    expect(record.lastPhase).toBe("thinking");
+    expect(onStatusChanged.mock.calls.length).toBe(countBefore + 1);
 
     await runtime.dispose();
   });
@@ -4809,9 +4954,11 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
       "Skill",
       // Goal runs as a staged mode the user selects; EnterGoalMode is gone.
       "EnterPlanMode",
-      "TaskWait",
       "TaskList",
       "TaskStop",
+      "BashOutput",
+      "BashList",
+      "BashStop",
       "new_context",
       "ToolSearch",
     ]);
@@ -8984,7 +9131,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     await runtime.dispose();
   });
 
-  it("keeps parent message usage provider-only and reports subagent usage on turn_end", async () => {
+  it("keeps parent message usage provider-only and emits independent subagent_usage on settlement", async () => {
     const onEvent = vi.fn();
     const runtime = createRuntime({ onEvent });
     const handleAgentEvent = (runtime as any).handleAgentEvent.bind(runtime);
@@ -8994,10 +9141,18 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       {
         delegationId: "del-1",
         toolCallId: "tool-1",
+        taskTurnId: "origin-turn-1",
         agentName: "explorer",
+        modelId: "local-model",
+        thinkingLevel: "off",
         prompt: "sub-prompt",
         startedAt: Date.now(),
         status: "running",
+        turns: 1,
+        toolCalls: 0,
+        reportDelivered: false,
+        stopRequested: false,
+        completion: Promise.resolve(),
         resolveCompletion: () => {},
         abort: () => {},
       },
@@ -9014,6 +9169,17 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
         },
       },
     );
+
+    const settledEvents = onEvent.mock.calls.map(([envelope]) => envelope as any);
+    const subagentUsageEnvelope = settledEvents.find((e) => e.event?.type === "subagent_usage");
+    expect(subagentUsageEnvelope).toBeDefined();
+    expect(subagentUsageEnvelope.turnId).toBe("origin-turn-1");
+    expect(subagentUsageEnvelope.event).toMatchObject({
+      type: "subagent_usage",
+      delegationId: "del-1",
+      originTurnId: "origin-turn-1",
+      usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+    });
 
     (runtime as any).currentAssistant = {
       id: "asst-1",
@@ -9049,18 +9215,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const turnEnd = onEvent.mock.calls
       .map(([envelope]) => (envelope as any).event)
       .find((e) => e.type === "turn_end");
-    expect(turnEnd.subagentUsage).toEqual({
-      inputTokens: 100,
-      outputTokens: 50,
-      totalTokens: 150,
-    });
-
-    onEvent.mockClear();
-    await handleAgentEvent({ type: "turn_end" });
-    const secondTurnEnd = onEvent.mock.calls
-      .map(([envelope]) => (envelope as any).event)
-      .find((e) => e.type === "turn_end");
-    expect(secondTurnEnd.subagentUsage).toBeUndefined();
+    expect(turnEnd.subagentUsage).toBeUndefined();
 
     await runtime.dispose();
   });
@@ -11863,147 +12018,11 @@ describe("DesktopAgentRuntime subagents", () => {
     }
   });
 
-  it.each(["during", "before"] as const)("handles steering %s TaskWait while its delegate continues running", async (timing) => {
-    subagentRuns.calls.length = 0;
-    subagentRuns.instances.length = 0;
-    subagentRuns.deferred = true;
-    subagentRuns.result = undefined;
-    let waiting!: () => void;
-    const beganWaiting = new Promise<void>((resolve) => { waiting = resolve; });
-    const runtime = createRuntime({ subagents: [explorer], onEvent: (value) => {
-      const envelope = value as AgentEventEnvelope;
-      if (envelope.event.type === "status" && envelope.event.status.activity?.phase === "waiting-subagents") waiting();
-    } });
-    const correct = () => runtime.steer({ text: "Correct the plan now." }, "active-turn", {
-      id: "correction-user", role: "user", content: "Correct the plan now.",
-      createdAt: "2026-10-13T00:00:00.000Z", steering: true,
-    });
-    const requests: AgentMessage[][] = [];
-    const internals = runtime as unknown as {
-      models: { streamSimple: (model: unknown, context: { messages: AgentMessage[] }) => ReturnType<typeof createAssistantMessageEventStream> };
-    };
-    internals.models = { streamSimple: (_model, context) => {
-      requests.push([...context.messages]);
-      const round = requests.length;
-      const message = assistantMessage({
-        content: round === 1
-          ? [{ type: "toolCall", id: "delegate", name: "Task", arguments: { agent: "explorer", task: "Inspect the fixture." } }]
-          : round === 2
-            ? [{ type: "toolCall", id: "wait", name: "TaskWait", arguments: {} }]
-            : [{ type: "text", text: "I have adjusted the plan." }],
-        stopReason: round <= 2 ? "toolUse" : "stop",
-      }) as unknown as AssistantMessage;
-      const stream = createAssistantMessageEventStream();
-      queueMicrotask(() => {
-        if (round === 2 && timing === "before") correct();
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: round <= 2 ? "toolUse" : "stop", message });
-        stream.end(message);
-      });
-      return stream;
-    } };
-    const running = runtime.prompt("Start the inspection.", "initial-user", "active-turn");
-    try {
-      await beganWaiting;
-      if (timing === "during") {
-        expect(requests).toHaveLength(2);
-        correct();
-      }
-      await vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(3));
-      expect(JSON.stringify(requests[2])).toContain("Correct the plan now.");
-      expect(JSON.stringify(requests[2])).toContain("Interrupted by new user input");
-      const delegate = subagentRuns.calls[0] as { signal: AbortSignal };
-      expect(delegate.signal.aborted).toBe(false);
-      expect(runtime.getStatus().currentTurnId).toBe("active-turn");
-      expect(runtime.getStatus().isRunning).toBe(true);
-      subagentRuns.resolveRun?.({ agentName: "explorer", status: "completed", report: "Fixture inspected.", turns: 1, toolCalls: 0 });
-      await running;
-      expect(JSON.stringify(requests.at(-1))).toContain("Fixture inspected.");
-    } finally {
-      await runtime.abort();
-      await running;
-      await runtime.dispose();
-      subagentRuns.deferred = false;
-    }
-  });
-
-  it.each(["explicit", "automatic"] as const)("keeps the parent cache warm offscreen during an %s subagent wait", async (kind) => {
-    subagentRuns.calls.length = 0;
-    subagentRuns.instances.length = 0;
-    subagentRuns.deferred = true;
-    subagentRuns.result = undefined;
-    const onEvent = vi.fn();
-    const projectPath = await mkdtemp(join(tmpdir(), "pi-wait-cache-prefix-"));
-    await mkdir(join(projectPath, ".pi"));
-    await writeFile(join(projectPath, ".pi", "APPEND_SYSTEM.md"), "Stable instructions for the wait fixture.");
-    // Match the startup snapshot that the replay guard re-reads before warming.
-    const runtime = createRuntime({
-      subagents: [explorer], onEvent, thinkingLevel: "off", projectPath,
-      projectInstructions: await loadInstructionChain(projectPath),
-      customSystemPrompt: await loadCustomSystemPrompt(projectPath),
-    });
-    const models = (runtime as unknown as { models: Models }).models;
-    let normalRequests = 0;
-    const stream = vi.spyOn(models, "streamSimple").mockImplementation((_model, _context, options) => {
-      const refresh = options?.disableContinuation === true;
-      if (!refresh) normalRequests++;
-      const content = refresh
-        ? [{ type: "toolCall", id: "must-not-run", name: "Task", arguments: { agent: "explorer", task: "Do not run." } }]
-        : normalRequests === 1
-          ? [{ type: "toolCall", id: "delegate", name: "Task", arguments: { agent: "explorer", task: "Inspect the fixture." } }]
-          : normalRequests === 2 && kind === "explicit"
-            ? [{ type: "toolCall", id: "wait", name: "TaskWait", arguments: {} }]
-            : [{ type: "text", text: "Synthetic answer." }];
-      const stopReason = content[0].type === "toolCall" && !refresh ? "toolUse" : "stop";
-      const result = assistantMessage({ content, stopReason }) as AssistantMessage;
-      result.usage.cacheRead = 2_048;
-      result.usage.totalTokens = result.usage.input + result.usage.output + result.usage.cacheRead;
-      const events = createAssistantMessageEventStream();
-      events.push({ type: "start", partial: result });
-      events.push({ type: "done", reason: stopReason, message: result });
-      events.end(result);
-      return events;
-    });
-    vi.useFakeTimers();
-    runtime.setCacheWarmingWaitAllowed(true);
-    runtime.setCacheWarmingForeground(true);
-    const running = runtime.prompt("Start the inspection.", "initial-user", "active-turn");
-    try {
-      await vi.waitFor(() => expect(runtime.getStatus().activity?.phase).toBe("waiting-subagents"));
-      const lastRequest = stream.mock.calls.at(-1);
-      const before = stream.mock.calls.length;
-      runtime.setCacheWarmingForeground(false);
-      onEvent.mockClear();
-      await vi.advanceTimersByTimeAsync(270_000);
-      await vi.waitFor(() => expect(stream).toHaveBeenCalledTimes(before + 1));
-      expect(stream.mock.calls.at(-1)?.[1]).toEqual(lastRequest?.[1]);
-      expect(stream.mock.calls.at(-1)?.[2]).toMatchObject({
-        maxTokens: 1, disableContinuation: true, maxRetries: 0,
-      });
-      expect(subagentRuns.calls).toHaveLength(1);
-      expect(onEvent.mock.calls.map(([event]) => event)).toEqual([
-        expect.objectContaining({ turnId: "active-turn", event: expect.objectContaining({
-          type: "usage", usage: expect.objectContaining({ cacheReadTokens: 2_048 }),
-        }) }),
-      ]);
-
-      subagentRuns.resolveRun?.({ agentName: "explorer", status: "completed", report: "Fixture inspected.", turns: 1, toolCalls: 0 });
-      await running;
-      const completed = stream.mock.calls.length;
-      await vi.advanceTimersByTimeAsync(270_000);
-      expect(stream).toHaveBeenCalledTimes(completed);
-    } finally {
-      await runtime.abort();
-      await running;
-      await runtime.dispose();
-      vi.useRealTimers();
-      subagentRuns.deferred = false;
-      await rm(projectPath, { recursive: true, force: true });
-    }
-  });
-
-  it("converges through TaskWait with reports and statuses", async () => {
-    const runtime = createRuntime({ subagents: [explorer] });
+  it("does not expose TaskWait and queues settled subagent reports for automatic cross-turn delivery", async () => {
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const onDeliveriesReady = vi.fn();
+    const subagentScheduler = new SubagentScheduler({ onDeliveriesReady });
+    const runtime = createRuntime({ subagents: [explorer], subagentScheduler: subagentScheduler as any });
     subagentRuns.calls.length = 0;
     subagentRuns.deferred = false;
     subagentRuns.result = {
@@ -12016,66 +12035,24 @@ describe("DesktopAgentRuntime subagents", () => {
       error: { code: "NETWORK_ERROR", message: "no route" },
     };
     const task = taskTool(runtime);
-    const wait = (runtime as any).agent.state.tools.find(
-      (tool: any) => tool.name === "TaskWait",
-    );
-    expect(wait).toBeDefined();
-    expect((runtime as any).deferredToolNames.has("TaskWait")).toBe(false);
+    expect((runtime as any).agent.state.tools.find((tool: any) => tool.name === "TaskWait")).toBeUndefined();
 
-    const started = await task.execute("task-1", {
-      agent: "explorer",
-      task: "Find it.",
-    });
+    const started = await task.execute("task-1", { agent: "explorer", task: "Find it." });
     const delegationId = (started.details as any).delegationId as string;
-    // A failed delegate is no longer a failed Task call: the failure is
-    // reported through TaskWait, which also carries the partial report.
-    await expect(
-      (runtime as any).agent.afterToolCall({ toolCall: { id: "task-1" } }),
-    ).resolves.toBeUndefined();
+    await (runtime as any).delegations.get(delegationId).completion;
 
-    const converged = await wait.execute("wait-1", {
-      delegationIds: [delegationId],
-    });
-    expect(converged.content[0].text).toContain("explorer");
-    expect(converged.content[0].text).toContain("failed");
-    expect(converged.content[0].text).toContain(
-      "The explorer subagent failed after 1 turn(s): no route.",
-    );
-    expect(converged.details).toMatchObject({
-      status: "completed",
-      delegations: [
-        {
-          delegationId,
-          agent: "explorer",
-          status: "failed",
-          startedAt: expect.any(Number),
-          completedAt: expect.any(Number),
-          scratchReportPath: "/tmp/session-scratch/delegations/task-1/report.md",
-        },
-      ],
-    });
-
-    subagentRuns.result = {
+    expect(onDeliveriesReady).toHaveBeenCalledWith("session-1");
+    const claimed = subagentScheduler.claimDeliveries("session-1");
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0]).toMatchObject({
+      delegationId,
       agentName: "explorer",
-      status: "aborted",
-      report: "The explorer subagent was aborted after 6 turn(s).",
-      turns: 6,
-      toolCalls: 6,
-    };
-    const second = await task.execute("task-2", {
-      agent: "explorer",
-      task: "Find it.",
+      status: "failed",
+      error: { code: "NETWORK_ERROR", message: "no route" },
     });
-    const secondId = (second.details as any).delegationId as string;
-    const aborted = await wait.execute("wait-2", {
-      delegationIds: [secondId],
-    });
-    // A settled run's own status reaches TaskWait unchanged; `truncated` went
-    // with the turn limit (ADR 0253), so the partial-report status a stopped
-    // delegate reports is `aborted`.
-    expect(aborted.details).toMatchObject({
-      delegations: [{ delegationId: secondId, status: "aborted" }],
-    });
+    expect(claimed[0].report).toContain("The explorer subagent failed after 1 turn(s): no route.");
+    // Claiming is one-shot.
+    expect(subagentScheduler.claimDeliveries("session-1")).toEqual([]);
 
     subagentRuns.result = {
       agentName: "explorer",
@@ -12088,60 +12065,37 @@ describe("DesktopAgentRuntime subagents", () => {
         message: `The subagent produced no activity for ${DEFAULT_SUBAGENT_IDLE_TIMEOUT_SECONDS} seconds.`,
       },
     };
-    const third = await task.execute("task-3", {
-      agent: "explorer",
-      task: "Find it one more time.",
-    });
+    const third = await task.execute("task-3", { agent: "explorer", task: "Find it one more time." });
     const thirdId = (third.details as any).delegationId as string;
-    const timedOut = await wait.execute("wait-3", {
-      delegationIds: [thirdId],
-    });
-    expect(timedOut.content[0].text).toContain("timed out");
-    expect(timedOut.details).toMatchObject({
-      delegations: [
-        {
-          delegationId: thirdId,
-          status: "timed_out",
-          error: { code: "SUBAGENT_IDLE_TIMEOUT" },
-        },
-      ],
+    await (runtime as any).delegations.get(thirdId).completion;
+    const timedOut = subagentScheduler.claimDeliveries("session-1");
+    expect(timedOut).toHaveLength(1);
+    expect(timedOut[0]).toMatchObject({
+      delegationId: thirdId,
+      status: "timed_out",
+      error: { code: "SUBAGENT_IDLE_TIMEOUT" },
     });
 
     await runtime.dispose();
   });
 
-  it("waits for running delegates with mode all/any and stops them with TaskStop", async () => {
-    const runtime = createRuntime({ subagents: [explorer] });
+  it("stops running delegates with TaskStop and queues a stopped delivery report", async () => {
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const subagentScheduler = new SubagentScheduler();
+    const runtime = createRuntime({ subagents: [explorer], subagentScheduler: subagentScheduler as any });
     subagentRuns.calls.length = 0;
     subagentRuns.instances.length = 0;
     subagentRuns.deferred = true;
     subagentRuns.resolveRun = undefined;
     const task = taskTool(runtime);
-    const wait = (runtime as any).agent.state.tools.find(
-      (tool: any) => tool.name === "TaskWait",
-    );
-    const stop = (runtime as any).agent.state.tools.find(
-      (tool: any) => tool.name === "TaskStop",
-    );
+    const stop = (runtime as any).agent.state.tools.find((tool: any) => tool.name === "TaskStop");
     expect(stop).toBeDefined();
 
-    const first = await task.execute("task-1", {
-      agent: "explorer",
-      task: "Find it.",
-    });
-    const second = await task.execute("task-2", {
-      agent: "explorer",
-      task: "Find it too.",
-    });
+    const first = await task.execute("task-1", { agent: "explorer", task: "Find it." });
+    const second = await task.execute("task-2", { agent: "explorer", task: "Find it too." });
     const firstId = (first.details as any).delegationId as string;
     const secondId = (second.details as any).delegationId as string;
 
-    // mode "any" with minCompleted 1 converges as soon as one settles.
-    const waiting = wait.execute("wait-1", {
-      mode: "any",
-      minCompleted: 1,
-      timeoutSeconds: 5,
-    });
     subagentRuns.resolveRun!({
       agentName: "explorer",
       status: "completed",
@@ -12149,30 +12103,24 @@ describe("DesktopAgentRuntime subagents", () => {
       turns: 1,
       toolCalls: 2,
     });
-    const converged = await waiting;
-    expect(converged.details.status).toBe("completed");
-    expect(converged.content[0].text).toContain("src/app.ts:12");
+    await (runtime as any).delegations.get(firstId).completion;
 
-    const noOpStop = await stop.execute("stop-completed", {
-      delegationIds: [firstId],
-    });
+    const noOpStop = await stop.execute("stop-completed", { delegationIds: [firstId] });
     expect(noOpStop.content[0].text).toContain("No matching running");
     expect((runtime as any).delegations.get(firstId).status).toBe("completed");
 
-    // TaskStop stops the still-running second delegate and reports "stopped".
     const stopped = await stop.execute("stop-1", { delegationIds: [secondId] });
     expect(stopped.details.stopped).toHaveLength(1);
-    expect((stopped.details.stopped as Array<{ status: string }>)[0].status).toBe(
-      "stopped",
-    );
+    expect((stopped.details.stopped as Array<{ status: string }>)[0].status).toBe("stopped");
     expect((runtime as any).delegations.get(secondId).status).toBe("stopped");
-    const afterStop = await wait.execute("wait-2", {
-      delegationIds: [secondId],
-    });
-    expect(afterStop.content[0].text).toContain("stopped");
-    expect(firstId).not.toBe(secondId);
-    subagentRuns.deferred = false;
 
+    // AI-initiated TaskStop suppresses redundant "stopped by the user" delivery;
+    // only firstId (which completed naturally) queues a delivery report.
+    const deliveries = subagentScheduler.claimDeliveries("session-1");
+    expect(deliveries.map((d) => d.delegationId)).toEqual([firstId]);
+    expect(deliveries[0]?.status).toBe("completed");
+
+    subagentRuns.deferred = false;
     await runtime.dispose();
   });
 
@@ -12328,7 +12276,7 @@ describe("DesktopAgentRuntime subagents", () => {
     await runtime.dispose();
   });
 
-  it("aborts running delegates on user abort or dispose, not on parent idle", async () => {
+  it("preserves running delegates on turn abort and stops them on dispose", async () => {
     const runtime = createRuntime({ subagents: [explorer] });
     subagentRuns.calls.length = 0;
     subagentRuns.instances.length = 0;
@@ -12343,20 +12291,22 @@ describe("DesktopAgentRuntime subagents", () => {
     const delegationId = (started.details as any).delegationId as string;
 
     await runtime.abort();
+    expect((runtime as any).delegations.get(delegationId).status).toBe("running");
+    expect((runtime as any).runningDelegations()).toHaveLength(1);
+
+    await runtime.dispose();
     await vi.waitFor(() => {
-      expect((runtime as any).delegations.get(delegationId).status).toBe(
-        "aborted",
-      );
+      expect((runtime as any).delegations.get(delegationId).status).toBe("aborted");
     });
     expect((runtime as any).runningDelegations()).toHaveLength(0);
-
     subagentRuns.deferred = false;
-    await runtime.dispose();
   });
 
-  it("keeps interrupted delegates resumable after parent rate-limit exhaustion", async () => {
+  it("keeps running delegates alive after parent rate-limit exhaustion and queues delivery once settled", async () => {
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const subagentScheduler = new SubagentScheduler();
     const onEvent = vi.fn();
-    const runtime = createRuntime({ subagents: [explorer], onEvent });
+    const runtime = createRuntime({ subagents: [explorer], onEvent, subagentScheduler: subagentScheduler as any });
     subagentRuns.calls.length = 0;
     subagentRuns.instances.length = 0;
     subagentRuns.deferred = true;
@@ -12406,213 +12356,101 @@ describe("DesktopAgentRuntime subagents", () => {
     );
     expect(events.some((event) => event.type === "agent_end")).toBe(true);
     expect(runtime.getStatus().isRunning).toBe(false);
+    // Delegate keeps running independently and queues its report upon settlement.
+    expect((runtime as any).delegations.get(delegationId).status).toBe("running");
 
-    await vi.waitFor(() => {
-      expect((runtime as any).delegations.get(delegationId).status).toBe(
-        "failed",
-      );
-    });
-    expect((runtime as any).delegationChains.resolveResume({
-      resume: delegationId, agentName: "explorer", runningDelegationIds: new Set(),
-    }).ok).toBe(true);
-
-    const prompt = vi.fn(async () => undefined);
-    (runtime as any).agent.prompt = prompt;
-    (runtime as any).agent.waitForIdle = vi.fn(async () => undefined);
-    await (runtime as any).resumeAfterDelegations();
-    expect(prompt).not.toHaveBeenCalled();
-
-    subagentRuns.deferred = false;
-    await runtime.dispose();
-  });
-
-  it("feeds finished reports back after the parent run ends", async () => {
-    const runtime = createRuntime({ subagents: [explorer] });
-    subagentRuns.calls.length = 0;
-    subagentRuns.instances.length = 0;
-    subagentRuns.deferred = true;
-    subagentRuns.resolveRun = undefined;
-    const tool = taskTool(runtime);
-    const prompt = vi.fn(async () => undefined);
-    const waitForIdle = vi.fn(async () => undefined);
-    (runtime as any).agent.prompt = prompt;
-    (runtime as any).agent.waitForIdle = waitForIdle;
-
-    await tool.execute("task-1", {
-      agent: "explorer",
-      task: "Find it.",
-    });
-
-    const resume = (runtime as any).resumeAfterDelegations();
     subagentRuns.resolveRun!({
       agentName: "explorer",
       status: "completed",
-      report: "src/app.ts:12 misses the null check.",
-      turns: 2,
-      toolCalls: 3,
-    });
-    await resume;
-
-    expect(prompt).toHaveBeenCalledTimes(1);
-    const delivered = String(
-      (prompt.mock.calls as unknown as unknown[][])[0]?.[0] ?? "",
-    );
-    expect(delivered).toContain("src/app.ts:12 misses the null check.");
-    expect(delivered).toContain("Integrate their reports");
-
-    subagentRuns.deferred = false;
-    await runtime.dispose();
-  });
-
-  it("feeds a report that settled before the parent idled (#226)", async () => {
-    const runtime = createRuntime({ subagents: [explorer] });
-    subagentRuns.calls.length = 0;
-    subagentRuns.instances.length = 0;
-    subagentRuns.deferred = true;
-    subagentRuns.resolveRun = undefined;
-    const tool = taskTool(runtime);
-    const prompt = vi.fn(async () => undefined);
-    (runtime as any).agent.prompt = prompt;
-    (runtime as any).agent.waitForIdle = vi.fn(async () => undefined);
-
-    const started = await tool.execute("task-1", {
-      agent: "explorer",
-      task: "Find it.",
-    });
-    const delegationId = (started.details as any).delegationId as string;
-
-    // The explorer finishes while the parent is still on its own line of work…
-    subagentRuns.resolveRun!({
-      agentName: "explorer",
-      status: "completed",
-      report: "src/app.ts:12 misses the null check.",
+      report: "Finished despite parent rate limit.",
       turns: 1,
       toolCalls: 1,
     });
-    await vi.waitFor(() => {
-      expect((runtime as any).delegations.get(delegationId).status).toBe(
-        "completed",
-      );
-    });
-    expect((runtime as any).keepTurnOpenForDelegates()).toBe(true);
-
-    // …and the parent then idles without a TaskWait. The settled report is
-    // "done and unpublished", not "unfinished": it must still reach the parent.
-    await (runtime as any).resumeAfterDelegations();
-
-    expect(prompt).toHaveBeenCalledTimes(1);
-    const delivered = String(
-      (prompt.mock.calls as unknown as unknown[][])[0]?.[0] ?? "",
-    );
-    expect(delivered).toContain("src/app.ts:12 misses the null check.");
-    expect((runtime as any).keepTurnOpenForDelegates()).toBe(false);
-
-    // Single shot: a later idle does not replay it.
-    await (runtime as any).resumeAfterDelegations();
-    expect(prompt).toHaveBeenCalledTimes(1);
+    await (runtime as any).delegations.get(delegationId).completion;
+    const delivered = subagentScheduler.claimDeliveries("session-1");
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0].report).toContain("Finished despite parent rate limit.");
 
     subagentRuns.deferred = false;
     await runtime.dispose();
   });
 
-  it("does not replay a report that TaskWait already returned", async () => {
-    const runtime = createRuntime({ subagents: [explorer] });
+  it("preserves running delegates across runtime rebuild when keepSubagents is set", async () => {
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const subagentScheduler = new SubagentScheduler();
+    const firstRuntime = createRuntime({ subagents: [explorer], subagentScheduler: subagentScheduler as any });
     subagentRuns.calls.length = 0;
     subagentRuns.instances.length = 0;
     subagentRuns.deferred = true;
     subagentRuns.resolveRun = undefined;
-    const tool = taskTool(runtime);
-    const wait = (runtime as any).agent.state.tools.find(
-      (entry: any) => entry.name === "TaskWait",
-    );
-    const prompt = vi.fn(async () => undefined);
-    (runtime as any).agent.prompt = prompt;
-    (runtime as any).agent.waitForIdle = vi.fn(async () => undefined);
 
-    const started = await tool.execute("task-1", {
+    const started = await taskTool(firstRuntime).execute("task-rebuild", {
       agent: "explorer",
-      task: "Find it.",
+      task: "Survive rebuild.",
     });
     const delegationId = (started.details as any).delegationId as string;
+
+    // Simulate config-mismatch runtime rebuild in sidecar.
+    await firstRuntime.dispose({ keepSubagents: true });
+    const secondRuntime = createRuntime({ subagents: [explorer], subagentScheduler: subagentScheduler as any });
+    expect(subagentScheduler.activeCount("session-1")).toBe(1);
+    expect((secondRuntime as any).delegations.get(delegationId)?.status).toBe("running");
+
     subagentRuns.resolveRun!({
       agentName: "explorer",
       status: "completed",
-      report: "src/app.ts:12 misses the null check.",
+      report: "Survived runtime rebuild.",
       turns: 1,
       toolCalls: 1,
     });
-    await vi.waitFor(() => {
-      expect((runtime as any).delegations.get(delegationId).status).toBe(
-        "completed",
-      );
-    });
-
-    const result = await wait.execute("wait-1", { delegationIds: [delegationId] });
-    expect(result.content[0].text).toContain("src/app.ts:12 misses the null check.");
-    expect((runtime as any).keepTurnOpenForDelegates()).toBe(false);
-
-    await (runtime as any).resumeAfterDelegations();
-    expect(prompt).not.toHaveBeenCalled();
+    await (secondRuntime as any).delegations.get(delegationId).completion;
+    const claimed = subagentScheduler.claimDeliveries("session-1");
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0].report).toContain("Survived runtime rebuild.");
 
     subagentRuns.deferred = false;
-    await runtime.dispose();
+    await secondRuntime.dispose();
   });
 
-  it("auto-delivers TaskWait reports omitted by the bounded result", async () => {
+  it("yields on repeated TaskList calls without stopping the delegate", async () => {
     const runtime = createRuntime({ subagents: [explorer] });
-    subagentRuns.calls.length = 0;
-    subagentRuns.instances.length = 0;
     subagentRuns.deferred = true;
-    subagentRuns.resolveRun = undefined;
-    const task = taskTool(runtime);
-    const wait = (runtime as any).agent.state.tools.find(
-      (entry: any) => entry.name === "TaskWait",
-    );
-    const prompt = vi.fn(async () => undefined);
-    (runtime as any).agent.prompt = prompt;
-    (runtime as any).agent.waitForIdle = vi.fn(async () => undefined);
-
-    const ids: string[] = [];
-    for (let index = 0; index < 5; index += 1) {
-      const started = await task.execute(`task-${index}`, {
-        agent: "explorer",
-        task: "Find it.",
-      });
-      ids.push((started.details as any).delegationId as string);
+    const requests: AgentMessage[][] = [];
+    Object.assign(runtime, { models: { streamSimple: scriptedStream([
+      [toolCall("start", "Task", { agent: "explorer", task: "Find it." })],
+      [toolCall("initial", "TaskList", {})], [toolCall("again", "TaskList", {})],
+    ], requests) } });
+    try {
+      await runtime.prompt("Find it asynchronously");
+      expect(requests).toHaveLength(3);
+      expect(toolResults(requests[1]).at(-1)?.text).toMatch(/end this turn/i);
+      expect(toolResults(requests[2]).at(-1)?.text).toMatch(/do not poll/i);
+      expect(runtime.getStatus().activeSubagentCount).toBe(1);
+    } finally {
+      subagentRuns.deferred = false;
+      await runtime.dispose();
     }
-    for (let index = 0; index < 5; index += 1) {
-      subagentRuns.resolveRun!({
-        agentName: "explorer",
-        status: "completed",
-        report: `report-${index}-${"x".repeat(12_000)}`,
-        turns: 1,
-        toolCalls: 1,
-      });
-      await vi.waitFor(() => {
-        expect((runtime as any).delegations.get(ids[index]).status).toBe(
-          "completed",
-        );
-      });
-    }
+  });
 
-    const result = await wait.execute("wait-1", { delegationIds: ids });
-    expect(result.content[0].text).toContain("more result");
-    expect((runtime as any).delegations.get(ids[0]).reportDelivered).toBe(true);
-    expect((runtime as any).delegations.get(ids[4]).reportDelivered).toBe(false);
-    expect((runtime as any).keepTurnOpenForDelegates()).toBe(true);
-
-    await (runtime as any).resumeAfterDelegations();
-
-    expect(prompt).toHaveBeenCalledTimes(1);
-    const delivered = String(
-      (prompt.mock.calls as unknown as unknown[][])[0]?.[0] ?? "",
-    );
-    expect(delivered).toContain("report-4-");
-    expect((runtime as any).delegations.get(ids[4]).reportDelivered).toBe(true);
-    expect((runtime as any).keepTurnOpenForDelegates()).toBe(false);
-
-    subagentRuns.deferred = false;
-    await runtime.dispose();
+  it("hands off an unacknowledged report, but not historical TaskList results", async () => {
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const subagentScheduler = new SubagentScheduler<DelegationRecord>();
+    const runtime = createRuntime({ subagents: [explorer], subagentScheduler });
+    const requests: AgentMessage[][] = [];
+    const checks = [[toolCall("initial", "TaskList", {})], [toolCall("again", "TaskList", {})]];
+    try {
+      await taskTool(runtime).execute("task", { agent: "explorer", task: "Find it." });
+      await Promise.all([...subagentScheduler.sessionDelegations("session-1").values()].map(record => record.completion));
+      const claimed = subagentScheduler.claimDeliveries("session-1");
+      expect(claimed).toHaveLength(1);
+      Object.assign(runtime, { models: { streamSimple: scriptedStream(checks, requests) } });
+      await runtime.prompt("Check report");
+      expect(requests).toHaveLength(2);
+      subagentScheduler.ackDeliveries("session-1", claimed.map(item => item.delegationId));
+      Object.assign(runtime, { models: { streamSimple: scriptedStream(checks, requests) } });
+      await runtime.prompt("Check historical tasks");
+      expect(requests).toHaveLength(5);
+    } finally { await runtime.dispose(); }
   });
 
   it("lists a heartbeat for a running delegate", async () => {
@@ -13057,7 +12895,7 @@ describe("DesktopAgentRuntime subagents", () => {
       };
     }
 
-    it("resumes both delegates interrupted by parent failure with their own history", async () => {
+    it("resumes both settled delegates with their own isolated history", async () => {
       const runtime = createRuntime({ subagents: [explorer] });
       const internals = runtime as any;
       subagentRuns.calls.length = 0;
@@ -13074,19 +12912,10 @@ describe("DesktopAgentRuntime subagents", () => {
             id: `child-${index}`, role: "assistant", content: `Finding ${index}`,
             createdAt: "2026-10-04T00:00:00.000Z", status: "complete",
           } }));
+          subagentRuns.resolveRun!({ agentName: "explorer", status: "completed", report: `Done ${index}`, turns: 1, toolCalls: 0 });
+          await internals.delegations.get(ids[index]).completion;
         }
-        internals.terminateParentTurn();
-        await vi.waitFor(() => {
-          expect(ids.map((id) => internals.delegations.get(id).status)).toEqual(["failed", "failed"]);
-        });
         expect(internals.runningDelegations()).toHaveLength(0);
-        for (const id of ids) {
-          expect(internals.delegations.get(id).result).toMatchObject({ status: "failed",
-            error: { code: "SUBAGENT_PARENT_FAILED", resumeId: id } });
-        }
-        internals.agent.prompt = vi.fn(async () => undefined);
-        internals.agent.waitForIdle = vi.fn(async () => undefined);
-        await runtime.prompt("Continue the failed delegates");
         subagentRuns.deferred = false;
         for (let index = 0; index < 2; index++) {
           const result = await startTask(runtime, `resumed-${index}`, {
@@ -15067,22 +14896,20 @@ describe("DesktopAgentRuntime delegation wait settlement safety", () => {
 
       expect(String((started.details as any)?.error)).toMatch(/initialize/i);
       expect((runtime as any).runningDelegations()).toHaveLength(0);
-      await expect((runtime as any).resumeAfterDelegations()).resolves.toBeUndefined();
     } finally {
       subagentRuns.constructorError = undefined;
       await runtime.dispose();
     }
   });
 
-  it("wakes the parent even when settlement publication throws", async () => {
-    const runtime = createRuntime({ subagents: [explorer] });
+  it("still queues scheduler delivery even when settlement publication throws", async () => {
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const subagentScheduler = new SubagentScheduler();
+    const runtime = createRuntime({ subagents: [explorer], subagentScheduler: subagentScheduler as any });
     subagentRuns.calls.length = 0;
     subagentRuns.instances.length = 0;
     subagentRuns.deferred = true;
     subagentRuns.resolveRun = undefined;
-    const prompt = vi.fn(async () => undefined);
-    (runtime as any).agent.prompt = prompt;
-    (runtime as any).agent.waitForIdle = vi.fn(async () => undefined);
     try {
       const started = await taskTool(runtime).execute("task-publish-failed", {
         agent: "explorer",
@@ -15093,7 +14920,6 @@ describe("DesktopAgentRuntime delegation wait settlement safety", () => {
         throw new Error("event publication failed");
       });
 
-      const resume = (runtime as any).resumeAfterDelegations();
       subagentRuns.resolveRun!({
         agentName: "explorer",
         status: "completed",
@@ -15101,17 +14927,17 @@ describe("DesktopAgentRuntime delegation wait settlement safety", () => {
         turns: 1,
         toolCalls: 1,
       });
-      await resume;
+      await (runtime as any).delegations.get(delegationId).completion;
 
       expect((runtime as any).delegations.get(delegationId).status).toBe("completed");
-      expect(prompt).toHaveBeenCalledOnce();
+      expect(subagentScheduler.claimDeliveries("session-1")).toHaveLength(1);
     } finally {
       subagentRuns.deferred = false;
       await runtime.dispose();
     }
   });
 
-  it("interrupts auto-resume but keeps Stop pending until an uncooperative delegate retires", async () => {
+  it("returns immediately from turn-scoped abort while an uncooperative delegate keeps running", async () => {
     const runtime = createRuntime({ subagents: [explorer] });
     subagentRuns.calls.length = 0;
     subagentRuns.instances.length = 0;
@@ -15123,17 +14949,10 @@ describe("DesktopAgentRuntime delegation wait settlement safety", () => {
         agent: "explorer",
         task: "Find it.",
       });
-      const resume = (runtime as any).resumeAfterDelegations();
-      await Promise.resolve();
-
-      let acknowledged = false;
-      const stopping = runtime.abort().then(() => { acknowledged = true; });
-      await resume;
-      expect(acknowledged).toBe(false);
-      expect(runtime.getStatus().isRunning).toBe(true);
-      subagentRuns.resolveRun!({ agentName: "explorer", status: "aborted", report: "", turns: 0, toolCalls: 0 });
-      await stopping;
+      await runtime.abort();
       expect(runtime.getStatus().isRunning).toBe(false);
+      expect(runtime.getStatus().activeSubagentCount).toBe(1);
+      subagentRuns.resolveRun!({ agentName: "explorer", status: "aborted", report: "", turns: 0, toolCalls: 0 });
     } finally {
       (subagentRuns.resolveRun as ((result: unknown) => void) | undefined)?.({ agentName: "explorer", status: "aborted", report: "", turns: 0, toolCalls: 0 });
       subagentRuns.ignoreAbort = false;
@@ -15972,8 +15791,9 @@ describe("isolated-session subagent worktrees (ADR 0329)", () => {
   async function runToEnd(runtime: DesktopAgentRuntime, agent: string, id: string) {
     const started = await tool(runtime, "Task").execute(id, { agent, task: "Do it." });
     const delegationId = (started.details as any).delegationId as string;
-    const waited = await tool(runtime, "TaskWait").execute(`${id}-wait`, { delegationIds: [delegationId] });
-    return { started, delegationId, text: waited.content[0].text as string };
+    const record = (runtime as any).delegations.get(delegationId);
+    if (record) await record.completion;
+    return { started, delegationId, text: String(record?.result?.report ?? "") };
   }
 
   beforeEach(() => {
@@ -16130,61 +15950,167 @@ describe("parallel policy tool provenance", () => {
 });
 
 
-describe("background Bash job waits in the production runtime", () => {
-  it.each(["steer", "abort"] as const)("releases a wait on %s without stopping the process", async action => {
-    let entered!: () => void;
-    const waiting = new Promise<void>(resolve => { entered = resolve; });
-    let finish!: (value: unknown) => void;
+describe("background Bash job controls in the production runtime", () => {
+  it("exposes non-blocking BashOutput, BashList, BashStop without BashWait or TaskWait", async () => {
     const host = { call: vi.fn(async (method: string) => {
       if (method === "backgroundJobs.capabilities") return { version: 1, supported: true };
-      if (method === "backgroundJobs.wait") {
-        entered();
-        return new Promise(resolve => { finish = resolve; });
+      if (method === "backgroundJobs.output") {
+        return { job: { kind: "bash", id: "process" }, state: "running", stdout: "line 1\n", stderr: "", truncated: false, elapsedMs: 1200, exitCode: null, stopRequested: false, command: "npm test" };
+      }
+      if (method === "backgroundJobs.list") return { tasks: [] };
+      if (method === "backgroundJobs.stop") {
+        return { job: { kind: "bash", id: "process" }, state: "stopped", stdout: "", stderr: "", truncated: false, elapsedMs: 1500, exitCode: null, stopRequested: true, command: "npm test" };
       }
       return {};
     }) };
     const runtime = createRuntime({ host, subagents: [] });
-    const requests: AgentMessage[][] = [];
-    const internals = runtime as unknown as {
-      models: { streamSimple: (model: unknown, context: { messages: AgentMessage[] }) => ReturnType<typeof createAssistantMessageEventStream> };
-    };
-    internals.models = { streamSimple: (_model, context) => {
-      requests.push([...context.messages]);
-      const first = requests.length === 1;
-      const message = assistantMessage({
-        content: first
-          ? [{ type: "toolCall", id: "wait-bash", name: "TaskWait", arguments: { job: { kind: "bash", id: "process" } } }]
-          : [{ type: "text", text: "Handled new input." }],
-        stopReason: first ? "toolUse" : "stop",
-      }) as unknown as AssistantMessage;
-      const stream = createAssistantMessageEventStream();
-      queueMicrotask(() => {
-        stream.push({ type: "start", partial: message });
-        stream.push({ type: "done", reason: first ? "toolUse" : "stop", message });
-        stream.end(message);
-      });
-      return stream;
-    } };
-    const running = runtime.prompt("Wait for the background test.", "user", "job-turn");
     try {
-      await waiting;
-      if (action === "steer") {
-        runtime.steer({ text: "Handle this correction." }, "job-turn", {
-          id: "new-user", role: "user", content: "Handle this correction.",
-          createdAt: "2026-11-05T00:00:00.000Z", steering: true,
-        });
-      } else {
-        await runtime.abort();
-      }
-      await running;
-      if (action === "steer") {
-        expect(JSON.stringify(requests.at(-1))).toContain("Interrupted by new user input");
-        expect(JSON.stringify(requests.at(-1))).toContain("Handle this correction.");
-      }
-      expect(host.call.mock.calls.some(([method]) => method === "backgroundJobs.stop")).toBe(false);
-      finish({ state: "running" });
+      const tools = (runtime as any).agent.state.tools as Array<{ name: string; execute: (id: string, input: unknown) => Promise<any> }>;
+      const names = tools.map((t) => t.name);
+      expect(names).toContain("BashOutput");
+      expect(names).toContain("BashList");
+      expect(names).toContain("BashStop");
+      expect(names).not.toContain("BashWait");
+      expect(names).not.toContain("TaskWait");
+
+      const outputRes = await tools.find((t) => t.name === "BashOutput")!.execute("out-1", { id: "process" });
+      expect(outputRes.content[0].text).toContain("line 1");
+      expect(host.call).toHaveBeenCalledWith("backgroundJobs.output", { id: "process", sessionId: "session-1" });
+
+      const stopRes = await tools.find((t) => t.name === "BashStop")!.execute("stop-1", { id: "process" });
+      expect(stopRes.content[0].text).toContain("stopped");
+      expect(host.call).toHaveBeenCalledWith("backgroundJobs.stop", { id: "process", sessionId: "session-1" });
     } finally {
       await runtime.dispose();
     }
   });
+});
+
+it.each([false, true])("uses the provider transcript for preflight (retains system updates: %s)", async (keep) => {
+  const runtime = createRuntime();
+  const inner = runtime as any;
+  try {
+    const messages: Message[] = [
+      { role: "system", content: "Base instructions", timestamp: 1 },
+      ...Array.from({ length: 16 }, (_, i): Message => ({
+        role: "system",
+        content: "",
+        sections: { instructions: String(i).padEnd(10_000, "中") },
+        timestamp: i + 2,
+      })),
+      { role: "user", content: "Continue.", timestamp: 30 },
+    ];
+    const model = {
+      ...inner.model,
+      contextWindow: 128_000,
+      maxTokens: 8192,
+      compat: { ...inner.model.compat, supportsMidConvoSystemMessages: keep },
+    };
+    inner.model = model;
+    vi.spyOn(inner, "prospectiveModelContext").mockReturnValue({ messages, tools: [] });
+    const compact = vi.spyOn(inner, "runCompaction").mockResolvedValue(true);
+    const budget = inner.contextBudget(messages, model, []);
+    const request = requestTranscript(model, normalizeContext({ messages }));
+    expect(estimateOutputCapInputTokens(request, model) >= budget.hardLimit).toBe(keep);
+    await inner.prepareUpcomingModelRequest("completed_turn");
+    expect(compact).toHaveBeenCalledTimes(keep ? 1 : 0);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it.each([false, true])("counts chronological tool-schema updates for preflight (retains system updates: %s)", async (keep) => {
+  const runtime = createRuntime();
+  const inner = runtime as any;
+  try {
+    const toolFor = (i: number) => ({
+      name: "dynamic_tool",
+      description: String(i).padEnd(10_000, "中"),
+      parameters: { type: "object", properties: {} },
+    });
+    const messages: Message[] = [
+      { role: "system", content: "Base instructions", timestamp: 1 },
+      ...Array.from({ length: 16 }, (_, i): Message => ({
+        role: "system",
+        content: "",
+        ...(i > 0 ? { toolsRemoved: [{ name: "dynamic_tool" }] } : {}),
+        toolsAdded: [toolFor(i)],
+        timestamp: i + 2,
+      })),
+      { role: "user", content: "Continue.", timestamp: 30 },
+    ];
+    const latestTool = { ...toolFor(15), label: "dynamic_tool", execute: async () => ({ content: [], details: {} }) };
+    const model = {
+      ...inner.model,
+      contextWindow: 128_000,
+      maxTokens: 8192,
+      compat: { ...inner.model.compat, supportsMidConvoSystemMessages: keep },
+    };
+    inner.model = model;
+    vi.spyOn(inner, "prospectiveModelContext").mockReturnValue({ messages, tools: [latestTool] });
+    const compact = vi.spyOn(inner, "runCompaction").mockResolvedValue(true);
+    const budget = inner.contextBudget(messages, model, [latestTool]);
+    const request = requestTranscript(model, normalizeContext({ messages }));
+    expect(estimateOutputCapInputTokens(request, model) >= budget.hardLimit).toBe(keep);
+    await inner.prepareUpcomingModelRequest("completed_turn");
+    expect(compact).toHaveBeenCalledTimes(keep ? 1 : 0);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it("counts unappended tool declarations on top of chronological system history", async () => {
+  const runtime = createRuntime();
+  const inner = runtime as any;
+  try {
+    const messages: Message[] = [
+      { role: "system", content: "Base instructions", timestamp: 1 },
+      { role: "system", content: "", sections: { instructions: "a".repeat(20_000) }, timestamp: 2 },
+      { role: "user", content: "Continue.", timestamp: 3 },
+    ];
+    const extraTool = {
+      name: "extra_tool",
+      label: "extra_tool",
+      description: "b".repeat(20_000),
+      parameters: { type: "object", properties: {} },
+      execute: async () => ({ content: [], details: {} }),
+    };
+    const model = {
+      ...inner.model,
+      contextWindow: 128_000,
+      maxTokens: 8192,
+      compat: { ...inner.model.compat, supportsMidConvoSystemMessages: true },
+    };
+    const withoutTool = inner.contextBudget(messages, model, []);
+    const withTool = inner.contextBudget(messages, model, [extraTool]);
+    expect(withTool.tokens).toBeGreaterThan(withoutTool.tokens + 4_000);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it("attaches a RangeError cause when the dispatch guard rejects an oversized request", async () => {
+  const runtime = createRuntime();
+  const inner = runtime as any;
+  try {
+    const model = {
+      ...inner.model,
+      contextWindow: 1_000,
+      maxTokens: 200,
+    };
+    inner.model = model;
+    const context = normalizeContext({
+      messages: [{ role: "user", content: "x".repeat(10_000), timestamp: 1 }],
+    });
+    const stream = await inner.agent.streamFunction(model, context, {});
+    const result = await stream.result();
+    expect(result.stopReason).toBe("error");
+    expect(result.errorDetails).toMatchObject({
+      code: "LOCAL_REQUEST_ERROR",
+      phase: "context-validation",
+      causeName: "RangeError",
+    });
+  } finally {
+    await runtime.dispose();
+  }
 });

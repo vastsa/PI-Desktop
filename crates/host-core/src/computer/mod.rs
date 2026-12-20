@@ -465,6 +465,7 @@ impl From<DesktopError> for Refusal {
             DesktopError::PermissionMissing => Refusal::OsPermissionMissing,
             DesktopError::TargetGone => Refusal::ScopeViolation,
             DesktopError::Elevated => Refusal::TargetElevated,
+            DesktopError::SecureInput => Refusal::SecureInputRefused,
             DesktopError::ElementNotFound => Refusal::ElementNotFound,
             DesktopError::NotActionable => Refusal::ElementNotActionable,
             DesktopError::Timeout => Refusal::Timeout,

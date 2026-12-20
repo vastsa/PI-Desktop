@@ -7,6 +7,7 @@ const RETIRED_KEYS: &[&str] = &[
     "autoCollapseSettledGroups",
     "smoothStreaming",
     "scheduledTasksEnabled",
+    "recentSessionsPageSize",
 ];
 
 fn invalid_mode(mode: &Value) -> bool {

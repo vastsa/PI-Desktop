@@ -1,4 +1,4 @@
-import { createBackgroundContinuationCoordinator } from "./runtime/background-continuations";
+import { createAsyncContinuationServices } from "./runtime/subagent-continuations";
 import {
   app,
   BrowserWindow,
@@ -224,6 +224,12 @@ installMainProcessErrorHandlers({
 
 const persistenceOutbox = new PersistenceOutbox(dataDir, (level, message, data) => {
   logger.app("persistence", level, message, { data });
+}, {
+  onSteeringAppendSettled: (sessionId) => {
+    void mainState.agentHostBridge?.retryPendingQueueAttachment(sessionId).catch((error: unknown) => {
+      logger.app("runtime", "warn", "queue reconciliation after transcript append failed", { data: String(error) });
+    });
+  },
 });
 const steeringReplies = new Set<string>();
 const scheduledRuntime = createScheduledRuntime({
@@ -721,15 +727,25 @@ const sessionCollaboration = createSessionCollaborationService({
   log: (message, data) => logger.app("runtime", "warn", message, { data }),
 });
 
-const backgroundContinuations = createBackgroundContinuationCoordinator({
+const onBackgroundWorkDrained = (sessionId: string) => {
+  void planRuntime.reconcileScheduledRun(sessionId);
+  void modeServices.runs.resumeIfDeferred(sessionId);
+};
+const continuationServices = createAsyncContinuationServices({
   getHost,
+  getSidecar,
   start: async (sessionId, origin) => {
     if (!mainState.agentHostBridge) throw new Error("Agent Host unavailable");
     return mainState.agentHostBridge.startBackgroundContinuation(sessionId, origin);
   },
   isQuitting: () => mainState.quitting,
   log: (message, error) => logger.app("session", "warn", message, { data: String(error) }),
+  shouldNotifySession: (sessionId) => sessionCoordination.shouldCreateTaskNotification(sessionId),
+  sendToast: (message) => sendToRenderer(IPC.event.toast, { message }),
+  getLocale: () => mainState.updaterLocale,
+  onSessionDrained: onBackgroundWorkDrained,
 });
+const { circuitBreaker: continuationCircuitBreaker, hasPendingBackgroundWork, backgroundContinuations, subagentContinuations } = continuationServices;
 
 const modeServices = createModeServices({
   getHost,
@@ -738,6 +754,7 @@ const modeServices = createModeServices({
   sendToRenderer,
   logger,
   isQuitting: () => mainState.quitting,
+  hasPendingBackgroundWork,
 });
 
 /**
@@ -776,9 +793,15 @@ const planRuntime = createPlanRuntime({
   resolveAgentRuntimeLaunch,
   isQuitting: () => mainState.quitting,
   onTurnSettled: async (sessionId, turnId) => {
-    try { await sessionCollaboration.settle(sessionId, turnId); } finally { backgroundContinuations.wake(); }
+    try {
+      await sessionCollaboration.settle(sessionId, turnId);
+    } finally {
+      backgroundContinuations.wake();
+      subagentContinuations.wake();
+    }
   },
   onTurnEnded: (sessionId, turnId, end) => modeServices.runs.settleTurn(sessionId, turnId, end),
+  hasPendingBackgroundWork,
 });
 const {
   finishTurn,
@@ -829,6 +852,7 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
 
 const sidecarRuntime = createSidecarRuntime({
   observeBackgroundResult: backgroundContinuations.observe,
+  onSubagentDeliveriesReady: () => subagentContinuations.wake(),
   runtimeState,
   steeringReplies,
   logger,
@@ -1073,6 +1097,8 @@ function registerIpc() {
     respondLifecycleDialog,
     executeNativeMenuAction,
     scheduledRunsBySession,
+    continuationCircuitBreaker,
+    onBackgroundWorkDrained,
     isQuitting: () => mainState.quitting,
     isDevelopmentBuild,
     browserHost,
@@ -1185,6 +1211,8 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
+  hasPendingTranscriptMessage: (sessionId, messageId) =>
+    persistenceOutbox.hasPendingAppend(sessionId, messageId),
   getHost,
   getMainWindow,
   sendToRenderer,
@@ -1240,6 +1268,7 @@ registerShutdownHandlers({
   disposePowerSaveBlockers,
   liveCallService,
   disposeSystemProxyRelay,
+  disposeContinuations: () => continuationServices.dispose(),
 });
 
 registerApplicationActivation({

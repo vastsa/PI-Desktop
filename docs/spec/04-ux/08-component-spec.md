@@ -918,35 +918,53 @@ reading surface of the workstation.
 #### Session context
 
 The New / Search group in the conversation header has one **Session context**
-entry for the visible eligible local message pane. There is no open-on-entry
-setting. Load a bounded snapshot while closed, but hide the entry when there
-are no displayable groups; a branch alone is not content. Historical content
-and native subagents make the entry available without opening it. A new file
-snapshot or an explicitly refreshed plugin group with a new row can open once
-per visit, without moving focus. If the window is unfocused, an editor is
-focused, or a modal is open, indicate new content on the entry instead. Never
-replay a suppressed reveal. A manual collapse blocks more automatic reveals
-for that visit. Clearing all groups folds the surface. Keep manual retry on
-read failures. Unchanged reopens reuse the latest snapshot; never dispatch a
-superseded plugin grant or reuse another owner's data. The overlay sits
-12px below the navigation, 340–410px wide subject to the available space.
-It does not move the transcript, composer or resize handles. Only the toolbar
-toggle or card Collapse chevron dismisses it. Outside clicks, Escape, focus
-changes, and opening a detail or work panel view do not. Closing a detail dialog
-returns to its originating control. Switching sessions or leaving chat discards
-the old owner's context.
+entry for the visible eligible local message pane (also toggleable via the
+configurable `toggleSessionContext` keyboard shortcut, default `Mod+Alt+B`).
+There is no open-on-entry setting. Load bounded change and plugin snapshots
+while closed, deferring the Git branch probe until the card is opened, and hide
+the entry when there are no displayable groups; a branch alone is not content.
+Historical content and native subagents make the entry available without
+opening it. A new file snapshot or an explicitly refreshed plugin group with a
+new row can open once per visit, without moving focus. If the window is
+unfocused, an actively typed editor or non-empty composer draft is focused, a
+modal is open, or the Work panel already shows Review or narrows the main pane
+below 860px, indicate new content on the entry instead. Idle post-submit focus
+in an empty composer does not suppress automatic reveal. Never replay a
+suppressed reveal. A manual collapse blocks more automatic reveals for that
+visit. Clearing all groups folds the surface. Keep manual retry on read
+failures. Unchanged reopens reuse the latest snapshot, and bounded per-session
+SWR display caching avoids blank flashes on session re-entry while keeping
+plugin action grants disabled (`grantsCurrent: false`) until a fresh host read
+confirms them; never dispatch a superseded plugin grant or reuse another
+owner's data. The overlay sits 12px below the navigation (shifting clear of an
+active `UpdateBanner`), 280–410px wide automatically using the true half-gutter
+subject to available space, and supports leading-edge drag/keyboard resizing
+(260–520px, persisted globally per card and double-click resettable to auto).
+It does not move the transcript, composer or resize handles, and stays below
+the docked composer. Only the toolbar toggle, shortcut, card Collapse chevron,
+or opening a Work panel view when the main pane is narrower than 860px
+dismisses it. Outside clicks, Escape, focus changes, and opening a detail or
+wide Work panel view do not. Closing a detail dialog returns to its originating
+control. Switching sessions or leaving chat discards the old owner's active
+session surface, while transient Work panel maximize/restore preserves an
+explicitly opened card.
 
 The overlay is an opaque plate without backdrop blur, because it stays open
-over a streaming, scrolling transcript. Rows the card does not read (replies,
-prompts, a delegate reply's streamed text) neither re-render the entry nor
-re-read its sources; a tool row re-reads changes and the branch when it
-settles, not when it starts.
+over a streaming, scrolling transcript, with symmetric GPU-composited entrance
+and exit transitions (instant under `prefers-reduced-motion`). Rows the card
+does not read (replies, prompts, unrelated tools, running `Write`/`Edit`/`Bash`
+stream chunks, a delegate reply's streamed text) neither re-render the entry
+nor re-read its sources; `Write`/`Edit` settlement re-reads changes, while
+`Bash` settlement refreshes Git and plugin context without rescanning Review.
 
 The header labels the session checkout's branch without a click action. The
 host does not list commits; a compatible File Manager may contribute a history
-preview. Its **All** opens Source Control → History, and a row opens the
-corresponding commit in that view. The session changes group still opens native
-Review directly, and each file opens its recorded snapshots.
+preview for primary checkouts (suppressed for isolated worktrees and mid-flight
+cross-project transitions so the header branch and commit list never disagree).
+Its **All** opens Source Control → History, and a row opens the corresponding
+commit in that view with an explicit open-request receipt. The session changes
+group still opens native Review directly, and each file opens its recorded
+snapshots.
 
 Subagents are a live list of deduplicated delegations in the loaded transcript,
 not lifecycle polls, the agent catalog or sibling sessions. The list grows to
@@ -1354,6 +1372,7 @@ entirely inside the plugin's isolated page:
   being decoded, and every viewer names its own bound — 2 MiB for text, 8 MiB
   for images, 24 MiB for media, none for databases, whose bytes stay out of
   the page.
+- The sidebar can be docked on the left or right (persisted per installation), and the activity rail sits in a compact horizontal bottom bar aligned with the docked side.
 - Markdown Preview uses `react-markdown` and GitHub Flavored Markdown. Bare
   HTTP and HTTPS URLs and ordinary Markdown links open through the existing
   Host external-link permission. URLs in code remain literal. Raw HTML
@@ -1838,16 +1857,20 @@ by current eligibility.
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with one page —
-  ten roots unless Appearance → Sidebar sets another page size (3–50) — and
-  Load more appends that same number of roots per click. The section header is
-  always a fold control and starts expanded; a folded section renders no rows at all,
-  and its sessions stay reachable from their project groups. In Recent and
+  a temporary conversation appears only in Recent. Recent opens with ten roots
+  and appends ten more whenever the Load more row at its end scrolls into view
+  (or is clicked). The section header (label first, trailing chevron) is always
+  a fold control; a folded section renders no rows and reserves no height, and
+  its sessions stay reachable from their project groups. Below the list a
+  `role="separator"` handle resizes it by drag or ArrowUp/ArrowDown (one row per
+  step); double-click, Home or Enter restores the 146px (five-row) default. Height
+  (59–1600px) and fold are remembered in renderer-local storage
+  (`pi.desktop.sidebarRecentSessions`), never in host settings. In Recent and
   each project, group eligible reciprocal creator/worker links before
   pagination: all children of
   a visible creator share its single slot, folded or expanded. Pinned, archived,
   orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
-  shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions
+  shown, Recent sessions grows to its remembered height (five rows, 146px, by default), and both Recent and Pinned sessions
   shrink into independently scrolling lists when the sidebar runs out of room.
   The Projects list uses the remaining height and reserves room for a project
   header and one conversation row. When the minimum sizes exceed the
@@ -2219,7 +2242,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   project (ADR 0263): the resolved file in the bundled
   `pi.file-manager` view (the host `file:` tab without it), a `.html`/`.htm`
   page of the primary folder in the side browser, and nothing plus a report when
-  the reference matches no file. Local markdown images render
+  the reference matches no file. Windows absolute paths in Markdown links,
+  definitions, local images and bare text retain separators before punctuation
+  (e.g. `C:\Users\Alice\.pi-desktop\scratch\demo\report.md`). The visible
+  path, click and file menu must agree even when two paths would otherwise
+  decode to the same text. Ordinary prose escapes and image access rules are
+  unchanged. Local markdown images render
   inline via the same contained data-URL channel, with a chip fallback.
   Right-clicking a loaded inline image offers Copy image (PNG bytes on the
   system clipboard, reported by toast) and Download image (saved under the
@@ -2722,11 +2750,16 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   ASTs, and highlighting tokens.
 - **Return to latest**: after a completed jump or manual scroll restores follow
   at the bottom of an idle pane, release offscreen history above the most recent
-  60 history entries and the tail. Keep the expanded window while reading,
-  restoring a bookmark, navigating, paging, streaming or holding an anchor.
-  Selection, focus, editing, media and embedded controls in the entries being
-  removed also keep them mounted. The retained entries keep their DOM identity.
-  The loaded messages and pagination cursor remain available for another ascent.
+  60 history entries and the tail. A pane hidden while follow is pinned releases
+  the same way without waiting for a reveal: it has no layout to measure, so the
+  release relies on follow state and the mounted prefix rather than a bottom
+  distance. Keep the expanded window while reading, restoring a bookmark,
+  navigating, paging, streaming or holding an anchor, including while reading in
+  a hidden pane. Selection, focus, editing, media and embedded controls in the
+  entries being removed also keep them mounted. The retained entries keep their
+  DOM identity. A reading bookmark for a pinned pane records the steady-state
+  budget, so a grown window is never restored onto the live tail. The loaded
+  messages and pagination cursor remain available for another ascent.
 - **Minimap describes mounted rows**: the minimap resolves a click by finding the
   marker's `data-minimap-id` node inside the scroller, so its message markers are
   built from the mounted entries. Built from every loaded message while the window
@@ -3168,12 +3201,22 @@ as a conversation:
   state (`running`, `error`, `denied`, `success`). Clicking the node expands the
   existing brief/report/counters and nested rows; the report remains printed
   exactly once.
-- Local Desktop running nodes with a delegation handle expose a separate Stop
-  button; the delegate detail panel exposes the same action. The group header
-  offers Stop all subagents for the current session. These actions do not open
-  a model turn or stop the coordinator. Pending cancellation disables duplicate
-  submission and reads Stopping; terminal nodes have no Stop action. Existing
-  output remains readable, including partial output from stopped delegates.
+- Stop controls follow a clear three-tier scope:
+  - **Single-item Stop** (TaskDock `Subagents`/`Tasks` rows, topology node, and
+    `SubagentTranscriptTab`): stops only that subagent or Bash task and reports
+    `stopped` automatically to the main AI.
+  - **Group-header `Stop all subagents`** (topology card header): stops all
+    running subagents for the current session without aborting the parent turn.
+  - **Composer `Stop` vs `Stop all`**: `Stop` sends `agent.abort({ scope: "turn" })`
+    (aborts only the main turn; running subagents, background Bash, and subagent
+    permission prompts stay alive). Secondary `Stop all` appears only when the
+    session has running subagents or background Bash tasks and sends
+    `agent.abort({ scope: "all" })` (aborts the main turn, stops all running
+    subagents and background Bash for the session, and suppresses all pending
+    auto-deliveries).
+  Pending cancellation disables duplicate submission and reads Stopping;
+  terminal nodes have no Stop action. Existing output remains readable,
+  including partial output from stopped delegates.
 - A topology that first appears while the turn is active opens once so progress
   is visible, then closes when its activity settles if the user has not
   interacted with the card. Reloaded history remains collapsed by default. A
@@ -3677,9 +3720,10 @@ reasoning-level control.
   a toast and nothing changes. Remove drops the row after Host acknowledgement.
 - Send now: promotes the row to the end of the session's priority block, so a
   second Send now leaves behind the first instead of replacing it at the head.
-  The Host delivers promoted input into the current turn through steering;
-  it does not request `agent/stop`. `TaskWait` yields without canceling delegates.
-  Refused input or an input with a different effective permission mode retains
+  The Host delivers promoted input into the current turn through steering
+  while background delegates keep running; it does not request `agent/stop`.
+  The input joins at the next model-request boundary after the current tool
+  batch settles. Refused input or an input with a different effective permission mode retains
   its durable queue entry until the next turn. When idle it starts immediately.
   With the composer empty, the steering shortcut promotes the first waiting row
   the same way, skipping rows that are still saving or already promoted.
@@ -3694,6 +3738,11 @@ reasoning-level control.
   already started, show a conflict message directing the user to Stop.
   The row carries a distinct
   promoted surface so it is not mistaken for another waiting row.
+- If delivery is uncertain, the row stays queued, Send now is disabled and
+  reads Check before resending, and Remove remains available. The Host holds
+  that session's queue until the row is removed. On attach, a matching
+  server-minted steering message ID removes the promoted row; pre-v41 rows
+  without one stay uncertain for manual confirmation.
 - Stop: the single submit slot is shown only while a turn is running and the
   draft is empty. It stops the running turn and cancels pending permission.
   Before any

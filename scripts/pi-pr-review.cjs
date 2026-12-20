@@ -1,8 +1,15 @@
 const { readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
 const { planUI, surfaces } = require("./pi-ui-paths.cjs");
-const { categories, formatReview, commentParts } = require("./pi-review-report.cjs");
+const { formatReview, commentParts, loadPlan } = require("./pi-review-report.cjs");
 const { staticLocale } = require("./pi-reply-language.cjs");
+const {
+  loadLatestLedger,
+  resolveDirectives,
+  computeDelta,
+  decideReviewMode,
+} = require("./pi-review-state.cjs");
+const { planStages } = require("./pi-review-shards.cjs");
 
 const workflows = new Map([
   [".github/workflows/ci.yml", "CI"],
@@ -161,24 +168,25 @@ async function requirements({ github, context }, body) {
   }));
 }
 
-async function prepare(api, temp = process.env.RUNNER_TEMP) {
-  const ready = await eligible(api);
-  if (!ready) return;
-  const { core } = api;
-  const { pr, latest, files } = ready;
-  const rules = await trustedRules(files);
-  const body = (pr.body ?? "").replace(/<!--[\s\S]*?-->/g, "");
-  const issues = await requirements(api, body);
-  const description = { title: pr.title, body: body.slice(0, 6000), bodyTruncated: body.length > 6000, issues, changedFiles: pr.changed_files };
-  core.setOutput("ci", String(latest.get(".github/workflows/ci.yml")?.id ?? ""));
-  core.setOutput("stages", JSON.stringify(categories));
-  const { reviewSize } = await import("./pi-review-budget.mjs");
-  core.setOutput("size", reviewSize(files));
+const LOW_PRIORITY_PATCH_RE = /(?:^|\/)(?:__tests__|tests?|fixtures?|examples?|locales?)\/|\.(?:test|spec)\.[a-z0-9]+$|^scripts\/e2e/i;
+
+function isLowPriorityPatch(filename) {
+  return typeof filename === "string" && LOW_PRIORITY_PATCH_RE.test(filename);
+}
+
+function buildReviewPrompt({ rules, description, pr, files, isRestrictedPath, extraUntrustedLines = [], patchCap = 81000 }) {
   const contextText = JSON.stringify(description);
+  const maxContextBytes = extraUntrustedLines.length ? 24000 : 48000;
   let prompt = instructions + "\n\nTrusted AGENTS.md and spec excerpts\n" + rules +
-    "\nUntrusted PR data (JSON lines)\n" + (Buffer.byteLength(contextText) <= 48000 ? contextText :
-      JSON.stringify({ title: pr.title, bodyTruncated: true, body: body.slice(0, 3000) })) + "\n";
+    "\nUntrusted PR data (JSON lines)\n" + (Buffer.byteLength(contextText) <= maxContextBytes ? contextText :
+      JSON.stringify({ title: pr.title, bodyTruncated: true, body: description.body.slice(0, 3000) })) + "\n";
   prompt += JSON.stringify({ base: pr.base.sha, head: pr.head.sha, changedFiles: files.length }) + "\n";
+  for (const line of extraUntrustedLines) {
+    const encoded = typeof line === "string" ? line : JSON.stringify(line);
+    if (Buffer.byteLength(prompt) + Buffer.byteLength(encoded) + 1 <= 72000) {
+      prompt += encoded + "\n";
+    }
+  }
   for (const { filename, previous_filename, status, changes } of files) {
     const entry = JSON.stringify({ filename, previous_filename, status, changes }) + "\n";
     if (Buffer.byteLength(prompt) + Buffer.byteLength(entry) > 76000) {
@@ -187,9 +195,10 @@ async function prepare(api, temp = process.env.RUNNER_TEMP) {
     }
     prompt += entry;
   }
-  const { isRestrictedPath } = await import("./pi-review-repository.mjs");
   const incomplete = [];
-  for (const { filename, previous_filename, patch, changes } of files) {
+  // Emit production source patches ahead of tests, E2E suites, examples, and locales so the 81 KB cap prioritizes runtime code.
+  const orderedForPatches = [...files].sort((a, b) => Number(isLowPriorityPatch(a.filename)) - Number(isLowPriorityPatch(b.filename)));
+  for (const { filename, previous_filename, patch, changes } of orderedForPatches) {
     if (isRestrictedPath(filename) || isRestrictedPath(previous_filename)) {
       incomplete.push(filename);
       continue;
@@ -197,9 +206,150 @@ async function prepare(api, temp = process.env.RUNNER_TEMP) {
     const truncated = !patch || patch.split("\n").filter(line => /^[+-]/.test(line)).length !== changes;
     if (truncated) incomplete.push(filename);
     const entry = JSON.stringify({ filename, truncated: truncated || patch?.length > 2000, patch: patch?.slice(0, 2000) }) + "\n";
-    if (Buffer.byteLength(prompt) + Buffer.byteLength(entry) <= 81000) prompt += entry;
+    if (Buffer.byteLength(prompt) + Buffer.byteLength(entry) <= patchCap) prompt += entry;
   }
-  await writeFile(join(temp, "pi-review.txt"), prompt, { mode: 0o600 });
+  return { prompt, incomplete };
+}
+
+async function prepare(api, temp = process.env.RUNNER_TEMP) {
+  const ready = await eligible(api);
+  if (!ready) return;
+  const { core } = api;
+  const { pr, latest, files, comments } = ready;
+  const rules = await trustedRules(files);
+  const body = (pr.body ?? "").replace(/<!--[\s\S]*?-->/g, "");
+  const issues = await requirements(api, body);
+  const description = { title: pr.title, body: body.slice(0, 6000), bodyTruncated: body.length > 6000, issues, changedFiles: pr.changed_files };
+
+  const prior = loadLatestLedger(comments, pr.head.sha);
+  const priorLedger = prior?.ledger ?? null;
+  const directives = await resolveDirectives(api, comments, prior?.commentIndex ?? -1);
+  const delta = computeDelta(files, pr.base.sha, priorLedger);
+  const openFindings = (priorLedger?.findings ?? []).filter(
+    (item) => item.status === "open" && !directives.dismissed.has(item.id),
+  );
+  const decision = decideReviewMode({ files, ledger: priorLedger, forceFull: directives.forceFull, delta });
+  const planned = planStages({
+    mode: decision.mode,
+    files,
+    delta,
+    openFindings,
+    baseChanged: delta.baseChanged,
+  });
+
+  const { reviewSize } = await import("./pi-review-budget.mjs");
+  const { isRestrictedPath } = await import("./pi-review-repository.mjs");
+  const globalSize = reviewSize(files);
+  const byName = new Map(files.map((file) => [file.filename, file]));
+  const stageSizes = Object.create(null);
+
+  for (const stage of planned.stages) {
+    const scope = planned.stageScopes[stage];
+    if (!scope) {
+      stageSizes[stage] = globalSize;
+      continue;
+    }
+    const scopedFiles = scope.filenames.map((name) => byName.get(name)).filter(Boolean);
+    if (stage === "verify") {
+      stageSizes[stage] = openFindings.length <= 4 && delta.deltaFiles.length <= 10 ? "small" : "medium";
+    } else if (stage === "delta") {
+      stageSizes[stage] = reviewSize(scopedFiles.length ? scopedFiles : [{ changes: 1 }]);
+    } else {
+      stageSizes[stage] = reviewSize(scopedFiles.length ? scopedFiles : files);
+    }
+  }
+
+  const { prompt: globalPrompt, incomplete } = buildReviewPrompt({
+    rules,
+    description,
+    pr,
+    files,
+    isRestrictedPath,
+  });
+  await writeFile(join(temp, "pi-review.txt"), globalPrompt, { mode: 0o600 });
+
+  for (const stage of planned.stages) {
+    const scope = planned.stageScopes[stage];
+    if (!scope) continue;
+    const scopedFiles = scope.filenames.map((name) => byName.get(name)).filter(Boolean);
+    const stageRules = await trustedRules(scopedFiles.length ? scopedFiles : files);
+    const extraUntrustedLines = [];
+    if (stage === "verify") {
+      extraUntrustedLines.push(
+        { reviewMode: "followup-verify", round: decision.round, priorReviewedSha: priorLedger?.reviewedSha },
+        { openFindings },
+        { deltaPaths: delta.deltaFiles.map((file) => file.filename).slice(0, 120), removedPaths: delta.removedFiles.slice(0, 60) },
+      );
+    } else if (stage === "delta") {
+      extraUntrustedLines.push(
+        {
+          reviewMode: "followup-delta",
+          round: decision.round,
+          priorReviewedSha: priorLedger?.reviewedSha,
+          baseChanged: delta.baseChanged,
+          unchangedReviewedCount: delta.unchangedFiles.length - delta.unreviewedFiles.length,
+        },
+        { deltaPaths: (scope.deltaFilenames ?? []).slice(0, 120), catchupUnreviewedPaths: scope.catchupFilenames ?? [] },
+        { removedPaths: delta.removedFiles.slice(0, 60) },
+      );
+    } else if (scope.kind === "shard" || scope.kind === "shard-delta") {
+      extraUntrustedLines.push({
+        reviewMode: scope.kind === "shard-delta" ? "followup-shard-delta" : "sharded-full",
+        round: decision.round,
+        shard: stage,
+        shardLabel: scope.label,
+        shardFiles: scopedFiles.length,
+        totalPrFiles: files.length,
+      });
+    } else if (scope.kind === "docs" && planned.sharded) {
+      const codeNames = files.filter((file) => !scope.filenames.includes(file.filename)).map((file) => file.filename);
+      extraUntrustedLines.push(
+        { reviewMode: "sharded-docs", docFiles: scopedFiles.length, totalPrFiles: files.length },
+        { changedCodePathsSample: codeNames.slice(0, 80), changedCodePathsTruncated: codeNames.length > 80 },
+      );
+    } else if (scope.kind === "docs-delta") {
+      extraUntrustedLines.push({
+        reviewMode: "followup-docs-delta",
+        round: decision.round,
+        priorReviewedSha: priorLedger?.reviewedSha,
+        deltaPaths: scope.filenames.slice(0, 120),
+      });
+    }
+    const { prompt: stagePrompt } = buildReviewPrompt({
+      rules: stageRules,
+      description,
+      pr,
+      files: scopedFiles,
+      isRestrictedPath,
+      extraUntrustedLines,
+    });
+    await writeFile(join(temp, `pi-review-${stage}.txt`), stagePrompt, { mode: 0o600 });
+  }
+
+  const plan = {
+    v: 1,
+    mode: decision.mode,
+    reason: decision.reason,
+    round: decision.round,
+    sharded: planned.sharded,
+    headSha: pr.head.sha,
+    baseSha: pr.base.sha,
+    stages: planned.stages,
+    stageSizes,
+    stageScopes: planned.stageScopes,
+    deltaPaths: delta.deltaFiles.map((file) => file.filename),
+    removedPaths: delta.removedFiles,
+    baseChanged: delta.baseChanged,
+    openFindings,
+    currentFingerprints: delta.currentFingerprints,
+  };
+  await writeFile(join(temp, "pi-review-plan.json"), JSON.stringify(plan), { mode: 0o600 });
+
+  core.setOutput("ci", String(latest.get(".github/workflows/ci.yml")?.id ?? ""));
+  core.setOutput("stages", JSON.stringify(planned.stages));
+  core.setOutput("size", globalSize);
+  core.setOutput("mode", decision.mode);
+  core.setOutput("round", String(decision.round));
   core.setOutput("number", String(pr.number));
   core.setOutput("base", pr.base.sha);
   core.setOutput("incomplete", JSON.stringify(incomplete.slice(0, 10).map((name) => name.slice(0, 200))));
@@ -239,12 +389,26 @@ async function publish(api, env) {
   const captures = visual ? await captureLinks(api, env.CI_RUN, pr, targets, chinese) : null;
   const { owner, repo } = api.context.repo;
   const url = `${api.context.serverUrl}/${owner}/${repo}/actions/runs/${api.context.runId}`;
-  const { body, failed } = await formatReview(env, { marker, sha: pr.head.sha, captures, url, chinese });
+  const plan = await loadPlan(env.REPORT_DIR);
+  const prior = loadLatestLedger(ready.comments, pr.head.sha);
+  const directives = await resolveDirectives(api, ready.comments, prior?.commentIndex ?? -1);
+  const { body, failed, ledgerMarker } = await formatReview(env, {
+    marker,
+    sha: pr.head.sha,
+    captures,
+    url,
+    chinese,
+    plan: plan && plan.headSha === pr.head.sha && plan.baseSha === pr.base.sha ? plan : null,
+    priorLedger: prior?.ledger ?? null,
+    dismissed: directives.dismissed,
+  });
   if (ready.previous && failed) {
     api.core.setFailed("Retry still incomplete; kept the previous review.");
     return;
   }
-  const parts = commentParts(failed ? `${body}\n\n${ready.retryMarker}` : body, marker);
+  const trailing = [ledgerMarker, failed ? ready.retryMarker : ""].filter(Boolean).join("\n\n");
+  const fullBody = trailing ? `${body}\n\n${trailing}` : body;
+  const parts = commentParts(fullBody, marker);
   const pending = new RegExp(`^<!-- pi-pr-review:${pr.head.sha}:part:([1-9]\\d*) -->\\n\\n\\*\\*Pi · \\1/[1-9]\\d*\\*\\*\\n\\n`);
   const existing = new Map();
   for (const comment of ready.comments) {

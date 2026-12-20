@@ -5,6 +5,7 @@ import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { MAX_PROJECT_NAME_CHARS } from "../lib/sidebar-preferences";
 import { api } from "../lib/api";
 import { parseGitCloneUrl } from "../lib/git-clone-url";
+import { remoteHostErrorKey } from "../lib/remote-host-errors";
 import { allowInsecureUserEndpoints } from "@pi-desktop/shared";
 import {
   defaultProjectName,
@@ -210,9 +211,10 @@ function ProjectCreateDialogContent({ initialRemoteHostKey }: { initialRemoteHos
       }
     } catch (error) {
       const localized = localizeProjectGroupError(error, t);
-      showToast(localized instanceof Error ? localized.message : String(localized), {
-        variant: "error",
-      });
+      const message = source === "remote"
+        ? t(remoteHostErrorKey(error))
+        : localized instanceof Error ? localized.message : String(localized);
+      showToast(message, { variant: "error" });
     } finally {
       busyRef.current = false;
       setBusy(false);

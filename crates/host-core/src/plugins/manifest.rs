@@ -45,6 +45,12 @@ pub struct PluginManifest {
 }
 
 impl PluginManifest {
+    pub(super) fn provides_session_context(&self) -> bool {
+        self.contributes
+            .as_ref()
+            .is_some_and(|value| value["sessionContext"] == true)
+    }
+
     pub(super) fn context_strategy_ids(&self) -> Vec<String> {
         self.contributes
             .as_ref()

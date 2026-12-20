@@ -1,9 +1,9 @@
 //! The Win32 and UI Automation surface the Windows backend is built on.
 //!
-//! Only the calls that decide *which* windows exist, *how* a call is bounded,
-//! and *whether* a target is out of reach live here; what is refused and what a
-//! tree looks like are in `mod.rs`, so a review of "what can this process do to
-//! another app" reads both in one place.
+//! Only the calls that decide *which* windows exist and *how* a call is
+//! bounded live here; integrity comparisons live in `integrity.rs`, and what
+//! is refused and what a tree looks like are in `mod.rs`, so a review of "what
+//! can this process do to another app" reads them together.
 //!
 //! Two binding sets are in use, and the split is deliberate. The `windows` crate
 //! is imported because UI Automation is a COM interface: the connection and
@@ -20,20 +20,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use windows::core::{Error as WinError, Interface, BOOL};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT, TRUE};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
-use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx, CLSCTX_INPROC_SERVER,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-};
-use windows::Win32::System::Threading::{
-    OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation, IUIAutomation2};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -301,7 +297,6 @@ pub(super) struct Win32Window {
     /// (`1password`), neither of which a window class can satisfy.
     pub exe_name: Option<String>,
     pub bounds: RECT,
-    pub elevated: bool,
 }
 
 impl Win32Window {
@@ -399,7 +394,6 @@ unsafe extern "system" fn collect_window(hwnd: HWND, out: LPARAM) -> BOOL {
             // Filled once for the whole enumeration, after the callback returns.
             exe_name: None,
             bounds: rect,
-            elevated: process_is_elevated(pid),
         });
     }
     TRUE
@@ -439,56 +433,6 @@ unsafe fn class_name(hwnd: HWND) -> String {
         return String::new();
     }
     String::from_utf16_lossy(&buffer[..length as usize])
-}
-
-/// Whether a process at this pid runs with an elevated token.
-///
-/// Windows has no accessibility grant to ask for: a higher-integrity window
-/// silently ignores synthetic input (UIPI), which is exactly the kind of failure
-/// that looks like a broken agent. It is therefore turned into an explicit
-/// refusal before any action is attempted. A process whose token cannot be read
-/// is treated the same way, because the usual cause is a protection boundary.
-pub(super) fn process_is_elevated(pid: u32) -> bool {
-    if pid == std::process::id() {
-        return false;
-    }
-    // SAFETY: `OpenProcess` takes no pointers, and the handle is closed below on
-    // every path that obtained one.
-    unsafe {
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return true;
-        };
-        let mut token = HANDLE::default();
-        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token).is_ok();
-        let _ = CloseHandle(process);
-        if !opened {
-            return true;
-        }
-        let elevated = token_is_elevated(token);
-        let _ = CloseHandle(token);
-        elevated
-    }
-}
-
-/// Read `TokenElevation.TokenIsElevated` for one token.
-fn token_is_elevated(token: HANDLE) -> bool {
-    let mut elevation = TOKEN_ELEVATION::default();
-    let mut returned: u32 = 0;
-    let length = std::mem::size_of::<TOKEN_ELEVATION>() as u32;
-    // SAFETY: the out pointer is sized for the class being queried and the
-    // buffer outlives the call.
-    let result = unsafe {
-        GetTokenInformation(
-            token,
-            TokenElevation,
-            Some(std::ptr::from_mut(&mut elevation).cast::<c_void>()),
-            length,
-            &mut returned,
-        )
-    };
-    // An unreadable elevation is reported as elevated: refusing is the safe
-    // answer, and the alternative is input into a window that will drop it.
-    result.is_err() || elevation.TokenIsElevated != 0
 }
 
 /// The pid of the process that spawned this one.

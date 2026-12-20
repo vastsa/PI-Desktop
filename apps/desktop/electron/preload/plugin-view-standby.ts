@@ -26,9 +26,35 @@ export function adoptStandbyLocation(event: string, handler: (...args: unknown[]
   if (args) handler(...args);
 }
 
+// Coalesce repeated standby polling calls (e.g. appearance/workspace timers)
+// so idle warmed views never accumulate unbounded promises or fire a burst of
+// duplicate IPC invokes on first activation.
+const pendingStandbyInvokes = new Map<string, Promise<unknown>>();
+
+function standbyInvokeKey(channel: string, payload?: Record<string, unknown>): string | null {
+  try {
+    return `${channel}:${JSON.stringify(payload ?? {})}`;
+  } catch {
+    return null;
+  }
+}
+
 export const pluginViewTransport = {
-  invoke: async (channel: string, payload?: Record<string, unknown>) => {
-    if (waiting) await activated;
+  invoke: (channel: string, payload?: Record<string, unknown>) => {
+    if (waiting && activated) {
+      const key = standbyInvokeKey(channel, payload);
+      if (key === null) {
+        return activated.then(() => ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {}));
+      }
+      const existing = pendingStandbyInvokes.get(key);
+      if (existing) return existing;
+      const promise = activated.then(() => {
+        pendingStandbyInvokes.delete(key);
+        return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {});
+      });
+      pendingStandbyInvokes.set(key, promise);
+      return promise;
+    }
     return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {});
   },
   send: (channel: string, payload?: Record<string, unknown>) => waiting ? undefined

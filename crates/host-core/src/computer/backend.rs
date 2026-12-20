@@ -84,6 +84,8 @@ pub enum DesktopError {
     PermissionMissing,
     TargetGone,
     Elevated,
+    /// Secure input is active or a password field holds focus / is targeted.
+    SecureInput,
     ElementNotFound,
     NotActionable,
     Timeout,

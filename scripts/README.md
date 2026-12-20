@@ -76,7 +76,9 @@ The scenarios are specified in
 | `e2e-supervision.mjs` | `pnpm test:e2e:supervision` | Process supervision and restart behavior |
 | `e2e-subagents.mjs` | `pnpm test:e2e:subagents` | Subagent registry over RPC, then through the real loader (D202) |
 | `e2e-subagent-scratch.mjs` | `pnpm test:e2e:subagent-scratch` | Offline Task delegation with the real runtime and Host: scoped scratch Write/Edit, sibling denial, and parent readback |
-| `e2e-send-now-subagents.mjs` | `pnpm test:e2e:send-now-subagents` | Production Composer queue and Main IPC with real Rust Host/agent sidecar and a local SSE fixture; Send now wakes TaskWait, preserves two live delegates and reports, and retains ordinary FIFO input. Uses temporary HOME/data and accepts `PI_DESKTOP_HOST_BIN` for a reused Host binary. |
+| `e2e-background-continuation.mjs` | `pnpm test:e2e:background-continuation` | Local SSE provider, real Host and production runtime/Main admission: daemon failure delivery, repeated `BashOutput` handoff for a finite command, one automatic continuation and settings revocation. |
+| `e2e-async-scheduling.mjs` | `pnpm test:e2e:async-scheduling [--keep]` | **Current scheduling E2E** against built Desktop, real Main/sidecar/Host and a local SSE provider: repeated `TaskList` handoff, cross-turn automatic subagent delivery, buffered `TaskReport` persistence, sidecar acknowledgement with `pendingDeliveryCount` returning to 0, duplicate-continuation guard, and Composer Stop all aborting delegates with pending deliveries suppressed. Set `PI_ASYNC_SCHEDULING_SCREENSHOT_DIR` to capture review PNGs outside the repo. |
+| `e2e-send-now-subagents.mjs` | `pnpm test:e2e:send-now-subagents` | Production Composer queue and Main IPC with real Rust Host/agent sidecar and a local SSE fixture; Send now steers the held active turn while two background delegates run, holds the steering transcript append until the row is verified in both the in-memory and durable queues, then confirms one history entry and retains ordinary FIFO input. After the parent and FIFO turns settle, both delegate responses produce one automatic `TaskReport` continuation turn. Requires Linux/macOS HOME isolation, uses temporary HOME/data, and accepts `PI_DESKTOP_HOST_BIN` for a reused Host binary. |
 | `e2e-agent-live.mjs` | `node scripts/e2e-agent-live.mjs` | Live streaming chat through agent-runtime + host-core. Requires `PI_DESKTOP_TEST_API_KEY`, `PI_DESKTOP_TEST_BASE_URL`, and `PI_DESKTOP_TEST_MODEL` (no defaults), so it has no `pnpm` alias |
 
 ### Configuration-sync live S3 opt-in
@@ -114,13 +116,27 @@ and on manual dispatch, skipping both when a change touches only `docs/**` or
   `pnpm -r --if-present test`
 - **Rust host-core test** — `cargo test -p host-core --locked`
 
-After applicable checks succeed, `pi-pr-review.cjs` prepares a change inventory
-and patch excerpts. Each inspection uses `pi-review-repository.mjs` from the
+After applicable checks succeed, `pi-pr-review.cjs` prepares a review plan
+(`pi-review-plan.json`), change inventory, and patch excerpts. On small and
+medium PRs (up to 30 changed code files), full reviews run the four dimensions
+(`correctness`, `security`, `data`, `docs`). On larger PRs,
+`pi-review-shards.cjs` partitions code changes into up to six domain shards plus
+`docs`, each with its own scoped prompt and budget. After a completed full
+baseline, `pi-review-state.cjs` loads the prior bot-authored Review Ledger
+(`<!-- pi-review-ledger:v1 ... -->`), compares Git blob SHAs to isolate newly
+changed files across rebases and `main` merges, and switches bounded follow-up
+pushes to targeted `verify` (closing prior tracked `F-xx` findings) and `delta`
+(or `docs`) stages with convergence guards. Maintainers with write/admin access
+can force a full pass with `@pi full-review` or dismiss an item with
+`@pi dismiss F-xx`. Each inspection uses `pi-review-repository.mjs` from the
 trusted checkout to read Git objects at `REVIEW_BASE` and `REVIEW_HEAD`, not
-the runner filesystem. `pi-review-report.cjs` extracts final Markdown from
-the Pi execution file; only the stage report is uploaded, not the event log.
-Run `node --test scripts/pi-pr-review.test.mjs` to test the gate, repository
-queries and publication with local fixtures and no provider credentials.
+the runner filesystem, and records only literal tracked paths read/diffed for
+deterministic coverage accounting. `pi-review-report.cjs` extracts final
+Markdown (stripping internal structured ledger blocks and rejecting leaked tool
+traces) from the Pi execution file; only the stage report is uploaded, not the
+event log. Run `node --test scripts/pi-pr-review.test.mjs` to test the gate,
+ledger state, sharding, repository queries and publication with local fixtures
+and no provider credentials.
 
 `pi-review-budget.mjs` uses Pi's `turn_end` hook to retire `review_repo`
 before the final answer. Generic filesystem tools cannot provide the same

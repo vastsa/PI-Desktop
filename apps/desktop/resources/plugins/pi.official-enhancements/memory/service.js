@@ -4,7 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { createStore } = require("./store.js");
 const {
   fail, fields, settingsPatch, settingsFrom, limitsFor, contentText, scopeOwner, MIN_LIMITS,
-  visibleEntries, publicEntry, sameContext, isActive, recall, normalizeProjectPath, projectOwner,
+  visibleEntries, publicEntry, sameContext, isActive, recall, overview, normalizeProjectPath, projectOwner,
 } = require("./model.js");
 const {
   compactionTarget, activeEntries, levelFingerprint, projection, pruneRetiredHistory, validateCompactionResult,
@@ -92,6 +92,13 @@ function createMemoryService(api, options = {}) {
     check(toolContext?.signal);
     if (toolContext && (typeof toolContext.sessionId !== "string" || !toolContext.sessionId)) {
       fail("NO_SESSION", "Memory tools require a host-bound session.");
+    }
+    if (toolContext && typeof api.session.get === "function") {
+      const { sessionId, signal } = toolContext;
+      const session = await host(() => api.session.get({ sessionId }), "the invoking session");
+      check(signal);
+      if (session?.sessionId !== sessionId) fail("SESSION_CHANGED", "The invoking session is unavailable.");
+      return { sessionId, projectKey: projectOwner(session.projectPath) };
     }
     const active = await host(() => api.session.getActive(), "the selected session");
     if (toolContext && active?.sessionId !== toolContext.sessionId) {
@@ -456,6 +463,15 @@ function createMemoryService(api, options = {}) {
 
   return {
     settings: () => serial(async () => (await store.read()).settings),
+    overview: async (ctx) => {
+      const revision = settingsRevision;
+      const data = await store.read();
+      if (!data.settings.enabled || !data.settings.aiReadEnabled) return;
+      const bound = await context(ctx);
+      const text = overview(data.entries, bound, data.settings);
+      await guard(bound, ctx);
+      return revision === settingsRevision ? text : undefined;
+    },
     state: () => serial(async () => {
       const bound = await context();
       const data = await store.read();

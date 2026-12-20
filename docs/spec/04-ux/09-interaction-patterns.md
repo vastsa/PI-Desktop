@@ -1038,11 +1038,16 @@ of their own targets.
   the queue and composer draft unchanged.
 - Send now promotes its row in click order and asks the Host to deliver it as
   steering input into the active turn. Local foreground shell and read calls
-  receive cancellation; an active `TaskWait` returns without stopping delegates.
-  The turn waits for tool settlement before delivering the input.
-  An idle Send now dispatches immediately. Refused input or an input admitted
+  receive cancellation; background delegates keep running. The input joins at
+  the next model-request boundary after the current tool batch settles.
+  An idle Send now dispatches immediately. If promotion races the Host's first
+  active-turn event or steering is temporarily refused, the Host retries at the
+  next top-level message/tool boundary. Input still unavailable or admitted
   under a different permission mode stays queued for the next turn. Promoted
-  rows retain Remove until delivery and show Waiting to send. Removal
+  rows retain Remove until persistence confirms delivery and show Waiting to send.
+  A restored promoted row without a matching transcript id stays held and shows
+  Check before resending.
+  Removal
   waits for Host acknowledgement; if delivery wins the race, report that the
   message has already started and direct the user to Stop. With the composer
   empty, the steering shortcut in §3.5 promotes the first waiting row the same
@@ -1749,8 +1754,19 @@ Project drag/drop follows these patterns:
   session-data reclamation.
 - Assistant prose may release its Markdown renderer outside a five-screen
   retention buffer and restore it inside a three-screen entry buffer, keeping
-  measured-height message/prose shells. Measurements must match the current
-  width; unknown geometry is rendered, not estimated. Streaming, focus,
+  measured-height message/prose shells. Buffers apply to the prose itself,
+  bounded by its transcript row, and come from intersection and resize
+  observation, so scrolling, typing, and selection changes read no prose
+  geometry. Prose inside one long turn is released individually. Prose whose
+  row content is skipped by `content-visibility` keeps its state until that
+  content is laid out again or its row leaves the buffer; prose that was never
+  laid out is measured once in idle time before it can be released. A hidden
+  pane neither releases nor restores prose, even when focus, selection, or size
+  changes reach it, schedules no decision frame while hidden, and decides it
+  again once shown. Mounted prose stays rendered while its measured width does
+  not match the current width. Released prose keeps its last placeholder and
+  renders again only when it enters the entry buffer; unknown or incomplete
+  geometry is rendered, not estimated. Streaming, focus,
   selection, and search targets protect mounted content. Fenced blocks and
   tables also stay mounted because they can own diagram/plugin state or a
   portalled table preview. Collapsed disclosure scopes still release their prose
@@ -1971,9 +1987,11 @@ Project drag/drop follows these patterns:
 
 ### 9.2 Sidebar scrolling
 
-- When Projects is shown, Recent sessions is capped at one page of compact rows
-  (ten by default, configurable in Appearance → Sidebar). The section header
-  folds that list away; a folded section renders no rows.
+- When Projects is shown, Recent sessions is capped at the height the user
+  dragged its bottom handle to (five compact rows by default), remembered per
+  device. Reaching the end of the list loads ten more rows. The section header
+  folds that list away; a folded section renders no rows and the fold is
+  remembered.
   Recent and Pinned sessions scroll internally as the sidebar gets shorter,
   keeping room for a project header and conversation row.
 - Retained project groups scroll in their own region. If the minimum heights
@@ -2060,8 +2078,8 @@ This does not prevent state changes — it makes them instant.
 2. Enter sends when Enter-to-send is on; when it is off, Cmd/Ctrl+Enter sends and Enter/Shift+Enter insert a newline
 3. Abort immediately cancels running turn and pending permissions without confirmation dialog
 3a. Send stays enabled while running and queues prompts per session. Send now
-    delivers promoted input into the current turn and wakes `TaskWait` without
-    canceling delegates; refused input stays queued.
+    delivers promoted input into the current turn while background delegates
+    keep running; refused input stays queued.
 4. Long content (>50 lines for messages, >10 for args, >20 for results) is collapsed by default with expand link
 5. Tool results that were cut short show a truncation marker or chip per D306; a filled Read window of a longer file does not
 6. Permission interrupt inserts an inline card, disables the composer, and

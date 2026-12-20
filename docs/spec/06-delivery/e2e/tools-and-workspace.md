@@ -984,6 +984,57 @@ journeys cover successful reads, saves and directory browsing.
   [idle page release ADR](../../../adr/browser-idle-page-release.md).
 - **Status**: Automated native Chromium path.
 
+## E2E-BROWSER-element-pick-adds-reference-to-composer: Pick a page element into the chat
+
+- **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
+  profile, a built Desktop preload, and a localhost page owned by a conversation, with a list, a link
+  covered by a `::before` overlay, a cross-site (out-of-process) iframe with
+  an inline click handler, and a form
+  containing a script, inline handlers, password and one-time-code inputs. No
+  real account or provider requests.
+- **Steps**: Load the shipped Browser chrome page with the real BrowserHost and
+  guest page. Click the picker button before Mute tab and Open externally and click the
+  form's padding once inspection is ready. Verify the draft and submit it to
+  a local capture callback. Pick the list the same
+  way, then a button inside the iframe, then the link through its overlay.
+  Repeat inside a same-process cross-origin frame, on a button labelled by
+  a one-time code, a sensitive option and a 50,000-node subtree. Cancel a
+  blocked file write and verify cleanup. Start three more picks and end them
+  with Escape in the page, Escape in the chrome, and a page navigation.
+- **Expected**: The picker is enabled only for a started page. While picking,
+  the address field becomes the pick bar with the "click an element" prompt.
+  The click selects the form (not the page's own click handling) and alone
+  relays one message for the conversation that owns the page, with only the
+  session and one text: a comment header with URL, title, and selector, then
+  a restrictive content security policy and the bounded subtree, with no script, no `on*` attribute, and
+  redacted password/one-time-code values. The iframe button is picked as
+  itself (not the iframe), its header adds the frame's URL, and its own click
+  handler does not run. A click on the overlay adds the link it decorates
+  (header with its selector and `link` role) and does not follow it. The
+  address bar returns at once
+  with no confirmation to dismiss, and the clipboard is untouched. The
+  Composer of that conversation stores the text as `<date>_<time>_<label>.html`
+  in the session scratch, inserts its file card at the caret, takes focus for
+  the user's request, and keeps existing cards and draft text. Another
+  conversation rejects the message. Submission includes the scratch path
+  in place, never raw markup. Refusal is not reported as success. If the
+  user switches conversations while the file is stored,
+  nothing is inserted. A pick from a page that moved to another conversation
+  is refused, and the bar shows the failure until closed. Each cancellation
+  closes the bar, turns Chromium inspect mode off, and adds nothing.
+- **Automation**: `node scripts/e2e-browser-element-pick.mjs`
+  (`pnpm test:e2e:browser-element-pick`; real inspect clicks, preload,
+  scratch persistence, React Composer and prompt serialization),
+  `composer-browser-element.test.mjs` (Composer insert),
+  `browser-element-picker.test.mjs` (serialization and relay checks),
+  `browser-host-element-pick.test.mjs` (pick lifecycle), and
+  `browser-element-pick-chrome.test.mjs` (chrome states). The E2E replaces
+  only the plugin panel bridge with a minimal preload and captures the relay
+  instead of a Composer.
+- **Specs**: `07-plugins/03-plugin-api.md` (browser element picking),
+  [ADR](../../../adr/browser-element-pick-to-composer.md), issue #2393.
+- **Status**: Automated native Chromium/service paths and Composer unit path.
+
 ## E2E-BROWSER-audio-mute: A user mutes one Browser tab from the toolbar
 
 - **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
@@ -1409,6 +1460,9 @@ journeys cover successful reads, saves and directory browsing.
   hidden takes its row with it — and the tab badge falls with
   the running count, so finished commands do not accumulate above the
   composer (#2632, #2634).
+  Running and pinned rows preserve newest-first start order, so a newly started
+  background task appears above older rows; Subagents keeps its own existing
+  newest-first order.
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md` (§5),
   `03-runtime/06-host-rpc-protocol.md` (§4)
 - **Acceptance criterion**: C, E, F
@@ -2652,6 +2706,10 @@ are withdrawn with ADR 0165.
   the transcript, and the first request of the new turn extends the last request
   of the earlier turn byte for byte with the same tool declarations, as the kept
   session's does.
+- In a separate session register a trusted instruction source, dispose the
+  runtime, change its backing text and recreate the owner. The next request
+  extends the original prefix without extra instruction deltas. A new session
+  gets the edit; removing the plugin omits both versions on continuation.
 - Automated: `pnpm test:e2e:sidecar-idle-release` with built
   shared/host-runtime/agent-runtime and the candidate Host binary;
   `idle-runtimes.test.ts` covers the TTL, in-flight requests, pins, and release
@@ -3192,10 +3250,14 @@ session data is used.
   cancelled without creating the file. In both Agent scripts and PTC, deny
   counts as a denial and Stop requires outcome verification even if the child
   has no final event. Neither increments the failure count. Unlike Agent, PTC never offers direct
-  Read. Both modes support `runInBackground`, but only the opted-in local
-  Agent offers `notifyOnExit`, including after switching back from PTC.
+  Read. Both modes support `runInBackground` without legacy `notifyOnExit` on
+  the model `Bash` schema. Automatic background continuation defaults to `true`
+  for eligible local parent Agent sessions (explicit `false` disables it);
+  yielded finite commands auto-deliver terminal outcomes while explicit daemons
+  auto-deliver only on abnormal failure (`failed`).
   Main refuses a pending automatic turn in PTC without appending a tool result.
-  Host also denies `notifyOnExit` in PTC regardless of the caller's mode hint.
+  Host also denies automatic continuation registration in PTC regardless of the
+  caller's mode hint.
   Bound Agent and PTC calls both deliver `agent` policy to the plugin, not the
   script binding or a fourth plugin policy.
   The worker starts in Agent. The renderer hides raw arguments, shows the last
@@ -3235,8 +3297,8 @@ session data is used.
   legacy extension context use Plan. The old script cannot make another model
   request or write after a runtime mode change, even after switching back.
   Only opted-in Agent and PTC launches receive Jev and
-  Computer. Each older Host refuses a v40 copy without changing records.
-  The v39 backup and, when starting from v38, the v38 backup remain readable.
+  Computer. Each older Host refuses a v41 copy without changing records.
+  The v40 and v39 backups and, when starting from v38, the v38 backup remain readable.
   The damaged run stops with `MODE_SNAPSHOT_INVALID` and its session opens in
   Plan. Its original snapshot remains intact. The healthy workflow survives
   both upgrades and the restore probe leaves the backup byte-for-byte intact.
