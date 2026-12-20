@@ -499,6 +499,116 @@ No physical hardware, optional microphone add-ons, or live intranet services
 were used in this run. Merge approval and independent review are recorded
 separately from test execution.
 
+## Pie Code 0.25.0 ARM64 offline upgrade baseline — 2026-12-20
+
+Issue #77 revalidated published Pie Code 0.24.0 as the upgrade baseline. The
+run reused the previously qualified UTM guest `KylinV10` with four vCPUs and
+7.8 GiB of RAM, rather than booting a new match from the ISO. The guest
+reported Galaxy Kylin Desktop V10 SP1 (2403), build `20240407/54202`, ARM64,
+kernel `5.4.18-110-generic`, and glibc 2.31. The recorded source image was
+`Kylin-Desktop-V10-SP1-2403-Release-20240430-arm64.iso`, SHA-256
+`99515cbdaf43291d253a451c85f4fe6502185fe879f7e8b8e2583aa933fbb6fc`.
+
+The tested package was `pie-code_0.24.0_arm64.deb`, SHA-256
+`7255b1fafd2800e05cf0d217907f56652fee3e28723a27e30e6e3121d7e08933`,
+from build commit `509c369c9960174bded6107717ed0472ae6ecc1e`.
+
+### Offline installation and normal launch
+
+Inside a network namespace with only loopback up, `dpkg -i` reinstalled that
+exact package and `dpkg-query` reported:
+
+```text
+install ok installed 0.24.0 arm64
+```
+
+No additional dependency package was installed. After the offline reinstall,
+the installed desktop entry launched the app as the normal `cloud` desktop
+user through `gtk-launch pie-code`. `wmctrl -lx` reported:
+
+```text
+0x00800006  0 pie-code.pie-code     cloud-pc Pie Code
+```
+
+The normal launch with no debugger had one TCP listener,
+`127.0.0.1:38323`, owned by the main `pie-code` process. It had no wildcard,
+LAN, or public listener. The exact command output and process table are in
+`/var/lib/pie-code-upgrade-baselines/evidence/offline-install.log`,
+`/var/lib/pie-code-upgrade-baselines/evidence/startup/window.txt`,
+`/var/lib/pie-code-upgrade-baselines/evidence/startup/processes.txt`, and
+`/var/lib/pie-code-upgrade-baselines/evidence/startup/listeners.raw.txt`.
+
+### Reusable upgrade samples
+
+`scripts/e2e-kylin-upgrade-baseline.mjs` creates isolated default and custom
+storage samples. It refuses non-ARM64 Linux, non-loopback network namespaces,
+or a different DEB name/digest. For each mode it launches the installed app
+twice to verify persistence, then records the SQLite schema, plugin enablement
+and private settings, Office Runtime scope, settings, browser storage, user
+Skill, completed session, project, and a recoverable backup. The tested
+harness blob was `c731df3323434c8735e564ce7d8c9b16da60d33e`.
+
+| Mode | Data and browser roots | Sample manifest SHA-256 | Backup |
+| --- | --- | --- | --- |
+| Default | `sample/home/.pie-code` and `sample/home/.config/Pie Code` | `8ce2722d687ae87f2111deaa3c5300fef05650f4d6a85aefda8991c69947d182` | `0.24.0-default/backup` |
+| Custom | `sample/custom/data` and `sample/custom/browser`, selected through `storage-location.json` | `fcd1d4413fa7754c3ba8cf1243fb6834f61329da253fcce29ed54db13d108b55` | `0.24.0-custom/backup` |
+
+Both samples remain in the UTM guest under
+`/var/lib/pie-code-upgrade-baselines/`. Each has `manifest.json`, sqlite schema
+34, a completed session, the `upgrade-baseline-skill` user Skill, the
+light-theme/non-default settings, browser localStorage state, and a preserved
+`baseline-project`.
+
+- `e2e.upgrade-baseline-enabled` is enabled for the selected project and its
+  runtime-written private settings file contains the recorded marker. Its
+  SHA-256 is `18d9339e03259198a5b55b19d096d62b39b3a071ad1b52c1647734a5367a55fc`
+  for default and
+  `637441be1a83574021dfb1225c74d6ff161e8a1e566c9a9caede1104fdae73f1`
+  for custom.
+- `e2e.upgrade-baseline-disabled` remains disabled.
+- Bundled `pie.office-runtime` is enabled only for the selected project.
+- The backups contain the complete isolated home, user project, and, for the
+  custom sample, the custom storage root. Their per-root integrity digests and
+  restore instructions are in each `manifest.json`.
+
+### Process-tree listeners and egress
+
+The offline workbench ran against the reinstalled package in the same
+loopback-only namespace. Product and harness listeners were separated by
+command line and PID:
+
+- `127.0.0.1:44171` was the app's system-proxy relay, shared by the main,
+  host-core, and sidecar processes.
+- `127.0.0.1:42997` was the harness's explicit
+  `--remote-debugging-port=0` listener.
+- `127.0.0.1:33779` was the harness's local model/MCP fixture server.
+- `127.0.0.1:34095` was the harness's rejecting proxy, passed to Chromium as
+  `--proxy-server=http://127.0.0.1:34095`.
+
+Ports are ephemeral per run. The raw `ss -lntup` and process snapshots are in
+`/var/lib/pie-code-upgrade-baselines/evidence/workbench/`. No listener bound
+to a wildcard or non-loopback address.
+
+`strace 4.26-0.2kylin3k1` was extracted from the Kylin archive package
+`strace_4.26-0.2kylin3k1_arm64.deb`, package SHA-256
+`f2d80e8c168b82adbc8156c4c99cdd15f58e234860f63188345b858676c293fb`.
+The full process tree ran under `strace -f -yy` for connect and send syscalls.
+The 1,879,469-byte trace, SHA-256
+`f64e77914239b994340b30ff512d3e4a246df34a63b7d1b0105e40a291471679`,
+contained only loopback requests plus four Chromium IPv6 route checks. The
+checker reported `PASS process-tree network trace: only loopback requests
+(4 IPv6 route checks)`.
+
+A control trace to reserved address `192.0.2.1` was rejected by the same
+checker with exit status 1 and the reported non-loopback array
+`["192.0.2.1"]`. Raw traces, checker output, and tool provenance remain in
+`/var/lib/pie-code-upgrade-baselines/evidence/workbench/`.
+
+This baseline used loopback fixtures only; no live intranet model or MCP
+service was exercised. The VM was not rebuilt from the source ISO during this
+run, so the prior fresh-image qualification in issue #58 remains the
+stock-image evidence.
+
 ## Issue #22: 0.23.1 qualification — 2026-11-27
 
 Build commit and maintenance base: `3a6bc1f35790b278aee228204e420b4ab06f888e`
