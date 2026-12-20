@@ -1,141 +1,205 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { createInstance } from "i18next";
-import { I18nextProvider } from "react-i18next";
-import { catalogs } from "@pi-desktop/i18n";
-import { createServer } from "vite";
-import { fileURLToPath } from "node:url";
+import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
 
-/*
- * Which MCP row earns the over-cap warning when a project definition reuses a
- * global id. Host-side admission keeps only the project definition when the
- * viewed project reuses a global id, so mcp.list reports a single status per
- * id: the project definition's. With sixteen earlier active servers, that
- * project definition lands in slot 17 and is skipped over the cap; the
- * shadowed global definition never competed for admission and must not inherit
- * the warning.
- *
- * Render the real page, store, and locale with only the collection hook
- * stubbed so the assertion is what the user sees.
- */
+const root = repositoryRoot();
+const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
+const fixture = String.raw`
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
+import i18n from "i18next";
+import { initReactI18next } from "react-i18next";
+import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
+import { IPC } from "@pi-desktop/shared";
+import { AgentMcpPage } from "../../apps/desktop/src/components/settings/AgentMcpPage";
+import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const workspace = "/fixtures/proj-a";
-
-const record = (id, level, label) => ({
-  id,
-  label,
-  level,
-  transport: "stdio",
-  command: `cmd-${id}`,
-  enabled: true,
-  createdAt: "2026-12-01T00:00:00Z",
-  updatedAt: "2026-12-01T00:00:00Z",
-  ...(level === "project" ? { projectPath: workspace } : {}),
-});
-
-const admitted = Array.from({ length: 16 }, (_, index) =>
-  record(`server-${index + 1}`, "global", `Admitted ${index + 1}`),
-);
-const shadowedGlobal = record("server-17", "global", "Global Duplicate");
-const projectCopy = record("server-17", "project", "Project Duplicate");
-const statuses = [
-  ...admitted.map((server) => ({
-    serverId: server.id,
-    state: "idle",
-    toolCount: 0,
-    updatedAt: 1,
-  })),
-  {
-    // The project definition competed and lost to the cap; the shadowed
-    // global definition has no status of its own in mcp.list.
-    serverId: "server-17",
-    state: "idle",
-    toolCount: 0,
-    updatedAt: 1,
-    skippedOverCap: true,
+await i18n.use(initReactI18next).init({ lng: "en", keySeparator: false,
+  resources: { en: { translation: flattenCatalog(catalogs.en) } } });
+const alpha = "/fixture/alpha";
+const beta = "/fixture/beta";
+const id = "duplicate";
+const global = { id, label: "Global Duplicate", level: "global", transport: "http",
+  url: "http://127.0.0.1/mcp", enabled: true, scope: { mode: "global", projects: [] } };
+const statuses = {
+  [alpha]: { serverId: id, state: "idle", toolCount: 0, skippedOverCap: true },
+  [beta]: { serverId: id, state: "ready", toolCount: 3 },
+};
+const listeners = new Map();
+const toasts = [];
+const ok = (data) => ({ ok: true, data });
+let pendingTest;
+let login;
+const emit = (channel, event) => listeners.get(channel)?.(event);
+window.piDesktop = {
+  platform: "linux",
+  on(channel, listener) {
+    listeners.set(channel, listener);
+    return () => listeners.delete(channel);
   },
-];
-
-Object.assign(globalThis, {
-  __mcpPageCollection: {
-    global: [...admitted, shadowedGlobal],
-    project: [projectCopy],
-    statuses,
-    globalOverrides: {},
+  async invoke(channel, query) {
+    if (channel === IPC.invoke.projectList) {
+      return ok({ projects: [{ path: alpha, name: "Alpha" }, { path: beta, name: "Beta" }] });
+    }
+    if (channel === IPC.invoke.mcpList) {
+      const path = query.projectPath ?? alpha;
+      const servers = query.level === "global" ? [global] : [{
+        ...global, level: "project", projectPath: path, label: "Project " + path.split("/").pop(),
+      }];
+      return ok({ servers, statuses: [{ ...statuses[path], updatedAt: 1 }] });
+    }
+    if (channel === IPC.invoke.mcpTest) {
+      return new Promise((resolve) => { pendingTest = { query, resolve: (data) => resolve(ok(data)) }; });
+    }
+    if (channel === IPC.invoke.mcpOauthStart) {
+      login = query;
+      return ok({ ok: true, loginId: "fixture-login" });
+    }
+    throw new Error("Unexpected IPC: " + channel);
   },
-});
+};
+useAppStore.setState({ workspace: { path: alpha }, showToast: (message) => toasts.push(message) });
+const rootNode = createRoot(document.getElementById("root"));
+flushSync(() => rootNode.render(React.createElement(AgentMcpPage)));
 
-async function withMcpPage(run) {
-  const server = await createServer({
-    root: ROOT,
-    configFile: false,
-    server: { middlewareMode: true, hmr: false, ws: false },
-    esbuild: { jsx: "automatic" },
-    appType: "custom",
-    optimizeDeps: { noDiscovery: true, include: [] },
-    plugins: [
-      {
-        // The collection fetch is the page's data source; stub it only.
-        name: "mcp-page-collection-stub",
-        enforce: "pre",
-        resolveId(source) {
-          return source.endsWith("hooks/use-host-collection")
-            ? "\0mcp-page-collection-stub"
-            : null;
-        },
-        load(id) {
-          if (id !== "\0mcp-page-collection-stub") return null;
-          return [
-            "export function useHostCollection() {",
-            "  return {",
-            "    data: globalThis.__mcpPageCollection,",
-            "    setData() {},",
-            "    loading: false,",
-            "    refreshing: false,",
-            "    reload: async () => {},",
-            "  };",
-            "}",
-          ].join("\n");
-        },
-      },
-    ],
-  });
-  try {
-    const { AgentMcpPage } = await server.ssrLoadModule(
-      "/src/components/settings/AgentMcpPage.tsx",
-    );
-    const { useAppStore } = await server.ssrLoadModule("/src/stores/app-store.ts");
-    Object.assign(useAppStore.getInitialState(), {
-      workspace: { path: workspace },
-      showToast: () => {},
-    });
-    const i18n = createInstance();
-    await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
-    const render = () =>
-      renderToStaticMarkup(
-        createElement(I18nextProvider, { i18n }, createElement(AgentMcpPage)),
-      );
-    await run({ render });
-  } finally {
-    await server.close();
+const label = (key, params) => i18n.t(key, params);
+const warning = label("settings.mcpSkippedOverCap");
+const tools = (count) => label("extensions.mcp.toolCount", { count });
+const row = (name) => [...document.querySelectorAll(".agent-capability-row")]
+  .find((item) => item.querySelector(".agent-capability-row-title")?.textContent.includes(name));
+const rowText = (name) => row(name)?.textContent ?? "";
+const button = (name) => document.querySelector('button[aria-label="' + name + '"]');
+const item = (role, name) => [...document.querySelectorAll('[role="' + role + '"]')]
+  .find((entry) => entry.textContent.trim() === name);
+const click = (node) => flushSync(() => node.click());
+async function until(predicate, message) {
+  for (let frame = 0; frame < 120; frame += 1) {
+    if (predicate()) return;
+    await new Promise(requestAnimationFrame);
   }
+  throw new Error(message + "\n" + document.body.textContent + "\n" + toasts.join("\n"));
 }
+function check(condition, message) { if (!condition) throw new Error(message); }
+async function action(name, key) {
+  const trigger = label("extensions.mcp.rowActions", { name });
+  await until(() => button(trigger), "Row menu missing");
+  click(button(trigger));
+  const text = label("extensions.mcp." + key);
+  await until(() => item("menuitem", text), "Action missing: " + text);
+  click(item("menuitem", text));
+}
+async function select(name, projectRow) {
+  click(button(label("settings.selectProject")));
+  await until(() => item("option", name), "Project picker option missing");
+  click(item("option", name));
+  await until(() => row(projectRow), "Project rows did not reload");
+}
+const status = (toolCount) => ({ serverId: id, state: "ready", toolCount, updatedAt: 2 });
 
-test("the over-cap warning lands on the project row that competed, not the shadowed global row", async () => {
-  await withMcpPage(({ render }) => {
-    const html = render();
-    assert.ok(html.includes("Global Duplicate"), "the shadowed global row renders");
-    assert.ok(html.includes("Project Duplicate"), "the project row renders");
-    const warnings = html.match(/Over the active-server cap/g) ?? [];
-    assert.equal(warnings.length, 1, "exactly one row may show the skip reason");
-    const projectRow = html.indexOf("Project Duplicate");
-    const warningAt = html.indexOf("Over the active-server cap");
-    assert.ok(
-      warningAt > projectRow,
-      "the warning belongs to the project section, not the shadowed global row",
-    );
-  });
+window.mcpProbe = async () => {
+  await until(() => rowText("Project alpha").includes(warning), "Alpha warning missing");
+  check(!rowText("Global Duplicate").includes(warning), "Shadowed global row inherited the warning");
+  await action("Global Duplicate", "test");
+  await until(() => pendingTest?.query.level === "global", "Global test did not start");
+  pendingTest.resolve({ status: status(99) });
+  await until(() => toasts.includes(label("extensions.mcp.testReady", { count: 99 })), "Global test did not complete");
+  check(!rowText("Project alpha").includes(tools(99)), "Global test overwrote the project's status");
+  check(rowText("Project alpha").includes(warning), "Connection test erased the admission warning");
+
+  pendingTest = undefined;
+  await action("Project alpha", "test");
+  await until(() => pendingTest?.query.projectPath === alpha, "Project test did not start for Alpha");
+  await select("Beta", "Project beta");
+  await until(() => rowText("Project beta").includes(tools(3)), "Beta catalog missing");
+  check(!rowText("Project beta").includes(warning), "Beta inherited Alpha's warning");
+  pendingTest.resolve({ status: status(88) });
+  await until(() => toasts.includes(label("extensions.mcp.testReady", { count: 88 })), "Late test did not complete");
+  check(rowText("Project beta").includes(tools(3)), "Late Alpha test overwrote Beta");
+
+  await select("alpha", "Project alpha");
+  await action("Project alpha", "authorize");
+  await until(() => login?.projectPath === alpha, "OAuth did not start for Alpha");
+  await select("Beta", "Project beta");
+  emit(IPC.event.mcpOauth, { kind: "done", loginId: "fixture-login", serverId: id, status: status(77) });
+  await until(() => toasts.includes(label("extensions.mcp.authReady", { count: 77 })), "OAuth result did not arrive");
+  check(rowText("Project beta").includes(tools(3)), "Late Alpha OAuth overwrote Beta");
+
+  statuses[alpha] = { ...status(2) };
+  await select("alpha", "Project alpha");
+  await until(() => rowText("Project alpha").includes(tools(2)), "Readmitted Alpha catalog missing");
+  check(!rowText("Project alpha").includes(warning), "Readmission did not clear the warning");
+  pendingTest = undefined;
+  await action("Project alpha", "test");
+  await until(() => pendingTest?.query.projectPath === alpha, "Readmitted server test did not start");
+  pendingTest.resolve({ status: status(4) });
+  await until(() => rowText("Project alpha").includes(tools(4)), "Current project result did not update its row");
+  flushSync(() => rootNode.unmount());
+};
+`;
+
+test("MCP settings keep admission and late connection results on the right project rows", {
+  skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
+}, async () => {
+  const temp = await mkdtemp(join(tmpdir(), "mcp-settings-probe-"));
+  try {
+    await build({
+      stdin: { contents: fixture, resolveDir: join(root, "scripts/e2e"), loader: "tsx" },
+      outfile: join(temp, "renderer.js"),
+      bundle: true,
+      platform: "browser",
+      format: "esm",
+      jsx: "automatic",
+      define: { "process.env.NODE_ENV": '"production"' },
+      alias: {
+        "@pi-desktop/i18n": join(root, "packages/i18n/src"),
+        "@pi-desktop/shared": join(root, "packages/shared/src"),
+        react: join(root, "apps/desktop/node_modules/react"),
+        "react-dom": join(root, "apps/desktop/node_modules/react-dom"),
+        i18next: join(root, "apps/desktop/node_modules/i18next"),
+        "react-i18next": join(root, "apps/desktop/node_modules/react-i18next"),
+      },
+      nodePaths: [join(root, "apps/desktop/node_modules")],
+    });
+    await writeFile(join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="renderer.js"></script>');
+    await writeFile(join(temp, "main.cjs"), `
+const { app, BrowserWindow } = require("electron");
+const path = require("node:path");
+app.setPath("userData", path.join(__dirname, "profile"));
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, backgroundThrottling: false } });
+  try {
+    await win.loadFile(path.join(__dirname, "index.html"));
+    await win.webContents.executeJavaScript("window.mcpProbe()");
+    app.exit(0);
+  } catch (error) { console.error(error?.stack ?? error); app.exit(1); }
+});`);
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const child = spawn(resolveElectronBinary(root).electronBinary, [join(temp, "main.cjs")], {
+      env, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding("utf8");
+      stream.on("data", (chunk) => { output += chunk; });
+    }
+    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    try {
+      const code = await new Promise((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", resolve);
+      });
+      assert.equal(code, 0, output.slice(-4000));
+    } finally {
+      clearTimeout(timer);
+    }
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 });

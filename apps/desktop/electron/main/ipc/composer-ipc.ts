@@ -127,7 +127,7 @@ export function createComposerCommandService({
     const skillCommands = await loadComposerSkillCommands(root, options.remote === true).catch(() => []);
     const statuses = userMcp?.listStatuses(root) ?? [];
     const ready = new Set(statuses
-      .filter((status) => status.state === "ready" && status.toolCount > 0)
+      .filter((status) => !status.skippedOverCap && status.state === "ready" && status.toolCount > 0)
       .map((status) => status.serverId));
     const mcpCommands: ComposerCommand[] = (userMcp?.listRecords(root) ?? [])
       .filter((record) => ready.has(record.id) && isActiveInProject(record, root))

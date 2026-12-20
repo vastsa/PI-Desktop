@@ -165,7 +165,7 @@ test("a failed recovery handshake is bounded and the next explicit call can try 
   await client.connect();
   fixture.expire();
   fixture.initializeStatus = 503;
-  await assert.rejects(client.callTool("echo", {}), { code: "HTTP_ERROR", status: 503 });
+  await assert.rejects(client.callTool("echo", {}), { code: "HTTP_ERROR", status: 404 });
   assert.equal(initializes(fixture).length, 2);
   assert.equal(toolCalls(fixture).length, 1);
   assert.equal(client.isConnected(), false);
@@ -186,6 +186,44 @@ test("recovery refreshes removed tools while preserving the original failure", a
   await assert.rejects(client.callTool("echo", {}), { code: "TOOL_NOT_FOUND" });
   assert.equal(toolCalls(fixture).length, 1);
   assert.equal(fixture.executions.length, 0);
+});
+
+test("an expired session on a cancellation notification is retired without replay", async (t) => {
+  const fixture = await startSessionServer(t);
+  const received = deferred();
+  const cancelled = deferred();
+  const release = deferred();
+  const client = createClient(t, fixture, {
+    fetchImpl: async (url, init) => {
+      const { method } = JSON.parse(init.body);
+      if (method !== "notifications/cancelled") return fetch(url, init);
+      const reply = await fetch(url, init);
+      assert.equal(reply.status, 404);
+      const body = new ReadableStream({ cancel: () => setImmediate(cancelled.resolve) });
+      return new Response(body, { status: reply.status });
+    },
+  });
+  await client.connect();
+  fixture.onRequest = async ({ message, headers }) => {
+    if (message.method === "tools/call" && headers["mcp-session-id"] === "session-1") {
+      received.resolve();
+      await release.promise;
+    }
+    return false;
+  };
+  const controller = new AbortController();
+  const pending = assert.rejects(client.callTool("echo", {}, controller.signal), { code: "TOOL_ABORTED" });
+  await received.promise;
+  fixture.expire();
+  controller.abort();
+  release.resolve();
+  await pending;
+  await cancelled.promise;
+  assert.equal(client.isConnected(), false);
+  await client.callTool("echo", {});
+  assert.equal(initializes(fixture).length, 2);
+  assert.equal(toolCalls(fixture).length, 2);
+  assert.equal(fixture.executions.length, 1);
 });
 
 test("cancelling one recovery waiter preserves a concurrent caller's handshake", { timeout: 5_000 }, async (t) => {

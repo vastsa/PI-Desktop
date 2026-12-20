@@ -34,7 +34,7 @@ export type UserMcpToolDescriptor = {
 export type UserMcpClient = Pick<
   McpServerClient,
   "connect" | "callTool" | "getTools" | "isConnected" | "close" | "ping"
-> & Partial<Pick<McpServerClient, "isConnecting">>;
+> & Partial<Pick<McpServerClient, "isConnecting" | "connectionGeneration">>;
 
 export type UserMcpClientConfig = ConstructorParameters<typeof McpServerClient>[0];
 
@@ -69,6 +69,7 @@ type Entry = {
   record: McpServerRecord;
   client: UserMcpClient;
   status: McpServerStatus;
+  failedGeneration?: number;
   connecting?: Promise<McpTool[]>;
   oauthToken?: string | null;
   activeCalls: number;
@@ -102,10 +103,6 @@ export class UserMcpRuntime {
   // workspace keeps its own answer, because a global server can be switched off
   // per project and a project server can override a global one.
   private workspaces = new Map<string, { projectPath: string | null; keys: string[] }>();
-  // Servers left above the active cap at the last session assembly, keyed like
-  // `workspaces`. They were excluded from that workspace's session and the
-  // flag must be visible in their status instead of only in a log line.
-  private skippedOverCap = new Map<string, Set<string>>();
   private options: UserMcpRuntimeOptions;
 
   // Spelled out rather than a constructor parameter property, because the test
@@ -132,12 +129,6 @@ export class UserMcpRuntime {
       keys.push(key);
     }
     this.workspaces.set(workspaceIdentity(projectPath), { projectPath, keys });
-    const skipped = this.skippedOverCap.get(workspaceIdentity(projectPath));
-    if (skipped) {
-      for (const key of skipped) {
-        if (!keys.includes(key)) skipped.delete(key);
-      }
-    }
     const listed = new Set([...this.workspaces.values()].flatMap((workspace) => workspace.keys));
     for (const key of [...this.records.keys()]) {
       if (!listed.has(key)) this.records.delete(key);
@@ -170,10 +161,11 @@ export class UserMcpRuntime {
 
   /** Per-server connection state for the Extensions page. */
   listStatuses(projectPath: string | null = null): McpServerStatus[] {
-    const skipped = this.skippedOverCap.get(workspaceIdentity(projectPath));
+    const skipped = new Set(this.activeRecords(projectPath).slice(MAX_ACTIVE_SERVERS).map(recordKey));
     return this.listedRecords(projectPath).map((record) => {
-      const status = this.statusForRecord(record);
-      return skipped?.has(recordKey(record)) ? { ...status, skippedOverCap: true } : status;
+      const entry = this.entries.get(connectionKey(record, projectPath));
+      const status = entry ? { ...entry.status } : this.idleStatus(record.id);
+      return skipped.has(recordKey(record)) ? { ...status, skippedOverCap: true } : status;
     });
   }
 
@@ -188,17 +180,29 @@ export class UserMcpRuntime {
       .filter((record): record is McpServerRecord => record !== undefined);
   }
 
+  private activeRecords(projectPath: string | null | undefined): McpServerRecord[] {
+    return this.listedRecords(projectPath).filter((record) => isActiveInProject(record, projectPath));
+  }
+
+  private admittedRecord(record: McpServerRecord, projectPath: string | null | undefined) {
+    return this.activeRecords(projectPath).slice(0, MAX_ACTIVE_SERVERS)
+      .find((candidate) => recordKey(candidate) === recordKey(record));
+  }
+
   /** Confirm ready remote connections when the settings page refreshes. */
   async refreshStatuses(projectPath: string | null = null): Promise<McpServerStatus[]> {
+    const visible = new Set(this.listedKeys(workspaceIdentity(projectPath)));
     await Promise.all([...this.entries].map(async ([key, entry]) => {
-      if (entry.record.transport === "stdio" || entry.status.state !== "ready" || entry.client.isConnecting?.()) return;
+      if (entry.record.transport === "stdio" || !visible.has(recordKey(entry.record)) ||
+        entry.status.state !== "ready" || entry.client.isConnecting?.()) return;
       let pending = this.statusRefreshes.get(key);
       if (!pending) {
+        const generation = entry.client.connectionGeneration;
         pending = (async () => {
           try {
             await entry.client.ping();
           } catch (error) {
-            if (this.entries.get(key) !== entry) return;
+            if (this.entries.get(key) !== entry || generation !== entry.client.connectionGeneration) return;
             if (error instanceof McpHttpSessionExpiredError) {
               // Expiry permits discovery again; it is not a failed connection.
               // Preserve a replacement that another caller already opened.
@@ -216,6 +220,7 @@ export class UserMcpRuntime {
             // A settings probe must not abort a tool call already in flight.
             // Test connection will close this client before retrying.
             const message = error instanceof Error ? error.message : "mcp server did not respond";
+            entry.failedGeneration = generation;
             entry.status = {
               ...entry.status,
               state: "failed",
@@ -237,23 +242,13 @@ export class UserMcpRuntime {
   }
 
   statusFor(serverId: string): McpServerStatus {
-    return this.latestStatus(serverId, (record) => record.id === serverId);
-  }
-
-  /** Status of one saved server, never of a same-id server in another project. */
-  private statusForRecord(record: McpServerRecord): McpServerStatus {
-    const key = recordKey(record);
-    return this.latestStatus(record.id, (candidate) => recordKey(candidate) === key);
-  }
-
-  private latestStatus(
-    serverId: string,
-    matches: (record: McpServerRecord) => boolean,
-  ): McpServerStatus {
     const entry = [...this.entries.values()]
-      .filter((candidate) => matches(candidate.record))
+      .filter((candidate) => candidate.record.id === serverId)
       .sort((left, right) => right.status.updatedAt - left.status.updatedAt)[0];
-    if (entry) return { ...entry.status };
+    return entry ? { ...entry.status } : this.idleStatus(serverId);
+  }
+
+  private idleStatus(serverId: string): McpServerStatus {
     return {
       serverId,
       state: "idle",
@@ -270,12 +265,8 @@ export class UserMcpRuntime {
    * status rather than thrown.
    */
   async toolsForProject(projectPath: string | null | undefined): Promise<UserMcpToolDescriptor[]> {
-    const active = this.listedRecords(projectPath).filter((record) => isActiveInProject(record, projectPath));
+    const active = this.activeRecords(projectPath);
     const admitted = active.slice(0, MAX_ACTIVE_SERVERS);
-    this.skippedOverCap.set(
-      workspaceIdentity(projectPath),
-      new Set(active.slice(MAX_ACTIVE_SERVERS).map((record) => recordKey(record))),
-    );
     if (admitted.length < active.length) {
       this.options.log?.("warn", "user mcp servers skipped over the active cap", {
         limit: MAX_ACTIVE_SERVERS,
@@ -339,12 +330,17 @@ export class UserMcpRuntime {
       });
     }
     const { record } = found;
-    if (!isActiveInProject(record, projectPath)) {
-      throw Object.assign(
-        new Error(`mcp server ${record.id} is not active for this session`),
-        { errorCode: "TOOL_NOT_FOUND" },
-      );
-    }
+    const assertAdmitted = () => {
+      const current = this.admittedRecord(record, projectPath);
+      if (!current) {
+        throw Object.assign(
+          new Error(`mcp server ${record.id} is not active for this session`),
+          { errorCode: "TOOL_NOT_FOUND" },
+        );
+      }
+      return current;
+    };
+    assertAdmitted();
     const { entry } = await this.connect(record, projectPath, true);
     if (!entry) {
       throw Object.assign(new Error(`mcp server ${record.id} is unavailable`), {
@@ -354,14 +350,7 @@ export class UserMcpRuntime {
     // Re-check this record immediately before every dispatch, including a
     // session-404 recovery, because configuration and scope can change at await.
     const assertActive = () => {
-      const key = recordKey(record);
-      const current = this.listedRecords(projectPath).find((candidate) => recordKey(candidate) === key);
-      if (!current || !isActiveInProject(current, projectPath)) {
-        throw Object.assign(
-          new Error(`mcp server ${record.id} is not active for this session`),
-          { errorCode: "TOOL_NOT_FOUND" },
-        );
-      }
+      const current = assertAdmitted();
       if (this.entries.get(entry.key) !== entry || configurationChanged(record, current)) {
         throw Object.assign(new Error(`mcp server ${record.id} is unavailable`), {
           errorCode: "UNAVAILABLE",
@@ -382,20 +371,30 @@ export class UserMcpRuntime {
       }
       // The client repairs stateful HTTP sessions, but neither layer may replay
       // a failed tools/call whose execution outcome is unknown.
+      let generation: number | undefined;
       try {
-        const result = await entry.client.callTool(found.toolName, args, signal, assertActive);
+        const result = await entry.client.callTool(found.toolName, args, signal, () => {
+          assertActive();
+          // Keep the generation of the dispatch, not of the subsequent repair.
+          generation ??= entry.client.connectionGeneration;
+        });
         this.adoptConnectedTools(entry);
         return result;
       } catch (error) {
-        const msg = (error as Error).message || "";
-        const authRequired = msg.includes("401") || (error as { status?: number }).status === 401;
-        if (this.entries.get(entry.key) === entry && (
-          authRequired || (!entry.client.isConnected() && !entry.client.isConnecting?.())
-        )) {
+        const recoveryFailure = error instanceof McpHttpSessionExpiredError ? error.cause : undefined;
+        const failure = recoveryFailure ?? error;
+        const msg = failure instanceof Error ? failure.message : String(failure);
+        const authRequired = msg.includes("401") || (failure as { status?: number })?.status === 401;
+        const sameConnection = generation === entry.client.connectionGeneration;
+        const failedRecovery = recoveryFailure !== undefined &&
+          !entry.client.isConnected() && !entry.client.isConnecting?.();
+        if (this.entries.get(entry.key) === entry && (failedRecovery || (sameConnection && authRequired))) {
+          entry.failedGeneration = entry.client.connectionGeneration;
           entry.status = {
             ...entry.status,
             state: "failed",
             toolCount: 0,
+            toolNames: [],
             authRequired,
             message: msg.slice(0, 500),
             updatedAt: Date.now(),
@@ -482,7 +481,7 @@ export class UserMcpRuntime {
     this.calls.cancelSession(sessionId);
   }
 
-  /** Resolve a tool name against the servers this workspace lists. */
+  /** Resolve a remembered tool name before checking the server's current admission. */
   private findTool(
     fullName: string,
     projectPath: string | null | undefined,
@@ -540,6 +539,7 @@ export class UserMcpRuntime {
     // Session assembly must not repeatedly pay a broken server's connect
     // timeout. A later explicit tool call is a fresh request, however, and
     // gets a fresh handshake instead of staying unavailable forever.
+    if (existing?.client.isConnected()) this.adoptConnectedTools(existing);
     if (existing?.status.state === "failed") {
       // A settings probe can mark a transport failed while an older call is
       // still in flight. Let that call finish rather than closing its client.
@@ -551,8 +551,6 @@ export class UserMcpRuntime {
       existing.client.close();
     }
     if (existing?.client.isConnected()) {
-      // A cancelled recovery waiter may leave a completed background handshake.
-      this.adoptConnectedTools(existing);
       if (pin) existing.activeCalls += 1;
       existing.lastUsedAt = Date.now();
       return { tools: existing.client.getTools(), entry: existing };
@@ -585,6 +583,7 @@ export class UserMcpRuntime {
     } catch (error) {
       const msg = (error as Error).message || "";
       const is401 = msg.includes("401");
+      entry.failedGeneration = entry.client.connectionGeneration;
       entry.status = {
         serverId: record.id,
         state: "failed",
@@ -602,8 +601,9 @@ export class UserMcpRuntime {
   }
 
   private adoptConnectedTools(entry: Entry): void {
-    // A failed status probe must outlive a successful call on the older session.
-    const canAdopt = entry.status.state === "ready" || entry.status.state === "idle";
+    // A failed probe remains authoritative for its own connection only.
+    const canAdopt = entry.status.state === "ready" || entry.status.state === "idle" ||
+      (entry.status.state === "failed" && entry.failedGeneration !== entry.client.connectionGeneration);
     if (this.entries.get(entry.key) === entry && canAdopt && entry.client.isConnected()) {
       this.adoptTools(entry, entry.client.getTools());
     }

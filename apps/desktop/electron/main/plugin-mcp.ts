@@ -60,6 +60,7 @@ export type McpTransport = {
 export type McpTransportHandlers = {
   onMessage: (message: JsonRpcMessage) => void;
   onClose: (reason: string) => void;
+  onSessionExpired?: () => void;
 };
 
 type McpError = Error & { code?: string; status?: number };
@@ -319,6 +320,7 @@ export class McpServerClient {
   private connecting: Promise<McpTool[]> | null = null;
   private retired = new Set<McpTransport>();
   private lifecycle = 0;
+  private generation = 0;
 
   constructor(options: McpServerClientOptions) {
     this.opts = options;
@@ -337,6 +339,10 @@ export class McpServerClient {
 
   isConnecting(): boolean {
     return this.connecting !== null;
+  }
+
+  get connectionGeneration(): number {
+    return this.generation;
   }
 
   async connect(): Promise<McpTool[]> {
@@ -388,8 +394,11 @@ export class McpServerClient {
           // A proxy or handler may return 404 after execution. Repair the session
           // for later explicit calls, but never replay an unknown tool outcome.
           assertActive();
-          await this.waitForConnection(signal, deadline - Date.now());
-          assertActive();
+          try {
+            await this.waitForConnection(signal, deadline - Date.now(), error);
+          } finally {
+            assertActive();
+          }
         }
         throw error;
       }
@@ -404,12 +413,20 @@ export class McpServerClient {
     }
   }
 
-  private async waitForConnection(signal?: AbortSignal, timeoutMs?: number): Promise<void> {
+  private async waitForConnection(
+    signal?: AbortSignal,
+    timeoutMs?: number,
+    originalFailure?: McpHttpSessionExpiredError,
+  ): Promise<void> {
     if (signal?.aborted) throw mcpError("TOOL_ABORTED", "mcp tool call aborted");
     if (timeoutMs !== undefined && timeoutMs <= 0) {
       throw mcpError("TIMEOUT", "mcp tool call timed out");
     }
-    const connecting = this.connect();
+    const connecting = this.connect().catch((cause: unknown) => {
+      if (!originalFailure) throw cause;
+      originalFailure.cause = cause;
+      throw originalFailure;
+    });
     let timer: ReturnType<typeof setTimeout> | undefined;
     let abort: (() => void) | undefined;
     const interrupted = new Promise<never>((_, reject) => {
@@ -449,6 +466,7 @@ export class McpServerClient {
     const timeoutMs = this.opts.connectTimeoutMs ?? MCP_CONNECT_TIMEOUT_MS;
     const transport = this.createTransport(timeoutMs);
     this.transport = transport;
+    this.generation += 1;
     try {
       await this.request(
         "initialize",
@@ -502,6 +520,7 @@ export class McpServerClient {
     let transport: McpTransport;
     const handlers: McpTransportHandlers = {
       onMessage: (message) => this.receive(message, transport),
+      onSessionExpired: () => this.retireTransport(transport),
       onClose: (reason) => {
         if (this.transport === transport) {
           this.transport = null;
@@ -660,7 +679,6 @@ export class McpServerClient {
           clearTimeout(entry.timer);
           entry.reject(error);
         }
-        if (error instanceof McpHttpSessionExpiredError) this.retireTransport(transport);
       });
     }).finally(() => this.closeIdleRetiredTransport(transport));
   }
@@ -670,10 +688,9 @@ export class McpServerClient {
   }
 
   private retireTransport(transport: McpTransport): void {
-    if (this.transport === transport) {
-      this.transport = null;
-      this.tools = [];
-    }
+    if (this.transport !== transport) return;
+    this.transport = null;
+    this.tools = [];
     this.retired.add(transport);
     this.closeIdleRetiredTransport(transport);
   }

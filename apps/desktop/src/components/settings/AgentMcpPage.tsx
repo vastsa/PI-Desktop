@@ -86,6 +86,7 @@ type McpEditorState = {
 };
 
 type McpCollection = {
+  projectPath: string | null;
   global: McpServerRecord[];
   project: McpServerRecord[];
   statuses: McpServerStatus[];
@@ -94,6 +95,7 @@ type McpCollection = {
 };
 
 const EMPTY_MCP_COLLECTION: McpCollection = {
+  projectPath: null,
   global: [],
   project: [],
   statuses: [],
@@ -104,6 +106,8 @@ export function AgentMcpPage() {
   const { t } = useTranslation();
   const showToast = useAppStore((state) => state.showToast);
   const { selectedProjectPath, setSelectedProjectPath, options } = useAgentProjects();
+  const selectedProjectRef = useRef(selectedProjectPath);
+  selectedProjectRef.current = selectedProjectPath;
   const fetchServers = useCallback(async (): Promise<McpCollection> => {
     // The global list omits the selected project on purpose: its rows read the
     // global default, the same scope the switch writes, so the two can never
@@ -129,6 +133,7 @@ export function AgentMcpPage() {
     // accepts the newest request, so a late stale fetch can never repaint the
     // override badges of the project the reader has since switched to.
     return {
+      projectPath: selectedProjectPath,
       global: global.servers ?? [],
       project: project.servers ?? [],
       // The open workspace can differ from the project being viewed here, and
@@ -154,17 +159,24 @@ export function AgentMcpPage() {
   } = useHostCollection(fetchServers, EMPTY_MCP_COLLECTION, (error) =>
     showToast(error instanceof Error ? error.message : String(error), { variant: "error" }),
   );
-  const setStatuses = (update: (current: McpServerStatus[]) => McpServerStatus[]) =>
-    setServers((current) => ({ ...current, statuses: update(current.statuses) }));
-  const replaceStatus = (serverId: string, status: McpServerStatus) => {
-    setStatuses((current) => [
-      ...current.filter((item) => item.serverId !== serverId),
-      {
-        ...status,
-        skippedOverCap:
-          current.find((item) => item.serverId === serverId)?.skippedOverCap,
-      },
-    ]);
+  const replaceStatus = (level: AgentCapabilityLevel, status: McpServerStatus) => {
+    setServers((current) => {
+      if (selectedProjectRef.current !== selectedProjectPath || current.projectPath !== selectedProjectPath) {
+        return current;
+      }
+      const projectOwnsId = current.project.some((server) => server.id === status.serverId);
+      if (projectOwnsId !== (level === "project")) return current;
+      return {
+        ...current,
+        statuses: [
+          ...current.statuses.filter((item) => item.serverId !== status.serverId),
+          {
+            ...status,
+            skippedOverCap: current.statuses.find((item) => item.serverId === status.serverId)?.skippedOverCap,
+          },
+        ],
+      };
+    });
   };
   const [filter, setFilter] = useState<CapabilityFilter>("all");
   const [importOpen, setImportOpen] = useState(false);
@@ -325,11 +337,9 @@ export function AgentMcpPage() {
     try {
       const result = await api.testMcpServer(server.id, {
         level,
-        ...(level === "project" && selectedProjectPath
-          ? { projectPath: selectedProjectPath }
-          : {}),
+        ...(selectedProjectPath ? { projectPath: selectedProjectPath } : {}),
       });
-      replaceStatus(server.id, result.status);
+      replaceStatus(level, result.status);
       if (result.status.state === "ready") {
         showToast(t("extensions.mcp.testReady", { count: result.status.toolCount }), {
           variant: "success",
@@ -372,7 +382,7 @@ export function AgentMcpPage() {
       if (event.serverId !== server.id) return;
 
       if (event.kind === "done") {
-        replaceStatus(server.id, event.status);
+        replaceStatus(level, event.status);
         showToast(t("extensions.mcp.authReady", { count: event.status.toolCount }), {
           variant: "success",
         });

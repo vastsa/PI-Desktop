@@ -18,8 +18,9 @@ function service(records, statuses) {
   });
 }
 test("slash source lists only ready MCP servers in the current project without credentials", async () => {
-  const records = [record("docs", { url: "https://private.invalid", headers: { Authorization: "secret" } }), record("off", { enabled: false }), record("other", { scope: { mode: "projects", projects: ["/other"] } }), record("idle")];
-  const commands = await service(records, records.slice(0, 3).map(r => ready(r.id))).buildComposerCommands("/repo");
+  const records = [record("docs", { url: "https://private.invalid", headers: { Authorization: "secret" } }), record("off", { enabled: false }), record("other", { scope: { mode: "projects", projects: ["/other"] } }), record("idle"), record("skipped")];
+  const statuses = [...records.slice(0, 3).map(r => ready(r.id)), { ...ready("skipped"), skippedOverCap: true }];
+  const commands = await service(records, statuses).buildComposerCommands("/repo");
   const mcp = commands.filter(c => c.kind === "mcp");
   assert.equal(mcp.length, 2);
   assert.equal(mcp[0].name, "mcp:docs");

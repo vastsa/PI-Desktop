@@ -3653,7 +3653,9 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   project-admission warning instead of a failure. A shadowed global duplicate
   inherits neither the project status nor its warning. Removing an admitted
   server readmits the skipped server, removes the warning, and restores its
-  tools. Status follows the queried project rather than the open workspace.
+  tools. Composer and calls to remembered tool names respect the same cap.
+  Status follows the queried project. A test or OAuth result for a different
+  project or a shadowed global record cannot update the visible project row.
 - **Specs**: `07-plugins/01-plugin-system.md` §12.2;
   `03-runtime/01-ipc-protocol.md` §12a.
 - **Acceptance**: E — Tools and permissions; G — Plugin lifecycle.

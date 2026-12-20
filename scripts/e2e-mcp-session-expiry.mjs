@@ -114,18 +114,19 @@ test(
     );
 
     fixture.expire();
-    fixture.rejectCalls = true;
+    fixture.initializeStatus = 503;
     await assert.rejects(
       runtime.callTool(name, {}, project),
       { code: "HTTP_ERROR", status: 404 },
     );
     assert.equal(initializes().length, 3, "one failed call repairs the session once");
-    assert.equal(runtime.statusFor("expiry-e2e").state, "ready");
-    assert.equal((await runtime.toolsForProject(project)).length, 2);
-    assert.equal(initializes().length, 3, "assembly reuses the repaired connection");
-    fixture.rejectCalls = false;
+    assert.equal(runtime.statusFor("expiry-e2e").state, "failed");
+    assert.deepEqual(await runtime.toolsForProject(project), []);
+    assert.equal(initializes().length, 3, "assembly does not retry failed recovery");
+    assert.equal(fixture.executions.length, 2);
+    fixture.initializeStatus = 200;
     await runtime.callTool(name, { laterExplicitCall: true }, project);
-    assert.equal(initializes().length, 3);
+    assert.equal(initializes().length, 4);
     assert.equal(fixture.executions.length, 3);
 
     let replacedResponse = false;
@@ -145,10 +146,10 @@ test(
       4,
       "an executed call followed by a generic 404 is not replayed",
     );
-    assert.equal(initializes().length, 4);
+    assert.equal(initializes().length, 5);
     await runtime.callTool(name, { nextSeparateCall: true }, project);
     assert.equal(fixture.executions.length, 5);
-    assert.equal(initializes().length, 4);
+    assert.equal(initializes().length, 5);
 
     await host.call("mcp.setEnabled", {
       id: "expiry-e2e",

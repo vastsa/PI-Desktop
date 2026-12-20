@@ -1646,6 +1646,8 @@ connection may still serve another workspace. Their status reports
 `skippedOverCap: true` so `mcp.list` and the Settings page show why they
 produced no tools instead of dropping them silently. `mcp.list` reports
 statuses for the project the query names, falling back to the open workspace.
+It reports that workspace's own stdio client state. Composer and explicit tool
+dispatch use the same admission limit, including for previously discovered names.
 Stopping a session aborts its in-flight user MCP tool calls. The client sends
 `notifications/cancelled` for each active request without closing a connection
 used by other sessions; a completed or canceled tool call is never replayed.

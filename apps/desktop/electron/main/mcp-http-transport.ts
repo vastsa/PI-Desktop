@@ -227,6 +227,7 @@ export function createHttpTransport(
           if (!response.ok) {
             await discardResponseBody(response);
             if (response.status === 404 && requestSession && message.method !== "initialize") {
+              handlers.onSessionExpired?.();
               throw new McpHttpSessionExpiredError();
             }
             const error = mcpError("HTTP_ERROR", `mcp server returned ${response.status}`);

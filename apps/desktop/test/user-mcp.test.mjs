@@ -57,6 +57,7 @@ function handle(msg) {
     return;
   }
   if (msg.method === "tools/call") {
+    if (msg.params.arguments?.exit) process.exit(1);
     const tag = process.env.STUB_TAG ?? "untagged";
     send({
       jsonrpc: "2.0",
@@ -185,12 +186,39 @@ test("servers beyond the active cap are flagged in statuses instead of dropped s
   assert.deepEqual(flagged, ["server-16"]);
   assert.equal(statuses.filter((status) => !status.skippedOverCap).length, 16);
 
+  rt.setRecords(servers.slice(0, 16), "/other-repo");
   assert.ok(rt.listStatuses("/other-repo").every((status) => !status.skippedOverCap));
 
   rt.setRecords([...servers.slice(0, 15), servers[16]]);
   const readmitted = await rt.toolsForProject(null);
   assert.ok(readmitted.some((tool) => tool.fullName === "mcp_server_16_lookup"));
   assert.ok(rt.listStatuses(null).every((status) => !status.skippedOverCap));
+});
+
+test("a remembered stdio tool cannot cross a workspace's active-server cap", async (t) => {
+  const rt = runtime(t);
+  const directory = stubDir();
+  const open = projectDir("open");
+  const viewed = projectDir("viewed");
+  const shared = stubRecord(directory, { id: "shared", env: { STUB_REPORT_CWD: "1" } });
+  const admitted = Array.from({ length: 16 }, (_, index) =>
+    stubRecord(directory, { id: `server-${index}` }),
+  );
+  rt.setRecords([shared], open);
+  rt.setRecords([...admitted, shared], viewed);
+  await rt.toolsForProject(open);
+  await rt.toolsForProject(viewed);
+
+  const status = rt.listStatuses(viewed).find(({ serverId }) => serverId === "shared");
+  assert.equal(status?.skippedOverCap, true);
+  assert.equal(status?.state, "idle");
+  assert.equal(status?.toolNames, undefined);
+  await assert.rejects(rt.callTool("mcp_shared_lookup", {}, viewed), { errorCode: "TOOL_NOT_FOUND" });
+  await rt.callTool("mcp_shared_lookup", {}, open);
+
+  rt.setRecords([...admitted.slice(1), shared], viewed);
+  assert.equal(rt.listStatuses(viewed).find(({ serverId }) => serverId === "shared")?.skippedOverCap, undefined);
+  assert.match(JSON.stringify(await rt.callTool("mcp_shared_lookup", {}, viewed)), /lookup/);
 });
 
 test("mcp.list reports over-cap flags for the queried project, not the open workspace", async (t) => {
@@ -212,7 +240,7 @@ test("mcp.list reports over-cap flags for the queried project, not the open work
     userMcp: rt,
     currentWorkspacePath: () => open,
     refreshUserMcp: async (projectPath) => {
-      rt.setRecords(servers, projectPath ?? null);
+      rt.setRecords(projectPath === open ? servers.slice(0, 16) : servers, projectPath ?? null);
       return servers;
     },
     describeError: (error) => error.message,
@@ -230,7 +258,7 @@ test("mcp.list reports over-cap flags for the queried project, not the open work
   assert.deepEqual(viewedStatuses, ["server-16"]);
 
   const openList = await handlers.get(IPC.invoke.mcpList)({});
-  assert.equal(openList.statuses.length, 17);
+  assert.equal(openList.statuses.length, 16);
   assert.ok(openList.statuses.every((status) => !status.skippedOverCap));
 });
 
@@ -612,6 +640,16 @@ test("a terminated stdio process recovers on the next tool call", async (t) => {
   assert.equal(rt.statusFor("stub").state, "ready");
 });
 
+test("a stdio child that exits during a tool call is rediscovered in the next session", async (t) => {
+  const rt = runtime(t);
+  const project = projectDir();
+  rt.setRecords([stubRecord(stubDir())], project);
+  await rt.toolsForProject(project);
+  await assert.rejects(rt.callTool("mcp_stub_lookup", { exit: true }, project), { code: "UNAVAILABLE" });
+  assert.ok((await rt.toolsForProject(project)).some(({ toolName }) => toolName === "lookup"));
+  await rt.callTool("mcp_stub_lookup", {}, project);
+});
+
 test("changing only scope or label keeps the connection", async (t) => {
   const dir = stubDir();
   const projectPath = projectDir();
@@ -981,7 +1019,7 @@ test("statuses are listed for every saved server, connected or not", async (t) =
   rt.setRecords([stubRecord(dir), stubRecord(dir, { id: "second", enabled: false })]);
 
   await rt.toolsForProject(projectPath);
-  const statuses = rt.listStatuses();
+  const statuses = rt.listStatuses(projectPath);
   assert.deepEqual(
     statuses.map((entry) => [entry.serverId, entry.state]),
     [
@@ -989,6 +1027,7 @@ test("statuses are listed for every saved server, connected or not", async (t) =
       ["second", "idle"],
     ],
   );
+  assert.equal(rt.listStatuses().find(({ serverId }) => serverId === "stub")?.state, "idle");
 });
 
 test("disposing the runtime kills the server processes", async (t) => {
@@ -1173,10 +1212,11 @@ test("failed HTTP session recovery stays failed for assembly but a later tool ca
   await rt.toolsForProject("/repo");
   fixture.expire();
   fixture.initializeStatus = 503;
-  await assert.rejects(rt.callTool("mcp_expired_echo", {}, "/repo"), { status: 503 });
+  await assert.rejects(rt.callTool("mcp_expired_echo", {}, "/repo"), { status: 404 });
   assert.equal(rt.statusFor("expired").state, "failed");
   assert.equal(rt.statusFor("expired").toolCount, 0);
   assert.equal(rt.statusFor("expired").authRequired, false);
+  assert.match(rt.statusFor("expired").message, /503/);
   assert.deepEqual(await rt.toolsForProject("/repo"), []);
   fixture.initializeStatus = 200;
   await rt.callTool("mcp_expired_echo", {}, "/repo");
@@ -1258,30 +1298,57 @@ for (const change of ["disabled", "configuration", "scope", "dispose"]) {
   });
 }
 
-test("a late settings ping cannot mark a freshly recovered HTTP session failed", { timeout: 5_000 }, async (t) => {
+for (const status of [404, 500]) {
+  test(`a late settings ping returning ${status} cannot mark a freshly recovered HTTP session failed`, { timeout: 5_000 }, async (t) => {
+    const fixture = await startSessionServer(t);
+    const { rt } = sessionHttpRuntime(t, fixture);
+    await rt.toolsForProject("/repo");
+    const pingSent = deferred();
+    const release = deferred();
+    fixture.onRequest = async ({ message }, response) => {
+      if (message.method !== "ping") return false;
+      pingSent.resolve();
+      await release.promise;
+      response.writeHead(status).end();
+      return true;
+    };
+    const probe = rt.refreshStatuses("/repo");
+    await pingSent.promise;
+    fixture.expire();
+    await assert.rejects(rt.callTool("mcp_expired_echo", {}, "/repo"), { status: 404 });
+    release.resolve();
+    await probe;
+    assert.equal(rt.statusFor("expired").state, "ready");
+    assert.equal((await rt.toolsForProject("/repo")).length, 1);
+    await rt.callTool("mcp_expired_echo", {}, "/repo");
+    assert.equal(
+      fixture.requests.filter(({ message }) => message.method === "initialize").length,
+      2,
+    );
+  });
+}
+
+test("a late tool response cannot mark a replacement HTTP session as unauthorized", { timeout: 5_000 }, async (t) => {
   const fixture = await startSessionServer(t);
   const { rt } = sessionHttpRuntime(t, fixture);
   await rt.toolsForProject("/repo");
-  const pingSent = deferred();
+  const callSent = deferred();
   const release = deferred();
-  fixture.onRequest = async ({ message }) => {
-    if (message.method !== "ping") return false;
-    pingSent.resolve();
+  fixture.onRequest = async ({ message }, response) => {
+    if (message.method !== "tools/call" || !message.params.arguments.delayed) return false;
+    callSent.resolve();
     await release.promise;
-    return false;
+    response.writeHead(401).end();
+    return true;
   };
-  const probe = rt.refreshStatuses("/repo");
-  await pingSent.promise;
+  const stale = assert.rejects(rt.callTool("mcp_expired_echo", { delayed: true }, "/repo"), { status: 401 });
+  await callSent.promise;
   fixture.expire();
   await assert.rejects(rt.callTool("mcp_expired_echo", {}, "/repo"), { status: 404 });
   release.resolve();
-  await probe;
-  assert.equal(rt.statusFor("expired").state, "ready");
-  await rt.callTool("mcp_expired_echo", {}, "/repo");
-  assert.equal(
-    fixture.requests.filter(({ message }) => message.method === "initialize").length,
-    2,
-  );
+  await stale;
+  assert.equal(rt.statusFor("expired").authRequired, false);
+  assert.equal((await rt.toolsForProject("/repo")).length, 1);
 });
 
 test("a session-expired probe before a pending call's 404 cannot pin recovery as failed", { timeout: 5_000 }, async (t) => {

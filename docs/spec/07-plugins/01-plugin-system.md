@@ -534,14 +534,15 @@ Rules the control encodes:
 - Enablement and project scope are checked before and after recovery. Removing
   a server or disposing the runtime discards its remembered names; an obsolete
   in-flight handshake cannot restore them. Concurrent calls share a handshake.
-- A failed recovery reports `UNAVAILABLE`. Session assembly does not repeatedly
-  dial the failed server, but a later explicit tool call retries the handshake
-  and can recover without an edit or Test connection. Removed tools return
-  `TOOL_NOT_FOUND`. Recovery never replays a failed `tools/call`, which may
-  already have performed a mutation, including when HTTP returns `404`.
+- A failed reconnect before dispatch reports `UNAVAILABLE`. Session assembly does
+  not repeatedly dial the failed server, but a later explicit tool call retries
+  the handshake and can recover without an edit or Test connection. Removed
+  tools return `TOOL_NOT_FOUND`. Recovery never replays a failed `tools/call`,
+  which may already have performed a mutation, including when HTTP returns `404`.
 - Session assembly connects at most 16 active servers per workspace. Servers
-  beyond that cap are excluded from that workspace's session and report
-  `skippedOverCap` so the Settings page explains why they produced no tools.
+  beyond that cap are excluded from that workspace's catalog, Composer commands,
+  and tool dispatch. They report `skippedOverCap` so the Settings page explains
+  why they produced no tools.
 - Test connection uses the requested settings project, or the currently open
   project when no project is supplied. It retries that workspace and clears the
   same server's other idle failed workspace connections, so a successful test
@@ -553,15 +554,18 @@ Rules the control encodes:
   `initialize` and receives HTTP `404` invalidates that cached session. The
   client shares one fresh handshake and full catalog discovery across concurrent
   callers, within the original call deadline. A tool call still returns its
-  failure: HTTP status alone cannot establish whether a proxy or handler failed
-  after execution, so the client never resends it automatically. Later explicit
+  original failure even if the replacement handshake fails. HTTP status alone
+  cannot establish whether a proxy or handler failed after execution, so the
+  client never resends it automatically. Later explicit
   calls reuse the repaired connection and validate against the fresh catalog.
   Cancellation, close, configuration changes, and narrowed scope stop recovery
   or prevent later dispatch. Already accepted calls on the retiring transport
   may finish without being replayed. Old replies, close callbacks, and settings
   probes cannot overwrite the replacement session. An expiry probe without a
-  replacement reports `idle` and permits rediscovery. Catalog assembly adopts
-  background recovery completed after caller cancellation or timeout. Repeated
+  replacement reports `idle` and permits rediscovery. A session-bearing
+  cancellation notification's `404` also retires the stale session without
+  restarting the canceled call. Catalog assembly adopts background recovery
+  completed after caller cancellation or timeout. Repeated
   failures do not recurse; a later explicit call can recover. Initial or
   stateless `404`, cross-origin requests without a forwarded session, other HTTP
   errors, network failures, timeouts, JSON-RPC errors, and tool errors do not
