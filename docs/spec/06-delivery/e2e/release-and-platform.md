@@ -1093,6 +1093,11 @@
      sync and restore: expect Agent, including when choosing the remote side
      of a conflict. Legacy tasks export Agent and arrive disabled. New PTC
      tasks retain PTC on import without inheriting execution ownership.
+  10. Map two roots with identical instructions to different folders on a
+      second Host. Promote the second root, edit its instructions, then delete
+      that file and sync each change. Only the second target may change. On
+      upgrade, neither old slot may become a synthetic delete. Require a new
+      explicit mapping for each legacy change, including a subsequent delete.
 - **Expected:** Only S3 is supported, with mandatory conditional writes and
   encrypted vault contents. Identical/disjoint edits converge; conflicts and
   tombstones preserve changes; excluded categories do not imply deletion.
