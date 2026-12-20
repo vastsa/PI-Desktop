@@ -224,9 +224,15 @@ impl BackgroundTaskRegistry {
 
     pub fn summaries(&self) -> Vec<BackgroundTaskSummary> {
         let mut tasks: Vec<&BackgroundTask> = self.tasks.values().collect();
+        let registration = |id: &str| self.order.iter().position(|existing| existing == id);
         // Newest starts first, regardless of state. Map iteration and UUIDs
-        // (generated independently of creation order) must not set the bar order.
-        tasks.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        // (generated independently of creation order) must not set the bar order;
+        // equal timestamps fall back to the later registry insertion.
+        tasks.sort_by(|a, b| {
+            b.started_at
+                .cmp(&a.started_at)
+                .then_with(|| registration(&b.id).cmp(&registration(&a.id)))
+        });
         tasks
             .into_iter()
             .map(|task| {
