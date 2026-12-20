@@ -223,9 +223,18 @@ impl BackgroundTaskRegistry {
     }
 
     pub fn summaries(&self) -> Vec<BackgroundTaskSummary> {
-        let mut list: Vec<BackgroundTaskSummary> = self
-            .tasks
-            .values()
+        let mut tasks: Vec<&BackgroundTask> = self.tasks.values().collect();
+        let registration = |id: &str| self.order.iter().position(|existing| existing == id);
+        // Newest starts first, regardless of state. Map iteration and UUIDs
+        // (generated independently of creation order) must not set the bar order;
+        // equal timestamps fall back to the later registry insertion.
+        tasks.sort_by(|a, b| {
+            b.started_at
+                .cmp(&a.started_at)
+                .then_with(|| registration(&b.id).cmp(&registration(&a.id)))
+        });
+        tasks
+            .into_iter()
             .map(|task| {
                 let (state, exit_code) = Self::snapshot(task);
                 BackgroundTaskSummary {
@@ -240,19 +249,7 @@ impl BackgroundTaskRegistry {
                     continuation: self.continuations.get(&task.id).map(|entry| entry.state),
                 }
             })
-            .collect();
-        // Running tasks first, then newest first, so the bar reads naturally.
-        list.sort_by(|a, b| {
-            let rank = |s: &BackgroundTaskSummary| {
-                if s.state == BackgroundTaskState::Running {
-                    0
-                } else {
-                    1
-                }
-            };
-            rank(a).cmp(&rank(b)).then_with(|| b.id.cmp(&a.id))
-        });
-        list
+            .collect()
     }
 }
 
@@ -640,6 +637,9 @@ pub fn stop_all_running_sync(registry: &BackgroundTaskRegistry) {
 
 #[cfg(all(windows, test))]
 mod windows_tests;
+
+#[cfg(test)]
+mod ordering_tests;
 
 #[cfg(test)]
 mod tests {
