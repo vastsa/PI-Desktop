@@ -303,6 +303,14 @@ async function probe() {
     assert.doesNotMatch(option, /card-secret/);
     const large = await pickAt(50, 270);
     assert(large.includes("Markup truncated") && large.length < 101000);
+    await wc.executeJavaScript(`(() => {
+      document.body.innerHTML = '<div id="host">unrelated light content</div>';
+      document.querySelector('#host').attachShadow({ mode: 'closed' }).innerHTML =
+        '<button id="actual" style="width:200px;height:100px">Actual</button>';
+    })()`);
+    const shadow = await pickAt(40, 40);
+    assert.match(shadow, /Selector: div#host >>> button#actual/);
+    assert.doesNotMatch(shadow, /unrelated light content/);
     stage("bounded-and-private");
     const added = sent.length;
 

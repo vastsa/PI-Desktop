@@ -132,9 +132,12 @@ test("a refused add stays visible until closed", async () => {
   await settled();
   chrome.paint(page);
   chrome.click("pick");
+  chrome.paint({ ...page, isLoading: true });
   chrome.next("browser.pickElement").reject(new Error("moved"));
   await settled();
   assert.equal(chrome.ui().status, "Could not add the element to the chat");
+  assert.equal(chrome.ui().pickDisabled, true);
+  chrome.paint(page);
   assert.equal(chrome.ui().pressed, "false");
   assert.equal(chrome.ui().dismiss, "Close");
   chrome.click("pick-cancel");

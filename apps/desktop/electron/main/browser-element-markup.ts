@@ -138,7 +138,7 @@ export function serializeAtPoint(point: { x: number; y: number }): string {
   return `(() => {
     if (window !== window.top || window.visualViewport.scale !== 1) return null;
     const element = document.elementFromPoint(${JSON.stringify(point.x)}, ${JSON.stringify(point.y)});
-    if (!element || element.shadowRoot || element.localName.includes("-")) return null;
+    if (!element || !/^(a|button|input|select|option|textarea|img|label|li|ul|ol|table|td|th)$/.test(element.localName)) return null;
     return (${SERIALIZE}).call(element);
   })()`;
 }
