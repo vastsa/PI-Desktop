@@ -133,17 +133,17 @@ type ProjectGroupRecord = {
 returned as `legacy` single-root groups. Group memory and instructions are
 shared by all sessions whose primary path belongs to the group. The first
 selected root is primary at creation; `project-group/update` may promote any
-other selected root without a primary owner by naming it as `primary`. The host
-stores it first. A folder can be registered as an additional root in several
+other selected root by naming it as `primary`, and the host then stores that
+root first. A folder can be registered as an additional root in several
 groups, including when one group owns it as `primary`. Session group context
 prefers the primary owner and falls back to a sole exact secondary membership.
-Builtin tools default to the session workspace.
-An absolute path under an additional root of that group is canonicalized and
-executed against that root under the normal session permission mode. External
-paths outside the registered roots retain the separate approval flow.
-Windows case-insensitive fallback for workspace roots requires a single
-primary match with no distinct registered spelling of the same folded path.
-Project deletion distinguishes primary conflicts (`details.ownerName`) and
+The primary path is the default builtin-tool workspace. The runtime advertises
+all registered roots; an absolute path under an additional root of that group
+is canonicalized and executed against that root under the normal session
+permission mode, while arbitrary external paths still require the ordinary
+permission flow. Windows case-insensitive fallback for workspace roots requires
+a single primary match with no distinct registered spelling of the same folded
+path. Project deletion distinguishes primary conflicts (`details.ownerName`) and
 shared membership (`details.reason = "SHARED_ROOT"`) from busy sessions or tasks.
 Adding a folder that still owns chats, memory, or scheduled work without a stored
 owner — its own standalone project, or only another project's additional folder —
@@ -151,10 +151,16 @@ is refused with `details.reason = "INDEPENDENT_OWNER"` or
 `"SECONDARY_WITHOUT_OWNER"` and `details.ownerName`, because that project keeps
 what it owns and the folder has to become a primary folder first. Detaching a
 root another project still registers returns `details.reason =
-"SHARED_ROOT_IN_USE"` and that project's name. Group
-ownership, membership, and deletion compare one identity key: the normalized
-stored spelling, with case left to `canonicalize`, so two
-spellings of one folder never become two owners.
+"SHARED_ROOT_IN_USE"` and that project's name. Group ownership, membership, and
+deletion compare one identity key: the normalized stored spelling, with case
+left to `canonicalize`, so two spellings of one folder never become two owners.
+
+Desktop compares registered roots after normalizing separators, trailing
+slashes and Windows extended drive and UNC prefixes. Preserve drive roots,
+case, and opaque remote IDs. For workspace display or an editor target without
+a group ID, prefer exact spelling; only a unique Windows drive or UNC match
+may fall back to case-insensitive comparison. Never probe an offline share
+or use this fallback to authorize access or merge persistent records.
 
 ## 4. Common Response Envelope
 

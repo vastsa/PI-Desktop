@@ -257,6 +257,9 @@ to an absolute path before it reaches host-core as a child-process variable.
  ├── review-changes/<sessionId>/<snapshotId>/
  │    ├── before          # bounded pre-tool bytes, when reversible
  │    └── meta.json       # path, hashes, diff state, and ownership
+ ├── hashline-provenance/<sessionId>.json # displayed-line provenance
+ │                        # (spec 18 §4.4) — deleted with the session;
+ │                        # startup sweep removes orphans and temp files
  ├── scratch/<sessionId>/ # per-session agent temp files (D114), including
  │                        # composer pasted files under pasted/ and replayed/
  │                        # image fallbacks — deleted

@@ -1,5 +1,6 @@
 import type { LanCatalogChangedEvent, LanOrganizationPatch } from "@pi-desktop/shared";
 import { readSidebarBackup, writeSidebarBackup } from "../sidebar-preferences";
+import { normalizeProjectPath } from "../../../shared/project-path.ts";
 
 export type LanProjectMeta = { name?: string; pinned?: boolean; archived?: boolean };
 export type LanSessionMeta = { pinned?: boolean; archived?: boolean; manualTitle?: boolean };
@@ -14,10 +15,7 @@ type SidebarRecord = Record<string, unknown> & {
 
 /** Same normalization as the renderer's sidebar preferences, keyed by path. */
 export function normalizeProjectKey(path: string): string {
-  let value = path.trim().replace(/\\/g, "/");
-  if (/^\/\/\?\/[A-Za-z]:\//.test(value)) value = value.slice(4);
-  value = value.replace(/(?<![A-Za-z]:)\/+$/, "");
-  return value || "/";
+  return normalizeProjectPath(path) ?? "";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -55,7 +53,15 @@ export function createLanOrganization(options: {
       return null; // A damaged backup is never replaced from here.
     }
     if (!isRecord(value) || !isRecord(value.projectMeta) || !isRecord(value.sessionMeta)) return null;
-    return structuredClone(value) as SidebarRecord;
+    const copy = structuredClone(value) as SidebarRecord;
+    for (const [key, meta] of Object.entries(copy.projectMeta)) {
+      if (!/^\/\/\?\/UNC\//i.test(key)) continue;
+      const normalized = normalizeProjectKey(key);
+      if (!normalized || normalized === key) continue;
+      copy.projectMeta[normalized] = { ...meta, ...copy.projectMeta[normalized] };
+      delete copy.projectMeta[key];
+    }
+    return copy;
   };
 
   const overlay = <T>(value: T): T => {

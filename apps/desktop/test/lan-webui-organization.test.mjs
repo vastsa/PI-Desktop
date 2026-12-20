@@ -41,6 +41,16 @@ test("a browser edit is durable and keeps unrelated Desktop preferences", (t) =>
   assert.equal(organization.read().sessionMeta.s1.archived, true);
 });
 
+test("old UNC metadata survives a browser edit under the ordinary spelling", (t) => {
+  const { dataDir, read } = profile();
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  writeSidebarBackup(dataDir, { ...read(), projectMeta: { "//?/UNC/NAS/Work": { archived: true } } });
+  const organization = createLanOrganization({ dataDir });
+  assert.equal(organization.read().projectMeta["//NAS/Work"].archived, true);
+  organization.patch({ kind: "project", key: "\\\\NAS\\Work", patch: { pinned: true } });
+  assert.deepEqual(read().projectMeta, { "//NAS/Work": { archived: true, pinned: true } });
+});
+
 test("a stale renderer snapshot cannot undo an unacknowledged browser edit", (t) => {
   const { dataDir } = profile();
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));

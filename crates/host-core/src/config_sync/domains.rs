@@ -361,28 +361,18 @@ impl CategorySelection {
 #[derive(Debug, Clone, Default)]
 pub struct ProjectIdentityOverrides {
     pub project_ids: BTreeMap<String, String>,
-    pub group_ids: BTreeMap<String, String>,
 }
 
 impl ProjectIdentityOverrides {
-    pub fn from_mappings(
-        project_mappings: &BTreeMap<String, String>,
-        project_group_mappings: &BTreeMap<String, Vec<String>>,
-    ) -> Self {
+    pub fn from_mappings(project_mappings: &BTreeMap<String, String>) -> Self {
         let mut overrides = Self::default();
         for (logical_id, path) in project_mappings {
+            if logical_id.starts_with("project-root:") {
+                continue;
+            }
             overrides
                 .project_ids
                 .insert(path.clone(), logical_id.clone());
-        }
-        for (logical_id, paths) in project_group_mappings {
-            // Only the first mapped root identifies the group. A secondary
-            // may be another group's primary on this device.
-            if let Some(primary) = paths.first() {
-                overrides
-                    .group_ids
-                    .insert(primary.clone(), logical_id.clone());
-            }
         }
         overrides
     }
@@ -562,35 +552,41 @@ fn project_identity_for_path(st: &mut AppState, path: &str) -> Result<String> {
     Ok(identity)
 }
 
-fn project_scope(
+pub(super) fn project_scope(
     st: &mut AppState,
     path: &str,
     overrides: &ProjectIdentityOverrides,
-) -> Result<(String, Option<String>, Option<usize>)> {
-    let mapped_project_id = overrides.project_ids.get(path).cloned();
-    let project_id = mapped_project_id
-        .clone()
-        .unwrap_or(project_identity_for_path(st, path)?);
-    let groups = st.db.list_project_groups()?;
+) -> Result<String> {
     let canonical = crate::db::canonical_project_path(path).unwrap_or_else(|| path.to_string());
-    let Some(group) = crate::db::Database::primary_or_unique_member_group(&groups, &canonical)?
-    else {
-        return Ok((project_id, None, None));
-    };
-    if group.legacy {
-        return Ok((project_id, None, None));
+    match overrides.project_ids.get(&canonical) {
+        Some(identity) => Ok(identity.clone()),
+        None => project_identity_for_path(st, &canonical),
     }
-    let group_id = match overrides.group_ids.get(&group.primary_path).cloned() {
-        Some(group_id) => group_id,
-        None => project_group_logical_id(st, group)?,
-    };
-    let root_position = group.roots.iter().position(|root| root.path == canonical);
-    let project_id = mapped_project_id.unwrap_or_else(|| {
-        root_position
-            .map(|position| stable_id("project-root", &format!("{group_id}:{position}")))
-            .unwrap_or(project_id)
-    });
-    Ok((project_id, Some(group_id), root_position))
+}
+
+impl PortableEntity {
+    pub(crate) fn retired_root_key(&self) -> bool {
+        self.payload
+            .get("projectLogicalId")
+            .and_then(Value::as_str)
+            .is_some_and(|identity| identity.starts_with("project-root:"))
+    }
+
+    pub(crate) fn root_mapping_key(&self) -> Option<String> {
+        let identity = self
+            .payload
+            .get("projectLogicalId")
+            .or_else(|| self.payload.get("workspaceProjectLogicalId"))
+            .or_else(|| self.payload.get("logicalId"))
+            .and_then(Value::as_str)?;
+        if identity.starts_with("project-root:") {
+            return Some(format!(
+                "project-root:review:{}:{}",
+                self.digest, self.deleted
+            ));
+        }
+        Some(identity.to_string())
+    }
 }
 
 pub fn snapshot_digest(snapshot: &LocalSnapshot) -> String {
@@ -803,70 +799,15 @@ mod tests {
             &ProjectIdentityOverrides::default(),
         )
         .unwrap();
-        assert_eq!(first.0, second.0);
-        assert!(first.0.starts_with("project:"));
+        assert_eq!(first, second);
+        assert!(first.starts_with("project:"));
 
         let mut overrides = ProjectIdentityOverrides::default();
         overrides
             .project_ids
             .insert(stored_path.clone(), "project:from-other-device".into());
         let mapped = project_scope(&mut state, &stored_path, &overrides).unwrap();
-        assert_eq!(mapped.0, "project:from-other-device");
-    }
-
-    #[test]
-    fn shared_project_scope_prefers_the_primary_group_identity() {
-        let data_dir = tempfile::tempdir().unwrap();
-        let owner = data_dir.path().join("owner");
-        let borrower = data_dir.path().join("borrower");
-        for path in [&owner, &borrower] {
-            std::fs::create_dir(path).unwrap();
-        }
-        let mut state = AppState::open(data_dir.path()).unwrap();
-        let owner = state
-            .db
-            .create_project_group("Z owner", &[owner.to_string_lossy().into_owned()])
-            .unwrap();
-        state
-            .db
-            .create_project_group(
-                "A borrower",
-                &[
-                    borrower.to_string_lossy().into_owned(),
-                    owner.primary_path.clone(),
-                ],
-            )
-            .unwrap();
-        let owner_id = project_group_logical_id(&mut state, &owner).unwrap();
-        let (_, scoped_group, position) = project_scope(
-            &mut state,
-            &owner.primary_path,
-            &ProjectIdentityOverrides::default(),
-        )
-        .unwrap();
-        assert_eq!(scoped_group, Some(owner_id.clone()));
-        assert_eq!(position, Some(0));
-
-        let borrower = crate::db::canonical_project_path(borrower.to_str().unwrap()).unwrap();
-        let mut mappings = BTreeMap::from([(
-            "project-group:z".to_string(),
-            vec![borrower.clone(), owner.primary_path.clone()],
-        )]);
-        for expected in [owner_id.as_str(), "project-group:a"] {
-            let overrides = ProjectIdentityOverrides::from_mappings(&BTreeMap::new(), &mappings);
-            let (owner_root, group, position) =
-                project_scope(&mut state, &owner.primary_path, &overrides).unwrap();
-            let (borrower_root, other, _) =
-                project_scope(&mut state, &borrower, &overrides).unwrap();
-            assert_eq!(group.as_deref(), Some(expected));
-            assert_eq!(position, Some(0));
-            assert_eq!(other.as_deref(), Some("project-group:z"));
-            assert_ne!(owner_root, borrower_root);
-            mappings.insert(
-                "project-group:a".to_string(),
-                vec![owner.primary_path.clone()],
-            );
-        }
+        assert_eq!(mapped, "project:from-other-device");
     }
 
     #[test]

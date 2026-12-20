@@ -2594,6 +2594,17 @@ are withdrawn with ADR 0165.
   `apps/desktop/test/git-clone.test.mjs`); full UI scenario Draft (run only in a
   capable environment when this surface changes)
 
+## Project root spelling and LAN admission
+
+- Open a group whose primary is `//?/UNC/NAS/Repo` and whose registered roots
+  use ordinary UNC and extended drive spellings. Inspect the plugin workspace,
+  edit the primary, and open an archived session from a paired browser.
+- Expect one primary, original paths in order, and a denied send until restore.
+  An ambiguous drive-letter case variant must not select another group.
+- Run `node --test apps/desktop/test/{workspace-roots,sidebar-session-groups,lan-webui-archive-admission,lan-webui-organization}.test.mjs`,
+  `pnpm test:e2e:project-edit` and `pnpm test:e2e:lan-webui`. Repeat on a Windows
+  host with a real UNC share, a disconnected drive, and case-sensitive siblings.
+
 ## E2E-261: Creating from a closed project folder reopens its group
 
 - **Preconditions**: A durable project group exists for a local folder and is
@@ -2855,6 +2866,18 @@ their windows). The Electron half — the automatic mint through the tool, the
 indicator, Stop aborting the turn, the drawn cursor, and the loop against a real
 model — is still `NOT RUN`, and so is anything needing Screen Recording. The
 permission-request UI below has isolated fixture automation.
+
+## E2E-COMPUTER-USE-composer-grant-layout
+
+- With an active grant for the current session, a running turn and a follow-up
+  draft, set the composer to 402px, 450px and 500px at 150% font size. Check
+  English and Simplified Chinese, then repeat at 768px and 100%.
+- Verify that the target, capture mode and remaining steps sit above the
+  toolbar. Hit-test the grant's Stop and the draft's Send independently.
+- Press the grant's Stop. Verify that the grant is revoked, the current turn
+  stops and the status row disappears without leaving a gap.
+- **Automation**: `node --test apps/desktop/test/computer-use-composer.test.mjs`
+  mounts the production controls in Electron with synthetic grant and voice IPC.
 
 ## E2E-COMPUTER-USE-request-accessibility-from-settings
 
@@ -3311,3 +3334,20 @@ session data is used.
 - **Milestone**: M6+.
 - **Status**: Automated by the commands in Steps. Performance is separate:
   [paired local baseline](../../../project/ptc-baseline.md).
+
+## Displayed-line provenance survives workspace resets and restarts
+
+- Read a 40-line file in full, then simulate a workspace switch (in-memory
+  hashline snapshots dropped) and a host restart (new store over the same data
+  directory). Read a 5-line window, then `Edit` a line that was only displayed
+  by the first full Read.
+- Expected: the `Edit` succeeds instead of failing with `EDIT_LINES_UNSEEN`.
+  Changing the file content does not inherit the old text's displayed lines.
+  Deleting the session removes its provenance file, and the startup sweep
+  removes files for sessions that no longer exist.
+- Automated coverage: `hashline_provenance_survives_workspace_reset`,
+  `hashline_provenance_survives_process_restart`, and the
+  `tools::hashline::store::tests` persistence, digest isolation, bounds,
+  corrupt-file, drop, and sweep cases. Run `node scripts/e2e-hashline-provenance.mjs`
+  against a built host for the real RPC reset, restart, changed-text rejection,
+  and session deletion path.

@@ -3,6 +3,7 @@ import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { portalToBody } from "../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
 import type { ProjectGroupRecord, ProjectGroupRoot } from "@pi-desktop/shared";
+import { matchProjectPath, samePath } from "../../shared/project-path.ts";
 import { api } from "../lib/api";
 import { localizeProjectGroupError } from "../lib/project-group-errors";
 import { MAX_PROJECT_NAME_CHARS } from "../lib/sidebar-preferences";
@@ -35,11 +36,6 @@ function folderName(path: string) {
 function folderParent(path: string) {
   const parts = pathParts(path);
   return parts.length > 1 ? `…/${parts.slice(-2, -1)[0]}` : path;
-}
-
-function samePath(left: string, right: string) {
-  return left.trim().replace(/\\/g, "/").replace(/\/+$/, "") ===
-    right.trim().replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
 export function ProjectEditDialog({
@@ -78,8 +74,9 @@ export function ProjectEditDialog({
       .listProjectGroups()
       .then(({ groups }) => {
         if (cancelled) return;
-        const resolved = groups.find((candidate) => candidate.id === project.groupId)
-          ?? groups.find((candidate) => samePath(candidate.primaryPath, project.path));
+        const resolved = project.groupId
+          ? groups.find((candidate) => candidate.id === project.groupId)
+          : matchProjectPath(groups, project.path, (candidate) => [candidate.primaryPath]);
         if (!resolved) {
           throw new Error(t("project.notFound", { defaultValue: "Project not found" }));
         }
@@ -88,7 +85,8 @@ export function ProjectEditDialog({
         // and naming it here is what stops the user from silently taking it.
         setOtherGroups(groups.filter((candidate) => candidate.id !== resolved.id));
         setName(resolved.name);
-        setPrimaryPath(resolved.primaryPath);
+        const primary = matchProjectPath(resolved.roots, resolved.primaryPath, (root) => [root.path]);
+        setPrimaryPath(primary?.path ?? resolved.primaryPath);
         setFolders(
           resolved.roots
             .slice()

@@ -61,14 +61,21 @@ devices register their own projects and groups when those features require a
 local workspace.
 
 Project and workspace bindings are represented by opaque logical identifiers.
-Host-core assigns a persistent logical identity to each registered standalone
-project; project-group roots derive identities from the group identity and
-ordered root position. A device mapping overlays the received logical ID onto
-its local folder, so different absolute paths do not create duplicate
-entities. Only the first mapped folder binds a group identity. A secondary
-mapping cannot override another project's primary identity. Path-scoped
-records prefer the primary owner, fall back to a sole membership, and keep
-their standalone identity when multiple secondary memberships are ambiguous.
+Each registered folder keeps its existing opaque project UUID, whether it is
+standalone, primary or secondary. New root records omit group and position
+hints so older receivers also require a per-folder mapping. Group instructions
+and group memory continue to use the separate group ID. Mapping a group does
+not authorize its root records. Binding a root to a local directory overlays
+its portable identity on subsequent captures.
+
+Legacy position-derived records remain readable. An absent legacy key in a
+new capture is not a deletion: carry the acknowledged record forward without
+reapplying it in sync mode. Backup snapshots contain current keys only.
+Legacy imports require explicit binding and approval for the individual
+change; a previous slot mapping cannot authorize another change or deletion.
+Never infer bindings from order, name, or identical content. Existing remote
+history remains available. Upgrade all devices before reordering roots:
+older clients can still route older records by position.
 Incoming project-scoped executable content stays staged until a local folder
 mapping and approval exist. No local path is written into the encrypted
 portable entity payload. Plugin data that has no supported adapter is reported
