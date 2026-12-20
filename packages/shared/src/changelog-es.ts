@@ -2,6 +2,19 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
+    version: "0.25.1",
+    date: "2026-12-20",
+    highlights: [
+      "Las tareas de Bash en segundo plano y los subagentes siguen funcionando entre turnos sin bloquear el turno actual, y sus resultados vuelven automáticamente en un turno nuevo.",
+      "Si al reescribir una conversación no se puede confirmar que el trabajo en segundo plano se detuvo, la reescritura ahora se detiene con un error en lugar de truncar la transcripción mientras aún pueden llegar resultados.",
+      "Los controles Detener de Task, subagentes y tareas en segundo plano comparten un mismo estado de ocupado en TaskDock, las vistas de detalle y el compositor, y los avisos de detención fallida permanecen en su conversación.",
+      "Las tarjetas de contexto de sesión cambian de sesión más rápido, ajustan su tamaño con menos saltos, se abren automáticamente solo cuando llega contexto nuevo y suavizan los cambios de diseño.",
+      "El Administrador de archivos incluido añade acoplamiento en la barra lateral izquierda o derecha y vistas previas de Markdown.",
+      "El uso del equipo en Windows reconoce las ventanas elevadas por su nivel de integridad: las ventanas del mismo nivel funcionan, mientras que las de mayor integridad y los campos de contraseña siguen protegidos.",
+      "La compactación automática ahora cuenta las actualizaciones previstas de mensajes del sistema y esquemas de herramientas antes de decidir compactar, evitando solicitudes demasiado grandes.",
+    ],
+  },
+  {
     version: "0.25.0",
     date: "2026-12-19",
     highlights: [

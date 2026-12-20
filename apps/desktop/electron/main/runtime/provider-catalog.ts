@@ -104,9 +104,13 @@ export function createProviderCatalogRuntime({
     const modelConfig = modelsDevCatalog.modelConfigFor({
       providerId: provider.id, vendorKey: provider.vendorKey, baseUrl: provider.baseUrl, modelId,
     }, catalogModelConfig);
+    const storedModel = bindingForModel(provider, modelId);
+    const resolvedLimits = storedModel
+      ? resolveBindingLimits(modelConfig, storedModel)
+      : { catalogConfig: modelConfig, binding: storedModel };
     const effectiveModelConfig = modelConfigWithBinding(
-      modelConfig,
-      bindingForModel(provider, modelId),
+      resolvedLimits.catalogConfig,
+      resolvedLimits.binding,
     );
     return {
       modelConfig: effectiveModelConfig,
