@@ -1971,9 +1971,11 @@ Project drag/drop follows these patterns:
 
 ### 9.2 Sidebar scrolling
 
-- When Projects is shown, Recent sessions is capped at one page of compact rows
-  (ten by default, configurable in Appearance → Sidebar). The section header
-  folds that list away; a folded section renders no rows.
+- When Projects is shown, Recent sessions is capped at the height the user
+  dragged its bottom handle to (five compact rows by default), remembered per
+  device. Reaching the end of the list loads ten more rows. The section header
+  folds that list away; a folded section renders no rows and the fold is
+  remembered.
   Recent and Pinned sessions scroll internally as the sidebar gets shorter,
   keeping room for a project header and conversation row.
 - Retained project groups scroll in their own region. If the minimum heights

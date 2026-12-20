@@ -813,9 +813,10 @@ selected output preview. A terminal snapshot includes the final drained output,
 and shutdown signals every registered task even during a concurrent output read.
 
 `backgroundTasks.list` stays session-agnostic: it returns every task in the
-registry, each carrying its `sessionId`, and the renderer filters to the session
-on screen. Filtering is presentation, so the wire contract does not grow a
-session parameter and no consumer loses visibility of other sessions' work.
+registry newest-first by actual start time (across all task states), each
+carrying its `sessionId`, and the renderer filters to the session on screen.
+Filtering is presentation, so the wire contract does not grow a session
+parameter and no consumer loses visibility of other sessions' work.
 Deleting a session signals its running tasks host-side; the deletion path does
 not wait for them to settle and does not fail when one cannot be killed.
 Removing a row in the UI is purely a view action and issues no RPC, so a removed
@@ -1986,4 +1987,15 @@ user messages; this metadata is not an execution credential.
 
 ### Background continuation control plane
 
-Main-only methods: `backgroundContinuations.list {}` returns ready `{id, sessionId}` entries in job start order; `claim {sessionId,id,turnId}` atomically starts one intent and returns the original bounded BackgroundJobSnapshot; `consume {sessionId,id}` records terminal tool-result receipt; `cancel {id? ,sessionId?,turnId?}` withdraws matching pending entries (id or sessionId required); `fail {sessionId,id}` records failed dispatch. None is in the model-side proxy allowlist. Only Bash `notifyOnExit: true` creates an intent, with a live source turn, enabled setting and local parent Agent identity. `backgroundTasks.list` adds optional `continuation: pending|started|consumed|cancelled|failed`. Settings writes that disable continuation revoke pending entries atomically. No persisted database schema changes are needed.
+Main-only Bash methods (none is in the model-side proxy allowlist):
+
+- `backgroundContinuations.list {}` returns ready `{id, sessionId, state, exitCode}` entries in job start order.
+- `backgroundContinuations.claim {sessionId, id, turnId}` atomically starts one pending intent and returns the original bounded `BackgroundJobSnapshot`; it fails with `PERMISSION_DENIED` when the turn is no longer running or the intent is not claimable.
+- `backgroundContinuations.claimBatch {sessionId, turnId, ids?}` atomically starts the requested (or all ready) pending intents for that live turn and returns `{jobs: BackgroundJobSnapshot[]}`; a turn that is no longer running or has nothing claimable fails with `PERMISSION_DENIED`.
+- `backgroundContinuations.consume {sessionId, id}` records terminal tool-result receipt.
+- `backgroundContinuations.cancel {id?, sessionId?, turnId?}` withdraws matching pending entries (id or sessionId required).
+- `backgroundContinuations.fail {sessionId, id}` records failed dispatch.
+
+Intent registration is automatic, not model-flag driven: with `backgroundJobContinuationEnabled !== false` (the default, including absent legacy settings), a local parent-Agent Bash task creates an intent when it settles. Yielded finite commands register terminal delivery generally; explicit background daemons (`runInBackground`) register only abnormal `failed` delivery. Explicit `backgroundJobContinuationEnabled: false`, a non-Agent tool policy, a remote workspace, or settings writes that disable continuation revoke pending entries atomically. `notifyOnExit` is not a model tool argument. `backgroundTasks.list` adds optional `continuation: pending|started|consumed|cancelled|failed`. `backgroundTasks.stop {id, suppressDelivery?}` stops one task (default keeps delivery); `backgroundTasks.stopSession {sessionId, suppressDelivery?}` defaults `suppressDelivery` to `true`, stops running tasks for the session, and suppresses pending automatic deliveries. No persisted database schema changes are needed.
+
+Subagent continuation control plane (Main-only sidecar RPC): every `agent.*` method first goes through the shared sidecar dispatch guard that offers it to the scheduler handler. `agent.listSubagents {sessionId}` returns summaries plus `pendingDeliveryCount` covering ready and claimed-but-unacknowledged deliveries and `hasActiveOrPending` that also covers isolated disposal tombstones; `agent.listPendingSubagentDeliveries {sessionId?}`, `agent.claimSubagentDeliveries {sessionId, ids?}`, `agent.requeueSubagentDeliveries {sessionId, deliveries}`, `agent.ackSubagentDeliveries {sessionId, ids?}`, `agent.suppressSubagentDeliveries {sessionId}`, and `agent.stopSubagents {sessionId, delegationIds?, suppressDelivery?}` manage the process-level scheduler. Claimed deliveries carry a lease: unacknowledged claims remain outstanding and are requeued when the lease expires, while distinct tombstone buckets track old disposing work separately so new session delegations are never hidden or dropped. `agent.ackSubagentDeliveries` accepts at most 100 IDs per call and is idempotent: it acknowledges or consumes already requeued IDs and returns every requested ID, so Main retries incomplete or failed batches and flushes pending acknowledgements before claiming again. Main splits acknowledgements into batches of at most 100 IDs, requires every requested ID in `acknowledged`, and keeps its delivered markers until the full acknowledgement succeeds; transient or unrecognized dispatch failures requeue and retry with bounded backoff instead of reporting the session drained.

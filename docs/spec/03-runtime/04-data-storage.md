@@ -541,8 +541,8 @@ which is retained only for persisted-settings compatibility and as that
 fallback.
 
 Settings reads omit `radialMenu`, `sidebarRunningRail`,
-`sidebarRecentSessionsFoldable`, `autoCollapseSettledGroups`, `smoothStreaming`
-and `scheduledTasksEnabled`. Writes containing these keys or the retired `flat`
+`sidebarRecentSessionsFoldable`, `autoCollapseSettledGroups`, `smoothStreaming`,
+`scheduledTasksEnabled` and `recentSessionsPageSize`. Writes containing these keys or the retired `flat`
 layout are rejected before mutation. Other saved fields survive upgrades;
 no database schema change or eager rewrite is needed.
 

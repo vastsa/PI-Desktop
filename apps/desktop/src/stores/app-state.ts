@@ -301,7 +301,7 @@ export type AppState = {
     messageId: string,
     snapshotId: string,
   ) => Promise<ReviewRollbackResult | null>;
-  abort: (modeInterrupt?: ModeInterruptTarget) => Promise<void>;
+  abort: (scope?: "turn" | "all", modeInterrupt?: ModeInterruptTarget) => Promise<void>;
   openProject: (options?: { remoteHostKey?: string }) => Promise<void>;
   closeProjectDialog: () => void;
   createProjectFromRemote: (input: {

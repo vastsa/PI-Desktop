@@ -7,18 +7,36 @@
 
 - Enter an empty local conversation: no entry or popup, even with Git metadata.
   Enter one with historical groups: entry only. Add a new file snapshot or an
-  explicitly refreshed plugin item: reveal once without stealing focus. Repeat
-  while editing or after manual collapse: indicate new content without showing
-  the overlay or replaying it later. Measure the nav gap and unchanged
-  transcript/composer geometry at both widths.
+  explicitly refreshed plugin item: reveal once without stealing focus (idle
+  post-submit focus in an empty composer does not suppress reveal). Repeat while
+  editing a non-empty composer draft, when a modal is open, when the Work panel
+  already shows Review, when the Work panel narrows the main pane below 860px,
+  or after manual collapse: indicate new content without showing the overlay or
+  replaying it later. Measure the nav gap (including shifting clear of an active
+  `UpdateBanner`) and unchanged transcript/composer geometry at both widths.
 - Toggle groups independently; More / All must not double as disclosure. The
   branch is a text label. No native commit history appears with extensions
-  disabled. With a compatible File Manager in a supported local repository,
-  verify its contribution lists recent commits; **All** opens Source Control →
-  History without a host dialog, and a row opens that commit in File Manager.
+  disabled. With a compatible File Manager in a supported local primary
+  repository, verify its contribution lists recent commits; **All** opens
+  Source Control → History without a host dialog, and a row opens that commit
+  in File Manager with an explicit open-request receipt. Verify `pi.file-manager`
+  `history` is suppressed for isolated worktrees and mid-flight cross-project
+  transitions (including case-distinct paths on case-sensitive Linux).
+- Verify leading-edge pointer drag and keyboard resizing clamps width to
+  260–520px, persists globally across sessions, and resets to automatic sizing
+  on double-click. Verify bare clicks on the resize handle do not persist width.
+- Verify symmetric GPU-composited entrance and exit transitions (instant under
+  `prefers-reduced-motion`). Verify bounded per-session SWR display caching
+  keeps plugin action grants disabled (`grantsCurrent: false`) until a fresh
+  host read confirms them.
 - Seed more than 64 changed files. The preview reports the full count and its
   action opens the session's right-side Review tab without a modal. The card
-  remains open. A file opens its latest recorded snapshots.
+  remains open on wide panes and auto-folds when opening a Work panel view
+  narrows the main pane below 860px; transient Work panel maximize/restore
+  preserves an explicitly opened card. Opening the Work panel from the toolbar,
+  menu, or shortcut applies the same narrow-pane fold; switching sessions or
+  leaving chat while maximized never restores the old session's card. A file
+  opens its latest recorded snapshots.
 - Seed seven subagents with running, failed and completed outcomes. Verify
   distinct avatars and a running ring that stops animating with reduced motion.
   Each row shows its model and recorded elapsed time, total tokens and output
@@ -31,7 +49,8 @@
   opens the host list with source, count, rows and available details and status.
   A failing source/action leaves its peers usable. Closing a modal returns to
   its original control. Opening Review or a delegate does not dismiss the card.
-- Test the card's Collapse chevron and toolbar toggle. Escape, outside pointer
+- Test the card's Collapse chevron, toolbar toggle, and configurable
+  `toggleSessionContext` shortcut (default `Mod+Alt+B`). Escape, outside pointer
   and outside focus must not close it. Switch during reads/actions, change
   scope, leave chat or select a remote/imported session: no stale data.
 - In Recent and Projects, assert nine other roots plus one creator and all of
@@ -50,6 +69,15 @@
   two opens, retained draft, unload cleanup, cold load).
 - Plugin history routing: File Manager's `tests/electron/verify-history-location.cjs`.
 - Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
+
+Status: Automated (unit / component / Electron E2E):
+`apps/desktop/test/session-context-default.test.mjs`,
+`apps/desktop/test/session-context-improvements.test.mjs`,
+`apps/desktop/test/session-context-rows.test.mjs`,
+`apps/desktop/test/session-context-user-path.test.mjs`,
+`apps/desktop/test/plugin-context-cards.test.mjs`,
+`apps/desktop/test/file-manager-position-location-user-path.e2e.mjs`,
+`crates/host-core/src/rpc/review_rpc_tests.rs`.
 
 ## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#2607)
 
@@ -2321,16 +2349,18 @@
 - **Milestone**: M5+
 - **Status**: Documented
 
-## E2E-193: Appearance card sets a global type scale
+## E2E-193: Appearance card sets the interface type scale
 
 - **Preconditions**: App running with a clean `~/.pi-desktop` profile and an
   open conversation that shows transcript text, the composer, and the sidebar.
 - **Steps**:
-  1) Open Settings → Appearance and confirm the Interface card shows a Font
-     size row below Font, with Grande selected and the slider at 100%.
-  2) Choose Venti. Confirm chat transcript, composer, settings labels,
-     sidebar session titles, and Lucide chrome icons all enlarge without a
-     reload, keeping their relative steps, and that the control shows 115%.
+  1) Open Settings → Appearance and confirm the Interface card shows an
+     Interface text size row below the font pickers, with Grande selected and
+     the slider at 100%.
+  2) Choose Venti. Confirm the composer, settings labels, sidebar session
+     titles, and Lucide chrome icons all enlarge without a reload, keeping
+     their relative steps, that the control shows 115%, and that the reply
+     body and the code inside it keep the size the reply axis owns.
   3) Drag the slider to 125%. Confirm Trenta becomes selected and
      every `--text-*` surface and icon grows further. Confirm the UI never
      shows a px field.
@@ -2347,8 +2377,10 @@
   Venti / Trenta
   plus a percentage slider 80%–150% in 2.5% steps. Selection persists as
   `AppSettings.fontScale` (absent means 1) and sets `--font-scale`, multiplying
-  every `--text-*` token and shared Lucide icon. Window Zoom In/Out/Reset remains
-  independent.
+  every interface `--text-*` token and shared Lucide icon. The reply surface
+  carries its own copy of the ramp, so the transcript is governed by the reply
+  axis alone (E2E-SETTINGS-three-typography-axes). Window Zoom In/Out/Reset
+  remains independent.
   Docked plugin work-panel views (the bundled Browser and Files pages) repeat
   that multiplier — times the window zoom — as their own page zoom instead of
   importing the app tokens, so they stay in proportion at every setting, and a
@@ -2362,8 +2394,61 @@
 - **Status**: Unit-covered (`packages/shared/src/font-size.test.ts`,
   `apps/desktop/test/settings-font-size.test.mjs`,
   `apps/desktop/test/plugin-view-scale.test.mjs`,
-  `apps/desktop/test/browser-guest-hole-scale.test.mjs`); full UI journey Draft
-  (run only in a capable environment when this surface changes)
+  `apps/desktop/test/browser-guest-hole-scale.test.mjs`); the separation from
+  the reply and code axes is measured in the production Desktop by
+  `node scripts/e2e-typography-axes.mjs`; the remaining steps (plugin pages,
+  window zoom) stay Draft (run only in a capable environment when this surface
+  changes)
+
+## E2E-SETTINGS-three-typography-axes: interface, reply, and code fonts are
+independent
+
+- **Preconditions**: Built Desktop (`pnpm build:js`) and a Host binary; an
+  isolated profile whose Appearance settings are at their defaults (system
+  stacks, 100%).
+- **Steps**:
+  1) Open a conversation whose AI reply contains a paragraph and a fenced code
+     block, then open Settings → Appearance.
+  2) Choose Trenta in Interface text size. Confirm interface labels grow to
+     125% while the reply paragraph, the code block inside it, and the prompt
+     bubble keep the 100% they started at — the reply scale has never been
+     set on this profile.
+  3) Choose Venti in Reply text size. Confirm the reply paragraph, the code
+     block inside it, and the prompt bubble grow to 115%, while interface
+     labels keep 125%.
+  4) Choose Grande in Reply text size. Confirm the reply surface returns to
+     100% while the interface keeps 125%.
+  5) Pick an installed family in Font, another in Reply font, and a third in
+     Code font. Confirm the interface labels use the first, the reply
+     paragraph and the prompt bubble the second, and the fenced code the
+     third, each pick leaving the other two surfaces unchanged.
+  6) Quit and relaunch on the same profile: Interface text size is still
+     Trenta, and the reply paragraph, the code block inside it, and the prompt
+     bubble still render at 100% — the stored interface scale does not drag the
+     reply with it on the next launch.
+  7) On a second profile whose Host data was seeded with only the pre-split
+     `fontScale` (125%) and no `typographyAxesVersion`, open the conversation:
+     the reply surface renders at 125% (the legacy pin). Choose Venti in
+     Interface text size: interface labels shrink to 115% while the reply keeps
+     its 125% pin; choose Grande in Reply text size: the reply returns to 100%.
+- **Expected**: Three independent axes. `AppSettings.fontFamily`,
+  `replyFontFamily`, and `codeFontFamily` drive `--font-sans`, `--font-reply`,
+  and `--font-mono`; `fontScale` drives the interface ramp and `fontScaleReply`
+  the reply ramp, which the reply scope re-declares in `styles/tokens.css`
+  because a custom property substitutes its `var()` references on the element
+  that declares it. Code inside a reply follows the reply size, an absent
+  `fontScaleReply` means 1 so the interface scale never moves the transcript;
+  every write from this build records `typographyAxesVersion` (2) and an
+  explicit reply scale, so only a document without that marker is legacy and
+  reads with its reply scale pinned to its stored interface scale once. No
+  reload, no protocol or schema change.
+- **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/07-ui-design-system.md`,
+  ADR 0180, D343
+- **Acceptance**: A (core shell), B (settings), H (localization)
+- **Milestone**: M5+
+- **Status**: E2E-covered in the production Desktop by
+  `node scripts/e2e-typography-axes.mjs` (`test:e2e:typography-axes`); the
+  source contracts live in `apps/desktop/test/settings-font-size.test.mjs`.
 
 ## E2E-128: Revealed work panel with no resource offers available views
 

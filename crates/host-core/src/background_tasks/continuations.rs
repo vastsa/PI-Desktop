@@ -19,6 +19,9 @@ pub struct Continuation {
     pub source_turn_id: String,
     source_run_id: Option<String>,
     pub state: ContinuationState,
+    /// Explicit daemons report back only on abnormal termination (Failed).
+    /// Yielded finite commands report every terminal state (Exited/Failed/Stopped).
+    pub on_abnormal_exit_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,15 +29,16 @@ pub(crate) enum Readiness {
     Pending,
     Busy,
     Revoked,
-    Ready,
+    Ready(BackgroundTaskState, Option<i32>),
 }
 
 impl Continuation {
-    pub(super) fn register(
+    fn register(
         st: &AppState,
-        session_id: &str,
+        task: &BackgroundTask,
         turn_id: &str,
     ) -> Result<Self, (String, String)> {
+        let session_id = task.session_id.as_str();
         authorize_registration(st, session_id, turn_id)?;
         let internal = |e: rusqlite::Error| ("INTERNAL".to_owned(), e.to_string());
         // A handoff can leave two historical links for one turn. Pin its owner
@@ -59,7 +63,7 @@ impl Continuation {
                 if !owns_turn || other_owns_turn {
                     return Err((
                         "PERMISSION_DENIED".into(),
-                        "The originating workflow is ambiguous; use TaskWait instead".into(),
+                        "The originating workflow is ambiguous".into(),
                     ));
                 }
             }
@@ -71,6 +75,7 @@ impl Continuation {
             source_turn_id: turn_id.into(),
             source_run_id,
             state: ContinuationState::Pending,
+            on_abnormal_exit_only: task.kind == BackgroundTaskKind::Daemon,
         })
     }
 
@@ -83,12 +88,7 @@ impl Continuation {
         let internal = |e: rusqlite::Error| e.to_string();
         let session_id = &task.session_id;
         let status = turn_status(st, session_id, &self.source_turn_id)?;
-        if *task.stop.borrow()
-            || status
-                .as_deref()
-                .is_none_or(|status| matches!(status, "aborted" | "error"))
-            || !agent_session(st, session_id)?
-        {
+        if status.is_none() || !agent_session(st, session_id)? {
             return Ok(Readiness::Revoked);
         }
         if let Some(run_id) = &self.source_run_id {
@@ -135,17 +135,22 @@ impl Continuation {
         {
             return Ok(Readiness::Revoked);
         }
-        Ok(
-            if status.as_deref() == Some("completed") && task.settled.borrow().is_some() {
-                Readiness::Ready
-            } else {
-                Readiness::Pending
-            },
-        )
+        if status.as_deref() == Some("running") || task.settled.borrow().is_none() {
+            return Ok(Readiness::Pending);
+        }
+        let Ok(shared) = task.shared.try_lock() else {
+            return Ok(Readiness::Pending);
+        };
+        if self.on_abnormal_exit_only && shared.state != BackgroundTaskState::Failed {
+            return Ok(Readiness::Revoked);
+        }
+        Ok(Readiness::Ready(shared.state, shared.exit_code))
     }
 }
 
 pub fn enabled(st: &AppState) -> Result<bool, String> {
+    // Automatic background completion delivery is enabled by default for local
+    // Agent sessions; an explicit `false` opt-out is still respected if set.
     Ok(st
         .db
         .get_setting("app")
@@ -154,7 +159,23 @@ pub fn enabled(st: &AppState) -> Result<bool, String> {
             v.get("backgroundJobContinuationEnabled")
                 .and_then(serde_json::Value::as_bool)
         })
-        == Some(true))
+        != Some(false))
+}
+
+/// Registration is best-effort; the already running task remains observable.
+pub(super) fn auto_register(st: &mut AppState, task: &BackgroundTask, source_turn: Option<&str>) {
+    let Some(turn) = source_turn else { return };
+    match Continuation::register(st, task, turn) {
+        Ok(entry) => {
+            st.background_tasks
+                .continuations
+                .insert(task.id.clone(), entry);
+        }
+        Err((code, message)) if code == "INTERNAL" => {
+            tracing::warn!(%message, "Could not register background continuation");
+        }
+        Err(_) => {}
+    }
 }
 
 pub fn turn_status(
@@ -196,8 +217,7 @@ pub fn authorize_registration(
     if !enabled(st).map_err(internal)? || !agent_session(st, session_id).map_err(internal)? {
         return Err((
             "PERMISSION_DENIED".into(),
-            "Background completion continuation is disabled in settings; use TaskWait instead"
-                .into(),
+            "Background completion continuation is unavailable for this session".into(),
         ));
     }
     if turn_status(st, session_id, turn_id)
@@ -218,8 +238,7 @@ pub fn authorize_registration(
     {
         return Err((
             "PERMISSION_DENIED".into(),
-            "Automatic continuation is unavailable under a remote permission ceiling; use TaskWait instead"
-                .into(),
+            "Automatic continuation is unavailable under a remote permission ceiling".into(),
         ));
     }
     if st

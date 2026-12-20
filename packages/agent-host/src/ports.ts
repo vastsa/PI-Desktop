@@ -51,7 +51,15 @@ export type QueuedTurnSkipped = QueuedTurnModeUnavailable & { sessionId: string;
 export const DESKTOP_PRINCIPAL_SUBJECT = "desktop";
 /** Main-only identity: serialized input cannot request an automatic turn. */
 export const TRUSTED_BACKGROUND_CONTINUATION: unique symbol = Symbol("pi-desktop.backgroundContinuation");
-export type TrustedBackgroundContinuation = { id: string; host: object };
+export type TrustedBackgroundContinuation =
+  | { kind?: "bash"; id: string; ids?: string[]; host: object }
+  | {
+      kind: "subagent";
+      id: string;
+      ids: string[];
+      deliveries: import("@pi-desktop/shared").SubagentDeliveryItem[];
+      host: object;
+    };
 
 /** Main-resolved mode intent. Never read from serialized RACP requests. */
 export type QueuedModeMetadata = {

@@ -297,6 +297,7 @@ test("Desktop prompt and compact handlers refuse the stale runtime after a succe
     "../runtime/mode-continuation-retry": continuationRetry,
     "../runtime/mode-sidecar-definition": sidecarDefinition,
     "../runtime/background-continuations": { backgroundContinuationOrigin() {} },
+    "../runtime/background-stop": await import("../electron/main/runtime/background-stop.ts"),
     "../prompt-attachments": {
       preparePromptAttachments: async () => [], appendPromptFallbackPaths: (text) => text,
       durableUserMessageId: () => "new-message",

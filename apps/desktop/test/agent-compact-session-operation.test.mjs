@@ -77,6 +77,9 @@ function buildHarness({ hostCall, sidecarCall }) {
     "../runtime/mode-runs": modeRuns,
     "../runtime/mode-continuation-retry": continuationRetry,
     "../runtime/mode-sidecar-definition": modeSidecarDefinition,
+    "../runtime/background-stop": {
+      stopBackgroundWorkOrThrow: async () => ({ ok: true }),
+    },
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,
       backgroundCompletionMessage: () => assert.fail("compaction must not deliver a background result"),

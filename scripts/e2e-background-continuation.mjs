@@ -31,11 +31,11 @@ const provider = createServer(async (req, res) => {
     const body = JSON.parse(raw); const step = round++;
     let delta;
     if (step === 0) {
-      assert(body.tools.some(tool => tool.function.name === "Bash" && tool.function.parameters.properties.notifyOnExit));
-      delta = { role: "assistant", tool_calls: [{ index: 0, id: "launch-test", type: "function", function: { name: "Bash", arguments: JSON.stringify({ command: "node test.cjs", runInBackground: true, notifyOnExit: true }) } }] };
+      assert(body.tools.some(tool => tool.function.name === "Bash" && !tool.function.parameters.properties.notifyOnExit));
+      delta = { role: "assistant", tool_calls: [{ index: 0, id: "launch-test", type: "function", function: { name: "Bash", arguments: JSON.stringify({ command: "node test.cjs", runInBackground: true }) } }] };
     } else if (step === 1) {
       const result = JSON.parse(body.messages.find(message => message.role === "tool" && message.tool_call_id === "launch-test").content);
-      job = result.job; assert.equal(result.continuationRequested, true);
+      job = result.job;
       delta = { role: "assistant", content: "Tests are running; I will handle the result when they finish." };
     } else if (step === 2) {
       assert.equal(settled, true, "first turn must really end before resume");
@@ -55,8 +55,10 @@ await new Promise(resolve => provider.listen(0, "127.0.0.1", resolve));
 let continuationRun;
 try {
   await host.start();
-  assert.notEqual((await host.call("settings.get")).backgroundJobContinuationEnabled, true, "legacy/missing setting is off");
-  await host.call("settings.set", { backgroundJobContinuationEnabled: true, ...(process.platform === "win32" ? { defaultCommandShell: "cmd" } : {}) });
+  assert.notEqual((await host.call("settings.get")).backgroundJobContinuationEnabled, false, "background continuation defaults on");
+  if (process.platform === "win32") {
+    await host.call("settings.set", { defaultCommandShell: "cmd" });
+  }
   const owner = await createSession(host, workspace, "Automatic continuation fixture");
   await configureSession(host, owner, "agent", "auto");
   const { effective: commandShell } = await host.call("commandShells.list");
@@ -115,7 +117,7 @@ try {
   const execute = (call, command) => host.call("tools.execute", {
     sessionId: owner.id, turnId: source, toolCallId: call, toolName: "Bash", mode: "agent", runInBackground: true,
     expectedCommandShellId: commandShell.id, expectedCommandShellDialect: commandShell.dialect,
-    args: { command, runInBackground: true, notifyOnExit: true },
+    args: { command, runInBackground: true },
   });
   const launched = await execute("cancel-on-disable", "node waiting.cjs");
   assert.equal(launched.ok, true);
@@ -123,13 +125,15 @@ try {
   await host.call("settings.set", { backgroundJobContinuationEnabled: false });
   const tasks = (await host.call("backgroundTasks.list")).tasks;
   assert.equal(tasks.find(task => task.id === pendingJob.id).continuation, "cancelled");
-  assert.equal((await host.call("backgroundJobs.wait", { sessionId: owner.id, id: pendingJob.id })).state, "running");
-  await assert.rejects(execute("disabled-registration", "node test.cjs"), error => error.errorCode === "PERMISSION_DENIED");
-  assert.equal((await host.call("backgroundTasks.list")).tasks.length, tasks.length);
+  assert.equal((await host.call("backgroundJobs.output", { sessionId: owner.id, id: pendingJob.id })).state, "running");
+  const disabledLaunch = await execute("disabled-registration", "node waiting.cjs");
+  assert.equal(disabledLaunch.ok, true);
+  assert.equal(disabledLaunch.content.continuationRequested, false);
   await host.call("backgroundJobs.stop", { sessionId: owner.id, id: pendingJob.id, timeoutMs: 1000 });
+  await host.call("backgroundJobs.stop", { sessionId: owner.id, id: disabledLaunch.content.job.id, timeoutMs: 1000 });
   await endTurn(host, source);
   assert.deepEqual((await host.call("backgroundContinuations.list", {})).tasks, []);
-  console.log(JSON.stringify({ ok: true, rounds: round, continuationTurns: starts.length, checks: ["original turn ended before process exit", "disabled Agent rejects background admission", "no follow-up user message", "same job and final error output", "Main identity + AgentHost admission", "tool result rather than user instruction", "single continuation", "default off", "disable revokes without killing process", "disabled launch rejected before registration"] }, null, 2));
+  console.log(JSON.stringify({ ok: true, rounds: round, continuationTurns: starts.length, checks: ["original turn ended before process exit", "disabled Agent rejects background admission", "no follow-up user message", "same job and final error output", "Main identity + AgentHost admission", "tool result rather than user instruction", "single continuation", "default on", "disable revokes without killing process", "disabled launch omits continuation"] }, null, 2));
 } finally {
   clearInterval(wakeTimer); coordinator?.dispose(); await runtime?.dispose(); await host.stop(); await new Promise(resolve => provider.close(resolve));
 }

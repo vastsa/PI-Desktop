@@ -1,4 +1,6 @@
 import { forgetTranscriptReadingState } from "../../lib/transcript-reading-position";
+import { forgetCachedContext } from "../../features/chat/context/context-cache";
+import { forgetSessionContextVisibility } from "../../features/chat/context/context-visibility";
 import i18n from "i18next";
 import type { ProjectWorkspace } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
@@ -160,6 +162,8 @@ function clearLocalSessionState(
   id: string,
 ): void {
   forgetTranscriptReadingState(id);
+  forgetCachedContext(id);
+  forgetSessionContextVisibility(id);
   runtime.pendingSessionConfigurations.delete(id);
   runtime.modeSelectionLock.cancel(id);
   runtime.sessionPreviews.forget(id);

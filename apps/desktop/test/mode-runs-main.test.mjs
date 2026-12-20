@@ -53,7 +53,7 @@ function run(overrides = {}) {
   };
 }
 
-function fixture({ open = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition, ptcSnapshot } = {}) {
+function fixture({ open = null, claim, hasPendingBackgroundWork, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition, ptcSnapshot } = {}) {
   const calls = [];
   const continuations = [];
   const aborts = [];
@@ -91,6 +91,7 @@ function fixture({ open = null, claim, settle = { run: null, continue: false }, 
   const coordinator = createModeRunCoordinator({
     getHost: () => host,
     catalog,
+    hasPendingBackgroundWork,
     startContinuation: async (sessionId, origin, content) => {
       continuations.push({ sessionId, origin, content });
     },
@@ -247,6 +248,24 @@ test("settling a claimed turn reports tokens and starts the Host continuation", 
   // A second settlement of the same turn is a no-op.
   await coordinator.settleTurn("s1", "t1", { reason: "completed" });
   assert.equal(calls.filter((call) => call.method === "modes.settleTurn").length, 1);
+});
+
+for (const replaced of [false, true]) test(`background drain resumes only the deferred workflow (replaced: ${replaced})`, async () => {
+  let running = true;
+  const settled = run({ composition: {} });
+  const open = { ...settled };
+  const { coordinator, continuations } = fixture({ open, settle: { run: settled, continue: true },
+    hasPendingBackgroundWork: async () => running });
+  await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });
+  await coordinator.settleTurn("s1", "t1", { reason: "completed" });
+  await tick();
+  assert.equal(continuations.length, 0);
+  running = false;
+  if (replaced) open.id = "other";
+  await coordinator.resumeIfDeferred("s1");
+  await coordinator.resumeIfDeferred("s1");
+  await tick();
+  assert.equal(continuations.length, replaced ? 0 : 1);
 });
 
 test("an unclaimed turn settles nothing", async () => {

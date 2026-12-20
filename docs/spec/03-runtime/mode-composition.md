@@ -22,6 +22,15 @@ Execution is frozen with the stage, not taken from the current picker. A new
 claim can change routing after settlement; appending input cannot. Script
 children remain subject to the stage and session permissions.
 
+## Background work at a stage boundary
+
+Automatic continuation waits for running subagents and finite Bash commands
+that yielded to the background, not for daemons or already queued reports.
+Reports require an independent turn and cannot claim an open workflow.
+When execution drains, Main rechecks the Host, session, run, stage and round
+before resuming. A replaced run or pending decision is never resumed by a
+late completion. Stop all also stops background work and suppresses delivery.
+
 ## Workflow rounds
 
 A model/chat turn releases the execution claim and records usage. It does not

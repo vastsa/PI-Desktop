@@ -137,11 +137,15 @@ export function createModeRunCoordinator(deps: {
    * (finish as an ordinary turn of the mode the session returned to).
    */
   notifyTurn: (sessionId: string, turnId: string, input: ModeTurnNotice) => Promise<void>;
+  hasPendingBackgroundWork?: (sessionId: string) => Promise<boolean>;
   logger: { app: (...args: any[]) => void };
   isQuitting: () => boolean;
 }) {
   /** Durable turn id → the run it holds a claim on. */
   const turnRuns = new Map<string, TurnClaim & { returnTo: string }>();
+  // Independent receipts can only be delivered after a workflow releases the
+  // session. Wait for live work, not its queued receipt, and pin the owner.
+  const deferred = new Map<string, { host: HostCaller; result: ModeSettleResult }>();
   const drain = createInterruptDrain(deps);
   const scheduler = createContinuationScheduler({
     getHost: deps.getHost, isQuitting: deps.isQuitting,
@@ -412,6 +416,7 @@ export function createModeRunCoordinator(deps: {
       if (boundary) stageBoundaries.delete(input.sessionId);
       returning.delete(input.sessionId);
       const definition = claim.definition ?? selected;
+      deferred.delete(input.sessionId);
       turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id, returnTo: definition?.returnTo ?? "plan" });
       if (!definition) {
         await this.abandonTurn(input.sessionId, input.turnId);
@@ -490,12 +495,12 @@ export function createModeRunCoordinator(deps: {
       }
       const entry = turnRuns.get(turnId);
       if (!entry || entry.sessionId !== sessionId) {
-        const { run } = await this.get(sessionId);
-        if (run?.modeId === "goal" && run.state === "running" && !run.activeTurnId) scheduleContinuation(sessionId, "host", run ?? undefined);
+        await this.resumeIfDeferred(sessionId);
         return;
       }
       turnRuns.delete(turnId);
-      const settle = () => host().call<ModeSettleResult>("modes.settleTurn", {
+      const settlementHost = host();
+      const settle = () => settlementHost.call<ModeSettleResult>("modes.settleTurn", {
         sessionId,
         runId: entry.runId,
         turnId,
@@ -505,7 +510,16 @@ export function createModeRunCoordinator(deps: {
         ...(end.reason === "completed" && end.workflowHandoff ? { handoff: end.workflowHandoff } : {}),
       });
       entry.retrySettlement = settle;
-      await transition(sessionId, "host", settle);
+      await transition(sessionId, "host", async () => {
+        const result = await settle();
+        if (result.continue && end.reason === "completed" && deps.hasPendingBackgroundWork) {
+          if (settlementHost !== deps.getHost()) return { ...result, continue: false };
+          deferred.set(sessionId, { host: settlementHost, result });
+          await this.resumeIfDeferred(sessionId);
+          return { ...result, continue: false };
+        }
+        return result;
+      });
       entry.retrySettlement = undefined;
     },
 
@@ -596,6 +610,32 @@ export function createModeRunCoordinator(deps: {
      */
     continueResumedGoal(sessionId: string): void {
       scheduleContinuation(sessionId, "host");
+    },
+
+    /** Resume a mode run whose continuation was deferred while waiting on background work. */
+    async resumeIfDeferred(sessionId?: string): Promise<void> {
+      if (!sessionId) {
+        await Promise.all([...deferred.keys()].map(id => this.resumeIfDeferred(id)));
+        return;
+      }
+      const entry = deferred.get(sessionId);
+      if (!entry || deps.isQuitting()) return;
+      const owner = entry.result.resumedParent ?? entry.result.run;
+      if (!owner || entry.host !== deps.getHost()) {
+        deferred.delete(sessionId);
+        return;
+      }
+      try {
+        if (await deps.hasPendingBackgroundWork?.(sessionId)) return;
+        const { run } = await entry.host.call<ModeRunResult>("modes.get", { sessionId });
+        if (entry !== deferred.get(sessionId)) return;
+        deferred.delete(sessionId);
+        if (entry.host !== deps.getHost() || !run || run.id !== owner.id || run.stageId !== owner.stageId
+          || run.roundsCompleted !== owner.roundsCompleted || run.state !== "running" || run.activeTurnId || run.workflowDecision) return;
+        continueRun(sessionId, { ...entry.result, ...(entry.result.resumedParent ? { resumedParent: run } : { run }) }, "host");
+      } catch (error) {
+        deps.logger.app("session", "warn", "Deferred mode continuation lookup failed", { sessionId, data: String(error) });
+      }
     },
 
     /**

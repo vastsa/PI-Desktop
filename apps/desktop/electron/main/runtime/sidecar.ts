@@ -32,6 +32,7 @@ import { currentSystemProxyRelayUrl } from "../network-proxy";
 export type SidecarRuntimeDependencies = {
   runtimeState: RuntimeState;
   observeBackgroundResult?: (event: AgentEventEnvelope) => void;
+  onSubagentDeliveriesReady?: (sessionId: string) => void;
   steeringReplies: Set<string>;
   logger: Logger;
   sendToRenderer: (channel: string, payload: unknown) => void;
@@ -75,6 +76,7 @@ export type SidecarRuntimeDependencies = {
 export function createSidecarRuntime({
   runtimeState,
   observeBackgroundResult,
+  onSubagentDeliveriesReady,
   steeringReplies,
   logger,
   sendToRenderer,
@@ -211,6 +213,19 @@ export function createSidecarRuntime({
       // Native AgentSession already persisted the event to its canonical Pi
       // JSONL. It owns neither the Desktop outbox nor Host queue/turn state.
       sendToRenderer(IPC.event.agentMessage, params as AgentEventEnvelope);
+      return;
+    }
+    if (method === "subagent.statusChanged") {
+      if (runtimeState.sidecar !== s) return;
+      sendToRenderer(IPC.event.subagentsChanged, params);
+      return;
+    }
+    if (method === "subagent.deliveriesReady") {
+      if (runtimeState.sidecar !== s) return;
+      const sid = (params as { sessionId?: unknown } | null)?.sessionId;
+      if (typeof sid === "string" && sid.trim()) {
+        onSubagentDeliveriesReady?.(sid);
+      }
       return;
     }
     if (method === "agent.event") {

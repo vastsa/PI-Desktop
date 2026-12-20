@@ -29,6 +29,7 @@ import { LiveVoiceControls } from "../../voice/live/LiveVoiceControls";
 import { ComputerUseIndicator } from "../../computer-use/ComputerUseIndicator";
 import { ComposerModelPicker } from "./ComposerModelPicker";
 import type { useComposerModelMenu } from "./hooks/useComposerModelMenu";
+import { useLiveSubagentsPassive, useLiveSubagentsStore } from "../subagents/live-subagents-store";
 
 function interruptStageTarget(sessionId: string | undefined) {
   const runs = sessionId ? useModesStore.getState().runs[sessionId] ?? [] : [];
@@ -260,6 +261,13 @@ export function ComposerToolbar({
             <IconUndo2 size={15} aria-hidden="true" />
           </TooltipButton>
         ) : null}
+        <StopAllButton
+          t={t}
+          sessionId={workSessionId}
+          stopAllowed={stopAllowed}
+          abort={abort}
+          showToast={showToast}
+        />
         {runActive && !hasDraftContent ? (
           <TooltipButton
             type="button"
@@ -267,7 +275,7 @@ export function ComposerToolbar({
             tooltip={t("chat.stopGenerating")}
             ariaLabel={t("chat.stopGenerating")}
             disabled={!stopAllowed}
-            onClick={() => void abort(interruptStageTarget(workSessionId)).catch((error) => {
+            onClick={() => void abort("turn", interruptStageTarget(workSessionId)).catch((error) => {
               if (workSessionId && modeErrorCode(error) === "MODE_REVISION_CONFLICT") {
                 void refreshModeRun(workSessionId).catch((failure) => showToast(modeErrorMessage(t, failure), { variant: "error" }));
               }
@@ -312,5 +320,48 @@ export function ComposerToolbar({
         )}
       </div>
     </div>
+  );
+}
+
+function StopAllButton({
+  t,
+  sessionId,
+  stopAllowed,
+  abort,
+  showToast,
+}: {
+  t: TFunction;
+  sessionId?: string;
+  stopAllowed?: boolean;
+  abort: AppState["abort"];
+  showToast: AppState["showToast"];
+}) {
+  const liveSubagents = useLiveSubagentsPassive(sessionId);
+  const runningSubagents = liveSubagents.filter((item) => item.status === "running").length;
+  const runningBash = useLiveSubagentsStore((state) =>
+    sessionId ? (state.runningBashBySession[sessionId] ?? 0) : 0,
+  );
+  const backgroundCount = runningSubagents + runningBash;
+  if (backgroundCount === 0) return null;
+
+  return (
+    <TooltipButton
+      type="button"
+      className="composer-stop-all-btn"
+      tooltip={t("chat.stopAllTooltip")}
+      ariaLabel={t("chat.stopAll")}
+      disabled={!stopAllowed}
+      onClick={() =>
+        void abort("all", interruptStageTarget(sessionId)).catch((error) => {
+          if (sessionId && modeErrorCode(error) === "MODE_REVISION_CONFLICT") {
+            void refreshModeRun(sessionId).catch((failure) => showToast(modeErrorMessage(t, failure), { variant: "error" }));
+          }
+          showToast(modeErrorMessage(t, error), { variant: "error" });
+        })
+      }
+    >
+      <IconStop size={12} aria-hidden="true" />
+      <span>{t("chat.stopAll")}</span>
+    </TooltipButton>
   );
 }

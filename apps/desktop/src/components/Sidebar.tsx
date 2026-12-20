@@ -43,7 +43,7 @@ import {
   updateProjectSessionExpansion,
 } from "../lib/sidebar-project-sessions";
 import { selectRecentSessions } from "../lib/sidebar-recent-sessions";
-import { useSidebarRecentSessionsSettings } from "../features/sessions/useSidebarRecentSessionsSettings";
+import { useSidebarRecentSessionsLayout } from "../features/sessions/useSidebarRecentSessionsLayout";
 import { SidebarRecentSessionsSection } from "./SidebarRecentSessionsSection";
 import { listableSessions } from "../lib/session-origin";
 import { sessionIsReusableEmpty } from "../lib/session-create";
@@ -320,13 +320,13 @@ export function Sidebar({
     registerDismissGuard: registerSessionHoverCardDismissGuard,
   } = useSessionHoverCard();
   const [expandedProjectSessions, setExpandedProjectSessions] = useState<Record<string, boolean>>({});
+  const recentLayout = useSidebarRecentSessionsLayout();
   const {
-    pageSize: recentSessionsPageSize,
     collapsed: recentSessionsCollapsed,
     limit: recentSessionsLimit,
     showMore: showMoreRecentSessions,
     toggleCollapsed: toggleRecentSessionsCollapsed,
-  } = useSidebarRecentSessionsSettings(showSessionsSection);
+  } = recentLayout;
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
   const [dropProjectKey, setDropProjectKey] = useState<string | null>(null);
   const [projectsDropActive, setProjectsDropActive] = useState(false);
@@ -1037,7 +1037,6 @@ export function Sidebar({
     collapsed: projectCollapsed,
     expanded: expandedProjectSessions,
     limit: recentSessionsLimit,
-    pageSize: recentSessionsPageSize,
     recentCollapsed: recentSessionsCollapsed,
     showRecent: showSessionsSection,
     showProjects: showProjectsSection,
@@ -2510,6 +2509,7 @@ export function Sidebar({
             nextPageCount={recentNextPageCount}
             loadMoreLabel={t("nav.loadMoreCount", { count: recentNextPageCount })}
             onLoadMore={showMoreRecentSessions}
+            listHeight={recentLayout.height} onResize={recentLayout.resize}
             onOpenSectionMenu={(event) =>
               openSectionMenu("sessions", event.clientX, event.clientY)}
             onBodyScroll={() => {

@@ -44,7 +44,7 @@ for (const change of [{ maxTurns: 19 }, { input: "updated objective", revision: 
     const original = { sessionId: "s", ...target };
     assert.deepEqual(f.calls, [["modes.interruptStage", original], ["modes.get", { sessionId: "s" }],
       ["modes.interruptStage", { ...original, expectedRevision: latest.revision }]]);
-    assert.deepEqual(f.effects, ["prompts", "tools", ["agent.abort", { sessionId: "s", turnId: "turn" }], ["aborted", "turn"]]);
+    assert.deepEqual(f.effects, ["prompts", "tools", ["agent.abort", { sessionId: "s", scope: "turn", turnId: "turn" }], ["aborted", "turn"]]);
   });
 }
 
@@ -89,5 +89,5 @@ test("a double click does not cancel or settle a second time after the first ret
   const results = await Promise.all([f.stop(), f.stop()]);
   assert.equal(results[0].ok, true);
   assert.equal(results[1].aborted, false);
-  assert.deepEqual(f.effects, ["prompts", "tools", ["agent.abort", { sessionId: "s", turnId: "turn" }], ["aborted", "turn"]]);
+  assert.deepEqual(f.effects, ["prompts", "tools", ["agent.abort", { sessionId: "s", scope: "turn", turnId: "turn" }], ["aborted", "turn"]]);
 });

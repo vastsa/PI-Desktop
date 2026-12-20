@@ -82,6 +82,10 @@
   uncompleted round.
 
 - During approval and manual Start, attempt edit, regeneration, deletion and version switching. Check that history and decision revision survive. Fail or stop an interlude and verify only an explicit Start continues the approved revision. Disable a queued mode and check one notice and exactly one delivery of the next eligible message.
+- Settle a workflow turn while a finite Bash command or subagent is running.
+  Verify no early continuation, then drain the work with a report still queued.
+  Only the original running stage may continue once. Replace the run before
+  drain and verify the old completion cannot start the replacement.
 - Delay mode selection in A, switch to B and verify independent selection and dispatch. Fail selection in A and retain its draft. Deliver a late background result for A while a different run is paused and verify no unrelated wakeup. Restart interrupted work and verify old timers cannot resume it.
 - Attempt first save with an existing ID, then save a bundle with an unreadable file. Verify the error identifies the conflict or file and existing bytes are unchanged.
 
