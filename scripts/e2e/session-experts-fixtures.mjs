@@ -318,6 +318,27 @@ export async function ipcInvoke(renderer, channel, ...args) {
   );
 }
 
+export async function waitForTurnRelease(renderer, sessionId, timeoutMs = 45_000) {
+  await renderer.until(async (id) => {
+    const list = await window.piDesktop.invoke("pi-desktop/session/list");
+    const running = list?.data?.runningSessionIds;
+    return list?.ok && Array.isArray(running) && !running.includes(id);
+  }, sessionId, `Main to release session ${sessionId} after session.endTurn`, timeoutMs);
+}
+
+export function countStartedDelegations(messages) {
+  return (messages ?? []).filter(
+    (message) => message.role === "tool" && message.toolName === "Task" && message.toolResult?.details?.delegationId,
+  ).length;
+}
+
+export function hasSettledParent(messages) {
+  const last = messages.findLast((message) => !message.parentToolCallId);
+  return last?.role === "error" || (
+    last?.role === "assistant" && last.status !== "streaming" && !last.toolCallId && last.stopReason !== "toolUse"
+  );
+}
+
 export async function waitForIdle(renderer, sessionId, timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {

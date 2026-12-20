@@ -35,7 +35,7 @@ import { connectControl, connectRenderer } from "../apps/desktop/test/e2e/plugin
 import { assertDesktopBuild, pluginWindowArgs, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { startSessionExpertsStub, TOOLS } from "./e2e/session-experts-stub.mjs";
-import { readSessionExpertKv } from "./e2e/session-experts-fixtures.mjs";
+import { hasSettledParent, readSessionExpertKv, waitForTurnRelease } from "./e2e/session-experts-fixtures.mjs";
 
 const root = repositoryRoot();
 const runRoot = mkdtempSync(join(realpathSync(tmpdir()), "pi-experts-e2e-"));
@@ -313,18 +313,12 @@ async function runPromptAndWait(renderer, control, sessionId, content, expectErr
     throw new Error(`agent.prompt failed: ${JSON.stringify(res)}`);
   }
   await control.waitForTurn(sessionId, 45_000, res?.data?.turnId);
+  await waitForTurnRelease(renderer, sessionId);
   let msgs = [];
   const flushDeadline = Date.now() + 5_000;
   while (Date.now() < flushDeadline) {
     msgs = await control.messages(sessionId);
-    const tail = msgs.slice(beforeCount);
-    if (
-      tail.some(
-        (m) => !m.parentToolCallId && ((m.role === "assistant" && m.status !== "streaming") || m.role === "error"),
-      )
-    ) {
-      break;
-    }
+    if (hasSettledParent(msgs.slice(beforeCount))) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   return { ok: true, res, messages: msgs };

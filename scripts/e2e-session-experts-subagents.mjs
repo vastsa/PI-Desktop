@@ -33,10 +33,12 @@ import { join } from "node:path";
 import { Host } from "./e2e/host.mjs";
 import {
   copyCompanionExamplePlugins,
+  countStartedDelegations,
   createChecker,
   createE2EHarness,
   createSecOpsPluginFixture,
   getSession,
+  hasSettledParent,
   ipcInvoke,
   RUST_AUDITOR_SKILLS,
   SEC_OPS_SKILLS,
@@ -47,6 +49,7 @@ import {
   sqliteExec,
   startConfigurableStub,
   textOf,
+  waitForTurnRelease,
 } from "./e2e/session-experts-fixtures.mjs";
 import { TOOLS } from "./e2e/session-experts-stub.mjs";
 
@@ -200,19 +203,6 @@ function countReportedDelegations(messages) {
   }
   return count;
 }
-function countStartedDelegations(messages) {
-  return (messages ?? []).filter(
-    (message) => message.role === "tool" && message.toolName === "Task" && message.toolResult?.details?.delegationId,
-  ).length;
-}
-
-async function waitForTurnRelease(renderer, sessionId, timeoutMs) {
-  await renderer.until(async (id) => {
-    const list = await window.piDesktop.invoke("pi-desktop/session/list");
-    const running = list?.data?.runningSessionIds;
-    return list?.ok && Array.isArray(running) && !running.includes(id);
-  }, sessionId, `Main to release session ${sessionId} after session.endTurn`, timeoutMs);
-}
 
 async function sendPromptAndWait(renderer, control, sessionId, content, timeoutMs = 45_000) {
   const beforeSession = await getSession(renderer, sessionId, 500).catch(() => null);
@@ -247,11 +237,7 @@ async function sendPromptAndWait(renderer, control, sessionId, content, timeoutM
   while (Date.now() < flushDeadline) {
     const session = await getSession(renderer, sessionId, 500).catch(() => null);
     messages = session?.messages ?? (await control.messages(sessionId));
-    const tail = messages.slice(beforeCount);
-    const hasSettledParent = tail.some(
-      (m) => !m.parentToolCallId && ((m.role === "assistant" && m.status !== "streaming") || m.role === "error"),
-    );
-    if (hasSettledParent) break;
+    if (hasSettledParent(messages.slice(beforeCount))) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   const startedDelta = countStartedDelegations(messages) - startedBefore;

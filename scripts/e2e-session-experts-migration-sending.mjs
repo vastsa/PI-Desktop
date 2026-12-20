@@ -15,10 +15,12 @@ import { join } from "node:path";
 import { Host } from "./e2e/host.mjs";
 import {
   copyCompanionExamplePlugins,
+  countStartedDelegations,
   createChecker,
   createE2EHarness,
   createSecOpsPluginFixture,
   getSession,
+  hasSettledParent,
   ipcInvoke,
   RUST_AUDITOR_SKILLS,
   SEC_OPS_SKILLS,
@@ -33,6 +35,7 @@ import {
   startConfigurableStub,
   textOf,
   waitForIdle,
+  waitForTurnRelease,
 } from "./e2e/session-experts-fixtures.mjs";
 import { TOOLS } from "./e2e/session-experts-stub.mjs";
 
@@ -184,12 +187,6 @@ function countReportedDelegations(messages) {
   return count;
 }
 
-function countStartedDelegations(messages) {
-  return (messages ?? []).filter(
-    (m) => m?.role === "tool" && /Delegation\s+[0-9a-f-]{8,}:/i.test(String(m.content ?? "")),
-  ).length;
-}
-
 function hasTaskReport(messages) {
   return countTaskReports(messages) > 0;
 }
@@ -276,7 +273,7 @@ async function sendPromptAndWait(renderer, control, sessionId, content, timeoutM
     throw new Error(`pi-desktop/agent/prompt failed for ${sessionId}: ${JSON.stringify(res)}`);
   }
   await control.waitForTurn(sessionId, timeoutMs, res?.data?.turnId, previousTurnId);
-  await waitForIdle(renderer, sessionId, timeoutMs);
+  await waitForTurnRelease(renderer, sessionId, timeoutMs);
   // The sidecar flips `isRunning` to false before Main's async persistence
   // outbox finishes writing `message_end` rows (including `Task` tool results
   // and the final assistant reply) to SQLite. Poll briefly until the turn's
@@ -286,11 +283,7 @@ async function sendPromptAndWait(renderer, control, sessionId, content, timeoutM
   while (Date.now() < flushDeadline) {
     const session = await getSession(renderer, sessionId, 500).catch(() => null);
     messages = session?.messages ?? (await control.messages(sessionId));
-    const tail = messages.slice(beforeCount);
-    const hasSettledParent = tail.some(
-      (m) => !m.parentToolCallId && ((m.role === "assistant" && m.status !== "streaming") || m.role === "error"),
-    );
-    if (hasSettledParent) break;
+    if (hasSettledParent(messages.slice(beforeCount))) break;
     await sleep(100);
   }
   const startedDelta = countStartedDelegations(messages) - startedBefore;
@@ -320,6 +313,7 @@ async function sendPromptAndWait(renderer, control, sessionId, content, timeoutM
           .slice(lastReport + 1)
           .some((m) => m.role === "assistant" && m.status === "complete" && !m.parentToolCallId)
       ) {
+        await waitForTurnRelease(renderer, sessionId, timeoutMs);
         return { res, messages: nextMessages };
       }
     }
