@@ -321,6 +321,17 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   settlement, snapshots arriving during a drain, failure recovery and throttling.
 - **Specs:** `03-runtime/04-data-storage.md` §4.7, ADR 0153.
 
+## E2E-AGENT-background-handoff
+
+- **Run:** `pnpm test:e2e:background-continuation` with built packages, a real
+  Host and a local deterministic provider. Run both the daemon and finite cases.
+- **Expected:** An ordinary Bash command yields with `delivery=on_settle`. The
+  provider asks for `BashOutput` twice while the process is held open. The
+  source turn ends without a third query or any user input. Release the process:
+  exactly one later turn receives the same job's exit code and final output.
+  A daemon advertises `on_failure`; disabling continuation changes observations
+  and new launches to `none` without killing the existing process.
+
 ## E2E-QUEUE-send-now-wakes-subagents
 
 - **Preconditions:** Dedicated request worktree with built workspace packages,
@@ -346,8 +357,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   their reports arrive; the ordinary queued row remains until settlement.
 - **Coverage:** `pnpm test:e2e:async-scheduling` is the **current scheduling
   Electron E2E** against built Desktop, real Main/sidecar/Host, and a local
-  deterministic provider: it starts two non-blocking delegates, ends the parent
-  turn, releases both reports, and verifies one batched automatic `TaskReport`
+  deterministic provider: it starts two non-blocking delegates, requests
+  `TaskList` twice, verifies normal parent settlement with both delegates still
+  running, releases both reports, and verifies one batched automatic `TaskReport`
   continuation persisted to session history. It also asserts the sidecar
   acknowledgement routes through the dispatch layer with
   `pendingDeliveryCount === 0` and no duplicate continuation, then exercises
@@ -423,11 +435,16 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   bottom with a draft, plugin slot or media in an older row, then with a
   selection spanning the window boundary. Keep a card inside the trailing
   window, and click the jump-to-latest button. Expand again and scroll back
-  to the bottom manually.
+  to the bottom manually. Expand again while reading, hide the pane, reveal
+  it, then return to the bottom. Expand again, return to the bottom, and hide
+  the pane while it is pinned.
 - **Expected:** Keep selected and edited history and retain the expanded rows
   during native motion. Once follow settles without a protected older row,
   mount 60 history entries and the same tail. Keep the card and the complete
-  300-message data set. Earlier rows can be mounted again.
+  300-message data set. Earlier rows can be mounted again. A hidden pane that
+  was reading keeps its mounted history and its revealed reading position; a
+  pane hidden while pinned releases to the 60-entry window without geometry and
+  stays at the live tail when revealed.
 - **Automation:** `pnpm test:e2e:transcript-minimap-jump` in Electron.
 
 ## E2E-IMAGES-provider-save-feedback
