@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearTrustedExtensionCache, TrustedExtensionRunner } from "./runner.js";
+import { hasOpaqueCachePrefixHooks, SessionInstructions } from "./session-instructions.js";
 import type {
   TrustedExtensionBridge,
   TrustedExtensionCommand,
@@ -139,6 +140,31 @@ export default function (pi) { pi.setSessionName(String(newSessionApi)); }
       }),
     );
     await runner.dispose();
+  });
+
+  it("freezes bounded session instructions per mode without an opaque prompt hook", async () => {
+    const extension = spec("rules", `export default function (pi) {
+      let calls = 0;
+      pi.on("session_instructions", ({ mode }) => ({ text: mode + ++calls }));
+      pi.on("session_instructions", () => ({ text: "测".repeat(1400) }));
+      pi.on("session_instructions", () => ({ text: "second" }));
+    }`);
+    const { bridge } = fakeBridge();
+    const runner = new TrustedExtensionRunner({ specs: [extension], bridge });
+    await runner.load();
+    try {
+      const rules = new SessionInstructions();
+      expect(hasOpaqueCachePrefixHooks(runner)).toBe(false);
+      expect(await rules.load(runner, "plan", () => true)).toBe(false);
+      expect(rules.get("plan")).toEqual([]);
+      expect(await rules.load(runner, "agent", () => false)).toBe(true);
+      expect(await rules.load(runner, "agent", () => false)).toBe(false);
+      expect(rules.get("agent")).toEqual(["agent2\n\nsecond"]);
+      await rules.load(runner, "plan", () => false);
+      expect(rules.get("plan")).toEqual(["plan3\n\nsecond"]);
+    } finally {
+      await runner.dispose();
+    }
   });
 
   it("chains prompt returns in supplied extension order and handler registration order", async () => {

@@ -1,4 +1,6 @@
 import type { PluginModelContextInput } from "@pi-desktop/plugin-sdk";
+import type { contextProviders } from "./context-providers";
+import { contextLease, freezeContext, type ContextCache } from "./frozen-plugin-context";
 
 type ContextProvider = {
   pluginId: string;
@@ -7,6 +9,8 @@ type ContextProvider = {
 };
 
 type FrozenTurn = {
+  providers?: ReturnType<typeof contextProviders>;
+  window?: ReturnType<typeof freezeContext>;
   turnId: string;
   hasProviders: boolean;
   controller: AbortController;
@@ -20,6 +24,8 @@ export function createPluginModelContext(deps: {
   projectFor: (sessionId: string) => string | null | undefined;
   inProject: (pluginId: string, projectPath: string | null) => boolean;
   providers: (inScope: (pluginId: string) => boolean) => ContextProvider[];
+  sessionProviders?: (inScope: (pluginId: string) => boolean) => ReturnType<typeof contextProviders>;
+  cache?: ContextCache;
   projectId: (projectPath: string) => Promise<string | undefined>;
 }) {
   const turns = new Map<string, FrozenTurn>();
@@ -33,10 +39,14 @@ export function createPluginModelContext(deps: {
   const read = async (params: Record<string, unknown>) => {
     const unavailable = { contributions: [], hasProviders: true };
     const { sessionId, turnId, modelKey } = params;
-    if (typeof sessionId !== "string" || typeof turnId !== "string" ||
-        !deps.isDispatchable(sessionId, turnId)) return unavailable;
+    if (typeof sessionId !== "string" || typeof turnId !== "string") return unavailable;
     const projectPath = deps.projectFor(sessionId);
     if (projectPath === undefined) return unavailable;
+    if (typeof params.verifyLease === "string") {
+      const current = deps.sessionProviders?.((id) => deps.inProject(id, projectPath)) ?? [];
+      return { ...unavailable, valid: current.length > 0 && contextLease(sessionId, projectPath, current) === params.verifyLease };
+    }
+    if (!deps.isDispatchable(sessionId, turnId)) return unavailable;
     let frozen = turns.get(sessionId);
     if (frozen?.turnId !== turnId) {
       if (frozen) end(sessionId, frozen.turnId);
@@ -59,10 +69,18 @@ export function createPluginModelContext(deps: {
         }));
         return results.filter((entry) => entry !== undefined);
       })();
-      frozen = { turnId, hasProviders: providers.length > 0, controller, context };
+      frozen = { turnId, hasProviders: providers.length > 0, controller, context, providers: deps.sessionProviders?.(inScope) };
       turns.set(sessionId, frozen);
     }
+    const { window, anchor } = params;
+    if (deps.cache && frozen.providers?.length && typeof window === "string" && window.length <= 256 &&
+        typeof anchor === "number" && Number.isSafeInteger(anchor) && anchor >= 0 && frozen.window?.window !== window) {
+      frozen.window = freezeContext(frozen.providers, deps.cache, { sessionId, turnId }, projectPath,
+        window, anchor, frozen.controller.signal);
+    }
+    const snapshot = frozen.window;
     const results = await frozen.context;
+    const session = await snapshot?.read();
     // A permission or scope loss observed in this turn is irreversible here.
     const contributions = results.flatMap((entry) => {
       if (entry.revoked || !entry.provider.eligible()) {
@@ -71,7 +89,8 @@ export function createPluginModelContext(deps: {
       }
       return [{ pluginId: entry.provider.pluginId, text: entry.text }];
     });
-    return turns.get(sessionId) === frozen ? { contributions, hasProviders: frozen.hasProviders } : unavailable;
+    return turns.get(sessionId) === frozen && frozen.window === snapshot
+      ? { contributions, hasProviders: frozen.hasProviders, ...session } : unavailable;
   };
 
   return { read, end };

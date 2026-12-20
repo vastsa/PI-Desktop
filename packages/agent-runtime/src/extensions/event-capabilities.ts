@@ -1,6 +1,7 @@
 /** Recognized Desktop events. Deferred names remain accepted for compatibility. */
 export const TRUSTED_EXTENSION_EVENTS = [
   "session_start",
+  "session_instructions",
   "session_shutdown",
   "session_info_changed",
   "project_trust",
@@ -38,6 +39,7 @@ export type TrustedExtensionEventName = (typeof TRUSTED_EXTENSION_EVENTS)[number
 /** Result means the Desktop caller consumes the returned value; mutation edits the payload. */
 export const TRUSTED_EXTENSION_EVENT_CAPABILITIES = {
   session_start: "notification",
+  session_instructions: "result",
   session_shutdown: "notification",
   session_info_changed: "notification",
   project_trust: "deferred",

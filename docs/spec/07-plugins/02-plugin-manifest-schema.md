@@ -227,6 +227,7 @@ providers?: PluginProviderContrib[]; // Host-owned provider rows; needs `provide
  windowAppearance?: PluginWindowAppearanceContrib; // native window background and Windows corner request; needs `ui.window.appearance`
  composerTransforms?: PluginComposerTransformContrib[]; // explicit Composer text actions; needs `composer.transform`
  modelContext?: true; // process-only onModelContext hook; needs `agent.modelContext`
+ sessionContext?: true;
  mcpServers?: PluginMcpServerContrib[];
   services?: PluginServiceContrib[];
   bus?: PluginBusContrib;
@@ -739,7 +740,7 @@ the oldest host you claim. Export `onLoad` / `onUnload` from `main`; there is no
    is missing: `themes` → `ui.theme`, `views` → `ui.view`, `providers` →
    `provider.register`, OAuth providers → `provider.oauth`, `composerTransforms` →
    `composer.transform`, `agentExtensions` → `agent.extension`,
-   `modelContext: true` → `agent.modelContext`,
+   `modelContext: true` or `sessionContext: true` → `agent.modelContext`,
    `windowAppearance` → `ui.window.appearance`, stdio servers →
    `mcp.server.local`, remote servers → `mcp.server.remote`, `services` →
    `background.service`, `bus.publish` → `bus.publish`, `bus.subscribe` →

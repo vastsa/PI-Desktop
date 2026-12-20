@@ -6,17 +6,28 @@ export type ReadPluginModelContext = (input: {
   sessionId: string;
   turnId: string;
   modelKey: string;
+  window?: string;
+  anchor?: number;
+  verifyLease?: string;
 }, signal?: AbortSignal) => Promise<{
   contributions: unknown[];
   hasProviders: boolean;
+  references?: unknown[];
+  lease?: string;
+  valid?: boolean;
 } | undefined>;
+
+export function contextAnchor(messages: Message[]): number {
+  return messages.reduce((count, message) => count + Number(message.role === "user"), -1);
+}
 
 /** Attach data to the request's user message without changing history, system
  * instructions, or the relative order of assistant/tool message pairs. */
-export function withPluginModelContext(messages: Message[], value: unknown): Message[] {
+export function withPluginModelContext(messages: Message[], value: unknown, anchor?: number): Message[] {
   if (!Array.isArray(value)) return messages;
-  let userIndex = messages.length - 1;
-  while (userIndex >= 0 && messages[userIndex]?.role !== "user") userIndex--;
+  let ordinal = -1;
+  const target = anchor ?? contextAnchor(messages);
+  const userIndex = messages.findIndex((message) => message.role === "user" && ++ordinal === target);
   const user = messages[userIndex] as UserMessage | undefined;
   if (!user) return messages;
   const blocks = [];
@@ -43,12 +54,22 @@ export function withPluginModelContext(messages: Message[], value: unknown): Mes
 }
 
 /** Check the actual augmented adapter context on every attempt. */
-export function preparePluginModelContext(model: Model<Api>, context: TranscriptContext, contributions: unknown): TranscriptContext {
+export function preparePluginModelContext(model: Model<Api>, context: TranscriptContext, contributions: unknown,
+  references?: unknown[]): TranscriptContext {
   const messages = withPluginModelContext(context.messages, contributions);
-  if (messages === context.messages) return context;
-  const input = { ...context, messages };
-  if (estimateOutputCapInputTokens(input, model) >= contextBudgetLimitsFor(model).hardLimit) {
+  let input = messages === context.messages ? context : { ...context, messages };
+  const limit = contextBudgetLimitsFor(model).hardLimit;
+  if (input !== context && estimateOutputCapInputTokens(input, model) >= limit) {
     throw new LocalRequestError("context-validation", { cause: new RangeError("Plugin context exceeds the model context budget") });
+  }
+  if (!Array.isArray(references)) return input;
+  for (const entry of references.slice(0, 8)) {
+    if (!entry || typeof entry !== "object" || !("anchor" in entry) || typeof entry.anchor !== "number"
+      || !Number.isSafeInteger(entry.anchor) || entry.anchor < 0) continue;
+    const projected = withPluginModelContext(input.messages, [entry], entry.anchor);
+    if (projected === input.messages) continue;
+    const next = { ...input, messages: projected };
+    if (estimateOutputCapInputTokens(next, model) < limit) input = next;
   }
   return input;
 }

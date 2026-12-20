@@ -2878,9 +2878,9 @@ pub(crate) async fn handle_request(
         "contextStrategy.read"
         | "contextStrategy.validate"
         | "contextStrategy.write"
-        | "contextStrategy.history" => {
-            let st = state.lock().await;
-            context_strategy::handle(&st, method, &params)
+        | "contextStrategy.history"
+        | "plugin.sessionContext" => {
+            context_strategy::handle(&*state.lock().await, method, &params)
         }
         "session.restoreContext" => {
             let st = state.lock().await;

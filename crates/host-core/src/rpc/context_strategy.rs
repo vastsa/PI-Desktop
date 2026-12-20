@@ -7,6 +7,8 @@ use crate::{
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
+mod session_context;
+
 pub(super) fn validate_setting(settings: &Value) -> Result<(), JsonRpcError> {
     let Some(value) = settings.get("contextStrategy") else {
         return Ok(());
@@ -129,6 +131,9 @@ pub(super) fn handle(
     params: &Value,
 ) -> Result<Value, JsonRpcError> {
     let session = params["sessionId"].as_str().ok_or_else(invalid)?;
+    if method == "plugin.sessionContext" {
+        return session_context::resolve(state, session, params);
+    }
     let (plugin, strategy) = authorize(state, session, params)?;
     let db = &state.db;
     if method == "contextStrategy.history" {

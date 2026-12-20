@@ -500,6 +500,15 @@ See E2E-146a.
 
 ### 5.1 Context checkpoint protection (D158/D203, ADR 0030/0049/0061/0064)
 
+Managed model requests may include frozen plugin references (ADR
+frozen-plugin-session-context). The runtime sends the active checkpoint ID
+and last user ordinal to Main, never user text. Main resolves registered
+snapshots through Host Core. The runtime attaches quoted, low-trust data to
+copies of the original anchor messages, not the journal or system instructions.
+Missing anchors and optional blocks over budget are skipped. Tool pairs keep
+their order. Only a still-valid provider lease permits warming a frozen request;
+per-turn context and opaque extension hooks retain their existing restrictions.
+
 The complete visible transcript and the model context are separate views of
 the same session. A durable checkpoint summarizes older model context while
 the renderer continues to show every original user, assistant, and tool row.

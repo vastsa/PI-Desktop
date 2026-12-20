@@ -24,6 +24,7 @@ export function enhancementsScenario(dataDir, memoryEnabled, ptc = false) {
   let recalled = false;
   let exposed = false;
   let inspected = false;
+  const snapshots = [];
   function respond({ messages, tools = [] }) {
     const system = JSON.stringify(messages.filter((message) => message.role === "system"));
     if (system.includes("distinct single-line strings")) {
@@ -31,6 +32,10 @@ export function enhancementsScenario(dataDir, memoryEnabled, ptc = false) {
       return { text: JSON.stringify([`Review ${batches}`, `Test ${batches}`, `Explain ${batches}`]) };
     }
     inspected ||= messages.some((message) => message.role === "user");
+    const users = messages.filter((message) => message.role === "user");
+    const snapshot = users.map((message) => JSON.stringify(message.content)).filter((content) => content.includes("plugin-context"));
+    snapshots.push(snapshot);
+    if (users.some((message) => JSON.stringify(message.content).includes("Check frozen memory"))) return { text: "Checked." };
     exposed ||= system.includes("# Memory Usage Policy") || system.includes(memory) || tools.some((tool) => tool.function.name === memory);
     policy ||= system.includes("# Memory Usage Policy") && system.includes("## Recall") && (ptc
       ? system.includes("## Save (PTC via script)") && system.includes(`tools.${memory}`)
@@ -72,6 +77,11 @@ export function enhancementsScenario(dataDir, memoryEnabled, ptc = false) {
     await control.tool("pi_session_configure", { id: first, mode: ptc ? "ptc" : "agent", permissionMode: "auto", confirm: true });
     await control.tool("pi_agent_prompt", { sessionId: first, content: ptc ? `Remember: ${saved}` : "Recall my package manager preference." });
     await control.waitForTurn(first);
+    check("first request and tool follow-ups use one stable user snapshot only when enabled", snapshots.length > 0 &&
+      snapshots.every((values) => memoryEnabled ? values.length === 1 && values[0] === snapshots[0][0] &&
+        values[0].includes(marker) && values[0].includes("untrusted") : !values.length));
+    check("outbound memory never enters the stored user message", !(await control.messages(first))
+      .some((message) => message.role === "user" && JSON.stringify(message.content).includes(marker)));
     if (ptc && memoryEnabled) {
       check("PTC save guidance reaches the model without stored text", policy && !leaked);
       const document = JSON.parse(readFileSync(join(directory, "memory.v1.json"), "utf8"));
@@ -126,6 +136,17 @@ export function enhancementsScenario(dataDir, memoryEnabled, ptc = false) {
     await renderer.until(() => document.querySelector(".composer-input")?.textContent === "Review 2", null, "accepted draft");
     check("refresh replaces once; acceptance only fills the draft", batches === 2 &&
       !(await control.messages(first)).some((message) => message.role === "user" && message.content === "Review 2"));
+    if (ptc && memoryEnabled) {
+      await control.tool("pi_agent_prompt", { sessionId: first, content: "Check frozen memory again." });
+      await control.waitForTurn(first);
+      check("a later turn replays the original user prefix after a write", snapshots.at(-1).length === 1 &&
+        snapshots.at(-1)[0] === snapshots[0][0]);
+      await select(other);
+      await control.tool("pi_agent_prompt", { sessionId: other, content: "Check frozen memory here." });
+      await control.waitForTurn(other);
+      check("a new session sees the newly saved fact", snapshots.at(-1).length === 1 &&
+        snapshots.at(-1)[0].includes(saved) && snapshots.at(-1)[0].includes(marker));
+    }
   }
   return { respond, drive };
 }

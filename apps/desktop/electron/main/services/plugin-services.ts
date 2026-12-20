@@ -62,6 +62,7 @@ import { createPluginSessionProjectResolver } from "./plugin-session-project";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
 import { createPluginModelContext } from "../runtime/plugin-model-context";
 import type { Logger } from "../logger";
+import { sessionContextCache } from "../runtime/frozen-plugin-context";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
 
 import { addFileLinesFromView, type FileManagerComposerContext } from "../file-line-reference";
@@ -531,17 +532,17 @@ export function createPluginServices({
    * plugin list is read.
    */
   const pluginScopes = new Map<string, ActivationScope>();
-  /**
-   * Project path per live session, so a tool dispatch can be scope-checked
-   * without asking host-core which project the session belongs to. Two windows
-   * can hold sessions on different projects, so this cannot be a single value.
-   */
+  /** Scope-check dispatch against the invoking session, not the selected window. */
   const sessionProjects = new Map<string, string | null>();
   const modelContext = createPluginModelContext({
     isDispatchable: isTurnDispatchable,
     projectFor: (sessionId) => sessionProjects.get(sessionId),
     inProject: pluginActiveInProject,
     providers: (inScope) => plugins.modelContextProviders(inScope),
+    sessionProviders: (inScope) => plugins.modelContextProviders(inScope, "sessionContext"),
+    cache: sessionContextCache(
+      async (input) => getHost()?.call<{ text: string; anchor: number } | null>("plugin.sessionContext", input, 150),
+      (pluginId) => logger.app("plugin", "warn", "plugin.sessionContext.failed", { pluginId })),
     projectId: async (projectPath) => {
       try {
         const result = await getHost()?.call<{ projects: ProjectRecord[] }>("projects.list", undefined, 100);
@@ -554,9 +555,7 @@ export function createPluginServices({
       }
     },
   });
-  const emitBrowserState = (state: BrowserState) => {
-    sendToRenderer(IPC.event.browserState, state);
-  };
+  const emitBrowserState = (state: BrowserState) => sendToRenderer(IPC.event.browserState, state);
   const emitBrowserPresentationState = (state: BrowserState) => {
     pluginPanels.broadcast("browser:state", state);
     pluginViews.broadcast("browser:state", state);

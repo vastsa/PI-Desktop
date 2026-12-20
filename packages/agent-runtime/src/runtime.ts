@@ -203,7 +203,8 @@ import {
   estimateTokens,
 } from "./pi-runtime-estimates.js";
 import { convertToLlm } from "./pi-runtime-messages.js";
-import { preparePluginModelContext, type ReadPluginModelContext } from "./plugin-model-context.js";
+import { contextAnchor, preparePluginModelContext, type ReadPluginModelContext } from "./plugin-model-context.js";
+import { hasOpaqueCachePrefixHooks, SessionInstructions } from "./extensions/session-instructions.js";
 import type {
   CompactionEntry,
   CompactionPreparation,
@@ -1789,6 +1790,7 @@ export class DesktopAgentRuntime {
   private pluginSkills: PluginSkillDef[];
   private trustedExtensionSpecs: TrustedExtensionSpec[];
   private extensionRunner?: TrustedExtensionRunner;
+  private readonly sessionInstructions = new SessionInstructions();
   private trustedExtensionLoad?: Promise<void>;
   private extensionSessionName?: string;
   private extensionTurnIndex = 0;
@@ -2269,7 +2271,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const usageTurnId = this.turnId;
         const readPluginContext = opts.readPluginModelContext;
         const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext,
-          pluginContextCanChange = readPluginContext !== undefined) => {
+          pluginContextCanChange = readPluginContext !== undefined, lease?: string) => {
           if (estimateOutputCapInputTokens(input, m) >= contextBudgetLimitsFor(m).hardLimit) {
             this.rejectModelPreparation(
               binding,
@@ -2304,13 +2306,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           const idleEligible = this.idleCacheWarming.isForeground;
           if (this.coordinator.usesCheckpoints && usageTurnId && usageTurnId === this.cacheWarmingTurnId &&
               (idleEligible || this.cacheWarmingEnabled) &&
-              input === requestContext && !m.webSearch && !copilotHeaders && m.provider !== "github-copilot") {
+              (input === requestContext || (lease && !pluginContextCanChange)) && !m.webSearch && !copilotHeaders && m.provider !== "github-copilot") {
             const model = thinkingLevel === "omit" ? omitThinkingModel(m) : m;
             const omitThinking = thinkingLevel === "omit";
             const messageCount = this.agent.state.messages.length;
-            const prefix = !pluginContextCanChange && !this.hasOpaqueCachePrefixHooks()
+            const prefix = !pluginContextCanChange && !hasOpaqueCachePrefixHooks(this.extensionRunner)
               ? this.cacheWarmingPrefix(messageCount) : undefined;
-            const canResume = () => prefix !== undefined && !this.hasOpaqueCachePrefixHooks() &&
+            const canResume = () => prefix !== undefined && !hasOpaqueCachePrefixHooks(this.extensionRunner) &&
               prefix === this.cacheWarmingPrefix(messageCount);
             const foregroundRevision = this.idleCacheWarming.foregroundRevision;
             const replayOptions = {
@@ -2335,6 +2337,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                   provider.authKind !== "none" && provider.modelConfig?.nativeCost !== undefined &&
                   /^(?:https:\/\/api\.anthropic\.com|https:\/\/api\.openai\.com)(?:\/v1)?\/?$/.test(model.baseUrl),
                 refresh: async (signal, deadline, checkPrefix) => {
+                  if (lease && !(await readPluginContext?.({ sessionId: this.sessionId, turnId: usageTurnId,
+                    modelKey: `${provider.id}/${m.id}`, verifyLease: lease }, signal))?.valid) throw new Error("Session context revoked");
                   if (checkPrefix) {
                     if (!await this.cacheWarmingInstructionSourcesMatch() || !canResume()) {
                       throw new Error("Cache warming prefix changed");
@@ -2366,14 +2370,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                 const pluginContext = await readPluginContext({
                   sessionId: this.sessionId, turnId: usageTurnId,
                   modelKey: `${provider.id}/${m.id}`,
+                  window: this.activeCompaction?.id ?? "", anchor: contextAnchor(requestContext.messages),
                 }, signal).catch(() => undefined);
                 signal?.throwIfAborted();
                 let input = requestContext;
                 if (this.turnId === usageTurnId && !this.runCancelled) {
-                  try { input = preparePluginModelContext(m, requestContext, pluginContext?.contributions); }
+                  try { input = preparePluginModelContext(m, requestContext, pluginContext?.contributions, pluginContext?.references); }
                   catch (error) { this.rejectModelPreparation(binding, error, signal); }
                 }
-                return openAttempt(retryOptions, input, pluginContext?.hasProviders !== false);
+                return openAttempt(retryOptions, input, pluginContext?.hasProviders !== false, pluginContext?.lease);
               }
             : openAttempt,
           {
@@ -2747,12 +2752,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return alignRetainedReasoningIdentity(convertToLlm(messages), this.reasoningReplayIdentity());
   }
 
-  private hasOpaqueCachePrefixHooks(): boolean {
-    const runner = this.extensionRunner;
-    return runner !== undefined && (runner.hasHandlers("before_agent_start") || runner.hasHandlers("context") ||
-      runner.hasHandlers("before_provider_headers") || runner.hasHandlers("before_provider_request"));
-  }
-
   private composeSystemPrompt(): string {
     const projectPrompt = projectInstructionsPrompt(this.projectInstructions);
     const memoryPrompt = projectMemoryPrompt(this.projectMemory);
@@ -2763,15 +2762,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         [TOOL_ACTIVATION_SECTION]: toolActivationSection(this.declarationPolicy.key, this.activeDeferredToolNames),
       } : {}),
       ...pluginSkillsPromptSections(this.pluginSkills),
-      // The resumable-delegation list deliberately stays out: it changes on
-      // every settlement, and a system-prompt change rewrites the request
-      // prefix provider prompt caches key on (ADR 0337). `TaskList` carries it
-      // instead, so the parent pays for it only when it reads it.
       context: composeModeSystemPrompt(this.mode, [
         ...(this.customSystemPrompt?.append ? [this.customSystemPrompt.append] : []),
         ...(optional ? [optional] : []),
         ...(projectPrompt ? [projectPrompt] : []),
         ...(memoryPrompt ? [memoryPrompt] : []),
+        ...this.sessionInstructions.get(this.mode),
         ...(this.scratchDir ? [
           `Your scratch directory for this session is \`${formatScratchDirForShell(this.commandShell, this.scratchDir)}\` (in Bash: ${shellScratchVariable(this.commandShell)}).`,
         ] : []),
@@ -9205,7 +9201,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.resetDeferredToolsForPrompt();
       if (selectedTools.length) this.activateDeferredTools(selectedTools);
       this.setAgentTools();
-      if (modePromptChanged) this.setAgentSystemPrompt(this.composeSystemPrompt());
+      const added = this.extensionRunner && await this.sessionInstructions.load(this.extensionRunner, this.mode, () => this.runCancelled || this.disposed);
+      if (this.runCancelled || this.disposed) throw turnAbortedError("Turn aborted during session instructions");
+      if (modePromptChanged || added) this.setAgentSystemPrompt(this.composeSystemPrompt());
       const completion = typeof input === "string" ? undefined : input.backgroundCompletion;
       const completionEntries = completion ? this.historyToEntries([completion]) : [];
       if (typeof modelInput !== "string" && modelInput.attachments?.some(attachment => attachment.lineRange !== undefined)) {

@@ -408,6 +408,7 @@ are honored where the event type defines a result.
 | `project_trust` | v1 note: not emitted; enablement per project is the trust decision | No |
 | `resources_discover` | v1 note: not emitted; skills and prompt discovery stay in Electron main | n/a |
 | `before_agent_start` | Before the first provider request of a turn | Yes, returned system prompt replacements chain in handler order |
+| `session_instructions` | First prompt preparation per runtime mode, before budget checks | Yes, fixed `{ text }` sections only |
 | `context` | `transformContext`, before every provider request of a run, including the first | Yes, replacement message list for that request only; the run context and transcript keep the original messages |
 | `before_provider_request`, `before_provider_headers`, `after_provider_response` | Provider call wrapper | Yes, returned request payloads chain in handler order; headers mutate the payload in place |
 | `agent_start`, `agent_end`, `agent_settled` | Agent loop boundaries | No |
@@ -421,6 +422,12 @@ are honored where the event type defines a result.
 | `session_before_fork` | v1 note: not emitted; fork runs in Electron main | n/a |
 | `input` | v1 note: not emitted; Host queue admission is not wired yet | n/a |
 | `user_bash`, `session_before_switch`, `session_before_tree`, `session_tree`, `ui_prompt_start`, `ui_prompt_end` | Not emitted in v1 | n/a |
+
+`session_instructions` receives `{ type, mode }`, not user text. Nonempty
+sections are trimmed, joined in registration order with blank lines and cached
+by mode. Sections exceeding the combined 4,096 UTF-8 byte budget are skipped.
+Use this only for stable instructions; changing data belongs in a process
+context hook or tool result. It does not bypass other prompt-hook warming gates.
 
 For `before_agent_start`, each handler receives its own payload copy containing
 the last successfully returned string `systemPrompt` and the current turn's
@@ -513,7 +520,8 @@ the UI broker's own prompt timeout does not extend that budget.
 2. Extension tools are non-core: they follow the same mode gating and
    ToolSearch deferral as plugin tools. They are available in Agent mode and
    via the next script after activation in PTC. Other modes retain their allowlist.
-   The official memory extension uses `before_agent_start.mode` to offer
+   The official memory extension uses `session_instructions.mode` (legacy
+   `before_agent_start.mode`) to offer
    enabled save guidance in Agent and PTC, and recall only in Plan and Goal.
    PTC guidance must not request a direct plugin call. The registered memory
    handler continues to receive Agent policy, not a new plugin SDK mode.

@@ -4063,7 +4063,9 @@ registry-only installation and credential isolation.
   response. Select the second suggestion in the left `composerControl` slot,
   switch sessions and return, refresh, then accept.
 - **Expected**: Recall guidance, not memory bodies or save instructions, reaches
-  the system prompt. A real tool invocation returns the matching fact. One
+  the system prompt. The first outbound user message and tool follow-ups carry
+  the same bounded, untrusted snapshot. The stored user message contains no
+  injected data. A real tool invocation returns the matching fact. One
   completion yields three lines. The other session shows none of them; return
   restores the selected line at no cost. Refresh replaces the group once.
   Accept fills only the draft and creates no user message.
@@ -4071,7 +4073,11 @@ registry-only installation and credential isolation.
   Enable writes in Agent, save and delete a fact, and verify Plan and Goal
   cannot write. Repeat with `--enhancements --ptc`: the provider gets write
   guidance but not the memory tool declaration. ToolSearch activates the tool
-  and the next script saves exactly one user fact through the plugin.
+  and the next script saves exactly one user fact through the plugin. A later
+  turn preserves the original prefix; a new session sees the saved fact.
+  With `--memory-off` no snapshot, policy or tool is present. Also verify cold
+  restore, new checkpoint, empty snapshots, scope changes, canceled reads and
+  lease revocation with the host and runtime integration suites.
   Reach the capacity threshold, compact and reload: the reduced
   level and pending write survive together. A rejected summary must leave
   the original file unchanged. Prompt enhancement preserves the user's goal,

@@ -7,7 +7,8 @@
  */
 
 "use strict";
-const { writeFile } = require("node:fs/promises");
+const { readFile, writeFile, rename, rm } = require("node:fs/promises");
+const { randomUUID } = require("node:crypto");
 const { join } = require("node:path");
 const { createMemoryService } = require("./memory/service.js");
 const { MEMORY_COMPRESSION_PROMPT, memoryTool } = require("./memory/prompts.js");
@@ -18,6 +19,32 @@ let memoryToolAvailable = false;
 
 let policyPublications = Promise.resolve();
 let registered = false;
+
+async function publishSessionContext(path, state, unloading) {
+  if (typeof pi.agent?.setSessionContext !== "function") return;
+  state.sessionInstructions = true;
+  let previous;
+  try {
+    previous = JSON.parse(await readFile(path, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  }
+  if (unloading) {
+    state.accessKey = previous?.accessKey;
+    return;
+  }
+  if (state.enabled && state.aiReadEnabled) {
+    const scopes = `${Number(state.userEnabled)}${Number(state.projectEnabled)}-`;
+    state.accessKey = typeof previous?.accessKey === "string" && previous.accessKey.startsWith(scopes)
+      && /^[01]{2}-[a-f0-9-]{36}$/.test(previous.accessKey) ? previous.accessKey : scopes + randomUUID();
+  }
+  try {
+    await pi.agent.setSessionContext(state.accessKey ?? null);
+  } catch (error) {
+    delete state.accessKey;
+    console.error("[official-enhancements] session context unavailable", error?.code);
+  }
+}
 
 function publishMemoryPolicyState(settings) {
   const service = memoryService;
@@ -41,7 +68,14 @@ function publishMemoryPolicyState(settings) {
       for (const key of ["aiReadEnabled", "aiWriteEnabled", "userEnabled", "projectEnabled"]) state[key] = settings[key] === true;
     }
     const path = join(await pi.plugin.getDataPath(), "memory-policy.json");
-    await writeFile(path, JSON.stringify(state), { encoding: "utf8", mode: 0o600 });
+    await publishSessionContext(path, state, !service);
+    const temp = `${path}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temp, JSON.stringify(state), { flag: "wx", mode: 0o600 });
+      await rename(temp, path);
+    } finally {
+      await rm(temp, { force: true });
+    }
   });
   policyPublications = publication.catch((error) => {
     console.error("[official-enhancements] memory policy publication failed", error?.code);
@@ -1319,6 +1353,11 @@ async function onUnload() {
 }
 
 module.exports = {
+  async onSessionContext({ sessionId }, { signal }) {
+    if (!memoryToolAvailable || !memoryService) return;
+    const text = await memoryService.overview({ sessionId, signal });
+    if (typeof text === "string" && !signal.aborted) return { text };
+  },
   onLoad,
   onUnload,
   onPanelInvoke,

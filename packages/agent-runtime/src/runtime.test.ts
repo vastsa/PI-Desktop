@@ -1035,7 +1035,7 @@ describe("foreground cache warming through the normal turn", () => {
     }
   });
 
-  it.each(["unchanged", "system prompt", "message", "tool order", "model", "endpoint", "plugin source", "instruction file", "nested instructions", "edited nested instructions", "selected during response", "validation timeout"])(
+  it.each(["unchanged", "frozen memory", "revoked memory", "system prompt", "message", "tool order", "model", "endpoint", "plugin source", "instruction file", "nested instructions", "edited nested instructions", "selected during response", "validation timeout"])(
     "rebuilds the foreground prefix locally before resuming with %s", async (change) => {
       const projectPath = await mkdtemp(join(tmpdir(), "pi-cache-prefix-"));
       const file = join(projectPath, "AGENTS.md");
@@ -1053,7 +1053,11 @@ describe("foreground cache warming through the normal turn", () => {
           ? loadInstructionChain(projectPath, "nested/file.txt") : undefined) } } : {}),
         projectInstructions: await loadInstructionChain(projectPath),
         customSystemPrompt: await loadCustomSystemPrompt(projectPath),
-        readPluginModelContext: async () => ({ contributions: [], hasProviders: change === "plugin source" }),
+        readPluginModelContext: async ({ verifyLease, anchor }) => ({
+          contributions: [], hasProviders: change === "plugin source",
+          ...(change.endsWith("memory") ? { lease: "granted", valid: verifyLease === "granted" && change === "frozen memory",
+            references: [{ pluginId: "fixture", text: "frozen memory data", anchor }] } : {}),
+        }),
       });
       const state = runtime as unknown as {
         agent: Agent;
@@ -1121,7 +1125,7 @@ describe("foreground cache warming through the normal turn", () => {
         if (change === "validation timeout") await vi.advanceTimersByTimeAsync(16_000);
         // Nested rules never enter the system prompt (#2795), so editing one
         // leaves the warmed prefix intact.
-        const resumes = change === "unchanged" || change === "nested instructions"
+        const resumes = change === "unchanged" || change === "frozen memory" || change === "nested instructions"
           || change === "edited nested instructions" || selectedDuringResponse;
         if (resumes || change === "instruction file" || change === "validation timeout") {
           expect(fileCheck).toHaveBeenCalledOnce();
@@ -1130,6 +1134,8 @@ describe("foreground cache warming through the normal turn", () => {
           expect(fileCheck).not.toHaveBeenCalled();
         }
         expect(stream).toHaveBeenCalledTimes(resumes ? 2 : 1);
+        if (change.endsWith("memory")) expect(JSON.stringify(stream.mock.calls[0][1].messages)).toContain("frozen memory data");
+        if (change === "frozen memory") expect(stream.mock.calls[1][1]).toEqual(stream.mock.calls[0][1]);
       } finally {
         await runtime.dispose();
         vi.useRealTimers();
