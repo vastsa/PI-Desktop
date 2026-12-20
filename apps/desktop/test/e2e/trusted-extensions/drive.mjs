@@ -96,9 +96,17 @@ async function waitForReply(sessionId, userText) {
 
 await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "0" } });
 await tool("pi_project_open", { path: project });
-const created = await tool("pi_session_create", { title: "ext e2e", projectPath: project, mode: "agent" });
+// Opening an unbound session can race the first prompt with a renderer model pin.
+// Provider hooks belong to one binding and must not follow a live model switch.
+const stub = (await invoke("providers/list")).providers.find((row) => row.name === "E2E stub");
+if (!stub?.id) throw new Error("Missing seeded E2E provider");
+const created = await tool("pi_session_create", {
+  title: "ext e2e", projectPath: project, mode: "agent", providerId: stub.id, modelId: "stub-1",
+});
 const sessionId = created?.session?.id ?? created?.id;
 check("session created", !!sessionId, sessionId);
+check("the extension turn starts with the fixture model already pinned",
+  created.session?.providerId === stub.id && created.session?.modelId === "stub-1");
 
 // 1) tool + hooks (E2E-242)
 const firstPrompt = await tool("pi_agent_prompt", { sessionId, content: "please add 20 and 22" });
