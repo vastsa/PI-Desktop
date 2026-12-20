@@ -388,8 +388,14 @@ to later refresh and inference; the vendor picker does not collect them.
   cursors. Ordinary and uncapped reads omit this navigation-only field.
 - `session.delete` — for an isolated session, also removes its worktree and
   branch (discarding unmerged work)
-- `session.getScratchPath` — the session's scratch directory (D114), created
-  on demand
+- `session.getScratchPath({ sessionId })` — resolve the scratch path (D114)
+  without creating it or checking whether the session still exists.
+- `session.ensureScratchDirectory({ sessionId, projectPath })` — internal
+  request for a local session. Require the exact persisted project path or
+  explicit `null` for temporary sessions. Check the binding and lazily create
+  the directory under the session deletion lock. Return `{ path }`, with a
+  null path for missing sessions, stale bindings, remote projects or unsafe
+  directories. Invalid inputs and unexpected I/O failures are RPC errors.
 - `session.usageCost({ sessionId })` — read-only cost rollup of the session's
   `turns.usage_json` ledgers, grouped by `providerId`: `{ sessionId, turnCount,
   requestCount, providers: [{ providerId?, total, pricedRequests,
