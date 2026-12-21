@@ -316,6 +316,7 @@ export const ko = {
     sessionMovedToTemporary: "프로젝트에서 제외함",
     moveRunningSessionBlocked: "이동하기 전에 실행 중인 세션을 중지하세요.",
     deleteRunningSessionBlocked: "실행 중인 세션을 먼저 중지한 후 삭제하세요.",
+    sessionDeleteNotPersisted: "이 세션은 더 이상 호스트 목록에 없습니다. 아무것도 삭제되지 않았습니다.",
     moveSessionUnavailable: "이 세션은 해당 프로젝트로 이동할 수 없습니다.",
     dropFolderToAddProject: "폴더를 놓으면 프로젝트로 추가됩니다.",
     dismissFolderDrop: "닫기",
