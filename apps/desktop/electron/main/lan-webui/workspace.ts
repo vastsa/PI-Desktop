@@ -18,6 +18,7 @@ import {
   type ToolPermissionRequest,
 } from "@pi-desktop/shared";
 import { PERMISSION_CEILING_UNAVAILABLE } from "@pi-desktop/host-runtime";
+import { readLanSessionContext } from "./context";
 import { projectLanAttachments, saveLanAttachmentBatch, type LanAttachmentBatch } from "./attachments";
 import { readLanModelOptions, type ReadCachedModels } from "./models";
 import { lanThinkingView, parseLanThinkingChoice, type ReadThinkingTarget } from "./thinking";
@@ -366,7 +367,6 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       ...(writableAgentRestriction(local) ? {} : { attachmentLimits: LAN_ATTACHMENT_LIMITS }),
     };
   }
-
   type LocalSession = Awaited<ReturnType<typeof requireLocalSession>>;
 
   /** The session or its parent project is archived in the current record. */
@@ -697,6 +697,10 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
         if (resource === "sessions" && !id) return listSessions(query);
         if (resource === "sessions" && id && !sub) return conversation(request, id);
         if (resource === "sessions" && id && sub === "models" && parts.length === 4) return listSessionModels(id);
+        if (resource === "sessions" && id && sub === "context" && parts.length === 4) {
+          await requireLocalSession(id);
+          return readLanSessionContext(host(), id);
+        }
         if (resource === "sessions" && id && sub === "history") {
           await requireLocalSession(id);
           return history(id, query.get("cursor"));

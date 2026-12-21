@@ -10,6 +10,7 @@ import thinkingPickerJs from "../../../resources/lan-webui/thinking-picker.js?ra
 import attachmentsJs from "../../../resources/lan-webui/attachments.js?raw";
 import railJs from "../../../resources/lan-webui/rail.js?raw";
 import composeJs from "../../../resources/lan-webui/compose.js?raw";
+import contextJs from "../../../resources/lan-webui/context.js?raw";
 // The Desktop home mascot, shared with the new-conversation page.
 import mascotDark from "../../../src/assets/home-mascot-dark.gif?inline";
 import mascotLight from "../../../src/assets/home-mascot-light.gif?inline";
@@ -32,6 +33,7 @@ export function lanWebUiAssets(): ReadonlyMap<string, LanAsset> {
     ["/attachments.js", { type: "text/javascript; charset=utf-8", body: attachmentsJs }],
     ["/rail.js", { type: "text/javascript; charset=utf-8", body: railJs }],
     ["/compose.js", { type: "text/javascript; charset=utf-8", body: composeJs }],
+    ["/context.js", { type: "text/javascript; charset=utf-8", body: contextJs }],
     ["/mascot-dark.gif", { type: "image/gif", body: bytes(mascotDark) }],
     ["/mascot-light.gif", { type: "image/gif", body: bytes(mascotLight) }],
     ["/mascot-still-dark.png", { type: "image/png", body: bytes(mascotStillDark) }],

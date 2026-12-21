@@ -289,6 +289,7 @@
     attachmentDraft,
     limits: window.LanAttachments.limits,
   });
+  const contextCard = window.createLanContextCard({ t, el, icon, api, enc });
 
   async function loadAll(path) {
     const items = [];
@@ -329,6 +330,7 @@
     modelPicker.dismiss();
     rail.close(false);
     if (!sheet.hidden) closeSheet(false);
+    contextCard.close(false);
     const prefill = takePairingCode();
     if (prefill && !state.me) {
       showPair("", prefill);
@@ -964,7 +966,7 @@
         !conversation.canSelectModel && conversation.modelLabel ? { text: conversation.modelLabel, class: "model" } : null,
         sessionStatus(conversation.waiting ? "waiting" : running ? "running" : session.status),
       ].filter(Boolean),
-      actions: [moreButton(title, organizeActions("sessions", session))],
+      actions: [contextCard.button(sessionId), moreButton(title, organizeActions("sessions", session))],
     });
     const jump = el("button", {
       id: "jump-latest",
@@ -978,6 +980,7 @@
     const changed = show(`chat:${sessionId}`, head, messages, dock);
     if (atBottom) scroller.scrollTop = scroller.scrollHeight;
     syncJump();
+    contextCard.chatRendered(sessionId);
     // A conversation started from the new-conversation page sends its draft or
     // opens the model chooser once, through the same controls a tap would use.
     if (handoff?.sessionId === sessionId) {
@@ -1202,6 +1205,7 @@
     rail.disable();
     attachmentDraft.clear();
     modelPicker.dismiss();
+    contextCard.close(false);
     closeEvents();
     setOffline(false);
     const password = state.passwordLogin;

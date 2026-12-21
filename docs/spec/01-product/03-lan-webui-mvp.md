@@ -163,6 +163,18 @@ invalidate stale rows and deep links; do not redirect to a different session.
   A new session inherits the configured desktop default; an existing one uses
   its own configuration. If no usable model exists, preserve the draft and
   point to model setup on Desktop. Never ask the phone for a provider key.
+- The conversation bar's **Session context** control opens a read-only card with
+  the checkout branch, the files this session changed (file name, folder, root
+  label and +/− line counts) and the live todo checklist with its progress.
+  Fetch it only while the card is open and refresh it as committed work
+  changes; a branch alone never pops it open. Send no native path,
+  parent-escaping path (show `.../<file name>`) or snapshot id. Phones show a
+  full-width drop-down under the bar; tablets and larger windows anchor a
+  compact card to the bar's right edge. **All N** expands the preview in place,
+  each group folds, and the close control, Escape or a press elsewhere dismisses
+  it and returns focus to the toggle. A failed read keeps the rest of the card
+  and offers **Try again**; a session with no context says so. The browser has
+  no control to change the branch, files or checklist.
 - In an idle, writable local Agent conversation, tap the model chip under the
   draft to search the Desktop's configured chat models by model or service.
   The picker marks the session's saved selection and applies a new choice to
@@ -230,7 +242,8 @@ WebUI service is enabled.
 
 The browser API is a small WebUI-specific HTTP surface with JSON responses and same-origin SSE
 change notices (`/v1/projects`, `/v1/sessions`, `/v1/sessions/:id[/history]`,
-`/v1/sessions/:id/turns`, `/v1/turns/:id:interrupt|:cancel`, `…/organize`). It
+`/v1/sessions/:id/context`, `/v1/sessions/:id/turns`,
+`/v1/turns/:id:interrupt|:cancel`, `…/organize`). It
 maps onto existing Desktop handlers and Agent Host turn admission rather than
 implementing the full RACP browser profile. `/v1/sessions` without a
 `projectId` lists every visible scope (running first, then most recent; sessions
@@ -256,6 +269,16 @@ level with the model the next turn resolves to. A level the model no longer
 offers returns `THINKING_UNAVAILABLE`, running or queued work
 `THINKING_BUSY`, and a moved model or project `CONFLICT`. See
 [LAN reasoning level](../../adr/lan-webui-session-reasoning-level.md).
+
+`GET /v1/sessions/:id/context` returns the session context card's read-only
+projection for a visible local session: `{ branch, detached, changes: { total,
+files }, todos: { items, done, total } | null, failed? }`. Each file carries
+only its workspace-relative `path` (anything outside becomes `.../name`), a
+`root` label that is only a name, and line counts; snapshot ids, hunks and
+native paths stay on the Desktop. Todo items carry text and status, and `total`
+excludes cancelled items. The three host reads (git, file review, checklist)
+fail independently, so a partial result sets `failed: true` while the rest
+stays readable. The browser fetches it only while the card is open.
 
 `GET /v1/sessions/:id` adds `toolApproval: { requestId, turnId, toolName }`
 for the first eligible live request, or `null`. `turnId` is the runtime turn,
