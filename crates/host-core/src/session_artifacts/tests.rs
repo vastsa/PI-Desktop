@@ -1324,3 +1324,48 @@ async fn hiding_a_live_background_turn_reclaims_after_settlement() {
     assert!(!root.join("outputs").join(&first).exists());
     assert_eq!(fixture.list(&session, None).await["items"], json!([]));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn hiding_a_live_background_turn_reclaims_after_cancellation() {
+    let fixture = Fixture::new();
+    let session = fixture.session(true).await;
+    let first = fixture.turn(&session, "first").await;
+    let result = fixture
+        .bash(
+            &session,
+            &first,
+            r#"
+        printf 'started' > "$PI_OUTPUT_DIR/partial.txt"
+        printf 'ready' > cancel-ready
+        while [ ! -e cancel-release ]; do :; done
+    "#,
+            true,
+        )
+        .await;
+    assert_eq!(result["ok"], true, "{result}");
+    let id = result["content"]["backgroundTaskId"].as_str().unwrap();
+    wait_for_path(&fixture.project.path().join("cancel-ready"));
+    let root = session_root(fixture.data.path(), &session).unwrap();
+    let output = wait_for_execution_dir(&root, &first);
+    fixture.end(&first).await;
+    let deleted = fixture
+        .call(
+            "session.deleteMessage",
+            json!({"sessionId": session, "messageId": "first"}),
+        )
+        .await;
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    assert!(output.join("partial.txt").is_file());
+    let task = jobs::find(&fixture.state.lock().await.background_tasks, &session, id).unwrap();
+    assert!(jobs::stop(&task).await.unwrap());
+    jobs::wait(&task, 10_000).await;
+    let snapshot = jobs::snapshot(&task, false).await;
+    assert_eq!(snapshot["state"], "stopped", "{snapshot}");
+    assert!(
+        !output.exists(),
+        "hidden output is reclaimed after the background task is canceled"
+    );
+    assert!(!root.join("outputs").join(&first).exists());
+    assert_eq!(fixture.list(&session, None).await["items"], json!([]));
+}

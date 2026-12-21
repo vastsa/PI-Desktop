@@ -7,7 +7,7 @@
 
 Run `node scripts/e2e-session-artifacts.mjs` with the candidate Host binary
 and built Shared package. Use only the isolated profile and synthetic files.
-Create seven sessions in one project. Write a generator via the native tool,
+Create eight sessions in one project. Write a generator via the native tool,
 run it concurrently with identical call IDs, and release a yielded command
 after its origin turn and another prompt have ended. Each run emits `.env`, a
 hard link, a directory link (a junction on Windows) and a scratch draft target;
@@ -26,7 +26,7 @@ later round: the live output must survive, and after release the final file
 must be recorded and locatable. Block object publication so a capture cannot
 be recorded: the raw output must remain after reconciliation, and capture must
 succeed again after the storage fault is removed. Separately hide the origin turn of a live
-background task: retain its output until settlement, then reclaim it and leave
+background task: retain its output until settlement or cancellation, then reclaim it and leave
 the list empty.
 Also run a permitted native write in a turn without a user prompt. The write
 and Review must succeed without storing or announcing a session artifact.

@@ -293,5 +293,28 @@ await withScenario("session-artifacts", async ({ host, workspace, dataDir }) => 
   assert.equal(await pathExists(hideOutput), false);
   assert.equal(await pathExists(hideTurnDir), false);
   assert.deepEqual((await list(hiding.sessionId)).items, []);
+
+  const cancelling = await create("cancelling");
+  const canceled = await host.call("tools.execute", {
+    sessionId: cancelling.sessionId, turnId: cancelling.turnId, mode: "agent", toolCallId: "cancel-live",
+    toolName: "Bash", args: { command: runner("background-worker.mjs", "cancel-ready cancel-release") },
+    runInBackground: true, expectedCommandShellId: shell.id, expectedCommandShellDialect: shell.dialect,
+  });
+  assert.equal(canceled.ok, true, JSON.stringify(canceled));
+  const cancelJob = canceled.content.backgroundTaskId;
+  assert.ok(cancelJob);
+  await waitForFile(join(workspace, "cancel-ready"));
+  const cancelTurnDir = join(dataDir, "session-artifacts", cancelling.sessionId, "outputs", cancelling.turnId);
+  const [cancelExecution] = await readdir(cancelTurnDir);
+  const cancelOutput = join(cancelTurnDir, cancelExecution);
+  await endTurn(host, cancelling.turnId);
+  const deletedCancelOrigin = await host.call("session.deleteMessage", { sessionId: cancelling.sessionId, messageId: "cancelling" });
+  assert.equal(deletedCancelOrigin.deleted, true);
+  assert.equal(await pathExists(join(cancelOutput, "partial.txt")), true);
+  const stopped = await host.call("backgroundJobs.stop", { sessionId: cancelling.sessionId, id: cancelJob, timeoutMs: 1000 });
+  assert.equal(stopped.state, "stopped", JSON.stringify(stopped));
+  assert.equal(await pathExists(cancelOutput), false);
+  assert.equal(await pathExists(cancelTurnDir), false);
+  assert.deepEqual((await list(cancelling.sessionId)).items, []);
 }, resolveHostBinary(), await realpath(tmpdir()));
 console.log("Session artifact isolation, generated content, large-file location, links, background lifecycle, restart, truncation and cleanup passed.");
