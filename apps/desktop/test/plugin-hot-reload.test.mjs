@@ -79,7 +79,7 @@ test("hot reload can never widen the permissions the user approved", () => {
 });
 
 test("a broken plugin stays watched so the next save can fix it", () => {
-  const unload = slice(runtimeSrc, "async unload(pluginId: string)", "\n  /**");
+  const unload = slice(runtimeSrc, "async unload(", "\n  /**");
   assert.match(unload, /if \(!this\.reloading\.has\(pluginId\)\)/);
   assert.match(unload, /this\.watcher\.remove\(pluginId\)/);
   assert.match(unload, /this\.devPlugins\.delete\(pluginId\)/);
