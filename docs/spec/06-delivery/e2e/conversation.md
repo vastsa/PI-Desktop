@@ -4019,17 +4019,18 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   second `dir/a.ts` such as `packages/app/dir/a.ts`, and a unique deep
   `FeatureController.cs`; its second folder holds `lib/only-here.ts`. The open
   session's scratch store holds a file with the same leaf name `openimage.js`
-  and one file no project folder has; the attachment store holds an
-  `attachments/<sha256>` blob. The transcript renders assistant markdown.
+  and one file no project folder has; the attachment store holds
+  `attachment-only.txt` and an `attachments/<sha256>` blob. The transcript
+  renders assistant markdown.
 - **Steps**: 1) Prompt a turn whose reply names `openimage.js` as inline code
-  and click it. 2) Prompt a turn that names `dir/a.ts` and click it, then prompt
-  one that names `app/dir/a.ts` and click it. 3) Prompt a turn that names
-  `FeatureController.cs` and click it. 4) Prompt a turn that names the
-  scratch-only file, click it, then do the same for the `attachments/<sha256>`
-  ref. 5) Prompt a turn that names an absolute path to a project file whose
-  leaf name also exists in scratch, and click it. 6) Prompt a turn that names
-  `missing-helper.js` and click it. 7) Prompt a turn that names `only-here.ts`
-  and click it.
+  and click it. 2) Prompt turns that name `dir/a.ts`, `app/dir/a.ts`, and
+  `src/dir/a.ts`, clicking each reference. 3) Prompt a turn that names
+  `FeatureController.cs` and click it. 4) Prompt turns that name the
+  scratch-only file, `attachment-only.txt`, and the `attachments/<sha256>`
+  ref, clicking each. 5) Prompt a turn that names an absolute path to a project
+  file whose leaf name also exists in scratch, and click it. 6) Prompt a turn
+  that names `missing-helper.js` and click it. 7) Prompt a turn that names
+  `only-here.ts` and click it.
 - **Expected**:
   - Clicking `openimage.js` opens the project's `img/openimage.js`, although the
     scratch store holds a file with that same leaf name: the project is
@@ -4043,8 +4044,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   - A reference resolves in the session scratch store only after a complete
     project listing confirms there is no project match. An incomplete listing
     remains unresolved even when scratch contains a same-named file. A reference
-    that neither project nor scratch answers resolves in the attachment store,
-    and an `attachments/<sha256>` ref opens that stored blob.
+    that neither project nor scratch answers resolves to `attachment-only.txt`
+    in the attachment store, and an `attachments/<sha256>` ref opens that
+    stored blob.
   - An absolute reference that names a real file inside a known root wins
     outright, whichever shorthand would otherwise have matched.
   - `only-here.ts` opens the second folder's `lib/only-here.ts`: the primary
