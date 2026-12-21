@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { register } from "node:module";
 import { fileURLToPath } from "node:url";
+import { SCHEMA_VERSION } from "../packages/shared/dist/protocol.js";
 import { loadModeDefinitions, parseUserModeDocument } from "../packages/agent-runtime/dist/mode-definitions.js";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { beginTurn, endTurn } from "./e2e/session.mjs";
@@ -283,10 +284,10 @@ if (legacyBinary) {
     });
     assert.ifError(refused.error);
     assert.notEqual(refused.status, 0);
-    assert.ok(refused.stderr.includes(`database schema version 41 is newer than supported ${legacyVersion}`));
-    for (let version = legacyVersion; version <= 41; version += 1) {
+    assert.ok(refused.stderr.includes(`database schema version ${SCHEMA_VERSION} is newer than supported ${legacyVersion}`));
+    for (let version = legacyVersion; version <= SCHEMA_VERSION; version += 1) {
       const before = version < 40;
-      const source = version < 41 ? `${file}.v${version}.bak` : copy;
+      const source = version < SCHEMA_VERSION ? `${file}.v${version}.bak` : copy;
       const check = new DatabaseSync(source, { readOnly: true });
       try {
         assert.equal(check.prepare("PRAGMA user_version").get().user_version, version);
@@ -300,7 +301,7 @@ if (legacyBinary) {
         const row = check.prepare("SELECT mode, mode_snapshot_hash FROM sessions WHERE id=?");
         assert.equal(row.get(old.id).mode, before ? "ptc" : "plan");
         assert.ok(row.get(custom.id).mode_snapshot_hash);
-        assert.equal(row.get(fresh.id)?.mode, version < 41 ? undefined : "ptc");
+        assert.equal(row.get(fresh.id)?.mode, version < SCHEMA_VERSION ? undefined : "ptc");
         const runHash = check.prepare("SELECT snapshot_hash FROM mode_runs WHERE id=?").get(returning.id).snapshot_hash;
         const target = check.prepare("SELECT json FROM mode_snapshots WHERE hash=?");
         assert.equal(JSON.parse(target.get(damaged.snapshotHash).json).permission, "invalid");
@@ -330,7 +331,7 @@ if (legacyBinary) {
       assert.equal((await restored.call("modes.get", { sessionId: returning.sessionId })).run.id, returning.id);
     } finally { await restored.stop(); }
     assert.equal(digest(backup), checksum);
-    console.log(`PASS v${legacyVersion} to v41: legacy PTC, JSON import, context cache, isolated damage, backup restore, restart and downgrade refusal.`);
+    console.log(`PASS v${legacyVersion} to v${SCHEMA_VERSION}: legacy PTC, JSON import, context cache, isolated damage, backup restore, restart and downgrade refusal.`);
   } finally {
     await legacy.stop();
     await current.stop();
@@ -355,7 +356,7 @@ for (const [version, constrained] of [[31, true], [32, false], [32, true]]) {
     await host.stop();
     db = new DatabaseSync(file);
     const currentVersion = db.prepare("PRAGMA user_version").get().user_version;
-    assert(currentVersion >= 33);
+    assert.equal(currentVersion, SCHEMA_VERSION);
     db.exec("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON; BEGIN;");
     if (constrained) {
       const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='sessions'").get().sql;

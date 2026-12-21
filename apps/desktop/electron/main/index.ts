@@ -891,8 +891,8 @@ const sidecarRuntime = createSidecarRuntime({
 });
 emitAgentEvent = sidecarRuntime.emitAgentEvent;
 const { startSidecar } = sidecarRuntime;
-
 const { startHost } = createHostRuntime({
+  onArtifactsChanged: pluginServices.announceArtifactsChanged,
   onBackgroundTasksChanged: backgroundContinuations.wake,
   runtimeState,
   dataDir,

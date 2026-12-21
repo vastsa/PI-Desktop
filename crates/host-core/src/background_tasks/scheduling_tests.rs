@@ -102,7 +102,10 @@ impl RpcFixture {
             tools::shell::default_shell_id(),
             &self.root,
             None,
-            Some(turn_id),
+            Launch {
+                source_turn: Some(turn_id),
+                capture: None,
+            },
         )
         .await
         .unwrap()

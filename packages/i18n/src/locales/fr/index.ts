@@ -3060,6 +3060,8 @@ sklm: {
       "browser.cdp": "Contrôler le navigateur du panneau de travail",
       "usage.read": "Lire les statistiques d'utilisation",
       "session.autoTitle": "Lire le contexte du premier tour et modifier les titres automatiques",
+      "session.artifacts.read": "Lister les fichiers de la session sélectionnée",
+      "session.artifacts.preview": "Lire les versions conservées de la session sélectionnée",
       "session.read.all": "Lire n'importe quelle conversation, y compris les vôtres",
       "session.update.all": "Réécrire n'importe quelle conversation, y compris ses messages",
       "session.delete.all": "Supprimer n'importe quelle conversation, y compris les vôtres",
@@ -3111,6 +3113,8 @@ sklm: {
         "Liste les données d'utilisation des tours terminés (compteurs de tokens par tour, paginés). Aucun contenu de message n'est inclus.",
       "session.autoTitle":
         "Peut lire uniquement le premier message et la première réponse des sessions admissibles, puis modifier le titre s'il n'a pas été changé manuellement. Ne peut pas lire la transcription complète.",
+      "session.artifacts.read": "Voir les noms, chemins et tours, y compris les fichiers temporaires et externes.",
+      "session.artifacts.preview": "Lire les contenus conservés après modification ou suppression. Une boîte de dialogue système est requise pour enregistrer une copie.",
       "session.read.all":
         "Peut lister toutes les sessions et lire leur titre, projet, modèle et historique complet des messages, y compris les conversations que vous avez créées. Il ne peut rien modifier.",
       "session.update.all":

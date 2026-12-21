@@ -3059,6 +3059,8 @@ sklm: {
       "browser.cdp": "Controlar el navegador del panel de trabajo",
       "usage.read": "Leer estadísticas de uso",
       "session.autoTitle": "Leer el contexto del primer turno y actualizar títulos automáticos",
+      "session.artifacts.read": "Enumerar los archivos de la sesión seleccionada",
+      "session.artifacts.preview": "Leer versiones guardadas de la sesión seleccionada",
       "session.read.all": "Leer cualquier conversación, incluidas las tuyas",
       "session.update.all": "Reescribir cualquier conversación, incluidos sus mensajes",
       "session.delete.all": "Eliminar cualquier conversación, incluidas las tuyas",
@@ -3110,6 +3112,8 @@ sklm: {
         "Enumera los datos de uso de los turnos completados (contadores de tokens por turno, paginados). No incluye el contenido de los mensajes.",
       "session.autoTitle":
         "Solo puede leer el primer mensaje y la primera respuesta de las sesiones aptas y actualizar el título si nadie lo cambió manualmente. No puede leer la transcripción completa.",
+      "session.artifacts.read": "Ver nombres, rutas y turnos, incluidos archivos temporales y externos.",
+      "session.artifacts.preview": "Leer el contenido guardado aunque el original cambie o se elimine. Guardar copias requiere un diálogo del sistema.",
       "session.read.all":
         "Puede listar todas las sesiones y leer su título, proyecto, modelo e historial completo de mensajes, incluidas las conversaciones que creaste tú. No puede modificar nada.",
       "session.update.all":

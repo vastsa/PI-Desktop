@@ -1,5 +1,32 @@
 # 06. Host RPC Protocol
 
+### Session artifacts (local Host only)
+
+- `sessionArtifacts.list({sessionId, recentTurns?, beforeRevision?, limit?})`
+  returns `{items, turnCount, nextBeforeRevision}`. Omit `recentTurns` for all
+  active rounds or use 1–1,000. Count actual user prompts, including empty
+  rounds, before selecting versions. Pages use descending capture revision,
+  exclusive cursor and 1–200 rows (default 100). Items contain `versionId`,
+  `revision`, `turnId` (user message ID), `turnNumber` (one-based), `source`
+  (`native`, `declared` or `managed-output`), `path`, `outcome`, `size`, `createdAt` (ms)
+  and nullable `unavailable`. A null cursor denotes the last page.
+- `sessionArtifacts.preview({sessionId, versionId})` returns `{base64}` for
+  verified bytes up to 2 MiB. Otherwise it returns `{unavailable}` with a
+  [retention reason](04-data-storage.md#410a-session-artifact-history),
+  `previewLimit`, `missingOrChanged` or `notFound`. Foreign, inactive and
+  unknown versions are indistinguishable. Neither method accepts a file path.
+- `sessionArtifacts.name` and `sessionArtifacts.target` take the same selector.
+  The first returns just the suggested filename, even after deletion. The
+  second returns a checked original path to Main for system reveal only.
+- `sessionArtifacts.saveCopy` takes the selector and an absolute `destination`
+  from Main's native dialog, exclusively creates a new file outside host data,
+  and returns `{saved:true}` or `{unavailable}`. It supports retained files
+  beyond the preview limit without sending the file to the plugin.
+- `sessionArtifacts.changed({sessionId, revision})` is a post-commit notification.
+
+These methods are internal to the host transport, not a renderer, network or
+plugin API. The [public selection-bound gateway](../07-plugins/03-plugin-api.md#session-artifacts-local-selected-session-only)
+is separate. They do not change protocol v11 or the Review RPCs.
 
 ### Bounded existing-history operations (#1868)
 
@@ -210,7 +237,8 @@ ownership. Schema v41 adds `turn_queue.steer_attempted` and
 `turn_queue.steering_message_id`: promotion mints a UUID steering transcript id
 independent of the queue row id, and recovery restores pre-v41 or steering
 attempts as uncertain for manual confirmation; rows that never entered steering
-keep their queue position for boundary delivery. A fresh database
+keep their queue position for boundary delivery. Schema v42 adds session-owned
+artifact versions, content objects and the user-round projection. A fresh database
 creates neither A2A tables nor unowned plugin-session rows. The schema version is an
 internal persistence invariant, not an additional JSON-RPC field; the
 checkpoint architecture remains host-owned.
@@ -253,7 +281,7 @@ type ToolBudgetHealth = {
   prefers the stored selected path; it must not delete another stored project
   merely because a symlink now resolves there. Missing paths, distinct
   case-sensitive directories and opaque remote ids are preserved. See storage
-  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`. Schema v42 records
+  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`. Schema v43 records
   that shared project roots may exist, so a build that predates sharing refuses
   the database instead of deleting an owner's chats with a borrowing project.
   Ownership, membership, and deletion decisions compare one identity key: the
