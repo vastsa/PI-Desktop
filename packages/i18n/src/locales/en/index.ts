@@ -3075,6 +3075,8 @@ importConfirm: "Imported extensions run inside the agent process with the same a
       "usage.read": "Read usage statistics",
       "session.autoTitle": "Read first-turn title context and update automatic titles",
       "session.observe": "Observe session turn and message activity",
+      "session.artifacts.read": "List files produced in the selected session",
+      "session.artifacts.preview": "Read saved file versions in the selected session",
       "session.read.all": "Read any conversation, including yours",
       "session.update.all": "Rewrite any conversation, including its messages",
       "session.delete.all": "Delete any conversation, including yours",
@@ -3143,6 +3145,8 @@ importConfirm: "Imported extensions run inside the agent process with the same a
       "session.observe": "Receives identifiers when a session turn starts or a user submission is saved within the plugin's project scope. Does not receive message contents.",
       "session.autoTitle":
         "Can read only the first prompt and reply for eligible sessions, then replace an automatic title if it has not been manually changed. It cannot read the full transcript.",
+      "session.artifacts.read": "See file names, paths and rounds, including temporary and external files.",
+      "session.artifacts.preview": "Read retained contents even after the original file changes or is deleted. Saving a copy requires a system dialog.",
       "session.read.all":
         "Can list every session and read its title, project, model, and full message history, including the conversations you created yourself. It cannot change anything.",
       "session.update.all":

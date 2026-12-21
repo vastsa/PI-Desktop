@@ -3051,6 +3051,8 @@ sklm: {
       "browser.cdp": "Den Arbeitspanel-Browser steuern",
       "usage.read": "Nutzungsstatistiken lesen",
       "session.autoTitle": "Kontext des ersten Durchlaufs lesen und automatische Titel ändern",
+      "session.artifacts.read": "Dateien der ausgewählten Sitzung auflisten",
+      "session.artifacts.preview": "Gespeicherte Dateiversionen der ausgewählten Sitzung lesen",
       "session.read.all": "Beliebige Unterhaltungen lesen, auch deine eigenen",
       "session.update.all": "Beliebige Unterhaltungen umschreiben, auch ihre Nachrichten",
       "session.delete.all": "Beliebige Unterhaltungen löschen, auch deine eigenen",
@@ -3102,6 +3104,8 @@ sklm: {
         "Listet Nutzungsdaten abgeschlossener Runden auf (Token-Zähler pro Runde, seitenweise). Nachrichteninhalte sind nicht enthalten.",
       "session.autoTitle":
         "Kann nur die erste Eingabe und Antwort geeigneter Sitzungen lesen und den Titel ändern, sofern er nicht manuell geändert wurde. Das vollständige Transkript bleibt unzugänglich.",
+      "session.artifacts.read": "Dateinamen, Pfade und Runden sehen, auch für temporäre und externe Dateien.",
+      "session.artifacts.preview": "Gespeicherte Inhalte auch nach Änderung oder Löschung lesen. Zum Speichern einer Kopie ist ein Systemdialog erforderlich.",
       "session.read.all":
         "Kann alle Sitzungen auflisten und Titel, Projekt, Modell sowie den vollständigen Nachrichtenverlauf lesen, auch die Unterhaltungen, die du selbst erstellt hast. Es kann nichts ändern.",
       "session.update.all":

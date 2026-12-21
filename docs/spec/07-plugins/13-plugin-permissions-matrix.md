@@ -50,6 +50,8 @@ Provide a permission–capability–risk–default-policy reference table for re
 | `models.list` | medium | `pi.models.list` | Confirm at install | Ready provider/model rows only; no secrets |
 | `project.create` | high | `pi.project.create` and explicit `projectId` on session import | Confirm at install | Creates or reuses a durable project row without activating the workspace; imported sessions remain unbound unless the id is supplied |
 | `session.read` | high | `pi.session.getLlmContext` | Confirm at install | In-flight tool session only; compaction-aware projection (D019 / D336) |
+| `session.artifacts.read` | high | `pi.session.artifacts.list`, `reveal`, `session:artifactsChanged` | Confirm at install | Selected session only. File paths, including external destinations, and version metadata, not contents or a directory grant. |
+| `session.artifacts.preview` | high | `pi.session.artifacts.preview`, `saveAs` | Confirm at install | Also requires `session.artifacts.read`. Verified historical bytes only. Export through the host save dialog, never to a plugin-supplied destination. |
 | `session.observe` | medium | `session:turnStarted`, `session:userMessagePersisted` | Confirm at install | Session, turn, and persisted message identifiers only; plugin process only, subject to the session's project scope. No transcript or Composer access. |
 | `session.autoTitle` | high | `pi.session.getAutoTitleContext`, `pi.session.setAutoTitle` | Confirm at install | First user prompt (≤1,000 chars) and first assistant reply (≤500 chars) only, for default-titled sessions; title writes are compare-and-set. It does not grant transcript reads |
 | `session.import` | high | `pi.session.import`, `pi.session.importBatch` | Confirm at install | Imports only into the calling plugin's declared session sources; bounded and rate-limited |
@@ -196,6 +198,8 @@ plugin's row (Files), so "Edit files" is followed by the list.
 | `browser.cdp` | Control the work-panel browser | 控制工作面板浏览器 |
 | `models.list` | List authenticated models | 列出已登录的模型 |
 | `session.read` | Read the current conversation sent to the model | 读取当前发给模型的对话 |
+| `session.artifacts.read` | List files produced in the selected session | 列出当前会话产物 |
+| `session.artifacts.preview` | Read saved file versions in the selected session | 读取当前会话产物的历史内容 |
 | `usage.read` | Read usage statistics | 读取用量统计 |
 | `agent.complete` | Run a one-shot completion with your models | 用你的模型发起一次补全 |
 | `composer.transform` | Transform text in the Composer | 转换输入框中的文本 |

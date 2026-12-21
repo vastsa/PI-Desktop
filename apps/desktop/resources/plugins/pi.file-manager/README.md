@@ -1,5 +1,18 @@
 # 文件管理器（File Manager）
 
+## Session artifacts
+
+Choose the box in the activity bar, or **Session artifacts** when no project
+is open. Filter by the last N user turns, including turns with no output.
+Clear the filter for all turns. Select a saved version to compare it with the
+preceding version, reveal the original, or save a new copy. Previews never
+substitute current disk contents. Git and editor drafts are independent.
+
+The host records native changes, command deliveries in `PI_OUTPUT_DIR`, and
+explicitly presented local files. It does not scan the workspace. The two
+artifact permissions cover paths and retained content for the selected
+conversation only. Remote workspaces are not supported.
+
 ## SSH workspaces
 
 Remote directory browsing and text/image previews use the Host's scoped

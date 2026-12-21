@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v41)
+# 04. Data Storage (Schema v42)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
@@ -1467,6 +1467,37 @@ repeat edits update `op`/`updated_at`, keeping one row per file per session.
 Writes into the session scratch directory (D114) or the session visualization
 directory (D671) are excluded: artifacts list workspace deliverables only.
 
+### 4.10a Session artifact history
+
+The [session artifact ledger](../../adr/session-artifacts.md) is independent of
+the one-row-per-path `artifacts` table. `session_artifact_versions` records a
+monotonic revision, opaque version ID, owning session, original runtime turn,
+tool call, execution, optional background job, source, path, outcome, size,
+capture time and either a digest or an unavailable reason. A managed path is
+relative to the execution output directory; a native path is the resolved
+file, including approved external, scratch and visualization targets. A native
+execution uses its Review snapshot ID. A command uses a fresh UUID. A
+`declared` version records the authorized absolute destination at presentation
+time, independently of the command or writer that may have produced it.
+At commit, the original turn must still have a top-level user prompt in the
+same session. Internal turns without one retain no version and emit no change
+notification. Explicit presentation then reports `ARTIFACT_UNAVAILABLE`.
+
+`session_artifact_objects` maps `(session_id, SHA-256)` to one UUID-named file
+under `session-artifacts/<session>/objects/`. The Host verifies the size and
+digest on read and never substitutes live bytes. Retain at most 16 MiB per
+object, 64 MiB of source bytes per execution, 256 MiB of unique retained bytes
+per session and 2 GiB overall. Beyond those budgets keep metadata with
+`tooLarge`, `captureLimit` or `quotaExceeded`. These limits apply to snapshots,
+not the original files. No automatic eviction of an existing version.
+
+Session deletion cascades to both tables and retires only the Host-managed
+session directory. Startup reconciles orphan directories and unreferenced
+objects, never aging out live sessions with the scratch policy. A history
+rewrite selects versions through the current user-message/turn mapping;
+inactive branches cannot be previewed by retaining a version ID. A fork does
+not inherit the source session's object authority.
+
 ### 4.11 scheduled_tasks + task_runs — automations
 
 Moves scheduled tasks out of Electron's `scheduled-tasks.json` (D002 fix) and
@@ -1989,6 +2020,13 @@ limit, may exceed the targets. No cache eviction changes durable history.
   `steering_message_id`, separate from the queue row id and client message id.
   Queue positions, identities, and transcript content stay unchanged. Older
   binaries reject v41; rollback requires restoring the v40 backup.
+- **Schema v42** adds the version and object tables in §4.10a and a nullable
+  `messages.user_round` projection after a verified `pi.sqlite.v41.bak`.
+  Index writes and rebuilds classify top-level user prompts with the Review
+  predicate. Historical user rows are classified on first artifact query
+  from the transcript, without inventing versions from current file contents.
+  The transaction leaves existing queue, review, transcript and artifact rows intact.
+  Older binaries reject v42; restore the previous profile to downgrade.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded

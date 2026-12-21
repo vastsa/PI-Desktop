@@ -3,6 +3,30 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Agent tools, permissions, files, projects, worktrees, browser, and computer use.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-SESSION-ARTIFACTS-host
+
+Run `node scripts/e2e-session-artifacts.mjs` with the candidate Host binary
+and built Shared package. Use only the isolated profile and synthetic files.
+Create three sessions in one project. Write a generator via the native tool,
+run it concurrently with identical call IDs, and release a yielded command
+after its origin turn and another prompt have ended. Require isolated output
+directories, dynamic binary and same-name text versions, no credentials or
+scratch drafts, and no Bash Review change. Delete live output, edit the script
+outside the tool and restart. Assert exact retained bytes, cross-session
+denial, pagination, empty-round filtering, and no list or preview access to
+truncated history. The other session must still see its original versions.
+Also run a permitted native write in a turn without a user prompt. The write
+and Review must succeed without storing or announcing a session artifact.
+
+In an isolated Desktop profile open the bundled File Manager from the work
+panel. Produce the same `daily.csv` in turns one and three with an empty turn
+between them, plus binary output and a native write. Compare the CSV, filter
+to two turns, inspect the binary fallback, export a copy through the dialog
+and verify its bytes. Switch to another conversation in the same folder with
+a different `daily.csv`, then to a projectless conversation. No previous
+preview, version or result may survive the switch. Repeat with an installed
+package. Capture the panel before and after, not the user's running app.
+
 ## E2E-FILE-INDEX-git-deadline
 
 Drive `getWorkspaceFileIndex` and `searchWorkspaceFiles` against real fixture

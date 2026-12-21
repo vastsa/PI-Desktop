@@ -3060,6 +3060,8 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
       "browser.cdp": "Çalışma paneli tarayıcısını kontrol et",
       "usage.read": "Kullanım istatistiklerini oku",
       "session.autoTitle": "İlk tur başlık bağlamını oku ve otomatik başlıkları güncelle",
+      "session.artifacts.read": "Seçili oturumun dosyalarını listele",
+      "session.artifacts.preview": "Seçili oturumda kaydedilmiş dosya sürümlerini oku",
       "session.read.all": "Sizin oluşturduklarınız dahil her sohbeti oku",
       "session.update.all": "Sizin oluşturduklarınız dahil her sohbeti, mesajlarıyla birlikte yeniden yaz",
       "session.delete.all": "Sizin oluşturduklarınız dahil her sohbeti sil",
@@ -3124,6 +3126,8 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
         "Tamamlanan turların kullanım verilerini sayfalı olarak listeler (tur başına token sayaçları). Mesaj içeriği dahil değildir.",
       "session.autoTitle":
         "Yalnızca uygun oturumların ilk istemini ve ilk yanıtını okuyabilir; başlık elle değiştirilmemişse otomatik başlığı günceller. Tam dökümü okuyamaz.",
+      "session.artifacts.read": "Geçici ve harici dosyalar dahil adları, yolları ve turları görür.",
+      "session.artifacts.preview": "Asıl dosya değişse veya silinse bile saklanan içeriği okur. Kopya kaydetmek için sistem iletişim kutusu gerekir.",
       "session.read.all":
         "Tüm oturumları listeleyebilir; başlık, proje, model ve tam mesaj geçmişini okuyabilir — kendi oluşturduğunuz sohbetler dahil. Hiçbir şeyi değiştiremez.",
       "session.update.all":

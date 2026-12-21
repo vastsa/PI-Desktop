@@ -19,6 +19,7 @@ pub use history_mutations::{
 };
 mod model_configuration;
 mod model_system;
+pub(crate) mod rounds;
 pub use model_configuration::configure_model;
 mod usage;
 pub use usage::{record_usage, session_usage_cost};
@@ -1155,9 +1156,8 @@ pub(crate) fn insert_index_row(
 ) -> Result<()> {
     let mut stmt = conn.prepare_cached(
         "INSERT INTO messages (
-            id, session_id, turn_id, seq, role, tool_name, is_error, text, created_at,
-            streaming
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            id, session_id, turn_id, seq, role, tool_name, is_error, text, created_at, streaming, user_round
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?;
     stmt.execute(params![
         record.id,
@@ -1170,12 +1170,12 @@ pub(crate) fn insert_index_row(
         text,
         ts_to_ms(&record.created_at),
         i64::from(record_is_streaming(record)),
+        rounds::is_user_round(record),
     ])?;
     Ok(())
 }
 
-/// Whether a record's own metadata marks it as a provisional, streaming
-/// assistant row.
+/// Whether this is a provisional streaming assistant row.
 ///
 /// The index stores this answer so the write path can ask "is this message still
 /// streaming?" with one indexed lookup. The transcript remains the source of
