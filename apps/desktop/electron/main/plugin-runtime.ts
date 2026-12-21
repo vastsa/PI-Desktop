@@ -2319,8 +2319,12 @@ export class PluginRuntime {
       );
       assertLoadActive();
     } catch (error) {
+      const cancelled =
+        this.disposed ||
+        (activeEpoch !== undefined && this.loadEpoch(manifest.id) !== activeEpoch) ||
+        (published?.disposing ?? false);
       await abandonLoad(loaded);
-      if (!loadCancelled()) {
+      if (!cancelled) {
         this.services.audit?.({
           pluginId: manifest.id,
           api: "plugin.load.error",
