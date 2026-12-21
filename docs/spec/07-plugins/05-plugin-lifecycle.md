@@ -132,6 +132,9 @@ or app quit cancels pending backoff and in-flight reloads, kills any child
 created after cancellation, and suppresses recovery. Other non-zero exit codes
 keep the service-only supervision above. `plugin.crash` and the restart audit
 entries carry `reason: "parent-unresponsive"` for this exit.
+Development plugins keep their watcher and approved permission/file-scope
+ceiling across recovery; a manifest widened while the host was down is refused
+until reviewed from the Plugins page.
 
 ### App quit
 

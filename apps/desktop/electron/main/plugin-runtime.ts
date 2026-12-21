@@ -1622,19 +1622,13 @@ export class PluginRuntime {
       isDisposed: () => this.disposed,
       isLoaded: (pluginId) => this.loaded.has(pluginId),
       loadEpoch: (pluginId) => this.loadEpoch(pluginId),
-      reload: async (loaded, _attempt, expectedLoadEpoch) => {
-        await this.loadFromPath(loaded.path, [...loaded.permissions], { expectedLoadEpoch });
-      },
+      reload: (loaded, _attempt, expectedLoadEpoch) =>
+        this.loadFromPath(loaded.path, [...loaded.permissions], { expectedLoadEpoch }).then(() => undefined),
       showCrashToast: (loaded) => this.showCrashToast(loaded),
-      markServicesFailed: (loaded, attempts, message) =>
-        this.markServices(loaded, "failed", attempts, message),
+      markServicesFailed: (loaded, attempts, message) => this.markServices(loaded, "failed", attempts, message),
       audit: (entry) => this.services.audit?.(entry),
       onRecovered: async (loaded, attempt) => {
-        await this.services.onPluginRecovered?.({
-          pluginId: loaded.manifest.id,
-          name: loaded.manifest.name,
-          attempt,
-        });
+        await this.services.onPluginRecovered?.({ pluginId: loaded.manifest.id, name: loaded.manifest.name, attempt });
       },
     });
     this.watcher = new DevPluginWatcher({
@@ -2253,7 +2247,13 @@ export class PluginRuntime {
         throw apiError("PLUGIN_UNLOADED", "Plugin load cancelled: plugin was unloaded");
       }
     };
-    await this.unload(manifest.id, { preserveSupervision });
+    const access = resolveFsAccess(manifest);
+    const declared = new Set(access.permissions);
+    this.assertDevApprovalWithinCeiling(manifest.id, access.permissions, access.policy);
+    await this.unload(manifest.id, {
+      preserveSupervision,
+      preserveDevState: this.devPlugins.has(manifest.id),
+    });
     assertLoadActive();
 
     const mainPath = resolveInsidePlugin(pluginPath, manifest.main);
@@ -2264,11 +2264,6 @@ export class PluginRuntime {
       throw new Error("PLUGIN_LOAD_FAILED: main entry missing");
     }
 
-    // Legacy `fs.*.workspace` names resolve to the scoped form, so an install
-    // recorded before scopes existed keeps working -- with the reduced reach
-    // `resolveFsAccess` assigns it, not the whole workspace it used to get.
-    const access = resolveFsAccess(manifest);
-    const declared = new Set(access.permissions);
     // A grant list is the user's answer and it is final: re-adding everything
     // the manifest declares would quietly undo `plugins.revokePermissions` on
     // the next load. Only a load with no recorded answer falls back to the
@@ -2440,7 +2435,7 @@ export class PluginRuntime {
   /** Deregister contributions, run `onUnload` in the child, then stop it. */
   async unload(
     pluginId: string,
-    options: { preserveSupervision?: boolean } = {},
+    options: { preserveSupervision?: boolean; preserveDevState?: boolean } = {},
   ): Promise<void> {
     if (!options.preserveSupervision) {
       // Explicit unload wins over supervision, including an in-flight reload.
@@ -2476,7 +2471,7 @@ export class PluginRuntime {
     this.loaded.delete(pluginId);
     // A reload unloads before it loads; its watch has to outlive that, and so
     // does the permission ceiling it reloads against.
-    if (!this.reloading.has(pluginId)) {
+    if (!this.reloading.has(pluginId) && !options.preserveDevState) {
       this.watcher.remove(pluginId);
       this.devPlugins.delete(pluginId);
     }
@@ -2587,6 +2582,18 @@ export class PluginRuntime {
     this.clearContributions(pluginId);
   }
 
+  /** Refuse a development manifest that requests beyond its approved ceiling. */
+  private assertDevApprovalWithinCeiling(pluginId: string, declared: string[], fs: PluginFsPolicy): void {
+    const dev = this.devPlugins.get(pluginId);
+    if (!dev) return;
+    const ceiling = new Set(dev.permissions);
+    const added = declared.filter((permission) => !ceiling.has(permission));
+    const widened = widenedFsScope(dev.fs, fs);
+    if (added.length || widened.length) {
+      throw new Error(`PERMISSION_DENIED: manifest now requests ${[...added, ...widened].join(", ")}; reload it from the Plugins page to review`);
+    }
+  }
+
   /**
    * Re-run a watched development plugin from disk.
    *
@@ -2603,14 +2610,7 @@ export class PluginRuntime {
     try {
       const declaredAccess = readDeclaredAccess(dev.path);
       const declared = declaredAccess.permissions;
-      const ceiling = new Set(dev.permissions);
-      const added = declared.filter((permission) => !ceiling.has(permission));
-      const widened = widenedFsScope(dev.fs, declaredAccess.fs);
-      if (added.length || widened.length) {
-        throw new Error(
-          `PERMISSION_DENIED: manifest now requests ${[...added, ...widened].join(", ")}; reload it from the Plugins page to review`,
-        );
-      }
+      this.assertDevApprovalWithinCeiling(pluginId, declared, declaredAccess.fs);
       // Grants follow the manifest downwards, never upwards: a permission the
       // author removed stops being available on the next reload.
       const manifest = await this.loadFromPath(dev.path, declared, { development: true });

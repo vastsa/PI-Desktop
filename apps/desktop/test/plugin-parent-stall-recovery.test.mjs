@@ -19,6 +19,7 @@ function writePlugin({
   id = "com.example.plain",
   permissions = [],
   contributes,
+  fs,
   main = "module.exports = {};",
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "pi-parent-stall-plugin-"));
@@ -32,6 +33,7 @@ function writePlugin({
       main: "main.js",
       permissions,
       ...(contributes ? { contributes } : {}),
+      ...(fs ? { fs } : {}),
     }),
     "utf8",
   );
@@ -283,4 +285,67 @@ test("the restart limit gives up with a crash toast and no further spawn", async
     audits.some((entry) => entry.api === "plugin.service.restart.scheduled"),
     false,
   );
+});
+
+test("supervised recovery keeps a development plugin watched with its approval", async (t) => {
+  const { runtime, spawned } = makeRuntime(t);
+  const dir = writePlugin({
+    id: "com.example.dev",
+    permissions: ["fs.read"],
+    fs: { read: { root: "workspace", scope: ["docs/**"] } },
+  });
+  await runtime.loadFromPath(dir, ["fs.read"], { development: true });
+  runtime.watchDevPlugin("com.example.dev");
+  assert.equal(runtime.isWatchingDevPlugin("com.example.dev"), true);
+
+  spawned[0].emitExit(PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE);
+  await waitFor(
+    () =>
+      spawned.length === 2 &&
+      runtime.listLoaded().some((plugin) => plugin.manifest.id === "com.example.dev"),
+  );
+  assert.equal(runtime.isWatchingDevPlugin("com.example.dev"), true);
+  assert.deepEqual(runtime.devApproval("com.example.dev")?.permissions, ["fs.read"]);
+  assert.deepEqual(runtime.devApproval("com.example.dev")?.fs.read.scope, ["docs/**"]);
+});
+
+test("supervised recovery refuses a development manifest that widened its scope", async (t) => {
+  const { runtime, audits, toasts, spawned } = makeRuntime(t);
+  const dir = writePlugin({
+    id: "com.example.dev-widen",
+    permissions: ["fs.read"],
+    fs: { read: { root: "workspace", scope: ["docs/**"] } },
+  });
+  await runtime.loadFromPath(dir, ["fs.read"], { development: true });
+  runtime.watchDevPlugin("com.example.dev-widen");
+
+  writeFileSync(
+    join(dir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: "com.example.dev-widen",
+      name: "com.example.dev-widen",
+      version: "0.0.1",
+      main: "main.js",
+      permissions: ["fs.read"],
+      fs: { read: { root: "workspace", scope: ["**/*"] } },
+    }),
+    "utf8",
+  );
+  spawned[0].emitExit(PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE);
+  await waitFor(() =>
+    audits.some(
+      (entry) =>
+        entry.api === "plugin.service.restart" &&
+        entry.ok === false &&
+        /PERMISSION_DENIED: manifest now requests/.test(entry.message ?? ""),
+    ),
+  );
+
+  assert.equal(spawned.length, 1, "the widened development manifest must not spawn");
+  assert.equal(runtime.listLoaded().length, 0);
+  assert.equal(runtime.isWatchingDevPlugin("com.example.dev-widen"), true);
+  assert.deepEqual(runtime.devApproval("com.example.dev-widen")?.fs.read.scope, ["docs/**"]);
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0].message, /Plugin stopped unexpectedly/);
 });
