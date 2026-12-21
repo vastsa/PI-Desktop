@@ -102,6 +102,8 @@ export class PluginCrashSupervisor<T extends CrashSupervisedPlugin> {
     const record = existing ?? { attempts: 0, revision: 0 };
     if (record.healthy) clearTimeout(record.healthy);
     record.healthy = undefined;
+    if (record.timer) clearTimeout(record.timer);
+    record.timer = undefined;
     this.host.markServicesFailed(
       loaded,
       record.attempts,

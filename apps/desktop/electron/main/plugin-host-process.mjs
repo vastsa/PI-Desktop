@@ -943,7 +943,6 @@ if (parentPort) {
         process.exit(PARENT_UNRESPONSIVE_EXIT_CODE);
       };
       flushFallback = setTimeout(exitAfterFlush, 100);
-      flushFallback.unref?.();
       try {
         process.stderr.write(
           `plugin host: parent unresponsive after ${missedPings} missed pings ` +
