@@ -6,6 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
 use std::fs;
 use tokio::sync::mpsc;
+mod review;
 
 struct Fixture {
     data: tempfile::TempDir,
@@ -296,6 +297,11 @@ async fn bash_generated_binary_is_immutable_scoped_and_independent_of_scratch() 
     assert_eq!(item["source"], "managed-output");
     let output = PathBuf::from(result["content"]["stdout"].as_str().unwrap());
     assert!(output.starts_with(session_root(fixture.data.path(), &session).unwrap()));
+    assert!(output.join("exports").is_dir());
+    assert!(output.join(item["path"].as_str().unwrap()).is_file());
+    assert!(!output.join(".env").exists());
+    assert!(!output.join("link").exists());
+    assert!(!output.join("hardlink").exists());
     fs::remove_dir_all(output).unwrap();
     assert_eq!(
         fixture.preview(&session, item).await["base64"],
@@ -405,7 +411,7 @@ async fn native_history_counts_empty_rounds_deduplicates_bytes_and_survives_rest
 
 #[cfg(unix)]
 #[tokio::test]
-async fn oversized_output_is_metadata_only_and_a_replaced_output_root_is_rejected() {
+async fn oversized_output_is_metadata_only_locatable_and_a_replaced_output_root_is_rejected() {
     let fixture = Fixture::new();
     let session = fixture.session(true).await;
     let turn = fixture.turn(&session, "large").await;
@@ -413,18 +419,45 @@ async fn oversized_output_is_metadata_only_and_a_replaced_output_root_is_rejecte
         .bash(
             &session,
             &turn,
-            r#"dd if=/dev/zero of="$PI_OUTPUT_DIR/big" bs=1 count=1 seek=16777216"#,
+            r#"
+        set -eu
+        dd if=/dev/zero of="$PI_OUTPUT_DIR/big" bs=1 count=1 seek=16777216 2>/dev/null
+        printf 'private' > "$PI_OUTPUT_DIR/.env"
+        printf 'draft' > "$PI_SCRATCH_DIR/draft.txt"
+        ln -s "$PI_SCRATCH_DIR/draft.txt" "$PI_OUTPUT_DIR/link"
+        ln "$PI_SCRATCH_DIR/draft.txt" "$PI_OUTPUT_DIR/hardlink"
+        printf '%s' "$PI_OUTPUT_DIR"
+    "#,
             false,
         )
         .await;
     assert_eq!(result["content"]["exitCode"], 0, "{result}");
+    let output = PathBuf::from(result["content"]["stdout"].as_str().unwrap());
+    let big = output.join("big");
+    assert!(big.is_file());
+    assert_eq!(fs::metadata(&big).unwrap().len(), 16_777_217);
+    assert!(!output.join(".env").exists());
+    assert!(!output.join("link").exists());
+    assert!(!output.join("hardlink").exists());
     let items = fixture.list(&session, None).await;
     let item = &items["items"][0];
-    assert_eq!(item["size"], 16777217);
+    assert_eq!(item["size"], 16_777_217);
     assert_eq!(item["unavailable"], "tooLarge");
     assert_eq!(
         fixture.preview(&session, item).await["unavailable"],
         "tooLarge"
+    );
+    let selector = json!({"sessionId": session, "versionId": item["versionId"]});
+    assert_eq!(
+        fixture
+            .call("sessionArtifacts.target", selector.clone())
+            .await["path"],
+        json!(big)
+    );
+    fs::remove_file(&big).unwrap();
+    assert_eq!(
+        fixture.call("sessionArtifacts.target", selector).await["unavailable"],
+        "notFound"
     );
     fs::write(fixture.project.path().join("private.txt"), "not a delivery").unwrap();
     let result = fixture
@@ -517,4 +550,369 @@ async fn failed_background_job_keeps_origin_turn_and_never_claims_workspace_writ
     assert_eq!(list["items"][0]["turnId"], "original");
     assert_eq!(list["items"][0]["outcome"], "failed");
     assert_eq!(fixture.list(&session, Some(1)).await["items"], json!([]));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn captures_retain_bytes_beyond_the_removed_capture_budget() {
+    let fixture = Fixture::new();
+    let session = fixture.session(true).await;
+    let turn = fixture.turn(&session, "batch").await;
+    let result = fixture
+        .bash(
+            &session,
+            &turn,
+            r#"
+        set -eu
+        for i in 1 2 3 4 5; do
+            dd if=/dev/zero of="$PI_OUTPUT_DIR/file-$i.bin" bs=1048576 count=13 2>/dev/null
+        done
+        printf '%s' "$PI_OUTPUT_DIR"
+    "#,
+            false,
+        )
+        .await;
+    assert_eq!(result["content"]["exitCode"], 0, "{result}");
+    let list = fixture.list(&session, None).await;
+    let items = list["items"].as_array().unwrap();
+    assert_eq!(items.len(), 5, "{list}");
+    for item in items {
+        assert!(item["unavailable"].is_null(), "{item}");
+    }
+    assert_eq!(
+        fixture.preview(&session, &items[0]).await["unavailable"],
+        "previewLimit"
+    );
+    let current = fixture.state.lock().await;
+    let (objects, bytes, versions, source_bytes, unavailable): (i64, i64, i64, i64, i64) =
+        current
+            .db
+            .conn()
+            .query_row(
+                "SELECT
+                   (SELECT count(*) FROM session_artifact_objects WHERE session_id=?1),
+                   (SELECT COALESCE(sum(size),0) FROM session_artifact_objects WHERE session_id=?1),
+                   (SELECT count(*) FROM session_artifact_versions WHERE session_id=?1 AND digest IS NOT NULL),
+                   (SELECT COALESCE(sum(size),0) FROM session_artifact_versions WHERE session_id=?1 AND digest IS NOT NULL),
+                   (SELECT count(*) FROM session_artifact_versions WHERE session_id=?1 AND unavailable IS NOT NULL)",
+                [&session],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+    assert_eq!(
+        objects, 1,
+        "identical zero-filled outputs deduplicate to one object"
+    );
+    assert_eq!(bytes, 13 * 1024 * 1024);
+    assert_eq!(versions, 5);
+    assert_eq!(source_bytes, 5 * 13 * 1024 * 1024);
+    assert_eq!(unavailable, 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn transcript_rewrites_reclaim_hidden_versions_objects_and_outputs() {
+    let fixture = Fixture::new();
+    let session = fixture.session(true).await;
+    let other = fixture.session(true).await;
+    let objects = |root: &Path| {
+        fs::read_dir(root.join("objects"))
+            .map(|entries| entries.flatten().count())
+            .unwrap_or(0)
+    };
+    let first = fixture.turn(&session, "first").await;
+    let one = fixture
+        .bash(
+            &session,
+            &first,
+            r#"printf 'one' > "$PI_OUTPUT_DIR/one.txt"; printf '%s' "$PI_OUTPUT_DIR""#,
+            false,
+        )
+        .await;
+    assert_eq!(one["content"]["exitCode"], 0, "{one}");
+    let out1 = PathBuf::from(one["content"]["stdout"].as_str().unwrap());
+    fixture.end(&first).await;
+    let second = fixture.turn(&session, "second").await;
+    let two = fixture
+        .bash(
+            &session,
+            &second,
+            r#"printf 'two' > "$PI_OUTPUT_DIR/two.txt"; printf '%s' "$PI_OUTPUT_DIR""#,
+            false,
+        )
+        .await;
+    assert_eq!(two["content"]["exitCode"], 0, "{two}");
+    let out2 = PathBuf::from(two["content"]["stdout"].as_str().unwrap());
+    fixture.end(&second).await;
+    let other_turn = fixture.turn(&other, "other").await;
+    let three = fixture
+        .bash(
+            &other,
+            &other_turn,
+            r#"printf 'other' > "$PI_OUTPUT_DIR/other.txt"; printf '%s' "$PI_OUTPUT_DIR""#,
+            false,
+        )
+        .await;
+    assert_eq!(three["content"]["exitCode"], 0, "{three}");
+    let out3 = PathBuf::from(three["content"]["stdout"].as_str().unwrap());
+    fixture.end(&other_turn).await;
+    let root = session_root(fixture.data.path(), &session).unwrap();
+    let other_root = session_root(fixture.data.path(), &other).unwrap();
+    assert_eq!(objects(&root), 2);
+    assert_eq!(objects(&other_root), 1);
+    assert_eq!(
+        fixture.list(&session, None).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let deleted = fixture
+        .call(
+            "session.deleteMessage",
+            json!({"sessionId":session,"messageId":"second"}),
+        )
+        .await;
+    assert_eq!(deleted["ok"], true, "{deleted}");
+    assert_eq!(deleted["deleted"], true);
+    let remaining = fixture.list(&session, None).await;
+    assert_eq!(remaining["items"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["items"][0]["path"], "one.txt");
+    assert!(!out2.exists());
+    assert!(out1.join("one.txt").is_file());
+    assert_eq!(objects(&root), 1);
+    assert!(out3.join("other.txt").is_file());
+    assert_eq!(objects(&other_root), 1);
+    let truncated = fixture
+        .call(
+            "session.truncateFrom",
+            json!({"sessionId":session,"fromMessageId":"first"}),
+        )
+        .await;
+    assert_eq!(truncated["ok"], true, "{truncated}");
+    assert_eq!(fixture.list(&session, None).await["items"], json!([]));
+    assert!(!out1.exists());
+    assert_eq!(objects(&root), 0);
+    assert_eq!(
+        fixture.list(&other, None).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(objects(&other_root), 1);
+    assert!(out3.join("other.txt").is_file());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn startup_sweep_reconciles_orphan_outputs_and_hidden_versions() {
+    let fixture = Fixture::new();
+    let session = fixture.session(true).await;
+    let turn = fixture.turn(&session, "turn").await;
+    let result = fixture
+        .bash(
+            &session,
+            &turn,
+            r#"printf 'keep' > "$PI_OUTPUT_DIR/recorded.txt"; printf '%s' "$PI_OUTPUT_DIR""#,
+            false,
+        )
+        .await;
+    assert_eq!(result["content"]["exitCode"], 0, "{result}");
+    let output = PathBuf::from(result["content"]["stdout"].as_str().unwrap());
+    fixture.end(&turn).await;
+    fs::write(output.join(".env"), "private").unwrap();
+    fs::write(output.join("unrecorded.txt"), "draft").unwrap();
+    let root = session_root(fixture.data.path(), &session).unwrap();
+    let orphan = root.join("outputs/orphan-turn/orphan-exec");
+    fs::create_dir_all(&orphan).unwrap();
+    fs::write(orphan.join("junk.txt"), "junk").unwrap();
+    let live = std::collections::HashSet::from([session.clone()]);
+    {
+        let state = fixture.state.lock().await;
+        crate::session_artifacts::sweep(&state.db, &live);
+    }
+    assert!(output.join("recorded.txt").is_file());
+    assert!(!output.join(".env").exists());
+    assert!(
+        output.join("unrecorded.txt").is_file(),
+        "legacy or incomplete regular outputs are preserved"
+    );
+    assert!(!root.join("outputs/orphan-turn").exists());
+    assert_eq!(
+        fixture.list(&session, None).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    fixture
+        .state
+        .lock()
+        .await
+        .db
+        .conn()
+        .execute(
+            "UPDATE messages SET user_round=0 WHERE session_id=?1",
+            [&session],
+        )
+        .unwrap();
+    {
+        let state = fixture.state.lock().await;
+        crate::session_artifacts::sweep(&state.db, &live);
+    }
+    assert_eq!(fixture.list(&session, None).await["items"], json!([]));
+    assert!(!output.exists());
+    assert_eq!(fs::read_dir(root.join("objects")).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn output_sweep_rejects_symlinked_roots_and_unlinks_nested_symlinks() {
+    let fixture = Fixture::new();
+    let session = fixture.session(true).await;
+    let root = session_root(fixture.data.path(), &session).unwrap();
+    let outside = fixture.project.path();
+    fs::write(outside.join("keep.txt"), "keep").unwrap();
+    fs::create_dir_all(root.join("outputs")).unwrap();
+    let link = root.join("outputs/linked");
+    std::os::unix::fs::symlink(outside, &link).unwrap();
+    {
+        let state = fixture.state.lock().await;
+        super::outputs::sweep(&state.db, &session).unwrap();
+    }
+    assert!(!link.exists());
+    assert_eq!(
+        fs::read_to_string(outside.join("keep.txt")).unwrap(),
+        "keep"
+    );
+    fs::remove_dir(root.join("outputs")).unwrap();
+    std::os::unix::fs::symlink(outside, root.join("outputs")).unwrap();
+    {
+        let state = fixture.state.lock().await;
+        let error = super::outputs::sweep(&state.db, &session).unwrap_err();
+        assert!(error.to_string().contains("ordinary directory"), "{error}");
+    }
+    assert_eq!(
+        fs::read_to_string(outside.join("keep.txt")).unwrap(),
+        "keep"
+    );
+}
+
+#[tokio::test]
+async fn legacy_user_round_marker_is_backfilled_once_without_rereading_the_transcript() {
+    let fixture = Fixture::new();
+    let session = fixture.session(true).await;
+    let turn = fixture.turn(&session, "prompt").await;
+    fixture.end(&turn).await;
+    {
+        let state = fixture.state.lock().await;
+        let conn = state.db.conn();
+        conn.execute(
+            "INSERT INTO messages(id,session_id,turn_id,seq,role,text,created_at,streaming,user_round)
+             SELECT 'orphan-user', ?1, NULL, COALESCE(MAX(seq),0)+1, 'user', 'orphan', 0, 0, NULL
+             FROM messages WHERE session_id=?1",
+            [&session],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE messages SET user_round=NULL WHERE session_id=?1 AND role='user'",
+            [&session],
+        )
+        .unwrap();
+    }
+    let state = fixture.state.clone();
+    let session_for_index = session.clone();
+    tokio::task::spawn_blocking(move || {
+        sessions::rounds::index_legacy_users(&state, &session_for_index)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let (real, orphan, remaining) = {
+        let state = fixture.state.lock().await;
+        let conn = state.db.conn();
+        (
+            conn.query_row(
+                "SELECT user_round FROM messages WHERE session_id=?1 AND id='prompt'",
+                [&session],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .unwrap(),
+            conn.query_row(
+                "SELECT user_round FROM messages WHERE session_id=?1 AND id='orphan-user'",
+                [&session],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .unwrap(),
+            conn.query_row(
+                "SELECT count(*) FROM messages
+                 WHERE session_id=?1 AND role='user' AND user_round IS NULL",
+                [&session],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap(),
+        )
+    };
+    assert_eq!(real, Some(1));
+    assert_eq!(orphan, Some(0));
+    assert_eq!(remaining, 0);
+    let transcript = crate::transcripts::transcript_path(fixture.data.path(), &session).unwrap();
+    fs::remove_file(&transcript).unwrap();
+    fs::create_dir(&transcript).unwrap();
+    let state = fixture.state.clone();
+    let session_for_index = session.clone();
+    tokio::task::spawn_blocking(move || {
+        sessions::rounds::index_legacy_users(&state, &session_for_index)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn timed_out_bash_output_is_recorded_as_stopped_and_locatable() {
+    let fixture = Fixture::new();
+    let session = fixture.session(true).await;
+    let turn = fixture.turn(&session, "timeout").await;
+    let shell = crate::tools::shell::default_shell_id();
+    let result = fixture
+        .call(
+            "tools.execute",
+            json!({
+                "sessionId": session, "turnId": turn, "toolCallId": "timeout-call",
+                "toolName": "Bash", "mode": "agent",
+                "expectedCommandShellId": shell,
+                "expectedCommandShellDialect": crate::tools::shell::dialect_for_id(shell),
+                "timeoutMs": 1000,
+                "args": {
+                    "command": r#"printf 'partial' > "$PI_OUTPUT_DIR/partial.txt"; sleep 5"#
+                }
+            }),
+        )
+        .await;
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(result["errorCode"], "TOOL_TIMEOUT");
+    let list = fixture.list(&session, None).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+    let item = &list["items"][0];
+    assert_eq!(item["outcome"], "stopped");
+    assert_eq!(item["path"], "partial.txt");
+    let target = fixture
+        .call(
+            "sessionArtifacts.target",
+            json!({"sessionId": session, "versionId": item["versionId"]}),
+        )
+        .await;
+    let path = PathBuf::from(target["path"].as_str().unwrap());
+    assert_eq!(fs::read_to_string(path).unwrap(), "partial");
 }

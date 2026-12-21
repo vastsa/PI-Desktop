@@ -10,8 +10,6 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 const MAX_OBJECT: u64 = 16 * 1024 * 1024;
-const SESSION_LIMIT: i64 = 256 * 1024 * 1024;
-const TOTAL_LIMIT: i64 = 2 * 1024 * 1024 * 1024;
 
 pub(super) struct Version<'a> {
     pub source: &'static str,
@@ -57,17 +55,8 @@ fn stored(connection: &Connection, session: &str, hash: &str) -> Result<Option<S
         .optional()?)
 }
 
-fn fits(connection: &Connection, session: &str, size: i64) -> Result<bool> {
-    Ok(connection.query_row(
-        "SELECT COALESCE(sum(size) FILTER (WHERE session_id=?1),0)+?2 <= ?3
-             AND COALESCE(sum(size),0)+?2 <= ?4 FROM session_artifact_objects",
-        params![session, size, SESSION_LIMIT, TOTAL_LIMIT],
-        |row| row.get(0),
-    )?)
-}
-
 impl Capture {
-    pub(super) fn record(&self, version: Version<'_>, budget: &mut u64) -> Result<()> {
+    pub(super) fn record(&self, version: Version<'_>) -> Result<()> {
         let data = self
             .root
             .parent()
@@ -100,19 +89,15 @@ impl Capture {
             handle.verify(&self.outputs())?;
         }
         let size = file.metadata()?.len();
-        let mut unavailable = if size > MAX_OBJECT {
-            Some("tooLarge")
-        } else if size > *budget {
-            Some("captureLimit")
-        } else {
-            None
-        };
+        // Single-file safety only: the raw output stays in place and remains
+        // locatable; its bytes are simply not copied into the object store.
+        let unavailable = (size > MAX_OBJECT).then_some("tooLarge");
         let object_id = Uuid::new_v4().to_string();
         let mut staged = Staged(None);
         let mut damaged = None;
         let mut hash = None;
+        let mut content = None;
         if unavailable.is_none() {
-            *budget -= size;
             let bytes = read_bounded(file, size)?;
             let actual = digest(&bytes);
             ensure!(
@@ -138,6 +123,7 @@ impl Capture {
                 staged.0 = Some(path);
             }
             hash = Some(actual);
+            content = Some(bytes);
         }
         let size = i64::try_from(size)?;
         let state = self.state.blocking_lock();
@@ -157,20 +143,30 @@ impl Capture {
         if let Some(actual) = hash.as_deref() {
             let current = stored(&transaction, &self.session_id, actual)?;
             if current.is_some() && current == damaged {
-                transaction.execute("UPDATE session_artifact_objects SET object_id=?3 WHERE session_id=?1 AND digest=?2",
-                    params![self.session_id, actual, object_id])?;
+                transaction.execute(
+                    "UPDATE session_artifact_objects SET object_id=?3 WHERE session_id=?1 AND digest=?2",
+                    params![self.session_id, actual, object_id],
+                )?;
                 retained = true;
             } else if current.is_none() {
-                if fits(&transaction, &self.session_id, size)? && staged.0.is_some() {
-                    transaction.execute(
-                        "INSERT INTO session_artifact_objects(session_id,digest,object_id,size) VALUES (?1,?2,?3,?4)",
-                        params![self.session_id, actual, object_id, size],
-                    )?;
-                    retained = true;
-                } else {
-                    unavailable = Some("quotaExceeded");
-                    hash = None;
+                if staged.0.is_none() {
+                    let bytes = content
+                        .as_deref()
+                        .ok_or_else(|| anyhow::anyhow!("missing artifact bytes"))?;
+                    let directory = self.root.join("objects");
+                    let path = directory.join(&object_id);
+                    let base = self
+                        .root
+                        .parent()
+                        .ok_or_else(|| anyhow::anyhow!("invalid artifact root"))?;
+                    write_scope::create_artifact_object(&path, base, bytes)?;
+                    staged.0 = Some(path);
                 }
+                transaction.execute(
+                    "INSERT INTO session_artifact_objects(session_id,digest,object_id,size) VALUES (?1,?2,?3,?4)",
+                    params![self.session_id, actual, object_id, size],
+                )?;
+                retained = true;
             }
         }
         transaction.execute(
