@@ -49,6 +49,7 @@ pub(crate) const PORTABLE_APPLICATION_FIELDS: &[&str] = &[
     "defaultProviderId",
     "defaultModelId",
     "defaultMode",
+    "forceProviderRetry",
     "infiniteProviderRetry",
     "keybindings",
     "linkOpenTarget",

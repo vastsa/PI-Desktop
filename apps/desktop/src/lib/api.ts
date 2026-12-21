@@ -496,6 +496,8 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     sessionAutoArchiveDays: resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays),
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
+    forceProviderRetry:
+      (settings as { forceProviderRetry?: unknown }).forceProviderRetry === true,
     infiniteProviderRetry:
       (settings as { infiniteProviderRetry?: unknown }).infiniteProviderRetry === true,
     jevEnabled: (settings as { jevEnabled?: unknown }).jevEnabled === true,
@@ -588,6 +590,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     codeFontFamily?: unknown;
     replyFontFamily?: unknown;
     chatContentMaxWidth?: unknown;
+    forceProviderRetry?: unknown;
     infiniteProviderRetry?: unknown;
     jevEnabled?: unknown;
     codemodeEnabled?: unknown;
@@ -669,6 +672,14 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
         errorCode: "INVALID_PARAMS",
       });
     }
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "forceProviderRetry") &&
+    typeof value.forceProviderRetry !== "boolean"
+  ) {
+    throw Object.assign(new Error("forceProviderRetry is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
   }
   if (
     Object.prototype.hasOwnProperty.call(value, "infiniteProviderRetry") &&

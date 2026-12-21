@@ -1962,6 +1962,8 @@ sklm: {
     backgroundJobContinuationDesc: "İstenen yerel test veya derlemeler bitince mevcut izinlerle konuşmaya devam et. Varsayılan olarak kapalıdır. Kapatmak bekleyen devamları iptal eder, işlemleri durdurmaz.",
     infiniteProviderRetry: "Başarılı olana kadar yeniden dene",
     infiniteProviderRetryDesc: "Ağ ve geçici sağlayıcı hataları istek başarılı olana kadar yeniden denenir. Çalışmayı yine durdurabilirsiniz; açıkken API kullanımı sürebilir.",
+    forceProviderRetry: "Zorunlu yeniden deneme",
+    forceProviderRetryDesc: "Her hata kodunda yeniden dene.",
     sessionContextDefaultOpen: "Oturum bağlamı kartını varsayılan olarak aç",
     sessionContextDefaultOpenDesc: "Yerel bir konuşmaya girildiğinde kartı gösterir. Kartı istediğiniz zaman açıp kapatabilirsiniz.",
     subagentStyle: "Alt ajan görünümü",

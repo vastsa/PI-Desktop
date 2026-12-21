@@ -1959,6 +1959,8 @@ sklm: {
     backgroundJobContinuationDesc: "Permitir reanudar la conversación local al terminar las pruebas o compilaciones solicitadas, con los permisos actuales. Desactivado por defecto. Desactivarlo cancela las continuaciones pendientes, no los procesos.",
     "infiniteProviderRetry": "Reintentar hasta tener éxito",
     "infiniteProviderRetryDesc": "Reintenta los errores de red y temporales hasta que la solicitud tenga éxito. Puedes detener el turno; el uso de la API puede continuar.",
+    "forceProviderRetry": "Forzar reintentos",
+    "forceProviderRetryDesc": "Reintentar ante cualquier código de error.",
     "sessionContextDefaultOpen": "Abrir la tarjeta de contexto por defecto",
     "sessionContextDefaultOpenDesc": "Muestra la tarjeta al entrar en una conversación local. Puedes abrirla o cerrarla en cualquier momento.",
     subagentStyle: "Estilo de subagentes",

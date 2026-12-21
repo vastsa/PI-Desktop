@@ -384,6 +384,7 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
         mode: normalizeMode(overrides.mode ?? sessionMode ?? defaultMode ?? "agent"),
         ...(overrides.turnId ? { turnId: overrides.turnId } : {}),
         thinkingLevel,
+        forceProviderRetry: settings.forceProviderRetry === true,
         infiniteProviderRetry: settings.infiniteProviderRetry === true,
         contextStrategy,
         commandShell,

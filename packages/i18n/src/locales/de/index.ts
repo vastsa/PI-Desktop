@@ -1960,6 +1960,8 @@ sklm: {
     backgroundJobContinuationDesc: "Lokale Gespräche nach angeforderten Tests oder Builds mit den bestehenden Berechtigungen fortsetzen. Standardmäßig aus. Ausschalten verwirft wartende Fortsetzungen, beendet aber keine Prozesse.",
     "infiniteProviderRetry": "Bis zum Erfolg wiederholen",
     "infiniteProviderRetryDesc": "Netzwerk- und vorübergehende Anbieterfehler werden bis zum Erfolg wiederholt. Du kannst den Lauf weiterhin stoppen; der API-Verbrauch kann fortlaufen.",
+    "forceProviderRetry": "Anbieterfehler erneut versuchen",
+    "forceProviderRetryDesc": "Bei jedem Fehlercode erneut versuchen.",
     "sessionContextDefaultOpen": "Sitzungskontext standardmäßig öffnen",
     "sessionContextDefaultOpenDesc": "Die Karte beim Öffnen einer lokalen Unterhaltung anzeigen. Sie lässt sich jederzeit ein- oder ausblenden.",
     subagentStyle: "Subagentenanzeige",

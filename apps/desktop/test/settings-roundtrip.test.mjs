@@ -13,8 +13,11 @@ test("settings read-modify-write preserves disabled retry and unrelated preferen
   try {
     for (const stored of [
       {},
+      { forceProviderRetry: false },
+      { forceProviderRetry: true },
       { infiniteProviderRetry: false },
       { infiniteProviderRetry: true },
+      { forceProviderRetry: true, infiniteProviderRetry: true },
       { keepCommandsExpanded: false },
     ]) {
       const original = { defaultMode: "agent", theme: "light", ...stored };
@@ -24,6 +27,7 @@ test("settings read-modify-write preserves disabled retry and unrelated preferen
       const outgoing = renderer.validateSettingsWrite(edited);
       const persisted = main.validateSettingsWrite(structuredClone(outgoing));
       assert.equal(persisted.infiniteProviderRetry, stored.infiniteProviderRetry === true);
+      assert.equal(persisted.forceProviderRetry, stored.forceProviderRetry === true);
       // Absent means on; an explicit false survives both boundaries.
       assert.equal(
         persisted.keepCommandsExpanded,
@@ -39,10 +43,12 @@ test("settings read-modify-write preserves disabled retry and unrelated preferen
 });
 
 test("invalid retry writes stay rejected at both boundaries", () => {
-  for (const value of [undefined, null, "yes", 0, {}]) {
-    const settings = { infiniteProviderRetry: value };
-    assert.throws(() => renderer.validateSettingsWrite(settings), /infiniteProviderRetry is invalid/);
-    assert.throws(() => main.validateSettingsWrite(settings), /infiniteProviderRetry is invalid/);
+  for (const key of ["forceProviderRetry", "infiniteProviderRetry"]) {
+    for (const value of [undefined, null, "yes", 0, {}]) {
+      const settings = { [key]: value };
+      assert.throws(() => renderer.validateSettingsWrite(settings), new RegExp(`${key} is invalid`));
+      assert.throws(() => main.validateSettingsWrite(settings), new RegExp(`${key} is invalid`));
+    }
   }
 });
 

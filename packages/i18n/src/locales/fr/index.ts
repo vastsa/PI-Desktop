@@ -1960,6 +1960,8 @@ sklm: {
     backgroundJobContinuationDesc: "Autoriser la reprise d’une conversation locale après les tests ou compilations demandés, avec les permissions actuelles. Désactivé par défaut. La désactivation annule les reprises en attente, sans arrêter les processus.",
     "infiniteProviderRetry": "Réessayer jusqu’à réussite",
     "infiniteProviderRetryDesc": "Réessaie les erreurs réseau et temporaires jusqu’à la réussite. Vous pouvez toujours arrêter le tour ; la consommation d’API peut continuer.",
+    "forceProviderRetry": "Forcer les tentatives",
+    "forceProviderRetryDesc": "Réessayer pour tout code d’erreur.",
     "sessionContextDefaultOpen": "Ouvrir la carte de contexte par défaut",
     "sessionContextDefaultOpenDesc": "Affiche la carte à l’ouverture d’une conversation locale. Vous pouvez l’ouvrir ou la fermer à tout moment.",
     subagentStyle: "Affichage des sous-agents",

@@ -8038,6 +8038,37 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
     await runtime.dispose();
   });
 
+  it("forces provider errors through one ten-retry budget and lifts only that limit in infinite mode", async () => {
+    const runtime = createRuntime({ onEvent: vi.fn() });
+    runtime.setForceProviderRetry(true);
+    runtime.setInfiniteProviderRetry(true);
+    const claim = (runtime as any).claimProviderRetry.bind(runtime);
+    const unauthorized = classifyAgentError("401: invalid api key");
+    expect(unauthorized).toMatchObject({ code: "PROVIDER_UNAUTHORIZED", retriable: false });
+
+    runtime.setInfiniteProviderRetry(false);
+    for (let attempt = 1; attempt <= PROVIDER_RATE_LIMIT_MAX_RETRIES; attempt += 1) {
+      expect(claim(unauthorized, attempt % 2 === 0 ? "stream" : "request")).toBe(attempt);
+    }
+    expect(claim(unauthorized, "request")).toBeUndefined();
+    (runtime as any).activeProviderRetryAttempt = 0;
+    expect((runtime as any).providerErrorWithDiagnostics(unauthorized, "request").details)
+      .toMatchObject({ retryAttempt: PROVIDER_RATE_LIMIT_MAX_RETRIES });
+
+    (runtime as any).resetRunRecoveryState();
+    runtime.setInfiniteProviderRetry(true);
+    for (let attempt = 1; attempt <= PROVIDER_RATE_LIMIT_MAX_RETRIES + 2; attempt += 1) {
+      expect(claim(unauthorized, "stream")).toBe(attempt);
+    }
+    const localFailure = {
+      ...unauthorized,
+      details: { ...unauthorized.details, origin: "local" },
+    };
+    expect(claim(localFailure, "request")).toBeUndefined();
+    expect(claim({ ...unauthorized, code: "TURN_ABORTED" }, "request")).toBeUndefined();
+    await runtime.dispose();
+  });
+
   it("keeps the bounded retry policy when infinite mode is disabled", async () => {
     const runtime = createRuntime({ onEvent: vi.fn() });
     const claim = (runtime as any).claimProviderRetry.bind(runtime);

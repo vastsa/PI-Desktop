@@ -1237,6 +1237,7 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
         }
     }
     for key in [
+        "forceProviderRetry",
         "infiniteProviderRetry",
         "keepAwakeWhileRunning",
         "foregroundCacheWarmingEnabled",
@@ -8372,6 +8373,51 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(preserved["keybindings"]["openSearch"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn settings_set_round_trips_forced_provider_retry_and_rejects_invalid_values() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let mut app_state = AppState::open(data_dir.path()).unwrap();
+        app_state.handshook = true;
+        let state = Arc::new(Mutex::new(app_state));
+        let tx = mpsc::unbounded_channel().0;
+
+        handle_request(
+            state.clone(),
+            "settings.set",
+            json!({ "forceProviderRetry": true, "infiniteProviderRetry": false }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        handle_request(
+            state.clone(),
+            "settings.set",
+            json!({ "theme": "light" }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        let stored = handle_request(state.clone(), "settings.get", json!({}), tx.clone())
+            .await
+            .unwrap();
+        assert_eq!(stored["forceProviderRetry"], true);
+        assert_eq!(stored["infiniteProviderRetry"], false);
+
+        for key in ["forceProviderRetry", "infiniteProviderRetry"] {
+            for value in [Value::Null, json!("yes"), json!(1), json!({})] {
+                let error = handle_request(
+                    state.clone(),
+                    "settings.set",
+                    json!({ (key): value }),
+                    tx.clone(),
+                )
+                .await
+                .unwrap_err();
+                assert_eq!(error.data.unwrap()["errorCode"], "INVALID_PARAMS");
+            }
+        }
     }
 
     #[tokio::test]

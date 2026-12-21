@@ -1932,6 +1932,8 @@ export const ptBR = {
     backgroundJobContinuationDesc: "Permitir retomar a conversa local após os testes ou compilações solicitados, com as permissões atuais. Desativado por padrão. Desativar cancela as continuações pendentes, sem encerrar os processos.",
     infiniteProviderRetry: "Tentar novamente até obter sucesso",
     infiniteProviderRetryDesc: "Continua tentando indefinidamente em caso de falhas temporárias de rede ou do provedor. Ainda é possível interromper a rodada; enquanto esta opção estiver ativada, o consumo e os custos da API podem continuar.",
+    forceProviderRetry: "Forçar novas tentativas",
+    forceProviderRetryDesc: "Tenta novamente para qualquer código de erro.",
     sessionContextDefaultOpen: "Abrir o cartão de contexto por padrão",
     sessionContextDefaultOpenDesc: "Mostra o cartão ao entrar em uma conversa local. Você pode abri-lo ou fechá-lo a qualquer momento.",
     subagentStyle: "Exibição dos subagentes",

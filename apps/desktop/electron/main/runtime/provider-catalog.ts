@@ -184,6 +184,8 @@ export function createProviderCatalogRuntime({
     return {
       ...withoutRetiredSettings(value),
       backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled !== false,
+      forceProviderRetry: (value as T & { forceProviderRetry?: unknown })
+        .forceProviderRetry === true,
       infiniteProviderRetry: (value as T & { infiniteProviderRetry?: unknown })
         .infiniteProviderRetry === true,
       keepAwakeWhileRunning: (value as T & { keepAwakeWhileRunning?: unknown })
@@ -220,6 +222,7 @@ export function createProviderCatalogRuntime({
     rejectRetiredSettings(settings);
     const value = settings as T & {
       defaultCommandShell?: unknown;
+      forceProviderRetry?: unknown;
       infiniteProviderRetry?: unknown;
       backgroundJobContinuationEnabled?: unknown;
       keepAwakeWhileRunning?: unknown;
@@ -254,6 +257,14 @@ export function createProviderCatalogRuntime({
       typeof value.codeFontFamily !== "string"
     ) {
       throw Object.assign(new Error("codeFontFamily is invalid"), {
+        errorCode: ErrorCodes.INVALID_PARAMS,
+      });
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(value, "forceProviderRetry") &&
+      typeof value.forceProviderRetry !== "boolean"
+    ) {
+      throw Object.assign(new Error("forceProviderRetry is invalid"), {
         errorCode: ErrorCodes.INVALID_PARAMS,
       });
     }

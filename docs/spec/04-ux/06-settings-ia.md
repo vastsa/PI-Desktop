@@ -512,15 +512,16 @@ Card order is **Session defaults → Sessions → Execution → Computer use**.
     no origin badge is shown. Restoring an automatic archive protects it until
     its activity advances beyond the restored timestamp or the user archives
     it manually. This exemption survives reloads and renames.
-- **Execution** card: the foreground cache warming, background-job
-  continuation and infinite provider retry switches. Select
-  PTC as a mode instead of toggling Codemode. The optional legacy boolean
-  `AppSettings.codemodeEnabled` remains valid for Agent and Agent-level user
-  modes and stages; never opt the user into PTC. Only a strict `true` shows **Disable Agent scripts** with
-  an explanation. It saves only `codemodeEnabled: false` and disappears;
-  there is no enable switch. The retry switch is off by default and explains
-  that network/transient provider failures keep retrying until success; Stop
-  still cancels the turn and the setting may continue API usage while enabled.
+- **Execution** card: foreground cache warming and background-job
+  continuation, followed by the infinite provider retry switch and then
+  **Force retry**. Select PTC as a mode instead of toggling Codemode. The
+  optional legacy boolean `AppSettings.codemodeEnabled` remains valid for Agent
+  and Agent-level user modes and stages; never opt the user into PTC. Only a
+  strict `true` shows **Disable Agent scripts** with an explanation. Both retry
+  switches are off by default. Infinite retry retries network and transient
+  provider failures until success. Force retry retries provider errors up to
+  ten times; enabling both removes the count limit. Stop still cancels the
+  turn, and retrying may continue API usage while enabled.
 - **Computer use** card: last on the page. It omits card/row explanatory copy
   and the static scope note; controls, platform and permission status, errors,
   and the missing-model hint remain unchanged.

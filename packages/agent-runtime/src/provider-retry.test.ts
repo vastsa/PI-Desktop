@@ -9,6 +9,7 @@ import {
   classifyProviderError,
   createProviderRetryStream,
   delayWithAbort,
+  claimForcedProviderRetry,
   isOpaqueBadRequest,
   isTransientProviderRetryCode,
   PROVIDER_RATE_LIMIT_MAX_RETRIES,
@@ -1580,5 +1581,27 @@ describe("stream idle watchdog", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("forced provider retry", () => {
+  it("shares ten retries across provider error classes unless infinite mode is enabled", () => {
+    const failure = { code: "PROVIDER_UNAUTHORIZED", details: { providerStatus: 401 } };
+    expect(claimForcedProviderRetry(failure, 0, true, false)).toBe(1);
+    for (let attempt = 1; attempt < 10; attempt += 1) {
+      expect(claimForcedProviderRetry(failure, attempt, true, false)).toBe(attempt + 1);
+    }
+    expect(claimForcedProviderRetry(failure, 10, true, false)).toBeUndefined();
+    expect(claimForcedProviderRetry(failure, 10, true, true)).toBe(11);
+    expect(claimForcedProviderRetry(failure, 0, false, true)).toBeUndefined();
+  });
+
+  it("keeps local preparation failures and aborted turns terminal", () => {
+    expect(claimForcedProviderRetry(
+      { code: "INTERNAL", details: { origin: "local" } }, 0, true, true,
+    )).toBeUndefined();
+    expect(claimForcedProviderRetry(
+      { code: "TURN_ABORTED" }, 0, true, true,
+    )).toBeUndefined();
   });
 });

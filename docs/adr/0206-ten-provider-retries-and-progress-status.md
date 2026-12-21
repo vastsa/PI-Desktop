@@ -1,7 +1,7 @@
 # ADR 0206: Extend provider retries and show bounded progress
 
 - Status: Accepted (amended 2026-09-20, issue #699; amended for opt-in infinite
-  retry)
+  and forced provider retry)
 - Date: 2026-09-10
 - Related: D378, ADR 0091, ADR 0128, ADR 0196
 
@@ -26,8 +26,12 @@ made a per-turn budget the wrong scope.
 2. `PROVIDER_RETRY_MAX_RETRIES` in `packages/shared` is the single budget
    constant for the main session, builtin subagents, and one-shot composer
    enhancement, with pi-ai's nested retry disabled. `AppSettings` may opt into
-   `infiniteProviderRetry`, which skips only the retry-count ceiling for
-   admitted network and transient failures; one-shots keep the bounded budget.
+   `infiniteProviderRetry`, which skips the ceiling for admitted network and
+   transient failures under the existing policy. `forceProviderRetry` retries
+   provider errors up to ten times, including authentication and invalid-model
+   responses. Forced retries cover main sessions, builtin subagents, and
+   one-shot request and stream failures; enabling both settings removes the
+   forced retry ceiling in all these paths.
 3. Delays are unchanged apart from the 8-second cap on the non-429 schedule
    after the first four waits, and provider headers, the 30-second 429 cap,
    abortability, failed-request-only replay, and terminal diagnostics stay as

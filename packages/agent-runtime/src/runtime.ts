@@ -340,6 +340,7 @@ import {
   withProviderHeadersFetch,
 } from "./provider-headers.js";
 import {
+  claimForcedProviderRetry,
   captureProviderResponse,
   classifyProviderError,
   createProviderRetryStream,
@@ -1042,6 +1043,8 @@ export type AgentRuntimeOptions = {
   onModelBindings?: (providerIds: string[], target?: { turnId: string; version: number } | { turnId: string; settled: true; childrenPending?: true }) => void;
   provider: RuntimeProviderConfig;
   thinkingLevel: SessionThinkingLevel;
+  /** Force retries for provider request errors, with a bounded default budget. */
+  forceProviderRetry?: boolean;
   /** Persisted opt-in for retrying transient provider failures until success. */
   infiniteProviderRetry?: boolean;
   backgroundJobContinuationEnabled?: boolean;
@@ -1847,6 +1850,9 @@ export class DesktopAgentRuntime {
   private providerTransientRetryAttempt = 0;
   /** Shared OpenCode-style 429 retry count across setup and stream phases. */
   private providerRateLimitRetryAttempt = 0;
+  /** Bounded forced retry budget shared across provider error classes. */
+  private forcedProviderRetryAttempt = 0;
+  private forceProviderRetry = false;
   /** Opt-in mode removes only the retry-count ceiling; abort and backoff stay intact. */
   private infiniteProviderRetry = false;
   private backgroundJobContinuationEnabled = false;
@@ -1965,6 +1971,7 @@ export class DesktopAgentRuntime {
     this.planningState = proposalKindForMode(this.mode) ? "planning" : "inactive";
     this.provider = opts.provider;
     this.thinkingLevel = clampThinkingLevel(opts.provider, opts.thinkingLevel);
+    this.forceProviderRetry = opts.forceProviderRetry === true;
     this.infiniteProviderRetry = opts.infiniteProviderRetry === true;
     this.backgroundJobContinuationEnabled = opts.backgroundJobContinuationEnabled === true;
     this.fastMode = opts.fastMode === true;
@@ -2432,6 +2439,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   setBackgroundJobContinuationEnabled(enabled: boolean): void {
     if (this.disposed) throw new Error("runtime disposed");
     this.backgroundJobContinuationEnabled = enabled;
+  }
+
+  /** Update the forced retry policy without rebuilding a reused runtime. */
+  setForceProviderRetry(enabled: boolean): void {
+    if (this.disposed) throw new Error("runtime disposed");
+    this.forceProviderRetry = enabled;
   }
 
   /** Update the opt-in retry policy without rebuilding an idle runtime. */
@@ -4448,6 +4461,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       activeToolCalls: this.activeToolCalls,
       settleBatch: (message) => this.batchPlanner.settleBatch(message),
       provider: () => this.provider,
+      forceProviderRetry: () => this.forceProviderRetry,
+      infiniteProviderRetry: () => this.infiniteProviderRetry,
       ...(this.jevApiKey ? { jevApiKey: this.jevApiKey } : {}),
     });
     return {
@@ -5520,6 +5535,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             writeScope,
             provider,
             infiniteProviderRetry: this.infiniteProviderRetry,
+            forceProviderRetry: this.forceProviderRetry,
             thinkingLevel,
             ...(thinkingOverride !== undefined ? { thinkingOverride: thinkingOverride as SubagentThinkingLevel } : {}),
             fallbackModels: fallbacks.slice(lastFallback + 1).map((pin) => ({
@@ -6742,13 +6758,36 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     error: ReturnType<typeof classifyAgentError>,
     phase: "request" | "stream",
   ): number | undefined {
-    if (!error.retriable || error.details?.origin === "local") return undefined;
+    if (error.details?.origin === "local") return undefined;
+    if (this.forceProviderRetry) return this.claimForcedRetry(error);
+    if (!error.retriable) return undefined;
+    return this.claimClassifiedProviderRetry(error, phase);
+  }
+
+  private claimForcedRetry(
+    error: ReturnType<typeof classifyAgentError>,
+  ): number | undefined {
+    const attempt = claimForcedProviderRetry(
+      error,
+      this.forcedProviderRetryAttempt,
+      true,
+      this.infiniteProviderRetry,
+    );
+    if (attempt === undefined) return undefined;
+    this.forcedProviderRetryAttempt = attempt;
+    this.activeProviderRetryAttempt = attempt;
+    return attempt;
+  }
+
+  private claimClassifiedProviderRetry(
+    error: ReturnType<typeof classifyAgentError>,
+    phase: "request" | "stream",
+  ): number | undefined {
     const infinite = this.infiniteProviderRetry;
     if (error.code === "PROVIDER_RATE_LIMITED") {
       if (
         !infinite &&
-        this.providerRateLimitRetryAttempt >=
-        PROVIDER_RATE_LIMIT_MAX_RETRIES
+        this.providerRateLimitRetryAttempt >= PROVIDER_RATE_LIMIT_MAX_RETRIES
       ) {
         return undefined;
       }
@@ -6756,7 +6795,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.activeProviderRetryAttempt = attempt;
       return attempt;
     }
-
     // Request setup and stream delivery share this counter. An upstream
     // gateway that fails before headers on one attempt and mid-stream on the
     // next must not multiply the budget or reset it by changing phase.
@@ -6784,9 +6822,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (error.details?.origin === "local") return error;
     const explained = withProviderFetchFailure(error, this.providerFetchFailure);
     const existingDetails = explained.details ?? {};
-    const retryAttempt = error.code === "PROVIDER_RATE_LIMITED"
-      ? this.providerRateLimitRetryAttempt
-      : isTransientProviderRetryCode(error.code) ? this.providerTransientRetryAttempt : 0;
+    const retryAttempt = this.activeProviderRetryAttempt ||
+      (this.forceProviderRetry
+        ? this.forcedProviderRetryAttempt
+        : error.code === "PROVIDER_RATE_LIMITED"
+          ? this.providerRateLimitRetryAttempt
+          : this.providerTransientRetryAttempt);
     // A capture exists only for an attempt that rejected before any response, so
     // it is also the honest phase: whatever the message lifecycle that surfaced
     // the failure looks like, this request never reached the provider, and
@@ -6875,6 +6916,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.pendingProviderRetry = undefined;
     this.providerTransientRetryAttempt = 0;
     this.providerRateLimitRetryAttempt = 0;
+    this.forcedProviderRetryAttempt = 0;
     this.providerRetryHeaders = undefined;
     this.providerFetchFailure = undefined;
     this.providerTransportHealth.reset();
@@ -6905,9 +6947,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // budget, so a third 502 was diagnosed as if it were the first.
     const retryAttempt =
       this.activeProviderRetryAttempt ||
-      (retryError.code === "PROVIDER_RATE_LIMITED"
-        ? this.providerRateLimitRetryAttempt
-        : this.providerTransientRetryAttempt || 1);
+      (this.forceProviderRetry
+        ? this.forcedProviderRetryAttempt || 1
+        : retryError.code === "PROVIDER_RATE_LIMITED"
+          ? this.providerRateLimitRetryAttempt
+          : this.providerTransientRetryAttempt || 1);
     this.activeProviderRetryAttempt = retryAttempt;
     this.pendingProviderRetry = undefined;
     this.modelSwitch.recover();
@@ -8401,6 +8445,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           if (!failed && !aborted) {
             this.providerTransientRetryAttempt = 0;
             this.providerRateLimitRetryAttempt = 0;
+            this.forcedProviderRetryAttempt = 0;
           }
           // Re-run an invisible answer once before surfacing a finished turn.
           const silence =

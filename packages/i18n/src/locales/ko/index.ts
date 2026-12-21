@@ -1967,6 +1967,8 @@ sklm: {
     backgroundJobContinuationDesc: "요청한 로컬 테스트나 빌드가 끝나면 기존 권한 모드로 대화를 재개합니다. 기본값은 꺼짐입니다. 끄면 대기 중인 재개만 취소되며 프로세스는 계속 실행됩니다.",
     infiniteProviderRetry: "성공할 때까지 재시도",
     infiniteProviderRetryDesc: "네트워크 및 일시적인 제공자 오류가 성공할 때까지 계속 재시도됩니다. 언제든 중지할 수 있지만 API 사용량이 계속 발생할 수 있습니다.",
+    forceProviderRetry: "강제 재시도",
+    forceProviderRetryDesc: "모든 오류 코드에 대해 다시 시도합니다.",
     sessionContextDefaultOpen: "세션 컨텍스트 카드 기본 열기",
     sessionContextDefaultOpenDesc: "로컬 대화에 들어갈 때 카드를 표시합니다. 언제든 직접 열거나 닫을 수 있습니다.",
     subagentStyle: "하위 에이전트 표시",

@@ -1950,6 +1950,8 @@ sklm: {
     backgroundJobContinuationDesc: "允许助手在安排的本地测试或构建结束后接回原会话，仍遵循现有权限模式。默认关闭；关闭时撤销待续跑任务，不停止后台进程。",
     infiniteProviderRetry: "无尽重试",
     infiniteProviderRetryDesc: "网络或临时服务故障会一直重试直到成功。仍可随时停止，但开启后可能持续消耗 API 用量。",
+    forceProviderRetry: "强制重试",
+    forceProviderRetryDesc: "遇到任何错误码都会重试。",
     sessionContextDefaultOpen: "默认展开会话上下文卡片",
     sessionContextDefaultOpenDesc: "进入本地会话时显示右上角卡片。仍可随时手动打开或关闭。",
     subagentStyle: "子代理样式",

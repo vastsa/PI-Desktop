@@ -81,6 +81,7 @@ import {
 } from "./tool-call-dedupe.js";
 import { removeTrailingAssistantMessages } from "./system-transcript.js";
 import {
+  claimForcedProviderRetry,
   classifyProviderError,
   delayWithAbort,
   PROVIDER_RATE_LIMIT_MAX_RETRIES,
@@ -162,7 +163,8 @@ export type SubagentRunOptions = {
   /** Provider resolved by Electron main (the definition's pin, or the
    * session's provider when the definition pins nothing). */
   provider: RuntimeProviderConfig;
-  /** Inherited session policy for retrying transient provider failures. */
+  /** Inherited session policy for retrying provider failures. */
+  forceProviderRetry?: boolean;
   infiniteProviderRetry?: boolean;
   thinkingLevel: SubagentThinkingLevel;
   /** Per-run `Task.thinkingLevel` override; wins over fallback pin levels. */
@@ -294,6 +296,7 @@ export class SubagentRun {
   private pendingProviderRetry?: ReturnType<typeof classifyAgentError>;
   private providerRetryInProgress = false;
   private providerTransientRetryAttempt = 0;
+  private forcedProviderRetryAttempt = 0;
   private providerRateLimitRetryAttempt = 0;
   private provider: RuntimeProviderConfig;
   private thinkingLevel: SubagentThinkingLevel;
@@ -651,6 +654,7 @@ export class SubagentRun {
       this.agent.state.messages = carried;
       this.streamError = undefined;
       this.providerTransientRetryAttempt = 0;
+      this.forcedProviderRetryAttempt = 0;
       this.providerRateLimitRetryAttempt = 0;
       this.lastReportText = "";
       this.opts.onModelChange?.(this.provider, this.thinkingLevel, next.key);
@@ -676,21 +680,29 @@ export class SubagentRun {
     error: ReturnType<typeof classifyAgentError>,
     phase: "request" | "stream",
   ): number | undefined {
+    if (error.details?.origin === "local") return undefined;
+    if (this.opts.forceProviderRetry === true) {
+      const attempt = claimForcedProviderRetry(
+        error,
+        this.forcedProviderRetryAttempt,
+        true,
+        this.opts.infiniteProviderRetry === true,
+      );
+      if (attempt === undefined) return undefined;
+      this.forcedProviderRetryAttempt = attempt;
+      return attempt;
+    }
     if (!error.retriable) return undefined;
     const infinite = this.opts.infiniteProviderRetry === true;
     if (error.code === "PROVIDER_RATE_LIMITED") {
-      if (!infinite && this.providerRateLimitRetryAttempt >= PROVIDER_RATE_LIMIT_MAX_RETRIES) {
-        return undefined;
-      }
+      if (!infinite && this.providerRateLimitRetryAttempt >= PROVIDER_RATE_LIMIT_MAX_RETRIES) return undefined;
       return ++this.providerRateLimitRetryAttempt;
     }
+    void phase;
     // Setup and stream failures share one bounded budget, exactly as the main
     // session does, so a delegate is not abandoned on a single gateway 502.
-    void phase;
     if (!isTransientProviderRetryCode(error.code)) return undefined;
-    if (!infinite && this.providerTransientRetryAttempt >= PROVIDER_TRANSIENT_MAX_RETRIES) {
-      return undefined;
-    }
+    if (!infinite && this.providerTransientRetryAttempt >= PROVIDER_TRANSIENT_MAX_RETRIES) return undefined;
     return ++this.providerTransientRetryAttempt;
   }
 
@@ -706,14 +718,19 @@ export class SubagentRun {
     this.agent.state.messages = messages;
     this.providerRetryInProgress = true;
     try {
+      const retryAttempt = this.opts.forceProviderRetry === true
+        ? this.forcedProviderRetryAttempt
+        : retryError.code === "PROVIDER_RATE_LIMITED"
+          ? this.providerRateLimitRetryAttempt
+          : this.providerTransientRetryAttempt;
       const delayMs =
         retryError.code === "PROVIDER_RATE_LIMITED"
           ? providerRateLimitDelayMs(
-              this.providerRateLimitRetryAttempt,
+              retryAttempt,
               this.retryState.headers,
             )
           : providerSetupRetryDelayMs(
-              this.providerTransientRetryAttempt,
+              retryAttempt,
               undefined,
               this.retryState.headers,
             );
@@ -988,6 +1005,7 @@ export class SubagentRun {
         }
         if (!failed && !aborted) {
           this.providerTransientRetryAttempt = 0;
+          this.forcedProviderRetryAttempt = 0;
           this.providerRateLimitRetryAttempt = 0;
         }
         const messageUsage = usageFromPi(message.usage);

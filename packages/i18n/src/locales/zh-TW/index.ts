@@ -1950,6 +1950,8 @@ sklm: {
     backgroundJobContinuationDesc: "允許助理在安排的本機測試或建置結束後接回原對話，仍遵循現有權限模式。預設關閉；關閉時撤銷待續跑工作，不停止背景程序。",
     infiniteProviderRetry: "無盡重試",
     infiniteProviderRetryDesc: "網路或暫時性服務故障會持續重試直到成功。仍可隨時停止，但開啟後可能持續消耗 API 用量。",
+    forceProviderRetry: "強制重試",
+    forceProviderRetryDesc: "遇到任何錯誤碼都會重試。",
     sessionContextDefaultOpen: "預設展開工作階段脈絡卡片",
     sessionContextDefaultOpenDesc: "進入本機對話時顯示右上角的卡片。仍可隨時手動開啟或關閉。",
     subagentStyle: "子代理樣式",

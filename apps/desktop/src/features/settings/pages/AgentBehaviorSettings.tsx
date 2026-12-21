@@ -121,6 +121,16 @@ export function AgentBehaviorSettings({
             onChange={() => void saveSettings({ infiniteProviderRetry: settings.infiniteProviderRetry !== true })}
           />
         </SettingsRow>
+        <SettingsRow
+          title={t("settings.forceProviderRetry")}
+          description={t("settings.forceProviderRetryDesc")}
+        >
+          <SettingsToggle
+            checked={settings.forceProviderRetry === true}
+            label={t("settings.forceProviderRetry")}
+            onChange={() => void saveSettings({ forceProviderRetry: settings.forceProviderRetry !== true })}
+          />
+        </SettingsRow>
       </SettingsCard>
 
       <ComputerUseSettings t={t} settings={settings} saveSettings={saveSettings} />

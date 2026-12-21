@@ -41,6 +41,20 @@ export const PROVIDER_SETUP_MAX_RETRY_DELAY_MS = 8_000;
  */
 export const PROVIDER_TRANSIENT_MAX_RETRIES = PROVIDER_RETRY_MAX_RETRIES;
 
+/** Claim one forced retry across provider error classes, excluding local aborts. */
+export function claimForcedProviderRetry(
+  error: { code?: string; details?: Record<string, unknown> },
+  attempts: number,
+  enabled: boolean,
+  infinite: boolean,
+): number | undefined {
+  if (!enabled || error.details?.origin === "local" || error.code === "TURN_ABORTED") {
+    return undefined;
+  }
+  if (!infinite && attempts >= PROVIDER_RETRY_MAX_RETRIES) return undefined;
+  return attempts + 1;
+}
+
 export type ProviderRetryPhase = "request" | "stream";
 
 /**

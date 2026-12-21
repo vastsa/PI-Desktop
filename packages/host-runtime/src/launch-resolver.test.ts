@@ -74,6 +74,7 @@ describe("createHeadlessLaunchResolver", () => {
     expect(launch.sidecarParams.pluginTools).toEqual([]);
     expect(launch.sidecarParams.projectMemory).toBe("remember me");
     expect(launch.sidecarParams.commandShell).toMatchObject({ id: "bash" });
+    expect(launch.sidecarParams.forceProviderRetry).toBe(false);
     expect(launch.sidecarParams.infiniteProviderRetry).toBe(false);
     expect(calls.some((call) => call.method === "providers.getSecret")).toBe(true);
   });
@@ -106,14 +107,15 @@ describe("createHeadlessLaunchResolver", () => {
     expect(unbound.sidecarParams.provider.modelId).toBe(routedId);
   });
 
-  it("forwards the opt-in infinite provider retry setting", async () => {
+  it("forwards forced and infinite provider retry settings", async () => {
     const { host } = hostWith([provider], { p1: "sk-test" });
     const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });
     const launch = await resolver.resolve(
       "s1",
       { providerId: "p1", modelId: "gpt-a" },
-      { defaultMode: "agent", infiniteProviderRetry: true },
+      { defaultMode: "agent", forceProviderRetry: true, infiniteProviderRetry: true },
     );
+    expect(launch.sidecarParams.forceProviderRetry).toBe(true);
     expect(launch.sidecarParams.infiniteProviderRetry).toBe(true);
   });
 

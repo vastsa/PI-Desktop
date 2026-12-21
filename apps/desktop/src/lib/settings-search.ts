@@ -212,6 +212,8 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.commandShell",
       "settings.infiniteProviderRetry",
       "settings.infiniteProviderRetryDesc",
+      "settings.forceProviderRetry",
+      "settings.forceProviderRetryDesc",
       "computerUse.title",
     ],
   },

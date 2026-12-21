@@ -365,17 +365,27 @@ the main session and its builtin subagents skip only the ten-retry ceiling for
 `NETWORK_ERROR`, `TIMEOUT`, `STREAM_FAILED`, retryable `PROVIDER_ERROR`
 (including 5xx gateway failures), and `PROVIDER_RATE_LIMITED`. The same backoff,
 `Retry-After` precedence, visible retry status, and abort/Stop path remain in
-force. Non-retryable errors, context recovery, compaction, tool execution, and
-one-shot completions are unchanged. The setting can keep billing requests alive
+force. Non-retryable errors, context recovery, compaction, and tool execution
+keep their existing behavior. The setting can keep billing requests alive
 indefinitely until the user stops the turn.
-Settings reads expose an explicit boolean for this flag: absent or disabled
+
+The application setting `forceProviderRetry` is off by default. When enabled,
+provider errors, including authentication and invalid-model responses, may claim
+up to ten retries after the initial request. Request setup and stream failures
+draw from one budget per runtime call. Local request-preparation failures and
+`TURN_ABORTED` remain terminal. Enabling `infiniteProviderRetry` as well removes
+the count limit while retaining abort, backoff, and server pacing. With forced
+retry off, infinite mode keeps the existing error allowlist and separate
+budgets. The policy applies to main sessions, builtin subagents, and Codemode
+one-shot completions; one-shot completions also retry stream failures when
+forced retry is enabled.
+
+Settings reads expose explicit booleans for both flags: absent or disabled
 values normalize to `false`. Read-modify-write operations on unrelated settings
 must remain valid without enabling retries; non-boolean writes stay invalid.
-Each retry is abortable and reports its current backoff through the normalized
-status event. The `retrying` activity carries the classified error code, the
-bounded/redacted provider message, and the HTTP status when known. The main
-session, builtin subagents, and plugin one-shot completions use the same
-codes, budget size, and precedence.
+Main-session and subagent retries are abortable and report their backoff through
+the normalized status event. The `retrying` activity carries the classified
+error code, bounded/redacted provider message, and HTTP status when known.
 
 When the retry budget is exhausted, the final assistant error and lifecycle
 `error` are emitted once. Provider failures carry bounded diagnostics in

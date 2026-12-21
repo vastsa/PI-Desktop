@@ -1016,6 +1016,27 @@ describe("SubagentRun watchdogs", () => {
     }
   });
 
+  it("forces non-retriable provider errors with one ten-retry budget", () => {
+    const { run } = createRun({ forceProviderRetry: true });
+    const claim = (error: unknown) => (run as any).claimProviderRetry(error, "stream");
+    const unauthorized = classifyAgentError("401: invalid api key");
+    for (let attempt = 1; attempt <= PROVIDER_RATE_LIMIT_MAX_RETRIES; attempt += 1) {
+      expect(claim(unauthorized)).toBe(attempt);
+    }
+    expect(claim(unauthorized)).toBeUndefined();
+
+    const { run: infinite } = createRun({ forceProviderRetry: true, infiniteProviderRetry: true });
+    const infiniteClaim = (error: unknown) => (infinite as any).claimProviderRetry(error, "request");
+    for (let attempt = 1; attempt <= PROVIDER_RATE_LIMIT_MAX_RETRIES + 2; attempt += 1) {
+      expect(infiniteClaim(unauthorized)).toBe(attempt);
+    }
+    expect(infiniteClaim({
+      ...unauthorized,
+      details: { ...unauthorized.details, origin: "local" },
+    })).toBeUndefined();
+    expect(infiniteClaim({ ...unauthorized, code: "TURN_ABORTED" })).toBeUndefined();
+  });
+
   it("never terminates the delegate on a turn count", async () => {
     const { run } = createRun();
     // 80 was the highest value the removed clamp ever allowed.

@@ -1977,6 +1977,8 @@ sklm: {
     backgroundJobContinuationDesc: "Allow the assistant to resume a local conversation after requested tests or builds finish, using the existing permission mode. Off by default. Turning this off cancels pending continuations, not their processes.",
     infiniteProviderRetry: "Retry until success",
     infiniteProviderRetryDesc: "Keep retrying network and transient provider failures until the request succeeds. You can still stop the turn; API usage may continue while enabled.",
+    forceProviderRetry: "Force retry",
+    forceProviderRetryDesc: "Retry any error code.",
     sessionContextDefaultOpen: "Open the session context card by default",
     sessionContextDefaultOpenDesc: "Show the card when entering a local conversation. You can still open or close it at any time.",
     subagentStyle: "Subagent style",

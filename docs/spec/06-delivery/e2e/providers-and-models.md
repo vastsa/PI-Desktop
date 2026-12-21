@@ -1397,13 +1397,19 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
      single terminal failed assistant remains durable.
   10. Open Settings → Behavior → Execution, enable infinite provider retry, and repeat
       a network fixture that fails beyond ten attempts before recovering. Stop the
-      turn during backoff and verify no later request starts; disable the setting
+      turn during backoff and verify no later request starts; disable infinite retry
       and verify a fresh persistent outage stops after ten retries.
-  11. Alternate one socket failure and one successful tool-call response for
+  11. Keep infinite retry off, enable Force retry, and send a request to a fixture
+      that returns a permanent 401 once, then succeeds. Repeat with a persistent
+      401 and inspect the terminal error and diagnostic attempt count.
+  12. Enable infinite retry while Force retry remains on. Use a persistent 401
+      fixture that continues beyond ten retries, then stop during backoff and
+      verify no later request starts.
+  13. Alternate one socket failure and one successful tool-call response for
       eleven actual Read calls, then fail once and return a final answer.
       Verify all twelve independent failures recover in the same user turn,
       each beginning at retry 1, with no repeated tool execution.
-  12. After a recovered tool response, keep the next response failing. Verify
+  14. After a recovered tool response, keep the next response failing. Verify
       it receives ten fresh retries and terminates once with `retryAttempt: 10`.
       Restore the fixture, click Continue, and verify completion in the UI.
 - **Expected**:

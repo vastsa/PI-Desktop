@@ -9,6 +9,8 @@
   for a visible browser page, one at a time, after a trusted user click or
   key press; it hides with the panel and closes when the page navigates or the
   tab closes (#3046).
+- Agent behavior settings now include Force retry. Provider errors can retry
+  up to ten times, and enabling Retry until success removes that limit.
 - Windows can now use SSH password authentication with a compatible OpenSSH
   client. Remote project creation distinguishes denied or missing directories
   from connection failures, including paths entered by hand.

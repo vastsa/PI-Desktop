@@ -17,6 +17,8 @@ import type { CodemodeModelHost, CodemodeModelInfo } from "./model-globals.js";
 export type RuntimeModelHostOptions = {
   provider: () => RuntimeProviderConfig;
   sessionId: string;
+  forceProviderRetry?: () => boolean;
+  infiniteProviderRetry?: () => boolean;
   jevApiKey?: string;
   /** The turn current when a model call starts; late usage stays with it. */
   turnId?: () => string | undefined;
@@ -78,6 +80,8 @@ export function createRuntimeModelHost(options: RuntimeModelHostOptions): Codemo
         const result = await complete(provider, context, "off", {
           signal,
           maxOutputTokens: request.maxOutputTokens,
+          forceProviderRetry: options.forceProviderRetry?.() === true,
+          infiniteProviderRetry: options.infiniteProviderRetry?.() === true,
           sessionId: options.sessionId,
           onUsage: (usage) => options.emitUsage(usage, turnId),
         });

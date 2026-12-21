@@ -30,6 +30,8 @@ export type SessionCodemodeBindings = {
   activeToolCalls: Map<string, ActiveSessionToolCall>;
   settleBatch(message: AssistantMessage): void;
   provider(): RuntimeProviderConfig;
+  forceProviderRetry(): boolean;
+  infiniteProviderRetry(): boolean;
   jevApiKey?: string;
 };
 
@@ -84,6 +86,8 @@ export function createSessionCodemodeTool(bindings: SessionCodemodeBindings): Ag
     models: createRuntimeModelHost({
       provider: bindings.provider,
       sessionId: bindings.sessionId,
+      forceProviderRetry: bindings.forceProviderRetry,
+      infiniteProviderRetry: bindings.infiniteProviderRetry,
       ...(bindings.jevApiKey ? { jevApiKey: bindings.jevApiKey } : {}),
       turnId: bindings.turnId,
       emitUsage: bindings.emitUsage,

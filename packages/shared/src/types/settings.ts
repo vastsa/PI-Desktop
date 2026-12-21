@@ -96,6 +96,8 @@ export type AppSettings = {
   /** Granted native application control (ADR 0342); off and unbound by default. */
   computerUse?: import("../computer-use.js").ComputerUseSettings;
   defaultMode: Mode;
+  /** Retry provider errors up to ten times; off when absent. */
+  forceProviderRetry?: boolean;
   /**
    * Keep retryable provider/network failures retrying until the request succeeds.
    * Absent and false use the bounded ten-retry policy.

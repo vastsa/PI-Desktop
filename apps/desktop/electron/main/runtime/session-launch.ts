@@ -673,6 +673,7 @@ export function createSessionLaunchRuntime({
         mode,
         ...(overrides.turnId ? { turnId: overrides.turnId } : {}),
         thinkingLevel,
+        forceProviderRetry: settings.forceProviderRetry === true,
         infiniteProviderRetry: settings.infiniteProviderRetry === true,
         backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled !== false && mode === "agent",
         // The session `/fast` switch only reaches a model the user allowed it
