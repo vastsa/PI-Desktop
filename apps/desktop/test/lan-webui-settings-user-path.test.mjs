@@ -60,10 +60,16 @@ window.piDesktop = {
       const { password, ...safe } = action;
       writes.push(safe);
       if (action.action === "start" || action.action === "password") {
+        if (password === "rejected test password") {
+          // The verifier could not be saved; the listener stays as it was.
+          view.publicAccess.error = "SAVE_FAILED";
+          emit();
+          return snapshot();
+        }
         if (password !== (action.action === "start" ? "first password for test" : "replacement test password")) throw new Error("Missing password");
-        Object.assign(view.publicAccess, { enabled: true, running: true, port: action.port ?? view.publicAccess.port });
+        Object.assign(view.publicAccess, { enabled: true, running: true, port: action.port ?? view.publicAccess.port, error: null });
       } else if (action.action === "stop") {
-        Object.assign(view.publicAccess, { enabled: false, running: false });
+        Object.assign(view.publicAccess, { enabled: false, running: false, error: null });
       }
       emit();
       return snapshot();
@@ -125,6 +131,8 @@ const title = () => q("h2", dialog())?.textContent;
 const toggle = () => q('[role="switch"][aria-label="Allow LAN connections"]');
 const field = () => q('input[aria-label="Port"]');
 const alert = () => q('[role="alert"]', section())?.textContent;
+const publicCard = () => [...document.querySelectorAll(".settings-card-block")].find((card) => q("h3", card)?.textContent === lanEn.publicTitle);
+const publicAlert = () => q('[role="alert"]', publicCard())?.textContent;
 const click = (element) => { check(element && !element.disabled, "Missing or disabled control"); element.focus(); element.click(); };
 const press = (key, shiftKey = false) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
 const input = (value) => {
@@ -244,6 +252,23 @@ window.lanSettingsProbe = async () => {
   await frame();
   click(button(lanEn.publicSave, dialog()));
   await wait(() => !dialog(), "password changed");
+  view.publicAccess.error = "PORT_IN_USE";
+  emit();
+  await wait(() => publicAlert() === lanEn.errors.PORT_IN_USE, "public error is visible");
+  click(button(lanEn.publicChange));
+  await wait(() => title() === lanEn.publicChange, "change password after an earlier error");
+  check(!q('[role="alert"]', dialog()) && !publicAlert(), "a stale error is not repeated in the password dialog");
+  fill(lanEn.publicPassword, "rejected test password");
+  fill(lanEn.publicConfirm, "rejected test password");
+  await frame();
+  click(button(lanEn.publicSave, dialog()));
+  await wait(() => q('[role="alert"]', dialog())?.textContent === lanEn.errors.SAVE_FAILED, "a failed save shows its own error");
+  check(title() === lanEn.publicChange, "the dialog stays open after a failed save");
+  fill(lanEn.publicPassword, "replacement test password");
+  fill(lanEn.publicConfirm, "replacement test password");
+  await frame();
+  click(button(lanEn.publicSave, dialog()));
+  await wait(() => !dialog() && !publicAlert(), "password changed after a failed save");
   click(publicToggle());
   await wait(() => publicToggle().getAttribute("aria-checked") === "false", "public access disabled");
   await i18n.changeLanguage("zh-CN");
@@ -309,7 +334,8 @@ app.whenReady().then(async () => {
       { kind: "setToolApprovals", id: "device", enabled: true },
       { kind: "revoke", id: "device" },
       { kind: "start", address: "192.168.1.20", port: 38180 }, { kind: "stop" },
-      { kind: "public", action: "start", port: 38281 }, { kind: "public", action: "password" }, { kind: "public", action: "stop" },
+      { kind: "public", action: "start", port: 38281 }, { kind: "public", action: "password" },
+      { kind: "public", action: "password" }, { kind: "public", action: "password" }, { kind: "public", action: "stop" },
     ],
     copied: ["http://192.168.1.20:38180", "034209"],
     remainingListeners: 0,

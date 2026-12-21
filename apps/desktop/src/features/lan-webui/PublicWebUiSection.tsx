@@ -20,6 +20,7 @@ function PasswordDialog({ view, busy, run, close }: PublicProps & { close: () =>
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [validation, setValidation] = useState<string | null>(null);
+  const [submittedView, setSubmittedView] = useState<PublicWebUiView | null>(null);
   const changing = view.running;
   const submit = async () => {
     if (busy) return;
@@ -27,11 +28,14 @@ function PasswordDialog({ view, busy, run, close }: PublicProps & { close: () =>
     if ([...password.trim()].length < PUBLIC_WEBUI_MIN_PASSWORD) return setValidation("INVALID_PASSWORD");
     if (password !== confirm) return setValidation("PASSWORD_MISMATCH");
     setValidation(null);
+    setSubmittedView(view);
     const ok = await run(changing ? { kind: "public", action: "password", password }
       : { kind: "public", action: "start", port: Number(port), password });
     if (ok) close();
   };
-  const error = validation ?? view.error;
+  // A state error from an earlier action is stale here; only a result that
+  // arrives after this submit (a refreshed view) is shown.
+  const error = validation ?? (submittedView && submittedView !== view ? view.error : null);
   return (
     <LanDialog id="public-webui" title={t(changing ? "publicChange" : "publicEnable")} icon={<IconWifi size={18} />}
       description={t(changing ? "publicRotateHint" : "publicWarning")} onClose={() => { if (!busy) close(); }}
