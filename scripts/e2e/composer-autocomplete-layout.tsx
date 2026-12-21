@@ -39,13 +39,18 @@ const dirEntryPath = "src/components/chat";
 const fileItems: AutocompleteItem[] = [
   { kind: "path", entry: { path: shortLeafPath, kind: "file" }, match: { score: 1, ranges: [] } },
   { kind: "path", entry: { path: oversizedLeafPath, kind: "file" }, match: { score: 1, ranges: [] } },
-  { kind: "path", entry: { path: dirEntryPath, kind: "dir" }, match: { score: 1, ranges: [] } },
+  {
+    kind: "path",
+    entry: { path: dirEntryPath, kind: "dir" },
+    directoryAction: "select-or-browse",
+    match: { score: 1, ranges: [] },
+  },
 ];
 function Fixture({ width, fileMode }: { width: number; fileMode: boolean }) {
   const anchorRef = useRef<HTMLTextAreaElement>(null);
   const rows = fileMode ? fileItems : items;
   const ac: ReturnType<typeof useComposerAutocomplete> = {
-    open: true, mode: fileMode ? "file" : "slash", query: "", items: rows,
+    fileScope: "fixture", open: true, mode: fileMode ? "file" : "slash", query: "", items: rows,
     hasItems: true, highlight: 0, setHighlight: noop, truncated: false,
     noWorkspace: false, close: noop, accept: () => null,
   };

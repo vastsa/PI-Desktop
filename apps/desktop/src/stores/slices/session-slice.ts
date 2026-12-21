@@ -56,6 +56,7 @@ import type {
 import {
   type SessionRuntime,
 } from "../runtime/session-runtime";
+import { canReuseNewTask, findProjectDraft } from "../runtime/project-draft";
 import { modeAfterPlanningUpdate, visiblePlanningState } from "../helpers/planning-projection";
 import type { StoreAccess } from "./types";
 import { switchWorkPanelSession } from "./work-panel-slice";
@@ -747,32 +748,33 @@ export function createSessionSlice({
         ) {
           const workspace = await get().activateProject(requestedProjectPath, {
             navigationIntent: intent,
+            restoreProjectDraft: false,
           });
           if (!runtime.navigationIntentIsCurrent(intent)) return null;
           if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
         }
         if (requestedProjectPath === null && get().workspace) {
-          await get().clearProject({ navigationIntent: intent });
+          await get().clearProject({
+            navigationIntent: intent,
+            restoreProjectDraft: false,
+          });
           if (!runtime.navigationIntentIsCurrent(intent)) return null;
         }
 
-        const latest = runtime.latestSessionInScope(
-          get().sessions,
-          requestedProjectPath,
-          get().sessionMeta,
-        );
-        if (
-          latest &&
-          sessionIsReusableEmpty(latest, {
-            isolated,
-            running: get().runningSessions[latest.id] === true,
-            liveMessageCount: runtime.liveMessageCountForSession(latest.id, get()),
-            submitted: runtime.submittedComposerDrafts.has(latest.id),
-          })
-        ) {
-          if (get().activeSessionId === latest.id && get().page === "chat") return latest.id;
-          await get().selectSession(latest.id, { navigationIntent: intent });
-          return runtime.navigationIntentIsCurrent(intent) ? latest.id : null;
+        // The selected empty slot is the New Task reuse candidate even when a
+        // background append made another session newer (#2405).
+        if (!isolated) {
+          const state = get();
+          const selected = state.sessions.find((session) => session.id === state.activeSessionId);
+          const candidate = canReuseNewTask(selected, state, runtime, requestedProjectPath)
+            ? selected
+            : findProjectDraft(state, runtime, requestedProjectPath) ??
+              runtime.latestSessionInScope(state.sessions, requestedProjectPath, state.sessionMeta);
+          if (canReuseNewTask(candidate, state, runtime, requestedProjectPath)) {
+            if (state.activeSessionId === candidate.id && state.page === "chat") return candidate.id;
+            await state.selectSession(candidate.id, { navigationIntent: intent });
+            return runtime.navigationIntentIsCurrent(intent) ? candidate.id : null;
+          }
         }
 
         return await persistSessionAndSelect({
@@ -809,12 +811,16 @@ export function createSessionSlice({
         ) {
           const workspace = await get().activateProject(source.projectPath, {
             navigationIntent: intent,
+            restoreProjectDraft: false,
           });
           if (!runtime.navigationIntentIsCurrent(intent)) return;
           if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
         }
       } else if (state.workspace) {
-        await get().clearProject({ navigationIntent: intent });
+        await get().clearProject({
+          navigationIntent: intent,
+          restoreProjectDraft: false,
+        });
         if (!runtime.navigationIntentIsCurrent(intent)) return;
       }
 

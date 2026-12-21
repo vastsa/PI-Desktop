@@ -324,7 +324,13 @@ export function serializeInlineComposerFileReferences(
       const nextChar = content[index + token.length];
       const separator = nextChar && !/\s/.test(nextChar) ? " " : "";
       const previousChar = content[index - 1];
-      const lead = agent && previousChar && !/\s/.test(previousChar) ? " " : "";
+      const separate =
+        agent ||
+        (token.length === 1 &&
+          typeof send !== "string" &&
+          reference.kind !== "directory");
+      const lead =
+        separate && previousChar && !/\s/.test(previousChar) ? " " : "";
       content =
         content.slice(0, index) +
         lead +

@@ -97,6 +97,8 @@ export type SessionHistoryWindow = {
 export type NavigationOptions = {
   /** Reuse an owning navigation's generation across nested async operations. */
   navigationIntent?: number;
+  /** Set false when the caller will select the destination conversation itself. */
+  restoreProjectDraft?: boolean;
 };
 
 export type RefreshSessionsOptions = {

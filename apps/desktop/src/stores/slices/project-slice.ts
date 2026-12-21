@@ -37,6 +37,7 @@ import {
 } from "../../lib/sidebar-session-groups";
 import type { AppState } from "../app-state";
 import type { SessionRuntime } from "../runtime/session-runtime";
+import { findProjectDraft } from "../runtime/project-draft";
 import type { StoreAccess } from "./types";
 
 export type ProjectSliceDependencies = StoreAccess & {
@@ -280,18 +281,14 @@ export function createProjectSlice({
         ? withProjectDisplayName(result.workspace, get().projectMeta)
         : null;
       if (!workspace?.path) return null;
-      if (
+      const switchesVisibleProject =
         normalizeProjectPath(get().activeProjectPath) !==
-          normalizeProjectPath(workspace.path) &&
-        !preserveConversation
-      ) {
+        normalizeProjectPath(workspace.path);
+      if (switchesVisibleProject && !preserveConversation) {
         get().resetWorkPanelContext();
       }
 
       set((state) => {
-        const switchesVisibleProject =
-          normalizeProjectPath(state.activeProjectPath) !==
-          normalizeProjectPath(workspace.path);
         const openProjectPaths = promoteProjectPath(
           state.openProjectPaths,
           workspace.path,
@@ -324,7 +321,12 @@ export function createProjectSlice({
       } else {
         persistCurrentSidebar(get);
       }
-      return workspace;
+      if (switchesVisibleProject && !preserveConversation && !workspace.remote &&
+          opts?.restoreProjectDraft !== false) {
+        const draft = findProjectDraft(get(), runtime, workspace.path);
+        if (draft) await get().selectSession(draft.id, { navigationIntent: intent });
+      }
+      return runtime.navigationIntentIsCurrent(intent) ? workspace : null;
     },
 
     refreshProject: async (path) => {
@@ -448,6 +450,11 @@ export function createProjectSlice({
             }),
       });
       persistCurrentSidebar(get);
+      if (!preserveConversation && opts?.restoreProjectDraft !== false) {
+        const draft = findProjectDraft(get(), runtime, null);
+        if (draft) await get().selectSession(draft.id, { navigationIntent: intent });
+        if (!runtime.navigationIntentIsCurrent(intent)) return;
+      }
       const onboarding = await api.getOnboarding();
       if (!runtime.navigationIntentIsCurrent(intent)) return;
       set({ onboarding });

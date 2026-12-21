@@ -238,7 +238,7 @@ export function createSessionCoordination({
   ): void {
     const messages: UiMessage[] = [];
     runtime.cacheSessionTranscript(summary.id, messages, EMPTY_SESSION_WINDOW);
-    if (options.activate) scheduleHomeDraftAdopt(summary.id);
+    if (options.activate) scheduleHomeDraftAdopt(summary.id, summary.projectPath);
     set((current) => {
       const commit = commitForkedSessionState(current, summary, {
         activate: options.activate,
