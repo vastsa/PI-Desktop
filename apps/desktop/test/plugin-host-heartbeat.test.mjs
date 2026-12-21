@@ -46,7 +46,7 @@ function forkHostWithParentPort(extraEnv) {
   });
 }
 
-test("host reports a heartbeat timeout with numeric counters before exiting", async () => {
+test("host exits 75 with parent-unresponsive counters when pongs stop", async () => {
   const dir = writeFixturePlugin();
   const child = forkHostWithParentPort();
   const stderr = [];
@@ -74,9 +74,9 @@ test("host reports a heartbeat timeout with numeric counters before exiting", as
   // Pings are deliberately left unanswered; the host must report why it exits.
   const [code, signal] = await exited;
   assert.equal(signal, null);
-  assert.equal(code, 0);
+  assert.equal(code, 75);
   assert.match(
     stderr.join(""),
-    /plugin host heartbeat timeout: missedPings=2 pingMisses=1 pingIntervalMs=200 sinceLastPongMs=\d+/,
+    /plugin host: parent unresponsive after 2 missed pings \(heartbeat timeout: pingMisses=1 pingIntervalMs=200 sinceLastPongMs=\d+\)/,
   );
 });

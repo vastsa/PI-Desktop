@@ -116,6 +116,22 @@ process. The supervisor then restarts the whole plugin:
 Manual enable / disable always wins over the supervisor: an explicit action
 clears the pending timer and the attempt counter.
 
+### Recovery after a main-process stall
+
+A plugin host exits with status `75` (EX_TEMPFAIL) after more than its allowed
+unanswered heartbeat pings and writes a `parent unresponsive` diagnostic with
+numeric counters to stderr, recorded on the `plugin.stdio` audit stream. The
+parent may merely have been stalled, so status `75` is recoverable: when the
+main process sees it, it reloads the plugin through the same bounded backoff
+above regardless of resident services, `background.service`, or
+`autoRestart`. A successful reload emits `pluginChanged` (`reason: "recover"`).
+The "stopped unexpectedly" toast is deferred during recovery and appears only
+when the restart limit is reached or a reload fails. Explicit disable, unload,
+or app quit cancels pending backoff and in-flight reloads, kills any child
+created after cancellation, and suppresses recovery. Other non-zero exit codes
+keep the service-only supervision above. `plugin.crash` and the restart audit
+entries carry `reason: "parent-unresponsive"` for this exit.
+
 ### App quit
 
 Quitting stops every plugin host **as a shutdown**, not as a crash. Each plugin
@@ -227,6 +243,7 @@ Fields:
 - errorCode?
 - attempt? / delayMs? (service restarts)
 - exitCode? (crash), exitCodeHex? (Windows hard fault)
+- reason? (`parent-unresponsive` crash and recovery audit entries)
 
 ## 9. Uninstall strategy
 

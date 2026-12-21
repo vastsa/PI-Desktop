@@ -447,14 +447,49 @@ window; opening a normal panel afterward must still work.
 
 ## E2E-024AB: Plugin workspace glob keeps the host responsive
 
-- **Steps**: Through the plugin host bridge, start a scoped glob over a test
-  workspace with more than 500 matching entries. Schedule an event-loop
-  callback before it finishes. Repeat while switching the workspace.
+- **Preconditions**: A test plugin declares `fs.read`; a workspace contains more
+  than 500 markdown files.
+- **Steps**: 1) Start a scoped `fs.glob` through the plugin host bridge and
+  schedule an event-loop callback before it finishes. 2) Switch the workspace
+  while another scan is pending, then search again in the new workspace. 3)
+  Unload the plugin during a scan.
 - **Expected**: The callback runs during the scan; scope filters and the
   500-match cap still apply. Switching workspace or unloading the plugin rejects
-  the pending request rather than returning stale names.
-- **Automated**: `apps/desktop/test/plugin-fs-scope.test.mjs`, with the
-  invoking-session root also covered by `plugin-fs-session-root.test.mjs`.
+  the pending request rather than returning stale names, and the next search in
+  the refreshed workspace succeeds. The `fs.glob` audit carries duration and
+  walk counters, never matched file names.
+- **Specs linked**: `07-plugins/03-plugin-api.md`,
+  `07-plugins/04-plugin-security.md`
+- **Acceptance**: G (plugin host services)
+- **Milestone**: Post-MVP plugin API
+- **Status**: Automated (`apps/desktop/test/plugin-fs-scope.test.mjs`; the
+  invoking-session root is also covered by `plugin-fs-session-root.test.mjs`)
+
+## E2E-PLUGIN-host-recovers-after-parent-stall
+
+- **Preconditions**: An isolated Electron `utilityProcess` plugin host and a
+  fixture plugin without resident services (plus one with a declared service).
+- **Steps**: 1) Load the plugins, then block the Electron main thread past the
+  heartbeat miss budget so pings go unanswered. 2) Observe the host exit status
+  and stderr diagnostic. 3) Resume the main thread and wait past the first
+  backoff. 4) Repeat through the retry limit. 5) Disable or unload during a
+  pending or in-flight reload, and quit while a reload is pending.
+- **Expected**: The host exits with status `75` and writes numeric
+  `parent unresponsive` counters to stderr; `plugin.crash` and restart audits
+  carry `reason: "parent-unresponsive"`. Every enabled plugin reloads through the
+  bounded backoff regardless of `background.service` or `autoRestart`, emits
+  `pluginChanged` (`reason: "recover"`), and shows no "stopped unexpectedly"
+  toast until the limit is reached or a reload fails. Other exit codes retain
+  the service-only supervision and toast behavior. Explicit unload/disable or
+  shutdown cancels pending timers, rejects an in-flight reload, and kills any
+  child created after cancellation.
+- **Specs linked**: `07-plugins/05-plugin-lifecycle.md`,
+  `07-plugins/12-plugin-ipc-and-host-services.md`, `07-plugins/03-plugin-api.md`,
+  ADR 0040
+- **Acceptance**: G (plugin lifecycle) + Quality
+- **Milestone**: Post-MVP plugin API
+- **Status**: Automated in part (`apps/desktop/test/plugin-parent-stall-recovery.test.mjs`,
+  `plugin-host-heartbeat.test.mjs`); real Electron stall check run separately
 
 ## E2E-024Y: Large-file plugin reads and dropped-file grants stay host-gated
 

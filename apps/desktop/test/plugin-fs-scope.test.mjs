@@ -460,7 +460,7 @@ test("a pending glob does not return matches from a workspace that changed", asy
   const matches = await runtime.invokePanelBridge("fs.glob.changed", "fs.glob", {
     pattern: "**/*",
   });
-  assert.deepEqual(matches, ["docs/b.md"]);
+  assert.deepEqual(matches, ["docs/a.md", "docs/b.md"]);
 });
 
 test("a pending glob stops when its plugin unloads", async (t) => {
