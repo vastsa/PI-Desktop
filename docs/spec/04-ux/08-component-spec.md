@@ -1438,6 +1438,17 @@ entirely inside the plugin's isolated page:
   recovery is promised. Address-bar and
   ordinary in-page navigation stay in the current tab. Website new-window links
   follow Link open destination: another work-panel tab, or the system browser.
+  A `window.open` request that specifies window features and targets an HTTP(S)
+  URL opens a restricted child window in the same browser session, so a
+  page-managed login popup receives a window handle it can observe and close;
+  the child is sandboxed and context-isolated, allows HTTP(S) navigation only,
+  and cannot open further in-app windows. Only a presented browser pane admits
+  such a window, at most one at a time; the window is parented to the pane's
+  app window and created hidden, then shown only after the opener confirms a
+  fresh trusted user activation. It hides while the browser pane is hidden and
+  closes when the opener navigates, the tab closes, or the pane is disposed.
+  Plain `window.open` calls without window features keep the Link open
+  destination routing.
 
 - BrowserPreview creates and loads its host-owned page before requesting its
   side-panel resource tab; it never rewrites the prior tab. Background navigation
