@@ -43,8 +43,6 @@ type RestartRecord = {
  */
 export class PluginCrashSupervisor<T extends CrashSupervisedPlugin> {
   private records = new Map<string, RestartRecord>();
-  /** Plugins whose supervisor-driven reload is currently in flight. */
-  private restarting = new Set<string>();
 
   private host: CrashSupervisorHost<T>;
 
@@ -127,10 +125,9 @@ export class PluginCrashSupervisor<T extends CrashSupervisedPlugin> {
     // The user may have re-enabled, disabled or removed the plugin while we waited.
     if (this.host.isLoaded(pluginId) || !existsSync(loaded.path)) return;
     const epoch = this.host.loadEpoch(pluginId);
-    this.restarting.add(pluginId);
     try {
       await this.host.reload(loaded, attempt, epoch);
-      if (this.host.isDisposed()) return;
+      if (this.host.isDisposed() || !this.host.isLoaded(pluginId)) return;
       this.host.audit({
         pluginId,
         api: "plugin.service.restart",
@@ -163,8 +160,6 @@ export class PluginCrashSupervisor<T extends CrashSupervisedPlugin> {
         ts: Date.now(),
       });
       if (parentUnresponsive) this.host.showCrashToast(loaded);
-    } finally {
-      this.restarting.delete(pluginId);
     }
   }
 

@@ -120,7 +120,8 @@ clears the pending timer and the attempt counter.
 
 A plugin host exits with status `75` (EX_TEMPFAIL) after more than its allowed
 unanswered heartbeat pings and writes a `parent unresponsive` diagnostic with
-numeric counters to stderr, recorded on the `plugin.stdio` audit stream. The
+numeric counters to stderr (captured by the existing `plugin.stdio` audit
+stream when delivered). The
 parent may merely have been stalled, so status `75` is recoverable: when the
 main process sees it, it reloads the plugin through the same bounded backoff
 above regardless of resident services, `background.service`, or
