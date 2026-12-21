@@ -144,6 +144,13 @@ export function desktop({ dataDir } = {}) {
     channels: { sessionCreate: "create", sessionConfigure: "configure", sessionRename: "rename", projectGroupRename: "groupRename", agentAbort: "abort", toolResolvePermission: "resolveTool" },
     acquireSessionOperation: async () => () => {},
     readCachedModels: async () => [{ modelId: "retired-chat", discoveryState: "unlisted" }, { modelId: "unconfigured-chat" }],
+    // Unpinned sessions run the saved default, Steady; Swift has no reasoning control.
+    async readThinkingTarget({ providerId, modelId }) {
+      const target = providerId ? { providerId, modelId } : { providerId: "local-ai", modelId: "steady-chat" };
+      return target.modelId === "steady-chat"
+        ? { ...target, supportsReasoning: true, supportedThinkingLevels: ["low", "medium", "high"], defaultThinkingLevel: "medium" }
+        : { ...target, supportsReasoning: false, supportedThinkingLevels: ["off"], defaultThinkingLevel: null };
+    },
     activeTurns,
     isTurnDispatchable: (sessionId, turnId) => activeTurns.get(sessionId) === turnId,
     async invoke(channel, args) {
@@ -154,9 +161,9 @@ export function desktop({ dataDir } = {}) {
         return { session: { id } };
       }
       if (channel === "configure") {
-        const [id, { providerId, modelId }] = args;
+        const [id, { providerId, modelId, thinkingLevel }] = args;
         const session = sessions.find((s) => s.id === id);
-        Object.assign(session, { providerId, modelId });
+        Object.assign(session, { providerId, modelId, thinkingLevel: thinkingLevel ?? session.thinkingLevel ?? "off" });
         return { session };
       }
       if (channel === "rename") {

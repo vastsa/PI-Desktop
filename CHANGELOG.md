@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- LAN WebUI conversations can now choose the reasoning level. Tap the chip
+  beside the model to pick from the levels the current model accepts; the new
+  conversation page offers the same choice. The level applies to the next turn
+  on both the phone and Desktop.
 - In the built-in Browser, a page-managed login popup opened with window
   features gets a real window handle in the same browser session, so sign-in
   flows such as Figma's Google login complete and can close the popup. The

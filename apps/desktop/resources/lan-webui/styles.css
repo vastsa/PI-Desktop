@@ -1526,6 +1526,24 @@ main:has(> .fab)::after {
   rotate: 90deg;
   color: var(--ds-text-muted);
 }
+/* Model and reasoning share the row left of the send controls. */
+.composer-pickers {
+  display: flex;
+  justify-self: start;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+}
+.composer-pickers .model-trigger {
+  min-width: 0;
+}
+.thinking-trigger {
+  flex: none;
+}
+.thinking-trigger .icon:first-child {
+  rotate: none;
+}
 
 /* ---------- floating layers ---------- */
 .status-pill {
@@ -1675,6 +1693,12 @@ main:has(> .fab)::after {
 }
 .sheet-actions > button.danger .icon {
   color: currentColor;
+}
+.sheet-actions > button[aria-current="true"] {
+  font-weight: var(--font-weight-medium);
+}
+.sheet-actions > button[aria-current="true"] .icon {
+  color: var(--ds-text-primary);
 }
 .sheet-actions > button.cancel {
   justify-content: center;
@@ -2022,6 +2046,7 @@ main:has(> .fab)::after {
 }
 .compose-meta {
   display: flex;
+  gap: 2px;
   padding-left: 6px;
 }
 .compose-meta .model-trigger {

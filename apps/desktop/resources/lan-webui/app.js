@@ -244,6 +244,13 @@
     refresh: (sessionId) => state.route.view === "chat" && state.route.sessionId === sessionId ? render({ refresh: true }) : undefined,
     onSavingChange: () => state.syncComposer?.(),
   });
+  const thinkingPicker = window.createLanThinkingPicker({
+    t, fail,
+    save: (sessionId, choice) => api("POST", `/v1/sessions/${enc(sessionId)}/thinking`, choice, newKey()),
+    refresh: (sessionId) => state.route.view === "chat" && state.route.sessionId === sessionId ? render({ refresh: true }) : undefined,
+    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+    onSavingChange: () => state.syncComposer?.(),
+  });
   const { createDrafts, summary: attachmentSummary, chips: attachmentChips, body: attachmentBody } = window.LanAttachments;
   const attachmentDraft = createDrafts({ t, announce, changed: () => state.syncComposer?.(), fail: (code) => notify(errorText(code)) });
   // Projects and recent conversations: beside the page when wide, a drawer on phones.
@@ -260,7 +267,7 @@
     menu: (kind, item, title, opener) => openSheet(title, organizeActions(kind, item), opener),
     device: () => state.me?.label ?? "",
   });
-  /** What a conversation opened from the new-conversation page does first: send its draft or choose a model. */
+  /** What a conversation opened from the new-conversation page does first: send its draft, choose a model or a reasoning level. */
   let handoff = null;
   let composerSubmit = null;
   const compose = window.createLanCompose({
@@ -405,6 +412,7 @@
       ...actions.map((action) => el("button", {
         type: "button",
         class: action.danger ? "danger" : "",
+        "aria-current": action.current ? "true" : null,
         onclick: () => { closeSheet(false); action.run(); },
       }, [icon(action.icon), el("span", { class: "sheet-label", text: action.label })])),
       el("button", { type: "button", class: "cancel", text: t("cancel"), onclick: () => closeSheet() }),
@@ -976,7 +984,11 @@
       const { action } = handoff;
       handoff = null;
       if (action === "send") void composerSubmit?.();
-      else document.getElementById("model-trigger")?.click();
+      else if (action === "thinking") {
+        const trigger = document.getElementById("thinking-trigger");
+        if (trigger) trigger.click();
+        else if (conversation.canSelectModel) notify(t("thinkingFixed"));
+      } else document.getElementById("model-trigger")?.click();
     }
     return changed;
   }
@@ -984,6 +996,8 @@
   function buildComposer(sessionId, conversation) {
     const running = Boolean(conversation.activeTurnId);
     const modelTrigger = conversation.canSelectModel ? modelPicker.trigger(sessionId, conversation.modelLabel) : null;
+    const thinkingTrigger = conversation.canSelectModel ? thinkingPicker.trigger(sessionId, conversation.thinking) : null;
+    const saving = () => modelPicker.isSaving(sessionId) || thinkingPicker.isSaving(sessionId);
     const route = state.route;
     const deviceId = state.me?.access.deviceId;
     const sameDevice = () => state.me?.access.deviceId === deviceId;
@@ -1015,7 +1029,7 @@
       const haveFiles = attachmentDraft.list(sessionId).length > 0;
       const hasDraft = Boolean(input.value.trim()) || haveFiles;
       send.hidden = running && !hasDraft;
-      const savingModel = modelPicker.isSaving(sessionId);
+      const savingModel = saving();
       send.disabled = state.sending || savingModel || !hasDraft || !state.online || (haveFiles && !limits);
       files.sync(!state.online || state.sending, state.sending);
       uploadStatus.hidden = state.uploadingSession !== sessionId;
@@ -1023,6 +1037,7 @@
         const busy = running || conversation.waiting || conversation.queue.length || state.sending;
         const restriction = !state.online ? "NETWORK" : busy ? "MODEL_BUSY" : null;
         modelTrigger.disabled = Boolean(restriction) || savingModel;
+        if (thinkingTrigger) thinkingTrigger.disabled = modelTrigger.disabled;
         modelPicker.sync(sessionId, restriction);
       }
     };
@@ -1040,7 +1055,7 @@
     const submit = async () => {
       const text = input.value.trim();
       const selected = attachmentDraft.list(sessionId);
-      if (!sameChat() || (!text && !selected.length) || state.sending || modelPicker.isSaving(sessionId) || !state.online || (selected.length && !limits)) return;
+      if (!sameChat() || (!text && !selected.length) || state.sending || saving() || !state.online || (selected.length && !limits)) return;
       const attempt = selected.length ? attachmentDraft.attempt(sessionId, text, selected, running) : null;
       state.sending = true;
       state.uploadingSession = attempt ? sessionId : null;
@@ -1092,7 +1107,8 @@
     sync();
     const withFileControls = Boolean(limits || attachmentDraft.list(sessionId).length);
     return el("div", { class: modelTrigger || withFileControls ? "composer has-model-picker" : "composer" }, [
-      withFileControls ? files.tray : null, input, uploadStatus, modelTrigger,
+      withFileControls ? files.tray : null, input, uploadStatus,
+      modelTrigger ? el("div", { class: "composer-pickers" }, [modelTrigger, thinkingTrigger]) : null,
       el("div", { class: "actions" }, [files.add, stop, send]),
     ]);
   }

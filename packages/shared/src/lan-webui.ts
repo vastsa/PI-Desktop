@@ -2,6 +2,8 @@
  * The direct-to-Desktop LAN browser profile (proposed WebUI MVP).
  * No native paths, host RPC or provider secrets cross this boundary.
  */
+import type { SessionThinkingLevel } from "./types.js";
+
 export const LAN_TEMPORARY_PROJECT = "__temporary__";
 export const LAN_ATTACHMENT_LIMITS = { count: 5, fileBytes: 10 * 1024 * 1024, totalBytes: 20 * 1024 * 1024 } as const;
 export interface LanProject {
@@ -72,8 +74,18 @@ export interface LanConversation {
   modelLabel: string | null;
   /** Whether the session is eligible for model changes when idle. */
   canSelectModel?: boolean;
+  /** Reasoning choice for the current model. Present only with `canSelectModel`; older Desktop builds omit it. */
+  thinking?: LanThinking | null;
   /** Present only where this browser can send attachments. */
   attachmentLimits?: { count: number; fileBytes: number; totalBytes: number };
+}
+/** The session's next-turn reasoning level and the levels its model accepts. */
+export interface LanThinking {
+  level: SessionThinkingLevel;
+  /** Ordered choices; a single entry means the model has no reasoning control. */
+  levels: SessionThinkingLevel[];
+  /** Compare-before-write token; changes when the session's project or model moves. */
+  revision: string;
 }
 export interface LanModelRef {
   providerId: string;

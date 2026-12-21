@@ -170,6 +170,10 @@ invalidate stale rows and deep links; do not redirect to a different session.
   Desktop defaults. Keep the previous binding on failure and let the user
   reload the choices. Running, queued, waiting, archived, scheduled, and
   extension-owned sessions cannot be changed from this picker.
+- Beside the model chip, the reasoning chip names the level the next turn
+  applies and opens a sheet of the levels the current model accepts (Desktop
+  Composer's list, including "Do not send"). It is hidden when the model offers
+  a single level and follows the model picker's eligibility and idle rules.
 - Page older history backwards without losing the reading position. A page
   requested before navigating away must not change the new view's messages,
   pagination cursor or scroll position. Render
@@ -245,6 +249,14 @@ The server revalidates session eligibility, idleness, and the binding against
 the current local catalog. A stale selection returns `CONFLICT` rather than
 overwriting a newer edit. See [LAN model selection](../../adr/lan-webui-session-model-selection.md).
 
+For the same eligible conversations, `GET /v1/sessions/:id` adds
+`thinking: { level, levels, revision }`. `POST /v1/sessions/:id/thinking`
+accepts only `{ level, revision }` and returns `{ ok: true }`; it saves the
+level with the model the next turn resolves to. A level the model no longer
+offers returns `THINKING_UNAVAILABLE`, running or queued work
+`THINKING_BUSY`, and a moved model or project `CONFLICT`. See
+[LAN reasoning level](../../adr/lan-webui-session-reasoning-level.md).
+
 `GET /v1/sessions/:id` adds `toolApproval: { requestId, turnId, toolName }`
 for the first eligible live request, or `null`. `turnId` is the runtime turn,
 not a queue entry. `POST /v1/sessions/:id/tool-approvals/:requestId` accepts
@@ -319,7 +331,7 @@ diagnostics that the safe transcript projection does not already expose.
 | Operation | Available after pairing | Not exposed by pairing |
 |---|---|---|
 | View | Local project and temporary catalogs, safe history, activity and scoped events | Remote project metadata, paths, secrets or arbitrary file reads |
-| Chat | Create, select a configured model in an idle local Agent conversation, send/queue text and bounded attachments, interrupt, cancel queued work, answer ordinary typed questions when supported | Host-file uploads by path, attachment downloads, shell endpoint, remote approvals, raising permission mode, configuring providers |
+| Chat | Create, select a configured model and its reasoning level in an idle local Agent conversation, send/queue text and bounded attachments, interrupt, cancel queued work, answer ordinary typed questions when supported | Host-file uploads by path, attachment downloads, shell endpoint, remote approvals, raising permission mode, configuring providers |
 | Organize | Rename, set pin, set archive/restore on eligible objects | Permanent delete, project registration/root editing, granting roles |
 | Tool approvals | Allow once or deny a live `Bash`, `Write`, or `Edit` request in an eligible local Agent turn from the same device | Tool arguments, Desktop-originated or other-device approvals, remembered grants, Plan/Goal decisions |
 
@@ -385,8 +397,8 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
   one composer pill) in the most recent project. The bar's title switches where
   it runs; the bar's menu opens recent conversations, projects, Search, the
   archive and Disconnect as a modal drawer. The conversation is created only
-  with its first message or a model choice, takes the page's place in history
-  and then sends that message or opens the model chooser itself. A failed
+  with its first message, a model or a reasoning choice, takes the page's place
+  in history and then sends that message or opens that chooser itself. A failed
   start keeps the draft and its files, and a retry reuses the same request, so
   one draft never creates two conversations. Projects → Sessions → Conversation
   stays usable with one hand: Browser Back returns to the prior list and

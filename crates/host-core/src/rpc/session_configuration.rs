@@ -1,4 +1,5 @@
-//! Session configuration and compare-before-write for LAN model selection.
+//! Session configuration and compare-before-write for LAN model and reasoning
+//! selection.
 
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Mutex};
@@ -12,9 +13,10 @@ use crate::{sessions, state::AppState};
 #[cfg(test)]
 mod model_configuration_tests;
 
-/// The LAN edge has resolved the session and validated the requested model.
-/// Recheck its scope and binding under the same Host lock as the write; a
-/// concurrent Desktop change must never turn a model pick into a mode change.
+/// The LAN edge has resolved the session and validated the requested model
+/// and optional reasoning level. Recheck its scope and binding under the same
+/// Host lock as the write; a concurrent Desktop change must never turn a model
+/// or reasoning pick into a mode change, nor apply a level to another model.
 fn check_model_precondition(
     st: &AppState,
     id: &str,
@@ -27,18 +29,13 @@ fn check_model_precondition(
     if mode != "agent"
         || params.get("providerId").and_then(Value::as_str).is_none()
         || params.get("modelId").and_then(Value::as_str).is_none()
-        || [
-            "modeSnapshot",
-            "permissionMode",
-            "thinkingLevel",
-            "fastMode",
-        ]
-        .iter()
-        .any(|key| params.get(*key).is_some())
+        || ["modeSnapshot", "permissionMode", "fastMode"]
+            .iter()
+            .any(|key| params.get(*key).is_some())
     {
         return Err(rpc_err(
             1002,
-            "expectedAgentModel only guards a model change",
+            "expectedAgentModel only guards a model or reasoning change",
             "INVALID_PARAMS",
         ));
     }

@@ -27,6 +27,7 @@ async function assets() {
     ["/kit.js", { type: "text/javascript; charset=utf-8", body: await read("kit.js") }],
     ["/markdown.js", { type: "text/javascript; charset=utf-8", body: await read("markdown.js") }],
     ["/model-picker.js", { type: "text/javascript; charset=utf-8", body: await read("model-picker.js") }],
+    ["/thinking-picker.js", { type: "text/javascript; charset=utf-8", body: await read("thinking-picker.js") }],
     ["/attachments.js", { type: "text/javascript; charset=utf-8", body: await read("attachments.js") }],
     ["/rail.js", { type: "text/javascript; charset=utf-8", body: await read("rail.js") }],
     ["/compose.js", { type: "text/javascript; charset=utf-8", body: await read("compose.js") }],
@@ -216,6 +217,16 @@ const journey = String.raw`(async () => {
   tap(document.getElementById("model-trigger"));
   result.checkedModel = (await wait(() => document.querySelector('dialog[open] button[aria-current="true"] .model-option-name'), "selected model")).textContent;
   tap(document.querySelector("dialog[open] .model-picker-header button"));
+  // Reasoning: one tap lists the model's levels with the current one checked.
+  tap(await wait(() => document.getElementById("thinking-trigger"), "reasoning control"));
+  await wait(() => !document.getElementById("sheet").hidden, "reasoning sheet");
+  const levels = [...document.querySelectorAll("#sheet-actions button:not(.cancel)")];
+  result.thinkingLevels = levels.map((button) => button.textContent);
+  result.thinkingCurrent = document.querySelector('#sheet-actions button[aria-current="true"]')?.textContent;
+  const strongest = levels.at(-1).textContent;
+  tap(levels.at(-1));
+  await wait(() => document.getElementById("thinking-trigger")?.textContent === strongest && !document.querySelector(".composer button.primary").disabled, "reasoning saved");
+  result.thinkingSaved = document.getElementById("thinking-trigger").getAttribute("aria-label").endsWith(strongest);
   tap(document.querySelector(".composer button.primary"));
   // The message shows at once, before the Host confirms it.
   result.optimistic = document.querySelector(".msg.user.pending")?.textContent.includes("hello from phone") === true;
@@ -413,6 +424,10 @@ test("a phone pairs with a formatted paste, uses projects and conversations, and
   assert.deepEqual(result.modelMatches, ["Steady"]);
   assert.equal(result.draftAfterModelChange, "hello from phone");
   assert.equal(result.checkedModel, "Steady");
+  assert.equal(result.thinkingLevels.length, 4, "do-not-send plus the model's three levels");
+  assert.ok(result.thinkingLevels.includes(result.thinkingCurrent), "the current level is checked");
+  assert.equal(result.thinkingSaved, true);
+  assert.equal(fake.sessions.find(({ id }) => id === "s-new-1").thinkingLevel, "high");
   assert.equal(result.modelBusy, true);
   assert.equal(fake.sessions.find(({ id }) => id === "s-new-1").modelId, "steady-chat");
   assert.equal(result.optimistic, true, "a sent message appears before the Host confirms it");
