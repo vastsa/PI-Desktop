@@ -72,6 +72,6 @@ permissions.
 | `manifest.json` | 6337 | `56037cf72103ff353447d97e9ea9190246e57f765b9bfe047a7b19b13d472620` |
 | `package.json` | 25 | `8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a` |
 | `remote-workspace.js` | 4092 | `824659ef3bf66a91b80519edf33c4d4b6c6df7055083e683750783c32ea8c484` |
-| `views/assets/index.js` | 6934022 | `5a83249fbd2a410c22a492acb1bb4ed65871cb36f2865665f4ab9cbe78cd1589` |
+| `views/assets/index.js` | 6934382 | `0e8d4fe3491f522c289a91184711878119f63a39d712e74ab75f6ac20841d2de` |
 | `views/assets/pdfjs-LICENSES.txt` | 61789 | `a8b04e2e9022721482079ee5c85b9f05ae129e6a2cfd59ea67f2629a3fc23640` |
 | `views/index.html` | 345 | `771fd3d8afdea7fca75ed1f1918c1ce93ad1c87babdb321cfb85e910465cd2c1` |

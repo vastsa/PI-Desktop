@@ -35,7 +35,7 @@ index a962d48..27eeb0e 100644
    "dependencies": {
      "@codemirror/autocomplete": "^6.18.4",
 diff --git a/views-src/src/App.tsx b/views-src/src/App.tsx
-index d889d90..eab978b 100644
+index d889d90..ebe6d11 100644
 --- a/views-src/src/App.tsx
 +++ b/views-src/src/App.tsx
 @@ -81,6 +81,7 @@ export default function App() {
@@ -46,7 +46,15 @@ index d889d90..eab978b 100644
    const [draftParked, setDraftParked] = useState(false);
    const workspaceRef = useRef<Workspace | null>(null);
    const remoteReadOnly = root?.path.startsWith("remote-project:") === true;
-@@ -96,6 +97,7 @@ export default function App() {
+@@ -88,6 +89,7 @@ export default function App() {
+   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+   const expandToken = useRef(0);
+   const [expanding, setExpanding] = useState(false);
++  const directoryPromises = useRef(new Map<string, Promise<FileEntry[] | undefined>>());
+   const directoryRequests = useRef(new Map<string, symbol>());
+   const [selected, setSelected] = useState<string | null>(null);
+   const documents = useDocumentTabs();
+@@ -96,6 +98,7 @@ export default function App() {
    const [saving, setSaving] = useState(false);
    const [error, setError] = useState<string | null>(null);
    const [openingPath, setOpeningPath] = useState<string | null>(null);
@@ -54,7 +62,7 @@ index d889d90..eab978b 100644
    const [prefs, setPrefs] = useState<Prefs>({
      splitRatio: 0.32,
      sidebarPosition: "left",
-@@ -158,6 +160,7 @@ export default function App() {
+@@ -158,6 +161,7 @@ export default function App() {
    const dirsRef = useRef(directories);
    const revisionRef = useRef(0);
    const openTokenRef = useRef(0);
@@ -62,7 +70,7 @@ index d889d90..eab978b 100644
    const watchReadToken = useRef(0);
    const searchTokenRef = useRef(0);
    // 每次「从磁盘装载」递增，写进 OpenFile.loadToken：编辑器据此区分
-@@ -178,6 +181,7 @@ export default function App() {
+@@ -178,6 +182,7 @@ export default function App() {
    const workspaceRefreshRef = useRef<(() => void) | null>(null);
    /** 宿主请求（入口查询串 / view:open 推送）统一走它。 */
    const hostOpenRef = useRef<(request: HostOpenRequest) => void>(() => {});
@@ -70,7 +78,7 @@ index d889d90..eab978b 100644
    /** 宿主请求在 ready 之前到达时先排队，见下面 ready 的 flush effect。 */
    const [pendingOpen, setPendingOpen] = useState<{ request: HostOpenRequest; key: string | null; sequence: number } | null>(null);
    /** 组已经到过，但偏好还没到手：那一份先压着，由 hello 放出去。 */
-@@ -203,11 +207,13 @@ export default function App() {
+@@ -203,11 +208,13 @@ export default function App() {
    // 让回调读到最新值而不必重订阅。
    const dirtyRef = useRef(dirty);
    const tRef = useRef(t);
@@ -84,7 +92,7 @@ index d889d90..eab978b 100644
    prefsRef.current = prefs;
    rootRef.current = root;
  
-@@ -256,15 +262,33 @@ export default function App() {
+@@ -256,15 +263,33 @@ export default function App() {
      if (tab?.file.kind === 'text' && handleRef.current) tab.editor = handleRef.current.capture();
    }, [documents]);
  
@@ -120,7 +128,7 @@ index d889d90..eab978b 100644
      if (!response?.ok) {
        setError(tRef.current('switchFailed'));
        return false;
-@@ -290,6 +314,7 @@ export default function App() {
+@@ -290,6 +315,7 @@ export default function App() {
      revisionRef.current += 1;
      openTokenRef.current += 1;
      openPathRef.current = null;
@@ -128,7 +136,7 @@ index d889d90..eab978b 100644
      setOpeningPath(null);
      setDirectories(new Map());
      setExpanded(new Set());
-@@ -403,12 +428,25 @@ export default function App() {
+@@ -403,12 +429,25 @@ export default function App() {
        apply();
      });
      workspaceRefreshRef.current = stop.refresh;
@@ -160,7 +168,7 @@ index d889d90..eab978b 100644
      return () => { workspaceRefreshRef.current = null; stopOpen(); stop(); bindDirectory(); };
    }, []);
  
-@@ -464,7 +502,12 @@ export default function App() {
+@@ -464,7 +503,12 @@ export default function App() {
    // ready 之后才放行排队的宿主请求：这个 effect 在应用完项目组的那次渲染之后
    // 才跑，所以 applyHostOpen 读到的组、基点与偏好都是最新的。
    useEffect(() => {
@@ -174,7 +182,120 @@ index d889d90..eab978b 100644
      setPendingOpen(null);
      if (pendingOpen.sequence === requestSequence.current && pendingOpen.key === workspaceKey(root)) {
        hostOpenRef.current(pendingOpen.request);
-@@ -627,17 +670,21 @@ export default function App() {
+@@ -477,6 +521,8 @@ export default function App() {
+     async (path: string, force = false, workspaceRetry = false) => {
+       const revision = revisionRef.current;
+       const existing = dirsRef.current.get(path);
++      const inFlight = directoryPromises.current.get(path);
++      if (!force && inFlight) return inFlight;
+       if (!force && existing?.entries && !existing.loading) return existing.entries;
+       const token = Symbol();
+       directoryRequests.current.set(path, token);
+@@ -489,47 +535,66 @@ export default function App() {
+           return next;
+         });
+ 
+-      if (!existing?.entries) setDir({ loading: true });
+-      try {
+-        const entries: FileEntry[] = [];
+-        let cursor: string | null = null;
+-        let response: ListResponse | Failure;
+-        do {
+-          response = await invoke<ListResponse | Failure>(channels.list, { path, workspacePath: workspaceRef.current?.path, paged: true, cursor });
+-          if (!current()) return;
+-          if (!response.ok) {
+-            if (response.code === "WORKSPACE_CHANGED") {
+-              // A chat/workspace switch raced an in-flight listing. Refresh the
+-              // bound workspace instead of leaving a stale error in the tree;
+-              // one retry covers a refresh that settles on the same project.
+-              workspaceRefreshRef.current?.();
+-              if (!workspaceRetry) {
+-                window.setTimeout(() => {
+-                  if (current()) void loadDirectory(path, true, true);
+-                }, 150);
+-              } else {
+-                setDir({ entries: existing?.entries ?? [] });
++      let self: Promise<FileEntry[] | undefined> | undefined;
++      const run = (async () => {
++        if (!existing?.entries) setDir({ loading: true });
++        try {
++          const entries: FileEntry[] = [];
++          let cursor: string | null = null;
++          let response: ListResponse | Failure;
++          do {
++            response = await invoke<ListResponse | Failure>(channels.list, { path, workspacePath: workspaceRef.current?.path, paged: true, cursor });
++            if (revision !== revisionRef.current) return;
++            if (!current()) {
++              const newer = directoryPromises.current.get(path);
++              if (newer && newer !== self) return newer;
++              return dirsRef.current.get(path)?.entries;
++            }
++            if (!response.ok) {
++              if (response.code === "WORKSPACE_CHANGED") {
++                // A chat/workspace switch raced an in-flight listing. Refresh the
++                // bound workspace instead of leaving a stale error in the tree;
++                // one retry covers a refresh that settles on the same project.
++                workspaceRefreshRef.current?.();
++                if (!workspaceRetry) {
++                  window.setTimeout(() => {
++                    if (current()) void loadDirectory(path, true, true);
++                  }, 150);
++                } else {
++                  setDir({ entries: existing?.entries ?? [] });
++                }
++                return;
+               }
++              setDir({ error: failureMessage(response, t) });
+               return;
+             }
+-            setDir({ error: failureMessage(response, t) });
+-            return;
++            for (const entry of response.entries) entries.push(entry);
++            cursor = response.nextCursor ?? null;
++            if (cursor && !existing?.entries && entries.length === response.entries.length) setDir({ entries: entries.slice(), loading: true });
++          } while (cursor);
++          setDir({ entries });
++          // 「项目里有没有忽略规则」只有根目录那次列表能回答，用来提示用户
++          // 树里为什么少了一些条目（工具栏的眼睛按钮可以切回显示）。
++          if (path === "") setIgnoreActive(response.ignoreActive);
++          // 概览是整个工作区的（与列的是哪个目录无关），所以任何一次列表刷新都拿
++          // 最新的一份回来；徽标已经随每条 entry 一起进来了。
++          setGitSummary(response.git ?? null);
++          return entries;
++        } catch (cause) {
++          if (revision !== revisionRef.current || !current()) {
++            const newer = directoryPromises.current.get(path);
++            if (newer && newer !== self) return newer;
++            return dirsRef.current.get(path)?.entries;
+           }
+-          for (const entry of response.entries) entries.push(entry);
+-          cursor = response.nextCursor ?? null;
+-          if (cursor && !existing?.entries && entries.length === response.entries.length) setDir({ entries: entries.slice(), loading: true });
+-        } while (cursor);
+-        setDir({ entries });
+-        // 「项目里有没有忽略规则」只有根目录那次列表能回答，用来提示用户
+-        // 树里为什么少了一些条目（工具栏的眼睛按钮可以切回显示）。
+-        if (path === "") setIgnoreActive(response.ignoreActive);
+-        // 概览是整个工作区的（与列的是哪个目录无关），所以任何一次列表刷新都拿
+-        // 最新的一份回来；徽标已经随每条 entry 一起进来了。
+-        setGitSummary(response.git ?? null);
+-        return entries;
+-      } catch (cause) {
+-        if (!current()) return;
+-        setDir({ error: String((cause as Error).message) });
++          setDir({ error: String((cause as Error).message) });
++        }
++      })();
++      self = run;
++      directoryPromises.current.set(path, run);
++      try {
++        return await run;
++      } finally {
++        if (directoryPromises.current.get(path) === run) directoryPromises.current.delete(path);
+       }
+     },
+     [t],
+@@ -627,17 +692,21 @@ export default function App() {
     * 临时目录 / 附件），它没有对应的树条目。
     */
    const openEntry = useCallback(
@@ -199,7 +320,7 @@ index d889d90..eab978b 100644
          if (documents.active !== cached) { captureTab(); documents.activate(entry.path); }
          const disk = dirsRef.current.get(parentOf(entry.path))?.entries?.find(e => e.path === entry.path);
          if (disk && disk.mtimeMs > cached.file.mtimeMs + 0.5) documents.patch(entry.path, { changed: true });
-@@ -647,9 +694,9 @@ export default function App() {
+@@ -647,9 +716,9 @@ export default function App() {
          const request: ReadRequest = external
            ? { path: entry.path, external: true }
            : { path: entry.path };
@@ -211,7 +332,7 @@ index d889d90..eab978b 100644
          if (!response.ok) {
            if (response.code === "WORKSPACE_CHANGED") {
              workspaceRefreshRef.current?.();
-@@ -754,24 +801,34 @@ export default function App() {
+@@ -754,24 +823,34 @@ export default function App() {
     * 落盘失败就什么都不换——宁可让这次切换失败，也不能让树和包含基点各说各话。
     */
    const activateRoot = useCallback(
@@ -262,7 +383,7 @@ index d889d90..eab978b 100644
      },
      [documents, persistProjectRoot, resetExplorer, roots],
    );
-@@ -823,6 +880,14 @@ export default function App() {
+@@ -823,6 +902,14 @@ export default function App() {
      (request: HostOpenRequest) => {
        const sequence = ++requestSequence.current;
        const requestedWorkspace = workspaceKey(workspaceRef.current);
@@ -277,7 +398,7 @@ index d889d90..eab978b 100644
        setView("files");
        dispatchReview({ type: "document" });
        const rawPath = request.path;
-@@ -831,17 +896,34 @@ export default function App() {
+@@ -831,17 +918,34 @@ export default function App() {
        const contained = absolute ? findRootForPath(roots, rawPath) : null;
        const base = contained ? contained.root : absolute ? null : primaryRootOf(roots);
        const relPath = contained ? contained.rel : rawPath;
@@ -317,7 +438,7 @@ index d889d90..eab978b 100644
            return;
          }
          // 项目内路径：展开并加载祖先目录，与搜索命中的跳转是同一套做法。
-@@ -850,29 +932,38 @@ export default function App() {
+@@ -850,29 +954,38 @@ export default function App() {
          setExpanded((prev) => new Set([...prev, ...parents]));
          void (async () => {
            for (const parent of parents) {
@@ -366,7 +487,7 @@ index d889d90..eab978b 100644
    );
  
    const save = useCallback(
-@@ -1271,6 +1362,7 @@ export default function App() {
+@@ -1271,6 +1384,7 @@ export default function App() {
    // 默认落在哪一侧，全部由 lib/viewers.ts 一处判定，偏好决定默认值。
    const viewer = openFile && openFile.kind === "text" ? resolveViewer(openFile.path, prefs) : null;
    if (viewer && documents.active?.mode && viewer.modes.includes(documents.active.mode)) viewer.mode = documents.active.mode;
@@ -374,7 +495,7 @@ index d889d90..eab978b 100644
    /**
     * 当前打开文件的 git 状态。fm.read 打开那一刻就带回来了（左侧列表收起时也只有
     * 这一条路）；打开之后才发生的改动——用户自己刚存过一次——由树里的徽标补上，
-@@ -1281,6 +1373,7 @@ export default function App() {
+@@ -1281,6 +1395,7 @@ export default function App() {
  
    const changeViewerMode = (mode: ViewerMode) => {
      if (!viewer) return;
@@ -382,7 +503,7 @@ index d889d90..eab978b 100644
      if (openFile) documents.patch(openFile.path, { mode });
      if (viewer.modes.includes("markdown")) persistPrefs({ mdPreview: mode === "markdown" });
      else if (viewer.modes.includes("table")) persistPrefs({ csvTable: mode === "table" });
-@@ -1369,6 +1462,10 @@ export default function App() {
+@@ -1369,6 +1484,10 @@ export default function App() {
        return;
      }
      const sequence = ++requestSequence.current;
@@ -393,7 +514,7 @@ index d889d90..eab978b 100644
      const reveal = () => {
        if (sequence !== requestSequence.current) return;
        showView("git");
-@@ -1844,7 +1941,7 @@ export default function App() {
+@@ -1844,7 +1963,7 @@ export default function App() {
                  <Skeleton kind={/\.pdf$/i.test(openingPath) ? "page" : /\.(?:csv|tsv|xlsx|db|sqlite)$/i.test(openingPath) ? "table" : "lines"} label={`${t("loading")} ${baseNameOf(openingPath)}`} />
                </div>}
                <div className="fm-view" hidden={!documentVisible || !openFile}>
@@ -402,7 +523,7 @@ index d889d90..eab978b 100644
                    activeRoot={fileRoot} workspacePath={root?.path} viewer={viewer} tablePageSize={prefs.tablePageSize} t={t}
                    handleRef={handleRef} restore={documents.active?.editor} onPosition={caret.update} wrap={wrapLines}
                    onDirty={() => { if (openFile && !documents.get(openFile.path)?.dirty) documents.patch(openFile.path, { dirty: true }); }}
-@@ -1943,7 +2040,7 @@ export default function App() {
+@@ -1943,7 +2062,7 @@ export default function App() {
          />
        ) : null}
  
