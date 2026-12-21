@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { register } from "node:module";
+import { createRequire, register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 
@@ -188,4 +189,73 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   await load();
   assert.deepEqual((await invoke("memory.state")).entries.map((entry) => entry.content).sort(),
     ["Keep this text verbatim.", "Use pnpm in projects 1 2 3 4"]);
+});
+
+test("official enhancements rejects pseudo tool calls and tool JSON titles before truncation", async () => {
+  const source = await readFile(join(pluginDir, "main.js"), "utf8");
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const runCase = async (completionText) => {
+    const listeners = new Map();
+    const writes = [];
+    const pi = {
+      plugin: { getSettings: async () => ({}), setSettings: async () => {} },
+      events: {
+        on: (name, callback) => listeners.set(name, callback),
+        off: (name) => listeners.delete(name),
+      },
+      session: {
+        getAutoTitleContext: async () => ({
+          expectedTitle: "Fallback",
+          userPrompt: "Fix the parser",
+          assistantReply: "Updated the parser.",
+        }),
+        setAutoTitle: async (input) => {
+          writes.push(input);
+          return { updated: true };
+        },
+      },
+      models: { list: async () => [{ key: "provider/default", isDefault: true }] },
+      agent: { complete: async () => ({ text: completionText }) },
+    };
+    const module = { exports: {} };
+    vm.runInNewContext(source, { pi, module, console, require: createRequire(join(pluginDir, "main.js")) });
+    await module.exports.onLoad();
+    listeners.get("session:turnEnded")?.({ sessionId: "one", turnId: "turn-1", reason: "completed" });
+    await tick();
+    module.exports.onUnload();
+    return writes;
+  };
+
+  for (const sample of [
+    '<tool call> {"name":"Skill","arguments":{"id":"alpha-skill"}}',
+    '<tool call> {"name":"Skill","arguments":{"id":"a',
+    'Let me invoke the skill:\n<tool call> {"name":"Skill","arguments":{"id":"alpha-skill"}}',
+    '<tool_call>\n<function=Read>\n<parameter=path>src/main.ts</parameter>\n</function>\n</tool_call>',
+    '<|DSML|function_calls><|DSML|invoke name="Skill"></|DSML|function_calls>',
+    '{"name":"Skill","arguments":{"id":"very-long-skill-identifier-that-exceeds-48-characters"}}',
+    '```json\n{"name":"Skill","arguments":{"id":"alpha-skill"}}\n```',
+    '[{"name":"Read","input":{"path":"README.md"}}]',
+    '{"type":"function","function":{"name":"Bash","arguments":"{\\"command\\":\\"ls\\"}"}}',
+    '{"functionCall":{"name":"Read","args":{}}}',
+    '{"function_call":{"name":"ls","arguments":"{}"}}',
+    '{"name":"Skill","arguments":{"id":"a',
+  ]) {
+    const writes = await runCase(sample);
+    assert.equal(writes.length, 0, `expected rejection for: ${sample}`);
+  }
+
+  for (const sample of [
+    "Fix Skill tool call handling",
+    "Debug <tool_call> title regression",
+    "<ToolCallCard> rendering fix",
+    "<tool call> format parser fix",
+    "JSON tool schema validation",
+  ]) {
+    const writes = await runCase(sample);
+    assert.deepEqual(JSON.parse(JSON.stringify(writes)), [{
+      sessionId: "one",
+      expectedTitle: "Fallback",
+      title: sample,
+    }]);
+  }
 });
