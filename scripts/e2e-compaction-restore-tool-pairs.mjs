@@ -27,13 +27,21 @@ function unpairedResult(messages) {
 async function scenario(boundary) {
   const dir = join(temporary, boundary ?? "no-checkpoint");
   await mkdir(dir, { recursive: true });
+  const argumentsById = {
+    "call-a": { values: [{ b: 2, a: 1 }], path: "a.txt", nested: { zeta: "last", alpha: "first" } },
+    "call-b": { path: "b.txt", meta: { z: 1, a: 2 } },
+  };
+  const sortedArgumentsById = {
+    "call-a": '{"nested":{"alpha":"first","zeta":"last"},"path":"a.txt","values":[{"a":1,"b":2}]}',
+    "call-b": '{"meta":{"a":2,"z":1},"path":"b.txt"}',
+  };
   const history = [
     { id: "user", role: "user", content: "Read two files", createdAt, status: "complete" },
     { id: "assistant", role: "assistant", content: "Reading", createdAt, status: "complete" },
     ...["a", "b"].map(id => ({
       id: `tool-${id}`, role: "tool", content: `file-${id}-result`, createdAt,
       status: "complete", toolName: "Read", toolCallId: `call-${id}`,
-      toolArgs: { path: `${id}.txt` }, toolStatus: "success",
+      toolArgs: argumentsById[`call-${id}`], toolStatus: "success",
       toolResult: { content: [{ type: "text", text: `file-${id}-result` }] },
     })),
   ];
@@ -109,7 +117,7 @@ async function scenario(boundary) {
       assert.deepEqual(messages.filter(message => message.role === "tool").map(message => message.tool_call_id), expected);
       for (const id of expected) {
         assert.deepEqual(messages.flatMap(message => message.tool_calls ?? []).find(call => call.id === id)?.function,
-          { name: "Read", arguments: JSON.stringify({ path: `${id.slice(-1)}.txt` }) });
+          { name: "Read", arguments: sortedArgumentsById[id] });
         assert.ok(JSON.stringify(messages.find(message => message.tool_call_id === id)?.content).includes(`file-${id.slice(-1)}-result`));
       }
     }

@@ -93,7 +93,7 @@ git history.
 | 0034 | Merge the command palette into global search | Accepted |
 | 0035 | Surface the OS locale through the preload bridge | Accepted |
 | 0036 | Split Settings into AI and Shortcuts destinations | Accepted |
-| 0037 | Resolve project instructions in Electron main | Accepted |
+| 0037 | Resolve project instructions in Electron main | Accepted (amended by project-instruction-updates) |
 | 0038 | Bridge plugin-declared MCP servers in Electron main | Accepted |
 | 0039 | Activate plugin skills and ship plugin authoring as a first-party devkit | Accepted (skill delivery revised by D174) |
 | 0040 | Resident plugin services and the inter-plugin message bus | Accepted |
@@ -262,7 +262,7 @@ git history.
 | 0204 | Explicit unsigned macOS first-launch helper | Superseded for macOS distribution by 0309 |
 | 0205 | Remote Agent Control uses a dedicated Host boundary | Accepted for implementation (post-MVP; amended by D374, D375, and D385) |
 | 0206 | Extend provider retries and show bounded progress | Accepted |
-| 0207 | Allow three same-path mutation recovery failures | Accepted (amends 0087 / D186) |
+| 0207 | Allow three same-path mutation recovery failures | Accepted (amends 0087 / D186; per-batch amendment recorded in ADR) |
 | 0208 | Plugin desktop control requires native user consent | Accepted |
 | 0209 | PowerShell 7 as a selectable Windows command shell | Accepted (amends 0054 / D190; issue #151 / PR #191) |
 | 0210 | Subagent output-token cap | Accepted (extends 0062 / 0063; `maxTurns` clauses withdrawn by 0253; issue #171 / PR #193) |

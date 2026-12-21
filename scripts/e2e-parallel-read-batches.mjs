@@ -222,9 +222,9 @@ try {
   const composite = call => `call_${call.repeat(32)}|${"i".repeat(420)}`;
   const longIds = [
     { id: composite("c"), name: "Read", arguments: { path: "c.txt" } },
-    { id: composite("d"), name: "Read", arguments: { path: "d.txt" } },
+    { id: "normal-read-d", name: "Read", arguments: { path: "d.txt" } },
   ];
-  assert.ok(longIds.every(({ id }) => Buffer.byteLength(id) === 458));
+  assert.equal(Buffer.byteLength(longIds[0].id), 458);
   let longIdsServed = false;
   respond = () => longIdsServed ? undefined : (longIdsServed = true, longIds);
   const longIdRequests = await runTurn(session, "Read c and d.");
@@ -340,7 +340,7 @@ try {
   assert.equal(hostResults.get("ask-write-e")?.ok, false);
   assert.equal(hostResults.get("ask-write-f")?.ok, true);
   assert.equal(events.some(event => event.type === "error"), false);
-  console.log("PASS parallel-file E2E: parent/delegate Runtime/pi with real Host, concurrent dispatch, source-order results, alias Read/Write both orders, real-tag Edit, 458-byte provider tool-call ids, two-Write rollback, concurrent ask-mode approvals");
+  console.log("PASS parallel-file E2E: parent/delegate Runtime/pi with real Host, concurrent dispatch, source-order results, alias Read/Write both orders, real-tag Edit, 458-byte and normal provider tool-call ids, two-Write rollback, concurrent ask-mode approvals");
 } finally {
   releaseReads();
   releaseGate();

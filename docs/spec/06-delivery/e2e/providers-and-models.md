@@ -9,14 +9,24 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 
 ## E2E-PROVIDER-tool-argument-replay-order
 
-- Use a loopback Chat Completions provider that returns a tool call with
-  deliberately unsorted keys, including objects inside a two-element array.
-  Capture the next request while the runtime is live.
-- Restart the runtime, resume the same session, and capture the next request.
-  Compare the earlier call's `tool_calls[].function.arguments` strings byte
-  for byte. Verify both array elements stay in order and the historical tool
-  call is paired with its result without running again.
-- The focused wire regression is in `transcript-payload.test.ts`.
+- **Preconditions:** A loopback Chat Completions provider and an isolated
+  session whose tool calls contain deliberately unsorted object keys,
+  including objects inside arrays.
+- **Steps:** Capture a live request, restart the runtime, resume the same
+  history, and capture the restored request. Exercise both direct checkpoint
+  restoration and multi-tool histories across assistant/tool cut boundaries.
+- **Expected:** Equivalent live and restored
+  `tool_calls[].function.arguments` strings are byte-identical, array order
+  is preserved, and every restored historical call stays paired with exactly
+  one result without executing again.
+- **Automated coverage:** `transcript-payload.test.ts` proves the live wire
+  projection; `scripts/e2e-compaction-restore-tool-pairs.mjs` drives real
+  Sidecar restarts and asserts nested/array argument bytes plus multi-tool
+  pairing.
+- **Specs linked:** `03-runtime/02-agent-runtime.md`.
+- **Acceptance:** C (chat/stream), F (persistence)
+- **Milestone:** M6+
+- **Status:** Automated
 
 ## E2E-USAGE-explicit-zero-cache
 

@@ -46,9 +46,9 @@ journeys cover successful reads, saves and directory browsing.
   read dispatch, ordered results, prompt isolation, mixed Read/Write dispatch,
   a successful real-tag Edit, differently named hard-link Read/Write in both
   source orders, individual review rollback, an all-Read batch whose provider
-  tool-call ids are 458-byte Responses-style composites (registered and
-  executed, not rejected by the Host id budget) and simultaneous ask-mode
-  approvals.
+  returns a 458-byte Responses-style composite id followed by a normal id
+  (both registered and executed, not rejected by the Host id budget) and
+  simultaneous ask-mode approvals.
   File symbolic links run where the OS grants creation; otherwise record an
   explicit skip and retain hard-link coverage. This is dispatch/content evidence,
   not a production throughput or Electron UI measurement.
@@ -1096,7 +1096,7 @@ journeys cover successful reads, saves and directory browsing.
 - **Milestone**: M5
 - **Status**: Resolver and runtime behavior are automated in
   `project-instructions.test.ts`, `project-instruction-updates.test.ts`, and
-  `runtime.test.ts`; the fixture-backed
+  `runtime.test.ts`, including restored-history deduplication; the fixture-backed
   sidecar scenario runs through `pnpm test:e2e:hosted-search`. The broader full
   provider/UI journey remains Draft.
 
@@ -1135,8 +1135,9 @@ journeys cover successful reads, saves and directory browsing.
     plus a visible `MUTATION_RETRY_BUDGET_EXHAUSTED` row, stops the mutation
     workflow, and does not repeatedly modify an old patch artifact or its hunk
     headers. Calls issued in one assistant batch count as one attempt per
-    failure key, and the batch's remaining results terminate with it. After
-    exhaustion, a successful same-path write clears the pending termination and
+    failure key; mutation results finalized with it terminate, and the runtime
+    still ends the turn at the next boundary when an immediate sibling cannot
+    carry the late terminate flag. After exhaustion, a successful same-path write clears the pending termination and
     the turn ends without a late `MUTATION_RETRY_BUDGET_EXHAUSTED` row or error
     event; success on another path or in a delegate does not clear the parent's
     pending stop.
