@@ -46,6 +46,15 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
    rebinding) or whose `Origin` is foreign, requires a CSRF token on every
    authenticated mutation, and serves a restrictive CSP. Adding HTTPS later must
    not change the browser API.
+   Use the displayed address directly on a trusted LAN or private VPN. The LAN
+   listener does not support proxies; forwarding headers grant it no trust.
+   Use the separate Public WebUI listener below for reverse proxy access.
+   For a rejected browser navigation to `/` or `/index.html` requesting HTML,
+   return a non-cacheable, script-free 403 page with `FORBIDDEN_ORIGIN` and
+   connection guidance, without reflecting the request or revealing the bound
+   address. API errors retain their JSON code. The browser explains the same
+   restriction if the proxy passes the page request but pairing fails the
+   Origin check. No pairing attempt is consumed by a rejected origin.
 3. Once the listener is on, **Add device** shows the address and a copyable
    one-time 6-digit code. For a LAN address, Desktop generates a QR code locally.
    Scanning opens the browser with the code prefilled, not submitted. The
@@ -88,6 +97,33 @@ listener, code or device changes. `POST /pair` returns `{ state: "paired" }`
 and sets the session cookie in the same response. `/pair/status` checks an
 already-established cookie for older browser tabs; there is no pending state.
 `/v1/me` retains the former access flags as fixed compatibility metadata.
+
+### 2.1 Public WebUI via a same-machine HTTPS proxy (W01, W06)
+
+**Settings → System → Public WebUI** is independent of LAN pairing and off
+unless explicitly enabled. Choose a loopback port (default 37181, range
+1024–65535) and confirm a password. Do not ask for an external address or
+provide a tunnel. Display the copyable upstream, proxy requirements and the
+scope of access. Any HTTPS domain or IP and valid external port may be used.
+The operator supplies a dedicated HTTPS site at `/` and a trusted proxy on
+the Desktop computer. Never publish the LAN pairing port.
+
+The main-window `public` admin actions start, stop, retry, change the password,
+revoke a session or change its tool-approval preference. The optional
+`publicAccess` view has only enabled/running state, port, devices and error;
+older LAN clients can ignore it. Store the opt-in and password verifier
+separately. Restore the exact loopback binding on restart, never fall back
+to a different interface or port. A failed restore can be retried or disabled.
+Turning access off forgets the verifier and does not touch LAN state.
+
+`GET /v1/me` advertises `X-PI-WebUI-Auth: password` even on 401 for this
+listener. The HTTPS browser submits `POST /login` with a password and optional
+device label instead of a code. Success returns the same paired state and
+WebUI access as LAN, except that per-device tool approvals start **off**.
+This is not read-only access and does not override Desktop Auto mode. Public
+sessions last at most 12 hours, do not survive a Desktop restart, and end on
+sign-out, revocation, password change or disable. Only a password change or
+disable prevents reuse of a known password. See the [security profile](../05-security/02-remote-control-security.md#54-public-webui-reverse-proxy-profile).
 
 ## 3. Projects and sessions (W02, W03)
 
@@ -433,8 +469,8 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
 roots, moving/forking or permanently deleting sessions, downloading
 attachments or browsing project files/diffs, Plan/Goal authoring and approvals,
 terminal, plugins/settings, notifications and offline sending.
-No public relay, account service, Internet exposure or standalone WebUI Agent
-is part of this product increment.
+There is no hosted relay, account service, direct public listener or
+standalone WebUI Agent. Internet access requires the separate §2.1 profile.
 
 ## 9. Implementation status (MVP)
 
@@ -446,7 +482,7 @@ settings) and `apps/desktop/src/features/lan-webui/lan-catalog-sync.ts`
 
 | Area | Delivered | Not yet |
 |---|---|---|
-| W01 | Off by default; remembers opt-in, binding and unexpired pairings across launches; one-time-code pairing with copy and QR; explicit disable revokes access | HTTPS (deliberately deferred) |
+| W01 | Independent opt-ins for LAN code pairing and password sign-in behind a local HTTPS proxy; explicit disable revokes that profile | Built-in TLS termination |
 | W02/W03 | Local projects and temporary conversations; search; archived filter; rename, pin, archive/restore with revision conflicts; new session in the explicit project; conversations of an archived project read-only until the project is restored | Reuse of an existing empty session |
 | W04 | Paged history; live assistant text; send/queue text and attachments; cancel queued; stop the named turn; device-scoped one-time tool approvals with Desktop fallback, “waiting on Desktop” when the grant is off or input is required | Answering ordinary questions from the browser |
 | W05 | Idempotency keys for every mutation; SSE change notices with refetch; reconnect banner | Cursor-based replay (refetch is used instead) |

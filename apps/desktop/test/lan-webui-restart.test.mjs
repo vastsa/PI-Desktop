@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { request } from "node:http";
+import { text } from "node:stream/consumers";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { browser, desktop } from "./helpers/lan-webui-fixture.mjs";
 
 const { createLanWebUiService } = await import("../electron/main/lan-webui/service.ts");
+const { createPublicLogin, makeVerifier } = await import("../electron/main/lan-webui/public-auth.ts");
 const address = "127.0.0.1";
 
 async function reserve(port = 0) {
@@ -34,7 +37,7 @@ async function setup(t) {
   const state = () => admin({ kind: "state" });
   const origin = `http://${address}:${port}`;
   return {
-    origin, port, admin, start, state, file: join(dataDir, "lan-webui.json"),
+    origin, port, admin, start, state, file: join(dataDir, "lan-webui.json"), publicFile: join(dataDir, "public-webui.json"),
     async restart(beforeLaunch = () => {}) {
       await service.dispose();
       await beforeLaunch();
@@ -56,6 +59,137 @@ async function setup(t) {
     },
   };
 }
+
+function publicRequest(lan, host, path, { body, cookie, headers = {} } = {}) {
+  const outgoing = request(lan.origin + path, {
+    method: body ? "POST" : "GET",
+    headers: {
+      Host: host, "X-Forwarded-Proto": "https", Connection: "close", ...(cookie && { Cookie: cookie }),
+      ...(body && { Origin: `https://${host}`, "Content-Type": "application/json" }), ...headers,
+    },
+  });
+  const result = once(outgoing, "response").then(async ([response]) => ({
+    status: response.statusCode, cookie: response.headers["set-cookie"]?.[0], body: JSON.parse(await text(response)),
+  }));
+  outgoing.end(body && JSON.stringify(body));
+  return result;
+}
+
+test("public password verification bounds concurrent work and recovers after the failure window", async () => {
+  let clock = 0;
+  const password = "fixture only for login limits";
+  const login = createPublicLogin(await makeVerifier(password), () => clock);
+  const inFlight = login(password);
+  await assert.rejects(login(password), { code: "LOGIN_LIMIT", status: 429 });
+  await inFlight;
+  for (let attempt = 0; attempt < 5; attempt++) await assert.rejects(login(""), { code: "LOGIN_FAILED" });
+  clock = 59_999;
+  await assert.rejects(login(password), { code: "LOGIN_LIMIT" });
+  clock++;
+  await login(password);
+});
+
+test("public access accepts changing HTTPS hosts but isolates sessions, credentials and CSRF", { timeout: 30_000 }, async (context) => {
+  const lan = await setup(context);
+  const host = "work.example:8443";
+  const password = "only for this test 3022";
+  const enable = (value) => lan.admin({ kind: "public", action: "start", port: lan.port, password: value });
+  assert.equal((await lan.state()).publicAccess.enabled, false);
+  assert.equal((await enable("short")).publicAccess.error, "INVALID_PASSWORD");
+  const started = await enable(password);
+  assert.equal(started.running, false);
+  assert.equal(started.publicAccess.running, true);
+  assert.ok(!JSON.stringify(started).includes(password));
+  const saved = await readFile(lan.publicFile, "utf8");
+  assert.ok(!saved.includes(password));
+  const login = (password, authority = host) => publicRequest(lan, authority, "/login", { body: { password, label: "Phone" } });
+  for (const headers of [{ Origin: "" }, { Origin: "null" }, { Origin: "https://elsewhere.example", "X-Forwarded-Host": "elsewhere.example" },
+    { Origin: "https://work.example" }, { "X-Forwarded-Proto": "", Forwarded: "proto=https" },
+    { "X-Forwarded-Proto": "http" }, { "X-Forwarded-Proto": "https,http" }, { Host: "name@work.example:8443" }]) {
+    assert.equal((await publicRequest(lan, host, "/login", { body: { password }, headers })).status, 403);
+  }
+  assert.equal((await publicRequest(lan, host, "/pair", { body: { code: "123456" } })).status, 404);
+  assert.equal((await publicRequest(lan, host, "/v1/projects")).status, 401);
+  assert.equal((await login("incorrect password")).status, 401);
+  const signedIn = await login(password);
+  assert.equal(signedIn.status, 200);
+  assert.match(signedIn.cookie, /^__Host-pi_web=/);
+  for (const flag of ["Secure", "HttpOnly", "SameSite=Strict", "Path=/"]) assert.ok(signedIn.cookie.includes(flag));
+  const cookie = signedIn.cookie.split(";")[0];
+  const call = (path, options = {}) => publicRequest(lan, host, path, { cookie, ...options });
+  const me = (await call("/v1/me")).body;
+  assert.equal(me.label, "Phone");
+  assert.equal((await lan.state()).publicAccess.devices[0].toolApprovals, false);
+  const allowed = await lan.admin({ kind: "public", action: "setToolApprovals", id: me.access.deviceId, enabled: true });
+  assert.equal(allowed.publicAccess.devices[0].toolApprovals, true);
+  assert.equal((await publicRequest(lan, "work.example", "/v1/me", { cookie })).status, 401);
+  assert.equal((await publicRequest(lan, "other.example", "/v1/me", { cookie })).status, 401);
+  assert.equal((await call("/v1/me", { headers: { Origin: "https://elsewhere.example" } })).status, 403);
+  assert.equal((await call("/v1/sessions", { body: { projectId: "g-a" } })).body.code, "CSRF");
+  const created = await call("/v1/sessions", { body: { projectId: "g-a" }, headers: { "X-CSRF-Token": me.csrf } });
+  assert.equal(created.status, 200);
+  assert.equal((await login(password, "203.0.113.22")).status, 200);
+  assert.equal((await lan.state()).publicAccess.devices.length, 2);
+  assert.equal((await lan.state()).devices.length, 0);
+  await lan.admin({ kind: "public", action: "revoke", id: me.access.deviceId });
+  assert.equal((await call("/v1/me")).status, 401);
+  const next = (await login(password)).cookie.split(";")[0];
+  const stream = request(lan.origin + "/v1/events", { headers: { Host: host, Cookie: next, "X-Forwarded-Proto": "https" } });
+  stream.end();
+  const [events] = await once(stream, "response");
+  assert.equal(events.statusCode, 200);
+  const ended = text(events);
+  const replacement = "new password for this fixture";
+  const rotated = await lan.admin({ kind: "public", action: "password", password: replacement });
+  assert.match(await ended, /event: revoked/);
+  assert.equal(rotated.publicAccess.devices.length, 0);
+  assert.equal((await call("/v1/me", { cookie: next })).status, 401);
+  assert.equal((await login(password)).status, 401);
+  const beforeRestart = (await login(replacement)).cookie.split(";")[0];
+  assert.equal((await lan.restart()).publicAccess.running, true);
+  assert.equal((await call("/v1/me", { cookie: beforeRestart })).status, 401);
+  assert.equal((await login(replacement, "new.example")).status, 200);
+  await lan.admin({ kind: "public", action: "stop" });
+  assert.equal((await lan.restart()).publicAccess.enabled, false);
+  await assert.rejects(readFile(lan.publicFile), { code: "ENOENT" });
+  await lan.start();
+  assert.equal((await login(replacement)).status, 403);
+  assert.equal((await (await lan.pair("LAN phone")).request("GET", "/v1/me")).status, 200);
+});
+
+test("the proxy listener recovers its own port without borrowing a LAN pairing or binding", async (context) => {
+  const lan = await setup(context);
+  await lan.start();
+  const phone = await lan.pair("Private phone");
+  const password = "fixture for two separate services";
+  const start = (port) => lan.admin({ kind: "public", action: "start", port, password });
+  assert.equal((await start(lan.port)).publicAccess.error, "PORT_IN_USE");
+  await assert.rejects(readFile(lan.publicFile), { code: "ENOENT" });
+  const reservation = await reserve();
+  const { port } = reservation;
+  await reservation.close();
+  const upstream = { origin: `http://${address}:${port}` };
+  assert.equal((await start(port)).publicAccess.running, true);
+  const host = "[2001:db8::1]:8080";
+  assert.equal((await publicRequest(upstream, host, "/v1/me", { cookie: phone.auth.Cookie })).status, 401);
+  const login = await publicRequest(upstream, host, "/login", { body: { password } });
+  assert.equal(login.status, 200);
+  assert.equal((await publicRequest(lan, `${address}:${lan.port}`, "/v1/me", { cookie: login.cookie.split(";")[0] })).status, 401);
+  let occupied;
+  const restored = await lan.restart(async () => { occupied = await reserve(port); });
+  await occupied.close();
+  assert.equal(restored.running, true);
+  assert.equal(restored.publicAccess.running, false);
+  assert.equal(restored.publicAccess.error, "PORT_IN_USE");
+  assert.equal((await lan.admin({ kind: "public", action: "retry" })).publicAccess.running, true);
+  await lan.admin({ kind: "public", action: "stop" });
+  assert.equal((await phone.request("GET", "/v1/me")).status, 200);
+  await writeFile(lan.publicFile, JSON.stringify({ version: 1, port }));
+  const invalid = await lan.restart();
+  assert.equal(invalid.publicAccess.running, false);
+  assert.equal(invalid.publicAccess.error, "FAILED");
+  assert.equal(invalid.running, true);
+});
 
 test("enabled LAN WebUI and paired browsers survive a Desktop restart", async (t) => {
   const lan = await setup(t);

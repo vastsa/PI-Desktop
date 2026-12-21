@@ -5,6 +5,10 @@
 - Windows can now use SSH password authentication with a compatible OpenSSH
   client. Remote project creation distinguishes denied or missing directories
   from connection failures, including paths entered by hand.
+- Public WebUI is now available separately under Settings → System. Set a
+  password and point a same-machine HTTPS reverse proxy at the displayed
+  upstream. No fixed domain or IP is required. The LAN port keeps its direct
+  address and pairing checks and explains rejected proxy requests (#3022).
 - In the built-in Browser, choose **Select an element** and click an
   element to attach its HTML to the current draft. Review or remove the
   file before sending. Press Escape to cancel selection.
