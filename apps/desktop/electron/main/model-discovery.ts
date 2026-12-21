@@ -120,7 +120,7 @@ function reportedContextWindow(row: Record<string, unknown> | null): number | un
     "contextWindow",
   ]);
   if (direct) return direct;
-  return firstPositiveInteger(asRecord(row?.meta), ["n_ctx", "n_ctx_train"]);
+  return firstPositiveInteger(asRecord(row?.meta), ["n_ctx"]);
 }
 
 /** Output capacity the service itself stated on the row, or nothing. */

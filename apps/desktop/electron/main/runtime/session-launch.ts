@@ -302,14 +302,21 @@ export function createSessionLaunchRuntime({
     const baseUrl = (provider.baseUrl ?? "").trim().replace(/\/+$/, "");
     if (/^(?:https?:\/\/)?(?:127\.0\.0\.1|localhost)(?::|\/|$)/.test(baseUrl)) {
       try {
-        const probe = await probeModelList({
-          baseUrl,
-          apiKey: provider.apiKey ?? "unused",
-          headers: provider.headers,
-          discoveryStyle: "openai_models",
-        });
-        const live = probe.models.find((model) => modelWireIdsEqual(model.modelId, modelId))?.contextWindow;
-        if (typeof live === "number" && Number.isSafeInteger(live) && live > 0) return live;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 1_500);
+        try {
+          const probe = await probeModelList({
+            baseUrl,
+            apiKey: provider.apiKey ?? "unused",
+            headers: provider.headers,
+            discoveryStyle: "openai_models",
+            signal: controller.signal,
+          });
+          const live = probe.models.find((model) => modelWireIdsEqual(model.modelId, modelId))?.contextWindow;
+          if (typeof live === "number" && Number.isSafeInteger(live) && live > 0) return live;
+        } finally {
+          clearTimeout(timer);
+        }
       } catch {
         // Fall back to the cached discovery below.
       }

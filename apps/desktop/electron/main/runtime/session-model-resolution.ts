@@ -117,8 +117,9 @@ export function createSessionModelResolver({ runtimeState, modelsDevCatalog, ven
     const boundModelConfig = resolvedLimits
       ? modelConfigWithBinding(resolvedLimits.catalogConfig, resolvedLimits.binding)
       : catalogModelConfig;
-    // The saved endpoint can serve a different window from the published model.
-    // Follow its discovered value for catalog-owned bindings, like the inspector.
+    // Precedence: a manual override ("user") always wins. Only a catalog-owned
+    // binding ("auto") follows the live probe, so a 1M setting does not hide
+    // an 800K engine start.
     const discoveredWindow = !isVendorAccount && storedModel?.contextWindowSource === "catalog"
       ? await discoveredContextWindow(provider, modelId)
       : undefined;

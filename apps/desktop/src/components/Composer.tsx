@@ -148,6 +148,14 @@ export function Composer({
       ),
     [liveMessages, providerModels, providers, sessionCompactions, activeSessionSummary],
   );
+  const loadProviderModels = useAppStore((s) => s.loadProviderModels);
+  useEffect(() => {
+    const providerId = activeSessionSummary?.providerId;
+    const provider = providers.find((candidate) => candidate.id === providerId);
+    if (!providerId || !provider) return;
+    if (!/^(?:127\.0\.0\.1|localhost)(?::|\/|$)/.test(provider.baseUrl ?? "")) return;
+    void loadProviderModels(providerId);
+  }, [activeSessionSummary?.providerId, activeSessionSummary?.modelId, loadProviderModels, providers]);
   const configureActiveSession = useAppStore((s) => s.configureActiveSession);
   const showToast = useAppStore((s) => s.showToast);
   const composerPrefill = useAppStore((s) => s.composerPrefill);
