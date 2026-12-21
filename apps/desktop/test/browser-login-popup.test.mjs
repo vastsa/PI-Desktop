@@ -11,14 +11,34 @@ const electron = `data:text/javascript,${encodeURIComponent(`
     openExternalCalls: [],
     openExternal(url) { this.openExternalCalls.push(url); return Promise.resolve(); },
   };
-  export class BrowserWindow {
+  export class BrowserWindow extends EventEmitter {
+    static instances = [];
     contentView = new View();
     destroyed = false;
-    constructor(options) { this.size = [options.width, options.height]; }
+    visible = false;
+    constructor(options = {}) {
+      super();
+      this.options = options;
+      this.size = [options.width ?? 1024, options.height ?? 768];
+      this.visible = options.show === true;
+      this.webContents = Object.assign(new EventEmitter(), {
+        windowOpenHandler: null,
+        setWindowOpenHandler(handler) { this.windowOpenHandler = handler; },
+      });
+      BrowserWindow.instances.push(this);
+    }
     getContentSize() { return this.size; }
     setContentSize(width, height) { this.size = [width, height]; }
     isDestroyed() { return this.destroyed; }
-    destroy() { this.destroyed = true; }
+    destroy() {
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.visible = false;
+      this.emit("closed");
+    }
+    show() { if (!this.destroyed) this.visible = true; }
+    hide() { if (!this.destroyed) this.visible = false; }
+    isVisible() { return this.visible && !this.destroyed; }
   }
   export class View {
     children = [];
@@ -64,24 +84,23 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { BrowserPane, WORK_BROWSER_PARTITION } = await import("../electron/main/browser-view.ts");
-const { WebContentsView, shell } = await import("electron");
+const { BrowserWindow, WebContentsView, shell } = await import("electron");
 
-async function loadedPane(onOpenUrl) {
+async function loadedPane(onOpenUrl, { presented = true } = {}) {
   const pane = new BrowserPane(() => {}, onOpenUrl);
+  const window = new BrowserWindow({ show: presented });
+  pane.setWindow(window);
+  pane.setVisible(presented);
   const request = pane.navigateAndWait("https://fixture.invalid/app");
   const wc = WebContentsView.instances.at(-1).webContents;
   wc.url = "https://fixture.invalid/app";
   wc.pendingLoads.shift().resolve();
   await request;
-  return { pane, wc };
+  return { pane, wc, window };
 }
 
 function popupWindow() {
-  const webContents = Object.assign(new EventEmitter(), {
-    windowOpenHandler: null,
-    setWindowOpenHandler(handler) { this.windowOpenHandler = handler; },
-  });
-  return { webContents };
+  return new BrowserWindow({ show: false });
 }
 
 function openRequest(overrides = {}) {
@@ -95,15 +114,29 @@ function openRequest(overrides = {}) {
   };
 }
 
-test("a login popup opened with window features gets a sandboxed child window in the same browser session", async () => {
+function trustedInput(wc, type = "mouseDown") {
+  wc.emit("input-event", {}, { type });
+}
+
+function openPresentedPopup(pane, wc) {
+  trustedInput(wc);
+  const popup = popupWindow();
+  wc.emit("did-create-window", popup);
+  return popup;
+}
+
+test("a login popup opened with window features gets a hidden sandboxed child window parented to the pane window", async () => {
   const opened = [];
   const externalCalls = shell.openExternalCalls.length;
-  const { pane, wc } = await loadedPane((url) => opened.push(url));
+  const { pane, wc, window } = await loadedPane((url) => opened.push(url));
+  trustedInput(wc);
   const response = wc.windowOpenHandler(openRequest());
   assert.deepEqual(response, {
     action: "allow",
     overrideBrowserWindowOptions: {
+      show: false,
       autoHideMenuBar: true,
+      parent: window,
       webPreferences: {
         sandbox: true,
         contextIsolation: true,
@@ -118,9 +151,32 @@ test("a login popup opened with window features gets a sandboxed child window in
   pane.dispose();
 });
 
+test("a hidden pane, a detached window, or a second popup never admits a window", async () => {
+  const opened = [];
+  const { pane, wc } = await loadedPane((url) => opened.push(url), { presented: false });
+  trustedInput(wc);
+  assert.deepEqual(wc.windowOpenHandler(openRequest()), { action: "deny" });
+  assert.deepEqual(opened, ["https://www.figma.com/start_google_sso"]);
+
+  pane.setVisible(true);
+  const first = openPresentedPopup(pane, wc);
+  assert.equal(first.isVisible(), true);
+  trustedInput(wc);
+  const capped = wc.windowOpenHandler(openRequest({ url: "https://example.com/second" }));
+  assert.deepEqual(capped, { action: "deny" });
+  assert.equal(opened.at(-1), "https://example.com/second");
+
+  pane.setWindow(null);
+  trustedInput(wc);
+  assert.deepEqual(wc.windowOpenHandler(openRequest({ url: "https://example.com/no-window" })), { action: "deny" });
+  assert.equal(opened.at(-1), "https://example.com/no-window");
+  pane.dispose();
+});
+
 test("ordinary new-window links and plain window.open keep the work-panel or external route", async () => {
   const opened = [];
   const { pane, wc } = await loadedPane((url) => opened.push(url));
+  trustedInput(wc);
 
   const tabLink = wc.windowOpenHandler(openRequest({
     url: "https://example.com/docs", disposition: "foreground-tab", features: "",
@@ -153,6 +209,7 @@ test("ordinary new-window links and plain window.open keep the work-panel or ext
 test("without a work-panel callback, denied window.open requests still open externally", async () => {
   const start = shell.openExternalCalls.length;
   const { pane, wc } = await loadedPane();
+  trustedInput(wc);
   assert.deepEqual(wc.windowOpenHandler(openRequest({
     url: "https://example.com/docs", disposition: "foreground-tab", features: "",
   })), { action: "deny" });
@@ -160,11 +217,100 @@ test("without a work-panel callback, denied window.open requests still open exte
   pane.dispose();
 });
 
+test("a created window is destroyed instead of shown when admission conditions no longer hold", async () => {
+  const { pane, wc } = await loadedPane(() => {});
+
+  // The pane was hidden between setWindowOpenHandler and did-create-window.
+  trustedInput(wc);
+  assert.equal(wc.windowOpenHandler(openRequest()).action, "allow");
+  pane.setVisible(false);
+  const hidden = popupWindow();
+  wc.emit("did-create-window", hidden);
+  assert.equal(hidden.isDestroyed(), true);
+  assert.equal(hidden.visible, false);
+
+  pane.setVisible(true);
+
+  // The admission input was consumed by an earlier popup; the cap also holds.
+  const first = openPresentedPopup(pane, wc);
+  const raced = popupWindow();
+  wc.emit("did-create-window", raced);
+  assert.equal(raced.isDestroyed(), true);
+  assert.equal(raced.visible, false);
+  assert.equal(first.isDestroyed(), false);
+  pane.dispose();
+});
+
+test("a popup is admitted only by fresh trusted browser input and each input admits one popup", async () => {
+  const { pane, wc } = await loadedPane();
+  assert.deepEqual(wc.windowOpenHandler(openRequest()), { action: "deny" }, "no input yet");
+
+  for (const type of ["mouseMove", "mouseWheel", "undefined"]) {
+    trustedInput(wc, type);
+    assert.deepEqual(wc.windowOpenHandler(openRequest()), { action: "deny" }, type);
+  }
+
+  const popup = openPresentedPopup(pane, wc);
+  assert.equal(popup.isVisible(), true);
+  assert.equal(popup.options.show, false, "the window starts hidden and is shown on admission");
+  popup.destroy();
+
+  assert.deepEqual(
+    wc.windowOpenHandler(openRequest({ url: "https://example.com/again" })),
+    { action: "deny" },
+    "the activation that opened a popup is consumed",
+  );
+
+  trustedInput(wc, "keyDown");
+  wc.emit("did-navigate", {}, "https://fixture.invalid/next");
+  assert.deepEqual(
+    wc.windowOpenHandler(openRequest({ url: "https://example.com/new-page" })),
+    { action: "deny" },
+    "a new document does not inherit the old document's input",
+  );
+
+  const realNow = Date.now;
+  try {
+    trustedInput(wc, "keyDown");
+    Date.now = () => realNow() + 6_000;
+    assert.deepEqual(
+      wc.windowOpenHandler(openRequest({ url: "https://example.com/stale" })),
+      { action: "deny" },
+      "stale input cannot open a popup",
+    );
+  } finally {
+    Date.now = realNow;
+  }
+  pane.dispose();
+});
+
+test("popups follow pane visibility, close on navigation and dispose, and release the slot when closed", async () => {
+  const { pane, wc } = await loadedPane();
+  const popup = openPresentedPopup(pane, wc);
+  assert.equal(popup.isVisible(), true);
+
+  pane.setVisible(false);
+  assert.equal(popup.isVisible(), false);
+  assert.equal(popup.isDestroyed(), false);
+  pane.setVisible(true);
+  assert.equal(popup.isVisible(), true);
+
+  wc.emit("did-navigate", {}, "https://fixture.invalid/other");
+  assert.equal(popup.isDestroyed(), true);
+
+  const replacement = openPresentedPopup(pane, wc);
+  assert.equal(replacement.isVisible(), true);
+  replacement.destroy();
+  const reopened = openPresentedPopup(pane, wc);
+  assert.equal(reopened.isVisible(), true, "closing a popup releases the single-popup slot");
+  pane.dispose();
+  assert.equal(reopened.isDestroyed(), true);
+});
+
 test("the login popup can navigate between HTTPS pages but cannot leave HTTP(S) or open nested windows", async () => {
   const opened = [];
   const { pane, wc } = await loadedPane((url) => opened.push(url));
-  const popup = popupWindow();
-  wc.emit("did-create-window", popup);
+  const popup = openPresentedPopup(pane, wc);
 
   const preventions = [];
   const navigate = (eventName, url) => {

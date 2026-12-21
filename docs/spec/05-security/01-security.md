@@ -31,9 +31,17 @@ Required (all **implemented**):
   window: an HTTP(S) `window.open` request with window features (`disposition`
   `new-window`) opens a sandboxed, context-isolated child in the same
   `persist:work-browser` session so the page receives a real window handle it
-  can observe and close. The child permits only HTTP(S) navigation, denies
-  further in-app windows, and remains bound to its opener. Plain `window.open`
-  calls, `target=_blank` links, `mailto:`, and non-HTTP(S) schemes keep the
+  can observe and close. Admission requires a presented browser pane, allows a
+  single open popup per pane, parents the window to the app window, and creates
+  it hidden. Admission also requires recent trusted page input observed by the
+  main process on the WebContents input pipeline (mouse, key, or touch events
+  that can grant Chromium transient user activation, including input inside
+  child frames); page scripts cannot emit those events, each one admits at most
+  one popup, and window features or page-provided values are never activation
+  evidence. The child permits only HTTP(S) navigation, denies further in-app
+  windows, is owned by its pane, hides with the pane, and closes when the opener
+  navigates, its tab closes, or the pane is disposed. Plain `window.open` calls,
+  `target=_blank` links, `mailto:`, and non-HTTP(S) schemes keep the
   deny-and-route policy above.
 - Every web contents Electron creates starts with a deny-all window-open
   handler and a blocked `<webview>` attach (`app.on("web-contents-created")`);
