@@ -53,15 +53,28 @@ async function trustedClick(wc: WebContents, selector: string): Promise<void> {
     async () => await wc.executeJavaScript("document.readyState === 'complete'").then(
       (ready) => ready === true, () => false),
     "page did not finish loading before trusted click");
+  // Focus emulation keeps native Chromium input independent of whether macOS
+  // has presented this isolated fixture's window. The guest owns the debugger
+  // until teardown, so detaching cannot race delivery of the trusted click.
+  if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+  await wc.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await waitForAsync(
+    async () => await wc.executeJavaScript("document.hasFocus() && document.visibilityState === 'visible'"),
+    "fixture did not become ready for trusted input");
+  // Wait for Chromium to commit the visibility/viewport update before hit testing.
+  await wc.executeJavaScript("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   const rect = await wc.executeJavaScript(`(() => {
     const element = document.querySelector(${JSON.stringify(selector)});
     if (!element) throw new Error("missing element");
     const box = element.getBoundingClientRect();
     return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
   })()`) as { x: number; y: number };
-  wc.sendInputEvent({ type: "mouseMove", x: rect.x, y: rect.y });
-  wc.sendInputEvent({ type: "mouseDown", x: rect.x, y: rect.y, button: "left", clickCount: 1 });
-  wc.sendInputEvent({ type: "mouseUp", x: rect.x, y: rect.y, button: "left", clickCount: 1 });
+  await wc.debugger.sendCommand("Input.dispatchMouseEvent", {
+    type: "mousePressed", x: rect.x, y: rect.y, button: "left", clickCount: 1,
+  });
+  await wc.debugger.sendCommand("Input.dispatchMouseEvent", {
+    type: "mouseReleased", x: rect.x, y: rect.y, button: "left", clickCount: 1,
+  });
 }
 
 async function probe(output: string) {
