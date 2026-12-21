@@ -64,7 +64,7 @@ registerHooks({ resolve(specifier, context, next) {
   return specifier === "electron" ? { url: electron, shortCircuit: true } : next(specifier, context);
 } });
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
-const { BrowserPane, normalizeUrl, resolveLocalFile } = await import("../electron/main/browser-view.ts");
+const { browserOrigins, BrowserPane, normalizeUrl, resolveLocalFile } = await import("../electron/main/browser-view.ts");
 const { WebContentsView, shell } = await import("electron");
 const settled = () => new Promise(setImmediate);
 
@@ -311,4 +311,12 @@ test("in-page completion cannot republish an invalidated session", async () => {
   wc.emit("did-navigate-in-page", {}, wc.url, true, 7, 11);
   wc.emit("did-stop-loading");
   assert.deepEqual(published, []);
+});
+
+test("intranet scope uses exact origins and malformed configuration never opens access", () => {
+  assert.equal(browserOrigins(undefined), undefined);
+  assert.deepEqual([...browserOrigins("")], []);
+  assert.deepEqual([...browserOrigins(
+    " https://Wiki.lan:443/,http://build.lan:8080,https://x/path,https://user@internal,*,file:///tmp,https://bad:99999,https://internal?query,https://internal#hash",
+  )], ["https://wiki.lan", "http://build.lan:8080"]);
 });

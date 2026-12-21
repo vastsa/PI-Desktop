@@ -706,6 +706,16 @@ journeys cover successful reads, saves and directory browsing.
 ## E2E-059: Embedded browser preview isolation and overlays
 
 - **Preconditions**: A local dev server is running; a URL or BrowserPreview artifact exists; HTML fixtures exist both inside and outside the workspace.
+- **Restricted intranet**: Run `pnpm test:e2e:browser-local-files`. The
+  fixture allows only its own HTTP and HTTPS origins. Check the second port
+  receives no direct, redirected, popup or subresource requests. An untrusted
+  localhost certificate must produce a certificate error. On the target image
+  also check an approved HTTPS endpoint with its trusted test CA. Repeat with
+  no policy to verify normal access. Run `node scripts/e2e-browser-console-read.mjs`
+  for debugger readiness and console events.
+- **Cold preview**: Close the Browser, open a small local HTML artifact via
+  BrowserPreview and let the page finish loading before the toolbar attaches.
+  Verify that the first open shows the HTML and filename without a retry.
 - **Steps**: 1) Activate the artifact, enter `localhost:<port>` and
   `localhost:<port>/index.html` without a scheme, and submit each. Enter a
   dotted host with a port (for example, `example.com:8080`), then verify an
@@ -860,12 +870,18 @@ journeys cover successful reads, saves and directory browsing.
   before UI mounting. Close C and try unknown/closed targets. Exercise every
   Browser API through real concurrent plugin invocations with spoofed argument
   identities. Restore missing renderer tabs while the panel is collapsed.
+  Open a guarded page that closes itself when console timing reveals an enabled
+  `Runtime` domain; snapshot, fill, click, evaluate and read its console, then
+  enable `Runtime` through raw CDP.
 - **Expected**: A's actions, pixels and screenshot path belong to A; B is
   unchanged and remains the only visible guest. No background action reveals
   a page. Renderer reload retains native identity and inputs. C executes before
   mounting. Unknown/closed targets fail without fallback. Restored tabs are
   scoped, duplicate-free and do not reopen or replace a user's selected resource.
   Hidden backing hosts remain invisible and release with the last parked page.
+  The guarded page stays open through every host operation and closes only
+  after the explicit `Runtime.enable`; later operations on it fail with
+  `UNAVAILABLE`.
 - **Automation**: `node scripts/e2e-browser-background.mjs`,
   `browser-background-session.test.mjs`, `browser-tab-restore.test.mjs`,
   `browser-capture-resize.test.mjs`, and `plugin-tool-invocations.test.mjs`.

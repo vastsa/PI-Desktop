@@ -101,6 +101,11 @@ type ChromeSurface = {
   scale?: number;
 };
 
+function isBrowserChromeVisible(surface: ChromeSurface | null): boolean {
+  return surface?.visible === true &&
+    surface.pluginId === BROWSER_PLUGIN_ID && surface.viewId === BROWSER_VIEW_ID;
+}
+
 type BrowserRevealWaiter = {
   sessionId: string;
   resolve: () => void;
@@ -187,7 +192,12 @@ export class BrowserHost {
   }
 
   setChromeSurface(surface: ChromeSurface | null): void {
+    const wasVisible = isBrowserChromeVisible(this.chrome);
     this.chrome = surface;
+    // A page can load before the chrome subscribes or can read the visible state.
+    if (!wasVisible && isBrowserChromeVisible(surface)) {
+      this.deps.onPresentationState?.(this.currentPresentationState());
+    }
     this.applyGuest();
     this.resolveVisibleRevealWaiters();
   }
@@ -249,9 +259,7 @@ export class BrowserHost {
   }
 
   private isBrowserVisibleForSession(sessionId: string): boolean {
-    return this.chrome?.visible === true &&
-      this.chrome.pluginId === BROWSER_PLUGIN_ID &&
-      this.chrome.viewId === BROWSER_VIEW_ID &&
+    return isBrowserChromeVisible(this.chrome) &&
       this.active?.sessionId === sessionId;
   }
 
@@ -275,11 +283,7 @@ export class BrowserHost {
   }
 
   private assertBrowserViewVisible(): void {
-    if (
-      this.chrome?.visible === true &&
-      this.chrome.pluginId === BROWSER_PLUGIN_ID &&
-      this.chrome.viewId === BROWSER_VIEW_ID
-    ) return;
+    if (isBrowserChromeVisible(this.chrome)) return;
     throw Object.assign(
       new Error("Browser view must be visible before browser operations can run"),
       { code: "UNAVAILABLE" },
@@ -321,11 +325,15 @@ export class BrowserHost {
     if (this.active === page) this.deps.onPresentationState?.(state);
   }
 
-  private publishCurrent(): void {
-    const state = this.getState() ?? {
+  private currentPresentationState(): BrowserState {
+    return this.getState() ?? {
       url: "", title: "", isLoading: false, canGoBack: false, canGoForward: false,
       ...this.getContext(),
     };
+  }
+
+  private publishCurrent(): void {
+    const state = this.currentPresentationState();
     this.deps.onState(state);
     this.deps.onPresentationState?.(state);
   }
@@ -555,12 +563,21 @@ export class BrowserHost {
     const wc = this.requireWebContents(page);
     return withCdpDeadline(page, wc, () => page.cdp.evaluate(wc, expression), "evaluate");
   }
-  console(limit?: number, sessionId?: string, tabId?: string): { messages: ReturnType<BrowserCdp["console"]> } {
+  async console(
+    limit?: number,
+    sessionId?: string,
+    tabId?: string,
+  ): Promise<{ messages: ReturnType<BrowserCdp["console"]> }> {
     const page = this.operationPage(sessionId, tabId);
     if (!page.started) return { messages: [] };
     const wc = this.requireWebContents(page);
-    void page.cdp.attach(wc);
-    return { messages: page.cdp.console(limit) };
+    // Nothing is captured until the attach enables the console domains, and
+    // enabling them replays what the page logged before, so the read waits
+    // for the attach instead of answering an empty buffer.
+    return withCdpDeadline(page, wc, async () => {
+      await page.cdp.attach(wc);
+      return { messages: page.cdp.console(limit) };
+    }, "console");
   }
   async cdpCommand(method: string, params?: unknown, sessionId?: string, tabId?: string): Promise<unknown> {
     const page = this.currentPage(sessionId, tabId);
