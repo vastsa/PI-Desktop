@@ -2419,7 +2419,7 @@ sklm: {
     secondaryFolderAccess: "项目会话可按当前权限模式直接读写副文件夹，无需单独批准外部路径访问。",
     sharedPrimaryFolder: "{{name}} 的主文件夹",
     independentFolderOwner: "{{name}} 的主文件夹，仍是独立项目",
-    secondaryFolderIndependentOwner: "{{name}} 仍拥有此文件夹中的会话，因此不能作为副文件夹加入。请把它设为本项目的主文件夹，或换一个文件夹。",
+    secondaryFolderIndependentOwner: "{{name}} 仍拥有此文件夹中的会话，因此不能加入其他项目。请让它留在自己的项目中，或换一个文件夹。",
     secondaryFolderNeedsPrimaryOwner: "{{name}} 已将此文件夹作为副文件夹使用，其中的会话归它所有。请先在该项目中把它设为主文件夹，或换一个文件夹。",
     sharedRootStillOwnsChats: "{{name}} 也在使用此文件夹，其中的会话仍归本项目所有。请先从该项目中移除它。",
     sharedSecondaryFolder: "同时也是 {{names}} 的副文件夹",

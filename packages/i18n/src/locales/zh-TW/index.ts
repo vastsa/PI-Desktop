@@ -2419,7 +2419,7 @@ sklm: {
     secondaryFolderAccess: "專案對話可依目前權限模式直接讀寫次要資料夾，無需另外核准外部路徑存取。",
     sharedPrimaryFolder: "{{name}} 的主要資料夾",
     independentFolderOwner: "{{name}} 的主要資料夾，仍是獨立專案",
-    secondaryFolderIndependentOwner: "{{name}} 仍擁有此資料夾中的對話，因此不能作為次要資料夾加入。請將它設為本專案的主要資料夾，或改用其他資料夾。",
+    secondaryFolderIndependentOwner: "{{name}} 仍擁有此資料夾中的對話，因此不能加入其他專案。請讓它留在自己的專案中，或改用其他資料夾。",
     secondaryFolderNeedsPrimaryOwner: "{{name}} 已將此資料夾作為次要資料夾使用，其中的對話歸它所有。請先在該專案中將它設為主要資料夾，或改用其他資料夾。",
     sharedRootStillOwnsChats: "{{name}} 也在使用此資料夾，其中的對話仍歸本專案所有。請先從該專案中移除它。",
     sharedSecondaryFolder: "同時也是 {{names}} 的次要資料夾",

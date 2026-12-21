@@ -150,11 +150,16 @@ Adding a folder that still owns chats, memory, or scheduled work without a store
 owner — its own standalone project, or only another project's additional folder —
 is refused with `details.reason = "INDEPENDENT_OWNER"` or
 `"SECONDARY_WITHOUT_OWNER"` and `details.ownerName`, because that project keeps
-what it owns and the folder has to become a primary folder first. Detaching a
-root another project still registers returns `details.reason =
-"SHARED_ROOT_IN_USE"` and that project's name. Group ownership, membership, and
-deletion compare one identity key: the normalized stored spelling, with case
-left to `canonicalize`, so two spellings of one folder never become two owners.
+what it owns and the folder has to become a primary folder first. Another group
+cannot make a standalone project's folder its primary folder
+(`INDEPENDENT_OWNER`) either; creating a group or upgrading that project itself
+still merges it. A folder without a primary owner that several groups register
+accepts neither a primary claim nor another registration until one of them
+promotes it. Detaching a root another project still registers returns
+`details.reason = "SHARED_ROOT_IN_USE"` and that project's name. Group ownership,
+membership, and deletion compare one identity key: the normalized stored
+spelling, with case left to `canonicalize`, so two spellings of one folder never
+become two owners.
 
 Desktop compares registered roots after normalizing separators, trailing
 slashes and Windows extended drive and UNC prefixes. Preserve drive roots,

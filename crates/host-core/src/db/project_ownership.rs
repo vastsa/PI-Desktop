@@ -25,39 +25,71 @@ pub(crate) struct ProjectFolderOwnerConflict {
 impl Database {
     /// Refuses a primary claim on a folder another project owns or depends on.
     ///
-    /// A stored group's primary root stays exclusive. A folder that is only
-    /// another group's additional root has no stored primary owner, yet making it
-    /// primary would move its chats out of that project and let this project's
-    /// deletion take them along, so it is refused with `SECONDARY_WITHOUT_OWNER`
-    /// until it owns nothing.
+    /// A stored group's primary root stays exclusive, and a standalone project
+    /// owns its folder the same way: creating a group (`group_id` is `None`) and
+    /// upgrading a standalone project into a group are the explicit merge paths
+    /// that may absorb one. Editing another existing group may claim a standalone
+    /// folder only while it owns nothing, or while the edit is a relocation
+    /// repair, where the relocation validates the replacement path itself. A
+    /// folder that is only other groups' additional root has no stored primary
+    /// owner, yet making it primary would move its chats out of the project that
+    /// uses it or leave it with two members and no owner, so it is refused with
+    /// `SECONDARY_WITHOUT_OWNER` while it owns data unless the current group
+    /// already registers it.
     pub(super) fn ensure_primary_available(
         &self,
         path: &str,
         group_id: Option<&str>,
+        relocating: bool,
     ) -> Result<()> {
-        if let Some(owner) = self.primary_group_for_path(path)? {
-            if !owner.legacy && Some(owner.id.as_str()) != group_id {
+        let groups = self.list_project_groups()?;
+        let current_is_legacy = group_id
+            .and_then(|id| groups.iter().find(|group| group.id == id))
+            .is_some_and(|group| group.legacy);
+        if let Some(owner) = Self::primary_owner(&groups, path)? {
+            if Some(owner.id.as_str()) == group_id {
+                return Ok(());
+            }
+            if !owner.legacy {
                 return Err(ProjectPrimaryConflict {
-                    owner_name: owner.name,
+                    owner_name: owner.name.clone(),
                     path: path.to_string(),
                 }
                 .into());
             }
-            return Ok(());
+            if group_id.is_none() || current_is_legacy || relocating {
+                return Ok(());
+            }
+            if !super::project_path_migration::project_path_owns_data(&self.conn, path)? {
+                return Ok(());
+            }
+            return Err(ProjectFolderOwnerConflict {
+                owner_name: owner.name.clone(),
+                path: path.to_string(),
+                reason: "INDEPENDENT_OWNER",
+            }
+            .into());
         }
-        let groups = self.list_project_groups()?;
-        let Some(member) = Self::primary_or_unique_member_group(&groups, path)? else {
+        let key = project_path_key(path);
+        let members: Vec<&ProjectGroupRecord> = groups
+            .iter()
+            .filter(|group| {
+                group
+                    .roots
+                    .iter()
+                    .any(|root| project_path_key(&root.path) == key)
+            })
+            .collect();
+        let Some(member) = members.first() else {
             return Ok(());
         };
-        if member.legacy || Some(member.id.as_str()) == group_id {
+        // Promoting a root the current group already registers is its own edit.
+        if group_id.is_some_and(|id| members.iter().any(|member| member.id == id)) {
             return Ok(());
         }
         if !super::project_path_migration::project_path_owns_data(&self.conn, path)? {
             return Ok(());
         }
-        // The folder is another project's additional root, not its primary: the
-        // remedy is to promote it there first, so the refusal carries the reason
-        // whose message names that step instead of a primary-folder swap.
         Err(ProjectFolderOwnerConflict {
             owner_name: member.name.clone(),
             path: path.to_string(),
@@ -134,7 +166,7 @@ impl Database {
 
     /// The conflict that stops `path` becoming another project's additional
     /// folder, or `None` when sharing it moves nothing: an empty folder, or a
-    /// folder whose stored primary owner keeps it.
+    /// folder a stored group holds as its primary root.
     pub(super) fn folder_owner_conflict(
         &self,
         groups: &[ProjectGroupRecord],
@@ -144,13 +176,34 @@ impl Database {
         if !super::project_path_migration::project_path_owns_data(&self.conn, path)? {
             return Ok(None);
         }
-        let Some(owner) = Self::primary_or_unique_member_group(groups, path)? else {
+        let key = project_path_key(path);
+        let mut owner: Option<&ProjectGroupRecord> = None;
+        for group in groups {
+            if !group
+                .roots
+                .iter()
+                .any(|root| project_path_key(&root.path) == key)
+            {
+                continue;
+            }
+            // A stored group that holds the folder as its primary root keeps the
+            // chats there, so sharing it moves nothing.
+            if !group.legacy && project_path_key(&group.primary_path) == key {
+                return Ok(None);
+            }
+            // A standalone project keeps its folder's chats with that project.
+            // It is named ahead of every group that borrows the folder as an
+            // additional root, including a folder with several such members and
+            // no primary owner.
+            if owner.is_none() || group.legacy {
+                owner = Some(group);
+            }
+        }
+        let Some(owner) = owner else {
             return Ok(None);
         };
         let reason = if owner.legacy {
             "INDEPENDENT_OWNER"
-        } else if project_path_key(&owner.primary_path) == project_path_key(path) {
-            return Ok(None);
         } else {
             "SECONDARY_WITHOUT_OWNER"
         };

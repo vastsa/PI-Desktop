@@ -78,16 +78,23 @@ stored owner is refused in every other entry point:
 - claiming it as a primary root while another project uses it as an additional
   root (`SECONDARY_WITHOUT_OWNER`), because that project's deletion would then
   take the chats along;
+- claiming a standalone project's folder as another existing group's primary
+  root (`INDEPENDENT_OWNER`), because that folder is the project's primary root
+  and the edit would move its chats into the group; creating a group or
+  upgrading that project itself is the merge path that may absorb it;
 - detaching it from the project that owns it, or demoting it from the primary
   root, while another project still registers it (`SHARED_ROOT_IN_USE`), because
   the borrower would inherit chats it does not own or the folder would end up
   with two members and no owner.
 
-An empty folder owns nothing and can still be shared. Creating a group from
-several standalone projects, and upgrading a standalone project into a group,
-remain the explicit merge path and still absorb the selected project's chats;
-both still refuse a folder that is only another group's additional root
-(`SECONDARY_WITHOUT_OWNER`).
+An empty folder owns nothing and can still be shared or claimed. Creating a
+group from several standalone projects, and upgrading a standalone project into
+a group, remain the explicit merge path and still absorb the selected project's
+chats; both still refuse a folder that is only another group's additional root
+(`SECONDARY_WITHOUT_OWNER`). A folder several groups use as an additional root
+without a primary owner is refused the same way while it owns data: no other
+group can claim it as primary or register it again, while a group that already
+registers it may still promote it to primary.
 
 Deleting the primary owner deletes its own chats, memory, and project record.
 The shared folder stays with every group that registers it and resolves its

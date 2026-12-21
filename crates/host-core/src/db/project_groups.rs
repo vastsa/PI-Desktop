@@ -258,7 +258,7 @@ impl Database {
         Ok(Self::primary_owner(&self.list_project_groups()?, &canonical)?.cloned())
     }
 
-    fn primary_owner<'a>(
+    pub(super) fn primary_owner<'a>(
         groups: &'a [ProjectGroupRecord],
         path: &str,
     ) -> Result<Option<&'a ProjectGroupRecord>> {
@@ -345,7 +345,7 @@ impl Database {
             .first()
             .ok_or_else(|| anyhow!("project group requires at least one folder"))?;
         let transaction = self.conn.unchecked_transaction()?;
-        self.ensure_primary_available(primary, None)?;
+        self.ensure_primary_available(primary, None, false)?;
         let groups = self.list_project_groups()?;
         self.ensure_new_group_shares_only_owned_folders(&groups, &canonical_paths)?;
 
@@ -461,7 +461,6 @@ impl Database {
             }
             None => return Err(anyhow!("the primary folder cannot be removed")),
         };
-        self.ensure_primary_available(&primary, Some(&current.id))?;
         let groups = self.list_project_groups()?;
         let other_roots: std::collections::HashSet<String> = groups
             .iter()
@@ -476,6 +475,14 @@ impl Database {
                 .into_iter()
                 .filter(|path| project_path_key(path) != primary_key),
         );
+        let current_primary_key = project_path_key(&current_primary);
+        // A sole-root swap onto a folder that no longer exists on disk is a
+        // relocation repair; the relocation validates the replacement path.
+        let repairing = ordered.len() == 1
+            && current.roots.len() == 1
+            && primary_key != current_primary_key
+            && !Path::new(&current_primary).is_dir();
+        self.ensure_primary_available(&primary, Some(&current.id), repairing)?;
         self.ensure_added_roots_keep_their_owner(&current, &groups, &ordered, &primary)?;
 
         let removed = current
@@ -492,7 +499,6 @@ impl Database {
         // An edit that leaves one root is an explicit relocation only when the
         // project being replaced no longer exists on disk; replacing a folder
         // that still exists keeps the detach semantics below (#2469).
-        let current_primary_key = project_path_key(&current_primary);
         let relocation_source = if ordered.len() != 1 {
             None
         } else if current.roots.len() == 1 {
@@ -710,7 +716,7 @@ impl Database {
         }
         // The primary moves to the first remaining root when it is removed.
         let primary = if current.primary_path == removed {
-            self.ensure_primary_available(&remaining[0], Some(&current.id))?;
+            self.ensure_primary_available(&remaining[0], Some(&current.id), false)?;
             remaining[0].clone()
         } else {
             current.primary_path.clone()

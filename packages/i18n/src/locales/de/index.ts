@@ -2428,7 +2428,7 @@ sklm: {
     "secondaryFolderAccess": "Projektsitzungen können in zusätzlichen Ordnern mit ihrem normalen Berechtigungsmodus direkt lesen und schreiben. Eine separate Freigabe für externe Ordner entfällt.",
     "sharedPrimaryFolder": "Primärer Ordner von {{name}}",
     "independentFolderOwner": "Primärer Ordner von {{name}}, weiterhin ein eigenes Projekt",
-    "secondaryFolderIndependentOwner": "{{name}} besitzt weiterhin die Chats in diesem Ordner, daher kann er nicht als zusätzlicher Ordner hinzugefügt werden. Mach ihn zum primären Ordner dieses Projekts oder wähle einen anderen Ordner.",
+    "secondaryFolderIndependentOwner": "{{name}} besitzt weiterhin die Chats in diesem Ordner, daher kann er keinem anderen Projekt beitreten. Behalte ihn in seinem eigenen Projekt oder wähle einen anderen Ordner.",
     "secondaryFolderNeedsPrimaryOwner": "{{name}} verwendet diesen Ordner als zusätzlichen Ordner, daher bleiben seine Chats dort. Leg ihn zuerst in dessen Projekt als primären Ordner fest oder wähle einen anderen Ordner.",
     "sharedRootStillOwnsChats": "{{name}} verwendet diesen Ordner ebenfalls, und seine Chats gehören weiterhin hierher. Entferne ihn zuerst aus dessen Projekt.",
     "sharedSecondaryFolder": "Auch als zusätzlicher Ordner von {{names}} verwendet",

@@ -338,9 +338,10 @@ type ToolBudgetHealth = {
   claim held by another group returns 1008 / `CONFLICT` with `data.ownerName`.
   This applies to creating, editing, and promotion during a single-root delete.
   A folder that is still its own standalone project and owns chats, memory, or
-  scheduled work cannot become an additional root of an existing group: the save
-  returns 1008 / `CONFLICT` with `data.reason = "INDEPENDENT_OWNER"` and
-  `data.ownerName`, because that project keeps what it owns. A folder that is only
+  scheduled work cannot become an additional root of an existing group, and
+  another existing group cannot make it its primary root: both return 1008 /
+  `CONFLICT` with `data.reason = "INDEPENDENT_OWNER"` and `data.ownerName`,
+  because that project keeps what it owns. A folder that is only
   another group's additional root and owns chats, memory, or scheduled work is
   refused the same way with `data.reason = "SECONDARY_WITHOUT_OWNER"`, because
   registering it again would leave it without an owner; it must become a primary
@@ -351,11 +352,14 @@ type ToolBudgetHealth = {
   additional root with `data.reason = "SECONDARY_WITHOUT_OWNER"`.
   Claiming a folder another project uses as an additional root returns
   `data.reason = "SECONDARY_WITHOUT_OWNER"` and `data.ownerName` while that
-  folder owns data, and detaching that folder from the owner, or demoting it from
-  the primary root, returns `data.reason = "SHARED_ROOT_IN_USE"` until the other
-  project drops it. An empty
-  folder can still be shared, and creating a group from several folders and
-  upgrading a standalone project into a group remain the explicit merge path.
+  folder owns data; the same refusal covers a folder several groups use as an
+  additional root without a primary owner, while a group that already registers
+  it may still promote it to primary. Detaching that folder from the owner, or
+  demoting it from the primary root, returns `data.reason = "SHARED_ROOT_IN_USE"`
+  until the other project drops it. An empty
+  folder can still be shared or claimed, and creating a group from several
+  folders and upgrading a standalone project into a group remain the explicit
+  merge path.
   Detached roots keep their sessions. Unused detached paths are suppressed
   as legacy projections. When the old root no longer exists on disk, replacing
   the only root of a legacy or stored single-root group instead relocates its

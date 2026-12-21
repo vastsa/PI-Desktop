@@ -2427,7 +2427,7 @@ sklm: {
     "secondaryFolderAccess": "Las sesiones del proyecto pueden leer y escribir en las carpetas adicionales con su modo de permisos habitual, sin pedir acceso externo por separado.",
     "sharedPrimaryFolder": "Carpeta principal de {{name}}",
     "independentFolderOwner": "Carpeta principal de {{name}}, todavía un proyecto aparte",
-    "secondaryFolderIndependentOwner": "{{name}} sigue siendo el proyecto de esta carpeta, así que no puede añadirse como carpeta adicional. Conviértela en la carpeta principal de este proyecto o elige otra carpeta.",
+    "secondaryFolderIndependentOwner": "{{name}} sigue siendo dueño de las conversaciones de esta carpeta, así que no puede unirse a otro proyecto. Déjala en su propio proyecto o elige otra carpeta.",
     "secondaryFolderNeedsPrimaryOwner": "{{name}} usa esta carpeta como carpeta adicional, así que sus conversaciones se quedan allí. Conviértela primero en la carpeta principal de ese proyecto o elige otra carpeta.",
     "sharedRootStillOwnsChats": "{{name}} también usa esta carpeta y sus conversaciones siguen siendo de aquí. Quítala primero de ese proyecto.",
     "sharedSecondaryFolder": "También se usa como carpeta adicional en {{names}}",

@@ -787,3 +787,187 @@ async fn upgrading_a_standalone_project_refuses_an_owned_additional_folder_but_m
         .unwrap();
     assert_eq!(context["context"]["groupId"], json!(group_id));
 }
+
+#[tokio::test]
+async fn editing_a_group_cannot_claim_an_owned_standalone_folder_as_its_primary() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["group", "solo"]);
+    let [group_folder, solo] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    call(
+        "project.group.create",
+        json!({ "name": "Group", "folders": [group_folder] }),
+    )
+    .await
+    .unwrap();
+    call("projects.create", json!({ "path": solo }))
+        .await
+        .unwrap();
+    let standalone_session = {
+        let app = state.lock().await;
+        session_at(&app.db, solo)
+    };
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    let group_id = groups["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["primaryPath"] == json!(group_folder))
+        .map(|group| group["id"].as_str().unwrap().to_string())
+        .expect("the stored group exists");
+
+    // A standalone project's folder is its primary root: another group cannot
+    // take it over and move its chats into that group.
+    let conflict = call(
+        "project.group.update",
+        json!({ "groupId": group_id, "name": "Group", "folders": [group_folder, solo], "primary": solo }),
+    )
+    .await
+    .unwrap_err();
+    let details = conflict.data.unwrap();
+    assert_eq!(details["reason"], "INDEPENDENT_OWNER");
+    assert_eq!(details["ownerName"], "solo");
+
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    let listed = groups["groups"].as_array().unwrap();
+    let stored = listed
+        .iter()
+        .find(|group| group["id"] == json!(group_id))
+        .expect("the refused edit changed nothing");
+    assert_eq!(stored["primaryPath"], json!(group_folder));
+    assert_eq!(stored["roots"].as_array().unwrap().len(), 1);
+    let standalone = listed
+        .iter()
+        .find(|group| group["primaryPath"] == json!(solo))
+        .expect("the standalone project keeps its folder");
+    assert_eq!(standalone["legacy"], true);
+    let sessions = call("session.list", json!({})).await.unwrap();
+    assert!(session_ids(&sessions).contains(&standalone_session));
+    let context = call("project.group.context", json!({ "path": solo }))
+        .await
+        .unwrap();
+    assert!(context["context"].is_null());
+}
+
+#[tokio::test]
+async fn an_empty_standalone_folder_can_still_become_a_groups_primary() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["group", "empty"]);
+    let [group_folder, empty] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    call(
+        "project.group.create",
+        json!({ "name": "Group", "folders": [group_folder] }),
+    )
+    .await
+    .unwrap();
+    call("projects.create", json!({ "path": empty }))
+        .await
+        .unwrap();
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    let group_id = groups["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["primaryPath"] == json!(group_folder))
+        .map(|group| group["id"].as_str().unwrap().to_string())
+        .unwrap();
+
+    // A folder that owns nothing moves nothing: it can be claimed the same way
+    // it can be shared as an additional folder.
+    let updated = call(
+        "project.group.update",
+        json!({ "groupId": group_id, "name": "Group", "folders": [group_folder, empty], "primary": empty }),
+    )
+    .await
+    .expect("an empty standalone folder can become the group's primary");
+    assert_eq!(updated["group"]["primaryPath"], json!(empty));
+}
+
+#[tokio::test]
+async fn an_ownerless_shared_folder_with_data_refuses_a_claim_and_another_borrower() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["a", "b", "c", "shared"]);
+    let [a, b, c, shared] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    // Two projects register the empty folder as their additional root.
+    let first = call(
+        "project.group.create",
+        json!({ "name": "A", "folders": [a, shared] }),
+    )
+    .await
+    .unwrap();
+    call(
+        "project.group.create",
+        json!({ "name": "B", "folders": [b, shared] }),
+    )
+    .await
+    .unwrap();
+    {
+        let app = state.lock().await;
+        session_at(&app.db, shared);
+    }
+    let first_id = first["group"]["id"].as_str().unwrap().to_string();
+
+    // Now that it owns a chat without a primary owner, a third project can
+    // neither claim it as its primary nor register it as an additional root.
+    let claimed = call(
+        "project.group.create",
+        json!({ "name": "Third", "folders": [shared] }),
+    )
+    .await
+    .unwrap_err();
+    let details = claimed.data.unwrap();
+    assert_eq!(details["reason"], "SECONDARY_WITHOUT_OWNER");
+    assert!(
+        ["A", "B"].contains(&details["ownerName"].as_str().unwrap_or_default()),
+        "the refusal names one of the groups that use the folder: {details}"
+    );
+    let third = call(
+        "project.group.create",
+        json!({ "name": "Third", "folders": [c] }),
+    )
+    .await
+    .unwrap();
+    let third_id = third["group"]["id"].as_str().unwrap().to_string();
+    let borrowed = call(
+        "project.group.update",
+        json!({ "groupId": third_id, "name": "Third", "folders": [c, shared] }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(borrowed.data.unwrap()["reason"], "SECONDARY_WITHOUT_OWNER");
+
+    // A group that already registers the folder may still promote it to primary.
+    call(
+        "project.group.update",
+        json!({ "groupId": first_id, "name": "A", "folders": [a, shared], "primary": shared }),
+    )
+    .await
+    .expect("a member promotes the folder it already registers");
+    let context = call("project.group.context", json!({ "path": shared }))
+        .await
+        .unwrap();
+    assert_eq!(context["context"]["groupId"], json!(first_id));
+}

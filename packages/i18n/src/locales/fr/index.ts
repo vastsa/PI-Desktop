@@ -2428,7 +2428,7 @@ sklm: {
     "secondaryFolderAccess": "Les sessions du projet peuvent lire et écrire directement dans les dossiers supplémentaires avec leur mode d’autorisation habituel, sans demande d’accès externe distincte.",
     "sharedPrimaryFolder": "Dossier principal de {{name}}",
     "independentFolderOwner": "Dossier principal de {{name}}, toujours un projet séparé",
-    "secondaryFolderIndependentOwner": "{{name}} conserve les conversations de ce dossier : il ne peut donc pas être ajouté comme dossier supplémentaire. Faites-en le dossier principal de ce projet ou choisissez un autre dossier.",
+    "secondaryFolderIndependentOwner": "{{name}} conserve les conversations de ce dossier : il ne peut donc pas rejoindre un autre projet. Gardez-le dans son propre projet ou choisissez un autre dossier.",
     "secondaryFolderNeedsPrimaryOwner": "{{name}} utilise ce dossier comme dossier supplémentaire : ses conversations y restent. Faites-en d’abord le dossier principal dans son projet, ou choisissez un autre dossier.",
     "sharedRootStillOwnsChats": "{{name}} utilise aussi ce dossier, et ses conversations restent ici. Retirez-le d’abord de son projet.",
     "sharedSecondaryFolder": "Également utilisé comme dossier supplémentaire par {{names}}",
