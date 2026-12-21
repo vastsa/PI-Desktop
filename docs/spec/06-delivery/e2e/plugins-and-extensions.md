@@ -482,7 +482,10 @@ window; opening a normal panel afterward must still work.
   toast until the limit is reached or a reload fails. Other exit codes retain
   the service-only supervision and toast behavior. Explicit unload/disable or
   shutdown cancels pending timers, rejects an in-flight reload, and kills any
-  child created after cancellation.
+  child created after cancellation. Disable and immediately re-enable while a
+  recovery is still completing async work: the newer instance, its host, and
+  its registered tools remain intact; the stale recovery never publishes its
+  MCP tools or clears the new generation's contributions.
 - **Specs linked**: `07-plugins/05-plugin-lifecycle.md`,
   `07-plugins/12-plugin-ipc-and-host-services.md`, `07-plugins/03-plugin-api.md`,
   ADR 0040

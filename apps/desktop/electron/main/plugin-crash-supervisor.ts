@@ -1,5 +1,33 @@
 import { existsSync } from "node:fs";
 
+/** Convert Electron's signed Windows status into the process's unsigned code. */
+export function childExitUnsigned(code: number): number {
+  if (!Number.isFinite(code)) return code;
+  return code < 0 ? code + 0x1_0000_0000 : code;
+}
+
+/** Hex form for Windows hard-fault codes, when the status is in that range. */
+export function childExitHex(code: number): string | undefined {
+  const unsigned = childExitUnsigned(code);
+  if (!Number.isFinite(unsigned) || unsigned < 0x8000_0000 || unsigned > 0xffff_ffff) {
+    return undefined;
+  }
+  return `0x${unsigned.toString(16).toUpperCase()}`;
+}
+
+/**
+ * `exit code N`, plus the unsigned hex form in the range a Windows process
+ * reports for a hard fault. Electron hands `code` through as a signed int, so
+ * `-1073741819` is the same value as `0xC0000005`; printing both keeps the
+ * number usable without interpreting what it means.
+ */
+export function childExitLabel(code: number): string {
+  if (!Number.isFinite(code)) return "exit code unknown";
+  const unsigned = childExitUnsigned(code);
+  const hex = childExitHex(code);
+  return `exit code ${unsigned}${hex ? ` (${hex})` : ""}`;
+}
+
 /** Exit status a host uses when its parent stopped answering pings (EX_TEMPFAIL). */
 export const PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE = 75;
 /** Restart backoff: 1s, 2s, 4s … so a crash loop cannot busy-spin the app. */

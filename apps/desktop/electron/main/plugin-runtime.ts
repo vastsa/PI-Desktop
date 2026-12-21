@@ -18,10 +18,15 @@ import type { LoadedSkillDocument } from "./skill-document";
 import { assertLocalPluginRoot, pluginFsReadOptions, readRemotePluginFiles, type PluginRemoteFilesRead } from "./plugin-remote-files";
 import { walkWorkspaceGlob } from "./plugin-fs-glob";
 import {
+  childExitHex,
+  childExitLabel,
+  childExitUnsigned,
   PluginCrashSupervisor,
   PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE,
 } from "./plugin-crash-supervisor";
 export { PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE };
+import { readDeclaredAccess, widenedFsScope } from "./plugin-dev-approval";
+export { widenedFsScope, readDevPluginDeclaration } from "./plugin-dev-approval";
 import { getModuleDirectory } from "./module-path";
 import { artifactChannels, invokeArtifact, type ArtifactDependencies } from "./services/plugin-session-artifacts";
 import {
@@ -832,33 +837,6 @@ const MAX_MCP_SERVERS_PER_PLUGIN = 8;
 const MAX_SERVICES_PER_PLUGIN = 4;
 /** A resident service starts inside the hook budget or is marked failed. */
 const SERVICE_START_TIMEOUT_MS = PLUGIN_HOOK_TIMEOUT_MS;
-/** Convert Electron's signed Windows status into the process's unsigned code. */
-function childExitUnsigned(code: number): number {
-  if (!Number.isFinite(code)) return code;
-  return code < 0 ? code + 0x1_0000_0000 : code;
-}
-
-/** Hex form for Windows hard-fault codes, when the status is in that range. */
-function childExitHex(code: number): string | undefined {
-  const unsigned = childExitUnsigned(code);
-  if (!Number.isFinite(unsigned) || unsigned < 0x8000_0000 || unsigned > 0xffff_ffff) {
-    return undefined;
-  }
-  return `0x${unsigned.toString(16).toUpperCase()}`;
-}
-
-/**
- * `exit code N`, plus the unsigned hex form in the range a Windows process
- * reports for a hard fault. Electron hands `code` through as a signed int, so
- * `-1073741819` is the same value as `0xC0000005`; printing both keeps the
- * number usable without interpreting what it means.
- */
-function childExitLabel(code: number): string {
-  if (!Number.isFinite(code)) return "exit code unknown";
-  const unsigned = childExitUnsigned(code);
-  const hex = childExitHex(code);
-  return `exit code ${unsigned}${hex ? ` (${hex})` : ""}`;
-}
 
 /** Bus payloads are messages, not file transfers. */
 const MAX_BUS_PAYLOAD_BYTES = 64 * 1024;
@@ -922,6 +900,8 @@ type LoadedPlugin = {
   /** Memory-only grants created by a real panel drop gesture. */
   dropGrants: Map<string, { fullPath: string; requestPath: string }>;
   child?: PluginProcessHandle;
+  /** MCP clients created for this generation, closed only with their owner. */
+  mcpClients: McpServerClient[];
   pending: Map<string, PendingCall>;
   nextCallId: number;
   disposing: boolean;
@@ -1275,79 +1255,6 @@ function busSubscribeAllowed(declared: string[] | undefined, pattern: string): b
   return isValidBusTopic(pattern) && busTopicAllowed(declared, pattern);
 }
 
-/**
- * Permissions and file scope a plugin directory currently declares, with legacy
- * fs names already folded in so a hot reload compares like with like. Throws on
- * a manifest that is missing or unparseable, which is what a reload wants:
- * nothing is granted against a manifest nobody can read.
- */
-function readDeclaredAccess(pluginPath: string): {
-  permissions: string[];
-  fs: PluginFsPolicy;
-} {
-  const manifestPath = join(pluginPath, "manifest.json");
-  if (!existsSync(manifestPath)) {
-    throw new Error("PLUGIN_INVALID: manifest.json missing");
-  }
-  const raw = JSON.parse(readFileSync(manifestPath, "utf8")) as {
-    permissions?: unknown;
-    fs?: unknown;
-  };
-  const declared = Array.isArray(raw.permissions)
-    ? raw.permissions.filter((entry): entry is string => typeof entry === "string")
-    : [];
-  const access = resolveFsAccess({ permissions: declared, fs: raw.fs });
-  return { permissions: access.permissions, fs: access.policy };
-}
-
-/**
- * Scope a reload adds beyond what was approved. Patterns are compared as
- * written: narrowing a scope is always fine, and a widened one has to go back
- * through review rather than being reasoned about, because deciding whether one
- * glob covers another is not something to guess at behind the gateway.
- */
-export function widenedFsScope(ceiling: PluginFsPolicy, next: PluginFsPolicy): string[] {
-  const added: string[] = [];
-  for (const mode of ["read", "write", "delete"] as const) {
-    const before = ceiling[mode];
-    const after = next[mode];
-    if (!after) continue;
-    if (!before) {
-      added.push(`fs.${mode}`);
-      continue;
-    }
-    if (after.root !== before.root) added.push(`fs.${mode}.root=${after.root}`);
-    if (after.own && !before.own) added.push(`fs.${mode}.own`);
-    for (const pattern of after.scope) {
-      if (!before.scope.includes(pattern)) added.push(`fs.${mode}.scope=${pattern}`);
-    }
-  }
-  return added;
-}
-
-/**
- * Manifest and folded access a development plugin directory declares right now,
- * for the permission review that has to happen before it is loaded. The same
- * read a reload performs, plus the identity the review UI needs to name it
- * before its first load.
- */
-export function readDevPluginDeclaration(pluginPath: string): {
-  manifest: PluginManifest;
-  permissions: string[];
-  fs: PluginFsPolicy;
-} {
-  const manifestPath = join(pluginPath, "manifest.json");
-  if (!existsSync(manifestPath)) {
-    throw new Error("PLUGIN_INVALID: manifest.json missing");
-  }
-  const raw = JSON.parse(readFileSync(manifestPath, "utf8")) as unknown;
-  const validated = validateManifest(raw);
-  if (!validated.ok || !validated.manifest) {
-    throw new Error(`PLUGIN_INVALID: ${validated.error}`);
-  }
-  const access = readDeclaredAccess(pluginPath);
-  return { manifest: validated.manifest, permissions: access.permissions, fs: access.fs };
-}
 
 /**
  * `realpath` with the input as its own fallback, for a path that may not exist
@@ -2231,11 +2138,16 @@ export class PluginRuntime {
       throw new Error(`PLUGIN_INVALID: ${validated.error}`);
     }
     const manifest = validated.manifest;
+    const startEpoch = this.loadEpoch(manifest.id);
     const expectedLoadEpoch = options.expectedLoadEpoch;
     const preserveSupervision = expectedLoadEpoch !== undefined;
+    let activeEpoch = expectedLoadEpoch;
+    let published: LoadedPlugin | undefined;
     const loadCancelled = () =>
       this.disposed ||
-      (expectedLoadEpoch !== undefined && this.loadEpoch(manifest.id) !== expectedLoadEpoch);
+      (activeEpoch !== undefined && this.loadEpoch(manifest.id) !== activeEpoch) ||
+      (published !== undefined &&
+        (published.disposing || this.loaded.get(manifest.id) !== published));
     const assertLoadActive = () => {
       if (this.disposed) {
         throw apiError(
@@ -2243,7 +2155,7 @@ export class PluginRuntime {
           "Plugin load cancelled: application is shutting down",
         );
       }
-      if (expectedLoadEpoch !== undefined && this.loadEpoch(manifest.id) !== expectedLoadEpoch) {
+      if (loadCancelled()) {
         throw apiError("PLUGIN_UNLOADED", "Plugin load cancelled: plugin was unloaded");
       }
     };
@@ -2254,6 +2166,7 @@ export class PluginRuntime {
       preserveSupervision,
       preserveDevState: this.devPlugins.has(manifest.id),
     });
+    if (activeEpoch === undefined) activeEpoch = startEpoch + 1;
     assertLoadActive();
 
     const mainPath = resolveInsidePlugin(pluginPath, manifest.main);
@@ -2354,12 +2267,20 @@ export class PluginRuntime {
       deletes: [],
       dropGrants: new Map(),
       child,
+      mcpClients: [],
       pending: new Map(),
       nextCallId: 1,
       disposing: false,
       ready: false,
     };
+    published = loaded;
     this.loaded.set(manifest.id, loaded);
+    const abandonLoad = (instance: LoadedPlugin) =>
+      this.unload(manifest.id, {
+        preserveSupervision,
+        preserveDevState: this.devPlugins.has(manifest.id),
+        instance,
+      });
 
     child.onMessage((message) => this.handleChildMessage(loaded, message));
     child.onExit((code) => this.handleChildExit(loaded, code));
@@ -2388,7 +2309,7 @@ export class PluginRuntime {
       );
       assertLoadActive();
     } catch (error) {
-      await this.unload(manifest.id, { preserveSupervision });
+      await abandonLoad(loaded);
       if (!loadCancelled()) {
         this.services.audit?.({
           pluginId: manifest.id,
@@ -2404,14 +2325,14 @@ export class PluginRuntime {
     this.registerSkills(loaded);
     this.registerAgentExtensions(loaded);
     this.registerThemes(loaded);
-    await this.registerMcpServers(loaded);
+    await this.registerMcpServers(loaded, loadCancelled);
     if (loadCancelled()) {
-      await this.unload(manifest.id, { preserveSupervision });
+      await abandonLoad(loaded);
       throw apiError("PLUGIN_UNLOADED", "Plugin load cancelled during registration");
     }
     await this.startServices(loaded);
     if (loadCancelled()) {
-      await this.unload(manifest.id, { preserveSupervision });
+      await abandonLoad(loaded);
       throw apiError("PLUGIN_UNLOADED", "Plugin load cancelled during startup");
     }
     // Shortcut commands must already have been registered by the child's onLoad.
@@ -2435,19 +2356,22 @@ export class PluginRuntime {
   /** Deregister contributions, run `onUnload` in the child, then stop it. */
   async unload(
     pluginId: string,
-    options: { preserveSupervision?: boolean; preserveDevState?: boolean } = {},
+    options: { preserveSupervision?: boolean; preserveDevState?: boolean; instance?: LoadedPlugin } = {},
   ): Promise<void> {
-    if (!options.preserveSupervision) {
+    const instance = options.instance;
+    const explicit = instance === undefined;
+    const loaded = instance ?? this.loaded.get(pluginId);
+    const ownsSlot = loaded !== undefined && this.loaded.get(pluginId) === loaded;
+    if (!options.preserveSupervision && (explicit || ownsSlot)) {
       // Explicit unload wins over supervision, including an in-flight reload.
       this.loadEpochs.set(pluginId, this.loadEpoch(pluginId) + 1);
       this.crashSupervisor.cancel(pluginId);
       this.desktopConsent.revoke(pluginId);
     }
-    const loaded = this.loaded.get(pluginId);
     if (loaded) {
       loaded.disposing = true;
       this.toolInvocations.cancelOwner(loaded, "Plugin unloaded");
-      await this.stopServices(loaded);
+      if (ownsSlot) await this.stopServices(loaded);
     }
     if (loaded?.child) {
       loaded.disposing = true;
@@ -2466,6 +2390,18 @@ export class PluginRuntime {
       } catch {
         // Already gone.
       }
+    }
+    if (loaded && this.loaded.get(pluginId) !== loaded) {
+      // A stale load may only tear down its own host and MCP clients; the
+      // slot now belongs to a newer generation (or was already cleaned).
+      for (const client of loaded.mcpClients) {
+        try {
+          client.close();
+        } catch {
+          // Teardown is best effort.
+        }
+      }
+      return;
     }
     this.clearContributions(pluginId);
     this.loaded.delete(pluginId);
@@ -4201,7 +4137,11 @@ export class PluginRuntime {
    * A server that fails to answer is audited and contributes no tools; the
    * plugin still loads, and the next tool call retries the handshake.
    */
-  private async registerMcpServers(loaded: LoadedPlugin): Promise<void> {
+  private async registerMcpServers(
+    loaded: LoadedPlugin,
+    isCancelled: () => boolean = () =>
+      this.disposed || loaded.disposing || this.loaded.get(loaded.manifest.id) !== loaded,
+  ): Promise<void> {
     const declared = loaded.manifest.contributes?.mcpServers ?? [];
     if (!declared.length) return;
     const pluginId = loaded.manifest.id;
@@ -4213,8 +4153,24 @@ export class PluginRuntime {
       settings = {};
     }
 
+    if (isCancelled()) return;
+
     const clients: McpServerClient[] = [];
+    const closeClients = () => {
+      for (const client of clients) {
+        try {
+          client.close();
+        } catch {
+          // Teardown is best effort; a stale generation must leave nothing open.
+        }
+      }
+      clients.length = 0;
+    };
     for (const raw of declared) {
+      if (isCancelled()) {
+        closeClients();
+        return;
+      }
       if (clients.length >= MAX_MCP_SERVERS_PER_PLUGIN) {
         this.services.audit?.({
           pluginId,
@@ -4280,6 +4236,10 @@ export class PluginRuntime {
         // The client already audited the failure; leave the server toolless.
         continue;
       }
+      if (isCancelled()) {
+        closeClients();
+        return;
+      }
       for (const tool of tools) {
         const name = pluginMcpToolKey(server.id, tool.name);
         const fullName = pluginToolName(pluginId, name);
@@ -4300,7 +4260,13 @@ export class PluginRuntime {
         });
       }
     }
-    if (clients.length) this.mcpClients.set(pluginId, clients);
+    if (!clients.length) return;
+    if (isCancelled()) {
+      closeClients();
+      return;
+    }
+    loaded.mcpClients = clients;
+    this.mcpClients.set(pluginId, clients);
   }
 
   private skipMcpServer(
@@ -4359,7 +4325,10 @@ export class PluginRuntime {
       });
     }
     const restarts = this.crashSupervisor.attempts(pluginId);
+    const isActive = () =>
+      !this.disposed && !loaded.disposing && this.loaded.get(pluginId) === loaded;
     for (const service of this.declaredServices(loaded)) {
+      if (!isActive()) return;
       const label = service.label || service.id;
       this.setServiceState({
         pluginId,
@@ -4374,6 +4343,7 @@ export class PluginRuntime {
           { t: "call", method: "service.start", payload: { id: service.id } },
           SERVICE_START_TIMEOUT_MS,
         );
+        if (!isActive()) return;
         this.setServiceState({
           pluginId,
           serviceId: service.id,
@@ -4389,6 +4359,7 @@ export class PluginRuntime {
           ts: Date.now(),
         });
       } catch (error) {
+        if (!isActive()) return;
         this.setServiceState({
           pluginId,
           serviceId: service.id,
@@ -4409,13 +4380,14 @@ export class PluginRuntime {
       }
     }
     // Surviving the grace window means the backoff can start from zero again.
-    if (restarts > 0) this.crashSupervisor.markHealthy(pluginId);
+    if (restarts > 0 && isActive()) this.crashSupervisor.markHealthy(pluginId);
   }
 
   /** Ask the child to stop its services, then forget them: the plugin is going. */
   private async stopServices(loaded: LoadedPlugin): Promise<void> {
     const pluginId = loaded.manifest.id;
     for (const service of this.declaredServices(loaded)) {
+      if (this.loaded.get(pluginId) !== loaded) return;
       const key = serviceStateKey(pluginId, service.id);
       const current = this.serviceStates.get(key);
       if (!current) continue;
@@ -4430,6 +4402,7 @@ export class PluginRuntime {
           // The child is killed right after this; a stuck stop must not block.
         }
       }
+      if (this.loaded.get(pluginId) !== loaded) return;
       this.serviceStates.delete(key);
       this.services.onServiceChange?.({ ...current, state: "stopped", updatedAt: Date.now() });
       this.services.audit?.({

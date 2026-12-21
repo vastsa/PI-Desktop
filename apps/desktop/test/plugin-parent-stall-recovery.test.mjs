@@ -20,6 +20,7 @@ function writePlugin({
   permissions = [],
   contributes,
   fs,
+  net,
   main = "module.exports = {};",
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "pi-parent-stall-plugin-"));
@@ -34,6 +35,7 @@ function writePlugin({
       permissions,
       ...(contributes ? { contributes } : {}),
       ...(fs ? { fs } : {}),
+      ...(net ? { net } : {}),
     }),
     "utf8",
   );
@@ -64,6 +66,9 @@ function createFakeProcess() {
       kill() {
         state.killed += 1;
       },
+    },
+    emitMessage(message) {
+      onMessage(message);
     },
     emitExit(code) {
       state.exited = true;
@@ -348,4 +353,111 @@ test("supervised recovery refuses a development manifest that widened its scope"
   assert.deepEqual(runtime.devApproval("com.example.dev-widen")?.fs.read.scope, ["docs/**"]);
   assert.equal(toasts.length, 1);
   assert.match(toasts[0].message, /Plugin stopped unexpectedly/);
+});
+
+test("cancelling supervised recovery and re-enabling keeps the new instance and its tools", async (t) => {
+  let releaseFirstFetch;
+  let fetchCalls = 0;
+  const spawned = [];
+  const fetchImpl = (_url, options) => {
+    fetchCalls += 1;
+    const message = JSON.parse(String(options.body));
+    const respond = () => {
+      if (message.method === "notifications/initialized") {
+        return new Response(null, { status: 202 });
+      }
+      const result =
+        message.method === "initialize"
+          ? { protocolVersion: "2025-06-18", capabilities: {} }
+          : { tools: [{ name: "stale", inputSchema: { type: "object" } }] };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    if (fetchCalls === 1) {
+      return new Promise((resolve) => {
+        releaseFirstFetch = () => resolve(respond());
+      });
+    }
+    return Promise.resolve(respond());
+  };
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: async () => {
+      const child = createFakeProcess();
+      spawned.push(child);
+      return child.handle;
+    },
+    mcp: { fetchImpl },
+    audit: () => {},
+  });
+  t.after(async () => {
+    await runtime.disposeAll();
+  });
+
+  const id = "com.example.restore-race";
+  const permissions = ["agent.tool.register", "mcp.server.remote"];
+  const net = { domains: ["mcp.example.test"] };
+  const dir = writePlugin({ id, permissions, net });
+  await runtime.loadFromPath(dir);
+  const manifestPath = join(dir, "manifest.json");
+  const manifest = {
+    schemaVersion: 1,
+    id,
+    name: id,
+    version: "0.0.1",
+    main: "main.js",
+    permissions,
+    net,
+  };
+  writeFileSync(
+    manifestPath,
+    JSON.stringify({
+      ...manifest,
+      contributes: {
+        mcpServers: [{ id: "remote", transport: "http", url: "https://mcp.example.test/mcp" }],
+      },
+    }),
+    "utf8",
+  );
+
+  spawned[0].emitExit(PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE);
+  await waitFor(() => spawned.length === 2 && fetchCalls === 1);
+
+  // Disable while the recovered host is still registering its MCP server, then
+  // immediately enable a fresh generation from the same folder.
+  await runtime.unload(id);
+  writeFileSync(manifestPath, JSON.stringify(manifest), "utf8");
+  await runtime.loadFromPath(dir);
+  const fresh = runtime.listLoaded().find((plugin) => plugin.manifest.id === id);
+  assert.ok(fresh, "the manually re-enabled instance must be loaded");
+  assert.equal(spawned.length, 3);
+
+  spawned[2].emitMessage({
+    t: "call",
+    api: "agent.registerTool",
+    args: [{ name: "keep", description: "keep" }],
+    id: "c1",
+  });
+  await waitFor(() => runtime.getTools().some((tool) => tool.name === "keep"));
+
+  assert.equal(typeof releaseFirstFetch, "function");
+  releaseFirstFetch();
+  await waitFor(
+    () =>
+      spawned[1].state.posted.filter((message) => message?.method === "lifecycle.unload").length >= 2,
+  );
+
+  assert.equal(runtime.listLoaded().find((plugin) => plugin.manifest.id === id), fresh);
+  assert.equal(spawned[2].state.killed, 0, "the stale recovery must not kill the new host");
+  assert.ok(
+    runtime.getTools().some((tool) => tool.name === "keep"),
+    "the new instance's registered tool must survive stale recovery cleanup",
+  );
+  assert.equal(
+    runtime.getTools().some((tool) => /stale/.test(tool.name) || /stale/.test(tool.fullName)),
+    false,
+    "a cancelled recovery must not publish MCP tools after re-enable",
+  );
 });

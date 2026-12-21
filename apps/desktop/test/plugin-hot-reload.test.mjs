@@ -13,6 +13,10 @@ const desktopRoot = join(here, "..");
 
 const watcherSrc = readFileSync(join(desktopRoot, "electron/main/plugin-watcher.ts"), "utf8");
 const runtimeSrc = readFileSync(join(desktopRoot, "electron/main/plugin-runtime.ts"), "utf8");
+const devApprovalSrc = readFileSync(
+  join(desktopRoot, "electron/main/plugin-dev-approval.ts"),
+  "utf8",
+);
 const mainSrc = readMainSourceSync();
 const pluginIpcSrc = readMainModuleSync("ipc/plugin-ipc.ts");
 const sidecarSrc = readMainModuleSync("runtime/sidecar.ts");
@@ -83,7 +87,7 @@ test("hot reload can never widen the permissions the user approved", () => {
   // adds a glob is asking for more than the user approved.
   assert.match(approval, /widenedFsScope\(dev\.fs, fs\)/);
   // An unreadable manifest grants nothing.
-  const declared = slice(runtimeSrc, "function readDeclaredAccess(", "\nexport function widenedFsScope");
+  const declared = slice(devApprovalSrc, "function readDeclaredAccess(", "\nexport function widenedFsScope");
   assert.match(declared, /PLUGIN_INVALID: manifest\.json missing/);
 });
 

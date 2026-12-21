@@ -135,6 +135,12 @@ entries carry `reason: "parent-unresponsive"` for this exit.
 Development plugins keep their watcher and approved permission/file-scope
 ceiling across recovery; a manifest widened while the host was down is refused
 until reviewed from the Plugins page.
+Cancellation, publication, teardown, and deregistration are bound to the
+specific loaded instance (and its load epoch), never only the plugin id: a
+cancelled recovery that later finishes must not publish MCP tools/clients or
+clear contributions belonging to a newer generation re-enabled in the meantime.
+Manual enable/disable actions therefore win even when they happen while a
+recovery is in flight.
 
 ### App quit
 
