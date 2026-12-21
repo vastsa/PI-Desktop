@@ -151,8 +151,8 @@ export function registerSessionIpc({
   };
 
   /**
-   * The shared gate for transcript-rewrite entrances — replacement, bounded
-   * mutations and revision activation all rewrite the host-side transcript.
+   * The shared gate for transcript-rewrite entrances — replacement and
+   * bounded mutations all rewrite the host-side transcript.
    * Each entrance uses this boundary rather than remembering its own
    * (#1612, #1613): refuse while a turn is running (consistent with fork and
    * move), serialize overlapping operations per session, and drain the
@@ -618,65 +618,6 @@ export function registerSessionIpc({
           ...(input?.turnId === undefined ? {} : { turnId: input.turnId }),
         }),
         { strictDrain: true, didRewrite: (result) => result.retracted },
-      );
-    },
-  );
-  handle(
-    IPC.invoke.sessionSaveRevision,
-    async (input: {
-      sessionId: string;
-      rootUserId: string;
-      messages: unknown[];
-      makeActive?: boolean;
-    }) => {
-      if (!host) throw new Error("host unavailable");
-      rejectNativeMutation(input?.sessionId, "revision save");
-      return host.call("session.saveRevision", {
-        sessionId: String(input?.sessionId || ""),
-        rootUserId: String(input?.rootUserId || ""),
-        messages: input?.messages ?? [],
-        makeActive: input?.makeActive === true,
-      });
-    },
-  );
-  handle(
-    IPC.invoke.sessionListRevisions,
-    async (input: { sessionId: string; rootUserId: string }) => {
-      if (!host) throw new Error("host unavailable");
-      rejectNativeMutation(input?.sessionId, "revision listing");
-      return host.call("session.listRevisions", {
-        sessionId: String(input?.sessionId || ""),
-        rootUserId: String(input?.rootUserId || ""),
-      });
-    },
-  );
-  handle(
-    IPC.invoke.sessionActivateRevision,
-    async (input: {
-      sessionId: string;
-      rootUserId: string;
-      revisionIndex: number;
-      prefix?: unknown[];
-      requireCanonicalPrefix?: boolean;
-    }) => {
-      if (!host) throw new Error("host unavailable");
-      const sessionId = String(input?.sessionId || "");
-      if (!sessionId) throw new Error("sessionId required");
-      const currentHost = host;
-      return runTranscriptRewrite(
-        sessionId,
-        "revision activation",
-        currentHost,
-        () =>
-          currentHost.call("session.activateRevision", {
-            sessionId,
-            rootUserId: String(input?.rootUserId || ""),
-            revisionIndex: Number(input?.revisionIndex || 0),
-            ...(input?.requireCanonicalPrefix === true
-              ? { requireCanonicalPrefix: true }
-              : { prefix: input?.prefix ?? [] }),
-          }),
-        { strictDrain: input?.requireCanonicalPrefix === true },
       );
     },
   );

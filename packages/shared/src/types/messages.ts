@@ -167,12 +167,6 @@ export type UiMessage = {
   responseOutputTokens?: number;
   /** Structured failure attached to the assistant turn that failed. */
   error?: AppError;
-  /** Stable regenerate-family key shared across rewritten user prompts. */
-  revisionRootId?: string;
-  /** Total regenerate variants for this user root turn. */
-  revisionCount?: number;
-  /** 1-based active variant index for this user root turn. */
-  activeRevision?: number;
   /**
    * Original text for an expanded slash template or explicit Skill invocation;
    * `content` holds the expanded text the model sees (D123, ADR 0219).

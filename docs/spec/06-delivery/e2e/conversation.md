@@ -250,7 +250,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   every canonical image, detail field and original JSON text spelling.
 - Build a second history whose unique image bytes alone exceed 64 MiB through
   individually legal appends. Exercise bounded ID operations and retained-image
-  restoration, revision/fork, missing anchors and duplicate operation retries.
+  restoration, fork, missing anchors and duplicate operation retries.
 - Unit/process gates also cover old-format files/outbox, corrupted references,
   failed conversion/drain, late callbacks and real sidecar restore errors.
 - The original Windows incident did not identify the failed RPC method; this
@@ -403,9 +403,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 ## E2E-CHAT-transcript-rewrite-late-events
 
 - **Preconditions:** Isolated session with at least one completed turn and a
-  persistence callback from that turn held until transcript replacement or
-  revision activation begins.
-- **Steps:** Start either transcript replacement or revision activation. Deliver
+  persistence callback from that turn held until a transcript rewrite begins.
+- **Steps:** Start transcript replacement or a bounded mutation. Deliver
   the held old-turn event after the persistence outbox has drained but before
   the Host rewrite completes. Complete the rewrite, then start a new turn and
   persist one event. Repeat with the Host rewrite returning an error.
@@ -989,8 +988,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   lossless. Reaching the top loads older pages incrementally and preserves the
   viewport position; the final page reports no older history. Reopening a long
   session reuses the bounded cache and does not synchronously construct every
-  historical row before the latest messages become usable. Edit, delete,
-  revision, and Stop operations rehydrate the full transcript before any
+  historical row before the latest messages become usable. Edit, delete, and
+  Stop operations rehydrate the full transcript before any
   rewrite, so older messages are never lost because only a window was visible.
   The isolated Host journey returns every message once and in order after the
   middle rewrite, legacy-cache rejection and restart; the Task result is
@@ -2446,7 +2445,7 @@ this does not claim an installed full-app settings journey.
   (ADR 0268). The surface is a viewport-fixed body-level layer and does
   not resize the transcript. During editing, Copy uses the selected draft text
   or the full draft with a collapsed caret; Select message text selects the
-  draft. Edit, Delete, and revision actions are absent until editing ends.
+  draft. Edit and Delete actions are absent until editing ends.
   Cancel preserves the original message. Automated Chromium component check:
   `node scripts/e2e-message-edit-copy.mjs`.
 - **Specs linked**: `04-ux/08-component-spec.md` §8.3 / §8.5,
@@ -2480,7 +2479,7 @@ this does not claim an installed full-app settings journey.
   after reload. A pending append cannot run after transcript replacement and
   restore the deleted turn.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
-  `03-runtime/06-host-rpc-protocol.md`, ADR 0060
+  `03-runtime/06-host-rpc-protocol.md`, ADR: remove-answer-revisions
 - **Acceptance**: C (chat stream), F (persistence), Quality
 - **Milestone**: M6+
 - **Status**: Unit-covered (`delete-message-preserves-transcript.test.mjs`,
@@ -2722,23 +2721,25 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Milestone**: M5
 - **Status**: Unit-covered (store/main truncate wiring tests); full scenario Draft
 
-## E2E-062: Regenerate history pager restores prior variants
+## E2E-062: Regenerate and resend confirm before discarding the answer
 
-- **Preconditions**: A session where an assistant answer was regenerated at least once.
-- **Steps**: 1) Click Retry/Regenerate on a completed assistant turn. 2)
-  Observe the visible root user bubble while the replacement turn starts and
-  after it completes. 3) Switch to a previous variant. 4) Switch forward
-  again. 5) Reload the session.
-- **Expected**: The root user bubble remains visible and shows the
-  `current / total` pager inside its action toolbar once the row is hovered or
-  focused; the toolbar, including the pager, is hidden by default. Retry does
-  not move or detach the selector from that bubble. Switching restores the
-  archived assistant/tool branch in place. Reload preserves the active variant
-  and the full revision set.
+- **Preconditions**: A session with at least one completed assistant turn and
+  retained artifacts attached to that turn.
+- **Steps**: 1) Click Retry/Regenerate on a completed assistant turn. 2) Cancel
+  the confirmation. 3) Trigger it again and confirm Remove and continue. 4)
+  Edit and resend a user prompt, cancel once, then confirm. 5) Reload the
+  session.
+- **Expected**: Every destructive trigger opens a modal confirmation naming
+  that the current answer, following messages, and retained artifacts will be
+  permanently removed and cannot be restored. Cancel leaves the transcript,
+  edit draft, and artifacts untouched. Confirm rewrites the transcript tail
+  once; no answer-version pager, revision metadata, or archive is written and
+  the discarded answer cannot be restored after reload.
 - **Specs linked**: `04-ux/08-component-spec.md`, `03-runtime/04-data-storage.md`
 - **Acceptance**: C (chat stream), F (persistence)
 - **Milestone**: M5
-- **Status**: Unit-covered (`sessions::tests::save_and_activate_message_revision`, schema v4 migration); full scenario Draft
+- **Status**: Component/source covered (`chat-context-menu-items.test.mjs`,
+  `transcript-style.test.mjs`); full UI scenario Draft
 
 ## E2E-094: Active turns keep the lower transcript surface clear
 
@@ -2782,10 +2783,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Expected**: A localized branch title appears in the same project group and
   is activated with composer focus. Its visible active transcript and durable
   project/provider/model/mode/thinking/permission configuration match the
-  source snapshot, but regenerate pager history is absent. Child messages and
+  source snapshot; no answer-version history is copied. Child messages and
   later configuration changes do not affect the source; both survive restart.
   The running source action is disabled. No turns, notifications, artifacts,
-  permission grants, revisions, or scratch files are copied.
+  permission grants, or scratch files are copied.
   The marker resolves under the child's inherited project; the Temporary child
   remains path-less and returns `WORKSPACE_REQUIRED`.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
@@ -2911,13 +2912,13 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Preconditions**: A session long enough that opening it loads only a bounded
   window, with several completed exchanges above that window.
 - **Steps**: 1) Open the session and page older history until an earlier user
-  turn is visible. 2) Regenerate that turn (or edit and resend it). 3) Wait for
-  the new answer. 4) Walk the revision pager back to the original. 5) Reopen the
+  turn is visible. 2) Regenerate that turn (or edit and resend it) and confirm
+  the destructive-resend dialog. 3) Wait for the new answer. 4) Reopen the
   session.
 - **Expected**: Exactly the selected turn and its answer tail are replaced; no
-  unrelated earlier or later exchange is truncated or archived. The pager
-  restores the original tail. After reopening, the transcript matches what was
-  shown, with no missing messages.
+  unrelated earlier or later exchange is truncated. The old answer is gone for
+  good. After reopening, the transcript matches what was shown, with no
+  missing messages.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`, `03-runtime/04-data-storage.md`
 - **Acceptance**: C (chat stream), F (persistence), Quality
 - **Milestone**: M5
@@ -3202,8 +3203,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - Send a user message before any assistant output: retain the original user
   action row and spacing (52px bubble-to-status in the default text fixture).
 - At wide and narrow transcript widths, Copy remains focusable and pointer
-  reachable; edit/delete/revision controls retain their disabled running state.
-  Status and action hit targets never overlap, including revision pagers.
+  reachable; edit/delete controls retain their disabled running state.
+  Status and action hit targets never overlap.
 - Right-click the status/background for the conversation menu and the message
   for its own menu. Change runtime phase, receive first output, or stop before
   output: exactly one status follows the active turn and terminal actions return.
@@ -3403,78 +3404,69 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Milestone**: M6
 - **Status**: Draft
 
-## E2E-118: A regenerated turn keeps its final answer after the branch archive
+## E2E-118: A regenerated turn keeps its final answer and discards the old one
 
 - **Preconditions**: A project-bound Agent session whose transcript already has
   one completed exchange, a provider that streams a multi-tool turn long enough
   for the final assistant message to land through the persistence outbox, and
-  read access to `<data_dir>/sessions/<id>.jsonl`,
-  `<id>.revisions.jsonl`, and the `messages` index.
-- **Steps**: 1) Regenerate the assistant answer so the root user turn carries
-  `revisionCount` / `activeRevision` and revision 1 is archived. 2) Let the
-  re-run finish a turn that ends with tool calls followed by a final assistant
-  message. 3) Immediately after `agent_end`, inspect the transcript file, the
-  `messages` rows, and the archived revision payload. 4) Reload the session.
-  5) Page the root bubble back to revision 1 and forward again.
-- **Expected**: The final assistant message is present in the transcript file,
-  in the index, and as the last message of the archived branch. Every message of
-  the turn keeps its owning `turn_id`. The root carries `revisionCount = 2` and
-  `activeRevision = 2`, reload shows the complete turn, and paging restores each
-  branch whole. No `session.replaceMessages` call is made on the
-  turn-completion path.
-- **Specs linked**: `03-runtime/04-data-storage.md` §4.9/§7,
-  `03-runtime/06-host-rpc-protocol.md` §4, ADR 0041, ADR 0060
+  read access to `<data_dir>/sessions/<id>.jsonl` and the `messages` index.
+- **Steps**: 1) Regenerate the answer and confirm the destructive-resend
+  dialog. 2) Let the re-run finish a turn that ends with tool calls followed by
+  a final assistant message. 3) Immediately after `agent_end`, inspect the
+  transcript file, the `messages` rows, and the legacy revisions path. 4)
+  Reload the session.
+- **Expected**: The final assistant message is present in the transcript file
+  and index, and every message of the turn keeps its owning `turn_id`. The
+  discarded answer is absent from the transcript, the index, and any archive;
+  no `.revisions.jsonl` is created, and a legacy file remains byte-for-byte
+  untouched. Reload shows the complete regenerated turn only. No
+  `session.replaceMessages` call is made on the turn-completion path.
+- **Specs linked**: `03-runtime/04-data-storage.md` §2.1/§4.9,
+  `03-runtime/06-host-rpc-protocol.md`, ADR 0041,
+  ADR: remove-answer-revisions
 - **Acceptance**: C (conversation), F (persistence), H (diagnostics), Quality
 - **Milestone**: M6
-- **Status**: Covered by host-core unit tests (2026-08-06):
-  `save_active_branch_revision_keeps_a_message_appended_after_its_read` archives
-  with a message appended after the read and asserts the transcript, the
-  archived payload, and the index `(seq, turn_id)` rows;
-  `replace_messages_preserves_owning_turn_ids` covers the remaining rewrite
-  callers. UI paging remains manual.
+- **Status**: Covered by host-core unit tests:
+  `replace_messages_preserves_owning_turn_ids`,
+  `truncate_from_drops_the_tail_and_aborts_the_running_turn`, and
+  `remove_is_idempotent_and_leaves_legacy_revision_files_untouched`.
 
 - **Bounded-history regression (#1870)**: Regenerate an older prompt, then
   continue until the root is outside the newest 100-message page. Complete
   another turn while viewing that page, then repeat after switching to another
-  session. The archive must not append the older user root after the latest
-  answer in the active transcript, retained pane, or session cache. If the root
-  is loaded, its pager updates in place using its current message identity,
-  which can differ from the stable family key. A root removed during the
-  archive RPC stays absent. Previous variants remain available after restart.
-  With neither a cached nor retained background transcript, the acknowledgement
-  must leave the cache absent and allow the next prefetch to read the Host.
-  Automated event-to-projection coverage:
-  `apps/desktop/test/regenerate-root-projection.test.mjs`.
+  session. The turn-completion path must not append or rewrite any historical
+  user root into the active transcript, retained pane, or session cache; the
+  older discarded answer stays gone and the current turn persists in place.
+  With neither a cached nor retained background transcript, the next prefetch
+  reads the Host. Automated coverage:
   `node scripts/e2e-regenerate-root.mjs` exercises the real Host process,
   production main persistence and renderer projections with an isolated
-  3,484-message transcript, three follow-up turns, restart, and a revision
-  round trip. Set `PI_DESKTOP_HOST_BIN` to a host built from the candidate.
+  3,484-message transcript, three follow-up turns, restart, and a regenerate
+  discard. Set `PI_DESKTOP_HOST_BIN` to a host built from the candidate.
 
 ## E2E-246: Retrying a large session truncates without a whole-transcript RPC
 
 - **Preconditions**: An Agent session whose live transcript is thousands of
   messages (large enough that a `session.replaceMessages` JSON-RPC line would
   exceed tens of megabytes), with a completed or failed last user turn.
-- **Steps**: 1) Retry or regenerate the last user prompt. 2) Inspect host RPC
-  traffic, `turns.status`, the live jsonl, and `message_revisions`. 3) Retry
-  again immediately if the first attempt is still on screen as running.
+- **Steps**: 1) Retry or regenerate the last user prompt and confirm the
+  destructive-resend dialog. 2) Inspect host RPC traffic, `turns.status`, and
+  the live jsonl. 3) Retry again immediately while a cut is in flight.
 - **Expected**: Electron main calls `session.truncateFrom` with
-  `fromMessageId` only — no `session.replaceMessages` and no
-  `session.saveRevision` of the discarded array. The kept prefix never appears
-  in an NDJSON request. The leftover running turn is `aborted` before
-  `beginTurn`. The discarded tail is archived (refresh of the stamped variant,
-  or a new inactive variant). A second retry while a cut is in flight does not
-  ship another full transcript. The UI error is not
+  `fromMessageId` only — no `session.replaceMessages` of the discarded array
+  and no revision metadata in the response. The kept prefix never appears in an
+  NDJSON request. The leftover running turn is `aborted` before `beginTurn`.
+  The discarded tail is removed, not archived. A second retry while a cut is in
+  flight does not ship another full transcript. The UI error is not
   `host RPC timeout: session.replaceMessages`.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `03-runtime/04-data-storage.md` §4.9/§7,
-  `03-runtime/06-host-rpc-protocol.md` §4, ADR 0216, D390
+  `03-runtime/06-host-rpc-protocol.md`, ADR 0216, D390, D695
 - **Acceptance**: C (conversation), F (persistence), Quality
 - **Milestone**: M6
-- **Status**: Covered by host-core unit tests (2026-09-10):
-  `truncate_from_drops_the_tail_and_archives_the_discarded_branch`,
+- **Status**: Covered by host-core unit tests:
+  `truncate_from_drops_the_tail_and_aborts_the_running_turn`,
   `truncate_from_rejects_an_unknown_message`,
-  `truncate_from_refreshes_the_stamped_revision`,
   `truncate_from_rpc_cuts_without_shipping_the_kept_prefix`. Desktop journey
   remains Draft.
 
@@ -4605,8 +4597,8 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   chip directory after a long prefix; verify the corresponding visible element
   is highlighted. Interrupt layout correction with a wheel/key gesture.
   Page ordinary history while output streams, then interrupt a pending page with
-  search, another result, a new turn, and return to latest. Change a revision
-  without changing its message ID. Edit/retry a visible but display-capped
+  search, another result, a new turn, and return to latest. Append a message
+  without changing an existing message ID. Edit/retry a visible but display-capped
   message and verify that the canonical full text becomes the action input.
   Search a running conversation and return to its live stream, then switch
   conversations. Use arrows, Enter, Escape, Tab, and CJK IME confirmation, and
@@ -5196,20 +5188,17 @@ renderer's durable transcript reads. No real model or provider is contacted.
 - **Automated E2E coverage:** `node scripts/e2e-subagent-stop.mjs` covers two delegates, detail/header single-item and session-wide subagent stops, parent/turn preservation, partial output, persisted `stopped` snapshots, and an immediate follow-up prompt. `pnpm test:e2e:async-scheduling` exercises Composer **Stop all** (`scope: "all"`) against the real built Desktop/Main/sidecar/Host while delegates run, verifying delegate aborts, no automatic `TaskReport` continuation and suppression of pending deliveries; it also covers current cross-turn automatic delivery and sidecar acknowledgement. Background Bash stopping/suppression is not part of the Electron E2E scripts.
 - **Renderer/runtime coverage for the remaining steps:** Composer Stop (`scope: "turn"`) vs Stop all renderer click wiring is covered by `taskdock-and-context-ui.test.mjs` (renderer interaction with mocked IPC/abort). Background Bash stop/suppression and continuation cancellation are covered by host-core Rust tests and `background-continuations.test.mjs` / `async-scheduling-coordinators.test.mjs`. Uncooperative cancellation remaining pending, lease reclaim, and in-flight requeue suppression are covered by `subagent-scheduler.test.ts` and `async-scheduling-coordinators.test.mjs`.
 
-## Regenerate archival during quit
+## Regenerate confirmation during quit
 
-- Regenerate a completed answer and quit as soon as the terminal event arrives.
-  Restart the isolated profile: both revisions and their final messages remain
-  readable, and no `host-core disposed` archival failure appears in the logs.
-- Hold the archive RPC while requesting quit. Host disposal waits for successful
-  archival; storage errors are logged. An unresponsive archive warns and allows
-  quit after the existing two-second bounded wait.
-- Automated coverage: `shutdown-regenerate-persistence.test.mjs` and
-  `node scripts/e2e-regenerate-quit.mjs` (built Desktop, sidecar and host required;
-  Playwright can be supplied through `PI_TEST_PLAYWRIGHT`). Only the model server
-  is simulated in the Electron flow. The fixture profile and screenshots stay
-  under `.artifacts/` for inspection; no user profile or paid model is used.
-
+- Regenerate a completed answer, confirm the destructive-resend dialog, and quit
+  as soon as the terminal event arrives. Restart the isolated profile: only the
+  regenerated answer remains; the discarded answer is gone and no
+  `host-core disposed` persistence failure appears in the logs.
+- Automated coverage: `node scripts/e2e-regenerate-quit.mjs` (built Desktop,
+  sidecar and host required; Playwright can be supplied through
+  `PI_TEST_PLAYWRIGHT`). Only the model server is simulated in the Electron
+  flow. The fixture profile and screenshots stay under `.artifacts/` for
+  inspection; no user profile or paid model is used.
 ## E2E-COMPOSER-configured-context-window
 
 - **Steps:** Save a 500K user context limit for a model whose catalog publishes 1M. Open the Composer model list, then send a short message and inspect context usage. Repeat with a catalog-owned limit and with discovery unavailable.

@@ -53,7 +53,7 @@ test("a warm re-select does not commit a detail window a concurrent idle edit su
   t.mock.method(api, "getSession", () => new Promise(resolve => { finish = resolve; }));
   const selecting = slice.selectSession("session");
   await new Promise(resolve => setImmediate(resolve));
-  // The idle edit writers (deleteMessage / activateMessageRevision) replace
+  // The idle edit writer (deleteMessage) replaces
   // the cache entry and the visible transcript while the read is in flight.
   runtime.cacheSessionTranscript("session", edited, { messageStart: 0, hasMoreBefore: false });
   stateRef().messages = edited;
