@@ -372,26 +372,53 @@ Implementation note: Tailwind v4 supports CSS-first configuration. The `@theme` 
 
 ### 5.1 Font stacks
 
-| Role | Primary | Fallback stack | Tailwind |
+| Role | Token | Tailwind | User setting |
 |---|---|---|---|
-| **UI (sans)** | Inter | `system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif` | `font-sans` |
-| **Code (mono)** | JetBrains Mono | `"Fira Code", ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace` | `font-mono` |
+| **Interface (sans)** | `--font-sans` | `font-sans` | Font (`AppSettings.fontFamily`) |
+| **Reply (sans)** | `--font-reply` | — | Reply font (`AppSettings.replyFontFamily`) |
+| **Code (mono)** | `--font-mono` | `font-mono` | Code font (`AppSettings.codeFontFamily`) |
 
-The UI stack is user-overridable from Settings → Basics → Appearance
-(ADR 0083). The Font row persists a CSS stack in `AppSettings.fontFamily`;
-an absent or empty value keeps the token stack above. The app ships no font
-files (ADR 0298): the picker offers the System default and the installed
-system families enumerated by Electron main, and a stack saved while a
-removed family existed still appears under Saved. Every generated stack ends
-in the system-only CJK fallback tier (`PingFang SC`, `Hiragino Sans GB`,
-`Microsoft YaHei`, `sans-serif`) so Chinese text stays readable. The mono
-stack (`--font-mono`) is not user-configurable.
+Three independent axes, all user-overridable from Settings → Appearance
+(ADR 0083, D343). The Font row persists `AppSettings.fontFamily` → `--font-sans`;
+Reply font persists `replyFontFamily` → `--font-reply`; Code font persists
+`codeFontFamily` → `--font-mono`. An absent or empty stack keeps the token
+default below. The pickers offer the System default plus the installed system
+families enumerated by Electron main, and a stack saved while a removed family
+existed still appears under Saved.
 
-The Font size row (D343 / ADR 0180) persists an optional multiplier in
-`AppSettings.fontScale` (default 1, range 0.8–1.5). The renderer sets
-`--font-scale` on the root so every `--text-*` token (and `--leading-row`)
-scales in proportion. Shared Lucide icons use the same multiplier. Window
-zoom remains independent. The UI never asks for a px value.
+The interface default is the platform UI sans (`-apple-system`,
+`BlinkMacSystemFont`, `Segoe UI`, `system-ui`) followed by the explicit CJK
+tier (`PingFang SC`, `Hiragino Sans GB`, `Microsoft YaHei UI`,
+`Microsoft YaHei`, `Noto Sans CJK SC`, `Noto Sans SC`, `sans-serif`) so
+Chinese text stays readable on every platform. `--font-reply` repeats that
+literal stack as its own token instead of `var(--font-sans)`, so choosing an
+interface font never restyles the transcript. The code default is the bundled
+`JetBrains Mono` (latin subset; it is the only face the app ships, see
+`src/assets/fonts/README.md`), then the platform monospace tier
+(`ui-monospace`, `SFMono-Regular`, `SF Mono`, Menlo, Consolas,
+`Liberation Mono`) and the CJK monospace tier (`Sarasa Mono SC`,
+`Noto Sans Mono CJK SC`, `monospace`) so a glyph JetBrains Mono lacks still
+renders on a fixed-width grid.
+
+The two type-scale rows (D343 / ADR 0180) persist optional multipliers.
+`AppSettings.fontScale` (default 1, range 0.8–1.5) sets `--font-scale` on the
+root and scales every interface `--text-*` token (and `--leading-row`) plus the
+shared Lucide icons. `AppSettings.fontScaleReply` sets `--font-scale-reply` and
+governs only the reply surface — `.prose-chat`, the prompt bubble, and the code
+inside them; absent means 1, so the interface scale never resizes the
+transcript. Every settings write from this build records
+`AppSettings.typographyAxesVersion` (2) and an explicit reply scale, and
+portable config sync carries `replyFontFamily`, `fontScaleReply`, and the
+marker with the interface typography fields. Only a document without the
+marker that stored just `fontScale` predates the split: it is pinned to that
+value once when settings are normalized, which keeps the transcript size it
+already showed without re-coupling the two axes, and a restored backup or
+partial Host write from this build is never pinned. The
+reply scope re-declares the whole `--text-*` ramp against `--font-scale-reply`
+at the end of `styles/tokens.css`, because a custom property substitutes its
+`var()` references on the element that declares it: `--text-base` computed on
+`:root` stays at the interface factor no matter what a descendant rebinds.
+Window zoom remains independent, and the UI never asks for a px value.
 
 ### 5.2 Type scale
 
@@ -419,8 +446,10 @@ Line-height tokens: `--leading-none` 1, `--leading-heading` 1.15, `--leading-tig
 Letter-spacing tokens: `--tracking-tighter` −0.03em, `--tracking-tight` −0.02em, `--tracking-normal` 0, `--tracking-wide` 0.02em.
 
 > Note: 14px base is intentional for developer-density. Do not bump to 16px default.
-> Users who want larger or denser type change Font size in Appearance; that
-> multiplies the whole `--text-*` ramp through `--font-scale`.
+> Users who want larger or denser type change the type size in Appearance:
+> Interface text size multiplies the interface `--text-*` ramp through
+> `--font-scale`, and Reply text size multiplies the reply ramp through
+> `--font-scale-reply` for the transcript alone.
 >
 > Sidebar primary chrome (nav items, footer identity, profile menu actions)
 > uses `--text-base` so the left rail matches main body readability.
@@ -1175,7 +1204,7 @@ Codex parity decisions (D034/D070) supersede any older value here.
 | Work panel width (closed) | 0px | Hidden by default |
 | Work panel width (open) | `≥244px` (new-profile default 360px), capped by `client width - 450px - expanded sidebar` with no fixed pixel cap | the panel is an in-flow column whose width is taken from the existing client area; the renderer owns its divider (ADR 0033 / ADR 0151 / ADR 0238); saved widths remain unchanged |
 | Composer shell minimum | ~80px | One-line draft + toolbar padding |
-| Composer toolbar | MainChat `≥450px` | Left/right control groups stay on one row and do not shrink; mode/permission labels stay single-line and ellipsize |
+| Composer toolbar | MainChat `≥450px` | Core controls share one row. Labels ellipsize before action targets shrink; extra plugin and background controls can reflow. Active computer-use status sits above the row. |
 | Composer draft height | 1–7 text lines | Auto-grow; internal scroll beyond line 7 |
 | Chat message max width | 760px default band (user-resizable, min 560px) / 600px user plate | Band follows `min(pane, preferred)`; user turns stay compact |
 | Window min width | 800px | Enforced by Electron for the whole app, capped to the current display work area (D635); opening the panel never changes native bounds |

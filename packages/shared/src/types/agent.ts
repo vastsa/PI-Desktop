@@ -126,6 +126,7 @@ export type QueuedTurnSummary = {
   startGoal?: boolean;
   sessionMessageId?: string;
   userMessageId?: string;
+  deliveryUncertain?: boolean;
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   position: number;

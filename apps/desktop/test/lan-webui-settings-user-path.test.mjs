@@ -34,6 +34,7 @@ const copied = [];
 const view = {
   enabled: false, running: false, origin: null, address: null, port: null, code: null, devices: [], error: null,
   interfaces: [{ address: "192.168.1.20", name: "Wi-Fi" }],
+  publicAccess: { enabled: false, running: false, port: 37181, devices: [], error: null },
 };
 let stateReads = 0;
 let startFails = true;
@@ -49,9 +50,22 @@ window.piDesktop = {
     return () => listeners.delete(listener);
   },
   async invoke(channel, action) {
+    if (channel === "pi-desktop/browserCookies/status") return { ok: true, data: { supported: false, profiles: [] } };
     if (channel !== admin) return { ok: true, data: null };
     if (action.kind === "state") {
       if (++stateReads === 1) throw new Error("Desktop temporarily unavailable");
+      return snapshot();
+    }
+    if (action.kind === "public") {
+      const { password, ...safe } = action;
+      writes.push(safe);
+      if (action.action === "start" || action.action === "password") {
+        if (password !== (action.action === "start" ? "first password for test" : "replacement test password")) throw new Error("Missing password");
+        Object.assign(view.publicAccess, { enabled: true, running: true, port: action.port ?? view.publicAccess.port });
+      } else if (action.action === "stop") {
+        Object.assign(view.publicAccess, { enabled: false, running: false });
+      }
+      emit();
       return snapshot();
     }
     writes.push(action);
@@ -130,6 +144,7 @@ window.lanSettingsProbe = async () => {
   click(button(lanEn.retry, section()));
   await wait(() => toggle() && !toggle().disabled, "initial state");
   check(toggle().getAttribute("aria-checked") === "false" && !button(lanEn.addDevice), "service starts off");
+  check(section().textContent.includes("VPN"), "network selection explains private VPN access");
 
   input("1");
   await frame();
@@ -143,6 +158,7 @@ window.lanSettingsProbe = async () => {
   click(toggle());
   await wait(() => toggle().getAttribute("aria-checked") === "true" && button(lanEn.addDevice), "listener started");
   check(!field() && !alert() && q(".lan-address-url").textContent === view.origin, "connection status shows copyable address");
+  check(section().textContent.includes(lanEn.addressHint), "the running listener explains direct access");
   click(button(lanEn.copy));
   await wait(() => button(lanEn.copied), "clipboard feedback");
 
@@ -195,6 +211,41 @@ window.lanSettingsProbe = async () => {
   await failRestore();
   click(toggle());
   await wait(() => toggle().getAttribute("aria-checked") === "false" && !button(lanEn.addDevice), "service stopped");
+  const publicToggle = () => q('[role="switch"][aria-label="' + lanEn.publicEnable + '"]');
+  check(publicToggle()?.getAttribute("aria-checked") === "false", "public access is off by default");
+  const fill = (name, value) => {
+    const control = q('input[aria-label="' + name + '"]', dialog());
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(control, value);
+    control.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  click(publicToggle());
+  await wait(() => title() === lanEn.publicEnable, "public access requires setup");
+  check(fitsDialog(), "password setup fits a small window");
+  fill(lanEn.publicPort, "38281");
+  fill(lanEn.publicPassword, "short");
+  await frame();
+  click(button(lanEn.publicStart, dialog()));
+  await wait(() => q('[role="alert"]', dialog()), "weak password rejected before start");
+  fill(lanEn.publicPassword, "first password for test");
+  fill(lanEn.publicConfirm, "different password for test");
+  await frame();
+  click(button(lanEn.publicStart, dialog()));
+  await wait(() => q('[role="alert"]', dialog())?.textContent === lanEn.errors.PASSWORD_MISMATCH, "password confirmation must match");
+  fill(lanEn.publicConfirm, "first password for test");
+  await frame();
+  click(button(lanEn.publicStart, dialog()));
+  await wait(() => !dialog() && document.body.textContent.includes("http://127.0.0.1:38281"), "proxy upstream without a domain field");
+  check(toggle().getAttribute("aria-checked") === "false", "public access does not enable LAN pairing");
+  click(button(lanEn.publicChange));
+  await wait(() => title() === lanEn.publicChange, "change password");
+  check(!q('input[type="password"]', dialog()).value, "password is never read back");
+  fill(lanEn.publicPassword, "replacement test password");
+  fill(lanEn.publicConfirm, "replacement test password");
+  await frame();
+  click(button(lanEn.publicSave, dialog()));
+  await wait(() => !dialog(), "password changed");
+  click(publicToggle());
+  await wait(() => publicToggle().getAttribute("aria-checked") === "false", "public access disabled");
   await i18n.changeLanguage("zh-CN");
   await wait(() => q('[role="switch"][aria-label="允许局域网连接"]'), "Chinese LAN settings strings");
   rootNode.unmount();
@@ -202,7 +253,7 @@ window.lanSettingsProbe = async () => {
 };
 `;
 
-test("Desktop Settings shows a code, registers the paired device directly, and removes it", {
+test("Desktop Settings manages LAN pairing and independent public access without a fixed address", {
   timeout: 60_000,
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Isolated Electron test requires a display" : false,
 }, async (t) => {
@@ -211,6 +262,7 @@ test("Desktop Settings shows a code, registers the paired device directly, and r
   await build({
     stdin: { contents: fixture, resolveDir: appDir, sourcefile: "lan-settings-ui.tsx", loader: "tsx" },
     outfile: join(temp, "fixture.js"),
+    loader: { ".woff2": "file" },
     bundle: true,
     platform: "browser",
     format: "esm",
@@ -257,6 +309,7 @@ app.whenReady().then(async () => {
       { kind: "setToolApprovals", id: "device", enabled: true },
       { kind: "revoke", id: "device" },
       { kind: "start", address: "192.168.1.20", port: 38180 }, { kind: "stop" },
+      { kind: "public", action: "start", port: 38281 }, { kind: "public", action: "password" }, { kind: "public", action: "stop" },
     ],
     copied: ["http://192.168.1.20:38180", "034209"],
     remainingListeners: 0,

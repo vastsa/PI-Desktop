@@ -411,6 +411,32 @@ low-risk auto-allow decision:
 The exception applies only to the explicit path argument. It does not expand
 the workspace root, Bash's working directory, or any implicit directory walk.
 
+## Session artifacts: managed command outputs
+
+For a local session turn, Bash exports `PI_OUTPUT_DIR` in the active shell's
+path spelling. Each execution gets an independent directory under
+`<data>/session-artifacts/<session>/outputs/<turn>/<execution>/`. It does not
+replace the working directory, `PI_SCRATCH_DIR`, or any tool grant. Use it for
+final non-project deliveries when the user did not request another path.
+Remote workspaces, setup commands and mode gates do not receive this binding.
+Failure to prepare storage does not prevent the command from running.
+
+Collect regular, single-link files at actual process settlement, not when a
+job ID is returned. The same owner follows an explicit background job or a
+foreground command that yields. Preserve partial files as `failed` or `stopped`.
+Do not follow symlinks, accept sensitive paths, or infer ownership from command
+text, arbitrary workspace events or stdout. The walk is bounded to depth 12,
+2,048 entries and 256 eligible files. Native changes use the existing authorized
+Review path and postimage digest. No-op writes do not create another version.
+For a requested command deliverable at another authorized local path, use
+`Read({path, present:true})`. This opt-in operation captures text or binary
+content instead of returning a text window. It returns `{presented:true,path}`
+on registration, or `ARTIFACT_UNAVAILABLE` when unavailable. It uses the same
+tool admission and path roots as Read, rejects automatic workspace-only
+reads and protected material, and does not claim the caller created the file.
+Ordinary reads never register a file. Scratch is not scanned.
+See [storage limits](04-data-storage.md#410a-session-artifact-history).
+
 ## 4b. Session scratch directory (D114)
 
 After durable session deletion, the Host detaches the session's scratch directory
@@ -792,6 +818,10 @@ Host execution baseline:
   read opened there is a visible read that survives the task ending. A task
   that had already finished when the renderer first loaded is registry history
   and never appears.
+- Background task rows are ordered newest-first by actual start time across
+  all states, never by running state or random task IDs, so a newly started
+  task appears at the top; the `Subagents` list and its newest-first start time
+  order remain unchanged.
 - **Removal is a view action with a live-task guard.** Only a terminal task
   (`exited`, `failed`, `stopped`) can be removed — in practice the expanded row
   of a task that just ended, the only ended row the container still shows; a

@@ -26,7 +26,7 @@ const provider = {
   models: [{ id: "parent", thinkingLevels: ["off"] }],
 };
 
-function launchRuntime() {
+function launchRuntime(plugins = {}) {
   return createSessionLaunchRuntime({
     runtimeState: { host: {
       isAvailable: () => true,
@@ -43,7 +43,7 @@ function launchRuntime() {
       },
     } },
     logger: { app() {} }, userMcp: { setRecords() {}, toolsForProject: async () => [] },
-    plugins: { listLoaded: () => [], getSkills: () => [], getTools: () => [], getAgentExtensions: () => [] },
+    plugins: { listLoaded: () => [], getSkills: () => [], getTools: () => [], getAgentExtensions: () => [], ...plugins },
     sessionProjects: new Map(), dataDir: workspace, vendorOAuth: {},
     modelsDevCatalog: { configureAccount: () => {}, ensureLoaded: async () => {}, findModel: () => undefined },
     getWorkspacePath: () => workspace, pluginActiveInProject: () => true,
@@ -59,6 +59,24 @@ async function launchParams(runtime) {
   }, {});
   return launch.sidecarParams;
 }
+
+test("launch binds trusted instructions only to the current authorized plugin instance", async () => {
+  const extension = { id: "fixture", pluginId: "rules", root: workspace, entry: join(workspace, "rules.mjs") };
+  const loaded = { runtimeId: "process", permissions: new Set(["agent.extension"]), manifest: {} };
+  let owner;
+  const runtime = launchRuntime({ getAgentExtensions: () => [extension], getLoaded: () => owner });
+  const extensions = async () => (await launchParams(runtime)).trustedExtensions;
+  assert.deepEqual(await extensions(), []);
+  owner = loaded;
+  assert.equal((await extensions())[0].pluginRuntimeId, "process");
+  loaded.sessionContextGeneration = 2;
+  assert.equal((await extensions())[0].pluginRuntimeId, "process:2");
+  loaded.disposing = true;
+  assert.deepEqual(await extensions(), []);
+  loaded.disposing = false;
+  loaded.permissions.clear();
+  assert.deepEqual(await extensions(), []);
+});
 
 // The global (~/.pi/agent) precedence and per-kind independence are covered
 // against injectable directories in packages/agent-runtime/src/custom-system-prompt.test.ts;

@@ -35,7 +35,7 @@ test("the file view ships as an ordinary plugin, not a privileged one", () => {
   // re-validates both.
   assert.deepEqual(
     [...manifest.permissions].sort(),
-    ["fs.read", "shell.openExternal", "ui.contextCards", "ui.view"],
+    ["fs.read", "session.artifacts.preview", "session.artifacts.read", "shell.openExternal", "ui.contextCards", "ui.view"],
   );
   // The context-card contribution only exists because the permission is
   // declared, so the two cannot drift apart.
@@ -83,8 +83,11 @@ test("the file manager search panel remains readable in both themes", () => {
 test("the vendored copy stays traceable to its pinned upstream commit and Desktop patches", () => {
   assert.match(upstream, /github\.com\/Tioit-Wang\/pi-desktop-plugin-file-manager/);
   assert.match(upstream, /Source commit \| `ffabf503ebcde305da8c89a5dee89d15edceddeb`/);
-  assert.match(upstream, /Bundled version \| `0\.14\.0-pi\.4`/);
-  assert.equal(manifest.version, "0.14.0-pi.4");
+  assert.match(upstream, /Bundled version \| `0\.14\.0-pi\.5`/);
+  assert.equal(manifest.version, "0.14.0-pi.5");
+  for (const channel of ["session.artifacts.list", "session.artifacts.preview", "session:artifactsChanged"]) {
+    assert.ok(viewBundle.includes(channel), channel);
+  }
   // Every upstream or locally rebuilt file hashes to its recorded value.
   for (const file of [
     "main.js",

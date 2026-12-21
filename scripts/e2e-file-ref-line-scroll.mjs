@@ -92,6 +92,9 @@ app.whenReady().then(async () => {
   assert.equal(result.markdown.line, 125);
   assert.equal(result.markdown.column, 8);
   assert.equal(result.scratch.path, "/scratch/run.java");
+  assert.equal(result.windows.path, String.raw`C:\Users\Alice\.pi-desktop\scratch\fixture-session\report.md`);
+  assert.equal(result.windows.line, 12);
+  assert.equal(result.windows.column, 3);
   assert.equal(result.worktree.path, "/worktree/branch.java");
   assert.equal(result.attachment.mimeType, "text/plain");
   assert.equal(result.attachment.path, `/scratch/attachments/${"a".repeat(64)}`);

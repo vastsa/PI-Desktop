@@ -1,0 +1,246 @@
+use crate::db::Database;
+use crate::scratch;
+use crate::state::AppState;
+use crate::tools::{ignore_rules, write_scope, ToolsExecuteParams};
+use crate::workspace::simple_canonicalize;
+use anyhow::{ensure, Result};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::sync::Mutex;
+use uuid::Uuid;
+
+mod objects;
+pub(crate) mod query;
+#[cfg(test)]
+mod tests;
+
+const MAX_FILES: usize = 256;
+const MAX_ENTRIES: usize = 2048;
+const MAX_CAPTURE_BYTES: u64 = 64 * 1024 * 1024;
+
+pub(crate) struct Capture {
+    state: Arc<Mutex<AppState>>,
+    root: PathBuf,
+    session_id: String,
+    turn_id: String,
+    call_id: String,
+    execution_id: String,
+    notifications: tokio::sync::mpsc::UnboundedSender<String>,
+    output_handle: Option<write_scope::ArtifactDirectory>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Outcome {
+    Completed,
+    Failed,
+    Stopped,
+}
+
+impl Outcome {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+fn session_root(data: &Path, session_id: &str) -> Result<PathBuf> {
+    ensure!(
+        scratch::safe_session_id(session_id),
+        "invalid session identity"
+    );
+    Ok(simple_canonicalize(data)?
+        .join("session-artifacts")
+        .join(session_id))
+}
+
+impl Capture {
+    pub(crate) fn bind(
+        state: &Arc<Mutex<AppState>>,
+        data: &Path,
+        request: &ToolsExecuteParams,
+        notifications: &tokio::sync::mpsc::UnboundedSender<String>,
+    ) -> Option<Self> {
+        let turn = request.turn_id.as_ref()?;
+        if !scratch::safe_session_id(turn) || request.mode_gate.is_some() {
+            return None;
+        }
+        let root = session_root(data, &request.session_id)
+            .inspect_err(|_| {
+                tracing::warn!("could not resolve session artifact storage");
+            })
+            .ok()?;
+        Some(Self {
+            state: state.clone(),
+            root,
+            session_id: request.session_id.clone(),
+            turn_id: turn.clone(),
+            call_id: request.tool_call_id.clone(),
+            execution_id: Uuid::new_v4().to_string(),
+            notifications: notifications.clone(),
+            output_handle: None,
+        })
+    }
+
+    fn outputs(&self) -> PathBuf {
+        self.root
+            .join("outputs")
+            .join(&self.turn_id)
+            .join(&self.execution_id)
+    }
+
+    pub(crate) async fn prepare(&mut self, shell: &str) -> Option<String> {
+        let directory = self.outputs();
+        let base = self.root.parent()?.to_owned();
+        let value = crate::tools::shell::format_scratch_dir_for_shell(
+            crate::tools::shell::dialect_for_id(shell),
+            &directory,
+        );
+        let result = tokio::task::spawn_blocking(move || {
+            write_scope::pin_artifact_directory(&directory, &base)
+        })
+        .await;
+        let Ok(Ok(handle)) = result else {
+            tracing::warn!("session output directory unavailable");
+            return None;
+        };
+        self.output_handle = Some(handle);
+        Some(value.to_str()?.to_owned())
+    }
+
+    pub(crate) async fn finish(self, job_id: Option<String>, outcome: Outcome) {
+        if !matches!(
+            tokio::task::spawn_blocking(move || self.collect(job_id.as_deref(), outcome)).await,
+            Ok(Ok(()))
+        ) {
+            tracing::warn!("session output collection failed");
+        }
+    }
+
+    fn collect(&self, job_id: Option<&str>, outcome: Outcome) -> Result<()> {
+        let directory = self.outputs();
+        let handle = self
+            .output_handle
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing output handle"))?;
+        handle.verify(&directory)?;
+        let mut budget = MAX_CAPTURE_BYTES;
+        let mut count = 0;
+        let entries = walkdir::WalkDir::new(&directory)
+            .follow_root_links(false)
+            .follow_links(false)
+            .max_depth(12)
+            .into_iter();
+        for entry in entries.take(MAX_ENTRIES) {
+            let Ok(entry) = entry else {
+                tracing::warn!("session output entry unavailable");
+                continue;
+            };
+            if !entry.file_type().is_file() || ignore_rules::is_sensitive_path(entry.path()) {
+                continue;
+            }
+            let relative = entry.path().strip_prefix(&directory)?;
+            let Some(name) = relative.to_str() else {
+                continue;
+            };
+            if count == MAX_FILES {
+                tracing::warn!("session output file limit reached");
+                break;
+            }
+            let version = objects::Version {
+                source: "managed-output",
+                name,
+                path: entry.path(),
+                expected: None,
+                job_id,
+                outcome,
+            };
+            if self.record(version, &mut budget).is_err() {
+                tracing::warn!("skipped unavailable or unsafe session output");
+            }
+            count += 1;
+        }
+        if count == 0 && handle.verify(&directory).is_ok() {
+            let _ = std::fs::remove_dir(&directory);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn declare(&self, path: &Path) -> Result<()> {
+        let name = path
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("invalid file name"))?;
+        let mut budget = MAX_CAPTURE_BYTES;
+        self.record(
+            objects::Version {
+                source: "declared",
+                name,
+                path,
+                expected: None,
+                job_id: None,
+                outcome: Outcome::Completed,
+            },
+            &mut budget,
+        )
+    }
+
+    pub(crate) async fn native(mut self, snapshot: String, path: PathBuf, digest: String) {
+        self.execution_id = snapshot;
+        let result = tokio::task::spawn_blocking(move || {
+            let mut budget = MAX_CAPTURE_BYTES;
+            let name = path
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("invalid file name"))?;
+            self.record(
+                objects::Version {
+                    source: "native",
+                    name,
+                    path: &path,
+                    expected: Some(&digest),
+                    job_id: None,
+                    outcome: Outcome::Completed,
+                },
+                &mut budget,
+            )
+        })
+        .await;
+        if !matches!(result, Ok(Ok(()))) {
+            tracing::warn!("native session artifact unavailable");
+        }
+    }
+}
+
+pub(crate) fn remove_session(data: &Path, session_id: &str) {
+    if let Ok(root) = session_root(data, session_id) {
+        scratch::retire_owned_directory(&root);
+    }
+}
+
+pub(crate) fn sweep(db: &Database, live: &HashSet<String>) {
+    let base = db.data_dir().join("session-artifacts");
+    if !base
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir())
+    {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(session_id) = name.to_str() else {
+            continue;
+        };
+        if scratch::is_pending_removal(session_id)
+            || (scratch::safe_session_id(session_id) && !live.contains(session_id))
+        {
+            scratch::retire_owned_directory(&entry.path());
+        } else if live.contains(session_id) && objects::sweep(db, session_id).is_err() {
+            tracing::warn!("could not reconcile session artifact objects");
+        }
+    }
+}

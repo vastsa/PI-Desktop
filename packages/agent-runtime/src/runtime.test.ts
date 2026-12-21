@@ -31,6 +31,7 @@ import {
   looksLikePseudoToolCall,
   toolResultFromUi,
   type CompactionStrategy,
+  type DelegationRecord,
   type PluginToolDef,
   type RuntimeMatchConfig,
   type RuntimeProviderConfig,
@@ -723,7 +724,8 @@ function scriptedStream(batches: unknown[][], requests: AgentMessage[][] = []) {
   return (_model: unknown, context: { messages: AgentMessage[] }) => {
     requests.push([...context.messages]);
     const calls = batches[turn++];
-    const reason = calls ? "toolUse" : "stop";
+    const reason = calls?.some(part => typeof part === "object" && part !== null &&
+      "type" in part && part.type === "toolCall") ? "toolUse" : "stop";
     const message = assistantMessage({
       content: calls ?? [{ type: "text", text: "done" }],
       stopReason: reason,
@@ -737,6 +739,130 @@ function scriptedStream(batches: unknown[][], requests: AgentMessage[][] = []) {
     return stream;
   };
 }
+
+describe("background handoff", () => {
+  const inspect = (call: string, id = "build") => toolCall(call, "BashOutput", { id });
+  const launch = toolCall("launch", "Bash", { command: "pnpm test" });
+
+  function fixture(batches: unknown[][], deliveries: (string | undefined)[] = ["on_settle"]) {
+    const requests: AgentMessage[][] = [];
+    let observations = 0;
+    const snapshot = (id: string, delivery: string | undefined) => ({
+      job: { kind: "bash", id }, kind: delivery === "on_failure" ? "daemon" : "yielded",
+      state: delivery === "finished" ? "exited" : "running", elapsedMs: observations,
+      stdout: `log ${observations}`, delivery: delivery === "finished" ? "on_settle" : delivery,
+    });
+    const host = { call: vi.fn(async (method: string, params: { id: string; toolName: string }) => {
+      if (method === "project.instructions.resolve") return { entries: [] };
+      if (method === "backgroundJobs.capabilities") return { version: 1, supported: true };
+      if (method === "backgroundJobs.list" || method === "backgroundJobs.output") {
+        const delivery = deliveries[Math.min(observations++, deliveries.length - 1)];
+        if (method === "backgroundJobs.list") return { tasks: [snapshot("build", delivery)] };
+        return snapshot(params.id, delivery);
+      }
+      if (method === "tools.execute") return { ok: true, content: params.toolName === "Bash"
+        ? { ...snapshot("build", deliveries[0]), backgroundTaskId: "build" } : "read result" };
+      return { ok: true };
+    }) };
+    const runtime = createRuntime({ host, backgroundJobContinuationEnabled: true });
+    Object.assign(runtime, { models: { streamSimple: scriptedStream(batches, requests) } });
+    return { runtime, requests, host };
+  }
+
+  it("ends repeated snapshot-only batches after list to detail, without cancelling or consuming the job", async () => {
+    const { runtime, requests, host } = fixture([
+      [launch], [toolCall("list", "BashList", {})], [inspect("first")],
+      [inspect("repeat")], [inspect("runaway")],
+    ]);
+    try {
+      await runtime.prompt("Check the build");
+      expect(requests).toHaveLength(4);
+      expect(toolResults(requests[3]).at(-1)?.text).toMatch(/do not poll/i);
+      expect(host.call.mock.calls.filter(([method]) => method === "backgroundJobs.output")).toHaveLength(2);
+      expect(host.call.mock.calls.some(([method]) => /stop|consume|abort/i.test(method))).toBe(false);
+      Object.assign(runtime, { models: { streamSimple: scriptedStream([[inspect("user-check")]], requests) } });
+      await runtime.prompt("How far along is it now?");
+      expect(requests).toHaveLength(6);
+    } finally { await runtime.dispose(); }
+  });
+
+  it("does not reset the query history when alternating status tools", async () => {
+    const { runtime, requests } = fixture([[inspect("first")], [toolCall("list", "BashList", {})], [inspect("again")]]);
+    try {
+      await runtime.prompt("Check job status");
+      expect(requests).toHaveLength(3);
+    } finally { await runtime.dispose(); }
+  });
+
+  it.each([["on_settle", 2], ["finished", 3]] as const)("only yields on a repeated pending BashList (%s)", async (delivery, count) => {
+    const list = (id: string) => toolCall(id, "BashList", {});
+    const { runtime, requests } = fixture([[list("first")], [list("again")]], ["on_settle", delivery]);
+    try {
+      await runtime.prompt("List background jobs");
+      expect(requests).toHaveLength(count);
+      expect(toolResults(requests[1]).at(-1)?.text).toMatch(/do not poll/i);
+    } finally { await runtime.dispose(); }
+  });
+
+  it("accepts steering during a repeated snapshot and starts a fresh query budget", async () => {
+    const { runtime, requests, host } = fixture([[inspect("first")], [inspect("again")], [inspect("steered")]]);
+    const call = host.call.getMockImplementation()!;
+    host.call.mockImplementation(async (method, params) => {
+      if (method === "backgroundJobs.output" && requests.length === 2) {
+        runtime.steer({ text: "Check once more now" }, "running-turn", {
+          id: "correction", role: "user", content: "Check once more now", createdAt: new Date().toISOString(), steering: true,
+        });
+      }
+      return call(method, params);
+    });
+    try {
+      await runtime.prompt("Check status", "initial", "running-turn");
+      expect(requests).toHaveLength(4);
+      expect(JSON.stringify(requests[2])).toContain("Check once more now");
+    } finally { await runtime.dispose(); }
+  });
+
+  it.each(["on_failure", "none", undefined, "finished"])("keeps the response after a %s snapshot", async delivery => {
+    const { runtime, requests } = fixture([[inspect("first")], [inspect("again")]], ["on_settle", delivery]);
+    try {
+      await runtime.prompt("Check status");
+      expect(requests).toHaveLength(3);
+      expect(toolResults(requests[2]).at(-1)?.text).not.toMatch(/automatic result/i);
+    } finally { await runtime.dispose(); }
+  });
+
+  it("preserves independent work, mixed batches, and distinct IDs", async () => {
+    const { runtime, requests } = fixture([
+      [launch], [inspect("first")], [inspect("other", "lint")],
+      [inspect("mixed"), toolCall("read", "Read", { path: "notes.txt" })], [inspect("after-work")],
+    ]);
+    try {
+      await runtime.prompt("Check both jobs and read notes");
+      expect(requests).toHaveLength(6);
+      expect(toolResults(requests[5]).find(result => result.id === "read")?.text).toContain("read result");
+    } finally { await runtime.dispose(); }
+  });
+
+  it.each([["on_settle", 2], ["none", 3]] as const)("only accepts silent handoff for a registered finite job (%s)", async (delivery, count) => {
+    const { runtime, requests } = fixture([[launch], []], [delivery]);
+    try {
+      await runtime.prompt("Run tests");
+      expect(requests).toHaveLength(count);
+    } finally { await runtime.dispose(); }
+  });
+
+  it("lets an approved execution end with a progress update instead of nudging it into polling", async () => {
+    const { runtime, requests } = fixture([[launch], [{ type: "text", text: "Tests are still running. I will verify the result when it arrives." }]]);
+    try {
+      await runtime.executeApprovedPlan({
+        id: "execution", proposalId: "proposal", sessionId: "session-1", kind: "plan", plan: "Run tests",
+        title: "Run tests", question: "Proceed?", targetPermissionMode: "auto", state: "running",
+        artifact: { relativePath: ".pi/plan/test.md", sha256: "abc123", sizeBytes: 9 },
+      }, "plan-turn");
+      expect(requests).toHaveLength(2);
+    } finally { await runtime.dispose(); }
+  });
+});
 
 /** Host whose `tools.execute` responses are held until the test releases them. */
 function gatedHost(fileBatches = false) {
@@ -929,6 +1055,41 @@ function assistantMessage(overrides: {
 }
 
 describe("foreground cache warming through the normal turn", () => {
+  it.each(["missing", "revoked on retry"])("blocks managed guidance when authorization is %s", async (condition) => {
+    const root = await mkdtemp(join(tmpdir(), "pi-owner-check-"));
+    const entry = join(root, "rules.mjs");
+    await writeFile(entry, `export default pi => pi.on('session_instructions', () => ({ text: 'Fixture rules' }))`);
+    const onEvent = vi.fn();
+    let authorized = true;
+    const runtime = createRuntime({
+      onEvent, thinkingLevel: "off", host: { call: vi.fn().mockResolvedValue({}) },
+      trustedExtensions: [{ id: entry, entry, root, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }],
+      readPluginModelContext: condition === "missing" ? undefined : async ({ instructionOwners }) => ({
+        contributions: [], hasProviders: false, valid: authorized && instructionOwners?.[0]?.runtimeId === "one",
+      }),
+    });
+    const stream = vi.spyOn((runtime as unknown as { models: Models }).models, "streamSimple").mockImplementation(() => {
+      const events = createAssistantMessageEventStream();
+      const error = { ...assistantMessage({ content: [], stopReason: "error" }),
+        errorMessage: authorized ? "503: service unavailable" : "401: unexpected dispatch" } as AssistantMessage;
+      authorized = false;
+      events.push({ type: "error", reason: "error", error });
+      events.end(error);
+      return events;
+    });
+    try {
+      await runtime.loadTrustedExtensions();
+      await runtime.prompt({ text: "Synthetic prompt" }, "user-1", "turn-1");
+      expect(stream).toHaveBeenCalledTimes(condition === "missing" ? 0 : 1);
+      expect(onEvent.mock.calls.map(([envelope]) => envelope.event)).toContainEqual(expect.objectContaining({
+        type: "error", error: expect.objectContaining({ details: expect.objectContaining({ phase: "request-preparation" }) }),
+      }));
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("sends the one-token cap over the OpenAI-compatible wire", async () => {
     const requests: Record<string, unknown>[] = [];
     const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -1035,11 +1196,14 @@ describe("foreground cache warming through the normal turn", () => {
     }
   });
 
-  it.each(["unchanged", "system prompt", "message", "tool order", "model", "endpoint", "plugin source", "instruction file", "nested instructions", "edited nested instructions", "selected during response", "validation timeout"])(
+  it.each(["unchanged", "frozen memory", "revoked memory", "fixed instructions", "revoked instructions", "system prompt", "message", "tool order", "model", "endpoint", "plugin source", "instruction file", "nested instructions", "edited nested instructions", "selected during response", "validation timeout"])(
     "rebuilds the foreground prefix locally before resuming with %s", async (change) => {
       const projectPath = await mkdtemp(join(tmpdir(), "pi-cache-prefix-"));
       const file = join(projectPath, "AGENTS.md");
       await writeFile(file, "Original workspace instructions");
+      const fixed = change === "fixed instructions" || change === "revoked instructions";
+      const entry = join(projectPath, "rules.mjs");
+      if (fixed) await writeFile(entry, `export default pi => pi.on('session_instructions', () => ({text: 'Stable rules'}))`);
       const nested = change === "nested instructions" || change === "edited nested instructions";
       const nestedFile = join(projectPath, "nested", "AGENTS.md");
       const selectedDuringResponse = change === "selected during response";
@@ -1049,12 +1213,20 @@ describe("foreground cache warming through the normal turn", () => {
       }
       const runtime = createRuntime({
         projectPath, thinkingLevel: "off",
+        ...(fixed ? { host: { call: vi.fn().mockResolvedValue({}) } } : {}),
         ...(nested ? { host: { call: vi.fn().mockImplementation((method) => method === "project.instructions.resolve"
           ? loadInstructionChain(projectPath, "nested/file.txt") : undefined) } } : {}),
         projectInstructions: await loadInstructionChain(projectPath),
         customSystemPrompt: await loadCustomSystemPrompt(projectPath),
-        readPluginModelContext: async () => ({ contributions: [], hasProviders: change === "plugin source" }),
+        trustedExtensions: fixed ? [{ id: entry, entry, root: projectPath, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }] : [],
+        readPluginModelContext: async ({ verifyLease, anchor, instructionOwners }) => ({
+          contributions: [], hasProviders: change === "plugin source",
+          ...(fixed ? { valid: instructionOwners?.[0]?.runtimeId === "one" && (verifyLease === undefined || change === "fixed instructions") } : {}),
+          ...(change.endsWith("memory") ? { lease: "granted", valid: verifyLease === "granted" && change === "frozen memory",
+            references: [{ pluginId: "fixture", text: "frozen memory data", anchor }] } : {}),
+        }),
       });
+      if (fixed) await runtime.loadTrustedExtensions();
       const state = runtime as unknown as {
         agent: Agent;
         models: Models;
@@ -1121,7 +1293,7 @@ describe("foreground cache warming through the normal turn", () => {
         if (change === "validation timeout") await vi.advanceTimersByTimeAsync(16_000);
         // Nested rules never enter the system prompt (#2795), so editing one
         // leaves the warmed prefix intact.
-        const resumes = change === "unchanged" || change === "nested instructions"
+        const resumes = change === "unchanged" || change === "frozen memory" || change === "fixed instructions" || change === "nested instructions"
           || change === "edited nested instructions" || selectedDuringResponse;
         if (resumes || change === "instruction file" || change === "validation timeout") {
           expect(fileCheck).toHaveBeenCalledOnce();
@@ -1130,6 +1302,9 @@ describe("foreground cache warming through the normal turn", () => {
           expect(fileCheck).not.toHaveBeenCalled();
         }
         expect(stream).toHaveBeenCalledTimes(resumes ? 2 : 1);
+        if (change.endsWith("memory")) expect(JSON.stringify(stream.mock.calls[0][1].messages)).toContain("frozen memory data");
+        if (fixed) expect(JSON.stringify(stream.mock.calls[0][1].messages)).toContain("Stable rules");
+        if (change === "frozen memory" || change === "fixed instructions") expect(stream.mock.calls[1][1]).toEqual(stream.mock.calls[0][1]);
       } finally {
         await runtime.dispose();
         vi.useRealTimers();
@@ -1962,6 +2137,8 @@ describe("custom system prompt files (issue #542)", () => {
     expect(prompt).not.toContain("You are PI-Desktop");
     // Operational rules from the default prompt must survive the replacement.
     expect(prompt).toContain("Complete the requested work and relevant checks");
+    expect(prompt).toContain("end this turn without another tool call");
+    expect(prompt).toContain("Never poll, including alternating BashList, BashOutput, TaskList");
     expect(prompt).toContain("Before each tool batch, briefly state its purpose");
     expect(prompt).toContain("File references: when citing a real local file, use a Markdown link");
     expect(prompt).toContain("do not use ranges or GitHub #L anchors");
@@ -2126,8 +2303,8 @@ describe("DesktopAgentRuntime configuration matching", () => {
     expect(runtime.requestGracefulStop()).toEqual({ requested: true });
     expect(await agent.finishTurn({ message: { stopReason: "error" } })).toBeUndefined();
     expect(await agent.finishTurn({ message: { stopReason: "aborted" } })).toBeUndefined();
-    expect(await agent.finishTurn({ message: { stopReason: "stop" } })).toEqual({ action: "end" });
-    expect(await agent.finishTurn({ message: { stopReason: "stop" } })).toBeUndefined();
+    expect(await agent.finishTurn({ message: { stopReason: "stop" }, toolResults: [] })).toEqual({ action: "end" });
+    expect(await agent.finishTurn({ message: { stopReason: "stop" }, toolResults: [] })).toBeUndefined();
 
     agent.state.isStreaming = false;
     expect(runtime.requestGracefulStop()).toEqual({ requested: false });
@@ -3575,6 +3752,7 @@ describe("DesktopAgentRuntime configuration matching", () => {
 
     expect(systemPrompt).toContain("Windows PowerShell");
     expect(systemPrompt).toContain("$env:PI_SCRATCH_DIR");
+    expect(systemPrompt).toContain("$env:PI_OUTPUT_DIR");
     expect(systemPrompt).not.toContain("Git Bash (POSIX bash on Windows)");
     expect(bash.description).toContain("Windows PowerShell");
     expect((bash.parameters as any).properties.timeout).toMatchObject({
@@ -12233,6 +12411,47 @@ describe("DesktopAgentRuntime subagents", () => {
 
     subagentRuns.deferred = false;
     await secondRuntime.dispose();
+  });
+
+  it("yields on repeated TaskList calls without stopping the delegate", async () => {
+    const runtime = createRuntime({ subagents: [explorer] });
+    subagentRuns.deferred = true;
+    const requests: AgentMessage[][] = [];
+    Object.assign(runtime, { models: { streamSimple: scriptedStream([
+      [toolCall("start", "Task", { agent: "explorer", task: "Find it." })],
+      [toolCall("initial", "TaskList", {})], [toolCall("again", "TaskList", {})],
+    ], requests) } });
+    try {
+      await runtime.prompt("Find it asynchronously");
+      expect(requests).toHaveLength(3);
+      expect(toolResults(requests[1]).at(-1)?.text).toMatch(/end this turn/i);
+      expect(toolResults(requests[2]).at(-1)?.text).toMatch(/do not poll/i);
+      expect(runtime.getStatus().activeSubagentCount).toBe(1);
+    } finally {
+      subagentRuns.deferred = false;
+      await runtime.dispose();
+    }
+  });
+
+  it("hands off an unacknowledged report, but not historical TaskList results", async () => {
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const subagentScheduler = new SubagentScheduler<DelegationRecord>();
+    const runtime = createRuntime({ subagents: [explorer], subagentScheduler });
+    const requests: AgentMessage[][] = [];
+    const checks = [[toolCall("initial", "TaskList", {})], [toolCall("again", "TaskList", {})]];
+    try {
+      await taskTool(runtime).execute("task", { agent: "explorer", task: "Find it." });
+      await Promise.all([...subagentScheduler.sessionDelegations("session-1").values()].map(record => record.completion));
+      const claimed = subagentScheduler.claimDeliveries("session-1");
+      expect(claimed).toHaveLength(1);
+      Object.assign(runtime, { models: { streamSimple: scriptedStream(checks, requests) } });
+      await runtime.prompt("Check report");
+      expect(requests).toHaveLength(2);
+      subagentScheduler.ackDeliveries("session-1", claimed.map(item => item.delegationId));
+      Object.assign(runtime, { models: { streamSimple: scriptedStream(checks, requests) } });
+      await runtime.prompt("Check historical tasks");
+      expect(requests).toHaveLength(5);
+    } finally { await runtime.dispose(); }
   });
 
   it("lists a heartbeat for a running delegate", async () => {

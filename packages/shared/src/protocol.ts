@@ -1,5 +1,5 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 40 as const;
+export const SCHEMA_VERSION = 42 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
 export const APP_VERSION = "0.25.1-beta.1";
@@ -202,9 +202,6 @@ export const IPC = {
     sessionDeleteMessage: "pi-desktop/session/deleteMessage",
     sessionRetractPendingPrompt: "pi-desktop/session/retractPendingPrompt",
     sessionReplaceMessages: "pi-desktop/session/replaceMessages",
-    sessionSaveRevision: "pi-desktop/session/saveRevision",
-    sessionListRevisions: "pi-desktop/session/listRevisions",
-    sessionActivateRevision: "pi-desktop/session/activateRevision",
     sessionGetScratchPath: "pi-desktop/session/getScratchPath",
     sessionOpenScratchPath: "pi-desktop/session/openScratchPath",
     projectOpenFolder: "pi-desktop/project/openFolder",
@@ -575,6 +572,8 @@ export const IPC = {
      */
     pluginComposerSuggestion: "pi-desktop/plugin/composer/event/suggestion",
     composerFileLines: "pi-desktop/composer/event/fileLines",
+    /** A picked Browser element sent to the Composer (`BrowserElementAttachment`, #2393). */
+    composerBrowserElement: "pi-desktop/composer/event/browserElement",
     windowMaximized: "pi-desktop/window/event/maximized",
     windowFullScreen: "pi-desktop/window/event/fullscreen",
     windowWorkPanelResize: "pi-desktop/window/event/workPanelResize",

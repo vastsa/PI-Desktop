@@ -273,6 +273,62 @@ fn application_import_distinguishes_legacy_defaults_from_explicit_ptc() -> Resul
 }
 
 #[test]
+fn application_import_carries_reply_typography_and_legacy_bundles_drop_it() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut st = AppState::open(dir.path())?;
+    let (mut config, key) = test_config_and_key()?;
+    config.categories = BTreeMap::from([(domains::DOMAIN_APPLICATION.into(), true)]);
+    save_config(&st, &config)?;
+    let local = json!({
+        "theme": "dark",
+        "fontFamily": "'Inter', sans-serif",
+        "replyFontFamily": "'Georgia', serif",
+        "codeFontFamily": "'Fira Code', monospace",
+        "fontScale": 1.25,
+        "fontScaleReply": 1.15,
+        "typographyAxesVersion": 2,
+    });
+    st.db.set_setting("app", &local)?;
+    let explicit = capture_manifest(&mut st, &config, &key)?
+        .entities
+        .into_iter()
+        .find(|entity| entity.domain == domains::DOMAIN_APPLICATION)
+        .ok_or_else(|| anyhow!("application preferences not captured"))?;
+    for (field, value) in [
+        ("replyFontFamily", json!("'Georgia', serif")),
+        ("fontScaleReply", json!(1.15)),
+        ("typographyAxesVersion", json!(2)),
+    ] {
+        assert_eq!(
+            explicit.payload[field], value,
+            "{field} crosses config sync"
+        );
+    }
+
+    // A bundle captured before the reply axis existed carries no reply fields;
+    // applying it drops them from the local document, so the receiving build's
+    // legacy pin renders that bundle the way it was captured.
+    st.db.set_setting("app", &local)?;
+    let before = capture_manifest(&mut st, &config, &key)?;
+    let mut incoming = explicit.clone();
+    incoming.payload = json!({
+        "theme": "light",
+        "fontFamily": "'Inter', sans-serif",
+        "fontScale": 1.25,
+    });
+    domains::refresh_digest(&mut incoming);
+    let bundle = single_entity_bundle(before.clone(), incoming, "legacy");
+    apply_bundle_locked(&mut st, &mut config, &key, None, &before, &bundle)?;
+    let saved = st.db.get_setting("app")?.unwrap_or_default();
+    assert_eq!(saved["theme"], "light");
+    assert_eq!(saved["fontScale"], json!(1.25));
+    assert!(saved.get("replyFontFamily").is_none());
+    assert!(saved.get("fontScaleReply").is_none());
+    assert!(saved.get("typographyAxesVersion").is_none());
+    Ok(())
+}
+
+#[test]
 fn automation_import_requires_explicit_builtin_ptc_on_insert_and_update() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut st = AppState::open(dir.path())?;
@@ -402,5 +458,291 @@ fn apply_bundle_revalidates_instruction_file_before_overwrite_and_delete() -> Re
     });
     apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
     assert_eq!(std::fs::read_to_string(&agents_path)?, "local-edit-2");
+    Ok(())
+}
+
+struct TwoRootFixture {
+    _directory: tempfile::TempDir,
+    path_a: String,
+    path_b: String,
+    group_logical_id: String,
+}
+
+fn two_root_fixture(st: &mut AppState) -> Result<TwoRootFixture> {
+    let dir = tempfile::tempdir()?;
+    let first = dir.path().join("a");
+    let second = dir.path().join("b");
+    std::fs::create_dir_all(&first)?;
+    std::fs::create_dir_all(&second)?;
+    std::fs::write(first.join("AGENTS.md"), "a-local")?;
+    std::fs::write(second.join("AGENTS.md"), "b-local")?;
+    let path_a = crate::db::canonical_project_path(first.to_str().unwrap()).unwrap();
+    let path_b = crate::db::canonical_project_path(second.to_str().unwrap()).unwrap();
+    st.db.ensure_project(&path_a, false)?;
+    st.db.ensure_project(&path_b, false)?;
+    st.db
+        .create_project_group("Grouped", &[path_a.clone(), path_b.clone()])?;
+    let group_logical_id = "project-group:sender".to_string();
+    Ok(TwoRootFixture {
+        _directory: dir,
+        path_a,
+        path_b,
+        group_logical_id,
+    })
+}
+
+fn project_instruction_entity(
+    manifest: &RevisionManifest,
+    content: &str,
+) -> Result<PortableEntity> {
+    manifest
+        .entities
+        .iter()
+        .find(|entity| {
+            entity.domain == domains::DOMAIN_INSTRUCTIONS
+                && entity.payload.get("content").and_then(Value::as_str) == Some(content)
+        })
+        .cloned()
+        .ok_or_else(|| anyhow!("project instruction entity {content} was not captured"))
+}
+
+fn retarget_root(entity: &mut PortableEntity, root_id: &str, position: usize) {
+    entity.payload["projectGroupLogicalId"] = json!("project-group:sender");
+    entity.payload["projectLogicalId"] = json!(root_id);
+    entity.payload["projectRootPosition"] = json!(position);
+    entity.entity_id = format!("instructions:project:{root_id}");
+    domains::refresh_digest(entity);
+}
+
+#[test]
+fn reordered_remote_root_writes_to_its_mapped_folder_not_its_position() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut st = AppState::open(dir.path())?;
+    let (mut config, key) = test_config_and_key()?;
+    config
+        .categories
+        .insert(domains::DOMAIN_INSTRUCTIONS.to_string(), true);
+    save_config(&st, &config)?;
+    let fixture = two_root_fixture(&mut st)?;
+
+    // The sender promoted B to primary, so its entities report position 0
+    // for B. This device maps B's sender identity explicitly to folder B
+    // and the group in mapping-time order [A, B].
+    let sender_root_b = "project:sender-b".to_string();
+    config.project_group_mappings.insert(
+        fixture.group_logical_id.clone(),
+        vec![fixture.path_a.clone(), fixture.path_b.clone()],
+    );
+    config
+        .project_mappings
+        .insert(sender_root_b.clone(), fixture.path_b.clone());
+    save_config(&st, &config)?;
+
+    let local_before = capture_manifest(&mut st, &config, &key)?;
+    let mut remote_b = project_instruction_entity(&local_before, "b-local")?;
+    retarget_root(&mut remote_b, &sender_root_b, 0);
+    remote_b.payload["content"] = json!("b-remote");
+    domains::refresh_digest(&mut remote_b);
+
+    let bundle = single_entity_bundle(local_before.clone(), remote_b, "rev-reorder-1");
+    apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
+
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&fixture.path_b).join("AGENTS.md"))?,
+        "b-remote"
+    );
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&fixture.path_a).join("AGENTS.md"))?,
+        "a-local",
+        "position 0 must not route B's content into folder A"
+    );
+    Ok(())
+}
+
+#[test]
+fn unmapped_current_root_identity_defers_instead_of_writing_by_position() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut st = AppState::open(dir.path())?;
+    let (mut config, key) = test_config_and_key()?;
+    config
+        .categories
+        .insert(domains::DOMAIN_INSTRUCTIONS.to_string(), true);
+    save_config(&st, &config)?;
+    let fixture = two_root_fixture(&mut st)?;
+
+    // Only the group is mapped. The sender's current root identity for B
+    // has no explicit per-root mapping on this device, so applying it
+    // must defer rather than guess folder A from position 0.
+    config.project_group_mappings.insert(
+        fixture.group_logical_id.clone(),
+        vec![fixture.path_a.clone(), fixture.path_b.clone()],
+    );
+    save_config(&st, &config)?;
+
+    let local_before = capture_manifest(&mut st, &config, &key)?;
+    let mut remote_b = project_instruction_entity(&local_before, "b-local")?;
+    retarget_root(&mut remote_b, "project:sender-b", 0);
+    remote_b.payload["content"] = json!("b-remote");
+    domains::refresh_digest(&mut remote_b);
+
+    let bundle = single_entity_bundle(local_before.clone(), remote_b, "rev-reorder-2");
+    apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
+
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&fixture.path_a).join("AGENTS.md"))?,
+        "a-local"
+    );
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&fixture.path_b).join("AGENTS.md"))?,
+        "b-local",
+        "an unmapped current root identity must not be routed by position"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_reviewed_legacy_instruction_uses_the_bound_files_freshness_check() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut st = AppState::open(dir.path())?;
+    let (mut config, key) = test_config_and_key()?;
+    let fixture = two_root_fixture(&mut st)?;
+    let local = capture_manifest(&mut st, &config, &key)?;
+    let mut remote = project_instruction_entity(&local, "b-local")?;
+    retarget_root(&mut remote, "project-root:old-slot-zero", 0);
+    remote.payload["content"] = json!("recovered");
+    domains::refresh_digest(&mut remote);
+    config
+        .project_mappings
+        .insert(remote.root_mapping_key().unwrap(), fixture.path_b.clone());
+    save_config(&st, &config)?;
+    let bundle = single_entity_bundle(local.clone(), remote, "legacy-file");
+    apply_bundle_locked(&mut st, &mut config, &key, None, &local, &bundle)?;
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&fixture.path_b).join("AGENTS.md"))?,
+        "recovered"
+    );
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&fixture.path_a).join("AGENTS.md"))?,
+        "a-local"
+    );
+    Ok(())
+}
+
+#[test]
+fn legacy_position_root_requires_an_explicit_mapping_for_writes_and_deletes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut st = AppState::open(dir.path())?;
+    let (mut config, key) = test_config_and_key()?;
+    config.include_memory = true;
+    save_config(&st, &config)?;
+    let fixture = two_root_fixture(&mut st)?;
+    let a_entries = json!([{ "id": "a-1", "title": "A", "content": "a-mem" }]);
+    let b_entries = json!([{ "id": "b-1", "title": "B", "content": "b-mem" }]);
+    st.db
+        .set_project_memory_entries(&fixture.path_a, &a_entries)?;
+    st.db
+        .set_project_memory_entries(&fixture.path_b, &b_entries)?;
+    config.project_group_mappings.insert(
+        fixture.group_logical_id.clone(),
+        vec![fixture.path_a.clone(), fixture.path_b.clone()],
+    );
+    save_config(&st, &config)?;
+
+    fn root_memory_entity(manifest: &RevisionManifest, content: &str) -> Result<PortableEntity> {
+        manifest
+            .entities
+            .iter()
+            .find(|entity| {
+                entity.domain == domains::DOMAIN_MEMORY
+                    && entity.payload["memory"]["entries"][0]["content"].as_str() == Some(content)
+            })
+            .cloned()
+            .ok_or_else(|| anyhow!("root memory entity {content} was not captured"))
+    }
+    fn retarget_memory(entity: &mut PortableEntity, root_id: &str, position: usize) {
+        entity.payload["projectGroupLogicalId"] = json!("project-group:sender");
+        entity.payload["projectLogicalId"] = json!(root_id);
+        entity.payload["projectRootPosition"] = json!(position);
+        entity.entity_id = format!("memory:{root_id}");
+        domains::refresh_digest(entity);
+    }
+    fn memory_content(st: &AppState, path: &str) -> Result<String> {
+        Ok(st
+            .db
+            .get_project_memory(path)?
+            .entries
+            .and_then(|entries| entries.into_iter().next())
+            .map(|entry| entry.content)
+            .unwrap_or_default())
+    }
+
+    let legacy_root_b = "project-root:old-slot-one".to_string();
+    let local_before = capture_manifest(&mut st, &config, &key)?;
+    let mut remote_b = root_memory_entity(&local_before, "b-mem")?;
+    retarget_memory(&mut remote_b, &legacy_root_b, 0);
+    remote_b.payload["memory"]["entries"][0]["content"] = json!("b-legacy-remote");
+    domains::refresh_digest(&mut remote_b);
+    let bundle = single_entity_bundle(local_before.clone(), remote_b, "rev-legacy-1");
+    apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
+    assert_eq!(memory_content(&st, &fixture.path_a)?, "a-mem");
+    assert_eq!(memory_content(&st, &fixture.path_b)?, "b-mem");
+    let pending = load_pending(&st, &key)?;
+    let write_key = public_pending(pending.as_ref())[0]
+        .mapping_key
+        .clone()
+        .unwrap();
+    assert_ne!(write_key, legacy_root_b);
+    config
+        .project_mappings
+        .insert(write_key.clone(), fixture.path_b.clone());
+    apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
+    assert_eq!(memory_content(&st, &fixture.path_b)?, "b-legacy-remote");
+    assert_eq!(memory_content(&st, &fixture.path_a)?, "a-mem");
+
+    let acknowledged = bundle.manifest.clone();
+    st.db
+        .set_project_memory_entries(&fixture.path_b, &b_entries)?;
+    let local_before = capture_manifest(&mut st, &config, &key)?;
+    apply_bundle_locked(
+        &mut st,
+        &mut config,
+        &key,
+        Some(&acknowledged),
+        &local_before,
+        &bundle,
+    )?;
+    assert_eq!(memory_content(&st, &fixture.path_b)?, "b-mem");
+    assert!(load_pending(&st, &key)?.is_none());
+    let local_before = capture_manifest(&mut st, &config, &key)?;
+    let mut tombstone = root_memory_entity(&local_before, "b-mem")?;
+    retarget_memory(&mut tombstone, &legacy_root_b, 0);
+    tombstone.deleted = true;
+    domains::refresh_digest(&mut tombstone);
+    let bundle = single_entity_bundle(local_before.clone(), tombstone, "rev-legacy-2");
+    config
+        .project_mappings
+        .insert(legacy_root_b, fixture.path_a.clone());
+    apply_bundle_locked(
+        &mut st,
+        &mut config,
+        &key,
+        Some(&acknowledged),
+        &local_before,
+        &bundle,
+    )?;
+    assert_eq!(memory_content(&st, &fixture.path_a)?, "a-mem");
+    assert_eq!(memory_content(&st, &fixture.path_b)?, "b-mem");
+    let pending = load_pending(&st, &key)?;
+    let delete_key = public_pending(pending.as_ref())[0]
+        .mapping_key
+        .clone()
+        .unwrap();
+    assert_ne!(write_key, delete_key);
+    config
+        .project_mappings
+        .insert(delete_key, fixture.path_b.clone());
+    apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
+    assert_eq!(memory_content(&st, &fixture.path_b)?, "");
+    assert_eq!(memory_content(&st, &fixture.path_a)?, "a-mem");
     Ok(())
 }

@@ -100,7 +100,23 @@ export interface LanInterface {
   address: string;
   name: string;
 }
+export const PUBLIC_WEBUI_DEFAULT_PORT = 37181;
+export const PUBLIC_WEBUI_MIN_PASSWORD = 15;
+export interface PublicWebUiView {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  devices: LanDevice[];
+  error: string | null;
+}
+export type PublicWebUiAction =
+  | { kind: "public"; action: "start"; port: number; password: string }
+  | { kind: "public"; action: "password"; password: string }
+  | { kind: "public"; action: "stop" | "retry" }
+  | { kind: "public"; action: "revoke"; id: string }
+  | { kind: "public"; action: "setToolApprovals"; id: string; enabled: boolean };
 export interface LanAdminView {
+  publicAccess?: PublicWebUiView;
   /** Saved preference; a failed bind can leave the service enabled but not running. */
   enabled: boolean;
   running: boolean;
@@ -114,6 +130,7 @@ export interface LanAdminView {
   error: string | null;
 }
 export type LanAdminAction =
+  | PublicWebUiAction
   | { kind: "state" | "stop" | "issueCode" }
   | { kind: "start"; address: string; port: number }
   | { kind: "revoke"; id: string }

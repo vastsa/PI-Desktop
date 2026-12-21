@@ -1,5 +1,20 @@
 # E2E Scenarios: Plugins and Extensions
 
+## E2E-plugin-active-directory
+
+In an isolated profile install a plugin with workspace `fs.read`. Select a
+local project chat and a temporary chat, each with its own scratch file. Ask
+the plugin process for `session.getActiveDirectory()` on activation. Verify
+the returned directory follows the selected session, the temporary chat has
+no project, and the project group and `pi.fs` roots do not change. Switch
+away and back while a lookup is pending: the stale result must be null.
+Check home, remote, missing grants, inactive scope and a symlink in place of
+scratch. Delete the session and retry discovery with the previous binding;
+no directory may be recreated. Automated coverage: `rpc::write_scope_tests`,
+`plugin-session-directory.test.mjs` and
+`plugin-session-follow.test.mjs`; installed consumer: File Manager's
+`tests/electron/verify-session-directories.mjs`.
+
 ## E2E-plugin-view-refresh-order
 
 Hold the first project's plugin view request, switch projects and complete the second request, then resolve or reject the first. Verify the production WorkPanel launcher retains only the current project's views. Also switch projects without another request and reject stale writes. Coverage: `plugin-view-refresh-order.test.mjs`, view contracts and `scripts/e2e-plugin-view-refresh-order.mjs` with production WorkPanel/useAppStore in Electron. Host view results are controlled.
@@ -429,6 +444,17 @@ window; opening a normal panel afterward must still work.
 - **Specs linked**: `07-plugins/03-plugin-api.md`, `07-plugins/02-plugin-manifest-schema.md`, `04-ux/02-i18n-english-first.md`, ADR 0280
 - **Acceptance**: G (plugin i18n)
 - **Status**: Automated in part (`apps/desktop/test/plugin-settings.test.mjs`, `plugin-work-panel-views.test.mjs`); UI walk-through Documented
+
+## E2E-024AB: Plugin workspace glob keeps the host responsive
+
+- **Steps**: Through the plugin host bridge, start a scoped glob over a test
+  workspace with more than 500 matching entries. Schedule an event-loop
+  callback before it finishes. Repeat while switching the workspace.
+- **Expected**: The callback runs during the scan; scope filters and the
+  500-match cap still apply. Switching workspace or unloading the plugin rejects
+  the pending request rather than returning stale names.
+- **Automated**: `apps/desktop/test/plugin-fs-scope.test.mjs`, with the
+  invoking-session root also covered by `plugin-fs-session-root.test.mjs`.
 
 ## E2E-024Y: Large-file plugin reads and dropped-file grants stay host-gated
 
@@ -4063,24 +4089,47 @@ registry-only installation and credential isolation.
   response. Select the second suggestion in the left `composerControl` slot,
   switch sessions and return, refresh, then accept.
 - **Expected**: Recall guidance, not memory bodies or save instructions, reaches
-  the system prompt. A real tool invocation returns the matching fact. One
+  the system prompt. The first outbound user message and tool follow-ups carry
+  the same bounded, untrusted snapshot. The stored user message contains no
+  injected data. A real tool invocation returns the matching fact. One
   completion yields three lines. The other session shows none of them; return
   restores the selected line at no cost. Refresh replaces the group once.
   Accept fills only the draft and creates no user message.
 - **Additional checks**: With memory off there is no memory tool or policy.
+  Seed distinct facts in two projects and a shared user preference. Keep the
+  first session selected and prompt the second through the renderer bridge.
+  Both its outgoing snapshots and the real recall tool result must contain
+  the second project's fact and the shared preference, never the selected
+  project's fact. The foreground selection must not change.
   Enable writes in Agent, save and delete a fact, and verify Plan and Goal
   cannot write. Repeat with `--enhancements --ptc`: the provider gets write
   guidance but not the memory tool declaration. ToolSearch activates the tool
-  and the next script saves exactly one user fact through the plugin.
+  and the next script saves exactly one user fact through the plugin. A later
+  turn preserves the original prefix; a new session sees the saved fact.
+  With `--memory-off` no snapshot, policy or tool is present. Also verify cold
+  restore, new checkpoint, empty snapshots, scope changes, canceled reads and
+  lease revocation with the host and runtime integration suites. Test multiple
+  trusted instruction owners, independent revision changes, mode isolation,
+  checkpoint refresh, denial before dispatch without an owner verifier,
+  and denial of stale owners on retry and warming. A settled turn permits
+  only read-only lease verification, never new snapshot reads or writes.
+  `node scripts/e2e-sidecar-idle-release.mjs` checks cold instruction replay
+  with a non-memory plugin and the real system journal. Change its policy,
+  disable it and re-enable it with new guidance: no removed section may
+  resurface on the wire. Verify that changed tool permissions invalidate
+  warming without rotating the read key, and that repeated identical settings
+  leave it eligible. Reject stale, replayed and cross-turn writes in Host tests.
   Reach the capacity threshold, compact and reload: the reduced
   level and pending write survive together. A rejected summary must leave
   the original file unchanged. Prompt enhancement preserves the user's goal,
   scope, negations and approval boundaries; a custom template still wins.
 - **Coverage**: `node scripts/e2e-plugin-ui-slots.mjs --enhancements` (Electron
   recall and slot journey, repeat with `--memory-off` to verify exclusion),
+  `node scripts/e2e-plugin-ui-slots.mjs --enhancements --ptc` (deferred save),
   `apps/desktop/test/bundled-official-enhancements.test.mjs`
   (process lifecycle and compaction), and upstream plugin contract tests.
-- **Specs linked**: `07-plugins/03-plugin-api.md`, `07-plugins/16-trusted-extensions.md`.
+- **Specs linked**: `07-plugins/03-plugin-api.md`, `07-plugins/16-trusted-extensions.md`,
+  [frozen plugin session context](../../../adr/frozen-plugin-session-context.md).
 
 ## E2E-1175: A plugin suggestion rides in the Composer placeholder and is taken with Tab
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.0-pi.5
+
+- Add Session artifacts with per-conversation version history, recent turns,
+  comparison, reveal and Save As. Declare the two selection-bound grants.
+
 ## 0.14.0-pi.4
 
 - Re-vendor upstream commit `ffabf503ebcde305da8c89a5dee89d15edceddeb`

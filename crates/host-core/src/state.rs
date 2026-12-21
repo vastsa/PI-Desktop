@@ -29,6 +29,14 @@ const PLUGIN_BATCH_IMPORT_RATE_LIMIT: usize = 5;
 const PLUGIN_DELETE_RATE_LIMIT: usize = 20;
 const PLUGIN_MESSAGE_WRITE_RATE_LIMIT: usize = 60;
 
+pub(crate) struct SessionContextWrite {
+    pub turn: String,
+    pub revision: String,
+    pub lease: String,
+    pub anchor: u32,
+    pub permit: String,
+}
+
 pub struct AppState {
     pub data_dir: std::path::PathBuf,
     pub db: Database,
@@ -109,9 +117,16 @@ pub struct AppState {
     pub mode_gate_executions: crate::mode_runs::GateExecutions,
     /// Approved executions actually admitted to a turn by this Host process.
     pub(crate) model_execution_turns: model_execution_turns::ModelExecutionTurns,
+    pub(crate) session_context_writes: HashMap<(String, String), SessionContextWrite>,
 }
 
 impl AppState {
+    pub(crate) fn release_session_admissions(&mut self, id: &str) {
+        self.model_execution_turns.release_session(id);
+        self.session_context_writes
+            .retain(|(session, _), _| session != id);
+    }
+
     pub fn open(data_dir: &std::path::Path) -> Result<Self> {
         let db = Database::open_in_dir(data_dir)?;
         crate::scheduled::automation::recover(&db)?;
@@ -196,12 +211,13 @@ impl AppState {
             pending_permissions: HashMap::new(),
             pending_bash_aborts: HashMap::new(),
             pending_tool_aborts: HashMap::new(),
-            hashline: crate::tools::HashlineStore::new(),
+            hashline: crate::tools::HashlineStore::with_data_dir(data_dir),
             computer_grant: None,
             computer_press: Default::default(),
             computer_stopped_at: None,
             mode_gate_executions: crate::mode_runs::GateExecutions::default(),
             model_execution_turns: model_execution_turns::ModelExecutionTurns::default(),
+            session_context_writes: HashMap::new(),
         })
     }
 

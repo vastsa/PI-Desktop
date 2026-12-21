@@ -25,6 +25,12 @@ it("keeps the plugin policy contract independent of the PTC execution path", () 
 });
 
 describe("validateManifest", () => {
+  it.each(["modelContext", "sessionContext"])("gates %s behind the model-context grant", (name) => {
+    const input = { ...base, contributes: { [name]: true } };
+    expect(validateManifest(input).error).toMatch(/agent.modelContext/);
+    expect(validateManifest({ ...input, permissions: ["agent.modelContext"] }).ok).toBe(true);
+    expect(validateManifest({ ...input, contributes: { [name]: false } }).ok).toBe(false);
+  });
   it("accepts only an explicit data-free collaboration sidebar opt-in", () => {
     expect(validateManifest(base).ok).toBe(true);
     expect(validateManifest({ ...base, contributes: { sessionCollaborationSidebar: true } }).ok).toBe(true);
@@ -759,6 +765,8 @@ describe("PLUGIN_PERMISSIONS", () => {
       "models.list",
       "project.create",
       "session.read",
+      "session.artifacts.read",
+      "session.artifacts.preview",
       "session.autoTitle",
       "usage.read",
       "fs.read",

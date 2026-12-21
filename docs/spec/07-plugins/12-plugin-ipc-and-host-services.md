@@ -13,6 +13,12 @@ The following is a logical responsibility map, not a list of exported classes.
 Rust host-core owns the durable plugin registry, installation, and marketplace
 operations under `crates/host-core/src/plugins/`.
 
+The [session artifacts gateway](03-plugin-api.md#session-artifacts-local-selected-session-only)
+serves both the panel bridge and plugin process. Neither can call the internal
+Host RPC directly. The main process owns selection, scope, the native Save As
+dialog and OS reveal. Rust verifies version ownership, active history and
+object integrity. Session selection is independent of the workspace folder.
+
 ```text
 PluginManager
  ├─ PluginRegistryStore
@@ -204,6 +210,22 @@ If the file or project becomes unavailable before the reference is stored,
 the drop is ignored.
 If the drop target changes while Main stores the reference, Main discards the
 unclaimed record only if its path still resolves to the original record path.
+
+The bundled Browser chrome (`pi.browser/browser`) also has host-owned panel
+channels: `browser.pickElement` and `browser.cancelElementPick`. Main answers
+them before the plugin runtime for the visible built-in sender with live
+project and permission checks. The start payload identifies the request,
+session and tab. Only its sender and request can cancel it. Readiness events
+are scoped to that request. Other plugins fall through to their own channels.
+`pi-desktop/composer/event/browserElement` transfers `{ attachment, expiresAt }`
+and a one-use message port to the main window, never to the panel. The
+Composer requests a localized HTML name; Main writes the bounded attachment
+and revalidates ownership before granting the file. A boolean reply confirms
+insertion or refusal. Preparation and acknowledgement each have their own
+ten-second deadline; the insertion grant expires one second before the
+acknowledgement deadline. See
+`03-plugin-api.md` (browser element picking) and the
+[element pick ADR](../../adr/browser-element-pick-to-composer.md).
 
 ## 4.1 Events (host → plugin process)
 

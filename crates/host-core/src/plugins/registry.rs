@@ -135,6 +135,7 @@ impl PluginManager {
                     fs: manifest.fs.clone(),
                     settings: derive_settings(&manifest),
                     context_strategy_ids: manifest.context_strategy_ids(),
+                    provides_session_context: manifest.provides_session_context(),
                     i18n: manifest.i18n.clone(),
                 });
             }
@@ -294,6 +295,7 @@ impl PluginManager {
             };
             plugin.settings = derive_settings(&manifest);
             plugin.context_strategy_ids = manifest.context_strategy_ids();
+            plugin.provides_session_context = manifest.provides_session_context();
             plugin.i18n = manifest.i18n.clone();
         }
         Ok(())
@@ -349,6 +351,7 @@ impl PluginManager {
             fs: manifest.fs.clone(),
             settings: derive_settings(&manifest),
             context_strategy_ids: manifest.context_strategy_ids(),
+            provides_session_context: manifest.provides_session_context(),
             i18n: manifest.i18n.clone(),
         };
         self.upsert_summary(summary)

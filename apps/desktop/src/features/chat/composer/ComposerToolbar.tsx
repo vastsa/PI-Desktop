@@ -118,7 +118,7 @@ export function ComposerToolbar({
 }: ComposerToolbarProps) {
   const platform = (window.piDesktop?.platform ?? "darwin") as ShortcutPlatform;
   const steeringShortcut = keybindingDisplayParts("Alt+Enter", platform).join("+");
-  return (
+  const toolbar = (
     <div className="composer-toolbar">
       <div className="composer-left">
         <div className="composer-plus">
@@ -137,9 +137,6 @@ export function ComposerToolbar({
           </TooltipButton>
         </div>
         {localToolsAllowed ? <LiveVoiceControls t={t} workSessionId={workSessionId} /> : null}
-        {localToolsAllowed ? (
-          <ComputerUseIndicator sessionId={workSessionId ?? null} abort={abort} />
-        ) : null}
         <ComposerModePicker
           t={t}
           mode={mode}
@@ -303,6 +300,15 @@ export function ComposerToolbar({
         )}
       </div>
     </div>
+  );
+
+  return (
+    <>
+      {localToolsAllowed ? (
+        <ComputerUseIndicator sessionId={workSessionId ?? null} abort={abort} />
+      ) : null}
+      {toolbar}
+    </>
   );
 }
 

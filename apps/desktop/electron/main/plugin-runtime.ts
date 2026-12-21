@@ -9,13 +9,15 @@ import {
   rmSync,
 } from "node:fs";
 import type { Stats } from "node:fs";
-import { open as openFile } from "node:fs/promises";
+import { open as openFile, readdir, stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { MAX_PLUGIN_BINARY_RESPONSE_BYTES, pluginNetFetch, parseFetchRedirect, type PluginFetchTransport } from "./plugin-net-fetch";
 import type { LoadedSkillDocument } from "./skill-document";
 import { assertLocalPluginRoot, pluginFsReadOptions, readRemotePluginFiles, type PluginRemoteFilesRead } from "./plugin-remote-files";
 import { getModuleDirectory } from "./module-path";
+import { artifactChannels, invokeArtifact, type ArtifactDependencies } from "./services/plugin-session-artifacts";
 import {
   SESSION_WRITE_GRANTS,
   describeSessionWriteProblem,
@@ -62,6 +64,7 @@ import {
   validateMcpServer,
   type ClipboardHistoryEntry,
   type PluginActiveSession,
+  type PluginSessionDirectory,
   type PluginContextCardInput, type PluginContextCardActionInput,
   type PluginCompleteInput,
   type PluginCompleteResult,
@@ -88,7 +91,6 @@ import {
   type PluginComposerSuggestInput,
   type PluginComposerSuggestResult,
   type PluginComposerClearSuggestionInput,
-  type PluginModelContextInput,
   PLUGIN_COMPOSER_SUGGESTION_MAX_CHARS,
   PLUGIN_COMPOSER_SUGGESTION_TTL_MS,
   PLUGIN_COMPOSER_SUGGESTION_TTL_MIN_MS,
@@ -97,6 +99,7 @@ import {
   type PluginThemeVariableContrib,
   type PluginToolExecContext,
 } from "@pi-desktop/plugin-sdk";
+import { contextProviders } from "./runtime/context-providers";
 import {
   isAllowedKeybinding,
   isReservedKeybinding,
@@ -549,11 +552,9 @@ export type PluginHostServices = {
     deleteMessage: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
     truncateFrom: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
   };
-  /**
-   * The session the user is looking at, as the shell shows it. Read from the
-   * host's own selection and turn maps, so a plugin never infers it.
-   */
   getActiveSession?: () => PluginActiveSession | null;
+  artifacts?: ArtifactDependencies;
+  getActiveDirectory?: (pluginId: string) => Promise<PluginSessionDirectory | null>;
   /**
    * Whether a plugin's contributions still apply to the shell's current
    * project. The same scope check every view IPC applies, so a project-scoped
@@ -609,7 +610,6 @@ const SESSION_READ_DESKTOP_OPERATIONS = new Set([
   SESSION_LIST_DESKTOP_OPERATION,
   "session/get",
   "session/listMessages",
-  "session/listRevisions",
 ]);
 
 /** The single session a targeted session read names, when its args carry one. */
@@ -700,6 +700,8 @@ const HOST_API_ALLOWLIST = new Set([
   "browser.cdp",
   "models.list",
   "session.getActive",
+  ...artifactChannels,
+  "session.getActiveDirectory",
   "session.getLlmContext",
   "session.getAutoTitleContext",
   "session.setAutoTitle",
@@ -896,6 +898,8 @@ type PendingCall = {
 };
 
 type LoadedPlugin = {
+  sessionContextKey?: string;
+  sessionContextGeneration?: number;
   manifest: PluginManifest;
   runtimeId: string;
   path: string;
@@ -1918,41 +1922,14 @@ export class PluginRuntime {
     }
   }
 
-  /** Capture only providers permitted at the first request of a durable turn. */
-  modelContextProviders(inScope: (pluginId: string) => boolean) {
-    return [...this.loaded.values()]
-      .filter((loaded) => loaded.manifest.contributes?.modelContext === true && loaded.child &&
-        !loaded.disposing && loaded.permissions.has("agent.modelContext") && inScope(loaded.manifest.id))
-      .sort((a, b) => a.manifest.id.localeCompare(b.manifest.id))
-      .slice(0, 8)
-      .map((loaded) => {
-        const pluginId = loaded.manifest.id;
-        const eligible = () => this.loaded.get(pluginId) === loaded && Boolean(loaded.child) &&
-          !loaded.disposing && loaded.permissions.has("agent.modelContext") && inScope(pluginId);
-        return {
-          pluginId,
-          eligible,
-          read: async (input: PluginModelContextInput, signal: AbortSignal): Promise<string | undefined> => {
-            if (!eligible() || signal.aborted) return undefined;
-            try {
-              const result = await this.sendToChild(loaded,
-                { t: "call", method: "agent.modelContext", payload: input }, 250, signal);
-              if (!eligible() || signal.aborted || result === null) return undefined;
-              const text = (result as { text?: unknown } | undefined)?.text;
-              if (typeof text !== "string" || text.length > 4096 || Buffer.byteLength(text, "utf8") > 4096) {
-                throw apiError("PLUGIN_INVALID_RESULT", "invalid model context contribution");
-              }
-              return text.trim() || undefined;
-            } catch (error) {
-              if (!signal.aborted) this.services.audit?.({
-                pluginId, api: "agent.modelContext", ok: false,
-                errorCode: (error as PluginApiError)?.code ?? "PLUGIN_CONTEXT_FAILED", ts: Date.now(),
-              });
-              return undefined;
-            }
-          },
-        };
-      });
+  private invalidateSessionContext(loaded: LoadedPlugin) {
+    loaded.sessionContextGeneration = (loaded.sessionContextGeneration ?? 0) + 1;
+    this.services.onPluginSettingsChanged?.(loaded.manifest.id);
+  }
+
+  modelContextProviders(inScope: (pluginId: string) => boolean, kind: "modelContext" | "sessionContext" = "modelContext") {
+    return contextProviders(this.loaded, inScope, kind, (loaded, message, signal) =>
+      this.sendToChild(loaded, message, 250, signal), this.services.audit);
   }
 
   /** Fixed process hooks only; never consult the command or panel bridges. */
@@ -2185,11 +2162,11 @@ export class PluginRuntime {
     return t;
   }
 
-  /**
-   * Push a one-way host event to every loaded plugin process. Panel pages
-   * receive the same names through `pluginBridge.on`; this is the process
-   * half (spec 07 §5).
-   */
+  canReadArtifacts(pluginId: string): boolean {
+    const loaded = this.loaded.get(pluginId);
+    return !!loaded && !loaded.disposing && loaded.permissions.has("session.artifacts.read");
+  }
+
   broadcastEvent(event: string, args: unknown[] = [], filter?: (pluginId: string) => boolean): void {
     for (const loaded of this.loaded.values()) {
       if (filter && !filter(loaded.manifest.id)) continue;
@@ -2595,6 +2572,7 @@ export class PluginRuntime {
     const forwardToPanel = () => this.sendToChild(loaded,
       { t: "call", method: "panel.invoke", payload: { channel, payload: payload ?? {} } }, PLUGIN_PANEL_TIMEOUT_MS);
     if (PANEL_SKILL_CHANNELS.has(channel)) return forwardToPanel();
+    if (artifactChannels.includes(channel)) return this.dispatchHostCall(loaded, channel, [payload]);
     const api = this.hostApi(loaded);
     switch (channel) {
       case "ui.showToast":
@@ -2622,8 +2600,6 @@ export class PluginRuntime {
         await api.ui.revealView(payload as PluginRevealViewInput);
         return { ok: true };
       case "session.getActive":
-        // A docked view follows the user's selection the same way a plugin
-        // process does, and reads the same snapshot.
         return this.readActiveSession(loaded);
       case "fs.readText":
         return api.fs.readText(String(payload?.path ?? ""));
@@ -2876,6 +2852,10 @@ export class PluginRuntime {
     args: unknown[],
   ): Promise<unknown> {
     const pluginId = loaded.manifest.id;
+    if (artifactChannels.includes(api)) return invokeArtifact(this.services, pluginId, api, args[0], permission => {
+      if (loaded.disposing || this.loaded.get(pluginId) !== loaded) throw apiError("PLUGIN_UNLOADED", "Plugin unloaded");
+      this.assertPermission(loaded, permission);
+    });
     switch (api) {
       case "commands.register": {
         const descriptor = (args[0] ?? {}) as {
@@ -3078,6 +3058,19 @@ export class PluginRuntime {
           throw apiError(code, (error as Error).message);
         }
       }
+      case "agent.setSessionContext": {
+        this.assertPermission(loaded, "agent.modelContext");
+        if (!loaded.manifest.contributes?.sessionContext) throw apiError("PERMISSION_DENIED", "Undeclared session context");
+        const key = args[0];
+        if (key !== null && (typeof key !== "string" || !/^[a-zA-Z0-9._-]{1,128}$/.test(key))) {
+          throw apiError("INVALID_ARGUMENT", "Invalid session context key");
+        }
+        if (loaded.sessionContextKey !== (key ?? undefined)) {
+          loaded.sessionContextKey = key ?? undefined;
+          this.invalidateSessionContext(loaded);
+        }
+        return { ok: true };
+      }
       case "agent.registerTool": {
         this.assertPermission(loaded, "agent.tool.register");
         const descriptor = (args[0] ?? {}) as {
@@ -3095,7 +3088,7 @@ export class PluginRuntime {
           descriptor.schema,
           name,
         );
-        this.tools.set(fullName, {
+        const tool: RegisteredPluginTool = {
           fullName,
           pluginId,
           name,
@@ -3165,11 +3158,18 @@ export class PluginRuntime {
               this.toolInvocations.finish(invocation);
             }
           },
-        });
+        };
+        const previous = this.tools.get(fullName);
+        this.tools.set(fullName, tool);
+        if (loaded.manifest.contributes?.sessionContext && (!previous || !isDeepStrictEqual(previous, { ...tool, execute: previous.execute }))) {
+          this.invalidateSessionContext(loaded);
+        }
         return { ok: true };
       }
       case "agent.unregisterTool": {
-        this.tools.delete(pluginToolName(pluginId, String(args[0] ?? "")));
+        if (this.tools.delete(pluginToolName(pluginId, String(args[0] ?? ""))) && loaded.manifest.contributes?.sessionContext) {
+          this.invalidateSessionContext(loaded);
+        }
         return { ok: true };
       }
       case "speech.registerAdapter": {
@@ -3229,14 +3229,19 @@ export class PluginRuntime {
         });
         return models;
       }
-      case "session.getLlmContext": {
+      case "session.getLlmContext":
         return this.readSessionContext(loaded);
-      }
-      case "session.getActive": {
-        // The selected session, not a session the plugin names: the host
-        // reports what the user is looking at and refuses to address anything
-        // else (spec 07-plugins/03 §session).
+      case "session.getActive":
         return this.readActiveSession(loaded);
+      case "session.getActiveDirectory": {
+        this.assertPermission(loaded, "fs.read");
+        if (loaded.fsPolicy.read?.root !== "workspace" || !this.services.isPluginActiveInProject?.(pluginId)) {
+          throw apiError("PERMISSION_DENIED", "active workspace read scope required");
+        }
+        const directory = await this.services.getActiveDirectory?.(pluginId);
+        if (this.loaded.get(pluginId) !== loaded || loaded.disposing || !this.services.isPluginActiveInProject?.(pluginId)) return null;
+        this.services.audit?.({ pluginId, api: "session.getActiveDirectory", ok: true, ts: Date.now() });
+        return directory ?? null;
       }
       case "session.getAutoTitleContext": {
         this.assertPermission(loaded, "session.autoTitle");
@@ -4713,14 +4718,6 @@ export class PluginRuntime {
     return current.count > MAX_COMPLETES_PER_WINDOW;
   }
 
-  /**
-   * `session.getActive`: the selected session as the shell shows it.
-   *
-   * Ungated like `workspace.get`, because it reports facts the user already
-   * sees — the session on screen and its project path — and never a session the
-   * plugin names. Turn identity comes from the host's live turn map, so a plugin
-   * does not have to infer a running task from the previous turn's end event.
-   */
   private async readActiveSession(loaded: LoadedPlugin): Promise<PluginActiveSession | null> {
     if (!this.services.getActiveSession) {
       throw apiError("UNSUPPORTED", "host api not available: session.getActive");
@@ -4731,12 +4728,7 @@ export class PluginRuntime {
       throw apiError("PERMISSION_DENIED", "plugin is not active in this project");
     }
     const snapshot = this.services.getActiveSession();
-    this.services.audit?.({
-      pluginId: loaded.manifest.id,
-      api: "session.getActive",
-      ok: true,
-      ts: Date.now(),
-    });
+    this.services.audit?.({ pluginId: loaded.manifest.id, api: "session.getActive", ok: true, ts: Date.now() });
     return snapshot;
   }
 
@@ -6472,35 +6464,50 @@ export class PluginRuntime {
         },
         glob: async (pattern: string) => {
           this.assertPermission(loaded, "fs.read");
-          const rule = loaded.fsPolicy.read ?? { root: "workspace", scope: [] };
+          const readPolicy = loaded.fsPolicy.read;
+          const rule = readPolicy ?? { root: "workspace", scope: [] };
+          const invocation = this.inFlightTool(pluginId);
           const root = this.fsRoot(loaded, rule);
           assertLocalPluginRoot(root);
           if (!root) throw apiError("NOT_FOUND", "No workspace is open");
+          const ensureCurrent = () => {
+            if (loaded.disposing || this.loaded.get(pluginId) !== loaded) {
+              throw apiError("PLUGIN_UNLOADED", "The plugin was unloaded during the file request");
+            }
+            this.assertPermission(loaded, "fs.read");
+            if (this.inFlightTool(pluginId) !== invocation || loaded.fsPolicy.read !== readPolicy || this.fsRoot(loaded, rule) !== root) {
+              throw apiError("WORKSPACE_CHANGED", "The file view's workspace has changed");
+            }
+          };
           const matches: string[] = [];
-          const visit = (dir: string, rel = "") => {
+          // Slow workspace I/O must not hold up the plugin host's heartbeat.
+          const visit = async (dir: string, rel = ""): Promise<void> => {
             if (matches.length >= MAX_GLOB_MATCHES) return;
             let entries: string[] = [];
             try {
-              entries = readdirSync(dir);
+              entries = await readdir(dir);
             } catch {
               return;
             }
+            ensureCurrent();
             for (const entry of entries) {
               if (matches.length >= MAX_GLOB_MATCHES) return;
               const full = join(dir, entry);
               const nextRel = rel ? `${rel}/${entry}` : entry;
-              let st: ReturnType<typeof statSync>;
+              ensureCurrent();
+              let st: Stats;
               try {
-                st = statSync(full);
+                st = await stat(full);
               } catch {
                 continue;
               }
+              ensureCurrent();
               if (st.isDirectory()) {
                 // Skipped rather than filtered: walking a node_modules tree to
                 // discard every hit is the slow way to return nothing.
                 if (GLOB_SKIP_DIRS.has(entry)) continue;
                 if (this.isProtectedPath(full)) continue;
-                visit(full, nextRel);
+                await visit(full, nextRel);
                 continue;
               }
               if (!matchFsGlob(nextRel, pattern)) continue;
@@ -6516,7 +6523,8 @@ export class PluginRuntime {
               matches.push(nextRel);
             }
           };
-          visit(realpathOrSelf(root));
+          await visit(realpathOrSelf(root));
+          ensureCurrent();
           this.services.audit?.({
             pluginId,
             api: "fs.glob",

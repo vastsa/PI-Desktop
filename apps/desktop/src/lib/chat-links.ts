@@ -29,6 +29,13 @@ import {
   type ChatLinkScanStats,
 } from "./chat-link-scanner.ts";
 import { beginRenderDiagnostic } from "./render-diagnostics.ts";
+import {
+  markdownSourceOf,
+  restoreWindowsMarkdownDestination,
+  restoreWindowsPathsInText,
+  type MarkdownFileLike,
+  type MarkdownSourcePosition,
+} from "./markdown-windows-paths.ts";
 
 const KNOWN_EXTS = new Set([
   "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "css", "scss", "less",
@@ -124,7 +131,7 @@ function normalizeMarkdownFilePath(url: string): string {
   // renderer and sanitizer; the anchor decodes this back before file lookup.
   const decoded = safeDecodeUri(url);
   if (parseFileRef(decoded) && parseFileRefPosition(decoded)) return encodeURIComponent(decoded);
-  if (!/^[A-Za-z]:[\\/]/.test(decoded) && !decoded.startsWith("\\\\")) return url;
+  if (!/^[A-Za-z]:[\\/]|^\\\\[^\\/\s]/.test(decoded)) return url;
   if (!parseFileRef(decoded)) {
     // A link destination is an explicit reference (the same rule
     // markdownLinkFileTarget applies): keep a drive-anchored path even when it
@@ -470,6 +477,7 @@ export type MdastNode = {
   value?: string;
   url?: string;
   children?: MdastNode[];
+  position?: MarkdownSourcePosition;
 };
 
 const SKIP_MDAST = new Set([
@@ -480,9 +488,13 @@ const SKIP_MDAST = new Set([
   "html",
 ]);
 
-function normalizeMarkdownLinkDestination(node: MdastNode): void {
+type MarkdownExtension = Exclude<NonNullable<Data["fromMarkdownExtensions"]>[number], unknown[]>;
+type MarkdownHandler = NonNullable<MarkdownExtension["exit"]>[string];
+
+function normalizeMarkdownLinkDestination(node: MdastNode, source?: string): void {
   if ((node.type === "link" || node.type === "definition") && typeof node.url === "string") {
-    node.url = normalizeMarkdownFilePath(node.url);
+    const restored = restoreWindowsMarkdownDestination(node, source) ?? node.url;
+    node.url = normalizeMarkdownFilePath(restored);
   }
 }
 
@@ -495,6 +507,7 @@ export function linkifyMdastTree(
   tree: MdastNode | null | undefined,
   root?: string | null,
   baseDir?: string | null,
+  source?: string,
 ): void {
   const budget = createChatLinkScanBudget();
   const finishDiagnostic = beginRenderDiagnostic("markdown-linkify-tree");
@@ -516,7 +529,7 @@ export function linkifyMdastTree(
   function walk(node: MdastNode | null | undefined, skip: boolean) {
     if (!node || typeof node.type !== "string") return;
     inputNodeCount += 1;
-    normalizeMarkdownLinkDestination(node);
+    normalizeMarkdownLinkDestination(node, source);
     if ((node.type === "text" || node.type === "inlineCode") && typeof node.value === "string") {
       sourceLength += node.value.length;
     }
@@ -564,10 +577,17 @@ export function linkifyMdastTree(
           continue;
         }
       }
-      if (!nextSkip && child.type === "text" && typeof child.value === "string") {
-        const segments = splitChatTextWithBudget(child.value, root, baseDir, budget);
+      if (child.type === "text" && typeof child.value === "string") {
+        const value = restoreWindowsPathsInText(child, source);
+        const restoredChild =
+          value === child.value ? child : { ...child, value };
+        if (nextSkip) {
+          next.push(restoredChild);
+          continue;
+        }
+        const segments = splitChatTextWithBudget(value, root, baseDir, budget);
         if (segments.length === 1 && segments[0].kind === "text") {
-          next.push(child);
+          next.push(restoredChild);
           continue;
         }
         for (const segment of segments) {
@@ -595,9 +615,6 @@ export function linkifyMdastTree(
     node.children = next;
   }
 }
-
-type MarkdownExtension = Exclude<NonNullable<Data["fromMarkdownExtensions"]>[number], unknown[]>;
-type MarkdownHandler = NonNullable<MarkdownExtension["exit"]>[string];
 
 /**
  * unified attacher for the chat file-link pass. `ReactMarkdown` / unified
@@ -633,7 +650,7 @@ export function remarkChatFileLinks(
         definitionDestinationString: exitDestination,
         characterEscapeValue(token) {
           const node = this.stack[this.stack.length - 1];
-          // Keep native separators while letting Markdown decode entities and doubled slashes.
+          // Preserve path separators before punctuation while CommonMark parses the destination.
           if (
             windowsPath &&
             node.type === "text" &&
@@ -644,8 +661,8 @@ export function remarkChatFileLinks(
       },
     });
     this.data("fromMarkdownExtensions", extensions);
-    return (tree: MdastNode) => {
-      linkifyMdastTree(tree, root, baseDir);
+    return (tree: MdastNode, file?: MarkdownFileLike) => {
+      linkifyMdastTree(tree, root, baseDir, markdownSourceOf(file));
     };
   };
 }
