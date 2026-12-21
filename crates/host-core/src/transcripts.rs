@@ -219,6 +219,129 @@ pub fn find_message_position(
     Ok(None)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageOwnership {
+    Root,
+    Delegated,
+    Unknown,
+}
+
+struct SingleLineReader<'a, R> {
+    inner: &'a mut R,
+    done: bool,
+}
+
+impl<R: std::io::BufRead> std::io::Read for SingleLineReader<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.done || out.is_empty() {
+            return Ok(0);
+        }
+        let buf = self.inner.fill_buf()?;
+        if buf.is_empty() {
+            self.done = true;
+            return Ok(0);
+        }
+        // serde_json's reader may request one byte at a time. Inspect only
+        // the bytes this call can consume, rather than rescanning the whole
+        // remaining buffer for every byte of a large message.
+        let buf = &buf[..buf.len().min(out.len())];
+        let (take, hit_nl) = match buf.iter().position(|&b| b == b'\n') {
+            Some(pos) => (pos, true),
+            None => (buf.len(), false),
+        };
+        let n = take.min(out.len());
+        out[..n].copy_from_slice(&buf[..n]);
+        if hit_nl && n == take {
+            self.inner.consume(n + 1);
+            self.done = true;
+        } else {
+            self.inner.consume(n);
+        }
+        Ok(n)
+    }
+}
+
+/// Inspect an indexed transcript message's `meta.parentToolCallId` by
+/// streaming only its single JSONL line (skipping `blocks` without materializing
+/// message bodies). Returns `MessageOwnership::Unknown` whenever the transcript
+/// file, indexed line, or JSON metadata cannot be verified so callers fail closed.
+pub fn message_ownership(
+    data_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+) -> Result<MessageOwnership> {
+    use std::io::{Seek, SeekFrom};
+
+    #[derive(Deserialize)]
+    struct ParentMeta {
+        #[serde(rename = "parentToolCallId")]
+        parent_tool_call_id: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct DelegatedProbe {
+        id: String,
+        #[serde(default)]
+        meta: Option<ParentMeta>,
+    }
+    let path = transcript_path(data_dir, session_id)?;
+    if !path.exists() {
+        return Ok(MessageOwnership::Unknown);
+    }
+    layout::with_layout_recovery(data_dir, session_id, |layout| {
+        let mut reader = BufReader::new(File::open(&path)?);
+        for (position, offset) in layout.message_offsets.iter().enumerate().rev() {
+            if layout
+                .message_ids
+                .get(position)
+                .and_then(Option::as_deref)
+                .is_some_and(|id| id != message_id)
+            {
+                continue;
+            }
+            reader.seek(SeekFrom::Start(*offset))?;
+            let line_reader = SingleLineReader {
+                inner: &mut reader,
+                done: false,
+            };
+            let decoded = serde_json::from_reader::<_, DelegatedProbe>(line_reader);
+            if let Ok(probe) = &decoded {
+                if layout
+                    .message_ids
+                    .get(position)
+                    .and_then(Option::as_deref)
+                    .is_some_and(|cached| cached != probe.id)
+                {
+                    return Err(layout::invalid_boundary());
+                }
+            }
+            match decoded {
+                Ok(probe) if probe.id == message_id => {
+                    let is_delegated = probe
+                        .meta
+                        .and_then(|meta| meta.parent_tool_call_id)
+                        .is_some_and(|parent| !parent.trim().is_empty());
+                    return Ok(if is_delegated {
+                        MessageOwnership::Delegated
+                    } else {
+                        MessageOwnership::Root
+                    });
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        category = ?error.classify(),
+                        line = error.line(),
+                        column = error.column(),
+                        "unverifiable transcript ownership line"
+                    );
+                    return Ok(MessageOwnership::Unknown);
+                }
+            }
+        }
+        Ok(MessageOwnership::Unknown)
+    })
+}
+
 /// Read the owning tool row for a nested message, even outside its page.
 /// Inspect only call identities while scanning; materialize just the parent.
 pub fn read_tool_call(
@@ -2659,5 +2782,42 @@ mod tests {
             stored.message.created_at, second.message.created_at,
             "a checkpoint decided earlier must not land on top of a later one"
         );
+    }
+}
+
+#[cfg(test)]
+mod single_line_reader_tests {
+    use super::SingleLineReader;
+    use std::io::{BufReader, Cursor, Read};
+
+    #[test]
+    fn short_reads_stop_at_the_first_newline_and_preserve_the_next_record() {
+        for capacity in [1, 2, 7, 8192] {
+            let first = "x".repeat(32_769);
+            let input = format!("{first}\nnext\n");
+            let mut reader = BufReader::with_capacity(capacity, Cursor::new(input));
+            let mut actual = Vec::new();
+            let mut line = SingleLineReader {
+                inner: &mut reader,
+                done: false,
+            };
+            let mut byte = [0];
+            while line.read(&mut byte).unwrap() != 0 {
+                actual.push(byte[0]);
+            }
+            assert_eq!(actual, first.as_bytes());
+            let mut rest = String::new();
+            reader.read_to_string(&mut rest).unwrap();
+            assert_eq!(rest, "next\n");
+        }
+        let mut reader = Cursor::new(b"\nnext");
+        let mut line = SingleLineReader {
+            inner: &mut reader,
+            done: false,
+        };
+        assert_eq!(line.read(&mut [0; 64]).unwrap(), 0);
+        let mut rest = String::new();
+        reader.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "next");
     }
 }
