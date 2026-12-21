@@ -24,6 +24,7 @@ export const trEntries: ChangelogEntry[] = [
       "Çalışma alanı okuma erişimi olan eklentiler, projenin kayıtlı klasörlerini değiştirmeden etkin yerel oturumun scratch dizinini keşfedebilir.",
       "Windows'ta sohbet bağlantıları ve görseller noktalama işaretlerinden önce yol ayırıcılarını korur; böylece .pi-desktop oturum dizinlerindeki dosyalar amaçlanan yolda açılır.",
       "Yanıt tipografi eksenleri artık bağımsızdır: Yanıt metni boyutu yapay zekâ yanıtını, içindeki kod bloklarını ve istem balonunu boyutlandırırken Arayüz metni boyutu yalnızca arayüzü değiştirir ve yanıt ile kod yazı tipi seçicileri arayüz yığınını devralmak yerine kendi metinlerini biçimlendirir. Yalnızca arayüz boyutu ayarlanmış bir kurulum, zaten gösterdiği transkript boyutunu korur; taşınabilir yedekler ve yapılandırma eşitleme artık yanıt boyutunu, yanıt yazı tipini ve tipografi ekseni işaretini de taşır.",
+      "Paketlenmiş Dosya Yöneticisi 0.16.0'a güncellendi: Oturum çıktıları artık tümünü genişlet/tümünü daralt denetimiyle ağaç ve liste düzenlerini destekliyor; görünüm ortak çalışma alanı düzenini, oturum dizini yönlendirmesini ve önizleme yüzeylerini kullanıyor.",
     ],
   },
   {

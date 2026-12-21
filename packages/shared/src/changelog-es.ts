@@ -24,6 +24,7 @@ export const esEntries: ChangelogEntry[] = [
       "Los plugins con acceso de lectura al espacio de trabajo pueden descubrir el directorio scratch de la sesión local activa sin cambiar las carpetas registradas del proyecto.",
       "Los enlaces de chat e imágenes en Windows conservan los separadores de ruta antes de la puntuación, de modo que los archivos en directorios de sesión .pi-desktop se abren en la ruta prevista.",
       "Los ejes de tipografía de la respuesta ahora son independientes: el tamaño del texto de respuesta ajusta la respuesta de la IA, sus bloques de código y la burbuja de indicación, mientras el tamaño del texto de la interfaz solo mueve la interfaz, y los selectores de fuente de respuesta y código aplican su propia fuente en lugar de heredar la pila de la interfaz. Una instalación que solo tenía tamaño de interfaz conserva el tamaño de transcripción que ya mostraba, y las copias de seguridad portátiles y la sincronización de configuración ahora incluyen el tamaño de respuesta, la fuente de respuesta y la marca de ejes tipográficos.",
+      "El Administrador de archivos incluido se actualizó a 0.16.0: los artefactos de sesión ahora admiten vistas de árbol y lista con un control para expandir o contraer todo, y la vista comparte el diseño del área de trabajo, la navegación por carpetas de sesión y las vistas previas.",
     ],
   },
   {
