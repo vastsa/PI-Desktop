@@ -38,12 +38,10 @@ Host verifies canonical message/turn ownership and meaningful reply activity;
 a refused retract leaves history intact. Repeating an already completed deletion
 or retraction does not delete another prompt. No history array is required.
 
-`session.activateRevision` accepts optional `requireCanonicalPrefix: true` to
-require a durable Host prefix; a missing family/anchor fails explicitly. Existing
-explicit-prefix activation, `session.replaceMessages`, `session.saveRevision`
-and their original request/response forms remain supported. Existing edit and
-regenerate continue using `session.truncateFrom`; branch archival and fork
-remain Host-owned. Oversized local requests report the method and UTF-8 byte count without payload
+Answer-version activation, save, and list methods no longer exist. Existing
+edits and regenerate use `session.truncateFrom`; branch archival and fork remain
+Host-owned. `session.replaceMessages` keeps its original request/response form.
+Oversized local requests report the method and UTF-8 byte count without payload
 content; the caller sees a local-transport explanation and the existing session
 Fork recovery path. No identical oversized payload is retried.
 The unchanged 64 MiB limit still applies to arbitrary incoming
@@ -438,7 +436,7 @@ to later refresh and inference; the vendor picker does not collect them.
   transcript, truncated inclusively at the selected message when supplied.
   The child inherits project/provider/model/mode/thinking and
   permission configuration, receives new message/tool-call ids, and starts
-  without turns, revisions, notifications, artifacts, grants, or scratch data.
+  without turns, notifications, artifacts, grants, or scratch data.
   Missing sources or anchors return `NOT_FOUND`. While a Desktop source runs,
   only a completed assistant prefix containing no indexed messages owned by a
   running turn is allowed. This check and publication share the host RPC lock.
@@ -539,7 +537,7 @@ to later refresh and inference; the vendor picker does not collect them.
 - `session.moveProject({ sessionId, projectPath })` moves an idle session to a
   project and returns `{ session }` carrying the canonical project path. It
   upserts the project row and updates only `sessions.project_id` and
-  `updated_at`; transcript, revisions, artifacts, notifications, and scratch
+  `updated_at`; transcript, artifacts, notifications, and scratch
   data stay with the session. An explicit `projectPath: null` moves the
   session out of its project into the temporary group (`project_id` becomes
   `NULL`, `projectPath` is omitted from the summary); older hosts reject it as
@@ -580,36 +578,11 @@ to later refresh and inference; the vendor picker does not collect them.
 - `session.truncateFrom` — host-owned suffix cut for regenerate / retry /
   edit-resend: `{ sessionId, fromMessageId?, truncateBefore? }`. Identity
   wins; an unknown `fromMessageId` is `NOT_FOUND`. Under the state lock it
-  aborts a leftover running turn, archives the discarded regenerate tail
-  (refreshing the stamped variant, or minting an inactive one), rewrites the
-  kept prefix, and drops the in-flight checkpoint. Returns
-  `{ ok, keptCount, discardedCount, abortedTurnId, revision }` where `revision`
-  is the pager stamp for the upcoming user prompt, or null when the discarded
-  tail has no user root. No transcript snapshot is in the request or the
-  result. Additive on protocol v11 (ADR 0216)
+  aborts a leftover running turn, discards the tail without archiving,
+  rewrites the kept prefix, and drops the in-flight checkpoint. Returns
+  `{ ok, keptCount, discardedCount, abortedTurnId }`. No transcript snapshot
+  is in the request or the result. Additive on protocol v11 (ADR 0216)
 
-- `session.saveRevision` — archive a regenerate branch under
-  `(sessionId, rootUserId)`. With `revisionIndex`, refresh that existing
-  variant's payload in place (the branch grew since it was archived) instead
-  of minting a new index; the DB row keeps its identity and active flag and
-  only `message_count` changes
-- `session.saveActiveRevision` — archive the branch of the newest
-  revision-bearing user root as its active revision and stamp that root's pager
-  metadata, all under the RPC lock. The stamp rewrites one transcript line
-  instead of the file, so a concurrent `session.appendMessage` survives.
-  Returns `{ saved: null }` when the session owns no regenerate history.
-  An already-archived active variant is refreshed, not skipped.
-  Turn-completion callers use this instead of
-  `session.get` + `session.replaceMessages`
-- `session.listRevisions` — list linear variants for a root user family
-- `session.activateRevision` — replace live transcript with `prefix + branch`
-  and stamp root pager metadata. Before the switch it re-archives the live
-  branch of that family from the durable transcript (refreshing the variant
-  the live root's `activeRevision` stamp names, or storing a stamped but
-  never-archived branch as its own variant), so nothing appended since the
-  last archive is lost. When the family is present in the durable transcript,
-  the prefix in front of the restored branch is taken from there rather than
-  from the caller. Surviving messages keep their owning `turn_id`
 - `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId?, permissionCeiling? })` —
   starts one durable turn. For a collaboration dispatch, host-core checks the
   target and permission bound, freezes the queued members, binds them to the
@@ -1599,7 +1572,7 @@ Tool outcomes (`TOOL_DENIED`, `TOOL_TIMEOUT`, `PATH_OUTSIDE_WORKSPACE`,
    remain bounded to the newest 200 durable rows
 8. Forking an idle session produces an independently mutable child with the
    same active transcript and durable execution configuration while leaving
-   the source and its regenerate revisions unchanged
+   the source unchanged
 9. Forking through a message excludes every later source row and rejects an
    unknown message without creating a child
 10. A forged `mode` cannot authorize a tool against the durable mode;

@@ -1,6 +1,6 @@
 # ADR 0060: Archive the Regenerate Branch Under the RPC Lock
 
-- Status: Accepted
+- Status: Superseded by [Remove Answer Versions and Confirm Destructive Resends](remove-answer-revisions.md)
 - Date: 2026-08-06
 - Related: D119 (transcript file store), D109 (regenerate history pager),
   ADR 0041 (decoupled message persistence)

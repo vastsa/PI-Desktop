@@ -11,6 +11,7 @@ export function createPublicWebUi(deps: {
   onChange: () => void;
   disposing: () => boolean;
   warn: (code: string) => void;
+  now?: () => number;
 }) {
   const store = createPublicStateStore(deps.dataDir);
   let config: PublicWebUiConfig | null = null;
@@ -34,7 +35,7 @@ export function createPublicWebUi(deps: {
 
   async function open(settings: PublicWebUiConfig, remember: boolean) {
     if (server || deps.disposing()) throw new LanError(409, "NOT_RUNNING");
-    const next = createLanServer({ handler: deps.handler, assets: deps.assets(), onChange: deps.onChange, publicVerifier: settings });
+    const next = createLanServer({ handler: deps.handler, assets: deps.assets(), onChange: deps.onChange, publicVerifier: settings, now: deps.now });
     try {
       await next.start("127.0.0.1", settings.port);
       if (deps.disposing()) throw new LanError(409, "NOT_RUNNING");
@@ -79,7 +80,8 @@ export function createPublicWebUi(deps: {
       }
       case "revoke":
       case "setToolApprovals":
-        if (!server || typeof action.id !== "string") throw new LanError(400, "INVALID_ARGUMENT");
+        if (!server) throw new LanError(409, "NOT_RUNNING");
+        if (typeof action.id !== "string") throw new LanError(400, "INVALID_ARGUMENT");
         if (action.action === "revoke") return server.revoke(action.id);
         if (typeof action.enabled !== "boolean") throw new LanError(400, "INVALID_ARGUMENT");
         return server.setToolApprovals(action.id, action.enabled);

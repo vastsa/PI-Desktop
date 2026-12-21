@@ -634,7 +634,6 @@ fn fresh_open_creates_latest_schema() {
         "turns",
         "notifications",
         "messages",
-        "message_revisions",
         "artifacts",
         "scheduled_tasks",
         "task_runs",
@@ -646,6 +645,10 @@ fn fresh_open_creates_latest_schema() {
     ] {
         assert!(table_exists(db.conn(), table), "missing {table}");
     }
+    assert!(
+        !table_exists(db.conn(), "message_revisions"),
+        "new databases must not create the retired answer-version index"
+    );
     let thinking_column: (String, String) = db
         .conn()
         .query_row(
@@ -698,11 +701,7 @@ fn fresh_open_creates_latest_schema() {
     assert_eq!(scheduled_mode_columns, 0);
 
     // v7: transcript payloads live in per-session files, not columns.
-    for (table, column) in [
-        ("messages", "content_json"),
-        ("messages", "meta_json"),
-        ("message_revisions", "messages_json"),
-    ] {
+    for (table, column) in [("messages", "content_json"), ("messages", "meta_json")] {
         let n: i64 = db
             .conn()
             .query_row(

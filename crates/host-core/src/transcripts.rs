@@ -5,20 +5,13 @@
 //!
 //! ```text
 //! <data_dir>/sessions/<session_id>.jsonl            live transcript
-//! <data_dir>/sessions/<session_id>.revisions.jsonl  regenerate branches
 //! <data_dir>/sessions/<session_id>.inflight.json    streaming reply checkpoint
 //! ```
 //!
 //! The transcript starts with a `{"type":"session",...}` header line followed
 //! by one `{"type":"message",...}` line per message; `seq` is implied by line
-//! order. The revisions file is append-only and holds one line per archived
-//! branch. A branch that is still live needs no payload line — it already is
-//! the transcript from its root — so `{"type":"revision_live",...}` records
-//! its identity only, while `{"type":"revision",...}` stores the messages of
-//! the branches that have left the transcript. The active flag lives in the
-//! DB index only. Readers skip unknown line types and a torn trailing line, so
-//! new line kinds need no migration and a crash mid-append cannot poison the
-//! file.
+//! order. Readers skip unknown line types and a torn trailing line, so new line
+//! kinds need no migration and a crash mid-append cannot poison the file.
 //!
 //! Unlike scratch dirs these files are user data: they are removed only with
 //! their session, never by an age or orphan sweep.
@@ -43,13 +36,9 @@ pub mod layout;
 pub(crate) mod restore;
 #[cfg(test)]
 mod review_state_tests;
-mod suffix;
-#[cfg(test)]
-mod suffix_tests;
 #[cfg(test)]
 use layout::refresh_layout;
 pub use layout::TranscriptLayout;
-pub use suffix::read_closed_message_suffix;
 
 /// Bumped when the line format changes shape incompatibly.
 pub const TRANSCRIPT_SCHEMA: i64 = 2;
@@ -67,7 +56,7 @@ pub struct MessageRecord {
     pub is_error: bool,
     /// Canonical block array (text / thinking / tool_call / attachment, open set).
     pub blocks: Value,
-    /// usage / modelId / providerId / status / error / revision metadata.
+    /// usage / modelId / providerId / status / error metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
     /// RFC3339; storage keeps the wire spelling so files stay human-readable.
@@ -121,82 +110,6 @@ pub struct CompactionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
     pub created_at: String,
-}
-
-/// One archived regenerate branch rooted at a user turn.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RevisionRecord {
-    pub root_user_id: String,
-    pub revision_index: i64,
-    pub created_at: String,
-    pub messages: Vec<MessageRecord>,
-    /// message id -> owning turn id, for the branch messages that had one.
-    /// The turn lives only in the SQLite index row, which a revision switch
-    /// deletes; carrying it here lets the switch back restore attribution.
-    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
-    pub turns: std::collections::HashMap<String, String>,
-}
-
-/// One `revision_live` line: a branch whose payload is still the live
-/// transcript, so only its identity and turn attribution are stored.
-///
-/// A branch is the transcript suffix rooted at its user turn, so a live branch
-/// is byte-identical to content the session already keeps on disk. Refreshing a
-/// stored copy on every finished turn therefore copied that suffix once per
-/// turn, and because the suffix grows with every turn the file grew
-/// quadratically: one measured session wrote 107 MB to hold 16 MB of unique
-/// content, 94% of it tool output copied over and over.
-///
-/// The line is written only while the branch is live, and it must stop being
-/// the reader's answer the moment the branch leaves the transcript. Three
-/// writers cover that: `archive_live_branch` (revision switch) and
-/// `archive_discarded_regenerate_branch` (regenerate, edit) write the full
-/// `revision` line before the rewrite that stops holding the branch, and
-/// `archive_dropped_live_branches` does the same for a rewrite that deletes the
-/// root turn itself (`session.replaceMessages`). A new path that drops a branch
-/// from the transcript without archiving it first would strand its reference.
-///
-/// It carries no `turns` map, unlike a stored branch, and that is not an
-/// omission. That map exists for the messages a restore has to re-attach after
-/// the branch left the index; a live branch's messages *are* the session's own
-/// index rows, so a restore reads their turns from the index directly. Carrying
-/// a copy here would put one entry per branch message on every finished turn —
-/// 197 bytes on the first turn of a measured session, 1943 bytes by the
-/// fortieth — which is the same quadratic growth this line exists to remove.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LiveRevisionRecord {
-    pub root_user_id: String,
-    pub revision_index: i64,
-    pub created_at: String,
-}
-
-/// The payload of one archived branch, as the revisions file records it.
-#[derive(Debug, Clone)]
-pub enum RevisionPayload {
-    /// The branch messages are stored in the revisions file.
-    Stored(RevisionRecord),
-    /// The branch is the live transcript from its root. Resolve it against the
-    /// transcript the caller already holds: it is the same suffix
-    /// `live_branch_start` picks out for that root.
-    Live(LiveRevisionRecord),
-}
-
-impl RevisionPayload {
-    /// message id -> owning turn id, for a branch that has left the index.
-    ///
-    /// Empty for a live branch: its messages are still the session's own index
-    /// rows, so a restore reads their turns from there. See
-    /// [`LiveRevisionRecord`].
-    pub fn turns(&self) -> &std::collections::HashMap<String, String> {
-        static NONE: std::sync::OnceLock<std::collections::HashMap<String, String>> =
-            std::sync::OnceLock::new();
-        match self {
-            RevisionPayload::Stored(record) => &record.turns,
-            RevisionPayload::Live(_) => NONE.get_or_init(Default::default),
-        }
-    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -304,6 +217,129 @@ pub fn find_message_position(
         }
     }
     Ok(None)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageOwnership {
+    Root,
+    Delegated,
+    Unknown,
+}
+
+struct SingleLineReader<'a, R> {
+    inner: &'a mut R,
+    done: bool,
+}
+
+impl<R: std::io::BufRead> std::io::Read for SingleLineReader<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.done || out.is_empty() {
+            return Ok(0);
+        }
+        let buf = self.inner.fill_buf()?;
+        if buf.is_empty() {
+            self.done = true;
+            return Ok(0);
+        }
+        // serde_json's reader may request one byte at a time. Inspect only
+        // the bytes this call can consume, rather than rescanning the whole
+        // remaining buffer for every byte of a large message.
+        let buf = &buf[..buf.len().min(out.len())];
+        let (take, hit_nl) = match buf.iter().position(|&b| b == b'\n') {
+            Some(pos) => (pos, true),
+            None => (buf.len(), false),
+        };
+        let n = take.min(out.len());
+        out[..n].copy_from_slice(&buf[..n]);
+        if hit_nl && n == take {
+            self.inner.consume(n + 1);
+            self.done = true;
+        } else {
+            self.inner.consume(n);
+        }
+        Ok(n)
+    }
+}
+
+/// Inspect an indexed transcript message's `meta.parentToolCallId` by
+/// streaming only its single JSONL line (skipping `blocks` without materializing
+/// message bodies). Returns `MessageOwnership::Unknown` whenever the transcript
+/// file, indexed line, or JSON metadata cannot be verified so callers fail closed.
+pub fn message_ownership(
+    data_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+) -> Result<MessageOwnership> {
+    use std::io::{Seek, SeekFrom};
+
+    #[derive(Deserialize)]
+    struct ParentMeta {
+        #[serde(rename = "parentToolCallId")]
+        parent_tool_call_id: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct DelegatedProbe {
+        id: String,
+        #[serde(default)]
+        meta: Option<ParentMeta>,
+    }
+    let path = transcript_path(data_dir, session_id)?;
+    if !path.exists() {
+        return Ok(MessageOwnership::Unknown);
+    }
+    layout::with_layout_recovery(data_dir, session_id, |layout| {
+        let mut reader = BufReader::new(File::open(&path)?);
+        for (position, offset) in layout.message_offsets.iter().enumerate().rev() {
+            if layout
+                .message_ids
+                .get(position)
+                .and_then(Option::as_deref)
+                .is_some_and(|id| id != message_id)
+            {
+                continue;
+            }
+            reader.seek(SeekFrom::Start(*offset))?;
+            let line_reader = SingleLineReader {
+                inner: &mut reader,
+                done: false,
+            };
+            let decoded = serde_json::from_reader::<_, DelegatedProbe>(line_reader);
+            if let Ok(probe) = &decoded {
+                if layout
+                    .message_ids
+                    .get(position)
+                    .and_then(Option::as_deref)
+                    .is_some_and(|cached| cached != probe.id)
+                {
+                    return Err(layout::invalid_boundary());
+                }
+            }
+            match decoded {
+                Ok(probe) if probe.id == message_id => {
+                    let is_delegated = probe
+                        .meta
+                        .and_then(|meta| meta.parent_tool_call_id)
+                        .is_some_and(|parent| !parent.trim().is_empty());
+                    return Ok(if is_delegated {
+                        MessageOwnership::Delegated
+                    } else {
+                        MessageOwnership::Root
+                    });
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        category = ?error.classify(),
+                        line = error.line(),
+                        column = error.column(),
+                        "unverifiable transcript ownership line"
+                    );
+                    return Ok(MessageOwnership::Unknown);
+                }
+            }
+        }
+        Ok(MessageOwnership::Unknown)
+    })
 }
 
 /// Read the owning tool row for a nested message, even outside its page.
@@ -435,15 +471,6 @@ fn read_layout_line(
 #[cfg(test)]
 thread_local! {
     static LAYOUT_LINE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static WHOLE_FILE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Reads of every message line — the full read, and the rewrite in
-/// `update_message` — on this thread since the last call. Tests use it to pin
-/// paths that must stay independent of history length.
-#[cfg(test)]
-pub(crate) fn take_whole_file_reads() -> usize {
-    WHOLE_FILE_READS.with(|reads| reads.replace(0))
 }
 
 /// Whether a JSON string for this value is the value itself.
@@ -553,8 +580,6 @@ fn sniff_line_kind(line: &str) -> Option<&'static str> {
                     b"message" => Some("message"),
                     b"compaction" => Some("compaction"),
                     b"session" => Some("session"),
-                    b"revision" => Some("revision"),
-                    b"revision_live" => Some("revision_live"),
                     b"tool_review_state" => Some("tool_review_state"),
                     _ => None,
                 };
@@ -629,10 +654,6 @@ fn path_for(data_dir: &Path, session_id: &str, suffix: &str) -> Result<PathBuf> 
 
 pub fn transcript_path(data_dir: &Path, session_id: &str) -> Result<PathBuf> {
     path_for(data_dir, session_id, ".jsonl")
-}
-
-pub fn revisions_path(data_dir: &Path, session_id: &str) -> Result<PathBuf> {
-    path_for(data_dir, session_id, ".revisions.jsonl")
 }
 
 /// Bumped when the in-flight checkpoint shape changes incompatibly.
@@ -737,9 +758,6 @@ pub fn list_transcript_sessions(data_dir: &Path) -> Result<Vec<String>> {
         let name = entry?.file_name();
         let Some(name) = name.to_str() else { continue };
         if let Some(id) = name.strip_suffix(".jsonl") {
-            if id.ends_with(".revisions") {
-                continue;
-            }
             if safe_session_id(id) {
                 ids.push(id.to_string());
             }
@@ -751,7 +769,7 @@ pub fn list_transcript_sessions(data_dir: &Path) -> Result<Vec<String>> {
 
 /// Request-scoped durability for in-flight checkpoints.
 ///
-/// Transcript and revision lines are synced by `append_line` before returning,
+/// Transcript lines are synced by `append_line` before returning,
 /// so callers can commit derived SQLite state only after the file is durable.
 /// Checkpoints have no corresponding index transaction; their writes can run
 /// after the request releases the state lock, before the response is sent.
@@ -907,7 +925,7 @@ mod durability {
 /// this returns the checkpoint outcome so the caller can report its failures.
 pub use durability::serving as commit_writes_of;
 
-/// Durable single-line append shared by transcript and revision writers.
+/// Durable single-line append shared by transcript writers.
 /// `header` is written first when the file does not exist yet.
 fn append_line(path: &Path, header: Option<String>, line: String) -> Result<()> {
     if let Some(parent) = path.parent() {
@@ -1318,8 +1336,6 @@ pub fn read_transcript_with_compactions(
     data_dir: &Path,
     session_id: &str,
 ) -> Result<TranscriptRead> {
-    #[cfg(test)]
-    WHOLE_FILE_READS.with(|reads| reads.set(reads.get() + 1));
     read_transcript_window(data_dir, session_id, 0, None)
 }
 
@@ -1328,8 +1344,8 @@ pub fn read_compactions(data_dir: &Path, session_id: &str) -> Result<Vec<Compact
     Ok(read_transcript_with_compactions(data_dir, session_id)?.compactions)
 }
 
-/// Atomically replace the live transcript (compaction, revision switch,
-/// import): write a sibling temp file, fsync, rename over the target.
+/// Atomically replace the live transcript (compaction, rewrite, import): write
+/// a sibling temp file, fsync, rename over the target.
 pub fn write_transcript(
     data_dir: &Path,
     session_id: &str,
@@ -1435,8 +1451,6 @@ pub fn update_message(data_dir: &Path, session_id: &str, record: &MessageRecord)
             return Ok(true);
         }
     }
-    #[cfg(test)]
-    WHOLE_FILE_READS.with(|reads| reads.set(reads.get() + 1));
     let raw = match fs::read(&path) {
         Ok(bytes) => match String::from_utf8(bytes) {
             Ok(raw) => raw,
@@ -1544,233 +1558,20 @@ fn line_carries(line: &str, id: &str) -> bool {
     })
 }
 
-/// Append one archived branch. The file is append-only: the active revision
-/// flag lives in the DB index, so switching revisions never rewrites it.
-pub fn append_revision(data_dir: &Path, session_id: &str, record: &RevisionRecord) -> Result<()> {
-    let path = revisions_path(data_dir, session_id)?;
-    append_line(&path, None, tagged("revision", record)?)
-        .with_context(|| format!("append revisions {}", path.display()))
-}
-
-/// Append the reference line for a branch that is still live. Cheap by
-/// construction: this is the line every finished turn writes, so it must not
-/// scale with the branch it names.
-pub fn append_live_revision(
-    data_dir: &Path,
-    session_id: &str,
-    record: &LiveRevisionRecord,
-) -> Result<()> {
-    let path = revisions_path(data_dir, session_id)?;
-    append_line(&path, None, tagged("revision_live", record)?)
-        .with_context(|| format!("append revisions {}", path.display()))
-}
-/// The kind and the family keys at the top level of one revisions line, read
-/// without decoding the line.
-///
-/// `serde_json` sorts the object it serializes, so `messages` sits between
-/// `type` and the family keys and a decoder has to walk the whole payload to
-/// reach them. This walks the object's top level and skips each value by depth
-/// instead, so a multi-megabyte snapshot belonging to another branch costs a
-/// byte scan and no allocation.
-///
-/// It reads the keys the record itself would carry, nested keys and strings
-/// that only look like keys are never considered, so the caller can decide a
-/// match on this alone. A line that is not a `revision` / `revision_live`
-/// record — including one torn before its last key, which cannot be read at all
-/// — returns `None`.
-fn revision_line_head(line: &str) -> Option<(&'static str, &str, i64)> {
-    let bytes = line.as_bytes();
-    let mut index = 0usize;
-    while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-        index += 1;
-    }
-    if index >= bytes.len() || bytes[index] != b'{' {
-        return None;
-    }
-    index += 1;
-    let mut depth = 1usize;
-    let mut kind: Option<&'static str> = None;
-    let mut root: Option<&str> = None;
-    let mut revision: Option<i64> = None;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'"' => {
-                let (key, next) = scan_json_string(bytes, index)?;
-                index = next;
-                // A top-level member is a key only when ':' follows it; a string
-                // in value position is stepped over by the next iteration.
-                if depth != 1 {
-                    continue;
-                }
-                let mut colon = index;
-                while colon < bytes.len() && bytes[colon].is_ascii_whitespace() {
-                    colon += 1;
-                }
-                if colon >= bytes.len() || bytes[colon] != b':' {
-                    continue;
-                }
-                index = colon + 1;
-                while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-                    index += 1;
-                }
-                match key {
-                    b"type" => {
-                        if bytes.get(index) != Some(&b'"') {
-                            return None;
-                        }
-                        let (value, next) = scan_json_string(bytes, index)?;
-                        kind = match value {
-                            b"revision" => Some("revision"),
-                            b"revision_live" => Some("revision_live"),
-                            _ => return None,
-                        };
-                        index = next;
-                    }
-                    b"rootUserId" => {
-                        if bytes.get(index) != Some(&b'"') {
-                            return None;
-                        }
-                        let (value, next) = scan_json_string(bytes, index)?;
-                        root = Some(std::str::from_utf8(value).ok()?);
-                        index = next;
-                    }
-                    b"revisionIndex" => {
-                        let start = index;
-                        while index < bytes.len()
-                            && (bytes[index].is_ascii_digit() || bytes[index] == b'-')
-                        {
-                            index += 1;
-                        }
-                        revision = Some(
-                            std::str::from_utf8(&bytes[start..index])
-                                .ok()?
-                                .parse::<i64>()
-                                .ok()?,
-                        );
-                    }
-                    _ => {}
-                }
-                if let (Some(kind), Some(root), Some(revision)) = (kind, root, revision) {
-                    return Some((kind, root, revision));
-                }
-            }
-            b'{' | b'[' => {
-                depth += 1;
-                index += 1;
-            }
-            b'}' | b']' => {
-                depth -= 1;
-                index += 1;
-                if depth == 0 {
-                    return None;
-                }
-            }
-            _ => index += 1,
-        }
-    }
-    None
-}
-
-/// Find one archived branch by its family key and index. The LAST matching line
-/// that decodes wins: a crash between file append and index commit can leave a
-/// duplicate on disk, the newest line is the one the DB accepted, and a line
-/// torn mid-append must not answer for the copy behind it.
-///
-/// The file is streamed once to record where its matching lines are, and only
-/// the newest of them is decoded. Both halves matter for size. `serde_json`
-/// sorts the object it serializes, so `messages` sits *before* the family keys
-/// and a decoder has to walk the whole payload to reach them; and every refresh
-/// of one branch repeats that branch's key, so matching alone would decode the
-/// branch once per refresh. A real 107 MB file of eleven snapshots decoded ten
-/// of them — 102 MB — to answer with the eleventh.
-///
-/// `revision_line_head` reads the top level instead of decoding it, so the
-/// match decision is the record's own keys and nothing else: text inside a tool
-/// result that happens to be spelled like a family key is not a key, and cannot
-/// answer for a family it does not belong to.
-///
-/// A live reference resolves against the transcript, so a branch that is still
-/// live is returned without the file holding a second copy of it.
-pub fn read_revision(
-    data_dir: &Path,
-    session_id: &str,
-    root_user_id: &str,
-    revision_index: i64,
-) -> Result<Option<RevisionPayload>> {
-    let path = revisions_path(data_dir, session_id)?;
-    binary_migration::validate_header(&path)?;
-    let file = match File::open(&path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
-    };
-    // (byte offset, line kind) of every matching line, oldest first.
-    let mut matches: Vec<(u64, &'static str)> = Vec::new();
-    let mut reader = BufReader::new(file);
-    let mut raw = Vec::new();
-    let mut line = String::new();
-    let mut offset = 0u64;
-    loop {
-        // A rejected snapshot must not leave its capacity attached to every
-        // following read.
-        if line.capacity() > 1024 * 1024 {
-            line = String::new();
-        }
-        line.clear();
-        let (read, _) = read_line_tolerant(&mut reader, &mut raw, &mut line)?;
-        if read == 0 {
-            break;
-        }
-        // A torn trailing line has no newline yet. `append_line` terminates it
-        // before the next record, which turns it into a complete line that this
-        // head read rejects on its own; until then there is nothing after it to
-        // find, so the scan is done.
-        if !line.ends_with('\n') {
-            break;
-        }
-        if let Some((kind, root, index)) = revision_line_head(line.trim()) {
-            if root == root_user_id && index == revision_index {
-                matches.push((offset, kind));
-            }
-        }
-        offset += read as u64;
-    }
-    for (offset, kind) in matches.iter().rev() {
-        if line.capacity() > 1024 * 1024 {
-            line = String::new();
-        }
-        line.clear();
-        reader.seek(SeekFrom::Start(*offset))?;
-        if read_line_tolerant(&mut reader, &mut raw, &mut line)?.0 == 0 {
-            continue;
-        }
-        let body = line.trim();
-        let decoded = if *kind == "revision_live" {
-            binary_storage::read::<LiveRevisionRecord>(body).map(RevisionPayload::Live)
-        } else {
-            binary_storage::read::<RevisionRecord>(body).map(RevisionPayload::Stored)
-        };
-        match decoded {
-            Ok(record) => return Ok(Some(record)),
-            Err(error) if binary_storage::is_error(&error) => return Err(error),
-            Err(_) => {}
-        }
-    }
-    Ok(None)
-}
-
-/// Remove a session's transcript, revisions, and any temp leftover
-/// (idempotent, best-effort). Called only from session deletion — transcript
-/// files are user data and have no age/orphan sweep.
+/// Remove a session's transcript and any temp leftover (idempotent,
+/// best-effort). Called only from session deletion — transcript files are user
+/// data and have no age/orphan sweep. Legacy `.revisions.jsonl` files from the
+/// retired answer-version feature are removed with the session they belong to,
+/// never read or rewritten.
 pub fn remove_session_files(data_dir: &Path, session_id: &str) {
     layout::invalidate(data_dir, session_id);
     let Ok(transcript) = transcript_path(data_dir, session_id) else {
         return;
     };
-    let Ok(revisions) = revisions_path(data_dir, session_id) else {
+    let Ok(inflight) = inflight_path(data_dir, session_id) else {
         return;
     };
-    let Ok(inflight) = inflight_path(data_dir, session_id) else {
+    let Ok(legacy_revisions) = path_for(data_dir, session_id, ".revisions.jsonl") else {
         return;
     };
     for path in [
@@ -1779,7 +1580,7 @@ pub fn remove_session_files(data_dir: &Path, session_id: &str) {
         transcript.with_extension("jsonl.layout.tmp"),
         transcript.with_extension("layout.tmp"),
         transcript,
-        revisions,
+        legacy_revisions,
         inflight.with_extension("json.tmp"),
         inflight,
     ] {
@@ -2542,9 +2343,6 @@ mod tests {
     fn missing_file_is_empty_transcript() {
         let dir = tempdir().unwrap();
         assert!(read_transcript(dir.path(), "nope").unwrap().is_empty());
-        assert!(read_revision(dir.path(), "nope", "u1", 1)
-            .unwrap()
-            .is_none());
     }
 
     #[test]
@@ -2700,183 +2498,18 @@ mod tests {
     }
 
     #[test]
-    fn revisions_roundtrip_by_root_and_index() {
-        let dir = tempdir().unwrap();
-        let rev = |i: i64, text: &str| RevisionRecord {
-            turns: Default::default(),
-            root_user_id: "u1".into(),
-            revision_index: i,
-            created_at: "2026-07-26T00:00:00Z".into(),
-            messages: vec![record("m", text)],
-        };
-        append_revision(dir.path(), "s1", &rev(1, "first")).unwrap();
-        append_revision(dir.path(), "s1", &rev(2, "second")).unwrap();
-
-        let found = read_revision(dir.path(), "s1", "u1", 2).unwrap().unwrap();
-        let RevisionPayload::Stored(found) = found else {
-            panic!("a stored line must read back as a stored payload");
-        };
-        assert_eq!(found.messages[0].blocks[0]["text"], "second");
-        assert!(read_revision(dir.path(), "s1", "u9", 1).unwrap().is_none());
-        assert!(read_revision(dir.path(), "s1", "u1", 3).unwrap().is_none());
-    }
-
-    /// The two line kinds coexist in one file and the last matching line is the
-    /// answer whichever kind it is: a snapshot written by an older build stays
-    /// readable, the reference written after it takes over while the branch is
-    /// live, and the full copy written when the branch leaves takes over again
-    /// without the reference ever having to be removed.
-    #[test]
-    fn revisions_resolve_the_newest_line_across_kinds() {
-        let dir = tempdir().unwrap();
-        let stored = |text: &str| RevisionRecord {
-            turns: Default::default(),
-            root_user_id: "u1".into(),
-            revision_index: 1,
-            created_at: "2026-07-26T00:00:00Z".into(),
-            messages: vec![record("m", text)],
-        };
-        let live = LiveRevisionRecord {
-            root_user_id: "u1".into(),
-            revision_index: 1,
-            created_at: "2026-07-26T00:00:00Z".into(),
-        };
-
-        append_revision(dir.path(), "s1", &stored("archived")).unwrap();
-        append_live_revision(dir.path(), "s1", &live).unwrap();
-        assert!(
-            matches!(
-                read_revision(dir.path(), "s1", "u1", 1).unwrap().unwrap(),
-                RevisionPayload::Live(_)
-            ),
-            "the reference written last is the answer"
-        );
-
-        append_revision(dir.path(), "s1", &stored("materialized")).unwrap();
-        let found = read_revision(dir.path(), "s1", "u1", 1).unwrap().unwrap();
-        let RevisionPayload::Stored(found) = found else {
-            panic!("the stored line written last is the answer");
-        };
-        assert_eq!(found.messages[0].blocks[0]["text"], "materialized");
-    }
-
-    /// A branch's messages are arbitrary text, and a transcript prints files. A
-    /// tool result that happens to contain the compact spelling of another
-    /// family's keys must not be that family's answer: the match is decided on
-    /// the line's own top-level keys, not on the bytes somewhere inside it.
-    #[test]
-    fn a_payload_that_spells_another_family_is_not_an_answer() {
-        let dir = tempdir().unwrap();
-        let decoy = RevisionRecord {
-            turns: Default::default(),
-            root_user_id: "u1".into(),
-            revision_index: 1,
-            created_at: "2026-07-26T00:00:00Z".into(),
-            messages: vec![record(
-                "m",
-                "{\"rootUserId\":\"u2\",\"revisionIndex\":7,\"messages\":[]}",
-            )],
-        };
-        append_revision(dir.path(), "s1", &decoy).unwrap();
-
-        assert!(
-            read_revision(dir.path(), "s1", "u2", 7).unwrap().is_none(),
-            "text inside a payload is not a family key"
-        );
-        let RevisionPayload::Stored(found) =
-            read_revision(dir.path(), "s1", "u1", 1).unwrap().unwrap()
-        else {
-            panic!("the family the line actually names is still readable");
-        };
-        assert_eq!(found.messages.len(), 1);
-    }
-
-    /// A crash mid-append is terminated by the next append rather than repaired,
-    /// so the fragment becomes a complete line whose head reads and whose body
-    /// does not. The newest match has to fall back to the copy behind it instead
-    /// of answering with nothing.
-    #[test]
-    fn a_torn_newest_match_falls_back_to_the_stored_copy() {
-        let dir = tempdir().unwrap();
-        append_revision(
-            dir.path(),
-            "s1",
-            &RevisionRecord {
-                turns: Default::default(),
-                root_user_id: "u1".into(),
-                revision_index: 1,
-                created_at: "2026-07-26T00:00:00Z".into(),
-                messages: vec![record("m", "intact")],
-            },
-        )
-        .unwrap();
-        let path = revisions_path(dir.path(), "s1").unwrap();
-
-        // The bytes a write that died before its final brace leaves behind, after
-        // the next append terminated them and added its own record.
-        let torn = tagged(
-            "revision",
-            &RevisionRecord {
-                turns: Default::default(),
-                root_user_id: "u1".into(),
-                revision_index: 1,
-                created_at: "2026-07-26T00:00:00Z".into(),
-                messages: vec![record("m", "torn")],
-            },
-        )
-        .unwrap();
-        assert!(torn.ends_with('}'));
-        {
-            let mut file = OpenOptions::new().append(true).open(&path).unwrap();
-            file.write_all(&torn.as_bytes()[..torn.len() - 1]).unwrap();
-            file.write_all(b"\n").unwrap();
-        }
-        // Also append torn non-UTF-8 bytes to ensure revision reader tolerates them
-        {
-            let mut file = OpenOptions::new().append(true).open(&path).unwrap();
-            file.write_all(&[0xE6, 0x92, 0x0A]).unwrap();
-        }
-        append_revision(
-            dir.path(),
-            "s1",
-            &RevisionRecord {
-                turns: Default::default(),
-                root_user_id: "u9".into(),
-                revision_index: 1,
-                created_at: "2026-07-26T00:00:01Z".into(),
-                messages: vec![record("m", "other family")],
-            },
-        )
-        .unwrap();
-
-        let RevisionPayload::Stored(found) =
-            read_revision(dir.path(), "s1", "u1", 1).unwrap().unwrap()
-        else {
-            panic!("the intact copy behind the fragment answers");
-        };
-        assert_eq!(found.messages[0].blocks[0]["text"], "intact");
-    }
-
-    #[test]
-    fn remove_is_idempotent_and_clears_both_files() {
+    fn remove_cleans_legacy_revision_files_and_is_idempotent() {
         let dir = tempdir().unwrap();
         append_message(dir.path(), "s1", "2026-07-26T00:00:00Z", &record("m1", "x")).unwrap();
-        append_revision(
-            dir.path(),
-            "s1",
-            &RevisionRecord {
-                root_user_id: "u1".into(),
-                revision_index: 1,
-                created_at: "2026-07-26T00:00:00Z".into(),
-                messages: vec![record("m", "x")],
-                turns: Default::default(),
-            },
-        )
-        .unwrap();
+        let legacy = dir.path().join("sessions").join("s1.revisions.jsonl");
+        fs::write(&legacy, b"legacy revision bytes\n").unwrap();
 
         remove_session_files(dir.path(), "s1");
         assert!(!transcript_path(dir.path(), "s1").unwrap().exists());
-        assert!(!revisions_path(dir.path(), "s1").unwrap().exists());
+        assert!(
+            !legacy.exists(),
+            "session deletion removes legacy revision files"
+        );
         remove_session_files(dir.path(), "s1");
     }
 
@@ -3149,5 +2782,42 @@ mod tests {
             stored.message.created_at, second.message.created_at,
             "a checkpoint decided earlier must not land on top of a later one"
         );
+    }
+}
+
+#[cfg(test)]
+mod single_line_reader_tests {
+    use super::SingleLineReader;
+    use std::io::{BufReader, Cursor, Read};
+
+    #[test]
+    fn short_reads_stop_at_the_first_newline_and_preserve_the_next_record() {
+        for capacity in [1, 2, 7, 8192] {
+            let first = "x".repeat(32_769);
+            let input = format!("{first}\nnext\n");
+            let mut reader = BufReader::with_capacity(capacity, Cursor::new(input));
+            let mut actual = Vec::new();
+            let mut line = SingleLineReader {
+                inner: &mut reader,
+                done: false,
+            };
+            let mut byte = [0];
+            while line.read(&mut byte).unwrap() != 0 {
+                actual.push(byte[0]);
+            }
+            assert_eq!(actual, first.as_bytes());
+            let mut rest = String::new();
+            reader.read_to_string(&mut rest).unwrap();
+            assert_eq!(rest, "next\n");
+        }
+        let mut reader = Cursor::new(b"\nnext");
+        let mut line = SingleLineReader {
+            inner: &mut reader,
+            done: false,
+        };
+        assert_eq!(line.read(&mut [0; 64]).unwrap(), 0);
+        let mut rest = String::new();
+        reader.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "next");
     }
 }

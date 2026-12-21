@@ -2303,17 +2303,13 @@ Single message render — either user (plaintext) or assistant (markdown streami
   for user turns, left-aligned for
   assistant turns; visible on hover/focus-within. Regenerate truncates the
   durable transcript to the nearest preceding user prompt and re-runs that turn
-  in place instead of appending a duplicate branch. When more than one
-  variant exists, a ChatGPT-style `current / total` pager on the root user
-  turn switches archived branches without losing history (D109). After
-  Retry/Regenerate starts, the root user turn remains in the live transcript
-  and owns the pager whenever `revisionCount > 1`; replacing the assistant/tool
-  tail must not move or detach that pager from the user bubble. The pager is
-  part of the message action toolbar: hidden by default and revealed together
-  with Copy on row hover or keyboard focus. Right-clicking a user message or
+  in place; the discarded answer, following messages, and retained artifacts
+  are removed and cannot be restored. Before the action runs, a confirmation
+  dialog names that permanent loss and offers Cancel and Remove and continue.
+  Right-clicking a user message or
   an assistant turn opens the same action vocabulary as a body-level
   pointer-anchored menu (Copy, Select text, and the row's own Edit / Delete /
-  Regenerate / Branch / revision items). Right-clicking empty transcript
+  Regenerate / Branch items). Right-clicking empty transcript
   space, a system row, or a permission/outcome card opens a conversation
   menu: Copy conversation, Select conversation text, Scroll to top, Jump to
   latest. Quote, Annotate, and Open side chat stay retired (ADR 0268). A
@@ -2350,10 +2346,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
   IME composition, preserving the draft; slash turns seed the typed
   `command` form so retrying re-expands the template). Opening it widens the
   user column to the assistant reading width and hides the action toolbar.
-  Retry runs the Regenerate path with the current text in the same session,
-  even when the text is unchanged, so the replaced prompt and its whole
-  answer tail are archived as a D109 revision and the pager walks back to
-  the original exchange (D274).
+  Retry opens the same destructive-resend confirmation, then runs the
+  Regenerate path with the current text in the same session, even when the
+  text is unchanged; the replaced prompt and its whole answer tail are
+  discarded permanently (D274).
 - Tool-mediated assistant output uses one visual turn from the preceding user
   message to the next user message. Intermediate provider message boundaries
   remain visible as ordered markdown fragments around activity disclosures but
@@ -2553,7 +2549,7 @@ message its checkpoint covers.
   `chat.conversationMenu`). Focus returns to whatever the right-click
   interrupted. While editing a user message, Copy uses the selected draft text
   (or the whole draft if the caret is collapsed), and Select message text selects
-  the draft. Saved-message Edit, Delete, and revision actions are not offered
+  the draft. Saved-message Edit and Delete actions are not offered
   until editing ends.
 
 ### 8.6 MVP constraints
@@ -5121,8 +5117,10 @@ Conversation overflow                    Composer draft (unsent)
 - The draft shows a pasted link as that chip, and the submitted text still
   carries the link: prose is never rewritten on the wire, and the attached
   excerpt is additive.
-- Boundary: only conversations of the same project are read, the current
-  conversation is dropped before any read, and a link to another project, an
+- Boundary: both chats must have a nonempty project path. Different local roots must
+  be registered in the same current Host project group (ADR 0249); directory
+  ancestry alone is insufficient. The current conversation is dropped before
+  any read, and a link to another project, an
   unknown id, or a `remote:` identifier stays plaintext rather than becoming a
   reference. A paste cannot make the app read a transcript its reader could not
   open.

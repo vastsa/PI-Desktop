@@ -125,6 +125,16 @@ sessions last at most 12 hours, do not survive a Desktop restart, and end on
 sign-out, revocation, password change or disable. Only a password change or
 disable prevents reuse of a known password. See the [security profile](../05-security/02-remote-control-security.md#54-public-webui-reverse-proxy-profile).
 
+The listener limits password retries per client address: five failures in a
+rolling minute answer `LOGIN_LIMIT` (429) for that address only until the
+window slides, and a successful login clears that address's count. The count
+is in-memory only, bounded and cleared by a restart or password change; other
+addresses, including a correct password from one of them, are unaffected. The
+proxy must append the real client address to `X-Forwarded-For`; without it
+every client shares the loopback bucket. Settings shows an error left by an
+earlier action only outside the password dialog, which reports its own
+attempt's result.
+
 ## 3. Projects and sessions (W02, W03)
 
 | Surface | Required behavior |
@@ -495,7 +505,8 @@ settings) and `apps/desktop/src/features/lan-webui/lan-catalog-sync.ts`
 | W08 | Existing names, pins and archives keep working; browser edits survive stale sidebar writes | — |
 
 Automated coverage: `apps/desktop/test/lan-webui-organization.test.mjs`,
-`lan-webui-restart.test.mjs` (saved startup and pairing lifecycle),
+`lan-webui-restart.test.mjs` (saved startup, pairing lifecycle, per-client
+password retry limits and public session expiry),
 `lan-webui-user-path.test.mjs` (real HTTP listener, fake Desktop),
 `lan-webui-archive-admission.test.mjs` (archived-parent read-only, archive/send
 ordering, refused ceiling), `lan-webui-attachments.test.mjs` (HTTP limits,
