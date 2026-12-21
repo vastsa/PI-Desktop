@@ -453,7 +453,6 @@ export function registerAgentIpc({
       req.truncateBefore >= 0
         ? Math.floor(req.truncateBefore)
         : undefined;
-    let revisionMeta: { rootUserId: string; revisionCount: number; activeRevision: number } | undefined;
     if (truncateFromMessageId || truncateBefore !== undefined) {
       cancelSessionTools(req.sessionId, "Session turn was replaced");
       // Fail closed: never truncate while background work may still append.
@@ -480,29 +479,11 @@ export function registerAgentIpc({
 
       try {
         await persistenceOutbox.flush(() => host);
-        const truncated = await host.call<{
-          revision?: {
-            rootUserId?: string;
-            revisionCount?: number;
-            activeRevision?: number;
-          } | null;
-        }>("session.truncateFrom", {
+        await host.call("session.truncateFrom", {
           sessionId: req.sessionId,
           ...(truncateFromMessageId ? { fromMessageId: truncateFromMessageId } : {}),
           ...(truncateBefore !== undefined ? { truncateBefore } : {}),
         });
-        const revision = truncated.revision;
-        if (
-          revision?.rootUserId &&
-          typeof revision.revisionCount === "number" &&
-          typeof revision.activeRevision === "number"
-        ) {
-          revisionMeta = {
-            rootUserId: revision.rootUserId,
-            revisionCount: revision.revisionCount,
-            activeRevision: revision.activeRevision,
-          };
-        }
       } catch (error) {
         logger.app("persistence", "warn", "truncate regenerate transcript failed", {
           sessionId: req.sessionId,
@@ -758,13 +739,6 @@ export function registerAgentIpc({
       ...(slashCommand ? { command: slashCommand } : {}),
       ...(skillMentions ? { skillMentions } : {}),
       ...(agentMentions ? { agentMentions } : {}),
-      ...(revisionMeta?.revisionCount
-        ? {
-            revisionRootId: revisionMeta.rootUserId,
-            revisionCount: revisionMeta.revisionCount,
-            activeRevision: revisionMeta.activeRevision,
-          }
-        : {}),
     };
     // A Host-started continuation is not user input and is never recorded as one.
     let insertedUserMessageId: string | null | undefined;

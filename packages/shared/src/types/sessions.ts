@@ -174,13 +174,6 @@ export type ContextCompactionMark = ContextCompactionStatus & {
 export type ContextCompactionReason = "manual" | "threshold" | "overflow";
 export type ContextCompactionFallback = "retained_tail";
 
-export type MessageRevisionSummary = {
-  revisionIndex: number;
-  isActive: boolean;
-  createdAt: string;
-  messageCount: number;
-};
-
 /** A transient selection for one Desktop-owned durable turn. No credentials. */
 export type ModelSwitchStatus = {
   turnId: string;
