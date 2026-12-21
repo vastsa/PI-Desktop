@@ -58,8 +58,8 @@ export class ProjectInstructionUpdates {
   /** Instruction source -> the content the model has already received. */
   private known = new Map<string, string>();
   private pending: Array<{ path: string; chain: ProjectInstructions }> = [];
-  /** Runtime-owned deliveries retained in restored model context. */
-  private delivered = new Map<string, Set<string>>();
+  /** Latest runtime-owned delivery per source retained in restored context. */
+  private delivered = new Map<string, string>();
 
   constructor(base?: ProjectInstructions, messages?: readonly AgentMessage[]) {
     this.reset(base, messages);
@@ -74,7 +74,7 @@ export class ProjectInstructionUpdates {
     this.delivered = new Map();
     for (const message of messages ?? []) {
       for (const entry of (message as DeliveredMessage)[PROJECT_INSTRUCTION_DELIVERY] ?? []) {
-        this.rememberDelivered(entry);
+        this.delivered.set(entry.source, entry.content);
       }
     }
   }
@@ -131,10 +131,10 @@ export class ProjectInstructionUpdates {
     for (const { path, chain } of pending) {
       const entries = chain.entries.filter((entry) =>
         this.known.get(entry.source) !== entry.content &&
-        !this.delivered.get(entry.source)?.has(entry.content));
+        this.delivered.get(entry.source) !== entry.content);
       for (const entry of entries) {
         this.known.set(entry.source, entry.content);
-        this.rememberDelivered(entry);
+        this.delivered.set(entry.source, entry.content);
       }
       if (entries.length) paths.push(path);
       fresh.push(...entries);
@@ -148,15 +148,6 @@ export class ProjectInstructionUpdates {
   /** Chains that no tool result carried are dropped with their prompt. */
   clearPending(): void {
     this.pending = [];
-  }
-
-  private rememberDelivered(entry: ProjectInstruction): void {
-    let contents = this.delivered.get(entry.source);
-    if (!contents) {
-      contents = new Set();
-      this.delivered.set(entry.source, contents);
-    }
-    contents.add(entry.content);
   }
 }
 

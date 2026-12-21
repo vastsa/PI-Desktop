@@ -38,6 +38,20 @@ describe("ProjectInstructionUpdates", () => {
     expect(updates.take()).toBeUndefined();
   });
 
+  it("delivers a reversion to an earlier instruction version", () => {
+    const updates = new ProjectInstructionUpdates();
+    const resolve = (content: string) => {
+      updates.resolved("pkg/a.ts", chain(["pkg/AGENTS.md", content]));
+      return updates.take();
+    };
+    expect(resolve("Rule A")).toContain("Rule A");
+    expect(resolve("Rule B")).toContain("Rule B");
+    const reverted = resolve("Rule A");
+    expect(reverted).toContain("Rule A");
+    expect(reverted).not.toContain("Rule B");
+    expect(updates.take()).toBeUndefined();
+  });
+
   it("re-delivers after a reset and drops undelivered chains with the prompt", () => {
     const updates = new ProjectInstructionUpdates();
     updates.resolved("a/x.ts", chain(["a/AGENTS.md", "a rules"]));

@@ -18,8 +18,9 @@ therefore changes the cached prefix and can invalidate the entire conversation.
 
 1. The parent's system prompt keeps the chain the runtime started with.
    Path-specific resolution no longer recomposes it.
-2. The runtime tracks the content the model has received for each instruction
-   source. A resolved chain queues entries that are new or changed. The next
+2. The runtime tracks the latest content the model has received for each
+   instruction source. A resolved chain queues entries that are new or changed;
+   reverting from `A` to `B` and back to `A` delivers each transition. The next
    parent tool result carries them once in a `<project-instructions>` block
    naming the accessed paths and explaining source scope and precedence.
    On restore, runtime-owned delivery metadata carried by active tool results
