@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { draftKeyForSession, isHomeDraftKey } from "../src/lib/composer-draft-cache.ts";
 
 function extract(source, name) {
   const tree = ts.createSourceFile("module.ts", source, ts.ScriptTarget.Latest, true);
@@ -31,7 +32,7 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
   const element = { textContent: "before after" };
   const context = {
     inputBlocked: false, attachmentsAllowed, activeSessionId, fileReferencesRef: { current: references },
-    draftKey: sourceSessionId ?? "home", largePasteThreshold: 1000,
+    draftKey: draftKeyForSession(sourceSessionId, workspacePath), largePasteThreshold: 1000,
     ref: { current: element }, valueRef: { current: element.textContent },
     previousWorkspacePathRef: { current: "/synthetic/project" },
     snapshotReferences: () => [], invalidateComposerTransforms() {},
@@ -41,6 +42,7 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
   };
   let sequence = 0;
   const environment = {
+    copied: { current: null },
     module: { exports: {} }, Array, TextEncoder, crypto,
     context: () => context, ...context, draft: context, isInputBlocked: false,
     setPasting() {}, readEditorValue: editor => editor.textContent,
@@ -69,7 +71,7 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
     readComposerDraft: () => undefined,
     document: { execCommand: (_command, _showUi, text) => { textInsertions.push(text); return true; } },
     insertClipboardText: (_editor, text) => { textInsertions.push(text); return insertSucceeds; },
-    deleteComposerDraft() {}, HOME_DRAFT_KEY: "home",
+    deleteComposerDraft() {}, draftKeyForSession, isHomeDraftKey,
     useAppStore: { getState: () => ({ activeSessionId, workspace: { path: workspacePath }, sessions: [{ id: "source" }, { id: "created" }] }) },
     materializeDraftSession: async () => { created.push(workspacePath); activeSessionId = "created"; return "created"; },
   };
@@ -81,7 +83,11 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
     edit(text) { element.textContent = text; revision++; },
     switchSession() { activeSessionId = "other"; },
     switchProject() { workspacePath = "/synthetic/other-project"; },
-    paste: () => environment.module.exports({ currentTarget: element, preventDefault() {}, clipboardData: { files, items, types: ["Files"], getData: () => text } }),
+    paste: () => environment.module.exports({
+      currentTarget: element,
+      preventDefault() {},
+      clipboardData: { files, items, types: ["Files"], getData: (type) => type === "text/plain" ? text : "" },
+    }),
   };
 }
 

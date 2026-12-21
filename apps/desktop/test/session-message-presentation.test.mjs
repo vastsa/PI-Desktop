@@ -46,6 +46,7 @@ function loadComponent(name, extras = {}) {
     "../../../lib/remote-session-safety": { isRemoteSession, safeSessionSummary, sessionAllows },
     "../../../plugins/renderer-slots/use-slots": { useSlotSessionId: () => "local-session" },
     "../../../hooks/use-preview-target": { useOpenChatFileRef: () => () => {} },
+    "../../../lib/text-direction": { directionAttr: () => undefined },
     "../../../lib/chat-links": { splitChatText: () => [] },
     "../../../components/Markdown": { Markdown: ({ source: text }) => text },
     "../../../components/icons": new Proxy({}, { get: () => Icon }),
@@ -179,7 +180,10 @@ test("an @agent turn shows the typed text with the named delegate chipped (ADR 0
     agentMentions: [{ start: 5, end: 14, name: "explorer" }],
     skillMentions: [{ start: 21, end: 34, id: "review" }],
   });
-  assert.match(html, /look <code class="chat-command-chip" title="@explorer" data-agent-mention="">@explorer<\/code> where <code class="chat-command-chip" title="review">\/skill:review<\/code> runs/);
+  assert.match(
+    html,
+    /look <span class="composer-chip" data-kind="agent" title="@explorer">[\s\S]*?<span class="composer-chip-name">explorer<\/span><\/span> where <span class="composer-chip" data-kind="skill" title="review">[\s\S]*?<span class="composer-chip-name">review<\/span><\/span> runs/,
+  );
   assert.doesNotMatch(html, /Call the `Task` tool/);
 
   // Offsets that do not point at an @token fall back to plain text.
@@ -188,6 +192,6 @@ test("an @agent turn shows the typed text with the named delegate chipped (ADR 0
     command: "look explorer here",
     agentMentions: [{ start: 5, end: 13, name: "explorer" }],
   });
-  assert.doesNotMatch(forged, /chat-command-chip/);
+  assert.doesNotMatch(forged, /data-kind="agent"/);
   assert.match(forged, /look explorer here/);
 });

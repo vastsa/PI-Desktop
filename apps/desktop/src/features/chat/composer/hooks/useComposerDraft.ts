@@ -18,7 +18,6 @@ import { sessionAllows } from "../../../../lib/remote-session-safety";
 import { api } from "../../../../lib/api";
 import type { ComposerDraftSnapshot } from "../../../../lib/composer-smart-stop";
 import {
-  HOME_DRAFT_KEY,
   bindRevisionDraft,
   captureComposerDraft,
   deleteComposerDraft,
@@ -26,6 +25,7 @@ import {
   draftKeyForSession,
   draftOwnerSessionId,
   flushScheduledHomeDraftAdopt,
+  isHomeDraftKey,
   pruneComposerDrafts,
   readComposerDraft,
   readComposerDraftRevision,
@@ -174,7 +174,7 @@ export function useComposerDraft({
   inputBlocked,
   revisionProposalId,
 }: UseComposerDraftOptions): ComposerDraftController {
-  const draftKey = draftKeyForSession(activeSessionId);
+  const draftKey = draftKeyForSession(activeSessionId, workspacePath);
   const referenceSessionId = activeSessionId ?? "";
   const initialDraft = readComposerDraft(draftKey);
   // Images are inline chips, so a draft cached by an older build regains one
@@ -198,7 +198,7 @@ export function useComposerDraft({
   const [inputFocused, setInputFocused] = useState(false);
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
-  const placeholderContextRef = useRef(`${variant}:${activeSessionId ?? HOME_DRAFT_KEY}`);
+  const placeholderContextRef = useRef(`${variant}:${draftKey}`);
   const draftKeyRef = useRef(draftKey);
   const displayedProposal = useRef({ draftKey, revisionProposalId });
   displayedProposal.current = { draftKey, revisionProposalId };
@@ -214,11 +214,11 @@ export function useComposerDraft({
 
   // Keep one guidance copy stable until the user changes page or session.
   useEffect(() => {
-    const nextContext = `${variant}:${activeSessionId ?? HOME_DRAFT_KEY}`;
+    const nextContext = `${variant}:${draftKey}`;
     if (placeholderContextRef.current === nextContext) return;
     placeholderContextRef.current = nextContext;
     setPlaceholderIndex((current) => (current + 1) % 3);
-  }, [activeSessionId, variant]);
+  }, [draftKey, variant]);
 
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -487,7 +487,7 @@ export function useComposerDraft({
       compositionRef.current = null;
       invalidateComposerTransforms();
       persistDraft(previousKey, previousWorkspacePathRef.current);
-      if (previousKey === HOME_DRAFT_KEY) flushScheduledHomeDraftAdopt(draftKey);
+      if (isHomeDraftKey(previousKey)) flushScheduledHomeDraftAdopt(draftKey, previousKey);
       draftKeyRef.current = draftKey;
       const nextDraft = readComposerDraft(draftKey);
       previousWorkspacePathRef.current = workspacePath;
@@ -522,7 +522,6 @@ export function useComposerDraft({
 
   useEffect(() => {
     pruneComposerDrafts([
-      HOME_DRAFT_KEY,
       draftKey,
       ...sessions.map((session) => session.id),
     ]);
@@ -711,7 +710,8 @@ export function useComposerDraft({
     expectedRevision?: number,
     submitted?: ComposerDraftSnapshot,
   ) => {
-    const currentKey = draftKeyForSession(useAppStore.getState().activeSessionId);
+    const { activeSessionId: currentSessionId, workspace } = useAppStore.getState();
+    const currentKey = draftKeyForSession(currentSessionId, workspace?.path);
     if (expectedRevision !== undefined && readComposerDraftRevision(key) !== expectedRevision) return;
     // Command completion owns only its submitted draft, including when the
     // user has left this session and its newer draft now lives in the cache.
@@ -740,8 +740,8 @@ export function useComposerDraft({
   };
 
   const restoreDraftForKey = (key: string, snapshot: ComposerDraftSnapshot) => {
-    const currentActiveSessionId = useAppStore.getState().activeSessionId;
-    const currentKey = draftKeyForSession(currentActiveSessionId);
+    const { activeSessionId: currentActiveSessionId, workspace } = useAppStore.getState();
+    const currentKey = draftKeyForSession(currentActiveSessionId, workspace?.path);
     if (currentKey !== key) {
       const cached = readComposerDraft(key);
       if (!cached?.text && !cached?.fileReferences.length) {

@@ -7,6 +7,15 @@ Hold the first project's plugin view request, switch projects and complete the s
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Plugins, MCP, trusted extensions, subagents, hooks, skills, and generated UI.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-BROWSER-CAPTURE-window-manager-readiness
+
+On Linux/Xvfb, start the browser capture/resize suite through
+`sh scripts/e2e/with-openbox.sh node scripts/e2e-browser-capture-resize.mjs`.
+Delay Openbox startup and verify the suite waits for its EWMH root-window
+claim before requesting maximize/restore/fullscreen. All capture, viewport,
+and lifecycle assertions must still pass. A missing or failed window manager
+fails within ten seconds. A failed native probe prints its last progress stages.
+
 ## E2E-EXTENSION-thinking-request-state
 
 Set high thinking through the production extension bridge, send a prompt and
@@ -1264,6 +1273,20 @@ window; opening a normal panel afterward must still work.
 - **Status**: The bundle's manifest, entry page, and upstream checksum are
   unit-covered (`apps/desktop/test/bundled-plugins.test.mjs`); the plugin-side
   journey is Draft (run only in a capable environment when this surface changes)
+
+## E2E-PLUGIN-file-manager-markdown-and-workbook-previews
+
+- **Steps**: In the bundled File Manager, open a project Markdown file with a
+  relative image reference and switch to Preview. Switch files, then open an
+  `.xlsx` workbook.
+- **Expected**: A valid project-local image renders inline. Missing, denied,
+  oversized and network images do not render. The workbook shows bounded table
+  data, offers no edit action, and the plugin refuses writes to workbook paths.
+- **Coverage**: Upstream `tests/electron/verify-markdown.cjs` against the bundled
+  production view and `views-src/verify-viewers.mjs` against the pinned source.
+- **Compatibility**: Copying saved source lines retains plain text in the
+  clipboard. Adding a structured reference to chat is only offered when the
+  Desktop bridge advertises support.
 
 ## E2E-PLUGIN-file-view-switches-folder-per-project
 
@@ -3890,6 +3913,21 @@ registry-only installation and credential isolation.
   path in `apps/desktop/test/plugin-session-api.test.mjs`; the interactive
   Electron scenario remains a manual validation run.
 
+## E2E-PLUGIN-bundled-enhancements-defaults
+
+- **Preconditions**: A fresh Desktop profile with bundled Official Enhancements
+  and a ready model. Use a synthetic completion provider in automated tests.
+- **Steps**: Open the Enhancements settings, complete a turn in a new session,
+  then switch titles off and prompt enhancement on. Reload the plugin.
+- **Expected**: Only titles start enabled; the first completed turn can replace
+  the fallback title without reading the full transcript, offering a suggestion,
+  or recalling memory. A manual name wins. Explicit settings survive reload.
+- **Specs linked**: `04-ux/08-component-spec.md` §3.4; ADR 0323.
+- **Acceptance**: G (plugins), Quality.
+- **Milestone**: M6+.
+- **Status**: Plugin-process coverage in
+  `apps/desktop/test/bundled-official-enhancements.test.mjs`.
+
 ## E2E-1175: A plugin suggestion rides in the Composer placeholder and is taken with Tab
 
 - **Preconditions**: A plugin that declares `composer.suggest` is installed,
@@ -4059,6 +4097,22 @@ Open an editor in project A, switch the page to B and wait for B's list. A/B
 same-name definitions with different IDs do not prevent saving to A. A real
 duplicate name or ID in A still blocks creation; a real duplicate name blocks
 editing. Cover both creating and editing before changing the page selection.
+
+## E2E-ISSUE-2399
+
+In an unbound Agent conversation, call `PluginScaffold` with `panel-basic` and
+`word-to-pdf`, then `PluginCheck` and `PluginPack` on that directory. Files and the
+package must stay under that session's host-owned scratch root, and development
+registration/loading must receive that same plugin path. A second temporary
+session must not share the first session's directory. Project/worktree sessions
+must retain their own root; missing sessions and escaping paths must fail closed.
+Host lookup failures must remain observable. Scratch sources retain the existing
+temporary cleanup lifecycle, not a persistent project guarantee.
+
+Offline coverage: `node --test apps/desktop/test/plugin-dev-workspace.test.mjs`
+executes the production resolver, DI wiring, tool handlers and devkit filesystem
+operations. Host RPC and Electron plugin loading are boundary fixtures; rendered
+Electron and real-host lifecycle verification remain manual/CI coverage.
 
 ## E2E-ISSUE-2184
 

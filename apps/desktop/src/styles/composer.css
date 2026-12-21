@@ -253,10 +253,44 @@
 }
 
 .composer-suggestion-hint {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--ds-text-secondary);
   font-size: var(--text-xs);
   white-space: nowrap;
+}
+
+.composer-suggestion-navigation {
+  display: inline-flex;
+  flex: none;
+  align-self: flex-start;
+  align-items: center;
+  gap: 2px;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  pointer-events: auto;
+}
+
+.composer-suggestion-nav-button {
+  display: grid;
+  place-items: center;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  cursor: pointer;
+}
+
+.composer-suggestion-nav-button:hover {
+  color: var(--ds-text-primary);
+}
+
+.composer-suggestion-nav-button:focus-visible {
+  outline: 1px solid var(--ds-accent);
+  outline-offset: -2px;
 }
 
 .composer-mode-chip-face {
@@ -319,45 +353,113 @@
   cursor: text;
 }
 
-/* Atomic inline attachment chip inside the editable draft. */
+/* Atomic inline attachment node: an outline tag whose hue carries its family. */
 .composer-chip {
+  --chip-hue: var(--ds-chip-hue-doc);
   display: inline-flex;
   max-width: min(100%, 240px);
-  height: 20px;
+  height: 21px;
   align-items: center;
-  gap: 4px;
-  margin: 0 2px;
-  border-radius: var(--radius-md);
-  padding: 0 4px 0 6px;
-  background: var(--ds-tile-deep);
+  gap: 5px;
+  margin: 0 4px;
+  border-radius: var(--radius-2xs);
+  padding: 0 3px 0 5px;
+  background: color-mix(in oklab, var(--chip-hue) 5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 42%, transparent);
   color: var(--ds-text-secondary);
-  font-size: var(--text-xs-plus);
-  line-height: var(--leading-compact);
+  font-size: var(--text-sm);
+  line-height: var(--leading-none);
   vertical-align: middle;
   white-space: nowrap;
-  user-select: none;
-  -webkit-user-select: none;
+  -webkit-user-select: all;
+  user-select: all;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.composer-chip[data-kind="dir"] {
+  --chip-hue: var(--ds-chip-hue-dir);
+}
+
+.composer-chip[data-kind="code"] {
+  --chip-hue: var(--ds-chip-hue-code);
+}
+
+.composer-chip[data-kind="archive"] {
+  --chip-hue: var(--ds-chip-hue-archive);
+}
+
+.composer-chip[data-kind="sheet"] {
+  --chip-hue: var(--ds-chip-hue-sheet);
+}
+
+.composer-chip[data-kind="image"],
+.composer-chip[data-kind="audio"],
+.composer-chip[data-kind="video"] {
+  --chip-hue: var(--ds-chip-hue-media);
+}
+
+.composer-chip[data-kind="skill"] {
+  --chip-hue: var(--ds-chip-hue-skill);
+}
+
+.composer-chip[data-kind="agent"] {
+  --chip-hue: var(--ds-chip-hue-agent);
+}
+
+.composer-chip[data-kind="session"] {
+  --chip-hue: var(--ds-chip-hue-session);
+}
+
+.composer-chip[data-kind="plugin"],
+.composer-chip[data-kind="fold"] {
+  --chip-hue: var(--ds-chip-hue-plugin);
 }
 
 .composer-chip[data-action="expand-text-reference"] {
   cursor: pointer;
 }
 
-.composer-chip[data-action="expand-text-reference"]:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ds-accent) 72%, transparent);
-  outline-offset: 1px;
+.composer-chip:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 74%, transparent);
+  color: var(--ds-text-primary);
 }
 
-/* A plugin mark: text the plugin sends in its place, not a file. */
-.composer-chip[data-plugin-mark] {
-  background: color-mix(in oklab, var(--ds-accent) 14%, var(--ds-tile-deep));
-  color: var(--ds-text-primary);
+.composer-chip[data-action="expand-text-reference"]:focus-visible,
+.composer-chip:focus-visible,
+.composer-chip:has(.composer-chip-remove:focus-visible) {
+  outline: 2px solid color-mix(in oklab, var(--chip-hue) 55%, transparent);
+  outline-offset: 1px;
 }
 
 .composer-chip-icon {
   display: inline-flex;
+  width: 16px;
+  height: 16px;
   flex: 0 0 auto;
-  color: var(--ds-text-muted);
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-3xs);
+  color: var(--chip-hue);
+}
+
+.composer-chip-icon[data-mono] {
+  width: auto;
+  min-width: 16px;
+  padding: 0 2px;
+  font-family: var(--font-mono);
+  font-size: var(--text-4xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-none);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+}
+
+/* The badge is painted from its attribute so selection never copies it. */
+.composer-chip-icon[data-mono]::before {
+  content: attr(data-mono);
 }
 
 .composer-chip-name {
@@ -365,12 +467,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: var(--font-weight-medium);
+}
+
+.composer-chip-extra {
+  margin-left: 1px;
+  color: var(--ds-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-3xs);
+  font-weight: var(--font-weight-normal);
 }
 
 .composer-chip-remove {
   display: inline-flex;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
@@ -383,8 +494,15 @@
 
 .composer-chip-remove:hover,
 .composer-chip-remove:focus-visible {
-  background: var(--ds-bg-hover);
-  color: var(--ds-text-primary);
+  background: color-mix(in oklab, var(--chip-hue) 18%, transparent);
+  color: var(--chip-hue);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-chip,
+  .composer-chip-remove {
+    transition: none;
+  }
 }
 
 .composer-input::placeholder {
@@ -1380,19 +1498,28 @@
   color: var(--ds-warning);
 }
 
+.task-command-detail,
 .task-output {
-  max-height: 180px;
   margin: 0;
   padding: 8px 10px;
-  overflow: auto;
   border-top: 1px solid var(--ds-border-subtle);
   background: var(--ds-bg-inset);
-  color: var(--ds-text-secondary);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: var(--leading-body);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.task-command-detail {
+  display: block;
+  color: var(--ds-text-primary);
+}
+
+.task-output {
+  max-height: 180px;
+  overflow: auto;
+  color: var(--ds-text-secondary);
 }
 
 /* Narrow composer panes: the header cannot hold progress text, the current
@@ -1447,12 +1574,28 @@
 }
 
 .directory-reference-card {
+  --chip-hue: var(--ds-chip-hue-dir);
   display: inline-flex;
   align-items: flex-start;
   max-width: min(100%, 240px);
-  border: 1px solid var(--ds-border-default);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-2xs);
+  background: color-mix(in oklab, var(--chip-hue) 5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 42%, transparent);
+  color: var(--ds-text-secondary);
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.directory-reference-card:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 74%, transparent);
   color: var(--ds-text-primary);
+}
+
+.directory-reference-card:has(:focus-visible) {
+  outline: 2px solid color-mix(in oklab, var(--chip-hue) 55%, transparent);
+  outline-offset: 1px;
 }
 
 .directory-reference-main,
@@ -1468,6 +1611,7 @@
 
 .directory-reference-main > svg {
   flex: none;
+  color: var(--chip-hue);
 }
 
 .directory-reference-details {
@@ -1496,4 +1640,16 @@
   min-height: 0;
   padding: 0;
   margin: 2px 2px 0 0;
+}
+
+.directory-reference-remove.btn:hover,
+.directory-reference-remove.btn:focus-visible {
+  background: color-mix(in oklab, var(--chip-hue) 18%, transparent);
+  color: var(--chip-hue);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .directory-reference-card {
+    transition: none;
+  }
 }

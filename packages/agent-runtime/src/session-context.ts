@@ -1,4 +1,3 @@
-import { checkpointFallback } from "@pi-desktop/shared";
 import { readSystemMessage } from "./system-transcript-journal.js";
 import { recoverMalformedToolCalls } from "./tool-call-recovery.js";
 /**
@@ -13,6 +12,7 @@ import { recoverMalformedToolCalls } from "./tool-call-recovery.js";
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { checkpointFallback } from "@pi-desktop/shared";
 import {
   createBranchSummaryMessage,
   createCompactionSummaryMessage,

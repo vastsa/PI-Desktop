@@ -38,8 +38,9 @@ workspace file access in Electron main and host-core.
 
 - Repository-wide rules load without a recursive scan, global defaults stay
   editable without a project, and nested rules appear only when a file tool
-  touches a matching path and replace the active chain, so sibling rules cannot
-  leak into later calls.
+  touches a matching path. [Project instruction updates](project-instruction-updates.md)
+  deliver new or changed entries to the parent with that tool's result instead
+  of replacing its cached system-prompt chain.
 - Path-specific resolution is best-effort and bounded at two seconds; an
   unavailable resolver falls back to the base chain, and preflight keeps its own
   duration and markers so `hostRttMs` still describes the host tool call.

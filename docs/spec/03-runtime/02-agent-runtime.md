@@ -181,6 +181,18 @@ truncated tool calls retain their existing behavior.
    conversation dropped before any read, and the runtime quotes it to the model
    as one `<session_reference name="…" session="…">` block ahead of the user's
    own words
+   A validated File Manager `lineRange` travels as file attachment metadata.
+   Inclusive line numbers are positive 32-bit signed integers and each range
+   spans at most 4,000 lines, matching the Host Read line budget. Unsupported
+   clipboard selections retain plain-text paste rather than changing the range.
+   Main and runtime reject malformed references or more than four references
+   with `INVALID_ARGUMENT` before any prefetch; neither silently drops a chip.
+   The runtime executes one workspace-only Read per distinct range through
+   the normal tool hooks and quotes its bounded result as file context for
+   the provider turn. Permission blocks and read failures use a separate
+   `file_reference_error` block with a `blocked` or `failed` status. The
+   prefetch runs outside assistant tool batches and creates no tool transcript
+   row. Restoring the reference preserves its path and range metadata.
 7. snapshot the effective shell ID and dialect for the turn
 8. start pi turn with the resolved session configuration and effective
    thinking level; HTTP 429 setup and stream failures use the runtime-owned
@@ -492,6 +504,10 @@ The complete visible transcript and the model context are separate views of
 the same session. A durable checkpoint summarizes older model context while
 the renderer continues to show every original user, assistant, and tool row.
 
+Responses text explicitly marked `commentary` is progress, not a subagent
+report, one-shot result, or final answer. Signed transcript rows retain the
+provider's original text for replay. Unmarked text is treated as before.
+
 When restoring a checkpoint, tool-call reconstruction respects its
 `throughMessageId` boundary. A surviving tool row must not attach its call to
 an assistant that the checkpoint removes. Legacy checkpoints can cut through
@@ -501,6 +517,15 @@ provider/model identity and function-call signatures. A call-only assistant
 with no remaining content still anchors the checkpoint. This changes only the
 model projection: stored history is not rewritten, results are not discarded,
 and historical tools are not executed again (issue #2306).
+
+When projecting tool calls into model requests, order each JSON object's keys
+deterministically, including objects inside arrays. Equivalent arguments from
+live and restored history then serialize identically, preserving that part of
+the provider's request prefix. Array order and argument values are preserved.
+New multi-call assistant rows record source-order call IDs in their optional
+provider replay metadata. On restore, the model projection orders matching
+tool results within their original assistant batch and checkpoint segment.
+Older rows without order metadata retain transcript order.
 
 PI-Desktop uses pi-agent-core for the agent loop and stable agent/event/tool
 types, and pi-ai for provider-facing requests and message estimation. The
@@ -594,6 +619,7 @@ decides what a *successful* checkpoint leaves behind:
 - A retained-tail fallback carries its recent window in both modes, because the
   alternative is an empty context; the mode still decides whether it has to
   keep the active task's user message as well.
+  Its recovery notice precedes that window even if only the user message fits.
 - The `fresh_window` family remains the deliberate no-summary exception from
   ADR 0064 and always carries an empty tail.
 
@@ -748,9 +774,16 @@ The complete transcript remains durable and visible, while the next model
 request receives only that recovery checkpoint and applicable tail. The
 lifecycle event marks this as `fallback: "retained_tail"`, and the checkpoint's
 mark carries the same `fallback`, so the renderer shows a warning and labels
-the transcript row as a failed summary rather than a false success. If the
-fallback cannot be prepared, persisted, or kept below the safe budget, the user
-row and an assistant error remain durable and no provider request starts.
+the transcript row as a failed summary rather than a false success. The window
+is sized from the local estimate while installation re-estimates with the
+calibrated one, so a window the calibrated estimate still puts at or above the
+safe budget is halved and retried, down to 1/128 of its first size, before the
+recovery gives up (issue #2494). If the fallback cannot be prepared, persisted,
+or kept below the safe budget, the user row and an assistant error remain
+durable and no provider request starts. That `CONTEXT_COMPACTION_FAILED` error
+is classified as local (`details.origin: "local"`), so it carries no stream
+timings or HTTP status from an earlier request, and its message names the
+checkpoint failure that caused it.
 Provider-reported context overflow is the last recovery layer: omit the failed
 assistant from model context, compact once, and retry once. A second overflow
 remains terminal and is reported as `CONTEXT_TOO_LARGE`: the error classifier
@@ -1849,14 +1882,18 @@ The Electron main process first resolves the global
 `~/.pi/agent/AGENTS.md`, then project instruction files inside the
 session-bound project root when a runtime starts. For each project directory it
 uses at most one non-empty file in this order: `AGENTS.override.md`, `AGENTS.md`,
-`CLAUDE.md`, then `.claude/CLAUDE.md`. Entries are concatenated from project
-root to the target directory, so the closest file appears last and takes
-precedence. The initial chain targets the project root. Before a `Read`,
+`CLAUDE.md`, then `.claude/CLAUDE.md`. The resolver returns entries from project
+root to target directory. The initial chain targets the project root. Before a `Read`,
 `Write`, `Edit`, or `BrowserPreview` call, the sidecar asks Electron main to
-resolve the target path and replaces the active instruction section with that
-path's complete chain before the tool executes. This keeps rules lazy and
-prevents sibling-directory rules from persisting after the agent moves to a
-different file tree.
+resolve the target path's complete chain before the tool executes. This keeps
+rules lazy. A delegate replaces its instruction section with that chain. The
+parent keeps its system prompt, so the cached request prefix survives, and
+receives the chain's new or changed entries with the next tool result. The
+startup system policy directs the parent to use the latest version by source,
+ignore rules outside their project directory and its descendants, and prefer
+the closest applicable directory. `.claude/CLAUDE.md` belongs to the directory
+above `.claude`. This policy governs project guidance; Host authorization
+still governs every file operation.
 
 The session-bound project root is passed with the runtime launch metadata and
 registered by Electron main before each prompt or compaction request. The
@@ -1870,7 +1907,8 @@ Path-specific resolution is best-effort and has a 2-second deadline. If the
 resolver or its host RPC is unavailable or exceeds that deadline, the file
 tool continues with the runtime's base/root chain rather than waiting for the
 general host RPC timeout. A failed resolution never leaves a previously
-resolved sibling-directory chain active.
+resolved sibling-directory chain active in a delegate and delivers no new
+entries to the parent.
 
 All discovery stays within the session project root. A target path outside the
 project root, or the root path itself, resolves to the root's own chain instead
@@ -1885,8 +1923,14 @@ notice; project files after a truncated one are not loaded. Source paths are
 labelled under `# Project instructions`.
 The sidecar never reads workspace instructions directly. A changed root chain
 recreates an idle runtime on its next prompt; nested instructions are resolved
-again when a relevant file tool runs. The resolver's timeout and fallback
-are operational safeguards; they do not emit a separate timing log record.
+again when a relevant file tool runs. The parent's system prompt keeps the chain
+it started with: entries of a resolved chain that are new or changed reach the
+model once in a `<project-instructions>` block appended to the next tool
+result, and compaction makes them eligible again. Runtime-owned delivery
+metadata on active restored tool results seeds the delivered record, so a
+runtime rebuild without compaction does not repeat exact unchanged entries.
+Delegates still switch their own prompt to the chain of the path they touch.
+The resolver's timeout and fallback do not emit a separate timing log record.
 
 Settings provides dedicated management for the fixed global path. The Projects
 view project-list menu provides an `AGENTS.md` editor for its corresponding
@@ -2111,8 +2155,8 @@ observation has not arrived, it returns the job reference with
 `snapshotAvailable: false` and no process state. Transcript rows identify
 explicit Bash targets and include background commands in mixed job lists.
 
-Bash is still owned by Host and does not auto-deliver completion or keep the
-parent turn open. Delegation report delivery and resumability retain their
+Bash is still owned by Host and does not keep the parent turn open. Completion
+is not auto-delivered by default; the opt-in continuation contract below is separate. Delegation report delivery and resumability retain their
 existing lifecycle. Runtime capability probing is connection-scoped; older
 Hosts and remote workspaces explicitly report Bash controls unavailable,
 while delegation controls remain usable. Transport and Host failures propagate.
@@ -2120,3 +2164,29 @@ while delegation controls remain usable. Transport and Host failures propagate.
 ### Shared prefix and scratch identity (#1926)
 
 The base runtime system section keeps shell dialect, scratch-variable syntax and temporary-file policy stable across sessions. The exact scratch directory is appended after project/memory context rather than embedded twice in the leading runtime rules. Bash tool descriptions retain their exact path guidance. This preserves a shared system-text prefix, without promising provider cache hits or changing history reconstruction.
+
+
+### Opt-in background completion continuation (#2143)
+
+`backgroundJobContinuationEnabled` defaults to false, including absent legacy settings.
+When enabled, local parent Agent Bash exposes optional `notifyOnExit` alongside
+`runInBackground`. The assistant may register follow-up for finite tests/builds;
+this is not another human approval. Existing session tool permissions still apply.
+Servers/watchers keep ordinary background behavior unless a continuation is explicitly
+registered. Remote, native-pi, delegated and contract-mode execution are out of scope.
+
+Host retains the original result while pending (at most 64 intents per Host). Both
+process exit/output drain and successful completion of the originating turn are
+required. Main uses trusted in-process identity through AgentHost admission; active
+work and queued user input win. Before dispatch Host atomically checks the intent,
+setting, source turn and destination turn, then marks it started. Results enter the
+transcript/context as a TaskWait tool result, not as a new user instruction. Output
+remains untrusted data and does not grant additional authority.
+
+A terminal TaskWait/TaskStop result observed by Main consumes pending delivery;
+raw RPC reads, UI log reads and timeouts do not. Failed acknowledgement suppresses
+local dispatch while it is retried. Stop, source-turn cancellation, session loss,
+leaving Agent mode, explicit cancellation and disabling the setting withdraw pending
+continuation. Withdrawal does not kill the process. Started turns are not interrupted
+by disabling the setting. Failed/ambiguous dispatch is not automatically retried;
+the original result remains available via TaskWait. Intent lives only with the Host.

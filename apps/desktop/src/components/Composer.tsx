@@ -231,6 +231,7 @@ export function Composer({
     dropTargetActive,
     droppedDirectories,
     pickAndAttach,
+    copySelection,
     pasteClipboardFiles,
     onComposerDragEnter,
     onComposerDragOver,
@@ -600,6 +601,7 @@ export function Composer({
             runActive={runActive}
             composerAc={completions.ac}
             suggestion={approvalPending ? null : suggestion}
+            onCopy={copySelection}
             onPaste={pasteClipboardFiles}
             onAcceptCompletion={completions.acceptCompletion}
             onSubmit={(steering) => void submitFromComposer(steering)}

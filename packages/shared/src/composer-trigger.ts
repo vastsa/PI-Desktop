@@ -333,7 +333,9 @@ export function serializeInlineComposerFileReferences(
       const nextChar = content[index + token.length];
       const separator = composerTokenSeparator(nextChar);
       const previousChar = content[index - 1];
-      const lead = mention ? composerTokenSeparator(previousChar) : "";
+      const separatesInlineNode = token.length === 1 && token.charCodeAt(0) >= 0xe000 &&
+        token.charCodeAt(0) <= 0xf8ff && !reference.plugin;
+      const lead = mention || separatesInlineNode ? composerTokenSeparator(previousChar) : "";
       const insertedLength = lead.length + insert.length + separator.length;
       if (lineLabelStarts) {
         for (const [key, start] of lineLabelStarts) {

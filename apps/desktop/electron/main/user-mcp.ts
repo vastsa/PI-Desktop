@@ -578,6 +578,20 @@ export class UserMcpRuntime {
       }
       existing.client.close();
     }
+    // Session assembly must not repeatedly pay a broken server's connect
+    // timeout. A later explicit tool call is a fresh request, however, and
+    // gets a fresh handshake instead of staying unavailable forever.
+    if (existing?.client.isConnected()) this.adoptConnectedTools(existing);
+    if (existing?.status.state === "failed") {
+      // A settings probe can mark a transport failed while an older call is
+      // still in flight. Let that call finish rather than closing its client.
+      if (!pin || existing.activeCalls > 0) {
+        if (pin) existing.activeCalls += 1;
+        existing.lastUsedAt = Date.now();
+        return { tools: [], entry: existing };
+      }
+      existing.client.close();
+    }
     if (existing?.client.isConnected()) {
       if (pin) existing.activeCalls += 1;
       existing.lastUsedAt = Date.now();

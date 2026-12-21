@@ -137,6 +137,7 @@ export type PluginViewMeta = {
   sessionFileManager?: true;
   /** The view accepts versioned positions through its opaque location. */
   positionedFileManager?: true;
+  acceptsTranscriptSelection?: boolean;
 };
 
 /** A user-invoked text action available beside the Composer controls. */

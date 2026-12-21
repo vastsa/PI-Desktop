@@ -64,6 +64,13 @@ in the system file manager. Removing a draft card removes its hint. Pasting
 neither reads/copies a directory tree nor changes tool permissions. See
 [directory reference ADR](../../adr/composer-pasted-directory-references.md).
 
+Composer autocomplete uses the same folder card for an exact local directory
+chosen with Enter or click. Tab and the row's browse control continue into the
+directory with literal `@dir/` completion; the children appear first and the
+current indexed directory remains selectable at the end. Remote directories
+keep browse-only completion. Duplicate selection updates the existing card,
+and a failed, stale, or wrong-project lookup leaves the current draft unchanged.
+
 
 > Layout and IA reference: [01-ui-ia.md](01-ui-ia.md)  
 > Design tokens and foundations: [07-ui-design-system.md](07-ui-design-system.md)  
@@ -365,14 +372,15 @@ titles are host-owned. The editor closes if the active session changes.
 - Background: bg-primary for the conversation bar and every route-owned
   frameless drag band
 - Border: border-subtle bottom on every route-owned titlebar surface
-- Position: absolute 46px frameless band; `-webkit-app-region: drag` with
-  `no-drag` on interactive controls; macOS reserves the left 88px for traffic
-  lights (only when the sidebar is collapsed), Windows/Linux reserve the right
-  120px for native window controls (112px hit targets plus an 8px visual
-  buffer). The conversation titlebar also reserves the 28px work-panel toggle
-  while the panel is closed. While the panel is open, that 120px band plus the
-  toggle overlay the panel header instead, and the header ends its box before
-  the band so the panel tab strip and `+` stay clear of the native control band.
+- The 46px frameless band uses `-webkit-app-region: drag` with `no-drag` on
+  interactive controls. macOS reserves the left 88px for traffic lights when
+  the sidebar is collapsed. Windows/Linux reserve the right 120px for native
+  window controls (112px of hit targets plus an 8px visual buffer). The
+  conversation titlebar follows the pane edges and keeps at least 8px
+  between its action group and the viewport-fixed work-panel
+  toggle, including during dock animations and on narrow windows. The open
+  panel header ends its box before the native control band so its tab strip and
+  `+` stay clear of the window controls.
   In preview mode the header's left border box starts after the shell actions
   plus an 8px gap, including expanded-sidebar New Task, on every platform.
   The left inset is 8px except collapsed-sidebar windowed macOS (88px through
@@ -396,10 +404,8 @@ titles are host-owned. The editor closes if the active session changes.
 - Shell consistency: the chat topbar, non-chat drag band, Settings drag band,
   sidebar header, work-panel header, and native window-control band all use
   `--ds-toolbar-height`. Windows/Linux keep the same `--ds-window-controls-width`
-  for the viewport-fixed control band; when the work panel opens, that
-  reservation moves from the conversation titlebar onto the panel header so the
-  controls do not travel with MainPane (D357). The panel header carries it by
-  ending its own box before the band — a margin, not padding — because the
+  for the viewport-fixed control band, independent of work-panel width (D357).
+  The panel header uses a margin to end its box before the band because the
   native drag rectangle is the border box. The control band continues the
   titlebar's `border-subtle` bottom rule and uses the same token for its
   leading divider.
@@ -553,7 +559,7 @@ visually distinct from list content.
 | Empty group | Muted one-line empty state; group create action remains available |
 | Default session title | New task/New chat (localized where applicable) until the first prompt, the user, or an installed title plugin sets one |
 | First prompt title | A normalized 48-character prompt fallback appears immediately and is stored as a still-replaceable automatic title |
-| Plugin-generated session title | A title plugin may replace that automatic title after the first completed turn when its permission is granted |
+| Plugin-generated session title | Bundled Official Enhancements can replace that automatic title after the first completed turn. Titles are on by default; next-message suggestions, prompt enhancement, and AI memory are opt-in. The plugin settings panel preserves explicit choices. |
 | Manual session title | User-defined title remains stable across refresh and renderer restart; automatic titles (local fallback or plugin) never overwrite it |
 | Footer idle | Transparent 58px band; build and action controls remain visually quiet |
 | Footer hover/focus | Only the targeted control receives the semantic hover/focus treatment |
@@ -686,10 +692,12 @@ visually distinct from list content.
   respect reduced motion.
 - Right-click the `Projects` heading or empty project-list chrome: open a
   single-item create menu that runs the same Create project dialog action
-- Click project `+`: activate that project, then select its most recent empty
-  session or create a durable empty session bound to its exact path
-- Click the `Sessions` heading message-plus action: clear the workspace, then
-  select the most recent empty temporary session or create a durable empty one
+- Click project `+`: activate that project and resolve New Task within its
+  exact path. Prefer the selected eligible empty session, then the most recent
+  eligible session with a cached draft, then the latest session if empty and
+  eligible. Otherwise create a durable empty session in the project.
+- Click the `Sessions` heading message-plus action: clear the workspace and
+  apply the same New Task reuse order within Temporary.
 - Sessions and Projects heading actions reveal together when their toolbar is
   hovered or keyboard-focused; the controls remain keyboard-reachable while
   visually hidden at rest
@@ -973,6 +981,11 @@ that disclosure. The trailing answer streams outside the process; later activity
 can reclassify provisional answer text into the process without changing the
 stored message. Assistant errors and stopped trailing partial answers also stay
 outside it. User/system messages and compaction boundaries are unchanged.
+
+An explicitly signed Responses `commentary` text is progress from its first
+identified chunk. The answer and its Copy action exclude it; unmarked text
+keeps its normal behavior. Reopened rows use matching provider replay lengths
+and signatures, never a guess based on wording.
 
 The disclosure owns every row the turn produced before its answer: ordinary
 activity groups and `Bash` run rows alike. A turn therefore renders exactly one
@@ -2094,7 +2107,11 @@ Single message render — either user (plaintext) or assistant (markdown streami
   streaming or empty assistant turn that would produce no items opens
   nothing. Copy on a speaking-turn menu writes the live selection in that
   turn captured when the menu opened; a collapsed caret, or a selection
-  outside the row, falls back to the whole turn.
+  outside the row, falls back to the whole turn. In the active local session,
+  a non-empty selection inside a message bubble can also show items from
+  opted-in plugin views. Items use the view's localized title and host-drawn
+  icon. Choosing an item opens its work-panel view and gives it only the
+  selected text and session ID.
   Copy conversation reads the complete session on demand, including unloaded
   history and untruncated message text, and preserves the visible in-flight
   tail. It does not change the reading window or scroll position. A failed
@@ -3782,16 +3799,18 @@ Anatomy:
 - File mode (`@` token at cursor, boundary-preceded): rows persistently show
   the leaf file or directory name followed by the entry's complete
   workspace-relative path in a de-emphasized mono span; directories keep a
-  trailing `/` on the leaf name and continue completion on accept, and the
-  path span renders the raw `entry.path` without a trailing slash. The path
+  trailing `/` on the leaf name, and the path span renders the raw
+  `entry.path` without a trailing slash. The path
   span takes the row's remaining width and ellipsizes before the leaf name
   can, while the row tooltip and accessible name still carry the complete
   relative path. Accepting a completed file
   (Enter, Tab, or click) replaces the `@` token with an inline leaf-name chip
   at the caret — the same sentinel-backed chip as a pasted file — whose
   canonical value is the original `entry.path`; the menu closes and that Enter
-  does not send. Accepting a directory keeps the literal path in the draft so
-  completion can continue. Entries come from `fs/index` (D124, D209, D362).
+  does not send. Enter or clicking a local directory creates the same removable
+  folder card as pasting it. Tab or the row's browse button continues into
+  that directory. Remote directories only support continuation.
+  Entries come from `fs/index` (D124, D209, D362).
   When that index is capped, a typed query is also searched over the whole
   listing through `fs/search` once typing pauses, and the found rows merge
   with the local matches (D669). A truncation footnote appears while the list
@@ -3814,8 +3833,9 @@ Anatomy:
   rewritten `content`.
 - Accepting other commands and directories inserts text (`/name ` / `@dir/`);
   accepting a completed file inserts the inline chip rather than deleting the
-  trigger. Immediately
-  before dispatch, ordinary references serialize in stable order after the
+  trigger. Inline file cards separate adjoining prose from the emitted `@path`
+  without duplicating whitespace that is already present. Immediately before
+  dispatch, ordinary references serialize in stable order after the
   visible draft as complete `@path` text using D124's quoting. A generated
   large-paste token is resolved in place to its canonical scratch path exactly
   once; it is not also sent as a structured attachment or appended basename.
@@ -4742,10 +4762,14 @@ Conversation overflow                    Composer draft (unsent)
   unknown id, or a `remote:` identifier stays plaintext rather than becoming a
   reference. A paste cannot make the app read a transcript its reader could not
   open.
-- A chip inside a message borrows that message's own face, size and leading, and
-  its tile is sized and aligned by that leading so it covers exactly one line of
-  message text: the label sits on the line's baseline instead of poking out of
-  the composer's compact box. The 11.5px/20px metric is draft-only.
+- A mouse selection or Select All in a Composer draft copies its visible text
+  and node labels without internal sentinels or hidden paths. Pasting back into
+  the same active draft restores independent references that remain removable;
+  other drafts and applications receive plain text. Sent file cards preserve a
+  saved line range and a live local file's size in their visible label.
+- A conversation reference borrows the message's face, size and leading,
+  with the label aligned to the text baseline. User-message file nodes use the
+  compact Composer geometry defined in the design system.
 - A conversation reference is an inline run rather than an atomic chip: it breaks
   with the line it sits on, so a reference too wide for the line continues on the
   next line and leaves the line it started on filled. Chromium never fragments a
@@ -4929,3 +4953,29 @@ The bundled File Manager validates each create/rename name before filesystem wri
 ### Native Pi file references (#1853)
 
 User-initiated file reads, directory listings, reference resolution and file search use the native session's sidecar-projected project path. Native identities never query Desktop session storage or fall back to the selected workspace. Missing/replaced sources fail closed. Existing local file containment and explicit external-file rules still apply; this grants no model tools or attachments. Native sessions have no Desktop scratch directory.
+
+### File Manager line references
+
+Select a saved range in the local File Manager's source editor. **Add to chat**
+and copying then pasting into the Composer insert the same removable
+`gpt.py (85:86)` chip. A single selected line displays as `gpt.py (85)`.
+Only the file path and inclusive source line numbers enter the draft. Other
+clipboard consumers still receive the original plain text. Unsaved edits allow
+plain-text copy and suppress line references until the file is saved or reloaded.
+At the four-reference limit, another paste shows the limit warning and inserts
+the plain text instead of consuming it without changing the draft.
+Selections longer than 4,000 lines or outside positive signed 32-bit line
+coordinates use plain-text paste. Main applies the same workspace spelling
+normalization as Composer (separators and trailing slash), while retaining
+the lexical and real-path project containment checks.
+
+At turn execution the Agent calls the existing Host Read for each distinct
+range and adds its bounded result to the model request. Read uses the saved
+file at execution time, including for queued sends. Source views with no
+project file identity and clipboard data from another project use normal text
+copy/paste. See [File Manager line references ADR](../../adr/file-manager-line-references.md).
+
+Line ranges coexist with native disk-file references in one prompt and input
+history. Each attachment has one reference kind: line selections retain their
+scoped Read path, while registered disk files retain metadata-only dispatch.
+Combining `lineRange` and `localReference` on one attachment is invalid.

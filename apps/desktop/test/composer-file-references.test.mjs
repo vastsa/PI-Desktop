@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { mkdir, mkdtemp, open, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -41,6 +41,27 @@ test("large disk file becomes metadata, survives a new session, and refreshes si
   assert.ok(prompt.includes("7 bytes"));
   assert.equal(appendLocalFileReferenceContext(prompt, [{ ...prepared.message, path }]), prompt, "history replay is idempotent");
   assert.deepEqual(await readdir(data), ["composer-file-references"]);
+});
+
+test("disk metadata and project line ranges remain distinct in a mixed prompt", async t => {
+  const { data, project, path } = await fixture(t);
+  const [reference] = await pasteComposerClipboardFiles(data, "source", project, [path]);
+  const source = join(project, "gpt.py");
+  await writeFile(source, "first\nsecond\n");
+  const { mtimeMs, size } = await stat(source);
+  const line = { kind: "file", path: source, name: "gpt.py", lineRange: { start: 1, end: 2, mtimeMs, size, selectionSha256: "a".repeat(64) } };
+  const prepared = await preparePromptAttachments(data, "source", project, [reference, line], false, "Compare");
+  assert.equal(prepared.length, 2);
+  assert.equal(prepared[0].message.localReference, reference.localReference);
+  assert.equal(prepared[0].message.size, 67108865);
+  assert.deepEqual(prepared[1].message.lineRange, line.lineRange);
+  const prompt = appendPromptFallbackPaths("Compare", prepared);
+  assert.ok(prompt.includes("67108865 bytes"));
+  assert.ok(!prompt.includes(source), "line ranges are resolved by the scoped runtime Read");
+  assert.deepEqual(await readdir(data), ["composer-file-references"]);
+  for (const attachment of [{ ...reference, lineRange: line.lineRange }, { ...line, localReference: reference.localReference }]) {
+    await assert.rejects(preparePromptAttachments(data, "source", project, [attachment], false, "Inspect"), { errorCode: "FILE_LINE_REFERENCE_INVALID" });
+  }
 });
 
 test("selection records reject forged paths, another project, remote context, and redirected files", async t => {

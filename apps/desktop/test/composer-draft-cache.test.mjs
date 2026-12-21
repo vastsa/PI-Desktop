@@ -179,7 +179,7 @@ test("composer hydrates from the shared cache and persists across unmount and hi
   assert.match(composer, /paintCurrentDraft\(element, expected\)/);
   assert.match(composer, /const previousKey = draftKeyRef\.current/);
   assert.match(composer, /persistDraft\(previousKey, previousWorkspacePathRef\.current\)/);
-  assert.match(composer, /flushScheduledHomeDraftAdopt\(draftKey\)/);
+  assert.match(composer, /flushScheduledHomeDraftAdopt\(draftKey, previousKey\)/);
   assert.match(composer, /const nextDraft = readComposerDraft\(draftKey\)/);
   assert.match(composer, /setFileReferences\(nextDraftState\.references\)/);
   assert.doesNotMatch(composer, /new Map<string, ComposerDraftSnapshot>\(\)/);
@@ -188,10 +188,9 @@ test("composer hydrates from the shared cache and persists across unmount and hi
 
 test("composer handles home drafts, deleted sessions, and async sends by key", () => {
   assert.match(composer, /pruneComposerDrafts\(\[/);
-  assert.match(composer, /HOME_DRAFT_KEY,/);
   assert.match(composer, /const clearDraftForKey = \(\s*key: string,\s*expectedRevision\?: number,\s*submitted\?: ComposerDraftSnapshot/);
   assert.match(composer, /deleteComposerDraft\(key\)/);
-  assert.match(composer, /draftKeyForSession\(useAppStore\.getState\(\)\.activeSessionId\)/);
+  assert.match(composer, /draftKeyForSession\(currentSessionId, workspace\?\.path\)/);
   assert.match(composer, /const submittedDraftKey = draftKey/);
   assert.match(composer, /clearDraftForKey\(submittedDraftKey, submittedDraftRevision, submittedDraft\)/);
   assert.match(composer, /readComposerDraftRevision\(key\) !== expectedRevision/);

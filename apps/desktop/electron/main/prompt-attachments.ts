@@ -287,6 +287,9 @@ export async function preparePromptAttachments(
   fileLines = preparePromptFileLineAttachments(projectPath, attachments),
 ): Promise<PreparedPromptAttachment[]> {
   const prepared: PreparedPromptAttachment[] = [];
+  if (attachments.filter(attachment => attachment.lineRange !== undefined).length > MAX_FILE_LINE_REFERENCES) {
+    throw Object.assign(new Error("Too many file line references"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
+  }
   // Reference order is the user's order, so each entry takes the next matching
   // `@path` text the prompt holds.
   const inlineSpans = locateInlinePromptPaths(

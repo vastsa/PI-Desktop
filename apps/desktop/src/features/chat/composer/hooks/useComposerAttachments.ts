@@ -14,7 +14,8 @@ import { normalizeProjectPath, sessionMatchesProject } from "../../../../lib/sid
 import { sessionAllows } from "../../../../lib/remote-session-safety";
 import { api } from "../../../../lib/api";
 import {
-  HOME_DRAFT_KEY,
+  draftKeyForSession,
+  isHomeDraftKey,
   deleteComposerDraft,
   draftFileReference,
   sameFileLineRange,
@@ -39,6 +40,11 @@ import {
   type ComposerFileReference,
 } from "../editor";
 import type { ComposerDraftController } from "./useComposerDraft";
+import {
+  CHIP_PASTE_LINE_LIMIT,
+  copyChipSelection,
+  pasteChipSelection,
+} from "../chip-clipboard";
 
 type UseComposerAttachmentsOptions = {
   inputBlocked: boolean;
@@ -64,6 +70,7 @@ export type ComposerAttachmentsController = {
   setDropTargetActive: (active: boolean) => void;
   droppedDirectories: ComposerDropItem[];
   pickAndAttach: () => Promise<void>;
+  copySelection: (event: ClipboardEvent<HTMLDivElement>) => void;
   pasteClipboardFiles: (event: ClipboardEvent<HTMLDivElement>) => void;
   attachDroppedItems: (items: ComposerDropItem[]) => Promise<void>;
   onComposerDragEnter: (event: ReactDragEvent<HTMLDivElement>) => void;
@@ -181,8 +188,8 @@ export function useComposerAttachments({
       const currentSessionId = useAppStore.getState().activeSessionId;
       if (currentSessionId === sessionId) {
         draft.applyEditorDraft(nextText, nextReferences, selectionStart + inserted.length);
-      } else if (sourceDraftKey === HOME_DRAFT_KEY) {
-        deleteComposerDraft(HOME_DRAFT_KEY);
+      } else if (isHomeDraftKey(sourceDraftKey)) {
+        deleteComposerDraft(sourceDraftKey);
       }
       showToast(t, "chat.filesAttached", { count: chips.length }, "success");
     } catch (error) {
@@ -243,6 +250,35 @@ export function useComposerAttachments({
     draft.applyEditorDraft(nextText, nextReferences, selectionStart + pasted.length);
   };
 
+  const copied = useRef<ReturnType<typeof copyChipSelection>>(null);
+  useEffect(() => {
+    copied.current = null;
+    return useAppStore.subscribe((state, previous) => {
+      if (
+        state.workspace?.path !== previous.workspace?.path ||
+        state.activeProjectPath !== previous.activeProjectPath ||
+        state.activeSessionId !== previous.activeSessionId
+      ) {
+        copied.current = null;
+      }
+    });
+  }, [draftKey]);
+
+  const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
+    const editor = event.currentTarget;
+    const { start, end } = editorSelectionRange(editor);
+    if (start === end) return;
+    const references = draft.fileReferencesRef.current.filter(
+      (reference) => reference.sessionId === (activeSessionId ?? ""),
+    );
+    copied.current = copyChipSelection(
+      event.clipboardData,
+      readEditorValue(editor).slice(start, end),
+      references,
+    );
+    if (copied.current) event.preventDefault();
+  };
+
   const pasteClipboardFiles = async (event: ClipboardEvent<HTMLDivElement>) => {
     if (!attachmentsAllowed) {
       event.preventDefault();
@@ -262,6 +298,34 @@ export function useComposerAttachments({
       return;
     }
     if (isInputBlocked) return;
+    if (
+      copied.current &&
+      useAppStore.getState().activeSessionId === activeSessionId
+    ) {
+      const editor = event.currentTarget;
+      const pasted = pasteChipSelection(
+        event.clipboardData,
+        copied.current,
+        readEditorValue(editor),
+        draft.fileReferencesRef.current,
+        editorSelectionRange(editor),
+      );
+      if (pasted === CHIP_PASTE_LINE_LIMIT) {
+        event.preventDefault();
+        useAppStore.getState().showToast(
+          t("chat.fileLineReferenceLimit", {
+            count: MAX_FILE_LINE_REFERENCES,
+          }),
+          { variant: "error" },
+        );
+        return;
+      }
+      if (pasted) {
+        event.preventDefault();
+        draft.applyEditorDraft(pasted.text, pasted.references, pasted.caret);
+        return;
+      }
+    }
     const text = event.clipboardData.getData("text/plain");
     const pastedFiles = clipboardFiles(event.clipboardData);
     const preferText = preferClipboardText(text, pastedFiles, api.getDroppedFilePath);
@@ -334,7 +398,8 @@ export function useComposerAttachments({
           result = await api.pasteFiles(sessionId, payload);
         }
         if (native && readComposerDraftRevision(sourceDraftKey) !== sourceRevision) {
-          if (useAppStore.getState().activeSessionId === sourceSessionId) {
+          const { activeSessionId: currentSessionId, workspace } = useAppStore.getState();
+          if (draftKeyForSession(currentSessionId, workspace?.path) === sourceDraftKey) {
             sourceValue = readEditorValue(editor);
             const selection = editorSelectionRange(editor);
             selectionStart = selection.start;
@@ -382,8 +447,8 @@ export function useComposerAttachments({
         const currentSessionId = useAppStore.getState().activeSessionId;
         if (currentSessionId === sessionId) {
           draft.applyEditorDraft(nextText, nextReferences, selectionStart + inserted.length);
-        } else if (sourceDraftKey === HOME_DRAFT_KEY) {
-          deleteComposerDraft(HOME_DRAFT_KEY);
+        } else if (isHomeDraftKey(sourceDraftKey)) {
+          deleteComposerDraft(sourceDraftKey);
         }
         if (!native) showToast(
           t,
@@ -501,11 +566,11 @@ export function useComposerAttachments({
           ...chips.map((chip) => draftFileReference(chip.reference)),
         ],
       });
-      const currentSessionId = useAppStore.getState().activeSessionId;
-      if (currentSessionId === sessionId) {
+      const { activeSessionId: currentSessionId, workspace } = useAppStore.getState();
+      if (draftKeyForSession(currentSessionId, workspace?.path) === targetKey) {
         draft.applyEditorDraft(nextText, nextReferences, selectionStart + inserted.length);
-      } else if (sourceDraftKey === HOME_DRAFT_KEY && sessionId) {
-        deleteComposerDraft(HOME_DRAFT_KEY);
+      } else if (isHomeDraftKey(sourceDraftKey) && sessionId) {
+        deleteComposerDraft(sourceDraftKey);
       }
       if (chips.length) showToast(t, "chat.filesAttached", { count: chips.length }, "success");
     } catch (error) {
@@ -570,6 +635,7 @@ export function useComposerAttachments({
     setDropTargetActive,
     droppedDirectories,
     pickAndAttach,
+    copySelection,
     pasteClipboardFiles,
     attachDroppedItems,
     onComposerDragEnter,

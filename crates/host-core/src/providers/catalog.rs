@@ -352,7 +352,7 @@ pub struct ModelDiscoveryEndpoint {
 }
 
 impl ModelDiscoveryEndpoint {
-    fn matches(&self, db: &Database, provider_id: &str) -> Result<bool> {
+    pub(crate) fn matches(&self, db: &Database, provider_id: &str) -> Result<bool> {
         let saved = db
             .conn()
             .query_row(
@@ -467,6 +467,7 @@ pub fn cache_discovered_models(
             display_name = excluded.display_name,
             capabilities_json = excluded.capabilities_json,
             context_window = excluded.context_window,
+            reported_context_window = excluded.reported_context_window,
             updated_at = excluded.updated_at,
             discovery_state = 'published',
             reported_context_window = excluded.reported_context_window

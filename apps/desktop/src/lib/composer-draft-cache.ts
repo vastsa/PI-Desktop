@@ -3,6 +3,7 @@ import type {
   ComposerDraftSnapshot,
   ComposerPluginPart,
 } from "./composer-smart-stop";
+import { normalizeProjectPath } from "./sidebar-session-groups.ts";
 
 type CachedComposerDraft = ComposerDraftSnapshot & {
   /** Workspace that owned relative file references when the draft was captured. */
@@ -110,13 +111,22 @@ export function bindRevisionDraft(key: string, text: string, proposalId?: string
 const revisions = new Map<string, number>();
 let revisionCounter = 0;
 
-export function draftKeyForSession(sessionId: string | null | undefined): string {
-  return sessionId ?? HOME_DRAFT_KEY;
+export function draftKeyForSession(
+  sessionId: string | null | undefined,
+  workspacePath?: string | null,
+): string {
+  if (sessionId != null) return sessionId;
+  const project = normalizeProjectPath(workspacePath);
+  return project ? `${HOME_DRAFT_KEY}:${project}` : HOME_DRAFT_KEY;
+}
+
+export function isHomeDraftKey(key: string): boolean {
+  return key === HOME_DRAFT_KEY || key.startsWith(`${HOME_DRAFT_KEY}:`);
 }
 
 /** Session id stored on file-reference rows for this cache key. */
 export function draftOwnerSessionId(key: string): string {
-  return key === HOME_DRAFT_KEY ? "" : key;
+  return isHomeDraftKey(key) ? "" : key;
 }
 
 export function snapshotComposerDraft(
@@ -194,12 +204,12 @@ export function deleteComposerDraft(key: string): void {
 /**
  * Session that should receive the home draft after New Task / materialize.
  *
- * The Composer persists the outgoing `__home__` slot on every key change, which
+ * The Composer persists the outgoing home slot on every key change, which
  * would otherwise put the typed text back after the store has already moved it.
  * `flushScheduledHomeDraftAdopt` runs after that persist so the live snapshot
  * lands on the new session and the home slot stays empty.
  */
-let scheduledHomeAdoptSessionId: string | null = null;
+let scheduledHomeAdopt: { sessionId: string; homeKey: string } | null = null;
 
 /**
  * Move typed home-composer content onto a session that was just created.
@@ -209,37 +219,38 @@ let scheduledHomeAdoptSessionId: string | null = null;
  * session, not to a later startup draft. A non-empty home snapshot wins over
  * an earlier copy of the same slot.
  */
-export function adoptHomeDraftForSession(sessionId: string): void {
+export function adoptHomeDraftForSession(sessionId: string, homeKey = HOME_DRAFT_KEY): void {
   if (!sessionId) return;
-  const home = cache.get(HOME_DRAFT_KEY);
-  cache.delete(HOME_DRAFT_KEY);
+  const home = cache.get(homeKey);
+  cache.delete(homeKey);
   if (!home) return;
   if (!home.text && home.fileReferences.length === 0) return;
   writeComposerDraft(sessionId, home);
 }
 
-export function scheduleHomeDraftAdopt(sessionId: string): void {
+export function scheduleHomeDraftAdopt(sessionId: string, workspacePath?: string | null): void {
   if (!sessionId) return;
-  scheduledHomeAdoptSessionId = sessionId;
-  adoptHomeDraftForSession(sessionId);
+  const homeKey = draftKeyForSession(undefined, workspacePath);
+  scheduledHomeAdopt = { sessionId, homeKey };
+  adoptHomeDraftForSession(sessionId, homeKey);
 }
 
-export function flushScheduledHomeDraftAdopt(sessionId: string): void {
-  if (!sessionId || scheduledHomeAdoptSessionId !== sessionId) return;
-  scheduledHomeAdoptSessionId = null;
-  adoptHomeDraftForSession(sessionId);
+export function flushScheduledHomeDraftAdopt(sessionId: string, homeKey = HOME_DRAFT_KEY): void {
+  if (scheduledHomeAdopt?.sessionId !== sessionId || scheduledHomeAdopt.homeKey !== homeKey) return;
+  scheduledHomeAdopt = null;
+  adoptHomeDraftForSession(sessionId, homeKey);
 }
 
 export function pruneComposerDrafts(keep: Iterable<string>): void {
   const retain = new Set(keep);
   for (const key of cache.keys()) {
-    if (!retain.has(key)) cache.delete(key);
+    if (!retain.has(key) && !isHomeDraftKey(key)) cache.delete(key);
   }
   for (const key of proposalOwners.keys()) {
     if (!retain.has(key)) proposalOwners.delete(key);
   }
   for (const key of revisions.keys()) {
-    if (!retain.has(key)) revisions.delete(key);
+    if (!retain.has(key) && !isHomeDraftKey(key)) revisions.delete(key);
   }
 }
 
@@ -248,5 +259,5 @@ export function resetComposerDraftCache(): void {
   cache.clear();
   revisions.clear();
   proposalOwners.clear();
-  scheduledHomeAdoptSessionId = null;
+  scheduledHomeAdopt = null;
 }

@@ -623,7 +623,10 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
     return result("TURN_ABORTED", false);
   }
   if (/CONTEXT_COMPACTION_FAILED/i.test(rawMessage)) {
-    return result("CONTEXT_COMPACTION_FAILED", false);
+    // The checkpoint guard fails before any provider request is sent, so the
+    // stream timings and last HTTP status of the previous request say nothing
+    // about it (#2494).
+    return result("CONTEXT_COMPACTION_FAILED", false, { origin: "local" });
   }
   if (providerCode === ErrorCodes.FILE_LINE_REFERENCE_TOO_LARGE) {
     return result(ErrorCodes.FILE_LINE_REFERENCE_TOO_LARGE, false, { origin: "local" });

@@ -17,6 +17,16 @@ import {
   stripInlineComposerFileReferenceTokens,
 } from "./composer-trigger.js";
 
+it("serializes agent mentions and saved line references in the same draft", () => {
+  const text = serializeInlineComposerFileReferences("\uE001 explain \uE002", [
+    { path: "reviewer", kind: "agent", token: "\uE001" },
+    { path: "/project/sample.txt", kind: "file", token: "\uE002", lineRange: { start: 2, end: 3, mtimeMs: 1234, size: 24, selectionSha256: "a".repeat(64) } },
+  ]);
+  expect(text).toContain("@reviewer explain /project/sample.txt (2:3)");
+  expect(text).not.toContain("\uE001");
+  expect(text).not.toContain("\uE002");
+});
+
 describe("splitComposerDirectoryPrompt", () => {
   const path = "/tmp/a & <b> &lt;";
 
@@ -366,7 +376,8 @@ describe("agent mentions (ADR 0346)", () => {
 
   it("keeps the file serialization byte-for-byte unchanged", () => {
     const file = { path: "src/a.ts", kind: "file", token: "\ue011" };
-    expect(serializeInlineComposerFileReferences("see\ue011now", [file])).toBe("see@src/a.ts now");
+    expect(serializeInlineComposerFileReferences("see\ue011now", [file])).toBe("see @src/a.ts now");
+    expect(serializeInlineComposerFileReferences("see \ue011 now", [file])).toBe("see @src/a.ts now");
   });
 
   it("prompts a Task call and keeps the addressed body", () => {

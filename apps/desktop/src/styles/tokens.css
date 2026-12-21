@@ -98,6 +98,17 @@
   --ds-tile: color-mix(in oklab, var(--gray-0) 3.5%, transparent);
   --ds-tile-hover: color-mix(in oklab, var(--gray-0) 6%, transparent);
   --ds-tile-deep: color-mix(in oklab, var(--gray-0) 8%, transparent);
+  /* One contextual hue per draft/transcript node family. */
+  --ds-chip-hue-code: #38bdf8;
+  --ds-chip-hue-doc: #94a3b8;
+  --ds-chip-hue-dir: #f5b642;
+  --ds-chip-hue-media: #f472b6;
+  --ds-chip-hue-skill: #a78bfa;
+  --ds-chip-hue-agent: #fb923c;
+  --ds-chip-hue-session: #34d399;
+  --ds-chip-hue-archive: #d4a373;
+  --ds-chip-hue-sheet: #4ade80;
+  --ds-chip-hue-plugin: #e2e8f0;
   --ds-raised: var(--gray-750);
   --ds-raised-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   --ds-accent: #e88c78;
@@ -177,6 +188,7 @@
      cannot drift away from the viewport-fixed toggle. */
   --ds-work-panel-toggle-size: 28px;
   --ds-work-panel-toggle-inset: 12px;
+  --ds-work-panel-toggle-right: var(--ds-work-panel-toggle-inset);
   /* The one gap between adjacent controls in the panel header row: the tab
      strip to the action group, between `+` and maximize, and — through the
      lane reserve that spends this token — between that group and the
@@ -256,6 +268,17 @@
   --ds-tile: color-mix(in oklab, #1a1c1f 3.5%, transparent);
   --ds-tile-hover: color-mix(in oklab, #1a1c1f 6%, transparent);
   --ds-tile-deep: color-mix(in oklab, #1a1c1f 8%, transparent);
+  /* Draft node hues corrected for the white composer plate. */
+  --ds-chip-hue-code: #0369a1;
+  --ds-chip-hue-doc: #475569;
+  --ds-chip-hue-dir: #b45309;
+  --ds-chip-hue-media: #be185d;
+  --ds-chip-hue-skill: #6d28d9;
+  --ds-chip-hue-agent: #c2410c;
+  --ds-chip-hue-session: #047857;
+  --ds-chip-hue-archive: #92400e;
+  --ds-chip-hue-sheet: #15803d;
+  --ds-chip-hue-plugin: #334155;
   --ds-raised: #ffffff;
   --ds-raised-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
   /* Darker coral keeps the accent readable against pale surfaces. */
@@ -360,6 +383,7 @@
   /* Type ramp (Codex metrics; "-plus" = half-step between named sizes) */
   --text-3xs: calc(10.5px * var(--font-scale));
   --text-2xs: calc(11px * var(--font-scale)); /* alias kept: --text-xs */
+  --text-4xs: calc(8.5px * var(--font-scale));
   --text-xs: calc(11px * var(--font-scale));
   --text-xs-plus: calc(11.5px * var(--font-scale));
   --text-sm: calc(12px * var(--font-scale));

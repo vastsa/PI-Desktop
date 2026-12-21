@@ -3,6 +3,7 @@ import i18n from "i18next";
 import type { ProjectWorkspace } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { dropForeignFileManagerEntry } from "../../lib/project-file-manager-tab";
+import { isRemoteSession } from "../../lib/remote-session-safety";
 import { currentWorkPanelContext } from "./work-panel-slice";
 import {
   rememberProject,
@@ -41,6 +42,7 @@ import {
 } from "../../lib/sidebar-session-groups";
 import type { AppState } from "../app-state";
 import type { SessionRuntime } from "../runtime/session-runtime";
+import { findProjectDraft } from "../runtime/project-draft";
 import type { StoreAccess } from "./types";
 
 export type ProjectSliceDependencies = StoreAccess & {
@@ -325,7 +327,8 @@ export function createProjectSlice({
       const intent = opts?.navigationIntent ?? runtime.beginNavigationIntent();
       const requestedPath = path.trim();
       if (!requestedPath) return null;
-      return changeWorkspace(intent, () => api.setProject(requestedPath), (result, preserveConversation) => {
+      let restoreDraft = false;
+      const workspace = await changeWorkspace(intent, () => api.setProject(requestedPath), (result, preserveConversation) => {
         const workspace = result.workspace
           ? withProjectDisplayName(result.workspace, get().projectMeta)
           : null;
@@ -342,6 +345,8 @@ export function createProjectSlice({
           const switchesVisibleProject =
             normalizeProjectPath(state.activeProjectPath) !==
             normalizeProjectPath(workspace.path);
+          restoreDraft = switchesVisibleProject && !preserveConversation && !workspace.remote &&
+            opts?.restoreProjectDraft !== false;
           const openProjectPaths = promoteProjectPath(
             state.openProjectPaths,
             workspace.path,
@@ -376,6 +381,11 @@ export function createProjectSlice({
         }
         return workspace;
       });
+      if (workspace && restoreDraft && runtime.navigationIntentIsCurrent(intent)) {
+        const draft = findProjectDraft(get(), runtime, workspace.path);
+        if (draft) await get().selectSession(draft.id, { navigationIntent: intent });
+      }
+      return runtime.navigationIntentIsCurrent(intent) ? workspace : null;
     },
 
     refreshProject: async (path) => {
@@ -501,6 +511,11 @@ export function createProjectSlice({
         return true;
       });
       if (!committed || !runtime.navigationIntentIsCurrent(intent)) return;
+      if (!selecting && opts?.restoreProjectDraft !== false) {
+        const draft = findProjectDraft(get(), runtime, null);
+        if (draft) await get().selectSession(draft.id, { navigationIntent: intent });
+        if (!runtime.navigationIntentIsCurrent(intent)) return;
+      }
       const onboarding = await api.getOnboarding();
       if (!runtime.navigationIntentIsCurrent(intent) ||
         (selecting && !runtime.isSessionSelectionForIntent(intent))) return;
@@ -629,13 +644,15 @@ export function createProjectSlice({
     },
 
     moveSessionProject: async (id, projectPath) => {
-      const destinationKey = normalizeProjectPath(projectPath);
       const state = get();
       const session = state.sessions.find((item) => item.id === id);
-      if (!id || !session || !destinationKey) return false;
+      if (!id || !session || session.source === "pi-native" || isRemoteSession(session)) return false;
       if (state.runningSessions[id]) return false;
-      if (normalizeProjectPath(session.projectPath) === destinationKey) return true;
+      const destinationKey = projectPath === null ? null : normalizeProjectPath(projectPath);
+      if (projectPath !== null && !destinationKey) return false;
+      if ((normalizeProjectPath(session.projectPath) || null) === destinationKey) return true;
       if (
+        destinationKey !== null &&
         !state.openProjectPaths.some(
           (path) => normalizeProjectPath(path) === destinationKey,
         )
@@ -646,7 +663,7 @@ export function createProjectSlice({
       set((current) => {
         const previous = current.sessions.find((item) => item.id === id);
         if (!previous) return {};
-        const moved = { ...previous, ...result.session };
+        const moved = { ...previous, ...result.session, projectPath: result.session.projectPath ?? undefined };
         const visible = current.activeSessionId === id;
         const panel = current.workPanelContexts[id] ?? (visible ? currentWorkPanelContext(current) : undefined);
         const context = panel && dropForeignFileManagerEntry(moved, panel);
@@ -658,6 +675,7 @@ export function createProjectSlice({
           } : {}),
         };
       });
+      if (get().activeSessionId === id) await get().selectSession(id, { record: false });
       return true;
     },
 

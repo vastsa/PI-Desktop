@@ -12,9 +12,15 @@ type Request = { model: string; messages: Array<{ role: string; content: unknown
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
 
-function answer(res: ServerResponse, model: string, tool = false) {
+function answer(res: ServerResponse, model: string, tool = false, mixedBatch = false) {
+  const toolCalls = [
+    { index: 0, id: "once", type: "function", function: { name: "Edit", arguments: "{}" } },
+    ...(mixedBatch
+      ? [{ index: 1, id: "missing", type: "function", function: { name: "Missing", arguments: "{}" } }]
+      : []),
+  ];
   const delta = tool
-    ? { role: "assistant", tool_calls: [{ index: 0, id: "once", type: "function", function: { name: "Edit", arguments: "{}" } }] }
+    ? { role: "assistant", tool_calls: toolCalls }
     : { role: "assistant", content: "Completed with retained work." };
   const base = { id: "fixture", object: "chat.completion.chunk", created: 1, model };
   res.writeHead(200, { "content-type": "text/event-stream" });
@@ -27,6 +33,7 @@ async function fixture(options: {
   fail?: string[];
   failureStatus?: Record<string, number>;
   editFirst?: boolean;
+  mixedBatch?: boolean;
   repeatToolRounds?: number;
   onRequest?: (request: Request) => void;
 } = {}) {
@@ -40,6 +47,10 @@ async function fixture(options: {
     requests.push(request);
     headers.push(req.headers.authorization);
     options.onRequest?.(request);
+    if (options.mixedBatch && requests.length === 1) {
+      answer(res, request.model, true, true);
+      return;
+    }
     const status = options.failureStatus?.[request.model]
       ?? ((options.fail ?? ["primary"]).includes(request.model) ? 404 : undefined);
     if (requests.length <= (options.repeatToolRounds ?? 0) || (options.editFirst && requests.length === 1)) {
@@ -244,6 +255,23 @@ describe("subagent model fallback over real transport", () => {
     await f.run({ resolveToolOutcome: () => ({ isError: true, terminate: true }) });
     expect(f.edits()).toBe(1);
     expect(f.requests.map((request) => request.model)).toEqual(["primary"]);
+  });
+
+  it("ends the run when an immediate sibling cannot carry mutation terminate", async () => {
+    const f = await fixture({ mixedBatch: true });
+    const result = await f.run({
+      resolveToolOutcome: (context) => context.toolCall.name === "Edit"
+        ? {
+            isError: true,
+            terminate: true,
+            error: { code: "MUTATION_RETRY_BUDGET_EXHAUSTED", message: "Stopped after three failures." },
+          }
+        : undefined,
+    });
+    expect(f.requests).toHaveLength(1);
+    expect(f.edits()).toBe(1);
+    expect(result.status).toBe("failed");
+    expect(result.error?.code).toBe("MUTATION_RETRY_BUDGET_EXHAUSTED");
   });
 
   it("keeps thinking omission and honors cancellation during the switch", async () => {

@@ -219,10 +219,19 @@ destination, chat as the home surface, tools and permissions inline.
   scrolling internally, so standalone work stays visible without displacing
   project navigation. The following `Projects` heading exposes the
   folder-picker action; retained project groups use the remaining height and
-  scroll independently.
+  scroll independently. Connected-host groups follow the local ones under their
+  own `Remote` heading, emitted only while at least one host group is visible,
+  so a host project never reads as a retained local one.
 - **Identity**: each project group is keyed by a host-owned logical group id;
   each root path remains canonical and is never inferred from an ambiguous
   folder basename. Legacy single-folder projects are compatibility groups.
+  Host-owned remote project groups use the same header and disclosure as local
+  groups, and their catalog key is presentation state only: it never becomes a
+  retained local project path. Their order follows the sidebar project sort
+  (`recent`, `created`, `oldest`, `name`) instead of the arrival order of host
+  session rows, so opening a conversation in one host project never moves that
+  group above another. Because the section heading already names the host
+  class, a row inside it does not repeat a per-row `Remote` chip.
 - **Header**: project name, current-workspace dot, disclosure, new-task action,
   and an overflow menu. Workspace context is not navigation selection: project
   headers have no persistent selected background, including when no conversation
@@ -502,14 +511,28 @@ shared capability contract:
   switcher of the sidebar's open projects instead of the folder picker. An
   open project with no session yet names the hero the same way, because that
   empty home already belongs to it and a task started there lands in the
-  project. A temporary session shows dedicated temporary-chat copy with no
-  project underline or switcher; and with no project open the generic welcome
-  title stands.
-- New task resolves the current project or temporary group by its most recent
-  session: if that session has `messageCount = 0`, it is selected and reused;
-  otherwise a durable empty session is created immediately and appears in the
-  sidebar. Repeated clicks therefore keep one empty slot per visible group;
-  an empty slot remains persisted until the user deletes or archives it.
+  project. A temporary session shows dedicated temporary-chat copy whose scope
+  word ("temporarily" / 临时) is underlined like a project name and opens the
+  same switcher; with no project and no session the generic welcome title
+  stands. The switcher
+  lists "Temporary chat" first, so the next task can leave or join a project from
+  the empty home.
+- New task resolves the target group's empty slot in order: the selected,
+  in-scope, eligible empty session is reused first (the task the user is
+  composing in), then the destination's newest eligible session with an
+  unsent draft, then its latest session if empty and eligible. Otherwise a
+  durable empty session is created immediately and appears in the sidebar.
+  A project row's `+` and the empty-home switcher use the same order. Repeated
+  clicks reuse the selected eligible empty slot. Recent stays in updated-time
+  order.
+- Projects and Temporary keep independent drafts. An ordinary scope switch
+  reopens the destination's cached unsent New Task when one exists, or shows
+  its home. Each home draft has its own scope before a session is created.
+  Session selection and forking resolve their requested conversation.
+- The conversation topbar's project crumb (or a "Temporary chat" crumb for a
+  temporary session) opens a menu that moves an idle local conversation into
+  another open project or out of any project. Running, remote, native, and
+  isolated-worktree sessions show the static crumb.
 
 ## 6. Keyboard map (IA level)
 

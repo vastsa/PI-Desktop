@@ -7,6 +7,28 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Provider setup, credentials, OAuth, model catalogs, wire protocols, usage, and hosted search.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PROVIDER-tool-argument-replay-order
+
+- **Preconditions:** A loopback Chat Completions provider and an isolated
+  session whose tool calls contain deliberately unsorted object keys,
+  including objects inside arrays.
+- **Steps:** Capture a live request, restart the runtime, resume the same
+  history, and capture the restored request. Exercise both direct checkpoint
+  restoration and multi-tool histories across assistant/tool cut boundaries.
+- **Expected:** Equivalent live and restored
+  `tool_calls[].function.arguments` strings are byte-identical, array order
+  is preserved, and every restored historical call stays paired with exactly
+  one result without executing again.
+- **Automated coverage:** `transcript-payload.test.ts` proves the live wire
+  projection; `scripts/e2e-compaction-restore-tool-pairs.mjs` drives real
+  Sidecar restarts and asserts nested/array argument bytes plus multi-tool
+  pairing. `scripts/e2e-file-recovery.mjs` exercises Responses, including
+  out-of-order completion and source-order replay after restart.
+- **Specs linked:** `03-runtime/02-agent-runtime.md`.
+- **Acceptance:** C (chat/stream), F (persistence)
+- **Milestone:** M6+
+- **Status:** Automated
+
 ## E2E-USAGE-explicit-zero-cache
 
 - Complete a controlled Pi request with nonzero input/output and explicit zero
@@ -743,6 +765,21 @@ with only Host API controlled. Running-turn configuration remains queued.
 - **Status**: Unit-covered (stream processor terminates on the terminal
   event via the pi-ai patch); live-proxy scenario Draft
 
+## E2E-PROVIDER-responses-explicit-nonstrict
+
+- Complete a turn, then switch the same conversation to a custom Responses
+  model using default compatibility. Ask to update an existing weekly task
+  for two distinct weekdays. Activate `ScheduledTaskUpdate` via `ToolSearch`.
+- Verify the new request replays the prior turn. The activated function
+  declaration carries explicit `strict: false` and retains the weekday
+  uniqueness constraint. The runtime sends one update to the Host, replays
+  the result to the provider, and returns the assistant confirmation.
+- Run `node scripts/e2e-responses-tool-strictness.mjs <built sidecar.js>`
+  against the production sidecar bundle with a loopback provider and a fixture
+  Host. The runtime regression also covers current and replayed declarations,
+  strict-capable adapters, and local rejection of duplicate weekdays.
+- Spec: [Responses function tool strictness](../../03-runtime/11-provider-model-system.md#162-responses-function-tool-strictness).
+
 ## E2E-005E: DeepSeek thinking replay includes reasoning_content on aggregator endpoints
 
 - **Preconditions**: An OpenAI-compatible provider whose base URL is not
@@ -1111,6 +1148,10 @@ an outage, and a Host restart.
     assistant turns compact through `prepareNextTurn` (pi 0.84.4+ skips that
     hook on a terminating turn); a new user prompt still compacts before its
     first provider request.
+  - In step 10, the main session launches with a 500,000-token window and
+    installs a checkpoint before the follow-up request. A smaller manual
+    window still applies, and missing or unlisted discovery falls back to
+    the existing catalog or binding.
   - Every successful compaction adds exactly one divider row to the transcript,
     positioned immediately after the last message that checkpoint covers, and
     raises exactly one warning toast. Two checkpoints produce two rows, in
@@ -1120,7 +1161,9 @@ an outage, and a Host restart.
     size without waiting for another turn; the provider usage rows in its
     panel still describe the last real request. The next request's reported
     usage replaces the estimate, and reopening the session after a restart
-    shows the same estimate (#2015; unit coverage in
+    shows the same estimate. Repeat after a failed or stopped reply that
+    reported usage. Its tokens remain in the provider breakdown while the ring
+    shows the new checkpoint estimate (#2015, #2410; unit coverage in
     `apps/desktop/test/compaction-context-usage.test.mjs`).
   - The `new_context` call appears as a normal tool activity row, returns
     immediately, and the checkpoint is created at the following turn boundary
@@ -1141,6 +1184,9 @@ an outage, and a Host restart.
     retained tail. The request contains no tool call without its result, and
     expanding the original transcript rows still shows their complete
     persisted results.
+  - A successful active-turn checkpoint with one retained request and no
+    reasoning to replay sends that request before the nonempty summary. Any
+    newer user message follows the summary (issue #2512).
   - Restart restores the summary and the recorded active/completed retention
     mode, and every earlier compaction row is still drawn. A regenerate/fork
     before a checkpoint boundary drops that record specifically; records
@@ -1166,6 +1212,8 @@ an outage, and a Host restart.
     once more with tool results cut to a short prefix rather than skipping the
     model. If fallback persistence or the safe budget guard fails,
     `CONTEXT_COMPACTION_FAILED` is emitted once.
+    The fallback's recovery notice precedes the retained window even when it
+    contains only the active request.
   - If the newest checkpoint is already the transcript leaf when a follow-up
     prompt crosses the hard budget, the runtime rebuilds a smaller tail from
     the full transcript and carries the existing summary forward instead of

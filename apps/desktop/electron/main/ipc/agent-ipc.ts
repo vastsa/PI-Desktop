@@ -1,3 +1,4 @@
+import { backgroundContinuationOrigin, backgroundCompletionMessage } from "../runtime/background-continuations";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
@@ -24,6 +25,8 @@ import type { Logger } from "../logger";
 import type { PersistenceOutbox } from "../persistence-outbox";
 import type { ComposerCommandService } from "./composer-ipc";
 import type { IpcRegistrar } from "./types";
+import { isAutomationRequest } from "../runtime/user-message-provenance";
+import type { PluginSessionUserMessagePersisted } from "@pi-desktop/plugin-sdk";
 
 const abortSettledByCrash = { ok: true, aborted: true, settledByCrash: true } as const;
 
@@ -41,6 +44,8 @@ export type AgentIpcDependencies = {
   activeTurns: Map<string, string>;
   completionNoticeTurns: Set<string>;
   recordTurnStart: (sessionId: string, turnId: string) => void;
+  observePersistedUserMessage?: (input: PluginSessionUserMessagePersisted) => void;
+  scheduledRunsBySession?: ReadonlyMap<string, string>;
   /** Whether the named turn can still start or steer host work. */
   isTurnDispatchable: (sessionId: string, turnId: string | null | undefined) => boolean;
   activeTurnUsages: Map<string, MessageUsage>;
@@ -107,6 +112,8 @@ export function registerAgentIpc({
   activeTurns,
   completionNoticeTurns,
   recordTurnStart,
+  observePersistedUserMessage,
+  scheduledRunsBySession,
   isTurnDispatchable,
   activeTurnUsages,
   approvedExecutionIdsBySession,
@@ -223,6 +230,7 @@ export function registerAgentIpc({
     // Set only on an in-process request built by the Agent Host bridge for a
     // Host-started mode run turn; a renderer or plugin request never has it.
     const modeOrigin = modeContinuationOrigin(req);
+    const background = backgroundContinuationOrigin(req);
     const startGoal = goalStartRequested(req);
     const voiceOrigin = parseVoiceOrigin(req.voiceOrigin);
     if (req.revisionOfProposalId !== undefined && (typeof req.revisionOfProposalId !== "string" || !req.revisionOfProposalId.trim() || startGoal ||
@@ -261,6 +269,7 @@ export function registerAgentIpc({
     }
     const host = getHost();
     if (!host) throw new Error("host unavailable");
+    if (background && background.host !== host) throw new Error("Background continuation belongs to an expired Host");
     if (startGoal && activeTurns.has(req.sessionId)) {
       const entry = await queueGoal({ ...req, userMessageId: req.messageId });
       return { accepted: true, turnId: entry.id };
@@ -314,6 +323,9 @@ export function registerAgentIpc({
     }
     if (req.revisionOfProposalId && session.mode !== "plan") {
       throw Object.assign(new Error("Session is no longer in Plan mode"), { errorCode: ErrorCodes.CONFLICT });
+    }
+    if (background && (session.mode !== "agent" || settings.backgroundJobContinuationEnabled !== true || session.remoteWorkspace)) {
+      throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: ErrorCodes.PERMISSION_DENIED });
     }
     const localProjectPath = !session.remoteWorkspace && typeof session.projectPath === "string"
       ? session.projectPath.trim() || undefined
@@ -625,13 +637,15 @@ export function registerAgentIpc({
           }
         : {}),
     };
-    // A Host-started mode turn is not user input and is never recorded as one.
-    if (!modeOrigin) try {
-      await host.call("session.appendMessage", {
+    // A Host-started continuation is not user input and is never recorded as one.
+    let insertedUserMessageId: string | null | undefined;
+    if (!modeOrigin && !background) try {
+      const persisted = await host.call<{ insertedUserMessageId?: string | null }>("session.appendMessage", {
         sessionId: req.sessionId,
         message: userMessage,
         turnId: durableTurnId,
       });
+      insertedUserMessageId = persisted?.insertedUserMessageId;
     } catch (error) {
       if (preparedMode?.modeTurn) await modeRuns.abandonTurn(req.sessionId, durableTurnId).catch(() => undefined);
       await finishTurn(
@@ -646,7 +660,17 @@ export function registerAgentIpc({
       // restarting it here would run a prompt the transcript does not contain.
       throw error;
     }
-    if (!modeOrigin) {
+    if (insertedUserMessageId && !sessionMessage && !truncateFromMessageId && truncateBefore === undefined &&
+        !scheduledRunsBySession?.has(req.sessionId) && !isAutomationRequest(req)) {
+      try {
+        observePersistedUserMessage?.({ sessionId: req.sessionId, turnId: durableTurnId, messageId: insertedUserMessageId });
+      } catch (error) {
+        logger.app("plugin", "warn", "persisted user message observation failed", {
+          sessionId: req.sessionId, data: String(error),
+        });
+      }
+    }
+    if (!modeOrigin && !background) {
       emitAgentEvent({
         sessionId: req.sessionId,
         ts: Date.now(),
@@ -673,6 +697,21 @@ export function registerAgentIpc({
     try {
       if (!getSidecar()) await sidecarRecovery.waitForRestart();
       const promptSidecar = requirePromptSidecar();
+      let completion: UiMessage | undefined;
+      if (background) {
+        const assertDispatchable = () => {
+          if (getHost() !== host || getSidecar() !== promptSidecar || launch.sidecarParams.remoteWorkspace ||
+              !isTurnDispatchable(req.sessionId, durableTurnId)) {
+            throw new Error("Background continuation admission expired");
+          }
+        };
+        assertDispatchable();
+        const snapshot = await host.call("backgroundContinuations.claim", { sessionId: req.sessionId, id: background.id, turnId: durableTurnId });
+        completion = backgroundCompletionMessage(background.id, durableTurnId, snapshot);
+        await host.call("session.appendMessage", { sessionId: req.sessionId, message: completion, turnId: durableTurnId });
+        emitAgentEvent({ sessionId: req.sessionId, turnId: durableTurnId, ts: Date.now(), event: { type: "message_end", message: completion } });
+        assertDispatchable();
+      }
       promptSidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
       // From this point the transport owns this turn, even if its reply is lost.
       admission.sidecar = promptSidecar;
@@ -688,7 +727,8 @@ export function registerAgentIpc({
           // The host-created durable turn is the approval identity used by
           // Rust. The runtime must not replace it with a provider-local UUID.
           turnId: durableTurnId,
-          content: modelContent,
+          content: background ? "" : modelContent,
+          ...(completion ? { backgroundCompletion: completion } : {}),
           ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
           ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
           attachments: [
@@ -702,7 +742,7 @@ export function registerAgentIpc({
               text: attachment.text,
             })),
           ],
-          ...(modeOrigin ? {} : { userMessageId: userMessage.id }),
+          ...(modeOrigin || background ? {} : { userMessageId: userMessage.id }),
           // Per-turn permission ceiling override (R1 leftover; spec §7.3). The
           // sidecar records it on the turn context; enforcement of a NARROWER
           // ceiling still routes through the session's stored mode until
@@ -711,6 +751,7 @@ export function registerAgentIpc({
         },
       );
     } catch (e) {
+      if (background) await host.call("backgroundContinuations.fail", { sessionId: req.sessionId, id: background.id }).catch((error: unknown) => logger.app("session", "warn", "Background continuation failure could not be recorded", { data: String(error) }));
       if (admission.sidecar && getSidecar() !== admission.sidecar) {
         const crash = sidecarRecovery.crashedTurn(admission.sidecar, req.sessionId, durableTurnId);
         if (crash) {

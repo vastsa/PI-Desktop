@@ -25,6 +25,20 @@ test("recent sessions merge project and temporary chats newest first, without pi
   assert.deepEqual(sessions[0].id, "project-old", "input order is untouched");
 });
 
+test("background activity stays newer than the composing slot", () => {
+  const sessions = [
+    { id: "a-background", updatedAt: at(9) },
+    { id: "b-composing", updatedAt: at(2) },
+    { id: "c-other-empty", updatedAt: at(1) },
+  ];
+  assert.deepEqual(
+    selectRecentSessions(sessions, new Set()).map(
+      (session) => session.id,
+    ),
+    ["a-background", "b-composing", "c-other-empty"],
+  );
+});
+
 test("recent sessions show seven rows, then grow by ten per Load more", () => {
   assert.equal(RECENT_SESSIONS_INITIAL_COUNT, 7);
   assert.equal(RECENT_SESSIONS_PAGE_SIZE, 10);

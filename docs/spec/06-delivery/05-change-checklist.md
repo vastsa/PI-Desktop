@@ -61,6 +61,9 @@ See [R6 — Land a linked pull request only when it fixes the root cause with a 
 
 ## 1. Request Start Checklist
 
+For Pie Code maintenance requests, use `origin/pie-code` wherever this
+checklist refers to the development or pull request base.
+
 Before editing any file for a new request:
 
 - [ ] Existing uncommitted work is identified and preserved.

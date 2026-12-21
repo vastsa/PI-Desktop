@@ -89,11 +89,17 @@
 - **Steps**: 1) Drag across sidebar/titlebar chrome and a button label. 2)
   Drag across user/assistant prose, code, and tool output. 3) Focus the
   composer and a settings/search input, then use `Cmd/Ctrl+A` and replace the
-  selected text. 4) Copy selected transcript and code text.
+  selected text. 4) Copy selected transcript and code text. 5) Right-click the
+  composer and a settings/search input; use Copy, Cut, Undo, Redo, Paste, and
+  Select All. Paste an image from the menu. 6) Open an existing transcript or
+  sidebar context menu and right-click a read-only control.
 - **Expected**: Chrome does not leave an accidental text selection; message
   prose, code, tool input/output, and editable controls remain selectable and
   copyable; native editing shortcuts, focus-visible rings, and window drag
-  behavior remain intact.
+  behavior remain intact. Editable controls show the native editing menu with
+  actions enabled according to the current editor state; commands preserve
+  selection and undo history, and Paste reaches the existing composer paste
+  handler. Read-only controls and existing custom menus keep their behavior.
 - **Specs linked**: `04-ux/07-ui-design-system.md`,
   `04-ux/09-interaction-patterns.md`
 - **Acceptance**: Quality (key operations feel polished)
@@ -1279,10 +1285,13 @@
   plugin is authorized.
 
 ## US-UI-11 Empty draft reuse
-- Click New task twice.
-- Expect only one empty "New task" draft in the current project or Temporary
-  group and the home hero remains visible. Empty drafts in another scope are
-  not reused.
+- With an empty task B selected, let another session A in the same group
+  receive a background update so A's updated time is newer.
+- Expect A ahead of B under Recent according to the updated times.
+- Click New task (or the project row's `+` for B's project). Expect the same
+  empty B to be reused rather than a second draft; after B's first message is
+  sent, New task creates a new durable empty slot. Empty drafts in another
+  scope are not reused.
 
 ## US-UI-12 Composer without workspace rail
 - On empty home, project home, and in a thread, expect no project / Local /
@@ -3623,8 +3632,12 @@ PowerShell-launched fixture; activation must not restore the native outline.
   click Close with close-to-tray configured in the disposable profile. Also
   enter and leave native fullscreen with the panel open. Check the three controls
   with Chromium hit testing throughout, including light/dark Windows/Linux CSS.
+  At an 807×567 viewport with Windows renderer styles, sample the opening and
+  closing dock animations and hit-test both edges of each conversation action.
 - **Expected:** Windows/Linux minimize, maximize/restore, and close stay visible
   and hit-testable at the window edge. Native actions work with the panel open.
+  The New Task and Search buttons stay clickable across their width, with at
+  least 8px between the action group and the work-panel toggle in every frame.
   Preview sidebar navigation remains clickable. On macOS no duplicate renderer
   window controls appear; the native traffic-light and fullscreen contracts stay
   unchanged. CSS emulation does not qualify another operating system's native UI.

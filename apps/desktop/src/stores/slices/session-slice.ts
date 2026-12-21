@@ -47,6 +47,7 @@ import {
   mergeLiveSessionMessages,
 } from "../../lib/session-transcript";
 import { sessionReadLooksEmpty } from "../../lib/session-transcript-read";
+import { transcriptViewMessages } from "../../lib/transcript-reading";
 import type {
   AppState,
   DraftSessionConfiguration,
@@ -55,6 +56,7 @@ import type {
 import {
   type SessionRuntime,
 } from "../runtime/session-runtime";
+import { canReuseNewTask, findProjectDraft } from "../runtime/project-draft";
 import { modeAfterPlanningUpdate, visiblePlanningState } from "../helpers/planning-projection";
 import type { StoreAccess } from "./types";
 import { switchWorkPanelSession } from "./work-panel-slice";
@@ -144,6 +146,21 @@ function replacePendingQueue<T>(
   }
   if (queues[sessionId] === queue) return queues;
   return { ...queues, [sessionId]: queue };
+}
+
+/** Resolve a visible reply fork anchor without hydrating the live source transcript. */
+function findVisibleAssistantForkAnchor(
+  state: Pick<AppState, "messages" | "transcriptViews">,
+  sessionId: string,
+  messageId: string,
+): UiMessage | undefined {
+  const fromLive = state.messages.find((candidate) => candidate.id === messageId);
+  if (fromLive) return fromLive;
+  // Historical pages are already on screen via transcriptViews. Do not copy
+  // them onto state.messages: that would overwrite a concurrently streaming tail.
+  return transcriptViewMessages(state.messages, state.transcriptViews[sessionId]).find(
+    (candidate) => candidate.id === messageId,
+  );
 }
 
 export function createSessionSlice({
@@ -729,10 +746,15 @@ export function createSessionSlice({
       if (!(options && "projectPath" in options) && isRemoteSession(activeSession ?? (
         get().activeSessionId?.startsWith("remote:") ? { id: get().activeSessionId! } : undefined
       ))) throw new Error(i18n.t("remote:REMOTE_PROJECT_REQUIRED"));
+      // A global New Task (sidebar, titlebar, Cmd/Ctrl+N, palette, search)
+      // starts a temporary conversation; only an explicit `projectPath` (a
+      // project row's +, the home project picker, the project index, or a
+      // worktree) attaches it to a project (issue #2455). An active remote
+      // project is the exception above: it has no temporary group.
       const requestedProjectPath =
         options && "projectPath" in options
           ? options.projectPath ?? null
-          : get().workspace?.path ?? null;
+          : null;
       const isolated = options?.isolated === true;
       const scopeKey = `${runtime.newSessionScopeKey(requestedProjectPath)}${isolated ? "\u0000isolated" : ""}`;
       const pending = runtime.pendingNewSessionRequests.get(scopeKey);
@@ -752,33 +774,31 @@ export function createSessionSlice({
         ) {
           const workspace = await get().activateProject(requestedProjectPath, {
             navigationIntent: intent,
+            restoreProjectDraft: false,
           });
           if (!runtime.navigationIntentIsCurrent(intent)) return null;
           if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
         }
         if (requestedProjectPath === null && get().workspace) {
-          await get().clearProject({ navigationIntent: intent });
+          await get().clearProject({
+            navigationIntent: intent,
+            restoreProjectDraft: false,
+          });
           if (!runtime.navigationIntentIsCurrent(intent)) return null;
         }
 
-        const latest = runtime.latestSessionInScope(
-          get().sessions,
-          requestedProjectPath,
-          get().sessionMeta,
-        );
-        if (
-          latest &&
-          !get().deletingSessionIds.has(latest.id) &&
-          sessionIsReusableEmpty(latest, {
-            isolated,
-            running: get().runningSessions[latest.id] === true,
-            liveMessageCount: runtime.liveMessageCountForSession(latest.id, get()),
-            submitted: runtime.submittedComposerDrafts.has(latest.id),
-          })
-        ) {
-          if (get().activeSessionId === latest.id && get().page === "chat") return latest.id;
-          await get().selectSession(latest.id, { navigationIntent: intent });
-          return runtime.navigationIntentIsCurrent(intent) ? latest.id : null;
+        if (!isolated) {
+          const state = get();
+          const selected = state.sessions.find((session) => session.id === state.activeSessionId);
+          const candidate = canReuseNewTask(selected, state, runtime, requestedProjectPath)
+            ? selected
+            : findProjectDraft(state, runtime, requestedProjectPath) ??
+              runtime.latestSessionInScope(state.sessions, requestedProjectPath, state.sessionMeta);
+          if (canReuseNewTask(candidate, state, runtime, requestedProjectPath)) {
+            if (state.activeSessionId === candidate.id && state.page === "chat") return candidate.id;
+            await state.selectSession(candidate.id, { navigationIntent: intent });
+            return runtime.navigationIntentIsCurrent(intent) ? candidate.id : null;
+          }
         }
 
         return await persistSessionAndSelect({
@@ -815,12 +835,16 @@ export function createSessionSlice({
         ) {
           const workspace = await get().activateProject(source.projectPath, {
             navigationIntent: intent,
+            restoreProjectDraft: false,
           });
           if (!runtime.navigationIntentIsCurrent(intent)) return;
           if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
         }
       } else if (state.workspace) {
-        await get().clearProject({ navigationIntent: intent });
+        await get().clearProject({
+          navigationIntent: intent,
+          restoreProjectDraft: false,
+        });
         if (!runtime.navigationIntentIsCurrent(intent)) return;
       }
 
@@ -841,7 +865,7 @@ export function createSessionSlice({
       const state = get();
       const sessionId = state.activeSessionId;
       if (!sessionId || state.selectingSessionId) return;
-      const message = state.messages.find((candidate) => candidate.id === messageId);
+      const message = findVisibleAssistantForkAnchor(state, sessionId, messageId);
       const source = state.sessions.find((session) => session.id === sessionId);
       if (!message || message.role !== "assistant" || !source) return;
       if (!sessionAllows(source, "canEditMessages")) return;

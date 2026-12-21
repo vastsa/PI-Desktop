@@ -244,6 +244,32 @@ pub(crate) fn matches_workspace_path(path: &str, expected: &str) -> bool {
     false
 }
 
+pub(super) fn project_path_owns_data(conn: &Connection, path: &str) -> Result<bool> {
+    let owns_rows: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM kv WHERE ns='projectMemory' AND key=?1)
+            OR EXISTS(SELECT 1 FROM projects p WHERE p.path=?1 AND (
+                EXISTS(SELECT 1 FROM sessions s WHERE s.project_id=p.id)
+                OR EXISTS(SELECT 1 FROM scheduled_tasks t WHERE t.project_id=p.id)
+                OR p.worktree_setup_command IS NOT NULL OR p.pinned!=0 OR p.name!=?2))",
+        params![path, project_display_name(path)],
+        |row| row.get(0),
+    )?;
+    if owns_rows {
+        return Ok(true);
+    }
+    let mut statement = conn.prepare(
+        "SELECT json_extract(config_json,'$.workspacePath') FROM scheduled_tasks
+         WHERE json_type(config_json,'$.workspacePath')='text'",
+    )?;
+    let paths = statement.query_map([], |row| row.get::<_, String>(0))?;
+    for candidate in paths {
+        if matches_workspace_path(&candidate?, path) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn relocate_project_path(
     db: &Database,
     tx: &rusqlite::Transaction<'_>,

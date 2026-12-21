@@ -344,6 +344,7 @@ pub(super) async fn handle(
                 extra_env: Vec::new(),
                 office_runtime: None,
                 run_in_background: false,
+                continuation_turn_id: None,
                 app_state: None,
             })
         } else {

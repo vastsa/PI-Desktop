@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Policy-Sync: 2026-11-17.1
+Policy-Sync: 2026-12-21.1
 
 Mandatory rules for AI coding agents working in PI-Desktop.
 
@@ -205,6 +205,13 @@ Every development request uses:
 
 The primary checkout and local `main` are coordination surfaces, not
 development workspaces.
+
+For Pie Code maintenance, use `origin/pie-code` as the development and
+delivery base. Apply the branch, worktree, and candidate validation rules
+below to `pie-code`. Create a dedicated request branch from the current
+`origin/pie-code` and target `pie-code` for pull requests. Run the local
+base check with `pnpm check:pr-base --base origin/pie-code`. Merge changes
+from `origin/main` into `pie-code` as explicit maintenance work.
 
 ### Never
 

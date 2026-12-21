@@ -362,9 +362,9 @@ may be retained while exactly one workspace supplies the visible shell context.
   falls back to latest, and read failures use the existing error notification.
 - New Task is not a cold switch. Creating a session reveals the empty home on
   the first frame (the previous conversation and retained panes clear before
-  `session.create`). Reusing the group's latest empty session commits that empty
-  transcript on the same frame rather than waiting for `session.get`. The
-  durable row is inserted from the `session.create` summary; send and paste wait
+  `session.create`). Reusing an eligible empty session in the target group
+  commits its empty transcript on the same frame. The durable row is inserted
+  from the `session.create` summary; send and paste wait
   for that in-flight create instead of opening a second slot (ADR 0154).
   Concurrent first-input materializations share the same project-scoped
   creation result, including cancellation and failure. A first send does not
@@ -384,6 +384,12 @@ may be retained while exactly one workspace supplies the visible shell context.
   the visible workspace. Project-scoped new-session actions pass their target
   path to that same store transaction; sidebar and project-index handlers do
   not perform a second project navigation before session creation or selection.
+  Global New Task actions pass no path, so they clear the visible workspace and
+  resolve only the temporary group. Local project and Temporary drafts stay
+  in their own scope. Returning to a scope resumes its cached unsent New Task
+  or its unmaterialized home draft. Session selection and forking keep their
+  explicit destination. A first send already targeting a session keeps that
+  session's owning project while a workspace switch is pending.
 - Run state, permission grants, and streamed events are keyed by session id.
   A project/tab switch does not abort a background turn or copy its events into
   the visible transcript. Background message and tool events update that
@@ -572,9 +578,12 @@ may be retained while exactly one workspace supplies the visible shell context.
   body offers Browser or an in-scope plugin view.
 - An artifact trigger atomically creates or reuses its resource, activates it,
   and opens the panel. Background artifacts never open the visible panel.
-- File resources use normalized paths as identity. Browser and plugin views
-  are singletons; repeated triggers preserve resource order and activate the
-  existing resource.
+- File resources use normalized paths as identity. Plugin views are
+  singletons; repeated triggers preserve resource order and activate the
+  existing resource. Browser is the exception: each page has its own tab, so
+  a clicked link opens another Browser tab and selecting Browser in the
+  launcher while one is open adds a blank Browser tab instead of activating
+  the existing page.
 - Once open, the panel header is a `tablist` that scrolls horizontally while a
   tight `+` trigger stays fixed beside it. Each tab owns its active state and
   close button; the active tab is scrolled into view. Clicking `+` creates a
@@ -670,6 +679,9 @@ may be retained while exactly one workspace supplies the visible shell context.
   Info continues to show the available version and the Releases action.
 - `downloaded` remains actionable until Restart to update or normal app quit;
   later scheduled/manual checks do not replace it with `checking`.
+- On Windows, Restart to update reuses the registered NSIS install scope when
+  exactly one exists. An all-users update requests elevation when needed.
+  The installer asks for the scope when it finds no registered install or finds both.
 - A compact update notice appears in the main pane's top-right safe area for
   the one-time manual reminder, in-app `downloading`, or `downloaded`. It stays
   clear of the bottom composer at every supported window size and draft height.
@@ -1378,6 +1390,13 @@ Running turns and pending approvals continue to gate the controls.
 - Editable controls (`input`, `textarea`, `select`, and
   `[contenteditable]`) preserve normal text editing and `Cmd/Ctrl+A/C/V`
   behavior.
+- Editable text controls in the main window expose a native context menu:
+  Undo, Redo, Cut, Copy, Paste, and Select All. Availability follows Electron's
+  edit flags; native role labels use Electron/OS localization. The menu targets
+  the originating window and frame and retains the current text selection.
+- Menu Paste uses the existing paste event path, including composer text and
+  image/file attachments. Read-only controls and renderer-owned context menus
+  retain their existing behavior.
 - Transcript prose, rendered Markdown, code blocks, and tool input/output
   remain text-selectable for inspection and copying.
 - Interactive controls nested inside selectable content remain
@@ -1456,8 +1475,11 @@ Sidebar drag/drop is implemented:
 - The dragged row paints at opacity 0.5 and the eligible project group
   highlights with an accent outline. A session's own project group is not a
   drop target, so a same-project drag never issues a request.
-- Project reassignment is available through the drag/drop interaction only;
-  the session context menu does not contain a project list.
+- Project reassignment is also available from the conversation topbar's
+  project crumb, which can move an idle conversation into another open
+  project or out of any project (`session.moveProject` with `projectPath:
+  null`); the sidebar session context menu does not contain a project list.
+  When the moved conversation is active, the visible workspace follows it.
 - Dropping a folder on the projects list adds it as a project, or switches to
   it when it is already known; duplicate paths resolve to one project row. A
   drop that carries no folder reports why nothing happened.
@@ -1501,8 +1523,13 @@ Project drag/drop follows these patterns:
   remains the row tooltip and accessible name. Accepting a file (Enter/Tab/click)
   replaces the `@` token with an inline sentinel-backed leaf-name chip at the
   caret, backed by the full `entry.path`; that confirmation does not send.
-  Accepting a directory keeps the full literal path in the draft so deeper
-  completion can continue.
+  Enter or clicking a local directory replaces the trigger with a removable
+  folder card, closes the menu, and does not send. Only an exact directory in
+  the indexed workspace is accepted. A failed or stale lookup preserves the
+  draft. Tab or the row's browse button continues with the quoted path as
+  needed. For `@dir/`, list children first and keep the indexed directory
+  selectable at the end without another browse action. Remote folders remain
+  browse-only.
 
 ### 8a.2 Reference chips and clipboard files
 
@@ -1536,6 +1563,13 @@ Project drag/drop follows these patterns:
 - A chip remove button removes only that draft reference and restores textarea
   focus; it does not eagerly delete session scratch bytes. Backspace on an
   empty textarea removes the most recent active reference.
+- Selecting text and inline chips in a Composer draft and copying puts their
+  readable labels on the system clipboard without internal sentinels or hidden
+  paths. Pasting back into the same active draft restores independent,
+  individually removable cards; pasting into another draft or application
+  receives plain text. A stale selection or changed clipboard text cannot
+  restore a card. Copied saved line references respect the existing limit;
+  overflowing paste shows that limit and leaves the draft unchanged.
 - A text/plain or `.txt` chip exposes button semantics and expands on click or
   Enter/Space. The read is bounded by the existing `fsRead` policy; binary,
   image, oversized, or failed reads show the normal error toast and preserve
@@ -1619,7 +1653,8 @@ Project drag/drop follows these patterns:
 ### 8a.3 Keyboard while open
 
 - ↑/↓ move the highlight with wraparound; Home/End are left to the textarea.
-- Enter / Tab accept the highlighted item; Alt+Enter uses active-turn steering
+- Enter / Tab accept the highlighted item (Tab browses expandable folders);
+  Alt+Enter uses active-turn steering
   instead of accepting a suggestion. Enter and Cmd/Ctrl+Enter never send
   while the menu has a highlighted item (this precedes the Enter-to-send setting).
   otherwise keeps its behavior).
@@ -2040,3 +2075,14 @@ This does not prevent state changes — it makes them instant.
 - A settled cross-display move refreshes the native minimum without enlarging a
   window already placed in a narrower tile. Normal bounds persistence and the
   internal work-panel/chat-width IPC contracts are unchanged.
+
+## Background task details
+
+The task header keeps the command on a single line with an ellipsis when it
+overflows. Expanding the row shows the full, selectable command above the
+output, preserving whitespace and wrapping long lines within the dock. The
+command is visible as soon as the row expands, even when output is empty.
+
+## Background completion continuation
+
+Agent behavior → Execution offers a default-off “Continue after background jobs” switch. Enabling it permits the assistant to arrange follow-up using the current permission mode, without separate per-job approval. The task dock labels running intents “Continue when finished” and finished intents “Waiting to resume”. Pending rows survive expiry and reload and expose “Cancel continuation”; they cannot be dismissed while still pending. Cancellation withdraws only continuation, leaving the process and log accessible. Other states distinguish started, received, cancelled and failed. Completion never switches the active conversation or steals focus.

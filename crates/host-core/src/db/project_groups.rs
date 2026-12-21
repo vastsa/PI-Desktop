@@ -187,9 +187,9 @@ impl Database {
             detached_paths: Vec::new(),
             remote: Some(remote),
         };
-        let transaction = self.conn.unchecked_transaction()?;
         // The synthetic row owns local session metadata; no remote directory is
         // ever probed, canonicalized or created on this machine.
+        let transaction = self.conn.unchecked_transaction()?;
         self.conn.execute(
             "INSERT INTO projects(path,name,created_at,last_opened_at) VALUES(?1,?2,?3,?3)",
             params![primary_path, name, now],
@@ -415,19 +415,40 @@ impl Database {
         let mut ordered = vec![primary.clone()];
         ordered.extend(selected.into_iter().filter(|path| path != &primary));
 
-        // A swap from an existing directory, or an edit with multiple roots,
-        // keeps the existing detachment semantics.
-        let relocated_from = if current.roots.len() == 1
-            && ordered.len() == 1
-            && primary != current_primary
-        {
-            match std::fs::metadata(&current_primary) {
-                Ok(_) => None,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(current_primary),
-                Err(error) => return Err(error).context("inspect original project folder"),
-            }
-        } else {
+        let removed = current
+            .roots
+            .iter()
+            .map(|root| root.path.as_str())
+            .filter(|path| !ordered.iter().any(|candidate| candidate == path))
+            .collect::<Vec<_>>();
+        let folder_missing = |path: &str| match std::fs::metadata(path) {
+            Ok(_) => Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+            Err(error) => Err(error).context("inspect original project folder"),
+        };
+        let relocated_from = if ordered.len() != 1 {
             None
+        } else if current.roots.len() == 1 {
+            (primary != current_primary && folder_missing(&current_primary)?)
+                .then(|| current_primary.clone())
+        } else {
+            // A replacement can already be in the group when the stale root
+            // is removed. Only an unambiguous source can relocate.
+            let mut stale = Vec::new();
+            for path in &removed {
+                if folder_missing(path)?
+                    && super::project_path_migration::project_path_owns_data(&tx, path)?
+                {
+                    stale.push(path.to_string());
+                }
+            }
+            if stale.len() == 1
+                && !super::project_path_migration::project_path_owns_data(&tx, &primary)?
+            {
+                stale.pop()
+            } else {
+                None
+            }
         };
 
         if relocated_from.is_some()
@@ -461,17 +482,11 @@ impl Database {
             }
         }
 
-        let removed = current
-            .roots
-            .iter()
-            .map(|root| root.path.as_str())
-            .filter(|path| {
-                relocated_from.as_deref() != Some(*path)
-                    && !ordered.iter().any(|candidate| candidate == path)
-            })
-            .collect::<Vec<_>>();
         let mut removed_without_sessions = Vec::new();
         for path in &removed {
+            if relocated_from.as_deref() == Some(*path) {
+                continue;
+            }
             let has_sessions: bool = self.conn.query_row(
                 "SELECT EXISTS(
                     SELECT 1 FROM sessions s

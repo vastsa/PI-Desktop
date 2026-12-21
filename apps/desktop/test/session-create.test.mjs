@@ -11,6 +11,7 @@ const {
   sessionIsReusableEmpty,
 } = await import("../src/lib/session-create.ts");
 const { createSessionRuntime } = await import("../src/stores/runtime/session-runtime.ts");
+const { createSessionSlice } = await import("../src/stores/slices/session-slice.ts");
 
 const sessionSlice = await readStoreModule("slices/session-slice.ts");
 const sessionCoordination = await readStoreModule("runtime/session-coordination.ts");
@@ -121,8 +122,6 @@ test("new task reuses renderer-empty sessions without a blocking list refresh", 
   const newSession =
     sessionSlice.match(/newSession: async [\s\S]*?\n    forkSession: async/)?.[0] ?? "";
   assert.ok(newSession.length > 0, "newSession implementation not found");
-  assert.match(newSession, /sessionIsReusableEmpty/);
-  assert.match(newSession, /liveMessageCountForSession/);
   assert.doesNotMatch(newSession, /refreshSessions/);
   assert.match(newSession, /persistSessionAndSelect/);
   assert.match(newSession, /pendingNewSessionRequests/);
@@ -168,5 +167,81 @@ test("opening an unpinned session snapshots its first selected model", () => {
   assert.match(select, /pinnedSessionModelBinding/);
   assert.match(select, /configureActiveSession/);
   assert.match(select, /api\.configureSession\(id,/);
+});
+
+test("New Task reuses the selected composing slot even with a newer ineligible empty", async () => {
+  let state = {
+    activeSessionId: "session-empty-b",
+    page: "home",
+    messages: [],
+    sessions: [
+      {
+        id: "session-active-a",
+        projectPath: null,
+        messageCount: 5,
+        scheduledRun: false,
+        updatedAt: "2026-11-17T10:00:00Z",
+      },
+      {
+        id: "session-empty-c",
+        projectPath: null,
+        messageCount: 0,
+        scheduledRun: false,
+        worktree: { branch: "pi-desktop/c", status: "active" },
+        updatedAt: "2026-11-17T09:30:00Z",
+      },
+      {
+        id: "session-empty-b",
+        projectPath: null,
+        messageCount: 0,
+        scheduledRun: false,
+        updatedAt: "2026-11-17T09:00:00Z",
+      },
+    ],
+    runningSessions: {},
+    deletingSessionIds: new Set(),
+    sessionMeta: {},
+    retainedTranscripts: {},
+    pendingPlans: {},
+    planningStates: {},
+    workspace: null,
+    selectSessionCalls: [],
+  };
+  state.selectSession = async (id) => {
+    state.selectSessionCalls.push(id);
+    state.activeSessionId = id;
+    state.page = "chat";
+  };
+  const access = {
+    get: () => state,
+    set: (patch) => {
+      state = {
+        ...state,
+        ...(typeof patch === "function" ? patch(state) : patch),
+      };
+    },
+  };
+  const runtime = createSessionRuntime(access);
+  const persisted = [];
+  const slice = createSessionSlice({
+    ...access,
+    runtime,
+    persistSessionAndSelect: async (payload) => {
+      persisted.push(payload);
+      return "session-created";
+    },
+  });
+
+  await slice.newSession();
+  assert.deepEqual(state.selectSessionCalls, ["session-empty-b"]);
+  assert.equal(persisted.length, 0);
+
+  state.sessions = state.sessions.map((session) =>
+    session.id === "session-empty-b"
+      ? { ...session, messageCount: 1 }
+      : session,
+  );
+  await slice.newSession();
+  assert.equal(persisted.length, 1);
 });
 

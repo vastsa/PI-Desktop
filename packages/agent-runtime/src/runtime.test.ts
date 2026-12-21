@@ -8,18 +8,24 @@ import {
   createAssistantMessageEventStream,
   getCurrentTools,
   getCurrentSystemMessage,
+  normalizeContext,
   toToolDeclaration,
   type AssistantMessage,
+  type Message,
+  type Models,
 } from "@earendil-works/pi-ai";
-import { formatSessionMessage, type SessionMessageOrigin } from "@pi-desktop/shared";
+import { applyMessageUpdate, deltaStreamPayloadFits, formatSessionMessage, type SessionMessageOrigin } from "@pi-desktop/shared";
+import { restoreAssistantProviderReplay } from "./assistant-provider-replay.js";
 import { estimateContextTokens as estimateTranscriptTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { buildSessionContext } from "./session-context.js";
+import { textFromContent } from "./pi-runtime-messages.js";
 import { estimateContextTokens as estimateAgentContextTokens, estimateTokens } from "./pi-runtime-estimates.js";
 import {
   COMPACTION_FALLBACK_MARKER,
   DesktopAgentRuntime,
   PATH_INSTRUCTION_RESOLUTION_TIMEOUT_MS,
   isolatedWorkspaceGuidance,
+  isProgressOnlyAssistantTurn,
   delegateWorktreeNote,
   looksLikePseudoToolCall,
   toolResultFromUi,
@@ -28,7 +34,7 @@ import {
   type RuntimeMatchConfig,
   type RuntimeProviderConfig,
 } from "./runtime.js";
-import { estimateOutputCapInputTokens } from "./output-cap.js";
+import { estimateOutputCapInputTokens, requestTranscript } from "./output-cap.js";
 import { builtinModeDefinition } from "./mode-definitions.js";
 
 import { COMPACTION_SUMMARY_MAX_RETRIES } from "./compaction-summary-input.js";
@@ -174,6 +180,7 @@ function createRuntime(
     provider: RuntimeProviderConfig;
     mode: Mode | "chat";
     thinkingLevel: SessionThinkingLevel;
+    backgroundJobContinuationEnabled: boolean;
     history: UiMessage[];
     compaction: ContextCompactionRecord;
     compactionSettings: ContextCompactionSettings;
@@ -193,6 +200,7 @@ function createRuntime(
     pluginSkills: import("./plugin-skills-prompt.js").PluginSkillDef[];
     commandShell: CommandShellOption;
     jevApiKey: string;
+    codemodeEnabled: boolean;
     turnId: string;
     host: { call: ReturnType<typeof vi.fn>; onNotification?: ReturnType<typeof vi.fn> };
     onEvent: (envelope: unknown) => void;
@@ -203,10 +211,12 @@ function createRuntime(
     sessionId: "session-1",
     mode: overrides.mode === "chat" ? "plan" : overrides.mode ?? "agent",
     jevApiKey: overrides.jevApiKey,
+    codemodeEnabled: overrides.codemodeEnabled,
     turnId: overrides.turnId,
     provider: overrides.provider ?? provider,
     commandShell: overrides.commandShell ?? commandShell,
     thinkingLevel: overrides.thinkingLevel ?? "medium",
+    backgroundJobContinuationEnabled: overrides.backgroundJobContinuationEnabled,
     history: overrides.history,
     compaction: overrides.compaction,
     compactionSettings: overrides.compactionSettings,
@@ -604,15 +614,18 @@ describe("ordered read preparation", () => {
       // Both entered before either result is released: no timing-based assertion.
       expect(host.call.mock.calls.filter(([method]) => method === "project.instructions.resolve").map(([, args]) => args.path))
         .toEqual(["a/file.ts", "b/file.ts"]);
-      expect(internal.agent.state.systemPrompt).toContain("rules:b/file.ts");
-      expect(internal.agent.state.systemPrompt).not.toContain("rules:a/file.ts");
+      expect(internal.agent.state.systemPrompt).not.toContain("rules:");
       resolvers.get("b")!({ ok: true, content: "B" });
       await Promise.resolve();
       resolvers.get("a")!({ ok: true, content: "A" });
       await pending;
-      expect(requests[1].filter((message) => message.role === "toolResult").map((message: any) => message.toolCallId))
-        .toEqual(["a", "b"]);
-      expect(internal.agent.state.systemPrompt).toContain("rules:b/file.ts");
+      const results = requests[1].filter((message) => message.role === "toolResult");
+      expect(results.map((message) => message.toolCallId)).toEqual(["a", "b"]);
+      // Both chains reach the model once, with the batch's results.
+      const delivered = JSON.stringify(results.map((message) => message.content));
+      expect(delivered.split("rules:a/file.ts")).toHaveLength(2);
+      expect(delivered.split("rules:b/file.ts")).toHaveLength(2);
+      expect(internal.agent.state.systemPrompt).not.toContain("rules:");
     } finally {
       for (const resolve of resolvers.values()) resolve({ ok: true, content: "cleanup" });
       await runtime.dispose();
@@ -631,8 +644,7 @@ describe("ordered read preparation", () => {
       await runtimeTool(runtime, "Read").execute("parent-read", { path: "parent/a.ts" });
       await childTools[0].execute("child-read", { path: "child/b.ts" });
       expect(apply).toHaveBeenCalledWith({ entries: [{ source: "AGENTS.md", content: "rules:child/b.ts" }] });
-      expect(internal.agent.state.systemPrompt).toContain("rules:parent/a.ts");
-      expect(internal.agent.state.systemPrompt).not.toContain("rules:child/b.ts");
+      expect(internal.agent.state.systemPrompt).not.toContain("rules:");
     } finally { await runtime.dispose(); }
   });
 
@@ -1235,6 +1247,7 @@ describe("Task/read mixed-batch safety", () => {
    */
   function setupMixedBatch(
     calls: unknown[] = [taskCall("task"), readCall("read")],
+    options: { codemodeEnabled?: boolean } = {},
   ) {
     const entered: string[] = [];
     const events: any[] = [];
@@ -1249,6 +1262,7 @@ describe("Task/read mixed-batch safety", () => {
     };
     const runtime = createRuntime({
       host,
+      ...options,
       onEvent: (envelope) => { events.push((envelope as any).event); },
       subagents: [{
         name: "explorer",
@@ -1384,6 +1398,29 @@ describe("Task/read mixed-batch safety", () => {
       }
     },
   );
+
+  it("holds a same-batch codemode script behind a writable delegate", async () => {
+    const batch = setupMixedBatch([
+      taskCall("task"),
+      { type: "toolCall", id: "code", name: "codemode", arguments: { code: 'return await tools.Read({ path: "target.txt" });' } },
+    ], { codemodeEnabled: true });
+    try {
+      const pending = batch.runtime.prompt("Delegate, then script.");
+      await vi.waitFor(() => expect(subagentRuns.instances).toHaveLength(1));
+      await vi.waitFor(() =>
+        expect(batch.events.some((event) => event.type === "tool_start" && event.toolCallId === "code")).toBe(true));
+      // While the writable delegate runs, the script's nested Read never reaches Host.
+      await expect(vi.waitFor(() => expect(batch.entered).not.toEqual([]), { timeout: 300 })).rejects.toThrow();
+      subagentRuns.resolveRun!(settled());
+      await vi.waitFor(() => expect(batch.entered).toEqual(["code/1"]));
+      batch.release("code/1")!({ ok: true, content: "updated" });
+      await pending;
+      const end = batch.events.find((event) => event.type === "tool_end" && event.toolCallId === "code");
+      expect(JSON.stringify(end?.result)).toContain("updated");
+    } finally {
+      await teardown(batch.runtime);
+    }
+  });
 
   it("serializes a parent Read against an in-flight shared-workspace delegate Edit on the same path", async () => {
     const batch = setupMixedBatch([taskCall("task")]);
@@ -1557,7 +1594,7 @@ function runtimeMatches(
     thinkingLevel: (runtime as any).thinkingLevel,
     pluginTools: (runtime as any).pluginTools,
     pluginSkills: (runtime as any).pluginSkills,
-    projectInstructions: (runtime as any).baseProjectInstructions,
+    projectInstructions: (runtime as unknown as { projectInstructions?: ProjectInstructions }).projectInstructions,
     customSystemPrompt: (runtime as any).customSystemPrompt,
     projectMemory: (runtime as any).projectMemory,
     projectPath: (runtime as any).projectPath,
@@ -1580,7 +1617,7 @@ function runtimeFirstMismatch(
     thinkingLevel: (runtime as any).thinkingLevel,
     pluginTools: (runtime as any).pluginTools,
     pluginSkills: (runtime as any).pluginSkills,
-    projectInstructions: (runtime as any).baseProjectInstructions,
+    projectInstructions: (runtime as unknown as { projectInstructions?: ProjectInstructions }).projectInstructions,
     customSystemPrompt: (runtime as any).customSystemPrompt,
     projectMemory: (runtime as any).projectMemory,
     projectPath: (runtime as any).projectPath,
@@ -1808,6 +1845,8 @@ describe("DesktopAgentRuntime configuration matching", () => {
       runtimeFirstMismatch(runtime, { projectMemory: "Use the production database." }),
     ).toBe("projectMemory");
     expect(runtimeFirstMismatch(runtime, { mode: "plan" })).toBe("mode");
+    // Turning codemode on changes the tool list, so the runtime is retired.
+    expect(runtimeFirstMismatch(runtime, { codemodeEnabled: true })).toBe("codemodeEnabled");
     await runtime.dispose();
   });
 
@@ -2724,7 +2763,6 @@ describe("DesktopAgentRuntime configuration matching", () => {
           (tool: any) => tool.name === "Read",
         );
         await read.execute("tool-in", { path: join(root, "nested", "file.ts") });
-        expect((runtime as any).agent.state.systemPrompt).toContain("Use nested rules.");
 
         await read.execute("tool-out", { path: join(outside, "attached.txt") });
         expect((runtime as any).agent.state.systemPrompt).toContain("Use root rules.");
@@ -2762,10 +2800,6 @@ describe("DesktopAgentRuntime configuration matching", () => {
     await read.execute("tool-1", { path: "packages/api/handler.ts" });
 
     expect(host.call.mock.calls[0][0]).toBe("project.instructions.resolve");
-    expect((runtime as any).agent.state.systemPrompt).toContain(
-      "packages/api/AGENTS.md",
-    );
-    expect((runtime as any).agent.state.systemPrompt).toContain("Run API tests.");
     await runtime.dispose();
   });
 
@@ -2805,11 +2839,10 @@ describe("DesktopAgentRuntime configuration matching", () => {
     await tool.execute(`tool-${toolName}`, params);
 
     expect(host.call.mock.calls[0][0]).toBe("project.instructions.resolve");
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use API rules.");
     await runtime.dispose();
   });
 
-  it("replaces sibling-directory instructions for each file path", async () => {
+  it("delivers each directory's new instructions once without touching the system prompt", async () => {
     const host = {
       call: vi
         .fn()
@@ -2833,12 +2866,12 @@ describe("DesktopAgentRuntime configuration matching", () => {
       (tool: any) => tool.name === "Read",
     );
 
+    const { agent } = runtime as unknown as { agent: Agent };
+    const prompt = agent.state.systemPrompt;
     await read.execute("tool-a", { path: "packages/a/file.ts" });
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use A rules.");
 
     await read.execute("tool-b", { path: "packages/b/file.ts" });
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use B rules.");
-    expect((runtime as any).agent.state.systemPrompt).not.toContain("Use A rules.");
+    expect(agent.state.systemPrompt).toBe(prompt);
     await runtime.dispose();
   });
 
@@ -2928,7 +2961,6 @@ describe("DesktopAgentRuntime configuration matching", () => {
     );
 
     await read.execute("tool-a", { path: "packages/a/file.ts" });
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use A rules.");
 
     await read.execute("tool-b", { path: "packages/b/file.ts" });
 
@@ -3082,6 +3114,22 @@ describe("DesktopAgentRuntime configuration matching", () => {
     }
     expect(host.call).toHaveBeenCalledTimes(3);
     await runtime.dispose();
+  });
+
+  it("offers background continuation registration only when enabled, and forwards the original job intent", async () => {
+    for (const enabled of [false, true]) {
+      const host = { call: vi.fn().mockResolvedValue({ ok: true, content: "done" }) };
+      const runtime = createRuntime({ host, backgroundJobContinuationEnabled: enabled });
+      try {
+        const agent = Reflect.get(runtime, "agent") as Agent;
+        const bash = agent.state.tools.find(tool => tool.name === "Bash")!;
+        expect(Object.hasOwn(bash.parameters.properties, "notifyOnExit")).toBe(enabled);
+        if (enabled) {
+          await bash.execute("background", { command: "npm test", runInBackground: true, notifyOnExit: true });
+          expect(host.call).toHaveBeenLastCalledWith("tools.execute", expect.objectContaining({ args: { command: "npm test", runInBackground: true, notifyOnExit: true } }));
+        }
+      } finally { await runtime.dispose(); }
+    }
   });
 
   it("opts into background Bash without changing foreground timeout forwarding", async () => {
@@ -6466,6 +6514,81 @@ describe("DesktopAgentRuntime tool history restore (D120)", () => {
 });
 
 describe("DesktopAgentRuntime assistant thinking events", () => {
+  it.each(["provider", "interrupted"])("counts visible commentary in the %s abort estimate", async (termination) => {
+    const onEvent = vi.fn();
+    const runtime = createRuntime({ onEvent });
+    const internal = runtime as unknown as { handleAgentEvent(event: unknown): Promise<void>; finalizeCurrentAssistant(status: "aborted"): void };
+    const content = [
+      { type: "text", text: "Checking", textSignature: '{"v":1,"id":"c","phase":"commentary"}' },
+      { type: "text", text: "Done" },
+    ];
+    try {
+      await internal.handleAgentEvent({ type: "message_start", message: { role: "assistant", content } });
+      if (termination === "provider") {
+        await internal.handleAgentEvent({ type: "message_end", message: { role: "assistant", content: [], stopReason: "aborted" } });
+      } else internal.finalizeCurrentAssistant("aborted");
+      const { event } = onEvent.mock.calls.at(-1)![0] as AgentEventEnvelope;
+      if (event.type !== "message_end") throw new Error("missing aborted message");
+      expect(event.message).toMatchObject({ status: "aborted", content: "Done", responseOutputTokens: 3 });
+    } finally { await runtime.dispose(); }
+  });
+
+  it("keeps the answer clean when a Responses replay exceeds the existing storage limit", async () => {
+    const onEvent = vi.fn();
+    const runtime = createRuntime({ onEvent });
+    const internal = runtime as unknown as { handleAgentEvent(event: unknown): Promise<void> };
+    try {
+      const content = [
+        { type: "thinking", thinking: "reasoning", thinkingSignature: "x".repeat(65_536) },
+        { type: "text", text: "Checking.", textSignature: '{"v":1,"id":"c","phase":"commentary"}' },
+        { type: "text", text: "Answer." },
+      ];
+      for (const type of ["message_start", "message_end"]) await internal.handleAgentEvent({ type, message: { role: "assistant", content } });
+      const { event } = onEvent.mock.calls.at(-1)![0] as AgentEventEnvelope;
+      if (event.type !== "message_end") throw new Error("missing settled message");
+      expect(event.message.content).toBe("Answer.");
+      expect(event.message.providerReplay).toBeUndefined();
+    } finally { await runtime.dispose(); }
+  });
+
+  it("streams Responses commentary as signed progress without sending replay on every delta", async () => {
+    const onEvent = vi.fn();
+    const runtime = createRuntime({ onEvent });
+    const internal = runtime as unknown as { handleAgentEvent(event: unknown): Promise<void>; streamSink: { flush(): void } };
+    const signed = (text: string, phase: string) => ({ type: "text" as const, text,
+      textSignature: JSON.stringify({ v: 1, id: `msg_${phase}`, phase }) });
+    const send = async (type: string, content: ReturnType<typeof signed>[]) => {
+      await internal.handleAgentEvent({ type, message: { role: "assistant", content } });
+      internal.streamSink.flush();
+      return onEvent.mock.calls.at(-1)![0].event as AgentEventEnvelope["event"];
+    };
+    try {
+      const progress = signed("Checking", "commentary");
+      const full = signed("Checking 🔎", "commentary");
+      const start = await send("message_start", [progress]);
+      if (start.type !== "message_start") throw new Error("missing start");
+      expect(start.message.providerReplay?.blocks[0]).toMatchObject({ length: progress.text.length, signature: progress.textSignature });
+      const delta = await send("message_update", [full]);
+      if (delta.type !== "message_update") throw new Error("missing progress delta");
+      expect(deltaStreamPayloadFits({ event: delta }, 64_000)).toBe(true);
+      expect(delta.message.providerReplay).toBeUndefined();
+      expect(applyMessageUpdate(start.message, delta).providerReplay?.blocks[0].length).toBe(full.text.length);
+      const boundary = await send("message_update", [full, signed("", "final_answer")]);
+      if (boundary.type !== "message_update") throw new Error("missing phase boundary");
+      expect(boundary.message.providerReplay?.blocks).toHaveLength(2);
+      const final = signed("Answer", "final_answer");
+      const answer = await send("message_update", [full, final]);
+      if (answer.type !== "message_update") throw new Error("missing answer delta");
+      expect(answer.deltaText).toBe("Answer");
+      expect(deltaStreamPayloadFits({ event: answer }, 64_000)).toBe(true);
+      const end = await send("message_end", [full, final]);
+      if (end.type !== "message_end") throw new Error("missing settled message");
+      expect(restoreAssistantProviderReplay(end.message.providerReplay, "", end.message.content)).toEqual([full, final]);
+      expect(isProgressOnlyAssistantTurn({ role: "assistant", content: [full] })).toBe(true);
+      expect(isProgressOnlyAssistantTurn({ role: "assistant", content: [full, signed("Next, use option B.", "final_answer")] })).toBe(false);
+    } finally { await runtime.dispose(); }
+  });
+
   it("normalizes thinking blocks and emits independent thinking deltas", async () => {
     const onEvent = vi.fn();
     const runtime = createRuntime({ onEvent });
@@ -8126,6 +8249,49 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     await runtime.dispose();
   });
 
+  it("keeps the context budget reminder out of the collapsed request prefix", async () => {
+    const runtime = createRuntime();
+    vi.spyOn(runtime as any, "contextBudget").mockReturnValue({
+      tokens: 195_000,
+      hardLimit: 224_000,
+      requestHeadroom: 32_000,
+    });
+    const model = (runtime as any).model;
+    const before = requestTranscript(model, normalizeContext({ messages: [...(runtime as any).agent.state.messages] }));
+
+    const reminded = await (runtime as any).prepareNextTurn(nextTurn);
+    const after = requestTranscript(model, normalizeContext({ messages: reminded.context.messages }));
+
+    // Issue #2458: the leading system message is the cached prefix; the
+    // reminder may only grow the tail.
+    expect(after.messages[0]).toEqual(before.messages[0]);
+    expect(JSON.stringify(after.messages[0])).not.toContain("<context_budget>");
+    expect(JSON.stringify(after.messages)).not.toContain("<context_budget>");
+    expect((runtime as any).pendingRequestBudgetReminder).toContain("<context_budget>");
+    await runtime.dispose();
+  });
+
+  it("keeps the context budget reminder as a system section where mid-run system messages stay in place", async () => {
+    const runtime = createRuntime();
+    (runtime as any).model = { ...(runtime as any).model, compat: { supportsMidConvoSystemMessages: true } };
+    vi.spyOn(runtime as any, "contextBudget").mockReturnValue({
+      tokens: 195_000,
+      hardLimit: 224_000,
+      requestHeadroom: 32_000,
+    });
+
+    const reminded = await (runtime as any).prepareNextTurn(nextTurn);
+
+    expect(reminded.context.messages.at(-1)).toMatchObject({
+      role: "system",
+      content: "",
+      sections: { context_budget: expect.stringContaining("<context_budget>") },
+    });
+    expect(getCurrentSystemMessage(reminded.context.messages)?.sections?.context_budget).toContain("new_context");
+    expect(reminded.context.systemPrompt).not.toContain("<context_budget>");
+    await runtime.dispose();
+  });
+
   it("compacts a long tool loop at the soft threshold after a reminder", async () => {
     const onEvent = vi.fn();
     const runtime = createRuntime({ onEvent });
@@ -8167,6 +8333,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     expect((runtime as any).agent.state.systemPrompt).not.toContain(
       "<context_budget>",
     );
+    expect(JSON.stringify((runtime as any).agent.state.messages)).not.toContain("<context_budget>");
     expect(runCompaction).not.toHaveBeenCalled();
 
     vi.spyOn(runtime as any, "contextBudget")
@@ -8365,6 +8532,103 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     expect(compact).toHaveBeenCalledOnce();
     expect(first.context.systemPrompt).not.toContain("<context_budget>");
     await runtime.dispose();
+  });
+
+  it("continues after active-turn compaction with the checkpoint ahead of newer steering", async () => {
+    const goal = "Set up the empty project, then verify it.";
+    const summary = "Setup is complete. Verify the homepage.";
+    const correction = "Verify the checkout page first.";
+    const turnId = "active-compaction";
+    const requests: Message[][] = [];
+    const timeline: string[] = [];
+    const host = {
+      call: vi.fn(async (method: string) => {
+        if (method === "tools.fileBatchCapabilities") return { version: 1, supported: false };
+        if (method === "tools.execute") {
+          timeline.push("tool result");
+          return { ok: true, content: "Fixture result." };
+        }
+        if (method === "session.appendCompaction") timeline.push("checkpoint");
+        return undefined;
+      }),
+    };
+    const runtime = createRuntime({
+      compactionStrategy: "summary",
+      thinkingLevel: "off",
+      provider: {
+        id: "compaction-fixture",
+        name: "Compaction fixture",
+        baseUrl: "https://compaction-fixture.invalid/v1",
+        modelId: "compaction-fixture-model",
+        apiKey: "fixture-only",
+        apiStyle: "responses",
+        supportsReasoning: false,
+        supportedThinkingLevels: ["off"],
+        modelConfig: {
+          source: "generic", name: "Compaction fixture", baseUrl: "https://compaction-fixture.invalid/v1",
+          contextWindow: 100_000, maxTokens: 8_192, reasoning: false, input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        },
+      },
+      host,
+    });
+    const models: Pick<Models, "completeSimple" | "streamSimple"> = {
+      async completeSimple() {
+        timeline.push("summary");
+        const steering = runtime.steer({ text: correction }, turnId, {
+          id: "compaction-steering", role: "user", content: correction,
+          createdAt: new Date().toISOString(), steering: true,
+        });
+        expect(steering.accepted).toBe(true);
+        return { ...assistant, content: [{ type: "text", text: summary }], stopReason: "stop" };
+      },
+      streamSimple(model, context) {
+        const firstRequest = requests.length === 0;
+        requests.push([...context.messages]);
+        timeline.push("provider request");
+        const reason = firstRequest ? "toolUse" : "stop";
+        const input = firstRequest ? 80_000 : 1_000;
+        const reply: AssistantMessage = {
+          ...assistant,
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          timestamp: Date.now(),
+          content: firstRequest
+            ? [{ type: "toolCall", id: "compaction-read", name: "Read", arguments: { path: "index.html" } }]
+            : [{ type: "text", text: "Verified." }],
+          stopReason: reason,
+          usage: { ...assistant.usage, input, output: 10, totalTokens: input + 10 },
+        };
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          stream.push({ type: "start", partial: reply });
+          stream.push({ type: "done", reason, message: reply });
+          stream.end(reply);
+        });
+        return stream;
+      },
+    };
+    const providerBoundary = runtime as unknown as { models: typeof models };
+    providerBoundary.models = models;
+
+    try {
+      await runtime.prompt(goal, "compaction-goal", turnId);
+
+      expect(timeline).toEqual([
+        "provider request", "tool result", "summary", "checkpoint", "provider request",
+      ]);
+      const resumedConversation = requests[1]
+        ?.filter((message) => message.role !== "system")
+        .map((message) => ({ role: message.role, text: textFromContent(message.content) }));
+      expect(resumedConversation).toEqual([
+        { role: "user", text: goal },
+        { role: "user", text: expect.stringContaining(summary) },
+        { role: "user", text: correction },
+      ]);
+    } finally {
+      await runtime.dispose();
+    }
   });
 
   it("keeps only user messages in the model context past a boundary", async () => {
@@ -9291,6 +9555,102 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     await runtime.dispose();
   });
 
+  it("shrinks the retained-tail fallback until it fits a calibrated budget (#2494)", async () => {
+    // A provider tokenizer that counts more tokens than the local estimate
+    // (CJK text, for one) teaches the calibration a ratio above 1. The
+    // fallback tail used to be sized by the raw estimate while the install
+    // check used the calibrated one, so every summary failure past the hard
+    // limit ended the turn with CONTEXT_COMPACTION_FAILED, on every retry.
+    const onEvent = vi.fn();
+    const host = {
+      call: vi.fn(async (method: string) => {
+        if (method === "project.instructions.resolve") return { entries: [] };
+        if (method === "tools.execute") return { ok: true, content: "x ".repeat(6_000) };
+        return undefined;
+      }),
+      onNotification: vi.fn(() => () => {}),
+    };
+    const runtime = createRuntime({
+      host,
+      onEvent,
+      provider: {
+        ...provider,
+        modelConfig: { ...provider.modelConfig!, contextWindow: 128_000, maxTokens: 128_000 },
+      },
+    });
+    const internal = runtime as any;
+    let requests = 0;
+    const usage = (input: number) => ({
+      input,
+      output: 50,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: input + 50,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    });
+    internal.models = {
+      streamSimple: (_model: unknown, context: any) => {
+        requests += 1;
+        const done = requests > 12;
+        const chars =
+          JSON.stringify(context.messages).length +
+          String(context.systemPrompt ?? "").length +
+          JSON.stringify(context.tools ?? []).length;
+        const message = {
+          ...assistantMessage({
+            content: done
+              ? [{ type: "text", text: "done" }]
+              : [{ type: "toolCall", id: `read-${requests}`, name: "Read", arguments: { path: `f${requests}.ts` } }],
+            stopReason: done ? "stop" : "toolUse",
+          }),
+          usage: usage(Math.round((chars / 4) * 1.8)),
+          timestamp: Date.now(),
+        } as AssistantMessage;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          stream.push({ type: "start", partial: message });
+          stream.push({ type: "done", reason: done ? "stop" : "toolUse", message } as never);
+          stream.end(message);
+        });
+        return stream;
+      },
+      completeSimple: async () => {
+        throw new Error("summary relay unavailable");
+      },
+    };
+
+    try {
+      await runtime.prompt("Read every file.", "user-2494");
+
+      const events = onEvent.mock.calls.map(([envelope]) => (envelope as any).event);
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: "compaction_end", ok: true, fallback: "retained_tail" }),
+      );
+      expect(events.filter((event) => event.type === "error")).toEqual([]);
+      expect(requests).toBe(13);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("names the checkpoint failure cause in the turn error (#2494)", async () => {
+    const runtime = createRuntime();
+    vi.spyOn(runtime as any, "contextBudget").mockReturnValue({
+      tokens: 225_000,
+      hardLimit: 224_000,
+      requestHeadroom: 32_000,
+    });
+    vi.spyOn(runtime as any, "performCompaction").mockImplementation(async () => {
+      (runtime as any).emitCompactionFailure("threshold", 225_000, "summary relay unavailable");
+      return false;
+    });
+
+    await expect((runtime as any).prepareNextTurn(nextTurn)).rejects.toThrow(
+      "CONTEXT_COMPACTION_FAILED: unable to create a checkpoint before the next model request: summary relay unavailable",
+    );
+    await runtime.dispose();
+  });
+
   it("keeps manual compaction failures terminal instead of silently dropping context", async () => {
     const host = { call: vi.fn().mockResolvedValue(undefined) };
     const onEvent = vi.fn();
@@ -9756,6 +10116,7 @@ describe("DesktopAgentRuntime inline context compaction", () => {
         mark: {
           id: expect.any(String),
           throughMessageId: "recent-user",
+          createdAt: expect.any(String),
           generation: 1,
           summaryTokens: 7,
           contextTokens: 40_000,
@@ -9978,7 +10339,7 @@ describe("DesktopAgentRuntime plugin skills (D174)", () => {
 
     const prompt = (runtime as any).agent.state.systemPrompt;
     expect(prompt).toContain("# Skills");
-    expect(prompt).toContain("Use tabs.");
+    expect(prompt).not.toContain("Use tabs.");
 
     await runtime.dispose();
   });
@@ -11554,6 +11915,10 @@ describe("DesktopAgentRuntime subagents", () => {
     );
     expect(listed.details.resumable).toEqual([]);
     expect(listed.content[0].text).not.toContain("Reusable subagent sessions");
+    // TaskList must not advertise the `job` shape that made strict models
+    // resend a job next to a multi-id TaskWait (#2487).
+    expect(listed.content[0].text).toContain(`delegationIds=["${delegationId}"]`);
+    expect(listed.content[0].text).not.toContain("job=");
 
     subagentRuns.deferred = false;
     await runtime.dispose();

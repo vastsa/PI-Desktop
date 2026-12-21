@@ -98,6 +98,8 @@ export type SessionHistoryWindow = {
 export type NavigationOptions = {
   /** Reuse an owning navigation's generation across nested async operations. */
   navigationIntent?: number;
+  /** Set false when the caller will select the destination conversation itself. */
+  restoreProjectDraft?: boolean;
 };
 
 export type RefreshSessionsOptions = {
@@ -336,7 +338,7 @@ export type AppState = {
   restoreSession: (id: string) => void;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Move an idle session into an already-known project, preserving history. */
-  moveSessionProject: (id: string, projectPath: string) => Promise<boolean>;
+  moveSessionProject: (id: string, projectPath: string | null) => Promise<boolean>;
   /** Returns whether the sidebar should replace the deleted active conversation. */
   deleteSessions: (ids: readonly string[]) => Promise<boolean>;
   setSessionSort: (sort: SessionSort) => void;

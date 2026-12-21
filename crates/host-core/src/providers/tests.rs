@@ -1353,6 +1353,9 @@ fn changing_the_endpoint_forgets_the_discovered_answer() {
     assert_eq!(cached, vec!["model-a"]);
     let reset = list_models(&db, Some(&provider.id)).unwrap();
     assert!(reset.iter().all(|model| model.discovery_state.is_none()));
+    assert!(reset
+        .iter()
+        .all(|model| model.reported_context_window.is_none()));
     cache_discovered_models(
         &db,
         &provider.id,

@@ -52,6 +52,7 @@ function readReference(value: unknown): HistoryReference | null {
     kind,
     ...(typeof row.size === "number" && Number.isSafeInteger(row.size) && row.size >= 0 ? { size: row.size } : {}),
     ...(typeof row.localReference === "string" ? { localReference: row.localReference } : {}),
+    ...(lineRange ? { lineRange } : {}),
     ...(typeof row.mimeType === "string" && row.mimeType ? { mimeType: row.mimeType } : {}),
     ...(typeof row.token === "string" && row.token ? { token: row.token } : {}),
   };

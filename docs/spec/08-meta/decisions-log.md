@@ -2986,6 +2986,7 @@ See ADR 0206, E2E-096 / E2E-149.
 
 - Two counted failures ended a prompt while the model was still applying a distinct recovery hint.
 - Decision D379 amends D186 and ADR 0087 / ADR 0207: three counted failures per prompt, then `terminate: true` with `MUTATION_RETRY_BUDGET_EXHAUSTED`, which also covers shell patch commands.
+- Amendment (2026-12-21): one assistant message counts once per failure key (one strike or one grace), reaching the limit terminates the triggering result and every later-finalized sibling, and the runtime ends the turn even when an immediate sibling cannot carry the late flag. A landed write on the exhausted key clears the pending termination. See ADR 0207.
 
 See ADR 0207, E2E-140 / E2E-141.
 
@@ -5416,3 +5417,9 @@ See ADR 0344.
   keyboard, drag and accessibility, and the column geometry contract of D458
   holds: pill, label and native stop share one center for every stop count.
 - Escape clears a typed search first; a second Escape closes the menu.
+
+## Bundled Official Enhancements defaults
+
+- Enable only generated session titles on first use. Keep next-message
+  suggestions, prompt enhancement, and AI memory opt-in. Preserve explicit
+  settings and keep the deterministic fallback and manual-title protections.

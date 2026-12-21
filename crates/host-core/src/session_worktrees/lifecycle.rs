@@ -450,6 +450,7 @@ pub(super) async fn run_setup(
                 extra_env: env_for(&row, Some(&project_path)),
                 office_runtime: None,
                 run_in_background: false,
+                continuation_turn_id: None,
                 app_state: None,
             }),
             allow_external_paths: false,

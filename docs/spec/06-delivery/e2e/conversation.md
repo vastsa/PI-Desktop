@@ -11,6 +11,75 @@ Click the production Composer Stop button for a Native Pi source. Let abort succ
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Sessions, transcripts, the composer, streaming, queueing, context, and review.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-FILE-LINES — File Manager selections in Composer
+
+Install the File Manager normally. In a temporary local project, open a source
+file with two distinct lines and select both. Verify **Add to chat** adds one
+removable `gpt.py (85:86)` chip
+without sending. Delete it, copy the selection, and paste into the Composer:
+the same chip appears, while paste into an ordinary editor yields the selected
+text. End a selection at the start of the next line and verify that line is
+excluded. A one-line selection displays one line number.
+
+Open the same view from a development-loaded File Manager and verify that
+the host does not advertise `composerFileLines`.
+
+With the Host unavailable, open an eligible installed File Manager view.
+Verify opening completes immediately and `composerFileLines` remains true.
+**Add to chat** reports Host unavailability. Reconnect the Host and retry
+from the same view. The selection is added after registration is checked.
+
+Insert an unsaved line before the range. Copying still pastes the original
+text and the selection menu has no **Add to chat** action. Save the file and
+verify that both actions use the new saved line numbers.
+
+Change the saved text after adding the chip, then send it. Observe one scoped
+Read with offset 84 and limit 2 and the saved result in the model request.
+Restart and verify the reference is still visible and there is no synthetic
+Read in the transcript or restored model history. Submit again after deleting
+the file and verify a failed reference marker in the model request. Repeat
+with Read permission denied and verify a blocked marker. Neither marker is
+quoted as file content. Repeat with a queued turn and a project switch. A
+different project's clipboard metadata cannot add the chip.
+Fill the draft with four distinct line references, then paste another range.
+Verify a limit warning, four unchanged references, and the pasted plain text.
+Paste metadata for a 4,001-line selection or an out-of-bounds line number and
+verify ordinary text paste. A trailing workspace separator must behave the same
+for the context-menu and clipboard paths; another workspace must still fail.
+Submit five references or a malformed range directly to the prompt boundary
+and runtime boundary: both reject with `INVALID_ARGUMENT` before any Read.
+Restore a historical attachment with range metadata and a recorded excerpt;
+verify the excerpt remains a file-lines block without an assistant tool call.
+Repeat a file-reference prompt in a staged Goal run: the current objective is
+already in the system prompt when the scoped Read executes, and the provider
+input retains the file context. Controlled coverage: `runtime.test.ts`.
+
+Add a line selection and a native disk-file reference to the same draft. Recall
+it from input history and verify the range, disk identity and byte size remain.
+Send and restart: the model context retains the scoped file-lines block and the
+disk path/size metadata, with no synthetic tool history or eager disk-file read.
+An attachment combining `lineRange` and `localReference` is rejected before any
+Read. Coverage: `composer-input-history.test.mjs`, `composer-file-reference-draft.test.mjs`,
+`composer-file-references.test.mjs`, `composer-chip-clipboard.test.mjs`,
+`composer-agent-mention-user-path.test.mjs` and `runtime.test.ts`.
+
+Select a saved line-reference chip with surrounding text, copy it, and paste
+into the same draft. Verify both cards can be removed independently and keep
+their saved range. Paste the same clipboard into another draft and verify the
+visible label arrives as plain text without an internal card or hidden path.
+
+Automated installed-package coverage:
+`PI_FILE_MANAGER_QA_DIR=<existing Playwright install> PI_DESKTOP_HOST_BIN=<candidate Host> node scripts/e2e-file-manager-lines.mjs <File Manager .piplug>`.
+Build the candidate Desktop and workspace packages first. The runner installs
+the package through Host with its declared grants, selects the real session,
+and opens the production view through its public IPC. Context-menu input then
+reaches the real Composer. It verifies unsaved-selection rejection, scoped
+reads of current disk lines at the provider boundary, and range persistence
+across a full Desktop/Host restart without resending. The provider is a
+loopback Chat Completions fixture; application, capability and agent state
+use temporary directories. Native clipboard gestures and live providers
+remain separate qualification.
+
 ## E2E-CHAT-output-token-truncation (#2277)
 
 Use the real Desktop runtime and Pi loop with a controlled provider stream
@@ -882,10 +951,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Expected**: Project activation commits as one renderer navigation flow.
   Reuse is decided from the in-memory list plus renderer empty signals
   (`messageCount`, live rows, running flag, submitted drafts), not a blocking
-  `session.list`. If the latest session is empty, the existing row is selected
-  on the first frame; if it is non-empty, the empty home replaces the previous
-  transcript immediately and one durable empty session is created from
-  `session.create`. The composer becomes editable with the Send control
+  `session.list`. If the selected in-scope session is eligible and empty, it
+  stays the reuse candidate. Then consider the destination's cached unsent
+  draft or its latest session if empty and eligible. If there is no candidate,
+  the empty home replaces the previous transcript immediately and one durable
+  empty session is created from `session.create`. The composer becomes editable with the Send control
   enabled as soon as the destination is selected; an earlier project's
   background turn cannot leave it disabled. Repeating the click while the slot
   is empty selects the same row and creates no duplicate.
@@ -1022,16 +1092,22 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Preconditions**: Provider configured; at least one real session exists so
   the sidebar history is non-empty.
 - **Steps**: 1) Invoke New Task from the sidebar, the top bar, or Cmd/Ctrl+N
-  inside a retained project and in the temporary scope. 2) Inspect the sidebar
-  history and the composer. 3) Click the same group's New Task control several
-  times quickly. 4) Type a message and send it. 5) Inspect the sidebar history
-  again and repeat in a different project group.
-- **Expected**: When the group's latest session is non-empty, the empty home
+  while a retained project is active, then use a project row's `+` action.
+  2) Inspect the sidebar history and the composer. 3) Click the same target's
+  New Task control several times quickly. 4) Type a message and send it. 5)
+  Inspect the sidebar history again and repeat for a different project group.
+- **Expected**: Global New Task creates a path-less conversation in the
+  temporary group and clears the visible workspace, whatever project was
+  active (issue #2455); only a project row's `+` or the empty-home project
+  switcher creates inside a project. When the target group's latest session is
+  non-empty and there is no draft to resume, the empty home
   replaces the previous transcript on the first frame, then one new row is
   persisted from `session.create` (without a blocking `session.list` /
-  `session.get` round-trip) and selected before the first send. Once that row
-  is the group's latest empty session, repeated clicks select it (or do
-  nothing when already selected) and create no duplicate. Sending updates the
+  `session.get` round-trip) and selected before the first send. A selected,
+  in-scope empty session is reused before a cached draft or the group's
+  latest-session fallback. Recent stays sorted by update time. Repeated clicks
+  select that same row (or
+  do nothing when already selected) and create no duplicate. Sending updates the
   same row's title and message count; the project and temporary groups keep
   independent slots.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
@@ -1040,9 +1116,55 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Milestone**: M2
 - **Status**: Source-level regression covered
   (`app-store-sidebar.test.mjs`, `composer-send-state.test.mjs`,
-  `session-create.test.mjs`); full UI scenario Draft
+  `session-create.test.mjs`, `session-project-scope.test.mjs`); full UI
+  scenario Draft
 
-## E2E-011e: Empty-session reuse is scoped to the latest session
+## E2E-SESSION-restore-project-drafts: Project scopes restore independent drafts
+
+- **Preconditions**: Two projects are open plus the Temporary group; the active
+  New Task has not sent a message yet.
+- **Steps**: 1) Start a New Task in each project. Enter different text and
+  attach an image, a workspace-relative file, and a local folder in each.
+  2) Return to each project using both the sidebar and the empty-home
+  switcher. Visit Temporary and repeat the switch. 3) Delay opening the
+  destination workspace and submit the source session's first message before
+  the destination becomes visible.
+- **Expected**: Each scope restores its own session, text, and attachments.
+  Unmaterialized home drafts also remain in their own scope. A prompt already
+  targeting the source session uses the source project's context. A stale
+  switch leaves the newest destination selected. Session selection and
+  forking open their requested conversation.
+- **Specs linked**: `04-ux/01-ui-ia.md` (§5), `04-ux/09-interaction-patterns.md`
+  (§7.2), ADR 0113, ADR 0351
+- **Acceptance**: C (session lifecycle), F (persistence)
+- **Milestone**: M2
+- **Status**: Source-level regression covered
+  (`unsent-draft-project-switch.test.mjs`, `session-project-scope.test.mjs`);
+  Electron Composer coverage in `composer-agent-mention-user-path.test.mjs`;
+  Kylin ARM64 offline IME and clipboard acceptance pending.
+
+## E2E-011f2: A conversation leaves or joins a project from its crumb
+
+- **Preconditions**: Two projects are open; one idle conversation with
+  messages belongs to the first project and one temporary conversation exists.
+- **Steps**: 1) Open the project conversation and choose "Temporary chat" from the
+  topbar project crumb. 2) Choose the second project from the same crumb. 3)
+  Open the temporary conversation's empty home or topbar and choose a project.
+  4) Start a turn and open the crumb while it runs.
+- **Expected**: Each move keeps the transcript, title, and model, regroups the
+  sidebar row, and the visible workspace follows the active conversation. The
+  next turn uses the new project's instructions (or none). A running,
+  remote, native, or isolated-worktree conversation shows a static crumb and
+  cannot move.
+- **Specs linked**: `04-ux/01-ui-ia.md` (§5), `04-ux/09-interaction-patterns.md`
+- **Acceptance**: C (session grouping), F (persistence)
+- **Milestone**: M2
+- **Status**: Source-level regression covered (`session-project-scope.test.mjs`,
+  `topbar-title-rendering.test.mjs`, host-core
+  `move_session_project_reassigns_only_the_project_and_rejects_running_turns`);
+  full UI scenario Draft
+
+## E2E-011e: Empty-session reuse prefers the selected slot, then the latest session
 
 - **Preconditions**: One project group contains an older empty session and a
   newer session with messages; a separate project and the Temporary group are
@@ -1050,10 +1172,12 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Steps**: 1) Click New Task in the first project group. 2) Confirm the new
   row is created even though the older empty session remains. 3) Click New Task
   again before sending. 4) Repeat in the second project and Temporary group.
-- **Expected**: The first click creates a new durable row because only the
-  latest session is considered and it is non-empty. The second click reuses
-  that newly created empty row. The older empty row remains untouched, while
-  each other group gets its own independent empty-slot decision.
+- **Expected**: The first click creates a new durable row because the selected
+  slot is outside the target group and that group's latest session is
+  non-empty. The second click reuses that newly created empty row; selecting an
+  older empty slot makes it the first reuse candidate even when a newer
+  background update arrives. The older empty row otherwise remains untouched,
+  while each other group gets its own independent empty-slot decision.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`, `04-ux/01-ui-ia.md`,
   `04-ux/08-component-spec.md`
 - **Acceptance**: C (session creation and grouping), F (persistence)
@@ -1875,6 +1999,9 @@ this does not claim an installed full-app settings journey.
   tool, and denied tool. 7) Toggle `Show thinking` off and on and inspect the
   active-thinking, failure/recovery and completed states. 8) Remount rows within
   the retained pane, then reload the renderer and reopen the session.
+  9) Stream explicitly marked Responses commentary followed by a final answer;
+  check that only the process shows the commentary, then copy the answer before
+  and after reopening the signed transcript row. Neither copy includes progress.
 - **Expected**: A turn renders exactly one process disclosure containing every
   pre-answer row, the `Bash`/run rows included; the trailing answer, assistant
   errors and stopped trailing text stay outside it, as do pending actions. The

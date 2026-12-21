@@ -23,6 +23,7 @@ import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { findAgentMentions, findSkillMentions, serializeComposerFileReferences } from "@pi-desktop/shared";
 import { useComposerDraft } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerDraft";
+import { useComposerAttachments } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerAttachments";
 import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
 import { useComposerAttachments } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerAttachments";
 import { useComposerSubmit } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerSubmit";
@@ -30,9 +31,17 @@ import { loadComposerInputHistory, rememberComposerInput } from "../../apps/desk
 import { promptAttachmentsFromDraft } from "../../apps/desktop/src/stores/helpers/store-helpers";
 import { ComposerInput } from "../../apps/desktop/src/features/chat/composer/ComposerInput";
 import { ComposerAutocomplete } from "../../apps/desktop/src/components/ComposerAutocomplete";
-import { setEditorCaret } from "../../apps/desktop/src/features/chat/composer/editor";
+import { SessionLinkChip } from "../../apps/desktop/src/features/chat/transcript/shared";
+import {
+  createFileReference,
+  nextChipToken,
+  setEditorCaret,
+} from "../../apps/desktop/src/features/chat/composer/editor";
 import { api } from "../../apps/desktop/src/lib/api";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
+import "../../apps/desktop/src/styles/tokens.css";
+import "../../apps/desktop/src/styles/composer.css";
+import "../../apps/desktop/src/styles/messages.css";
 
 api.composerCommands = async () => ({ commands: [
   { name: "skill:plugin/review", title: "Review", skillId: "plugin/review", kind: "skill" },
@@ -40,7 +49,24 @@ api.composerCommands = async () => ({ commands: [
 ] });
 api.recordClipboardPaste = async () => {};
 let catalogReads = 0;
-api.fsIndex = async () => ({ entries: [{ path: "README.md", kind: "file" }, { path: "fixer", kind: "file" }], truncated: false });
+api.fsIndex = async () => ({ entries: [
+  { path: "README.md", kind: "file" },
+  { path: "fixer", kind: "file" },
+  { path: "app", kind: "dir" },
+  { path: "app/child.ts", kind: "file" },
+], truncated: false });
+const resolveFolder = async (path, sessionId, options) => ({
+  match: path === "app" && sessionId === "s1" && options?.allowDirectory
+    ? {
+        root: "workspace",
+        relativePath: path,
+        absolutePath: "/repo/app",
+        matchedBy: "exact-relative",
+        target: "directory",
+      }
+    : null,
+});
+api.fsResolveRef = resolveFolder;
 api.subagentCatalog = async () => {
   catalogReads += 1;
   return {
@@ -66,6 +92,10 @@ function Fixture({ agentsEnabled, sessionId = "s1" }) {
     sessions: [{ id: "s1" }, { id: "s2" }], composerPrefill: null, clearComposerPrefill: noop,
     t: (key) => key, invalidateComposerTransforms: noop, inputBlocked: false,
   });
+  const attachments = useComposerAttachments({
+    draft, activeSessionId: sessionId, draftKey: draft.draftKey,
+    inputBlocked: false, largePasteThreshold: 600, t: i18n.t.bind(i18n),
+  });
   const completions = useComposerCompletions({
     value: draft.value, cursor: draft.cursor, composing: draft.composing, enabled: true,
     agentsEnabled,
@@ -73,8 +103,6 @@ function Fixture({ agentsEnabled, sessionId = "s1" }) {
     applyEditorDraft: draft.applyEditorDraft, handleInput: draft.handleInput,
     invalidateComposerTransforms: noop,
   });
-  const attachments = useComposerAttachments({ draft, draftKey: draft.draftKey, activeSessionId: sessionId,
-    largePasteThreshold: 600, inputBlocked: false, t: key => key });
   const submission = useComposerSubmit({
     draft, value: draft.value, draftKey: draft.draftKey, activeSessionId: sessionId,
     modelReady: true, sendBlocked: false, pasting: false, activeFileReferences: draft.activeFileReferences,
@@ -85,7 +113,7 @@ function Fixture({ agentsEnabled, sessionId = "s1" }) {
   return <>
     <ComposerInput inputRef={draft.ref} value={draft.value} placeholderText="" placeholderKey="fixture"
       inputBlocked={false} pasting={false} enterToSend={false} runActive={false}
-      composerAc={completions.ac} onPaste={attachments.pasteClipboardFiles} onAcceptCompletion={completions.acceptCompletion}
+      composerAc={completions.ac} onCopy={attachments.copySelection} onPaste={attachments.pasteClipboardFiles} onAcceptCompletion={completions.acceptCompletion}
       onSubmit={submission.submit} onInsertNewline={noop} onHistoryNavigate={() => false}
       onInput={(source, caret, composing) => completions.handleInput(source, caret, composing)}
       onCompositionStart={() => draft.setComposing(true)}
@@ -115,10 +143,10 @@ async function until(predicate, message) {
   check(false, message);
 }
 async function type(text) {
+  await new Promise((resolve) => requestAnimationFrame(resolve));
   const el = editor();
   el.textContent = text;
   setEditorCaret(el, text.length);
-  await settle();
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
   await settle();
 }
@@ -300,6 +328,7 @@ test("the composer accepts agent and Skill mentions as atomic chips and sends th
       format: "esm",
       jsx: "automatic",
       define: { "process.env.NODE_ENV": '"production"' },
+      loader: { ".woff2": "empty", ".woff": "empty", ".ttf": "empty" },
       alias: {
         "@pi-desktop/i18n": join(root, "packages/i18n/src"),
         "@pi-desktop/shared": join(root, "packages/shared/src"),
@@ -311,7 +340,7 @@ test("the composer accepts agent and Skill mentions as atomic chips and sends th
       nodePaths: [join(root, "apps/desktop/node_modules")],
     });
     await writeFile(join(temp, "index.html"),
-      '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="renderer.js"></script>');
+      '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><div id="root"></div><script type="module" src="renderer.js"></script>');
     await writeFile(join(temp, "main.cjs"), `
 const { app, BrowserWindow } = require("electron");
 const path = require("node:path");

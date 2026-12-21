@@ -141,6 +141,7 @@ async fn isolated_session_user_path_from_create_to_delete() {
             extra_env: env,
             office_runtime: None,
             run_in_background: false,
+            continuation_turn_id: None,
             app_state: None,
         })),
     )
