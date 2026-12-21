@@ -660,6 +660,11 @@ Under the `workspace` root, paths are relative to the project of the tool sessio
 that invoked the call, falling back to the visible workspace for a panel call,
 which has no tool session (ADR 0266).
 
+`glob` walks the current root without blocking the main process on directory
+and file metadata reads. It returns at most 500 matches. If the plugin
+unloads or its workspace changes during the scan, the host rejects the
+request rather than returning a partial or stale result.
+
 `list` returns one directory's entries, name-sorted, so a plugin can walk a tree
 lazily instead of pulling a whole-repo `glob` and reassembling it. It applies the
 same guards as `glob`, because a listing is a read: files outside the declared

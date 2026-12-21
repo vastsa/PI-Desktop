@@ -145,6 +145,7 @@ const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.
   "./ActionBarSlots": { ActionSlotSide: () => null },
   "./SessionMessageOrigin": { SessionMessageOrigin: () => null },
   "./extra-attachments": { getExtraMessageAttachments },
+  "./ResendConfirmDialog": { ResendConfirmDialog: () => null },
    "./CollapsibleUserText": { CollapsibleUserText: ({ children }) =>
      React.createElement("div", { className: "message-user-text selectable" }, children) },
   "./transcript-image-gallery": {
