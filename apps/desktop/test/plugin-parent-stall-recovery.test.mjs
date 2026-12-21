@@ -709,3 +709,48 @@ test("explicit approval can widen a development plugin before the watcher ceilin
   );
   assert.deepEqual(runtime.devApproval(id)?.fs.read.scope, ["**/*"]);
 });
+
+test("a failed plugin init is audited as plugin.load.error", async (t) => {
+  let onMessage = () => {};
+  const child = {
+    postMessage(message) {
+      if (message?.t === "init") {
+        queueMicrotask(() =>
+          onMessage({
+            t: "res",
+            id: message.id,
+            ok: false,
+            error: { code: "PLUGIN_LOAD_FAILED", message: "boom" },
+          }),
+        );
+        return;
+      }
+      if (message?.t === "call") {
+        queueMicrotask(() => onMessage({ t: "res", id: message.id, ok: true, value: null }));
+      }
+    },
+    onMessage(handler) {
+      onMessage = handler;
+    },
+    onExit() {},
+    onLog() {},
+    kill() {},
+  };
+  const audits = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: async () => child,
+    audit: (entry) => audits.push(entry),
+  });
+  t.after(async () => {
+    await runtime.disposeAll();
+  });
+  const dir = writePlugin();
+
+  await assert.rejects(runtime.loadFromPath(dir), { code: "PLUGIN_LOAD_FAILED" });
+  const error = audits.find((entry) => entry.api === "plugin.load.error");
+  assert.ok(error, "an ordinary init failure must be audited");
+  assert.equal(error.ok, false);
+  assert.equal(error.errorCode, "PLUGIN_LOAD_FAILED");
+  assert.equal(error.pluginId, "com.example.plain");
+});

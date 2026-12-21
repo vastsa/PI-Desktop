@@ -2319,8 +2319,9 @@ export class PluginRuntime {
       );
       assertLoadActive();
     } catch (error) {
+      const cancelled = loadCancelled();
       await abandonLoad(loaded);
-      if (!loadCancelled()) {
+      if (!cancelled) {
         this.services.audit?.({
           pluginId: manifest.id,
           api: "plugin.load.error",
