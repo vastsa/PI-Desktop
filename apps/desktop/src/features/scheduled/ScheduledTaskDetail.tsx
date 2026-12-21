@@ -100,6 +100,10 @@ export function ScheduledTaskDetail({
         return targetSession.title
           ? `${targetSession.title} · ${t("scheduled.targetSessionWrongWorkspace")}`
           : t("scheduled.targetSessionWrongWorkspace");
+      case "fallback":
+        return targetSession.title
+          ? `${targetSession.title} · ${t("scheduled.targetSessionMissing")}`
+          : t("scheduled.targetSessionMissing");
       case "missing":
         return t("scheduled.targetSessionMissing");
     }

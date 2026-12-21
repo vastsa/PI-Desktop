@@ -42,11 +42,12 @@ export type TargetSessionDisplay =
   | { kind: "loading"; sessionId: string }
   | { kind: "matched"; sessionId: string; title: string }
   | { kind: "wrongWorkspace"; sessionId: string; title: string }
+  | { kind: "fallback"; sessionId: string; title: string }
   | { kind: "missing"; sessionId: string };
 
 /** Resolves what the task detail Facts row should show for `targetSessionId`. */
 export function resolveTargetSessionDisplay(
-  task: Pick<ScheduledTask, "targetSessionId" | "workspacePath">,
+  task: Pick<ScheduledTask, "targetSessionId" | "workspacePath" | "mode">,
   sessions: readonly SessionSummary[],
   sessionsLoaded = true,
 ): TargetSessionDisplay {
@@ -63,6 +64,9 @@ export function resolveTargetSessionDisplay(
   const title = match.title?.trim() ?? "";
   if (task.workspacePath !== undefined && !sessionMatchesWorkspace(match, task.workspacePath)) {
     return { kind: "wrongWorkspace", sessionId: targetId, title };
+  }
+  if (match.scheduledRun || (match.mode && task.mode && match.mode !== task.mode)) {
+    return { kind: "fallback", sessionId: targetId, title };
   }
   return { kind: "matched", sessionId: targetId, title };
 }

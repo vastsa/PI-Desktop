@@ -681,6 +681,22 @@ test("target session candidates filter by workspace, drop automation transcripts
       ),
       { kind: "missing", sessionId: "deleted-id" },
     );
+    assert.deepEqual(
+      helper.resolveTargetSessionDisplay(
+        { workspacePath: "/Users/dev/project", targetSessionId: "plan-chat", mode: "agent" },
+        sessions,
+        true,
+      ),
+      { kind: "fallback", sessionId: "plan-chat", title: "Plan chat" },
+    );
+    assert.deepEqual(
+      helper.resolveTargetSessionDisplay(
+        { workspacePath: "/Users/dev/project", targetSessionId: "sched", mode: "agent" },
+        sessions,
+        true,
+      ),
+      { kind: "fallback", sessionId: "sched", title: "Scheduler owned" },
+    );
   });
 });
 
