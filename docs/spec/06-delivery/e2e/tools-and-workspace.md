@@ -7,14 +7,27 @@
 
 Run `node scripts/e2e-session-artifacts.mjs` with the candidate Host binary
 and built Shared package. Use only the isolated profile and synthetic files.
-Create three sessions in one project. Write a generator via the native tool,
+Create eight sessions in one project. Write a generator via the native tool,
 run it concurrently with identical call IDs, and release a yielded command
-after its origin turn and another prompt have ended. Require isolated output
-directories, dynamic binary and same-name text versions, no credentials or
-scratch drafts, and no Bash Review change. Delete live output, edit the script
+after its origin turn and another prompt have ended. Each run emits `.env`, a
+hard link, a directory link (a junction on Windows) and a scratch draft target;
+require isolated output directories, dynamic binary and same-name text
+versions, removal of credentials and links without following them, untouched
+scratch targets, and no Bash Review change. Delete live output, edit the script
 outside the tool and restart. Assert exact retained bytes, cross-session
 denial, pagination, empty-round filtering, and no list or preview access to
-truncated history. The other session must still see its original versions.
+truncated history. After truncation, require the discarded session's artifact
+versions, object rows/files and output directories to be reclaimed while the
+other session still sees its original versions and outputs. A managed output
+over 16 MiB keeps `tooLarge` metadata, stays locatable at its original path
+while present, and reports `notFound` after removal. Drive a real background
+Bash that writes intermediate output, ends its turn, then delete an unrelated
+later round: the live output must survive, and after release the final file
+must be recorded and locatable. Block object publication so a capture cannot
+be recorded: the raw output must remain after reconciliation, and capture must
+succeed again after the storage fault is removed. Separately hide the origin turn of a live
+background task: retain its output until settlement or cancellation, then reclaim it and leave
+the list empty.
 Also run a permitted native write in a turn without a user prompt. The write
 and Review must succeed without storing or announcing a session artifact.
 
@@ -809,9 +822,12 @@ journeys cover successful reads, saves and directory browsing.
   dotted host with a port (for example, `example.com:8080`), then verify an
   explicit HTTP(S) URL and a rejected `javascript:` URL.
   2) Navigate site links; use back/forward/reload/stop. 3) Trigger a
-  `window.open` popup and a permission-requesting page (e.g. notification
-  prompt). 4) Open global search, then rename a session from the left sidebar;
-  close it and open Settings. Return to chat
+  `window.open` popup with window features (a local mock login page that opens
+  a sized popup, completes a callback, and closes itself, plus a cancel path),
+  the same popup request from a hidden/background page and from a page without
+  user activation, an ordinary `target=_blank` link, and a
+  permission-requesting page (e.g. notification prompt). 4) Open global search,
+  then rename a session from the left sidebar; close it and open Settings. Return to chat
   and trigger an inline tool permission card. 5) Switch to another panel tab
   and back; close the panel. 6) Use open-external. 7) From both an existing page
   and a blank Browser tab, enter an existing HTML file inside the workspace by
@@ -823,9 +839,20 @@ journeys cover successful reads, saves and directory browsing.
   From an HTTP page, try the same outside file link and enter a missing local
   file path.
 - **Expected**: Scheme-less input normalizes to http; nav state (URL bar,
-  back/forward enablement, load spinner) mirrors the page. Popups open in
-  the default browser (never in-app) only when the URL parses as http(s) or
-  mailto; popups using `file:`, `javascript:`, and custom schemes are denied.
+  back/forward enablement, load spinner) mirrors the page. An HTTP(S)
+  `window.open` request with window features opens a sandboxed child window in
+  the same browser session: the opener receives a window handle, the popup can
+  finish or cancel a mock login and close itself, and the opener resumes after
+  close. The popup is parented to the app window, starts hidden, becomes
+  visible only after a trusted user activation in the presented pane, hides
+  while another page or session is shown, and closes when the opener navigates
+  or the tab closes. A hidden/background page or a request without user
+  activation never presents a window, and a second popup is denied while one
+  remains open. The popup cannot navigate to non-HTTP(S) URLs or open further
+  in-app windows. Ordinary new-window links and plain `window.open` calls
+  follow Link open destination (work-panel tab or default browser); `mailto:` opens
+  externally; popups using `file:`, `javascript:`, and custom schemes are
+  denied.
   Permission requests are denied; top-level navigation allows HTTP(S),
   in-workspace file links, and existing local file links from a local file
   page. HTTP pages cannot navigate to files outside the workspace. Missing
@@ -846,7 +873,7 @@ journeys cover successful reads, saves and directory browsing.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` §13a, `04-ux/08-component-spec.md`, `05-security/01-security.md`, ADR 0019, ADR 0168, ADR 0328
 - **Acceptance**: Quality, Security
 - **Milestone**: M5
-- **Status**: Partial automation: `scripts/e2e-browser-local-file-access.mjs` covers native local-file navigation; the address-bar and overlay workflow remains manual.
+- **Status**: Partial automation: `scripts/e2e-browser-local-file-access.mjs` covers native local-file navigation and `scripts/e2e-browser-login-popup.mjs` covers the login popup (foreground success/cancel, session switch hide/show, background and no-gesture admission, close on opener navigation); the address-bar and overlay workflow remains manual.
 
 ## E2E-BROWSER-capture-resize: Capture preserves live placement and restores the latest viewport
 

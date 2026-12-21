@@ -664,6 +664,9 @@ which has no tool session (ADR 0266).
 and file metadata reads. It returns at most 500 matches. If the plugin
 unloads or its workspace changes during the scan, the host rejects the
 request rather than returning a partial or stale result.
+Its `fs.glob` audit entry also records `durationMs`, `directories`, `entries`,
+`skippedDirs`, and `truncated` alongside the pattern and match count, never
+matched file names.
 
 `list` returns one directory's entries, name-sorted, so a plugin can walk a tree
 lazily instead of pulling a whole-repo `glob` and reassembling it. It applies the

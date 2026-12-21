@@ -34,6 +34,22 @@ instead of adding another tool with its own authorization path. Mark these
 versions as declared: the authorized file might predate the command. Do not
 collect ordinary reads, infer writes from shell syntax or trust stdout.
 
+There is no session, global or per-execution stored-byte quota. A single file
+over 16 MiB keeps metadata with `tooLarge` instead of an object copy; the
+Host never rejects a capture or deletes a retained version or its raw command
+output merely for size. Locating an artifact reveals the original path while
+that file exists, independently of size, `tooLarge`, digest or a missing
+object. Managed command outputs stay under their Host-managed output
+directory for every recorded version until that turn/version is pruned or
+the session is deleted. Capture settlement and startup reconciliation remove
+explicit credentials, symlinks, directory junctions and hard links without
+following links. They preserve unrecorded regular files that may be incomplete,
+failed or legacy outputs, and a complete successful settlement removes only its
+own remaining unrecorded entries. Active executions remain protected for their
+whole lifetime, including cross-turn background output not yet recorded; a
+transcript rewrite that hides a turn prunes its versions and reclaims its
+outputs after live executions settle.
+
 The internal Host surface takes a session and opaque version IDs. The public
 gateway derives the session from the host selection, checks permissions and
 project scope, and rejects stale selection revisions. A plugin receives neither
@@ -53,7 +69,8 @@ access, and transcript grants do not confer artifact access.
 The Host can return retained history after the live file changes without
 turning audit data, Git state, Review rollback or path parsing into a second
 source of truth. The cost is bounded additional storage and a schema upgrade.
-Retention limits and missing bytes are explicit. Opening an older profile
+Single-file safety limits and missing bytes are explicit, with no quota-driven
+eviction. Opening an older profile
 cannot reconstruct unsaved postimages. Unmanaged script writes, detached
 descendants that write after settlement, and remote executions require other
 evidence and are not attributed by this decision.
