@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ProjectInstructionUpdates } from "./project-instruction-updates.js";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import {
+  ProjectInstructionUpdates,
+  projectInstructionUpdatePrompt,
+} from "./project-instruction-updates.js";
 
 const chain = (...entries: Array<[string, string]>) => ({
   entries: entries.map(([source, content]) => ({ source, content })),
@@ -43,5 +47,30 @@ describe("ProjectInstructionUpdates", () => {
     expect(updates.take()).toBeUndefined();
     updates.resolved("a/x.ts", chain(["a/AGENTS.md", "a rules"]));
     expect(updates.take()).toContain("a rules");
+  });
+
+  it("does not redeliver entries already present in restored tool results", () => {
+    const root = { source: "AGENTS.md", content: "root" };
+    const nested = { source: "pkg/AGENTS.md", content: "pkg" };
+    const delivered = projectInstructionUpdatePrompt(["pkg/a.ts"], [nested])!;
+    const history: AgentMessage[] = [{
+      role: "toolResult",
+      toolCallId: "read-1",
+      toolName: "Read",
+      content: [{ type: "text", text: `file contents\n${delivered}` }],
+      isError: false,
+      timestamp: 1,
+    }];
+    const updates = new ProjectInstructionUpdates(
+      { entries: [root] },
+      history,
+    );
+    updates.resolved("pkg/b.ts", { entries: [root, nested] });
+    expect(updates.take()).toBeUndefined();
+
+    updates.resolved("pkg/b.ts", {
+      entries: [root, { ...nested, content: "changed" }],
+    });
+    expect(updates.take()).toContain("changed");
   });
 });

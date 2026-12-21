@@ -39,6 +39,7 @@ import { builtinModeDefinition } from "./mode-definitions.js";
 
 import { COMPACTION_SUMMARY_MAX_RETRIES } from "./compaction-summary-input.js";
 import { loadInstructionChain, type ProjectInstructions } from "./project-instructions.js";
+import { projectInstructionUpdatePrompt } from "./project-instruction-updates.js";
 import { classifyAgentError } from "./agent-errors.js";
 import {
   PROVIDER_RATE_LIMIT_MAX_RETRIES,
@@ -611,6 +612,54 @@ describe("ordered read preparation", () => {
       const docs = resultText(requests[2], "docs-read");
       expect(docs).toContain("New root rules.");
       expect(docs).not.toContain("Package rules.");
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("does not redeliver restored project instructions after a runtime rebuild", async () => {
+    const root = { source: "AGENTS.md", content: "Root rules." };
+    const nested = { source: "pkg/AGENTS.md", content: "Package rules." };
+    const delivered = projectInstructionUpdatePrompt(["pkg/a.ts"], [nested])!;
+    const createdAt = "2026-12-21T00:00:00.000Z";
+    const history = [
+      { id: "user-1", role: "user", content: "Earlier read", createdAt, status: "complete" },
+      { id: "assistant-1", role: "assistant", content: "", createdAt, status: "complete" },
+      {
+        id: "tool-1", role: "tool", content: "old file", createdAt, status: "complete",
+        toolCallId: "old-read", toolName: "Read", toolArgs: { path: "pkg/a.ts" },
+        toolStatus: "success",
+        toolResult: { content: [{ type: "text", text: `old file\n${delivered}` }] },
+      },
+    ];
+    const requests: AgentMessage[][] = [];
+    const host = {
+      call: vi.fn(async (method: string) => {
+        if (method === "project.instructions.resolve") {
+          return { entries: [root, nested] };
+        }
+        if (method === "tools.execute") return { ok: true, content: "new file" };
+        return undefined;
+      }),
+    };
+    const runtime = createRuntime({
+      host,
+      history: history as any,
+      projectPath: "/project",
+      projectInstructions: { entries: [root] },
+    });
+    (runtime as any).models = {
+      streamSimple: scriptedStream(
+        [[toolCall("new-read", "Read", { path: "pkg/b.ts" })]],
+        requests,
+      ),
+    };
+    try {
+      await runtime.prompt("Read another package file.");
+      const newResult = requests.at(-1)!
+        .find((message: any) => message.role === "toolResult" && message.toolCallId === "new-read");
+      expect(JSON.stringify(newResult)).toContain("new file");
+      expect(JSON.stringify(newResult)).not.toContain("Package rules.");
     } finally {
       await runtime.dispose();
     }

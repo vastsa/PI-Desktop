@@ -1,4 +1,8 @@
-import type { AfterToolCallContext, AfterToolCallResult } from "@earendil-works/pi-agent-core";
+import type {
+  AfterToolCallContext,
+  AfterToolCallResult,
+  AgentMessage,
+} from "@earendil-works/pi-agent-core";
 import type { ProjectInstruction, ProjectInstructions } from "./project-instructions.js";
 
 /**
@@ -12,17 +16,20 @@ export class ProjectInstructionUpdates {
   /** Instruction source -> the content the model has already received. */
   private known = new Map<string, string>();
   private pending: Array<{ path: string; chain: ProjectInstructions }> = [];
+  /** Blocks retained in restored model context; matched while taking updates. */
+  private deliveredBlocks: string[] = [];
 
-  constructor(base?: ProjectInstructions) {
-    this.reset(base);
+  constructor(base?: ProjectInstructions, messages?: readonly AgentMessage[]) {
+    this.reset(base, messages);
   }
 
   /**
    * The model's context holds `base` and nothing delivered earlier, as after
    * compaction summarized the results that carried earlier updates.
    */
-  reset(base?: ProjectInstructions): void {
+  reset(base?: ProjectInstructions, messages?: readonly AgentMessage[]): void {
     this.known = new Map((base?.entries ?? []).map((entry) => [entry.source, entry.content]));
+    this.deliveredBlocks = (messages ?? []).flatMap(deliveredInstructionBlocks);
   }
 
   /** Record the chain resolved for a file tool before the tool runs. */
@@ -52,7 +59,9 @@ export class ProjectInstructionUpdates {
     const paths: string[] = [];
     const fresh: ProjectInstruction[] = [];
     for (const { path, chain } of pending) {
-      const entries = chain.entries.filter((entry) => this.known.get(entry.source) !== entry.content);
+      const entries = chain.entries.filter((entry) =>
+        this.known.get(entry.source) !== entry.content &&
+        !this.deliveredBlocks.some((block) => block.includes(renderedEntry(entry))));
       for (const entry of entries) this.known.set(entry.source, entry.content);
       if (entries.length) paths.push(path);
       fresh.push(...entries);
@@ -64,6 +73,32 @@ export class ProjectInstructionUpdates {
   clearPending(): void {
     this.pending = [];
   }
+}
+
+function deliveredInstructionBlocks(message: AgentMessage): string[] {
+  if (message.role !== "toolResult") return [];
+  const content: unknown = message.content;
+  const text = typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.flatMap((block) => {
+          if (!block || typeof block !== "object") return [];
+          const candidate = block as { type?: unknown; text?: unknown };
+          return candidate.type === "text" && typeof candidate.text === "string"
+            ? [candidate.text]
+            : [];
+        }).join("\n")
+      : "";
+  const blocks: string[] = [];
+  const pattern = /<project-instructions>\n([\s\S]*?)\n<\/project-instructions>/g;
+  for (const match of text.matchAll(pattern)) {
+    if (match[1]) blocks.push(match[1]);
+  }
+  return blocks;
+}
+
+function renderedEntry(entry: ProjectInstruction): string {
+  return `## ${entry.source}\n\n${entry.content.trimEnd()}\n`;
 }
 
 export function projectInstructionUpdatePrompt(

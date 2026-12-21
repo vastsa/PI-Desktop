@@ -1907,8 +1907,10 @@ recreates an idle runtime on its next prompt; nested instructions are resolved
 again when a relevant file tool runs. The parent's system prompt keeps the chain
 it started with: entries of a resolved chain that are new or changed reach the
 model once in a `<project-instructions>` block appended to the next tool
-result, and compaction makes them eligible again. Delegates still switch their
-own prompt to the chain of the path they touch. The resolver's timeout and fallback
+result, and compaction makes them eligible again. Active restored tool results
+already carrying that block seed the delivered record, so a runtime rebuild
+without compaction does not repeat unchanged entries. Delegates still switch
+their own prompt to the chain of the path they touch. The resolver's timeout and fallback
 are operational safeguards; they do not emit a separate timing log record.
 
 Settings provides dedicated management for the fixed global path. The Projects
