@@ -24,6 +24,7 @@ export const deEntries: ChangelogEntry[] = [
       "Plugins mit Lesezugriff auf den Arbeitsbereich können das Scratch-Verzeichnis der aktiven lokalen Sitzung ermitteln, ohne die registrierten Ordner des Projekts zu ändern.",
       "Chat-Links und Bilder unter Windows behalten Pfadtrenner vor Satzzeichen, sodass Dateien in .pi-desktop-Sitzungsverzeichnissen am beabsichtigten Pfad geöffnet werden.",
       "Die Achsen der Antworttypografie sind jetzt unabhängig: Antwort-Textgröße ändert die KI-Antwort, ihre Codeblöcke und die Eingabeblase, während die Oberflächentextgröße nur die Oberfläche bewegt und die Schriftartwähler für Antwort und Code ihren eigenen Text gestalten, statt den Oberflächen-Stack zu erben. Eine Installation, die nur eine Oberflächengröße hatte, behält die bereits angezeigte Transkriptgröße, und portable Backups sowie die Konfigurationssynchronisierung tragen jetzt Antwortgröße, Antworschrift und die Typografieachsen-Markierung.",
+      "Der mitgelieferte Dateimanager wurde auf 0.16.0 aktualisiert: Sitzungsartefakte unterstützen jetzt Baum- und Listenansichten mit „Alle erweitern/Alle reduzieren“ und nutzen das gemeinsame Arbeitsbereich-Layout, die Sitzungsordner-Navigation und die Vorschauoberflächen.",
     ],
   },
   {

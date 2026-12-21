@@ -24,6 +24,7 @@ export const frEntries: ChangelogEntry[] = [
       "Les plugins disposant d'un accès en lecture à l'espace de travail peuvent découvrir le répertoire scratch de la session locale active sans modifier les dossiers enregistrés du projet.",
       "Sous Windows, les liens et images de chat conservent les séparateurs de chemin avant la ponctuation, afin que les fichiers des répertoires de session .pi-desktop s'ouvrent au chemin prévu.",
       "Les axes de typographie des réponses sont désormais indépendants : la taille du texte de réponse redimensionne la réponse IA, ses blocs de code et la bulle de saisie, tandis que la taille du texte d'interface ne déplace que l'interface, et les sélecteurs de police de réponse et de code appliquent leur propre police au lieu d'hériter de la pile de l'interface. Une installation qui n'avait qu'une taille d'interface conserve la taille de transcription déjà affichée, et les sauvegardes portables ainsi que la synchronisation de configuration transportent désormais la taille de réponse, la police de réponse et le marqueur des axes typographiques.",
+      "Le gestionnaire de fichiers intégré passe en 0.16.0 : les artefacts de session prennent désormais en charge les vues arborescente et en liste avec un contrôle tout développer/tout réduire, et la vue partage la disposition de l’espace de travail, la navigation par dossier de session et les surfaces d’aperçu.",
     ],
   },
   {

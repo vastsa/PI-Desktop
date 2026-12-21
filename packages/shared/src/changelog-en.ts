@@ -24,6 +24,7 @@ export const enEntries: ChangelogEntry[] = [
       "Plugins with workspace read access can discover the active local session's scratch directory without changing the project's registered folders.",
       "Windows chat links and images keep path separators before punctuation, so files in .pi-desktop session directories open at the intended path.",
       "Reply typography axes are now independent: Reply text size resizes the AI reply, its code blocks and the prompt bubble, while Interface text size moves only the interface, and the reply and code font pickers style their own text instead of inheriting the interface stack. An installation that only had an interface size keeps the transcript size it already showed, and portable backups and config sync now carry the reply size, reply font and typography axes marker.",
+      "The bundled File Manager is updated to 0.16.0: Session artifacts support tree and list layouts with an expand-all/collapse-all control, and the view shares the workbench layout, session directory routing and preview surfaces.",
     ],
   },
   {

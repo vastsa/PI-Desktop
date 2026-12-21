@@ -24,6 +24,7 @@ export const ptBREntries: ChangelogEntry[] = [
       "Plugins com acesso de leitura ao espaço de trabalho podem descobrir o diretório scratch da sessão local ativa sem alterar as pastas registradas do projeto.",
       "Links e imagens de chat no Windows mantêm os separadores de caminho antes da pontuação, para que arquivos em diretórios de sessão .pi-desktop abram no caminho esperado.",
       "Os eixos de tipografia da resposta agora são independentes: o tamanho do texto da resposta redimensiona a resposta da IA, seus blocos de código e o balão de entrada, enquanto o tamanho do texto da interface move apenas a interface, e os seletores de fonte de resposta e código aplicam sua própria fonte em vez de herdar a pilha da interface. Uma instalação que só tinha tamanho de interface mantém o tamanho de transcrição já exibido, e backups portáteis e sincronização de configuração agora carregam o tamanho da resposta, a fonte da resposta e o marcador de eixos de tipografia.",
+      "O Gerenciador de arquivos incluído foi atualizado para 0.16.0: os artefatos de sessão agora oferecem visualizações em árvore e lista com um controle de expandir/recolher tudo, e a visualização compartilha o layout da área de trabalho, a navegação por pastas de sessão e as superfícies de visualização.",
     ],
   },
   {
