@@ -155,7 +155,7 @@ try {
     thinkingLevel: "off", systemPrompt: "Read the fixture files.",
     tools: runtime.scopeDelegateTools(tools, definition, "fixture-delegate", apply),
     beforeToolCall: async context => {
-      await runtime.preparePathToolCall(context, apply, names);
+      await runtime.preparePathToolCall(context, apply, names, "fixture-delegate");
       await runtime.registerBatchCall(context, names);
       return undefined;
     },
@@ -282,7 +282,7 @@ try {
       provider:runtime.provider,thinkingLevel:"off",systemPrompt:"Run the file batch.",
       tools:runtime.scopeDelegateTools(writerTools,writer,"alias-child",childInstructions),
       beforeToolCall:async context=>{
-        await runtime.preparePathToolCall(context,childInstructions,writerNames);
+        await runtime.preparePathToolCall(context,childInstructions,writerNames,"alias-child");
         await runtime.registerBatchCall(context,writerNames);
       },
       onTurnEnd:message=>runtime.batchPlanner.settleBatch(message),onEvent:envelope=>events.push(envelope.event),

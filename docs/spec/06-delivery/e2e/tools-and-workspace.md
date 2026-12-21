@@ -1134,7 +1134,12 @@ journeys cover successful reads, saves and directory browsing.
     — or a third failed shell patch command — returns a terminating tool result
     plus a visible `MUTATION_RETRY_BUDGET_EXHAUSTED` row, stops the mutation
     workflow, and does not repeatedly modify an old patch artifact or its hunk
-    headers.
+    headers. Calls issued in one assistant batch count as one attempt per
+    failure key, and the batch's remaining results terminate with it. After
+    exhaustion, a successful same-path write clears the pending termination and
+    the turn ends without a late `MUTATION_RETRY_BUDGET_EXHAUSTED` row or error
+    event; success on another path or in a delegate does not clear the parent's
+    pending stop.
   - The final file contains exactly the intended change, and diff/review data
     contains no partial or interleaved mutation.
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md`,

@@ -1,8 +1,7 @@
 import { appendLocalFileReferenceContext } from "@pi-desktop/shared";
 import { buildJobTools } from "./background-job-tools.js";
 import {
-  MAX_MUTATION_RECOVERY_FAILURES, BASH_PATCH_FAILURE_KEY,
-  RECOVERABLE_MUTATION_ERROR_CODES, mutationFailureKey, isPatchCommand,
+  BASH_PATCH_FAILURE_KEY, MutationRecoveryGuard, mutationFailureKey, isPatchCommand,
   mutationTerminationAdvice, mutationTerminationMessage,
 } from "./mutation-recovery.js";
 import { DESKTOP_AGENT_IDENTITY } from "./agent-identity.js";
@@ -2094,9 +2093,7 @@ export class DesktopAgentRuntime {
    * discarding the structured diagnostics returned in `details`. */
   private failedHostToolCalls = new Set<string>();
   /** Per-prompt mutation failures provide one recovery attempt, then stop. */
-  private mutationFailureCounts = new Map<string, number>();
-  /** `<failure key> <error code>` pairs that already spent their free retry. */
-  private mutationRecoveryGraces = new Set<string>();
+  private mutationRecovery = new MutationRecoveryGuard();
   /** Tool-call ownership keeps concurrent delegates' mutation budgets apart. */
   private mutationOwners = new Map<string, string>();
   /** Why the recovery guard ended the turn, pending its visible error row. */
@@ -2104,6 +2101,8 @@ export class DesktopAgentRuntime {
     kind: "edit" | "patch-command";
     target: string;
     lastErrorCode?: string;
+    /** Failure key whose budget was exhausted; a landed write on it cancels this. */
+    key?: string;
   };
   private terminatingToolCalls = new Set<string>();
   private delegateMutationTerminations = new Map<string, { code: string; message: string }>();
@@ -2672,15 +2671,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    */
   private resolveOwnToolOutcome({
     toolCall,
+    assistantMessage,
   }: AfterToolCallContext): SubagentToolOutcome | undefined {
     const terminate = this.terminatingToolCalls.delete(toolCall.id);
     const failed = this.failedHostToolCalls.delete(toolCall.id);
     const error = this.delegateMutationTerminations.get(toolCall.id);
     this.delegateMutationTerminations.delete(toolCall.id);
-    if (!failed) return terminate ? { terminate: true } : undefined;
+    const stop =
+      terminate === true || this.mutationRecovery.batchTerminated(assistantMessage);
+    if (!failed) return stop ? { terminate: true } : undefined;
     return {
       isError: true,
-      ...(terminate ? { terminate: true } : {}),
+      ...(stop ? { terminate: true } : {}),
       ...(error ? { error } : {}),
     };
   }
@@ -3957,6 +3959,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           failedToolExecution &&
           isPatchCommand(recordParams?.command);
         const mutationOwner = this.mutationOwners.get(toolCallId);
+        const mutationBatch = this.mutationRecovery.takeCallBatch(
+          mutationOwner ?? "parent",
+          toolCallId,
+        );
         const targetKey = failedEditPath
           ? mutationPath
           : failedPatchCommand
@@ -3970,34 +3976,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           : failedPatchCommand
             ? "patch-command"
             : undefined;
-        // A recoverable code is forgiven once per path, not once per call: a
-        // stale tag followed by unseen lines is two different honest failures,
-        // while the same code twice on the same path is a model that ignored
-        // what the first error told it.
-        const graceKey =
-          failureKey !== undefined &&
-          typeof result.errorCode === "string" &&
-          RECOVERABLE_MUTATION_ERROR_CODES.has(result.errorCode)
-            ? `${failureKey} ${result.errorCode}`
-            : undefined;
-        const grantedRecoveryGrace =
-          graceKey !== undefined && !this.mutationRecoveryGraces.has(graceKey);
-        if (graceKey !== undefined && grantedRecoveryGrace) {
-          this.mutationRecoveryGraces.add(graceKey);
-        }
-        const mutationFailureAttempt =
-          failureKey && !grantedRecoveryGrace
-            ? (this.mutationFailureCounts.get(failureKey) ?? 0) + 1
-            : undefined;
+        // One assistant message is one blind attempt: the guard spends at most
+        // one strike and one grace per failure key for the whole batch.
         const terminateAfterMutationFailure =
-          mutationFailureAttempt !== undefined &&
-          mutationFailureAttempt >= MAX_MUTATION_RECOVERY_FAILURES;
-        if (failureKey && mutationFailureAttempt !== undefined) {
-          this.mutationFailureCounts.set(failureKey, mutationFailureAttempt);
-        }
+          failureKey !== undefined &&
+          this.mutationRecovery.countFailure(
+            failureKey,
+            typeof result.errorCode === "string" ? result.errorCode : undefined,
+            mutationBatch,
+          );
         // The guard counts consecutive failures. A write that landed is
-        // progress, so it clears that path's history instead of leaving one
-        // stale strike to terminate the next unrelated failure.
+        // progress, so it clears that path's history and any stop armed for it.
         if (!failureKey && result.ok) {
           const succeededTarget =
             PATH_MUTATING_TOOLS.has(toolName) && typeof recordParams?.path === "string"
@@ -4009,16 +3998,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ? `${mutationOwner ?? "parent"}\0${succeededTarget}`
             : undefined;
           if (succeededKey !== undefined) {
-            this.mutationFailureCounts.delete(succeededKey);
-            for (const key of this.mutationRecoveryGraces) {
-              if (key.startsWith(`${succeededKey} `)) {
-                this.mutationRecoveryGraces.delete(key);
-              }
+            this.mutationRecovery.recordSuccess(succeededKey, mutationBatch);
+            if (this.pendingMutationTermination?.key === succeededKey) {
+              this.pendingMutationTermination = undefined;
             }
           }
         }
-        if (terminateAfterMutationFailure) {
+        if (terminateAfterMutationFailure && failureKey !== undefined) {
           this.terminatingToolCalls.add(toolCallId);
+          // Every result of this batch must carry terminate for pi to stop.
+          this.mutationRecovery.terminateBatch(mutationBatch, failureKey);
           // The loop stops after this batch, so nothing downstream would
           // explain why. Hold the reason for agent_end to turn into a visible
           // row instead of a turn that just ends.
@@ -4029,6 +4018,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               ...(typeof result.errorCode === "string"
                 ? { lastErrorCode: result.errorCode }
                 : {}),
+              key: failureKey,
             };
           } else {
             const kind = mutationFailureKind ?? "edit";
@@ -5472,7 +5462,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             }),
             tools: scopedTools,
             beforeToolCall: async (context) => {
-              await this.preparePathToolCall(context, applyInstructions, builtinToolNames);
+              await this.preparePathToolCall(
+                context,
+                applyInstructions,
+                builtinToolNames,
+                delegationId,
+              );
               await this.registerBatchCall(context, builtinToolNames, worktreeKey);
               return undefined;
             },
@@ -6787,11 +6782,20 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     context: BeforeToolCallContext,
     apply?: (instructions: ProjectInstructions | undefined) => void,
     builtinToolNames?: ReadonlySet<string>,
+    mutationOwner = "parent",
   ): Promise<void> {
     const name = context.toolCall.name;
     const selected = context.context?.tools?.find((tool) => tool.name === name);
     const builtin = builtinToolNames ? builtinToolNames.has(name) : selected && this.builtinTools.has(selected);
     if (!builtin) return;
+    const preparedBatch: unknown = context.assistantMessage;
+    if (typeof preparedBatch === "object" && preparedBatch !== null) {
+      this.mutationRecovery.recordCallBatch(
+        mutationOwner,
+        context.toolCall.id,
+        preparedBatch,
+      );
+    }
     if (!builtinToolNames && READ_ONLY_CORE_TOOLS.has(name)) {
       await this.waitForBatchWritableDelegations(context.toolCall.id);
     }
@@ -7058,13 +7062,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private clearMutationRecovery(owner: string): void {
-    const prefix = `${owner}\0`;
-    for (const key of this.mutationFailureCounts.keys()) {
-      if (key.startsWith(prefix)) this.mutationFailureCounts.delete(key);
-    }
-    for (const key of this.mutationRecoveryGraces) {
-      if (key.startsWith(prefix)) this.mutationRecoveryGraces.delete(key);
-    }
+    this.mutationRecovery.clearOwner(owner);
   }
 
   /**
@@ -10091,8 +10089,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.delegationWaitTargets = undefined;
     this.pathInstructionClaims.clear();
     this.failedHostToolCalls.clear();
-    this.mutationFailureCounts.clear();
-    this.mutationRecoveryGraces.clear();
+    this.mutationRecovery.dispose();
     this.mutationOwners.clear();
     this.delegateMutationTerminations.clear();
     this.pendingMutationTermination = undefined;

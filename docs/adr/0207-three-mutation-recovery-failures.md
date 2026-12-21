@@ -29,6 +29,20 @@ spend one another's attempts. Settlement releases a delegate's counters and
 graces, a terminal tool error is carried into the delegate result, and the
 failed chain stays resumable through the existing Task flow.
 
+### Per-batch counting correction (2026-12-21)
+
+One assistant message is one blind batch: every call it carries was issued
+before the model saw any result from that message, so the batch spends at most
+one strike and at most one grace per failure key. Sibling calls on the same path
+do not count as separate retries, while the failure key remains the owner plus
+target path (or shell patch bucket).
+
+Reaching the limit marks every result of that batch `terminate: true`, because
+pi stops early only when the whole batch terminates. A landed write on the
+exhausted key clears the pending termination, so a turn that already recovered
+does not later report that the guard stopped it. Delegate and prompt scopes are
+unchanged.
+
 ## Consequences
 
 - The model gets one more bounded correction attempt per path.
