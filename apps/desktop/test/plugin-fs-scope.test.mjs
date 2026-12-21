@@ -456,6 +456,11 @@ test("a pending glob does not return matches from a workspace that changed", asy
   const request = runtime.invokePanelBridge("fs.glob.changed", "fs.glob", { pattern: "**/*" });
   setWorkspace(replacement);
   await refused(t, request, "WORKSPACE_CHANGED", /workspace has changed/);
+  // The refreshed workspace must answer the next search normally.
+  const matches = await runtime.invokePanelBridge("fs.glob.changed", "fs.glob", {
+    pattern: "**/*",
+  });
+  assert.deepEqual(matches, ["docs/b.md"]);
 });
 
 test("a pending glob stops when its plugin unloads", async (t) => {
@@ -469,6 +474,38 @@ test("a pending glob stops when its plugin unloads", async (t) => {
     refused(t, request, "PLUGIN_UNLOADED", /plugin was unloaded/),
     runtime.unload("fs.glob.unload"),
   ]);
+});
+
+test("glob audit reports duration, walk counts, and skipped heavy directories", async (t) => {
+  const ws = makeWorkspace({
+    "build/a.js": "x",
+    "src/app.ts": "x",
+    "node_modules/pkg/i.js": "x",
+  });
+  const { runtime, audits } = await harness(t, {
+    id: "fs.glob.metrics",
+    permissions: ["fs.read"],
+    fs: { read: { scope: ["**"] } },
+    workspace: ws,
+  });
+
+  const matches = await runtime.invokePanelBridge("fs.glob.metrics", "fs.glob", {
+    pattern: "**/*.md",
+  });
+  assert.deepEqual(matches, ["docs/a.md"]);
+
+  const audit = audits.find(
+    (entry) => entry.api === "fs.glob" && entry.data?.pattern === "**/*.md",
+  );
+  assert.ok(audit, "the completed walk is audited");
+  assert.equal(audit.data.matches, 1);
+  assert.equal(typeof audit.data.durationMs, "number");
+  assert.ok(audit.data.durationMs >= 0);
+  // root, docs, dist, build, src
+  assert.equal(audit.data.directories, 5);
+  assert.equal(audit.data.skippedDirs, 2, "both .git and node_modules are skipped");
+  assert.ok(audit.data.entries > audit.data.directories);
+  assert.equal(audit.data.truncated, false);
 });
 
 test("list walks one directory and honours the same guards as glob", async (t) => {

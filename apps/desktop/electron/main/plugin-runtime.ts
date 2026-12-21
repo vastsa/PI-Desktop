@@ -10,12 +10,13 @@ import {
 } from "node:fs";
 import type { Stats } from "node:fs";
 import { open as openFile, readdir, stat } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { open as openFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { MAX_PLUGIN_BINARY_RESPONSE_BYTES, pluginNetFetch, parseFetchRedirect, type PluginFetchTransport } from "./plugin-net-fetch";
 import type { LoadedSkillDocument } from "./skill-document";
 import { assertLocalPluginRoot, pluginFsReadOptions, readRemotePluginFiles, type PluginRemoteFilesRead } from "./plugin-remote-files";
+import { walkWorkspaceGlob } from "./plugin-fs-glob";
 import { getModuleDirectory } from "./module-path";
 import { artifactChannels, invokeArtifact, type ArtifactDependencies } from "./services/plugin-session-artifacts";
 import {
@@ -36,7 +37,6 @@ import {
   isNetSocketUrlAllowedWithGrant,
   isNetUrlAllowedWithGrant,
   matchesBusTopic,
-  matchFsGlob,
   normalizeFsPath,
   parseNetDomains,
   parseSkillFrontmatter,
@@ -6479,60 +6479,32 @@ export class PluginRuntime {
               throw apiError("WORKSPACE_CHANGED", "The file view's workspace has changed");
             }
           };
-          const matches: string[] = [];
-          // Slow workspace I/O must not hold up the plugin host's heartbeat.
-          const visit = async (dir: string, rel = ""): Promise<void> => {
-            if (matches.length >= MAX_GLOB_MATCHES) return;
-            let entries: string[] = [];
-            try {
-              entries = await readdir(dir);
-            } catch {
-              return;
-            }
-            ensureCurrent();
-            for (const entry of entries) {
-              if (matches.length >= MAX_GLOB_MATCHES) return;
-              const full = join(dir, entry);
-              const nextRel = rel ? `${rel}/${entry}` : entry;
-              ensureCurrent();
-              let st: Stats;
-              try {
-                st = await stat(full);
-              } catch {
-                continue;
-              }
-              ensureCurrent();
-              if (st.isDirectory()) {
-                // Skipped rather than filtered: walking a node_modules tree to
-                // discard every hit is the slow way to return nothing.
-                if (GLOB_SKIP_DIRS.has(entry)) continue;
-                if (this.isProtectedPath(full)) continue;
-                await visit(full, nextRel);
-                continue;
-              }
-              if (!matchFsGlob(nextRel, pattern)) continue;
-              if (isDeniedFsPath(nextRel)) continue;
-              // A name is a read too: what the plugin may not open, it may not
-              // learn the existence of.
-              if (this.isProtectedPath(full)) continue;
-              // A listing is a read: what the plugin may not open, it may not
-              // learn the name of either.
-              if (rule.root !== "userSelected" && !isFsPathInScope(nextRel, rule.scope)) {
-                continue;
-              }
-              matches.push(nextRel);
-            }
-          };
-          await visit(realpathOrSelf(root));
-          ensureCurrent();
+          const result = await walkWorkspaceGlob({
+            root: realpathOrSelf(root),
+            pattern,
+            maxMatches: MAX_GLOB_MATCHES,
+            skipDirs: GLOB_SKIP_DIRS,
+            scope: rule.scope,
+            userSelectedRoot: rule.root === "userSelected",
+            isProtectedPath: (full) => this.isProtectedPath(full),
+            ensureCurrent,
+          });
           this.services.audit?.({
             pluginId,
             api: "fs.glob",
             ok: true,
             ts: Date.now(),
-            data: { pattern, matches: matches.length },
+            data: {
+              pattern,
+              matches: result.matches.length,
+              durationMs: result.durationMs,
+              directories: result.directories,
+              entries: result.entries,
+              skippedDirs: result.skippedDirs,
+              truncated: result.truncated,
+            },
           });
-          return matches;
+          return result.matches;
         },
         remove: async (pathFromRoot: string) => {
           const { full, rel, root } = await this.resolveFsRequest(

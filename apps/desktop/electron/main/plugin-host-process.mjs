@@ -22,6 +22,7 @@
  */
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import { writeSync } from "node:fs";
 import { join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseContextCardItems } from "@pi-desktop/plugin-sdk";
@@ -109,6 +110,7 @@ function positiveIntEnv(name, fallback) {
 const PING_INTERVAL_MS = positiveIntEnv("PI_PLUGIN_PING_INTERVAL_MS", 10_000);
 const PING_MISSES = positiveIntEnv("PI_PLUGIN_PING_MISSES", 2);
 let missedPings = 0;
+let lastPongAt = Date.now();
 let nextPingId = 1;
 
 let pluginId = "";
@@ -923,7 +925,25 @@ function onHostMessage(handler) {
 if (parentPort) {
   const heartbeat = setInterval(() => {
     missedPings += 1;
-    if (missedPings > PING_MISSES || !trySend({ t: "ping", id: nextPingId++ })) {
+    if (missedPings > PING_MISSES) {
+      clearInterval(heartbeat);
+      // The parent may only be stalled, not gone. A parent-port frame queued
+      // behind earlier pings can be dropped when the host exits, so write the
+      // numeric evidence synchronously to stderr: the broker already records
+      // stderr on its plugin.stdio audit stream. No plugin or workspace data.
+      try {
+        writeSync(
+          2,
+          `plugin host heartbeat timeout: missedPings=${missedPings} ` +
+            `pingMisses=${PING_MISSES} pingIntervalMs=${PING_INTERVAL_MS} ` +
+            `sinceLastPongMs=${Date.now() - lastPongAt}\n`,
+        );
+      } catch {
+        // stderr may be gone too; the exit code still reaches the broker.
+      }
+      process.exit(0);
+    }
+    if (!trySend({ t: "ping", id: nextPingId++ })) {
       clearInterval(heartbeat);
       process.exit(0);
     }
@@ -939,6 +959,7 @@ onHostMessage((message) => {
   if (!message || typeof message !== "object") return;
   if (message.t === "pong") {
     missedPings = 0;
+    lastPongAt = Date.now();
     return;
   }
   if (message.t === "res") {
