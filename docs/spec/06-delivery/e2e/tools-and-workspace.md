@@ -2431,24 +2431,22 @@ are withdrawn with ADR 0165.
   through successful recovery. Terminal failure and Stop retain their existing
   closure behavior. Covered by the parameterized runtime overflow user-path test.
 
-## E2E-262: Transcript positioned file references open and scroll the host file viewer
+## E2E-262: Positioned project references and offline previews
 
-- **Preconditions:** Isolated Electron/Chromium, an active workspace and session,
-  the bundled file-manager view available, and deterministic filesystem IPC
-  fixtures.
-- **Steps:** Render a real transcript `path:line-range` reference followed by
-  sentence punctuation; click its verified file chip and wait for the host file
-  viewer to load. Unit coverage also exercises `path:line:column` and GitHub
-  `path#Lline[-Lend]` references.
-- **Expected:** Despite the bundled file-manager view being available, the
-  positioned reference opens in the host's read-only file tab. The file request
-  retains the range's starting line, and the viewer scrolls that line into the
-  visible center area. The path and file contents remain the same as the
-  reference target.
-- **Specs:** `04-ux/08` §11.8; ADR 0262.
-- **Status:** `node scripts/e2e-file-ref-line-scroll.mjs` mounts production
-  `LinkifiedText` and `FilesTab` in isolated Electron with filesystem IPC
-  fixtures; no real project files or provider are used.
+- Use a project with two sessions, a text file, a Markdown table, task list,
+  sibling image and an offline Chinese PDF. Load the bundled manager.
+- Click two locations in the same file. Verify the editor reaches each line,
+  a missing line reports a stale location and unsaved changes survive a
+  request for another file. Save same-named files in both sessions and
+  confirm their respective project roots and draft contents.
+- In preview, confirm the table, disabled checkbox and local image render
+  without a remote image request. Search Chinese text across PDF pages.
+  Credential paths remain blocked and remote files stay read-only.
+- With an older view, confirm the host file tab scrolls to the first line
+  of a range. Check initial install and upgrade select the bundled version.
+- Run `pnpm test:e2e:file-manager-directory`, `pnpm test:e2e:remote-file-manager`
+  and `node scripts/e2e-file-ref-line-scroll.mjs` using isolated fixtures.
+  See ADR 0262 and `04-ux/08` §11.8.
 
 ## E2E-263: Collapsing a project resets its loaded session history
 

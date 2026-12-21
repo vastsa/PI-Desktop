@@ -131,6 +131,32 @@ app.whenReady().then(async () => {
     report.file = file;
     fileWindow.destroy();
 
+    const position = (line, requestId) => "pi-file-open:v1:" + encodeURIComponent(JSON.stringify({
+      version: 1, requestId, path: "test.ts", line, column: 3,
+    }));
+    const editor = await open(fixtures, position(2, "initial"));
+    report.position = await waitForState(editor, "document.querySelector('.cm-activeLine')?.textContent.includes('second')");
+    const send = async (location) => editor.webContents.executeJavaScript("window.__open(" + JSON.stringify(location) + ")");
+    await send(position(1, "again"));
+    report.repeat = await waitForState(editor, "document.querySelector('.cm-activeLine')?.textContent.includes('visible')");
+    await send(position(99, "stale"));
+    report.stale = await waitForState(editor, "document.querySelector('[role=alert]')?.textContent.includes('no longer matches')");
+    await editor.webContents.executeJavaScript("document.querySelector('.cm-content').focus()");
+    await editor.webContents.insertText("draft");
+    await send("examples/child.txt");
+    report.dirty = await waitForState(editor,
+      "document.body.textContent.includes('Unsaved changes') && document.querySelector('.cm-content').textContent.includes('draft')");
+    editor.destroy();
+
+    const markdown = await open(fixtures, "examples/readme.md");
+    await waitForState(markdown, "document.querySelector('.cm-content')?.textContent.includes('Done')");
+    await markdown.webContents.executeJavaScript(
+      "[...document.querySelectorAll('[role=tab]')].find(t => t.textContent.includes('Preview')).click()");
+    report.markdown = await waitForState(markdown,
+      "document.querySelector('table td')?.textContent === 'Cell' && document.querySelector('input[type=checkbox]:checked:disabled')" +
+      " && document.querySelector('.md-body img')?.naturalWidth === 1 && document.querySelectorAll('.md-body img').length === 1");
+    markdown.destroy();
+
     // 3. A directory in the sibling root, named by its absolute path: switch
     //    root, then browse.
     const siblingWindow = await open(fixtures, path.join(fixtures.workspace, "sibling", "docs"));
@@ -225,7 +251,11 @@ test(
       const scratch = join(temp, "scratch");
       await mkdir(join(workspace, "examples"), { recursive: true });
       await writeFile(join(workspace, "examples", "child.txt"), "child\n");
-      await writeFile(join(workspace, "test.ts"), "const visible = true;\n");
+      await writeFile(join(workspace, "test.ts"), "const visible = true;\nconst second = 2;\n");
+      await writeFile(join(workspace, "examples", "readme.md"),
+        "| Name |\n| --- |\n| Cell |\n\n- [x] Done\n\n![local](pixel.png) ![remote](https://example.invalid/pixel.png)\n");
+      await writeFile(join(workspace, "examples", "pixel.png"), Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"));
       await mkdir(join(sibling, "docs"), { recursive: true });
       await writeFile(join(sibling, "docs", "guide.md"), "# guide\n");
       await mkdir(join(scratch, "run"), { recursive: true });
@@ -277,6 +307,8 @@ const preloadError = (() => {
       fs: {},
     };
 
+    let open;
+    contextBridge.exposeInMainWorld("__open", path => open({ path }));
     contextBridge.exposeInMainWorld("pluginBridge", {
       async invoke(channel, payload = {}) {
         try {
@@ -301,7 +333,8 @@ const preloadError = (() => {
           throw error;
         }
       },
-      on() {
+      on(event, handler) {
+        if (event === "view:open") open = handler;
         return () => {};
       },
     });
@@ -355,6 +388,10 @@ contextBridge.exposeInMainWorld("__preloadError", () => preloadError);
       assert.equal(result.ok, true, output.slice(-8000));
       assertDirectoryState(result.report.directory);
       assertFileState(result.report.file);
+      for (const name of ["position", "repeat", "stale", "dirty", "markdown"]) {
+        const step = result.report[name];
+        assert.ok(step.met, name + ": " + describe(step));
+      }
       assertSiblingState(result.report.sibling);
       assertScratchState(result.report.scratch);
     } finally {

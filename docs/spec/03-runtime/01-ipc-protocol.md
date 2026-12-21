@@ -1978,6 +1978,14 @@ Renderer IPC kept for the Plan-safe preview facade and URL fallback:
 
 - `browser/openExternal({url?})` — allowlisted http(s)/mailto, or the current
   guest URL when omitted
+- The bundled `pi.file-manager/manager` view at `0.9.1-pi.5` advertises
+  `positionedFileManager: true` in addition to `sessionFileManager: true`.
+  Its opaque location may contain `pi-file-open:v1:` followed by URI-encoded
+  JSON with `version: 1`, a unique `requestId` (1–128 characters), a nonempty
+  `path` and optional positive, one-based integer `line` and `column`. A column
+  requires a line. The encoded location is limited to 8192 characters.
+  Unversioned paths remain literal outside the reserved namespace. The
+  `-pi.4` view retains session isolation without positioned requests.
 - Renderer plugin-view open/close requests may carry `sessionId` and `tabId`.
   Open binds the resource tab after checking the plugin contribution and scope;
   close releases only that tab's retained page (or the session's pages when no
