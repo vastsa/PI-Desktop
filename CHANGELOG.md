@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- LAN WebUI conversations now show a session context card from the right side
+  of the bar: the branch, the files the session changed and the todo
+  checklist. It fits phones as a full-width drop-down and tablets and desktop
+  windows as a compact floating card, reads context only while open and never
+  exposes local paths.
 - LAN WebUI conversations can now choose the reasoning level. Tap the chip
   beside the model to pick from the levels the current model accepts; the new
   conversation page offers the same choice. The level applies to the next turn
