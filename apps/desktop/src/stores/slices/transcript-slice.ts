@@ -49,7 +49,6 @@ export function createTranscriptSlice({
   | "prepareUserMessageEdit"
   | "retryLastPrompt"
   | "clearError"
-  | "activateMessageRevision"
   | "deleteMessage"
   | "rollbackWorkspaceChange"
   | "abort"
@@ -303,62 +302,6 @@ export function createTranscriptSlice({
     },
 
     clearError: () => set({ error: null, errorCode: null, errorRetriable: null }),
-
-    activateMessageRevision: async (rootUserId, revisionIndex) => {
-      if (!canEdit()) return;
-      let state = get();
-      if (state.isRunning) return;
-      const sessionId = state.activeSessionId;
-      if (!sessionId) return;
-      if (state.sessionHistory[sessionId]?.hasMoreBefore) {
-        const fullMessages = await runtime.loadFullSessionMessages(sessionId);
-        if (!fullMessages || get().activeSessionId !== sessionId) return;
-        set((current) =>
-          current.activeSessionId === sessionId && !current.isRunning
-            ? {
-                messages: fullMessages,
-                sessionHistory: {
-                  ...current.sessionHistory,
-                  [sessionId]: { messageStart: 0, hasMoreBefore: false },
-                },
-              }
-            : {},
-        );
-        state = get();
-      }
-      const rootIndex = state.messages.findIndex((message) => message.id === rootUserId);
-      if (rootIndex < 0) return;
-      const root = state.messages[rootIndex];
-      const revisionFamilyId = root.revisionRootId || root.id;
-      try {
-        const result = await api.activateSessionRevision({
-          sessionId,
-          rootUserId: revisionFamilyId,
-          revisionIndex,
-          requireCanonicalPrefix: true,
-        });
-        set((current) => ({
-          messages:
-            current.activeSessionId === sessionId && !current.isRunning
-              ? result.messages
-              : current.messages,
-          sessionHistory:
-            current.activeSessionId === sessionId && !current.isRunning
-              ? {
-                  ...current.sessionHistory,
-                  [sessionId]: { messageStart: 0, hasMoreBefore: false },
-                }
-              : current.sessionHistory,
-          error: null,
-          errorCode: null,
-        }));
-      } catch (error) {
-        set({
-          error: error instanceof Error ? error.message : String(error),
-          errorCode: (error as { code?: string })?.code ?? null,
-        });
-      }
-    },
 
     deleteMessage: async (messageId) => {
       if (!canEdit()) return;

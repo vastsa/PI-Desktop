@@ -274,15 +274,10 @@ renders the image at that position. An attachment without it keeps the trailing
 position.
 Invalid attachment paths fail with `PATH_OUTSIDE_WORKSPACE`.
 
-Regenerate history (D109) also uses session channels:
-
-- `pi-desktop/session/saveRevision`
-- `pi-desktop/session/listRevisions`
-- `pi-desktop/session/activateRevision`
-
-Root user turns may include `revisionRootId`, `revisionCount`, and
-`activeRevision`. Activating a revision replaces the live tail with
-`prefix + archived branch` and disposes the session agent.
+Regenerate, retry, and edit-resend rewrite the transcript through the host-owned
+`session.truncateFrom` call: the discarded answer tail is removed and is not
+archived or restorable. There is no answer-version pager, no revision metadata
+on user messages, and no revision save/list/activate channel.
 The sidecar receives only the prepared attachment subset needed for the current
 turn. On a vision runtime, persisted refs are hydrated from session-bound
 attachment/scratch/project roots. The current prompt row is excluded by message
@@ -1346,7 +1341,7 @@ fallback title is reserved for non-UI callers.
 The host assigns a new session id, message ids, and tool-call ids; it copies
 the durable project/provider/model/mode/thinking/permission configuration but
 does not copy turns, notifications, artifacts, scratch data, permission
-grants, or regenerate revisions. The source session remains unchanged.
+grants. The source session remains unchanged.
 Message-scoped assistant Fork/Edit uses this option so the child receives a
 new session id and therefore cannot reuse or mutate the source pi runtime or
 its provider cache.
@@ -2799,7 +2794,7 @@ compatibility. `session/get`, `session/open`, `session/fork`, `agent/prompt`,
 `agent/stop`, and `agent/abort` route opaque `native-pi:` ids to the Node
 sidecar. Native file paths never enter renderer payloads.
 
-Native rename/delete/move/revision/configuration/scratch/Plan/Goal/queue/
+Native rename/delete/move/configuration/scratch/Plan/Goal/queue/
 collaboration operations return an explicit unsupported/invalid-argument error.
 `session/fork` for a native id returns `{ session: SessionDetail }` for one new
 child JSONL and never mutates the parent; an anchor id that is not a message on

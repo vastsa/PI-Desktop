@@ -2,6 +2,7 @@
 /** Real Host + main persistence/outbox + renderer projections, with synthetic
  * messages in an isolated profile. No provider or full Electron UI is used. */
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
@@ -53,7 +54,7 @@ function renderer(sessionId, page, active) {
   return { ...access, runtime, otherMessages };
 }
 
-async function finishBranch(sessionId, page, active, unloaded = false) {
+async function finishTurn(sessionId, page, active, unloaded = false) {
   const ui = renderer(sessionId, page, active);
   if (unloaded) {
     assert.equal(active, false);
@@ -93,7 +94,7 @@ async function finishBranch(sessionId, page, active, unloaded = false) {
     event: { type: "agent_end", messageIds: [page.at(-1).id] } });
   await persistence.flush();
   assert.deepEqual(warnings, []);
-  assert.equal(emitted.length, 1, "the real host returned the historical root");
+  assert.equal(emitted.length, 0, "turn completion persists no answer-version archive event");
   if (unloaded) {
     assert.equal(ui.runtime.sessionTranscriptCache.has(sessionId), false);
     assert.equal(ui.runtime.liveSessionTranscripts.has(sessionId), false);
@@ -119,7 +120,7 @@ async function finishBranch(sessionId, page, active, unloaded = false) {
     } finally {
       api.getSession = originalGetSession;
     }
-    return { ui, root: emitted[0].event.message };
+    return { ui };
   }
   for (const rows of [ui.runtime.sessionTranscriptCache.get(sessionId), ui.get().retainedTranscripts[sessionId]]) {
     assert.deepEqual(rows.map((row) => row.id), page.map((row) => row.id));
@@ -127,7 +128,7 @@ async function finishBranch(sessionId, page, active, unloaded = false) {
   }
   if (active) assert.deepEqual(ui.get().messages.map((row) => row.id), page.map((row) => row.id));
   else assert.equal(ui.get().messages, ui.otherMessages);
-  return { ui, root: emitted[0].event.message };
+  return { ui };
 }
 
 try {
@@ -144,11 +145,9 @@ try {
     sessionId, fromMessageId: original[rootPosition].id,
   });
   assert.equal(truncated.discardedCount, totalMessages - rootPosition);
-  const family = truncated.revision.rootUserId;
+  assert.equal(truncated.revision, undefined, "truncate exposes no discarded-answer archive");
   const live = original.slice(0, rootPosition);
-  live.push({ ...original[rootPosition], id: "rewritten-root",
-    revisionRootId: family, revisionCount: truncated.revision.revisionCount,
-    activeRevision: truncated.revision.activeRevision });
+  live.push({ ...original[rootPosition], id: "rewritten-root", content: "Regenerated prompt" });
   for (let index = rootPosition + 1; index < totalMessages; index++) {
     live.push(message(`live-${index}`, index % 2 === 0 ? "user" : "assistant", `Continued history ${index}`, index));
   }
@@ -160,46 +159,51 @@ try {
   assert.equal(firstPage.messages.length, pageSize);
   assert.equal(firstPage.messages.some((row) => row.id === "rewritten-root"), false);
   for (const active of [true, false]) {
-    const { root } = await finishBranch(sessionId, firstPage.messages, active);
-    assert.equal(root.id, "rewritten-root");
-    assert.equal(root.revisionRootId, family);
+    await finishTurn(sessionId, firstPage.messages, active);
   }
-  await finishBranch(sessionId, firstPage.messages, false, true);
+  await finishTurn(sessionId, firstPage.messages, false, true);
 
-  // The exact arithmetic in #1870 is the normal live suffix length, not a
-  // lookup that needs the old family key to remain in the messages table.
-  const { revisions } = await host.call("session.listRevisions", { sessionId, rootUserId: family });
-  assert.equal(revisions.length, 2);
-  assert.equal(revisions[1].messageCount, totalMessages - rootPosition);
-  assert.equal(totalMessages - revisions[1].messageCount, rootPosition);
   const full = (await host.call("session.get", { id: sessionId })).session.messages;
-  assert.equal(full.some((row) => row.id === family), false);
+  assert.deepEqual(full.map((row) => row.id), live.map((row) => row.id));
+  assert.equal(full.some((row) => row.id === original[rootPosition].id), false);
   for (const active of [true, false]) {
-    const loaded = await finishBranch(sessionId, full, active);
-    assert.deepEqual(loaded.ui.runtime.sessionTranscriptCache.get(sessionId)[rootPosition], loaded.root);
-    assert.deepEqual(loaded.ui.get().retainedTranscripts[sessionId][rootPosition], loaded.root);
+    const loaded = await finishTurn(sessionId, full, active);
+    assert.deepEqual(
+      loaded.ui.runtime.sessionTranscriptCache.get(sessionId).map((row) => row.id),
+      full.map((row) => row.id),
+    );
+    assert.deepEqual(
+      loaded.ui.get().retainedTranscripts[sessionId].map((row) => row.id),
+      full.map((row) => row.id),
+    );
   }
 
+  const followUps = [];
   for (let index = 0; index < 3; index++) {
-    await host.call("session.appendMessage", { sessionId, message: message(`follow-user-${index}`, "user", "Continue", totalMessages + index * 2) });
-    await host.call("session.appendMessage", { sessionId, message: message(`follow-answer-${index}`, "assistant", "Latest reply", totalMessages + index * 2 + 1) });
-    await finishBranch(sessionId, (await latest()).messages, index % 2 === 0);
+    const user = message(`follow-user-${index}`, "user", "Continue", totalMessages + index * 2);
+    const answer = message(`follow-answer-${index}`, "assistant", "Latest reply", totalMessages + index * 2 + 1);
+    await host.call("session.appendMessage", { sessionId, message: user });
+    await host.call("session.appendMessage", { sessionId, message: answer });
+    followUps.push(user, answer);
+    await finishTurn(sessionId, (await latest()).messages, index % 2 === 0);
   }
-  const expectedIds = [...live.map((row) => row.id), ...Array.from({ length: 3 }, (_, index) => [`follow-user-${index}`, `follow-answer-${index}`]).flat()];
+  const expectedIds = [...live.map((row) => row.id), ...followUps.map((row) => row.id)];
   await host.restart();
-  for (const revisionIndex of [1, 2]) {
-    const { messages } = await host.call("session.activateRevision", {
-      sessionId, rootUserId: family, revisionIndex, prefix: [],
-    });
-    assert.deepEqual(messages.map((row) => row.id), revisionIndex === 1 ? original.map((row) => row.id) : expectedIds);
-  }
+  const reopened = (await host.call("session.get", { id: sessionId })).session.messages;
+  assert.deepEqual(reopened.map((row) => row.id), expectedIds);
   const raw = await readFile(join(dataDir, "sessions", `${sessionId}.jsonl`), "utf8");
   const records = raw.trim().split("\n").map((line) => JSON.parse(line)).filter((row) => row.type === "message");
   assert.deepEqual(records.map((row) => row.id), expectedIds);
-  console.log(JSON.stringify({ scenario: "E2E-118 / #1870", totalMessages,
-    rootPosition, branchMessageCount: revisions[1].messageCount, pageSize,
-    projectionCases: 5, unloadedSessionPrefetch: "passed", followUpTurns: 3, restartAndRevisionRoundTrip: "passed",
-    finalMessages: records.length, warnings: warnings.length }));
+  assert.equal(
+    existsSync(join(dataDir, "sessions", `${sessionId}.revisions.jsonl`)),
+    false,
+    "regenerate writes no answer-version archive file",
+  );
+  console.log(JSON.stringify({
+    scenario: "regenerate discards tail / #1870", totalMessages, rootPosition, pageSize,
+    projectionCases: 5, unloadedSessionPrefetch: "passed", followUpTurns: followUps.length / 2,
+    restartAndDiscard: "passed", finalMessages: records.length, warnings: warnings.length,
+  }));
 } finally {
   await host.stop();
   await rm(temp, { recursive: true, force: true });
