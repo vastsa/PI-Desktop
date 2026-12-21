@@ -93,6 +93,7 @@ export type SessionLaunchRuntimeDependencies = {
     capabilities: ReturnType<typeof capabilitiesFromModelConfig>;
   };
   normalizeThinkingLevel: (value: unknown) => SessionThinkingLevel;
+  onLiveContextWindow?: (providerId: string, modelId: string, contextWindow: number) => void;
 };
 
 export function createSessionLaunchRuntime({
@@ -110,6 +111,7 @@ export function createSessionLaunchRuntime({
   bindingForModel,
   effectiveSubagentModelConfig,
   normalizeThinkingLevel,
+  onLiveContextWindow,
 }: SessionLaunchRuntimeDependencies) {
   const isHostUnavailable = (error: unknown): boolean =>
     (error as { errorCode?: string } | null | undefined)?.errorCode ===
@@ -313,7 +315,10 @@ export function createSessionLaunchRuntime({
             signal: controller.signal,
           });
           const live = probe.models.find((model) => modelWireIdsEqual(model.modelId, modelId))?.contextWindow;
-          if (typeof live === "number" && Number.isSafeInteger(live) && live > 0) return live;
+          if (typeof live === "number" && Number.isSafeInteger(live) && live > 0) {
+          onLiveContextWindow?.(provider.id, modelId, live);
+          return live;
+        }
         } finally {
           clearTimeout(timer);
         }

@@ -45,6 +45,7 @@ export function latestTurnContextInspector(
   providers: ProviderPublic[],
   compactions?: readonly ContextCompactionMark[],
   currentModel?: { providerId?: string; modelId?: string },
+  liveContextWindows?: Record<string, number>,
 ): LatestTurnContextInspector | undefined {
   const compaction = compactions?.at(-1);
   let latestUsageMessage: UiMessage | undefined;
@@ -88,6 +89,17 @@ export function latestTurnContextInspector(
   const knownContextWindow = resolveKnownContextWindow(
     windowModel?.providerId, windowModel?.modelId, providerModels, providers,
   );
+  const liveKey = windowModel?.providerId && windowModel?.modelId
+    ? `${windowModel.providerId}:${windowModel.modelId}` : undefined;
+  const binding = windowModel?.providerId && windowModel?.modelId
+    ? providers.find((candidate) => candidate.id === windowModel.providerId)?.models?.find(
+        (candidate) => candidate.id === windowModel.modelId,
+      )
+    : undefined;
+  const liveContextWindow = liveKey && binding?.contextWindowSource !== "user"
+    ? liveContextWindows?.[liveKey] : undefined;
+  const effectiveContextWindow = liveContextWindow && Number.isSafeInteger(liveContextWindow) && liveContextWindow > 0
+    ? liveContextWindow : knownContextWindow;
 
   const { entries } = getTranscriptProjection(messages, compactions);
   let latestTurn: ReturnType<typeof getAssistantTurnSummary> | undefined;
@@ -104,8 +116,8 @@ export function latestTurnContextInspector(
   const result: LatestTurnContextInspector = {
     usage: latestUsage,
     turnUsage: latestTurn?.usage ?? latestUsage,
-    contextWindow: knownContextWindow ?? DEFAULT_CONTEXT_WINDOW,
-    ...(knownContextWindow === undefined ? { contextWindowEstimated: true } : {}),
+    contextWindow: effectiveContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+    ...(effectiveContextWindow === undefined ? { contextWindowEstimated: true } : {}),
     tools: latestTurn?.tools ?? [],
     responseDurationMs: latestTurn?.responseDurationMs,
     responseOutputTokens: latestTurn?.responseOutputTokens,

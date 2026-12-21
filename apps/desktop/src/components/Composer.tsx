@@ -25,6 +25,7 @@ import {
 } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { latestTurnContextInspector } from "../lib/latest-turn-context";
+import { api } from "../lib/api";
 import { isActivePlanExecution, pendingRevisionPlan } from "../lib/plan-mode-state";
 import { headAsk, queuedAskCount } from "../lib/pending-asks";
 import type { QueuedPrompt } from "../lib/queued-prompts";
@@ -132,6 +133,8 @@ export function Composer({
   const workspacePath = remoteSession ? "" : localWorkspacePath;
   const providers = useAppStore((s) => s.providers);
   const providerModels = useAppStore((s) => s.providerModels);
+  const liveContextWindows = useAppStore((s) => s.liveContextWindows);
+  const setLiveContextWindow = useAppStore((s) => s.setLiveContextWindow);
   const liveMessages = useAppStore((s) => s.messages);
   const sessionCompactions = useAppStore((s) =>
     s.activeSessionId ? s.sessionCompactions[s.activeSessionId] : undefined,
@@ -145,10 +148,16 @@ export function Composer({
         providers,
         sessionCompactions,
         activeSessionSummary,
+        liveContextWindows,
       ),
-    [liveMessages, providerModels, providers, sessionCompactions, activeSessionSummary],
+    [liveMessages, providerModels, providers, sessionCompactions, activeSessionSummary, liveContextWindows],
   );
   const loadProviderModels = useAppStore((s) => s.loadProviderModels);
+  useEffect(() => {
+    return api.onProviderContextChanged(({ providerId, modelId, contextWindow }) => {
+      setLiveContextWindow(providerId, modelId, contextWindow);
+    });
+  }, [setLiveContextWindow]);
   useEffect(() => {
     const providerId = activeSessionSummary?.providerId;
     const provider = providers.find((candidate) => candidate.id === providerId);

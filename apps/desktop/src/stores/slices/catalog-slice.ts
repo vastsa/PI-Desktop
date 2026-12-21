@@ -27,6 +27,7 @@ export function createCatalogSlice({
   | "rememberModel"
   | "refreshProviders"
   | "loadProviderModels"
+  | "setLiveContextWindow"
   | "refreshPlugins"
   | "refreshPluginThemes"
   | "refreshPluginViews"
@@ -68,6 +69,15 @@ export function createCatalogSlice({
       if (get().ready) get().scanSessionAutoArchive({ runningSessionIds: sessions.runningSessionIds });
     },
 
+    setLiveContextWindow: (providerId, modelId, contextWindow) => {
+      if (!Number.isFinite(contextWindow) || contextWindow <= 0) return;
+      set((state) => ({
+        liveContextWindows: {
+          ...state.liveContextWindows,
+          [`${providerId}:${modelId}`]: Math.round(contextWindow),
+        },
+      }));
+    },
     loadProviderModels: async (providerId) => {
       const { refreshedProviderModels, providerModelLoads, providerModelRetry } = catalogRuntime;
       const provider = get().providers.find((candidate) => candidate.id === providerId);
