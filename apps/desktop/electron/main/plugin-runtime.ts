@@ -2167,7 +2167,11 @@ export class PluginRuntime {
     };
     const access = resolveFsAccess(manifest);
     const declared = new Set(access.permissions);
-    this.assertDevApprovalWithinCeiling(manifest.id, access.permissions, access.policy);
+    // Only supervised recovery is implicit; explicit approvals and reloads
+    // check their own ceiling before calling loadFromPath.
+    if (preserveSupervision) {
+      this.assertDevApprovalWithinCeiling(manifest.id, access.permissions, access.policy);
+    }
     await this.unload(manifest.id, {
       preserveSupervision,
       preserveDevState: this.devPlugins.has(manifest.id),

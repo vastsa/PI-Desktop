@@ -673,3 +673,39 @@ test("a multi-server MCP load publishes tools only after all servers settle", as
   assert.equal(runtime.getTools().some((tool) => /early/.test(tool.name)), false);
   assert.equal(runtime.listLoaded().length, 0);
 });
+
+test("explicit approval can widen a development plugin before the watcher ceiling updates", async (t) => {
+  const { runtime, spawned } = makeRuntime(t);
+  const id = "com.example.dev-approved";
+  const dir = writePlugin({
+    id,
+    permissions: ["fs.read"],
+    fs: { read: { root: "workspace", scope: ["docs/**"] } },
+  });
+  await runtime.loadFromPath(dir, ["fs.read"], { development: true });
+  runtime.watchDevPlugin(id);
+  writeFileSync(
+    join(dir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      id,
+      name: id,
+      version: "0.0.1",
+      main: "main.js",
+      permissions: ["fs.read", "agent.tool.register"],
+      fs: { read: { root: "workspace", scope: ["**/*"] } },
+    }),
+    "utf8",
+  );
+
+  const approved = ["fs.read", "agent.tool.register"];
+  const manifest = await runtime.loadFromPath(dir, approved, { development: true });
+  assert.equal(manifest.id, id);
+  assert.equal(spawned.length, 2);
+  runtime.watchDevPlugin(id);
+  assert.deepEqual(
+    [...(runtime.devApproval(id)?.permissions ?? [])].sort(),
+    [...approved].sort(),
+  );
+  assert.deepEqual(runtime.devApproval(id)?.fs.read.scope, ["**/*"]);
+});
