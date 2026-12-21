@@ -362,10 +362,9 @@ may be retained while exactly one workspace supplies the visible shell context.
   falls back to latest, and read failures use the existing error notification.
 - New Task is not a cold switch. Creating a session reveals the empty home on
   the first frame (the previous conversation and retained panes clear before
-  `session.create`). Reusing the target group's latest empty session commits
-  that empty transcript on the same frame rather than waiting for
-  `session.get`. The
-  durable row is inserted from the `session.create` summary; send and paste wait
+  `session.create`). Reusing an eligible empty session in the target group
+  commits its empty transcript on the same frame. The durable row is inserted
+  from the `session.create` summary; send and paste wait
   for that in-flight create instead of opening a second slot (ADR 0154).
   Concurrent first-input materializations share the same project-scoped
   creation result, including cancellation and failure. A first send does not
@@ -386,7 +385,11 @@ may be retained while exactly one workspace supplies the visible shell context.
   path to that same store transaction; sidebar and project-index handlers do
   not perform a second project navigation before session creation or selection.
   Global New Task actions pass no path, so they clear the visible workspace and
-  resolve only the temporary group.
+  resolve only the temporary group. Local project and Temporary drafts stay
+  in their own scope. Returning to a scope resumes its cached unsent New Task
+  or its unmaterialized home draft. Session selection and forking keep their
+  explicit destination. A first send already targeting a session keeps that
+  session's owning project while a workspace switch is pending.
 - Run state, permission grants, and streamed events are keyed by session id.
   A project/tab switch does not abort a background turn or copy its events into
   the visible transcript. Background message and tool events update that
@@ -1505,8 +1508,13 @@ Project drag/drop follows these patterns:
   remains the row tooltip and accessible name. Accepting a file (Enter/Tab/click)
   replaces the `@` token with an inline sentinel-backed leaf-name chip at the
   caret, backed by the full `entry.path`; that confirmation does not send.
-  Accepting a directory keeps the full literal path in the draft so deeper
-  completion can continue.
+  Enter or clicking a local directory replaces the trigger with a removable
+  folder card, closes the menu, and does not send. Only an exact directory in
+  the indexed workspace is accepted. A failed or stale lookup preserves the
+  draft. Tab or the row's browse button continues with the quoted path as
+  needed. For `@dir/`, list children first and keep the indexed directory
+  selectable at the end without another browse action. Remote folders remain
+  browse-only.
 
 ### 8a.2 Reference chips and clipboard files
 
@@ -1540,6 +1548,13 @@ Project drag/drop follows these patterns:
 - A chip remove button removes only that draft reference and restores textarea
   focus; it does not eagerly delete session scratch bytes. Backspace on an
   empty textarea removes the most recent active reference.
+- Selecting text and inline chips in a Composer draft and copying puts their
+  readable labels on the system clipboard without internal sentinels or hidden
+  paths. Pasting back into the same active draft restores independent,
+  individually removable cards; pasting into another draft or application
+  receives plain text. A stale selection or changed clipboard text cannot
+  restore a card. Copied saved line references respect the existing limit;
+  overflowing paste shows that limit and leaves the draft unchanged.
 - A text/plain or `.txt` chip exposes button semantics and expands on click or
   Enter/Space. The read is bounded by the existing `fsRead` policy; binary,
   image, oversized, or failed reads show the normal error toast and preserve
@@ -1623,7 +1638,8 @@ Project drag/drop follows these patterns:
 ### 8a.3 Keyboard while open
 
 - ↑/↓ move the highlight with wraparound; Home/End are left to the textarea.
-- Enter / Tab accept the highlighted item; Alt+Enter uses active-turn steering
+- Enter / Tab accept the highlighted item (Tab browses expandable folders);
+  Alt+Enter uses active-turn steering
   instead of accepting a suggestion. Enter and Cmd/Ctrl+Enter never send
   while the menu has a highlighted item (this precedes the Enter-to-send setting).
   otherwise keeps its behavior).

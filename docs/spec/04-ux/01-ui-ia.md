@@ -517,12 +517,18 @@ shared capability contract:
   stands. The switcher
   lists "Temporary chat" first, so the next task can leave or join a project from
   the empty home.
-- New task resolves the temporary group by its most recent session: if that
-  session has `messageCount = 0`, it is selected and reused; otherwise a
-  durable empty session is created immediately and appears in the sidebar. A
-  project row's `+` and the empty-home switcher resolve their target group the
-  same way. Repeated clicks therefore keep one empty slot per target group; an
-  empty slot remains persisted until the user deletes or archives it.
+- New task resolves the target group's empty slot in order: the selected,
+  in-scope, eligible empty session is reused first (the task the user is
+  composing in), then the destination's newest eligible session with an
+  unsent draft, then its latest session if empty and eligible. Otherwise a
+  durable empty session is created immediately and appears in the sidebar.
+  A project row's `+` and the empty-home switcher use the same order. Repeated
+  clicks reuse the selected eligible empty slot. Recent stays in updated-time
+  order.
+- Projects and Temporary keep independent drafts. An ordinary scope switch
+  reopens the destination's cached unsent New Task when one exists, or shows
+  its home. Each home draft has its own scope before a session is created.
+  Session selection and forking resolve their requested conversation.
 - The conversation topbar's project crumb (or a "Temporary chat" crumb for a
   temporary session) opens a menu that moves an idle local conversation into
   another open project or out of any project. Running, remote, native, and

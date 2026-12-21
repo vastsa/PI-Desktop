@@ -64,6 +64,13 @@ in the system file manager. Removing a draft card removes its hint. Pasting
 neither reads/copies a directory tree nor changes tool permissions. See
 [directory reference ADR](../../adr/composer-pasted-directory-references.md).
 
+Composer autocomplete uses the same folder card for an exact local directory
+chosen with Enter or click. Tab and the row's browse control continue into the
+directory with literal `@dir/` completion; the children appear first and the
+current indexed directory remains selectable at the end. Remote directories
+keep browse-only completion. Duplicate selection updates the existing card,
+and a failed, stale, or wrong-project lookup leaves the current draft unchanged.
+
 
 > Layout and IA reference: [01-ui-ia.md](01-ui-ia.md)  
 > Design tokens and foundations: [07-ui-design-system.md](07-ui-design-system.md)  
@@ -684,10 +691,12 @@ visually distinct from list content.
   respect reduced motion.
 - Right-click the `Projects` heading or empty project-list chrome: open a
   single-item create menu that runs the same Create project dialog action
-- Click project `+`: activate that project, then select its most recent empty
-  session or create a durable empty session bound to its exact path
-- Click the `Sessions` heading message-plus action: clear the workspace, then
-  select the most recent empty temporary session or create a durable empty one
+- Click project `+`: activate that project and resolve New Task within its
+  exact path. Prefer the selected eligible empty session, then the most recent
+  eligible session with a cached draft, then the latest session if empty and
+  eligible. Otherwise create a durable empty session in the project.
+- Click the `Sessions` heading message-plus action: clear the workspace and
+  apply the same New Task reuse order within Temporary.
 - Sessions and Projects heading actions reveal together when their toolbar is
   hovered or keyboard-focused; the controls remain keyboard-reachable while
   visually hidden at rest
@@ -3768,16 +3777,18 @@ Anatomy:
 - File mode (`@` token at cursor, boundary-preceded): rows persistently show
   the leaf file or directory name followed by the entry's complete
   workspace-relative path in a de-emphasized mono span; directories keep a
-  trailing `/` on the leaf name and continue completion on accept, and the
-  path span renders the raw `entry.path` without a trailing slash. The path
+  trailing `/` on the leaf name, and the path span renders the raw
+  `entry.path` without a trailing slash. The path
   span takes the row's remaining width and ellipsizes before the leaf name
   can, while the row tooltip and accessible name still carry the complete
   relative path. Accepting a completed file
   (Enter, Tab, or click) replaces the `@` token with an inline leaf-name chip
   at the caret — the same sentinel-backed chip as a pasted file — whose
   canonical value is the original `entry.path`; the menu closes and that Enter
-  does not send. Accepting a directory keeps the literal path in the draft so
-  completion can continue. Entries come from `fs/index` (D124, D209, D362).
+  does not send. Enter or clicking a local directory creates the same removable
+  folder card as pasting it. Tab or the row's browse button continues into
+  that directory. Remote directories only support continuation.
+  Entries come from `fs/index` (D124, D209, D362).
   When that index is capped, a typed query is also searched over the whole
   listing through `fs/search` once typing pauses, and the found rows merge
   with the local matches (D669). A truncation footnote appears while the list
@@ -3798,10 +3809,11 @@ Anatomy:
   each mention. Skill and agent mentions combine; a leading template or app
   command is not rewritten. Stop restores the typed `command`, never the
   rewritten `content`.
-- Accepting commands and directories inserts text (`/name ` / `@dir/`);
+- Accepting other commands and browsing directories inserts text (`/name ` / `@dir/`);
   accepting a completed file inserts the inline chip rather than deleting the
-  trigger. Immediately
-  before dispatch, ordinary references serialize in stable order after the
+  trigger. Inline file cards separate adjoining prose from the emitted `@path`
+  without duplicating whitespace that is already present. Immediately before
+  dispatch, ordinary references serialize in stable order after the
   visible draft as complete `@path` text using D124's quoting. A generated
   large-paste token is resolved in place to its canonical scratch path exactly
   once; it is not also sent as a structured attachment or appended basename.
@@ -4723,10 +4735,14 @@ Conversation overflow                    Composer draft (unsent)
   unknown id, or a `remote:` identifier stays plaintext rather than becoming a
   reference. A paste cannot make the app read a transcript its reader could not
   open.
-- A chip inside a message borrows that message's own face, size and leading, and
-  its tile is sized and aligned by that leading so it covers exactly one line of
-  message text: the label sits on the line's baseline instead of poking out of
-  the composer's compact box. The 11.5px/20px metric is draft-only.
+- A mouse selection or Select All in a Composer draft copies its visible text
+  and node labels without internal sentinels or hidden paths. Pasting back into
+  the same active draft restores independent references that remain removable;
+  other drafts and applications receive plain text. Sent file cards preserve a
+  saved line range and a live local file's size in their visible label.
+- A conversation reference borrows the message's face, size and leading,
+  with the label aligned to the text baseline. User-message file nodes use the
+  compact Composer geometry defined in the design system.
 - A conversation reference is an inline run rather than an atomic chip: it breaks
   with the line it sits on, so a reference too wide for the line continues on the
   next line and leaves the line it started on filled. Chromium never fragments a

@@ -22,7 +22,7 @@ builtin command contracts.
 
 | id | title | keywords | category | risk | behavior |
 |---|---|---|---|---|---|
-| `builtin.session.new` | New Task | new, chat, task | Session | low | reuse the latest empty session in the temporary group or create a durable empty session, then focus the composer |
+| `builtin.session.new` | New Task | new, chat, task | Session | low | reuse the selected eligible empty session in the target group, else its latest empty session, or create a durable empty session, then focus the composer |
 | `builtin.agent.compact` | Compact Conversation Context | compact, context, tokens | Session | low | create a model-context checkpoint for the idle active session |
 | `builtin.mode.agent` | Switch to Agent | mode, agent | Session | low | set the idle session mode to Agent |
 | `builtin.mode.plan` | Switch to Plan | mode, plan, planning | Session | low | set the idle session mode to Plan |
@@ -35,10 +35,13 @@ builtin command contracts.
   palette results and are not renderer dispatch cases; plugin commands remain
   independently discoverable.
 - `New Task` starts in the temporary group, never the project the user happens
-  to be viewing (issue #2455). It selects that group's most recent empty
-  session when present; otherwise it reveals the empty home on the first frame
-  and creates the durable empty session. The action is idempotent within the
-  temporary group. Project-scoped actions — a project row's `+`, the empty-home
+  to be viewing (issue #2455). Within the target group it reuses the selected
+  eligible empty session, then the newest eligible session with a draft,
+  then the latest session if empty and eligible. Otherwise it reveals the
+  empty home on the first frame and creates the durable empty session.
+  Recent keeps updated-time ordering. The action is idempotent within the
+  temporary group.
+  Project-scoped actions — a project row's `+`, the empty-home
   project switcher, the project index, and worktree sessions — pass their
   target path explicitly and stay in that project. An active remote session
   keeps creating in its remote project.

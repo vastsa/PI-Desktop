@@ -21,9 +21,9 @@ test("composer keeps placeholder guidance stable within a page and session", () 
   assert.match(composer, /PLACEHOLDER_KEYS =/);
   assert.match(composer, /chat\.placeholderShortcut/);
   assert.match(composer, /placeholderContextRef/);
-  assert.match(composer, /activeSessionId \?\? HOME_DRAFT_KEY/);
+  assert.match(composer, /\$\{variant\}:\$\{draftKey\}/);
   assert.match(composer, /setPlaceholderIndex/);
-  assert.match(composer, /\}, \[activeSessionId, variant\]\);/);
+  assert.match(composer, /\}, \[draftKey, variant\]\);/);
   assert.match(composer, /placeholder=\{placeholderText\}/);
   assert.match(composer, /className="composer-placeholder"/);
 });
