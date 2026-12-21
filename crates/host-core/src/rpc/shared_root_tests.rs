@@ -714,3 +714,76 @@ async fn relocating_a_shared_folder_onto_a_borrowed_path_keeps_one_root() {
         "the relocated root replaces the duplicate registration"
     );
 }
+
+#[tokio::test]
+async fn upgrading_a_standalone_project_refuses_an_owned_additional_folder_but_merges_a_standalone_one(
+) {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["a", "shared", "solo", "peer"]);
+    let [a, shared, solo, peer] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    call(
+        "project.group.create",
+        json!({ "name": "A", "folders": [a, shared] }),
+    )
+    .await
+    .unwrap();
+    {
+        let app = state.lock().await;
+        session_at(&app.db, shared);
+    }
+    call("projects.create", json!({ "path": solo }))
+        .await
+        .unwrap();
+    let legacy_id = {
+        let groups = call("project.groups.list", json!({})).await.unwrap();
+        groups["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|group| group["primaryPath"] == json!(solo))
+            .map(|group| group["id"].as_str().unwrap().to_string())
+            .expect("the standalone project is a legacy group")
+    };
+
+    // Upgrading it may not take another group's additional root that owns chats.
+    let conflict = call(
+        "project.group.update",
+        json!({ "groupId": legacy_id, "name": "Solo", "folders": [solo, shared] }),
+    )
+    .await
+    .unwrap_err();
+    let details = conflict.data.unwrap();
+    assert_eq!(details["reason"], "SECONDARY_WITHOUT_OWNER");
+    assert_eq!(details["ownerName"], "A");
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    assert_eq!(groups["groups"].as_array().unwrap().len(), 2);
+
+    // Merging another standalone project that owns a chat stays the merge path.
+    {
+        let app = state.lock().await;
+        session_at(&app.db, peer);
+    }
+    let upgraded = call(
+        "project.group.update",
+        json!({ "groupId": legacy_id, "name": "Solo", "folders": [solo, peer] }),
+    )
+    .await
+    .expect("upgrading a standalone project merges its standalone peer");
+    let group_id = upgraded["group"]["id"].as_str().unwrap().to_string();
+    assert_ne!(
+        group_id, legacy_id,
+        "the upgrade stores a real project group"
+    );
+    let context = call("project.group.context", json!({ "path": peer }))
+        .await
+        .unwrap();
+    assert_eq!(context["context"]["groupId"], json!(group_id));
+}

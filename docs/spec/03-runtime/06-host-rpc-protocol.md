@@ -347,7 +347,10 @@ type ToolBudgetHealth = {
   refused the same way with `data.reason = "SECONDARY_WITHOUT_OWNER"`, because
   registering it again would leave it without an owner; it must become a primary
   folder first. `project.group.create` applies the same rule to its additional
-  folders but still merges standalone projects, which is the explicit merge path.
+  folders but still merges standalone projects, which is the explicit merge path;
+  an edit that upgrades a standalone project into a group likewise merges the
+  other standalone projects it selects, but still refuses another group's
+  additional root with `data.reason = "SECONDARY_WITHOUT_OWNER"`.
   Claiming a folder another project uses as an additional root returns
   `data.reason = "SECONDARY_WITHOUT_OWNER"` and `data.ownerName` while that
   folder owns data, and detaching that folder from the owner, or demoting it from

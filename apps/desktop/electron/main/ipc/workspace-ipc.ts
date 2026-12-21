@@ -473,7 +473,17 @@ export function registerWorkspaceIpc({
       properties: ["openDirectory", "multiSelections", "createDirectory"],
     });
     if (!result || result.canceled || !result.filePaths.length) return { folders: [], canceled: true };
-    const folders = await Promise.all(result.filePaths.map((path) => realpath(path)));
+    const folders = await Promise.all(
+      result.filePaths.map(async (path) => {
+        try {
+          return await realpath(path);
+        } catch {
+          // A path that vanished or cannot be resolved keeps its picked
+          // spelling, so one stale entry cannot drop every other folder.
+          return path;
+        }
+      }),
+    );
     return { folders: [...new Set(folders)], canceled: false };
   });
   handle(IPC.invoke.projectClone, async (input: { url?: string } = {}) => {

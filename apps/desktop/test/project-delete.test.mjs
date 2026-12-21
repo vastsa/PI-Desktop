@@ -408,3 +408,35 @@ test("delete conflicts distinguish ownership, shared membership and running work
   const failure = new Error("offline");
   assert.equal(localizeProjectDeleteError(failure, t), failure);
 });
+
+test("the project editor localizes every ownership reason and leaves other errors alone", async () => {
+  const { localizeProjectGroupError } = await import("../src/lib/project-group-errors.ts");
+  const t = (key, values) => (values ? `${key}/${values.name}` : key);
+  const message = (details) =>
+    localizeProjectGroupError({ code: "CONFLICT", details }, t).message;
+  // A folder that is still a standalone project keeps its chats.
+  assert.equal(
+    message({ reason: "INDEPENDENT_OWNER", ownerName: "Alpha" }),
+    "project.secondaryFolderIndependentOwner/Alpha",
+  );
+  // A folder another project uses as an additional root has no owner of its own.
+  assert.equal(
+    message({ reason: "SECONDARY_WITHOUT_OWNER", ownerName: "Alpha" }),
+    "project.secondaryFolderNeedsPrimaryOwner/Alpha",
+  );
+  // A folder another project still registers keeps its chats here.
+  assert.equal(
+    message({ reason: "SHARED_ROOT_IN_USE", ownerName: "Alpha" }),
+    "project.sharedRootStillOwnsChats/Alpha",
+  );
+  // A stored primary owner is the fallback when no reason picks the remedy.
+  assert.equal(message({ ownerName: "Alpha" }), "project.primaryFolderInUse/Alpha");
+  // Errors without an owner or without details are passed through unchanged.
+  for (const error of [
+    new Error("offline"),
+    { code: "CONFLICT", details: { reason: "SHARED_ROOT" } },
+    { code: "CONFLICT", details: {} },
+  ]) {
+    assert.equal(localizeProjectGroupError(error, t), error);
+  }
+});

@@ -76,8 +76,10 @@ impl Database {
     /// to fall back on, so registering it here would either move its chats into
     /// this project or make the folder a member of several groups with no owner
     /// at all. Both are refused; the folder has to become a primary folder
-    /// first. Creating or upgrading a group from several folders stays the
-    /// explicit merge path, where a standalone project's chats are meant to join.
+    /// first. Creating a group from several folders and upgrading a standalone
+    /// project into a group stay the explicit merge paths, where another
+    /// standalone project's chats are meant to join; a folder that is only
+    /// another group's additional root is still refused there.
     pub(super) fn ensure_added_roots_keep_their_owner(
         &self,
         current: &ProjectGroupRecord,
@@ -85,9 +87,11 @@ impl Database {
         ordered: &[String],
         primary: &str,
     ) -> Result<()> {
-        if current.legacy {
-            return Ok(());
-        }
+        // Upgrading a standalone project into a group is the explicit merge
+        // path, so it may absorb other standalone projects. It may still not
+        // make a folder another group uses as an additional root a member of a
+        // second group: that folder would belong to two groups with no owner.
+        let merging = current.legacy;
         let primary_key = project_path_key(primary);
         for path in ordered {
             let key = project_path_key(path);
@@ -100,6 +104,9 @@ impl Database {
                 continue;
             }
             if let Some(conflict) = self.folder_owner_conflict(groups, path)? {
+                if merging && conflict.reason == "INDEPENDENT_OWNER" {
+                    continue;
+                }
                 return Err(conflict.into());
             }
         }

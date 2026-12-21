@@ -325,7 +325,9 @@ export function ProjectEditDialog({
                           {borrowers.length > 0 ? (
                             <span className="project-edit-folder-membership">
                               {t("project.sharedSecondaryFolder", {
-                                names: new Intl.ListFormat(i18n.resolvedLanguage).format(borrowers.map(({ name }) => name)),
+                                names: new Intl.ListFormat(
+                                  i18n.resolvedLanguage || i18n.language,
+                                ).format(borrowers.map(({ name }) => name)),
                               })}
                             </span>
                           ) : null}

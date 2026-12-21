@@ -152,9 +152,10 @@ globalThis.projectEditProbe = async () => {
   await click("Save changes");
   await until(() => !document.querySelector("#project-edit-name"), "shared root saved");
   const final = (await api.listProjectGroups()).groups.find(({ id }) => id === "website");
-  const shared = final?.primaryPath === "/fixture/assets" && final.roots.some(
-    (root) => root.path === "/fixture/shared" && root.position > 0,
-  );
+  const shared = final?.primaryPath === "/fixture/assets" &&
+    final.roots.length === 3 &&
+    final.roots.some((root) => root.path === "/fixture/website") &&
+    final.roots.some((root) => root.path === "/fixture/shared" && root.position > 0);
   await openEditor("Website redesign");
   if (hasSecondaryFolderAccessHint() || !editorText().includes("Primary folder of Shared owner")) {
     throw new Error("Reopening should show membership without the access hint");

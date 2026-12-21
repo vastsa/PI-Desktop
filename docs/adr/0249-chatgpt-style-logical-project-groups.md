@@ -85,7 +85,9 @@ stored owner is refused in every other entry point:
 
 An empty folder owns nothing and can still be shared. Creating a group from
 several standalone projects, and upgrading a standalone project into a group,
-remain the explicit merge path and still absorb the selected project's chats.
+remain the explicit merge path and still absorb the selected project's chats;
+both still refuse a folder that is only another group's additional root
+(`SECONDARY_WITHOUT_OWNER`).
 
 Deleting the primary owner deletes its own chats, memory, and project record.
 The shared folder stays with every group that registers it and resolves its

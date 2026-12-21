@@ -647,8 +647,10 @@ journeys cover successful reads, saves and directory browsing.
   04-ux/08-component-spec.md (project editor).
 - **Acceptance**: C (project editing), D (workspace identity), F (persistence).
 - **Milestone**: M5
-- **Status**: Host RPC and archive model regressions, with the edit flow
-  exercised by the Electron project-edit probe.
+- **Status**: Host RPC and archive model regressions, with the editor's
+  membership labels, write-access hint and primary-folder conflict exercised by
+  the Electron project-edit probe; the ownership refusal copy mapping is
+  covered by the renderer unit tests instead of that probe.
 
 ## E2E-PROJECT-relocate-single-root-with-existing-sessions
 
