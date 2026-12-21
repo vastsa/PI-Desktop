@@ -1167,6 +1167,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Renaming A afterwards renames the chip in B, which names the conversation from
   its current title; the excerpt the model already read keeps the name recorded
   when the reference was made.
+- **Multi-root regression**: Create A before promoting another member folder
+  to primary, then create B under the new primary. Sending A’s link in B still
+  includes the excerpt. Detach A’s folder and send the link in a fresh chat
+  under B’s folder; the new request must contain no excerpt from A.
 - **Specs linked**: `04-ux/08-component-spec.md` §20B,
   `03-runtime/04-data-storage.md`, `03-runtime/02-agent-runtime.md`
 - **Acceptance criterion**: C — Conversation & stream

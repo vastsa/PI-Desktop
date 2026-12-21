@@ -7,7 +7,7 @@
  * what this conversation may not pull, and attaches a bounded excerpt that
  * travels with the message from then on.
  */
-import { parseSessionLinks, type MessageAttachment } from "@pi-desktop/shared";
+import { normalizeProjectPath, parseSessionLinks, type MessageAttachment, type ProjectGroupRecord } from "@pi-desktop/shared";
 import type { HostProcess } from "./host-process";
 import type { Logger } from "./logger";
 
@@ -67,9 +67,11 @@ export function formatSessionExcerpt(
   return [head, "", ...lines].join("\n");
 }
 
-/** The project a path belongs to, as the host compares it. */
-function canonicalProject(path: string | undefined): string {
-  return (path ?? "").replace(/[\\/]+$/, "");
+/** A change of primary folder leaves existing chats on their original roots (ADR 0249). */
+async function localProjectRoots(host: HostProcess, current: string): Promise<Set<string>> {
+  const { groups } = await host.call<{ groups: ProjectGroupRecord[] }>("project.groups.list", {});
+  const group = groups.find(item => !item.remote && item.roots.some(root => root.path === current));
+  return new Set(group?.roots.map(root => root.path));
 }
 
 /**
@@ -93,6 +95,9 @@ export async function resolveSessionReferences({
   const ids = parseSessionLinks(content).filter((id) => id !== sessionId);
   if (!ids.length) return [];
   const attachments: MessageAttachment[] = [];
+  const current = normalizeProjectPath(projectPath);
+  // Only consult the Host for differing local roots. Never reuse membership across prompts.
+  let roots: Promise<Set<string>> | undefined;
   for (const id of ids) {
     try {
       const result = await host.call<{ session?: ReferencedSession }>("session.get", {
@@ -108,7 +113,16 @@ export async function resolveSessionReferences({
         });
         continue;
       }
-      if (canonicalProject(referenced.projectPath) !== canonicalProject(projectPath)) {
+      const source = normalizeProjectPath(referenced.projectPath);
+      let sameProject = current === source;
+      if (
+        !sameProject && current && source &&
+        !current.startsWith("remote-project:") && !source.startsWith("remote-project:")
+      ) {
+        roots ??= localProjectRoots(host, current);
+        sameProject = (await roots).has(source);
+      }
+      if (!sameProject) {
         logger.app("session", "warn", "session reference outside this project was skipped", {
           sessionId,
           data: id,
