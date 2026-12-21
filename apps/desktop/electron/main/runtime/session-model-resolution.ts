@@ -1,5 +1,5 @@
 import { capabilitiesFromModelConfig, clampThinkingLevel, modelConfigWithBinding, optionalProviderHeaders } from "@pi-desktop/agent-runtime";
-import { ErrorCodes, imageGenerationBindings, isImageOnlyChatModel, OAUTH_AUTH_KIND, trustedExtensionAgentKeyFromProviderId, type SessionSummary, type SessionThinkingLevel, type AppSettings } from "@pi-desktop/shared";
+import { ErrorCodes, imageGenerationBindings, isImageOnlyChatModel, OAUTH_AUTH_KIND, resolveBindingLimits, trustedExtensionAgentKeyFromProviderId, type SessionSummary, type SessionThinkingLevel, type AppSettings } from "@pi-desktop/shared";
 import { catalogModelConfigFor } from "../models-dev-catalog";
 import type { SessionLaunchRuntimeDependencies } from "./session-launch";
 import type { RuntimeProvider } from "./provider-catalog";
@@ -107,8 +107,15 @@ export function createSessionModelResolver({ runtimeState, modelsDevCatalog, ven
     // row that would undo it (#2120). The subagent path and enrichProvider
     // already apply the binding; the main session was the one path that
     // dropped it. Without a stored binding the catalog answer stands.
-    const boundModelConfig = storedModel
-      ? modelConfigWithBinding(catalogModelConfig, storedModel)
+    // Resolve the binding's limits against the catalog first: a catalog-sourced
+    // window or output cap must follow the published record, otherwise the send
+    // path keeps a stale 8.2k seed that settings already displays as the
+    // published value.
+    const resolvedLimits = storedModel
+      ? resolveBindingLimits(catalogModelConfig, storedModel)
+      : undefined;
+    const boundModelConfig = resolvedLimits
+      ? modelConfigWithBinding(resolvedLimits.catalogConfig, resolvedLimits.binding)
       : catalogModelConfig;
     // The saved endpoint can serve a different window from the published model.
     // Follow its discovered value for catalog-owned bindings, like the inspector.

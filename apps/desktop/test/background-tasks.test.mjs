@@ -18,6 +18,10 @@ const toolSources = await readFile(
   new URL("../../../crates/host-core/src/tools/mod.rs", import.meta.url),
   "utf8",
 );
+const bashLaunch = await readFile(
+  new URL("../../../crates/host-core/src/tools/bash_launch.rs", import.meta.url),
+  "utf8",
+);
 const rpcSources = await readFile(
   new URL("../../../crates/host-core/src/rpc/mod.rs", import.meta.url),
   "utf8",
@@ -36,6 +40,10 @@ const bar = await readFile(
 );
 const controller = await readFile(
   new URL("../src/features/chat/background-tasks/useBackgroundTasks.ts", import.meta.url),
+  "utf8",
+);
+const liveSubagents = await readFile(
+  new URL("../src/features/chat/subagents/live-subagents-store.ts", import.meta.url),
   "utf8",
 );
 const api = await readFile(new URL("../src/lib/api.ts", import.meta.url), "utf8");
@@ -69,14 +77,15 @@ test("host-core accepts optional Bash background and initial-wait flags", () => 
   assert.ok(params, "ToolsExecuteParams must define the Host wire fields");
   assert.match(params, /#\[serde\(default\)\]\s+pub run_in_background: bool,/);
   assert.match(params, /#\[serde\(default\)\]\s+pub yield_after_initial_wait: bool,/);
+  assert.match(toolSources, /use bash_launch::tool_bash;/);
   assert.match(
-    toolSources,
+    bashLaunch,
     /if options\.run_in_background \{[\s\S]*?spawn_background_task_with_continuation/,
   );
 });
 
 test("a background Bash call returns a backgroundTaskId and never a blocking stdout payload", () => {
-  assert.match(toolSources, /"backgroundTaskId": started/);
+  assert.match(bashLaunch, /"backgroundTaskId": started/);
 });
 
 test("turn cancellation and timeout cannot reach a background task: it never registers a bash cancellation", () => {
@@ -215,4 +224,46 @@ test("deleting a session signals its tasks from the shared cleanup path only", (
     "both deletion paths reach the shared cleanup",
   );
   assert.doesNotMatch(rpcSources, /"session\.archive"/);
+});
+
+test("TaskDock stops subagents through the shared coordinator and uses labeled regions without tabs", () => {
+  assert.match(bar, /import \{ requestSubagentStop, useStops \} from "\.\.\/lib\/subagent-stops"/);
+  assert.doesNotMatch(bar, /api\.stopSubagents/);
+  assert.match(bar, /onStop=\{\(id\) => void requestSubagentStop\(sessionId, \[id\]\)\}/);
+  assert.match(bar, /const stoppingSubagentIds = useMemo/);
+  assert.match(bar, /tabbed=\{showTabs\}/);
+  assert.match(bar, /role=\{tabbed \? "tabpanel" : "region"\}/);
+});
+
+test("background output polling is serialized with request sequencing and recovers stale errors", () => {
+  assert.match(controller, /let inFlight = false;[\s\S]*?if \(inFlight\) \{\s*queued = true;/);
+  assert.match(controller, /const seq = \+\+requestSeq;/);
+  assert.match(controller, /seq < appliedSeq \|\| seq !== requestSeq/);
+  assert.match(controller, /current\.collapsed === collapsed \? current : \{\s*\.\.\.current, collapsed \}/);
+  assert.match(controller, /current === "load" \? null : current/);
+  assert.match(controller, /current === "stop" \|\| current === "remove" \? null : current/);
+  assert.match(controller, /current === "remove" \? null : current/);
+});
+
+test("a stop or remove failure clears when switching to another session", () => {
+  assert.match(
+    controller,
+    /useEffect\(\(\) => \{\s*setError\(\(current\) => \(current === "stop" \|\| current === "remove" \? null : current\)\);\s*\}, \[sessionId\]\);/,
+  );
+});
+
+test("passive live subagent surfaces load the initial snapshot once and ignore stale loads", () => {
+  assert.match(liveSubagents, /export function syncLiveBackgroundTasks\(\): void \{/);
+  assert.match(liveSubagents, /function scheduleLoadRetry\(sessionId: string\): void \{/);
+  assert.match(liveSubagents, /function scheduleBackgroundRetry\(\): void \{/);
+  assert.match(liveSubagents, /const LOAD_RETRY_LIMIT = 5;/);
+  assert.match(liveSubagents, /export function loadLiveSubagents\(sessionId: string, options: \{ force\?: boolean \} = \{\}\): void/);
+  assert.match(liveSubagents, /if \(!options\.force && loadedSessions\.has\(sessionId\)\) return;/);
+  assert.match(liveSubagents, /if \(loadsInFlight\.has\(sessionId\)\) return;/);
+  assert.match(liveSubagents, /if \(\(sessionEpochs\.get\(sessionId\) \?\? 0\) !== epoch\) return;/);
+  assert.match(
+    liveSubagents,
+    /export function useLiveSubagentsBootstrap\(sessionId:[\s\S]*?ensureLiveSubagentsSubscribed\(\);[\s\S]*?syncLiveBackgroundTasks\(\);[\s\S]*?loadLiveSubagents\(sessionId\);/,
+  );
+  assert.match(liveSubagents, /export function useLiveSubagentsPassive\(sessionId:[\s\S]*?ensureLiveSubagentsSubscribed\(\);/);
 });

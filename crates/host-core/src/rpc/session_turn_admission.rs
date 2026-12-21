@@ -63,6 +63,8 @@ pub(super) fn end_owned(st: &mut AppState, params: &Value) -> Result<Value, Json
     )
     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
     st.model_execution_turns.release_turn(turn_id);
+    st.session_context_writes
+        .retain(|_, write| write.turn != turn_id);
     let mut response = json!({ "ok": result.updated });
     if let Some(notification) = result.notification {
         response["notification"] = json!(notification);

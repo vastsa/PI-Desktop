@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 
 pub(crate) mod continuations;
 pub(crate) mod jobs;
+mod launch;
+use launch::resolve_runner_config;
+pub(crate) use launch::Launch;
 pub(crate) mod output;
 pub(crate) mod yielded;
 
@@ -223,9 +226,18 @@ impl BackgroundTaskRegistry {
     }
 
     pub fn summaries(&self) -> Vec<BackgroundTaskSummary> {
-        let mut list: Vec<BackgroundTaskSummary> = self
-            .tasks
-            .values()
+        let mut tasks: Vec<&BackgroundTask> = self.tasks.values().collect();
+        let registration = |id: &str| self.order.iter().position(|existing| existing == id);
+        // Newest starts first, regardless of state. Map iteration and UUIDs
+        // (generated independently of creation order) must not set the bar order;
+        // equal timestamps fall back to the later registry insertion.
+        tasks.sort_by(|a, b| {
+            b.started_at
+                .cmp(&a.started_at)
+                .then_with(|| registration(&b.id).cmp(&registration(&a.id)))
+        });
+        tasks
+            .into_iter()
             .map(|task| {
                 let (state, exit_code) = Self::snapshot(task);
                 BackgroundTaskSummary {
@@ -240,19 +252,7 @@ impl BackgroundTaskRegistry {
                     continuation: self.continuations.get(&task.id).map(|entry| entry.state),
                 }
             })
-            .collect();
-        // Running tasks first, then newest first, so the bar reads naturally.
-        list.sort_by(|a, b| {
-            let rank = |s: &BackgroundTaskSummary| {
-                if s.state == BackgroundTaskState::Running {
-                    0
-                } else {
-                    1
-                }
-            };
-            rank(a).cmp(&rank(b)).then_with(|| b.id.cmp(&a.id))
-        });
-        list
+            .collect()
     }
 }
 
@@ -272,7 +272,7 @@ pub(crate) async fn spawn_background_task_detached(
         command_shell_id,
         workspace,
         scratch,
-        None,
+        Launch::default(),
     )
     .await
 }
@@ -284,11 +284,11 @@ pub(crate) async fn spawn_background_task_with_continuation(
     command_shell_id: &str,
     workspace: &std::path::Path,
     scratch: Option<&std::path::Path>,
-    source_turn: Option<&str>,
+    launch: Launch<'_>,
 ) -> Result<String, (String, String)> {
     let on_changed: Arc<dyn Fn() + Send + Sync> = Arc::new(bump_change_counter);
     let config = resolve_runner_config(command_shell_id, command, workspace, scratch)?;
-    let runner = tools::spawn_tool_runner(&config).await?;
+    let runner = tools::spawn_bash_runner(config, command_shell_id, launch.capture).await?;
     let mut st = state.lock().await;
     // A task started for a session that no longer exists would belong to no
     // visible container and outlive the thing it was started from, so refuse it
@@ -335,7 +335,7 @@ pub(crate) async fn spawn_background_task_with_continuation(
         runner,
         on_changed,
     );
-    if let Some(turn_id) = source_turn {
+    if let Some(turn_id) = launch.source_turn {
         if continuations::can_auto_register(&st, session_id, turn_id) {
             st.background_tasks.continuations.insert(
                 task.id.clone(),
@@ -352,36 +352,6 @@ pub(crate) async fn spawn_background_task_with_continuation(
     // empty for exactly as long as the process was alive.
     bump_change_counter();
     Ok(task.id)
-}
-
-fn resolve_runner_config(
-    command_shell_id: &str,
-    command: &str,
-    workspace: &std::path::Path,
-    scratch: Option<&std::path::Path>,
-) -> Result<tools::ToolRunnerStartConfig, (String, String)> {
-    let resolved = tools::shell::resolve_shell(command_shell_id)
-        .map_err(|message| ("SHELL_NOT_FOUND".to_string(), message))?;
-    let invocation = tools::shell::build_invocation_for_platform(
-        tools::shell::current_platform(),
-        command_shell_id,
-        resolved.program,
-        command,
-    )
-    .map_err(|message| ("INVALID_ARGUMENT".to_string(), message))?;
-    Ok(tools::ToolRunnerStartConfig {
-        program: invocation.program,
-        args: invocation.args,
-        workspace: workspace.to_path_buf(),
-        scratch_dir: scratch.map(|path| {
-            tools::shell::format_scratch_dir_for_shell(
-                tools::shell::dialect_for_id(command_shell_id),
-                path,
-            )
-        }),
-        env_path: tools::shell::user_login_path().map(str::to_string),
-        extra_env: Vec::new(),
-    })
 }
 
 fn register_spawned_task(
@@ -600,6 +570,15 @@ async fn supervise(
         (Some(0), false, false) => BackgroundTaskState::Exited,
         _ => BackgroundTaskState::Failed,
     };
+    if let Some(capture) = runner.artifact_capture {
+        use crate::session_artifacts::Outcome;
+        let outcome = match state {
+            BackgroundTaskState::Exited => Outcome::Completed,
+            BackgroundTaskState::Stopped => Outcome::Stopped,
+            _ => Outcome::Failed,
+        };
+        capture.finish(Some(task.id.clone()), outcome).await;
+    }
     {
         let mut shared = task.shared.lock().await;
         let stdout_dropped = shared.push_stdout(&stdout_decoder.finish());
@@ -640,6 +619,9 @@ pub fn stop_all_running_sync(registry: &BackgroundTaskRegistry) {
 
 #[cfg(all(windows, test))]
 mod windows_tests;
+
+#[cfg(test)]
+mod ordering_tests;
 
 #[cfg(test)]
 mod tests {

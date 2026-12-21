@@ -2154,6 +2154,8 @@ Status: Automated (unit / component / Electron E2E):
 
 ## US-UI-73 Composer mode selector has stable width
 - Open the empty home and a docked thread in both English and zh-CN.
+- At 80%, 85%, 100%, 115%, 125% and 150% interface size, confirm the Agent
+  label and caret fit, including zh-CN at the two smallest sizes.
 - Open the Composer mode chip and switch between Agent/PTC/Plan/Goal several times.
 - Expect the chip to list the four builtins as checked menu items, to name only
   the committed mode, and to keep one fixed width sized for the longest built-in
@@ -2347,16 +2349,18 @@ Status: Automated (unit / component / Electron E2E):
 - **Milestone**: M5+
 - **Status**: Documented
 
-## E2E-193: Appearance card sets a global type scale
+## E2E-193: Appearance card sets the interface type scale
 
 - **Preconditions**: App running with a clean `~/.pi-desktop` profile and an
   open conversation that shows transcript text, the composer, and the sidebar.
 - **Steps**:
-  1) Open Settings → Appearance and confirm the Interface card shows a Font
-     size row below Font, with Grande selected and the slider at 100%.
-  2) Choose Venti. Confirm chat transcript, composer, settings labels,
-     sidebar session titles, and Lucide chrome icons all enlarge without a
-     reload, keeping their relative steps, and that the control shows 115%.
+  1) Open Settings → Appearance and confirm the Interface card shows an
+     Interface text size row below the font pickers, with Grande selected and
+     the slider at 100%.
+  2) Choose Venti. Confirm the composer, settings labels, sidebar session
+     titles, and Lucide chrome icons all enlarge without a reload, keeping
+     their relative steps, that the control shows 115%, and that the reply
+     body and the code inside it keep the size the reply axis owns.
   3) Drag the slider to 125%. Confirm Trenta becomes selected and
      every `--text-*` surface and icon grows further. Confirm the UI never
      shows a px field.
@@ -2373,8 +2377,10 @@ Status: Automated (unit / component / Electron E2E):
   Venti / Trenta
   plus a percentage slider 80%–150% in 2.5% steps. Selection persists as
   `AppSettings.fontScale` (absent means 1) and sets `--font-scale`, multiplying
-  every `--text-*` token and shared Lucide icon. Window Zoom In/Out/Reset remains
-  independent.
+  every interface `--text-*` token and shared Lucide icon. The reply surface
+  carries its own copy of the ramp, so the transcript is governed by the reply
+  axis alone (E2E-SETTINGS-three-typography-axes). Window Zoom In/Out/Reset
+  remains independent.
   Docked plugin work-panel views (the bundled Browser and Files pages) repeat
   that multiplier — times the window zoom — as their own page zoom instead of
   importing the app tokens, so they stay in proportion at every setting, and a
@@ -2388,8 +2394,61 @@ Status: Automated (unit / component / Electron E2E):
 - **Status**: Unit-covered (`packages/shared/src/font-size.test.ts`,
   `apps/desktop/test/settings-font-size.test.mjs`,
   `apps/desktop/test/plugin-view-scale.test.mjs`,
-  `apps/desktop/test/browser-guest-hole-scale.test.mjs`); full UI journey Draft
-  (run only in a capable environment when this surface changes)
+  `apps/desktop/test/browser-guest-hole-scale.test.mjs`); the separation from
+  the reply and code axes is measured in the production Desktop by
+  `node scripts/e2e-typography-axes.mjs`; the remaining steps (plugin pages,
+  window zoom) stay Draft (run only in a capable environment when this surface
+  changes)
+
+## E2E-SETTINGS-three-typography-axes: interface, reply, and code fonts are
+independent
+
+- **Preconditions**: Built Desktop (`pnpm build:js`) and a Host binary; an
+  isolated profile whose Appearance settings are at their defaults (system
+  stacks, 100%).
+- **Steps**:
+  1) Open a conversation whose AI reply contains a paragraph and a fenced code
+     block, then open Settings → Appearance.
+  2) Choose Trenta in Interface text size. Confirm interface labels grow to
+     125% while the reply paragraph, the code block inside it, and the prompt
+     bubble keep the 100% they started at — the reply scale has never been
+     set on this profile.
+  3) Choose Venti in Reply text size. Confirm the reply paragraph, the code
+     block inside it, and the prompt bubble grow to 115%, while interface
+     labels keep 125%.
+  4) Choose Grande in Reply text size. Confirm the reply surface returns to
+     100% while the interface keeps 125%.
+  5) Pick an installed family in Font, another in Reply font, and a third in
+     Code font. Confirm the interface labels use the first, the reply
+     paragraph and the prompt bubble the second, and the fenced code the
+     third, each pick leaving the other two surfaces unchanged.
+  6) Quit and relaunch on the same profile: Interface text size is still
+     Trenta, and the reply paragraph, the code block inside it, and the prompt
+     bubble still render at 100% — the stored interface scale does not drag the
+     reply with it on the next launch.
+  7) On a second profile whose Host data was seeded with only the pre-split
+     `fontScale` (125%) and no `typographyAxesVersion`, open the conversation:
+     the reply surface renders at 125% (the legacy pin). Choose Venti in
+     Interface text size: interface labels shrink to 115% while the reply keeps
+     its 125% pin; choose Grande in Reply text size: the reply returns to 100%.
+- **Expected**: Three independent axes. `AppSettings.fontFamily`,
+  `replyFontFamily`, and `codeFontFamily` drive `--font-sans`, `--font-reply`,
+  and `--font-mono`; `fontScale` drives the interface ramp and `fontScaleReply`
+  the reply ramp, which the reply scope re-declares in `styles/tokens.css`
+  because a custom property substitutes its `var()` references on the element
+  that declares it. Code inside a reply follows the reply size, an absent
+  `fontScaleReply` means 1 so the interface scale never moves the transcript;
+  every write from this build records `typographyAxesVersion` (2) and an
+  explicit reply scale, so only a document without that marker is legacy and
+  reads with its reply scale pinned to its stored interface scale once. No
+  reload, no protocol or schema change.
+- **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/07-ui-design-system.md`,
+  ADR 0180, D343
+- **Acceptance**: A (core shell), B (settings), H (localization)
+- **Milestone**: M5+
+- **Status**: E2E-covered in the production Desktop by
+  `node scripts/e2e-typography-axes.mjs` (`test:e2e:typography-axes`); the
+  source contracts live in `apps/desktop/test/settings-font-size.test.mjs`.
 
 ## E2E-128: Revealed work panel with no resource offers available views
 
@@ -3018,9 +3077,12 @@ PowerShell-launched fixture; activation must not restore the native outline.
   changes commit immediately and expose localized width semantics. The saved
   width survives relaunch and is restored after sidebar collapse; collapse does
   not convert the preferred width into the icon-rail width. MainChat never
-  falls below 450px, and the composer toolbar keeps its left and right groups
-  on one row without squeezed buttons. Mode/permission labels remain
-  single-line and ellipsized; no toolbar text is vertically split or overlapped.
+  falls below 450px. Core composer controls stay on one row. At 402, 450,
+  451, 500, 560, 561 and 641px stack widths, check EN and zh-CN with enlarged
+  text, voice, a long model name, Fast, a transform and a plan revision.
+  Labels remain single-line; the Fast mark fits inside the model button.
+  Additional plugin controls can reflow. Hit-test every action and check
+  that no two buttons intersect. Folder-drop actions remain whole buttons.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/07-ui-design-system.md`,
   `04-ux/08-component-spec.md`, `04-ux/09-interaction-patterns.md`,
   ADR 0141, ADR 0238, ADR 0290, D280, D408, D459

@@ -91,6 +91,8 @@ pub struct PluginSummary {
     pub settings: Vec<PluginSettingDefinition>,
     #[serde(skip)]
     pub(crate) context_strategy_ids: Vec<String>,
+    #[serde(skip)]
+    pub(crate) provides_session_context: bool,
     /// `manifest.i18n`, held in memory only.
     ///
     /// Display metadata that the host resolves before a row leaves the

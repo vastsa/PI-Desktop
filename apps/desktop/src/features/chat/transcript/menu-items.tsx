@@ -17,8 +17,6 @@ import {
   IconArrowDown,
   IconArrowUp,
   IconBranch,
-  IconChevronLeft,
-  IconChevronRight,
   IconCopy,
   IconPencil,
   IconReview,
@@ -37,8 +35,7 @@ export type MenuItemActions = {
  * A human turn: read it, or change it.
  *
  * Delete is separated from Edit rather than placed beside it: it is the only
- * item that destroys durable history, and Edit's undo is a revision the user can
- * walk back to.
+ * item that destroys durable history.
  */
 export function userMessageMenuItems({
   t,
@@ -46,11 +43,9 @@ export function userMessageMenuItems({
   selectTarget,
   editable,
   running,
-  revision,
   actions,
   onEdit,
   onDelete,
-  onActivateRevision,
 }: {
   t: TFunction;
   text: string;
@@ -58,12 +53,9 @@ export function userMessageMenuItems({
   /** Session-relayed turns are not human input, so they cannot be edited. */
   editable: boolean;
   running: boolean;
-  /** Present only while a regenerate left more than one version behind. */
-  revision: { count: number; active: number } | null;
   actions: MenuItemActions;
   onEdit: () => void;
   onDelete: () => void;
-  onActivateRevision: (index: number) => void;
 }): ContextMenuItem[] {
   const items: ContextMenuItem[] = [];
   if (text.trim()) {
@@ -88,24 +80,6 @@ export function userMessageMenuItems({
       disabled: running,
       separatorBefore: items.length > 0,
       onSelect: onEdit,
-    });
-  }
-  if (revision) {
-    items.push({
-      id: "revision-previous",
-      label: t("chat.revisionPrev"),
-      icon: previousIcon(),
-      disabled: running || revision.active <= 1,
-      separatorBefore: items.length > 0,
-      onSelect: () => onActivateRevision(Math.max(1, revision.active - 1)),
-    });
-    items.push({
-      id: "revision-next",
-      label: t("chat.revisionNext"),
-      icon: nextIcon(),
-      disabled: running || revision.active >= revision.count,
-      onSelect: () =>
-        onActivateRevision(Math.min(revision.count, revision.active + 1)),
     });
   }
   if (editable) {
@@ -280,14 +254,6 @@ function pencilIcon() {
 
 function trashIcon() {
   return <IconTrash size={14} />;
-}
-
-function previousIcon() {
-  return <IconChevronLeft size={14} />;
-}
-
-function nextIcon() {
-  return <IconChevronRight size={14} />;
 }
 
 function regenerateIcon() {

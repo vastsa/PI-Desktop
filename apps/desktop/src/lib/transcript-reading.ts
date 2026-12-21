@@ -185,10 +185,6 @@ export function transcriptWasRewritten(previous: UiMessage[], next: UiMessage[])
   const current = new Map(next.map((message) => [message.id, message]));
   return previous.some((message) => {
     const replacement = current.get(message.id);
-    return (
-      !replacement ||
-      replacement.content !== message.content ||
-      replacement.activeRevision !== message.activeRevision
-    );
+    return !replacement || replacement.content !== message.content;
   });
 }

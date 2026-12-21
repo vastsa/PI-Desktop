@@ -24,6 +24,7 @@
 
   const state = {
     me: null,
+    passwordLogin: false,
     route: { view: "home", archived: false },
     online: true,
     drafts: new Map(),
@@ -135,6 +136,21 @@
     for (const button of app.querySelectorAll("[data-mutation]")) button.disabled = lost || approving.has(button.dataset.approval);
     state.syncComposer?.();
   }
+  // Safari's keyboard does not resize any layout viewport: the layout viewport
+  // keeps the whole page while the visual viewport shrinks and the page scrolls.
+  // A plain dvh or sticky bottom would therefore leave a blank strip below the
+  // composer and the New conversation capsule, so the visible height drives the
+  // page's min-height, the dock and the fixed bottom layers instead.
+  function syncViewportInsets() {
+    const viewport = window.visualViewport;
+    const visible = viewport?.height ?? window.innerHeight;
+    const root = document.documentElement.style;
+    root.setProperty("--viewport-h", `${Math.round(visible)}px`);
+    root.setProperty("--keyboard-inset", `${Math.max(0, Math.round(window.innerHeight - visible))}px`);
+  }
+  window.addEventListener("resize", syncViewportInsets);
+  window.visualViewport?.addEventListener("resize", syncViewportInsets);
+  syncViewportInsets();
   const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, "");
 
   async function copyWithFeedback(text, button) {
@@ -185,6 +201,7 @@
   }
 
   async function api(method, path, body, key) {
+    const deviceId = state.me?.access.deviceId;
     const headers = { Accept: "application/json" };
     const multipart = body instanceof FormData;
     if (method === "POST") {
@@ -198,6 +215,9 @@
     } catch {
       throw new ApiError(0, "NETWORK");
     }
+    if (path === "/v1/me" && (response.ok || response.status === 401)) {
+      state.passwordLogin = response.headers.get("X-PI-WebUI-Auth") === "password";
+    }
     let data = null;
     try {
       data = await response.json();
@@ -206,11 +226,7 @@
     }
     if (!response.ok) {
       const code = data?.code || "FAILED";
-      if (response.status === 401 && path.startsWith("/v1/") && state.me) {
-        state.me = null;
-        closeEvents();
-        showPair();
-      }
+      if (response.status === 401 && path.startsWith("/v1/") && state.me && state.me.access.deviceId === deviceId) showPair();
       throw new ApiError(response.status, code);
     }
     return data;
@@ -337,7 +353,14 @@
         if (state.events === source) fail(error);
       }
     });
-    source.addEventListener("error", () => setOffline(true));
+    source.addEventListener("revoked", () => {
+      if (state.events === source && state.passwordLogin) showPair();
+    });
+    source.addEventListener("error", () => {
+      if (state.events !== source) return;
+      setOffline(true);
+      if (state.passwordLogin && source.readyState === EventSource.CLOSED) void api("GET", "/v1/me").catch(fail);
+    });
     source.addEventListener("change", (event) => {
       let data = {};
       try {
@@ -1146,40 +1169,64 @@
   }
 
   function showPair(message, prefill = "") {
+    state.me = null;
+    state.renderToken++;
+    if (state.passwordLogin) {
+      state.drafts.clear();
+      state.pending.clear();
+      state.projects.clear();
+      state.catalog = null;
+      state.composeProject = null;
+      state.query = { home: "", sessions: "", project: null };
+      handoff = null;
+      closeSheet(false);
+      document.getElementById("sheet-actions").replaceChildren();
+      document.getElementById("sheet-title").textContent = "";
+    }
     rail.disable();
     attachmentDraft.clear();
     modelPicker.dismiss();
     closeEvents();
     setOffline(false);
-    const code = el("input", {
+    const password = state.passwordLogin;
+    if (password && location.protocol !== "https:") {
+      show("pair", el("p", { class: "pair", role: "alert", text: t("httpsRequired") }));
+      return;
+    }
+    const credential = el("input", password ? {
+      id: "web-password", type: "password", autocomplete: "current-password", required: true,
+      maxlength: "256", "aria-describedby": "pair-status",
+    } : {
       id: "pair-code", class: "code", inputmode: "numeric", autocomplete: "one-time-code",
       maxlength: "32", required: true, value: prefill, placeholder: "000000", "aria-describedby": "pair-status",
     });
     const label = el("input", { id: "pair-label", maxlength: "60", autocomplete: "off", value: /iPhone|iPad|Android/.exec(navigator.userAgent)?.[0] || "Browser" });
     const status = el("p", { id: "pair-status", class: "pair-status", role: "status", text: message || "" });
-    const submit = el("button", { type: "submit", class: "primary", text: t("pairSubmit") });
+    const submit = el("button", { type: "submit", class: "primary", text: t(password ? "signIn" : "pairSubmit") });
     const form = el("form", { class: "pair" }, [
       icon("pair", "lg"),
-      el("h1", { text: t("pairTitle") }),
-      el("p", { class: "pair-hint", text: t("pairHint") }),
-      el("label", { for: "pair-code", text: t("codeLabel") }), code,
+      el("h1", { text: t(password ? "loginTitle" : "pairTitle") }),
+      el("p", { class: "pair-hint", text: t(password ? "loginHint" : "pairHint") }),
+      el("label", { for: credential.id, text: t(password ? "passwordLabel" : "codeLabel") }), credential,
       el("label", { for: "pair-label", text: t("deviceLabel") }), label,
       submit, status,
     ]);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (submit.disabled) return;
-      const value = code.value.normalize("NFKC").replace(/[\s-]+/g, "");
-      if (!/^[0-9]{6}$/.test(value)) {
+      const value = password ? credential.value : credential.value.normalize("NFKC").replace(/[\s-]+/g, "");
+      if (!password && !/^[0-9]{6}$/.test(value)) {
         status.textContent = t("pairFormat");
-        code.focus();
+        credential.focus();
         return;
       }
-      code.value = value;
+      credential.value = password ? "" : value;
       submit.disabled = true;
       status.textContent = t("pairConnecting");
       try {
-        const result = await api("POST", "/pair", { code: value, label: label.value.trim() });
+        const result = await api("POST", password ? "/login" : "/pair", {
+          [password ? "password" : "code"]: value, label: label.value.trim(),
+        });
         if (result?.state !== "paired") {
           status.textContent = t("pairRestart");
           submit.disabled = false;
@@ -1193,8 +1240,8 @@
       }
     });
     show("pair", form);
-    if (prefill) submit.focus();
-    else code.focus();
+    if (prefill && !password) submit.focus();
+    else credential.focus();
   }
 
   async function signOut() {
@@ -1217,7 +1264,7 @@
       state.me = await api("GET", "/v1/me");
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "FAILED";
-      const message = code === "UNAUTHORIZED" ? justPaired ? t("pairCookieBlocked") : "" : errorText(code);
+      const message = code === "UNAUTHORIZED" ? justPaired ? t(state.passwordLogin ? "loginCookieBlocked" : "pairCookieBlocked") : "" : errorText(code);
       showPair(message, prefill);
       return;
     }

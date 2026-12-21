@@ -115,6 +115,13 @@ the page underneath keeps its state.
   settings-search hits are available in every build, and both the row and page
   title carry `settings.configSync.experimental`. Developer mode does not gate
   it; sync behavior itself is unchanged.
+- **Skills** lists remote project documents in a read-only section under the
+  selected project name and remote directory. Loading and retry are independent
+  of the local global list. An unsupported Host prompts an upgrade, not an
+  empty directory. No project file editing, importing, moving, deleting,
+  enable switch or local reveal is offered for this section; a listed remote
+  document is always active.
+
 - **Remote Hosts / 远程主机** is an Experimental destination in all builds,
   independent of developer mode. The rail, page and search hits remain available.
   The row and title carry `settings.remoteHosts.experimental`. After pairing,
@@ -168,25 +175,46 @@ D684.
     and English name for search and sort. Selection updates `settings.language`.
     Adding a locale is a catalog plus a registry row; the picker does not
     hard-code the option list.
-  - **Font**: a searchable picker row (trigger shows the current family rendered
-    in that face) offering the System default and installed system families
-    enumerated by Electron main; the app ships no fonts of its own (ADR 0298),
-    so there is no bundled group and no license badge, and a stack saved while
-    a removed family existed still appears under Saved; selection
-    persists as `AppSettings.fontFamily` and applies to the global UI stack
-    (`--font-sans`) without a reload; System default clears the override;
-    every stack ends in the system-only CJK fallback tier (`PingFang SC`,
-    `Hiragino Sans GB`, `Microsoft YaHei`, `sans-serif`);
-    long system lists are windowed so only the visible slice is in the DOM
-    (bounded font loading) and opening the picker never blocks input
-  - **Font size**: Starbucks-style cup presets (Tall / Grande / Venti /
-    Trenta) plus a
-    percentage slider (80%–150%). Cup labels stay on one line. Selection persists as
-    `AppSettings.fontScale` (`1` = product ramp; absent means 1). The
-    renderer sets `--font-scale` on the root so every `--text-*` step and
-    shared Lucide icon scales in proportion without a reload. Window Zoom
-    In/Out/Reset stays independent. The UI never asks for a px value
-    (D343 / ADR 0180)
+  - **Font**: three searchable picker rows — **Font** (interface),
+    **Reply font** (AI replies and prompt bubbles), and **Code font** (code
+    blocks, paths, diffs, terminal). Each trigger shows the current family
+    rendered in that face and offers the System default plus the installed
+    system families enumerated by Electron main; the app ships no fonts of its
+    own (ADR 0298), so there is no bundled group and no license badge, and a
+    stack saved while a removed family existed still appears under Saved.
+    Selection persists as `AppSettings.fontFamily`, `replyFontFamily`, or
+    `codeFontFamily` and overrides `--font-sans`, `--font-reply`, or
+    `--font-mono` without a reload; System default clears the override. Each
+    picker reaches only its own surface: an interface font never restyles the
+    transcript, and a reply font never moves a button. Interface and reply
+    stacks end in the system-only CJK fallback tier (`PingFang SC`,
+    `Hiragino Sans GB`, `Microsoft YaHei`, `sans-serif`); the code stack ends in
+    the platform monospace tier so a missing glyph stays narrow. Long system
+    lists are windowed so only the visible slice is in the DOM (bounded font
+    loading) and opening the picker never blocks input
+  - **Font size**: two rows sharing one control — **Interface text size** and
+    **Reply text size** — each with Starbucks-style cup presets (Tall / Grande
+    / Venti / Trenta) plus a percentage slider (80%–150%). Cup labels stay on
+    one line. Interface selection persists as `AppSettings.fontScale` (`1` =
+    product ramp; absent means 1) and the renderer sets `--font-scale` on the
+    root so every interface `--text-*` step and shared Lucide icon scales in
+    proportion without a reload. Reply selection persists as
+    `AppSettings.fontScaleReply` (`--font-scale-reply`) and reaches only the
+    reply surface — assistant prose, the prompt bubble, and the code inside
+    them; absent means 1 (Grande), so the interface slider never resizes the
+    transcript. Every write from this build records `typographyAxesVersion` (2)
+    and an explicit reply scale; portable config sync carries
+    `replyFontFamily`, `fontScaleReply`, and the marker with the interface
+    typography fields. Only a document without the marker that stored just
+    `fontScale` (or the retired px field) predates the split: it reads with
+    its reply scale pinned to that value once, keeping the transcript size it
+    already showed, so a restored backup or partial Host write from this build
+    is never mistaken for legacy data. The reply scope re-declares the
+    `--text-*` ramp in `styles/tokens.css`, because a custom property
+    substitutes its `var()` references on the element that declares it, so
+    rebinding `--font-scale` on a descendant would not re-resolve the ramp.
+    Window Zoom In/Out/Reset stays independent. The UI never asks for a px
+    value (D343 / ADR 0180)
   - **Translucent window** (macOS only): one switch for the native window
     surface (ADR 0332). On — and absent — keeps the shipped `sidebar` vibrancy
     material behind a transparent backing; off paints the opaque surface that

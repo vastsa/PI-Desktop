@@ -224,6 +224,11 @@
   border-top: 1px solid var(--ds-border-subtle);
 }
 
+.lan-public-form {
+  display: grid;
+  gap: 12px;
+}
+
 .lan-pair-content {
   display: grid;
   align-items: start;

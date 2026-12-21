@@ -17,6 +17,16 @@ function isSubagentDeliveryItem(value: unknown): value is SubagentDeliveryItem {
   );
 }
 
+/** Sidecar-wide dispatch guard: every agent.* RPC is offered to the scheduler handler first. */
+export async function dispatchSubagentSchedulerRpc<T extends ScheduledDelegation>(
+  method: string,
+  params: Record<string, unknown>,
+  scheduler: SubagentScheduler<T>,
+): Promise<{ handled: true; result: unknown } | { handled: false }> {
+  if (!method.startsWith("agent.")) return { handled: false };
+  return handleSubagentSchedulerRpc(method, params, scheduler);
+}
+
 /** Handles process-level `SubagentScheduler` RPC methods for the agent sidecar. */
 export async function handleSubagentSchedulerRpc<T extends ScheduledDelegation>(
   method: string,
@@ -47,9 +57,8 @@ export async function handleSubagentSchedulerRpc<T extends ScheduledDelegation>(
         handled: true,
         result: {
           subagents: scheduler.listSummaries(sessionId),
-          pendingDeliveryCount: scheduler
-            .listPendingDeliveries(sessionId)
-            .reduce((sum, entry) => sum + entry.ids.length, 0),
+          pendingDeliveryCount: scheduler.outstandingDeliveryCount(sessionId),
+          hasActiveOrPending: scheduler.hasActiveOrPending(sessionId),
         },
       };
     }
@@ -71,6 +80,26 @@ export async function handleSubagentSchedulerRpc<T extends ScheduledDelegation>(
         : [];
       scheduler.requeueDeliveries(sessionId, items);
       return { handled: true, result: { ok: true } };
+    }
+    case "agent.ackSubagentDeliveries": {
+      const sessionId = String(params.sessionId ?? "");
+      const rawIds = params.ids;
+      if (
+        rawIds !== undefined &&
+        (!Array.isArray(rawIds) ||
+          rawIds.length === 0 ||
+          rawIds.length > 100 ||
+          rawIds.some((id: unknown) => typeof id !== "string" || !id.trim()))
+      ) {
+        throw new Error("Invalid delegation IDs");
+      }
+      return {
+        handled: true,
+        result: {
+          ok: true,
+          acknowledged: scheduler.ackDeliveries(sessionId, rawIds as string[] | undefined),
+        },
+      };
     }
     case "agent.suppressSubagentDeliveries": {
       const sessionId = String(params.sessionId ?? "");

@@ -42,6 +42,30 @@ fn latest_checkpoint(
     Ok(None)
 }
 
+fn open_page(path: &Path, layout: &TranscriptLayout) -> Result<PageRead> {
+    let reader = File::open(path)?;
+    check_generation(&reader, path, layout)?;
+    Ok(PageRead {
+        reader,
+        bytes_read: 0,
+    })
+}
+
+pub(crate) fn active_window(data_dir: &Path, session_id: &str) -> Result<String> {
+    layout::with_layout_recovery(data_dir, session_id, |layout| {
+        if layout.compaction_offsets.is_empty() {
+            return Ok(String::new());
+        }
+        let path = transcript_path(data_dir, session_id)?;
+        let mut read = open_page(&path, layout)?;
+        Ok(
+            latest_checkpoint(&mut read, layout, layout.canonical_positions())?
+                .map(|(checkpoint, _)| checkpoint.id)
+                .unwrap_or_default(),
+        )
+    })
+}
+
 pub(crate) fn read_context(
     data_dir: &Path,
     session_id: &str,
@@ -70,12 +94,7 @@ pub(crate) fn read_context(
                 read_bytes: 0,
             });
         }
-        let reader = File::open(&path)?;
-        check_generation(&reader, &path, layout)?;
-        let mut read = PageRead {
-            reader,
-            bytes_read: 0,
-        };
+        let mut read = open_page(&path, layout)?;
         let ordered = layout.canonical_positions();
         let mut checkpoint = if expected_generation.is_none() {
             latest_checkpoint(&mut read, layout, ordered)?

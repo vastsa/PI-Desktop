@@ -18,6 +18,7 @@ import {
   RacpInitializeResultSchema,
   RacpSessionSnapshotSchema,
   RacpSessionModeSchema,
+  isWorkspaceSkillList, isWorkspaceSkillRead,
   WorkspaceFilesRequestSchema,
   WorkspacePluginFilesRequestSchema,
   WorkspacePluginFilesResultSchema,
@@ -380,6 +381,13 @@ describe("versions and errors", () => {
 
 describe("SSH repository instruction file contract", () => {
   it("accepts the additive operation and preserves existing file operations", () => {
+    const list = { path: "/repo", operation: "skills.list" };
+    const read = { ...list, operation: "skills.read", id: "check-1" };
+    for (const valid of [list, read]) expect(Value.Check(WorkspaceFilesRequestSchema, valid)).toBe(true);
+    for (const invalid of [{ ...list, path: "/repo/../other" }, { ...list, id: read.id }, { ...read, ref: "other" }, { ...read, mimeType: "text/plain" },
+      ...[undefined, "", "../etc", "-bad", "UPPER", "x".repeat(65)].map(id => ({ ...read, id }))]) {
+      expect(Value.Check(WorkspaceFilesRequestSchema, invalid)).toBe(false);
+    }
     for (const operation of ["instructions", "list", "read", "index", "resolve", "image", "diff"]) {
       expect(Value.Check(WorkspaceFilesRequestSchema, { path: "/repo", operation })).toBe(true);
     }
@@ -402,4 +410,20 @@ it("keeps the plugin file contract closed and requires real preview metadata", (
   expect(Value.Check(WorkspacePluginFilesResultSchema, { kind: "text", content: "ok", size: 2, mtimeMs: 123 })).toBe(true);
   expect(Value.Check(WorkspacePluginFilesResultSchema, { kind: "text", size: 2, mtimeMs: 123 })).toBe(false);
   expect(Value.Check(WorkspacePluginFilesResultSchema, { kind: "image", dataUrl: "https://untrusted/image", size: 2, mtimeMs: 123 })).toBe(false);
+});
+
+it("bounds workspace Skill responses and rejects unknown fields, unsafe paths and partial reads", () => {
+  const skill = { id: "review", name: "Review", path: ".agents/skills/review/SKILL.md", sizeBytes: 5 };
+  expect(isWorkspaceSkillList({ skills: [skill] })).toBe(true);
+  expect(isWorkspaceSkillRead({ skill: { ...skill, path: ".agents/skills/review.md" }, body: "" })).toBe(true);
+  expect(isWorkspaceSkillRead({ skill: null, body: null })).toBe(true);
+  expect(isWorkspaceSkillRead({ skill: null, body: "" })).toBe(false);
+  expect(isWorkspaceSkillRead({ skill, body: null })).toBe(false);
+  expect(isWorkspaceSkillRead({ skill, body: "😀".repeat(32769) })).toBe(false);
+  expect(isWorkspaceSkillList({ skills: [skill, skill] })).toBe(false);
+  expect(isWorkspaceSkillList({ skills: Array.from({ length: 257 }, (_, i) => ({ ...skill, id: `id-${i}`, path: `.agents/skills/${i}.md` })) })).toBe(false);
+  for (const patch of [{ name: "  " }, { body: "hidden" }, { sizeBytes: 131073 }, { sizeBytes: -1 }, { description: null }, { id: "../review" },
+    ...["/tmp/file.md", `.agents/skills/${"界".repeat(1400)}.md`, ".agents/skills/a\u0085.md", ".agents/skills/../SKILL.md", ".agents/skills/a/b.md", ".agents/skills/a\\b.md"].map(path => ({ path }))]) {
+    expect(isWorkspaceSkillList({ skills: [{ ...skill, ...patch }] })).toBe(false);
+  }
 });

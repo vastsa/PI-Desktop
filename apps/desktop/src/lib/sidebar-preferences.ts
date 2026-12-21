@@ -1,20 +1,8 @@
 import type { ProjectWorkspace, SessionSort } from "@pi-desktop/shared";
+import { normalizeProjectPath } from "../../shared/project-path.ts";
+export { normalizeProjectPath };
 export type { SessionSort } from "@pi-desktop/shared";
 export { sortSessions, sessionIsPinned, sessionIsArchived } from "@pi-desktop/shared";
-
-/** Local copy keeps this pure module runnable in Node's TS test loader. */
-export function normalizeProjectPath(projectPath?: string | null): string | null {
-  const value = projectPath?.trim();
-  if (!value) return null;
-  let normalized = value.replace(/\\/g, "/");
-  // Strip the Windows extended-length prefix (`//?/C:/...` → `C:/...`)
-  if (/^\/\/\?\/[A-Za-z]:\//.test(normalized)) {
-    normalized = normalized.slice(4);
-  }
-  // Remove trailing slashes but keep the one after a drive letter (e.g. `C:/`)
-  normalized = normalized.replace(/(?<![A-Za-z]:)\/+$/, "");
-  return normalized || "/";
-}
 
 export type ProjectSort = "recent" | "created" | "oldest" | "name" | "manual";
 export type SessionMeta = {
@@ -145,7 +133,13 @@ function cleanProjectMeta(value: unknown): Record<string, ProjectMeta> {
     if (archived !== undefined) item.archived = archived;
     if (collapsed !== undefined) item.collapsed = collapsed;
     if (order !== undefined) item.order = order;
-    if (Object.keys(item).length) output[path] = item;
+    if (!Object.keys(item).length) continue;
+    const previous = output[path];
+    if (previous && path.startsWith("//")) {
+      output[path] = rawPath === path ? { ...previous, ...item } : { ...item, ...previous };
+    } else {
+      output[path] = item;
+    }
   }
   return output;
 }

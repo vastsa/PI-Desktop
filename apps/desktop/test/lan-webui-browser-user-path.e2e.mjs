@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, request } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -12,6 +14,8 @@ import { createLanServer, desktop } from "./helpers/lan-webui-fixture.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const resources = join(here, "../resources/lan-webui");
+const certificates = join(here, "../../../scripts/e2e/fixtures/certificates");
+const { makeVerifier } = await import("../electron/main/lan-webui/public-auth.ts");
 
 async function assets() {
   const read = (name) => readFile(join(resources, name), "utf8");
@@ -276,7 +280,25 @@ const journey = String.raw`(async () => {
   return JSON.stringify(result);
 })()`;
 
-async function runPhone(t, script, { scan = false, blockCookie = false, prepare, width = 390, height = 844 } = {}) {
+async function reverseProxy(t, origin, cert) {
+  const proxy = cert ? createHttpsServer({ cert, key: await readFile(join(certificates, "localhost-key.pem")) }) : createServer();
+  proxy.on("request", (incoming, outgoing) => {
+    const headers = cert ? { ...incoming.headers, "x-forwarded-proto": "https" } : { ...incoming.headers, host: new URL(origin).host };
+    const upstream = request(origin, { path: incoming.url, method: incoming.method, headers }, (response) => {
+      outgoing.writeHead(response.statusCode, response.headers);
+      response.pipe(outgoing);
+    });
+    upstream.on("error", (error) => outgoing.destroy(error));
+    outgoing.on("close", () => upstream.destroy());
+    incoming.pipe(upstream);
+  });
+  proxy.listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  t.after(() => new Promise((resolve) => proxy.close(resolve)));
+  return `${cert ? "https://localhost" : "http://127.0.0.1"}:${proxy.address().port}`;
+}
+
+async function runPhone(t, script, { scan = false, blockCookie = false, proxy = false, password, prepare, width = 390, height = 844 } = {}) {
   const { electronBinary } = resolveElectronBinary();
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-ui-"));
   const fake = desktop({ dataDir: temp });
@@ -284,17 +306,19 @@ async function runPhone(t, script, { scan = false, blockCookie = false, prepare,
   const server = createLanServer({
     handler: fake.workspace,
     assets: await assets(),
+    publicVerifier: password ? await makeVerifier(password) : undefined,
   });
   const { port } = await server.start("127.0.0.1", 0);
-  server.issueCode();
-  const code = server.code().value;
+  const code = password ? "" : server.issueCode().value;
   const origin = `http://127.0.0.1:${port}`;
-  const entry = `${origin}/${scan ? `#pair=${code}` : ""}`;
   t.after(async () => {
     await server.stop();
     fake.workspace.dispose();
     await rm(temp, { recursive: true, force: true });
   });
+  const cert = password ? await readFile(join(certificates, "localhost-cert.pem"), "utf8") : null;
+  const pageOrigin = proxy || cert ? await reverseProxy(t, origin, cert) : origin;
+  const entry = `${pageOrigin}/${scan ? `#pair=${code}` : ""}`;
   await writeFile(join(temp, "main.cjs"), `
 const { app, BrowserWindow } = require("electron");
 const path = require("node:path");
@@ -302,6 +326,14 @@ app.setPath("userData", path.join(__dirname, "profile"));
 app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: false, width: ${width}, height: ${height}, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
   try {
+    const pin = ${JSON.stringify(cert)};
+    if (pin) {
+      const { X509Certificate } = require("node:crypto");
+      const trusted = new X509Certificate(pin);
+      window.webContents.session.setCertificateVerifyProc(({ hostname, certificate }, reply) => {
+        reply(hostname === "localhost" && new X509Certificate(certificate.data).raw.equals(trusted.raw) ? 0 : -3);
+      });
+    }
     if (${blockCookie}) {
       window.webContents.session.webRequest.onHeadersReceived({ urls: [${JSON.stringify(`${origin}/pair`)}] }, (details, reply) => {
         const responseHeaders = Object.fromEntries(Object.entries(details.responseHeaders ?? {}).filter(([key]) => key.toLowerCase() !== "set-cookie"));
@@ -518,6 +550,53 @@ test("a browser that rejects the session cookie gets an actionable pairing error
   const { result, server } = await runPhone(t, rejectedCookieJourney, { scan: true, blockCookie: true });
   assert.deepEqual(result, { prompted: true, cleared: true });
   assert.equal(server.code(), null, "the one-time code was accepted, not retried");
+});
+
+test("a proxy that rewrites Host still gets actionable pairing guidance for a foreign Origin", { timeout: 30_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const deadline = performance.now() + 5000;
+    const input = () => document.getElementById("pair-code");
+    while (!input()?.value && performance.now() < deadline) await new Promise(requestAnimationFrame);
+    const submit = document.querySelector('.pair button[type="submit"]');
+    submit.click();
+    while (submit.disabled && performance.now() < deadline) await new Promise(requestAnimationFrame);
+    return JSON.stringify(document.getElementById("pair-status").textContent);
+  })()`;
+  const { result, server } = await runPhone(t, script, { scan: true, proxy: true });
+  assert.match(result, /LAN WebUI|局域网 WebUI/);
+  assert.equal(server.devices().length, 0);
+  assert.ok(server.code());
+});
+
+test("a browser signs in through an HTTPS proxy without a preset hostname or pairing code", { timeout: 30_000 }, async (t) => {
+  const password = "only local fake WebUI access";
+  const script = `(async () => {
+    const wait = async (predicate) => {
+      const deadline = performance.now() + 8000;
+      while (!predicate()) {
+        if (performance.now() > deadline) throw new Error("Public sign-in did not advance");
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const field = () => document.querySelector('.pair input[type="password"]');
+    await wait(field);
+    const submit = document.querySelector('.pair button[type="submit"]');
+    field().value = "wrong";
+    submit.click();
+    await wait(() => !submit.disabled && /password|密码/i.test(document.getElementById("pair-status").textContent));
+    field().value = ${JSON.stringify(password)};
+    submit.click();
+    await wait(() => document.getElementById("compose-project"));
+    const me = await fetch("/v1/me").then(response => response.json());
+    const projects = await fetch("/v1/projects").then(response => response.json());
+    const logout = await fetch("/v1/logout", { method: "POST", headers: { "X-CSRF-Token": me.csrf } });
+    await wait(field);
+    return JSON.stringify({ projects: projects.items.length, logout: logout.status, after: (await fetch("/v1/me")).status,
+      private: !document.cookie && !location.href.includes(${JSON.stringify(password)}) });
+  })()`;
+  const { result, server } = await runPhone(t, script, { password });
+  assert.deepEqual(result, { projects: 2, logout: 200, after: 401, private: true });
+  assert.equal(server.devices().length, 0);
 });
 
 test("a legacy pending response tells the user to restart the desktop", { timeout: 60_000 }, async (t) => {
