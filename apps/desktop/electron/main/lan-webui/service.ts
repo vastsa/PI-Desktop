@@ -48,6 +48,7 @@ export function createLanWebUiService(deps: {
   assets: () => ReadonlyMap<string, LanAsset>;
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn", message: string, data?: unknown): void;
+  now?: () => number;
 }) {
   const organization = getLanOrganization(deps.dataDir);
   organization.setNotifier((event) => deps.sendToRenderer(IPC.event.lanWebUiCatalogChanged, event));
@@ -74,6 +75,7 @@ export function createLanWebUiService(deps: {
     dataDir: deps.dataDir, handler: workspace, assets: deps.assets, onChange: notifyAdmin,
     disposing: () => disposal !== null,
     warn: (code) => deps.log("warn", "public webui action failed", { code }),
+    now: deps.now,
   });
 
   function save(state: LanSavedState) {

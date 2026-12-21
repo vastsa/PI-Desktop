@@ -10,7 +10,7 @@ import test from "node:test";
 import { browser, desktop } from "./helpers/lan-webui-fixture.mjs";
 
 const { createLanWebUiService } = await import("../electron/main/lan-webui/service.ts");
-const { createPublicLogin, makeVerifier } = await import("../electron/main/lan-webui/public-auth.ts");
+const { clientAddress, createPublicLogin, makeVerifier, PUBLIC_LOGIN_MAX_CLIENTS } = await import("../electron/main/lan-webui/public-auth.ts");
 const address = "127.0.0.1";
 
 async function reserve(port = 0) {
@@ -19,13 +19,13 @@ async function reserve(port = 0) {
   return { port: socket.address().port, close: () => new Promise((resolve) => socket.close(resolve)) };
 }
 
-async function setup(t) {
+async function setup(t, { now } = {}) {
   const reservation = await reserve();
   const { port } = reservation;
   await reservation.close();
   const dataDir = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-restart-"));
   const fixture = desktop();
-  const launch = () => createLanWebUiService({ workspace: fixture.workspaceDeps, dataDir, assets: () => new Map(), sendToRenderer: () => {}, log: () => {} });
+  const launch = () => createLanWebUiService({ workspace: fixture.workspaceDeps, dataDir, assets: () => new Map(), sendToRenderer: () => {}, log: () => {}, now });
   let service = launch();
   t.after(async () => {
     await service.dispose();
@@ -75,18 +75,64 @@ function publicRequest(lan, host, path, { body, cookie, headers = {} } = {}) {
   return result;
 }
 
-test("public password verification bounds concurrent work and recovers after the failure window", async () => {
+test("public password verification bounds concurrent work and limits each client separately", async () => {
   let clock = 0;
   const password = "fixture only for login limits";
   const login = createPublicLogin(await makeVerifier(password), () => clock);
-  const inFlight = login(password);
-  await assert.rejects(login(password), { code: "LOGIN_LIMIT", status: 429 });
+  const inFlight = login(password, "203.0.113.1");
+  await assert.rejects(login(password, "203.0.113.1"), { code: "LOGIN_LIMIT", status: 429 });
   await inFlight;
-  for (let attempt = 0; attempt < 5; attempt++) await assert.rejects(login(""), { code: "LOGIN_FAILED" });
+  for (let attempt = 0; attempt < 5; attempt++) await assert.rejects(login("", "203.0.113.1"), { code: "LOGIN_FAILED" });
+  await assert.rejects(login(password, "203.0.113.1"), { code: "LOGIN_LIMIT", status: 429 });
+  await assert.rejects(login("", "203.0.113.2"), { code: "LOGIN_FAILED" }, "another address keeps its own budget");
+  await login(password, "203.0.113.2");
   clock = 59_999;
-  await assert.rejects(login(password), { code: "LOGIN_LIMIT" });
-  clock++;
-  await login(password);
+  await assert.rejects(login(password, "203.0.113.1"), { code: "LOGIN_LIMIT" });
+  clock = 60_000;
+  await login(password, "203.0.113.1");
+});
+
+test("a successful public login clears only that client's failures", async () => {
+  let clock = 0;
+  const password = "fixture only for login limits";
+  const login = createPublicLogin(await makeVerifier(password), () => clock);
+  const client = "198.51.100.7";
+  for (let attempt = 0; attempt < 4; attempt++) await assert.rejects(login("", client), { code: "LOGIN_FAILED" });
+  await assert.rejects(login("", "198.51.100.8"), { code: "LOGIN_FAILED" });
+  await login(password, client);
+  for (let attempt = 0; attempt < 4; attempt++) await assert.rejects(login("", client), { code: "LOGIN_FAILED" });
+  await login(password, client);
+  for (let attempt = 0; attempt < 5; attempt++) await assert.rejects(login("", client), { code: "LOGIN_FAILED" });
+  await assert.rejects(login(password, client), { code: "LOGIN_LIMIT" });
+  await login(password, "198.51.100.8");
+  await assert.rejects(login(password, client), { code: "LOGIN_LIMIT" });
+});
+
+test("public login failure tracking is bounded and evicts the oldest client", async () => {
+  const login = createPublicLogin(await makeVerifier("fixture only for login limits"), () => 0);
+  const client = (index) => `10.${(index >> 16) & 255}.${(index >> 8) & 255}.${index & 255}`;
+  const fail = (index) => login("", client(index));
+  for (let index = 0; index <= PUBLIC_LOGIN_MAX_CLIENTS; index++) {
+    for (let attempt = 0; attempt < 5; attempt++) await assert.rejects(fail(index), { code: "LOGIN_FAILED" });
+  }
+  await assert.rejects(login("", client(0)), { code: "LOGIN_FAILED" }, "the oldest client was evicted");
+  await assert.rejects(login("", client(1)), { code: "LOGIN_FAILED" }, "recording the evicted client evicts the next oldest");
+  await assert.rejects(login("", client(PUBLIC_LOGIN_MAX_CLIENTS)), { code: "LOGIN_LIMIT" });
+});
+
+test("the password retry bucket reads the rightmost valid forwarded client address", () => {
+  const forwarded = (values, remoteAddress = "127.0.0.1") => clientAddress({
+    headers: {}, headersDistinct: { "x-forwarded-for": values }, socket: { remoteAddress },
+  });
+  assert.equal(forwarded(["203.0.113.9, 198.51.100.4"]), "198.51.100.4");
+  assert.equal(forwarded(["203.0.113.9", "198.51.100.4"]), "198.51.100.4");
+  assert.equal(forwarded([" 203.0.113.9 , unknown "]), "203.0.113.9");
+  assert.equal(forwarded(['"203.0.113.9"']), "203.0.113.9");
+  assert.equal(forwarded(["2001:0db8:0:0::1"]), "2001:db8::1");
+  assert.equal(forwarded(["::ffff:192.0.2.5"]), "192.0.2.5");
+  assert.equal(forwarded(["unknown"]), "127.0.0.1", "an unusable header falls back to the peer");
+  assert.equal(forwarded([], "::ffff:127.0.0.1"), "127.0.0.1");
+  assert.equal(clientAddress({ headers: {}, headersDistinct: {}, socket: {} }), "unknown");
 });
 
 test("public access accepts changing HTTPS hosts but isolates sessions, credentials and CSRF", { timeout: 30_000 }, async (context) => {
@@ -155,6 +201,55 @@ test("public access accepts changing HTTPS hosts but isolates sessions, credenti
   await lan.start();
   assert.equal((await login(replacement)).status, 403);
   assert.equal((await (await lan.pair("LAN phone")).request("GET", "/v1/me")).status, 200);
+});
+
+test("public login failures block only the forwarded client address", { timeout: 30_000 }, async (context) => {
+  const lan = await setup(context);
+  const host = "work.example";
+  const password = "only for this test 3022";
+  const started = await lan.admin({ kind: "public", action: "start", port: lan.port, password });
+  assert.equal(started.publicAccess.running, true);
+  const login = (value, forwarded) => publicRequest(lan, host, "/login", {
+    body: { password: value, label: "Phone" },
+    headers: forwarded ? { "X-Forwarded-For": forwarded } : {},
+  });
+  for (let attempt = 0; attempt < 5; attempt++) assert.equal((await login("incorrect password", "203.0.113.50")).status, 401);
+  assert.equal((await login(password, "203.0.113.50")).status, 429);
+  assert.equal((await login("incorrect password", "203.0.113.51")).status, 401);
+  assert.equal((await login(password, "203.0.113.51")).status, 200);
+  assert.equal((await login(password)).status, 200, "the loopback peer keeps its own budget");
+  assert.equal((await lan.state()).publicAccess.devices.length, 2);
+});
+
+test("a public session expires after twelve hours and leaves the device list", { timeout: 30_000 }, async (t) => {
+  let now = 1_800_000_000_000;
+  const lan = await setup(t, { now: () => now });
+  const host = "work.example";
+  const password = "only for this test 3022";
+  assert.equal((await lan.admin({ kind: "public", action: "start", port: lan.port, password })).publicAccess.running, true);
+  const signedIn = await publicRequest(lan, host, "/login", { body: { password, label: "Phone" } });
+  assert.equal(signedIn.status, 200);
+  const cookie = signedIn.cookie.split(";")[0];
+  const me = () => publicRequest(lan, host, "/v1/me", { cookie });
+  assert.equal((await me()).status, 200);
+  assert.equal((await lan.state()).publicAccess.devices.length, 1);
+  now += 12 * 60 * 60 * 1000 - 1;
+  assert.equal((await me()).status, 200);
+  assert.equal((await lan.state()).publicAccess.devices.length, 1);
+  now += 1;
+  assert.equal((await me()).status, 401);
+  assert.deepEqual((await lan.state()).publicAccess.devices, []);
+});
+
+test("public device actions report a stopped listener before validating arguments", async (t) => {
+  const lan = await setup(t);
+  assert.equal((await lan.admin({ kind: "public", action: "revoke" })).publicAccess.error, "NOT_RUNNING");
+  assert.equal((await lan.admin({ kind: "public", action: "setToolApprovals", id: "missing" })).publicAccess.error, "NOT_RUNNING");
+  const password = "fixture for public argument checks";
+  assert.equal((await lan.admin({ kind: "public", action: "start", port: lan.port, password })).publicAccess.running, true);
+  assert.equal((await lan.admin({ kind: "public", action: "revoke" })).publicAccess.error, "INVALID_ARGUMENT");
+  assert.equal((await lan.admin({ kind: "public", action: "setToolApprovals", id: "missing", enabled: "yes" })).publicAccess.error, "INVALID_ARGUMENT");
+  assert.equal((await lan.admin({ kind: "public", action: "setToolApprovals", id: "missing", enabled: true })).publicAccess.error, "NOT_FOUND");
 });
 
 test("the proxy listener recovers its own port without borrowing a LAN pairing or binding", async (context) => {
