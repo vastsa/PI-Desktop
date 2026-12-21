@@ -172,6 +172,10 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
   const shared = { ErrorCodes, IPC, IPC_WHITELIST };
   const rendererHealth = load("../electron/shared/renderer-health.ts", {});
   load("../electron/preload/index.ts", {
+    "./browser-element": load("../electron/preload/browser-element.ts", {
+      "@pi-desktop/shared/protocol": shared,
+      electron: { ipcRenderer: { on: channel => assert.equal(channel, IPC.event.composerBrowserElement) } },
+    }),
     "../shared/renderer-health": rendererHealth,
     electron: { contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } }, webUtils: {}, ipcRenderer: { on(channel) { assert.equal(channel, rendererHealth.RENDERER_HEALTH_PORT); }, invoke: async (channel, input) => {
       wire.push(JSON.stringify({ channel, input }));

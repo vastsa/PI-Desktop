@@ -43,6 +43,7 @@ git history.
 | sidebar-layout-recovery | [Recover sidebar layout independently of Chromium storage](sidebar-layout-recovery.md) | Accepted |
 | steering-local-tool-interruption | [Steering waits for confirmed tool settlement](steering-local-tool-interruption.md) | Accepted |
 | bundled-file-manager-ssh-agent | [Bundled File Manager uses the desktop SSH agent](bundled-file-manager-ssh-agent.md) | Accepted |
+| windows-ssh-askpass | [Windows native SSH askpass](windows-ssh-askpass.md) | Accepted (amends ADR 0293) |
 | file-manager-line-references | [File Manager line references](file-manager-line-references.md) | Implemented candidate |
 | composer-pasted-directory-references | [Composer pasted directory references](composer-pasted-directory-references.md) | Accepted |
 | plugin-projects-list | [Read-only durable project enumeration for plugins](plugin-projects-list.md) | Accepted |
@@ -422,6 +423,7 @@ git history.
 | 0334 | [OpenAI Fast mode as a per-session switch gated by model settings](0334-openai-fast-mode.md) | Accepted |
 | plugin-fetch-redirect-policy | [Host-enforced plugin fetch redirect policy](plugin-fetch-redirect-policy.md) | Accepted (implementation candidate for #1475) |
 
+| remote-project-skills | [Read project Skills from the paired workspace](remote-project-skills.md) | Accepted |
 | local-agent-remote-workspace-tools | [Local Agent and model requests for remote workspaces](local-agent-remote-workspace-tools.md) | Accepted for implementation |
 | 0332 | [macOS keeps its translucent window surface with an opaque opt-out](0332-macos-opaque-window-surface.md) | Accepted (D665, amended by D666 and D667; supersedes the macOS vibrancy window backing from D348; issue #1064) |
 | gen-ui-inline-visualization | [Inline generative UI visualizations](gen-ui-inline-visualization.md) | Accepted (D671) |
@@ -444,6 +446,7 @@ git history.
 | 0350 | [Pay for plugin UI at the point of demand](0350-demand-driven-plugin-slots.md) | Proposed |
 | 0351 | [An unsent New Task follows a project switch](0351-unsent-new-task-follows-project-switch.md) | Accepted (amends ADR 0113) |
 | 0352 | [Active session directory discovery for plugins](0352-active-session-directory-for-plugins.md) | Accepted |
+| config-sync-root-identity | [Bind portable root content to the registered project](config-sync-root-identity.md) | Proposed (amends ADR 0300; issue #2932) |
 | composer-local-file-references | [Pasted local files are live references](composer-local-file-references.md) | Accepted (issue #2314) |
 | chinese-docs-entry-points-only | [Chinese documentation keeps entry points only](chinese-docs-entry-points-only.md) | Accepted; amends ADR 0079 |
 | windows-native-snap-without-frame-insets | [Restore Windows snapping without Electron frame insets](windows-native-snap-without-frame-insets.md) | Accepted (issue #2330; amends ADR 0317) |
@@ -453,6 +456,7 @@ git history.
 | opt-in-background-job-continuation | [Opt-in background job continuation](opt-in-background-job-continuation.md) | Superseded by [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md) (#2143) |
 | plugin-turn-observation-model-context-and-suggestion-targets | [Publish turn observations, scoped model context, and Composer suggestion targets](plugin-turn-observation-model-context-and-suggestion-targets.md) | Accepted (#2470) |
 | plugin-retained-composer-suggestions | [Retain opt-in Composer suggestions in the renderer](plugin-retained-composer-suggestions.md) | Accepted (#2939) |
+| browser-element-pick-to-composer | [Browser element picks go to the Composer as HTML files](browser-element-pick-to-composer.md) | Accepted (issue #2393) |
 | browser-idle-page-release | [Release Browser pages that sit hidden and idle](browser-idle-page-release.md) | Accepted (issue #2798; amends retained-browser-pages-per-tab and browser-background-lifecycle) |
 
 | bounded-session-context-restoration | [Bounded session context restoration](bounded-session-context-restoration.md) | Accepted |

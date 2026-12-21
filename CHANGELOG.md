@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Windows can now use SSH password authentication with a compatible OpenSSH
+  client. Remote project creation distinguishes denied or missing directories
+  from connection failures, including paths entered by hand.
+- In the built-in Browser, choose **Select an element** and click an
+  element to attach its HTML to the current draft. Review or remove the
+  file before sending. Press Escape to cancel selection.
 - Trusted plugins can freeze their own system instructions per session, mode
   and context window. Restoring a session reuses the authorized sections
   without freezing Desktop rules or other plugins' dynamic hooks.
@@ -24,6 +30,8 @@
   sessions and headless runtimes retain their current capabilities.
 - Plugins with workspace read access can discover the active local session's
   scratch directory without changing the project's registered folders.
+- Windows chat links and images keep path separators before punctuation,
+  so files in `.pi-desktop` session directories open at the intended path.
 - Reply typography now reaches the surface it belongs to: Reply text size
   resizes the AI reply, the code blocks inside it, and the prompt bubble, while
   Interface text size moves only the interface, and the reply and code font

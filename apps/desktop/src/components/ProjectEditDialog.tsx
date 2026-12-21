@@ -3,6 +3,7 @@ import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { portalToBody } from "../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
 import type { ProjectGroupRecord, ProjectGroupRoot } from "@pi-desktop/shared";
+import { matchProjectPath, samePath } from "../../shared/project-path.ts";
 import { api } from "../lib/api";
 import { MAX_PROJECT_NAME_CHARS } from "../lib/sidebar-preferences";
 import { OverlayBackdrop, Button, Input, TooltipButton } from "./ui";
@@ -34,11 +35,6 @@ function folderName(path: string) {
 function folderParent(path: string) {
   const parts = pathParts(path);
   return parts.length > 1 ? `…/${parts.slice(-2, -1)[0]}` : path;
-}
-
-function samePath(left: string, right: string) {
-  return left.trim().replace(/\\/g, "/").replace(/\/+$/, "") ===
-    right.trim().replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
 export function ProjectEditDialog({
@@ -76,19 +72,18 @@ export function ProjectEditDialog({
       .listProjectGroups()
       .then(({ groups }) => {
         if (cancelled) return;
-        const requestedPath = project.path;
-        const resolved = groups.find(
-          (candidate) =>
-            (project.groupId && candidate.id === project.groupId) ||
-            samePath(candidate.primaryPath, requestedPath) ||
-            candidate.roots.some((root) => samePath(root.path, requestedPath)),
-        );
+        const resolved = project.groupId
+          ? groups.find((candidate) => candidate.id === project.groupId)
+          : matchProjectPath(groups, project.path, (candidate) => [
+              candidate.primaryPath, ...candidate.roots.map((root) => root.path),
+            ]);
         if (!resolved) {
           throw new Error(t("project.notFound", { defaultValue: "Project not found" }));
         }
         setGroup(resolved);
         setName(resolved.name);
-        setPrimaryPath(resolved.primaryPath);
+        const primary = matchProjectPath(resolved.roots, resolved.primaryPath, (root) => [root.path]);
+        setPrimaryPath(primary?.path ?? resolved.primaryPath);
         setFolders(
           resolved.roots
             .slice()

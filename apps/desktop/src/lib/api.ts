@@ -352,13 +352,13 @@ export interface ExternalMcpImportRunResult {
   skipped: Array<{ item: ExternalMcpImportItem; reason: string }>;
   failed: Array<{ item: ExternalMcpImportItem; error: string }>;
 }
-
 declare global {
   interface Window {
     piDesktop?: {
       invoke: <T = unknown>(channel: string, ...args: unknown[]) => Promise<Result<T>>;
       on: (channel: string, listener: (...args: unknown[]) => void) => () => void;
       onLiveVoicePort?: () => () => void;
+      onBrowserElement?: (listener: (attachment: unknown, save: (name: string) => Promise<ComposerPastedFile | null>) => Promise<boolean>) => () => void;
       channels: typeof IPC;
       platform: NodeJS.Platform;
       /** Authoritative OS locale passed from the main process at window creation. */
@@ -1914,7 +1914,7 @@ export const api = {
   composerCommands: (query?: { mode?: string; sessionId?: string }) =>
     invoke<{ commands: ComposerCommand[] }>(
       IPC.invoke.composerCommands,
-      query?.mode ? { mode: query.mode, ...(query.sessionId ? { sessionId: query.sessionId } : {}) } : undefined,
+      query,
     ),
   setWorkPanelReservation: (width: number) =>
     invoke<{ requested: number; reserved: number }>(

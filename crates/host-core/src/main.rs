@@ -34,6 +34,8 @@ mod session_goals;
 mod session_search;
 mod session_worktrees;
 mod sessions;
+#[cfg(any(windows, test))]
+mod ssh_askpass;
 mod state;
 mod todos;
 mod tool_budget;
@@ -59,6 +61,10 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    if std::env::var_os("PI_DESKTOP_SSH_ASKPASS_PIPE").is_some() {
+        return ssh_askpass::run().await;
+    }
     if data_relocation::run_cli()? {
         return Ok(());
     }
@@ -119,6 +125,7 @@ async fn main() -> anyhow::Result<()> {
             visualizations::sweep(&data_dir, &live);
             review::sweep(&data_dir, &live);
             session_artifacts::sweep(&st.db, &live);
+            tools::hashline::sweep(&data_dir, &live);
         }
     }
     // Drop half-created worktrees, mark vanished ones, repair links after a

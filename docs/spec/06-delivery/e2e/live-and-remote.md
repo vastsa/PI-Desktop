@@ -488,11 +488,16 @@ browser milestones are scheduled.
 - **Steps**: Open Settings → Remote Hosts and click **New project** on the
   intended host. Confirm the shared Create project dialog has Remote selected
   and that host preselected. Browse through a separate folder dialog,
-  cancel/reopen, navigate parent/child and confirm a directory. Enter a custom
+  cancel/reopen and navigate parent/child. At the Host browse root check that
+  Parent is disabled. Enter its parent in both the picker and the project form,
+  then retry with an allowed directory. Enter a custom
   name, create, rename and reopen the project. Start a normal local chat, choose
   a local model and send a request that invokes Read and Bash remotely. Approve
   locally, cancel a command, disconnect/reconnect and retry explicitly.
-- **Expected**: Focus and drafts survive picker cancellation. Late host responses
+- **Expected**: Both out-of-root attempts show a localized access error, not a
+  connection failure or raw diagnostic. Neither creates a project. Retrying
+  within the root succeeds without reconnecting. Focus and drafts survive
+  picker cancellation. Late host responses
   cannot replace the current host selection. Project metadata and sessions are
   local and stable after reload, including name/memory/instructions and ordinary
   sidebar/archive operations. Model requests and provider secrets never appear
@@ -513,6 +518,38 @@ browser milestones are scheduled.
   and the fixture's user approval action are controlled test boundaries.
 - **Status**: Candidate implementation; real SSH release validation remains the
   separately provisioned E2E-231 scenario.
+
+## Remote project Skills (E2E-231 companion)
+
+1. Pair a matching Host, choose a directory for a Desktop-owned project and
+   create a session. Place a single-file and a directory Skill under the remote
+   `.agents/skills`, plus a different local global document with the same ID.
+2. Verify Settings shows the remote directory and read-only rows, and `/`
+   offers each active entry once. Select and send a Skill; also invoke it from
+   an ordinary model turn. Verify metadata alone is advertised, both loads
+   return the remote body, and references point to its remote location.
+3. Switch to another host with the same path and IDs. Delay the first reply;
+   neither the menu nor the active turn may receive the other host's document.
+4. Disconnect, retry, reconnect, then remove the document. Confirm no stale
+   local fallback or lost project activation. Check empty and inaccessible
+   directories separately and verify the upgrade hint against an older Host;
+   its sessions still offer and load local global Skills. An oversized document
+   is skipped while the project's other Skills stay listed.
+5. Repeat with an escaping symlink and a non-owner device; neither may read
+   the target. Replace the selected root with a link to another browsable
+   project with the same Skill ID; both list and read must refuse the redirect.
+   Recheck ordinary local project and global Skills. A failed
+   `Skill` load on a legacy remote session, whose stored project path is the
+   remote directory, lists only the locally activated global Skill IDs and
+   never a same-named local project's documents.
+6. While a turn runs, add a same-ID remote Skill that shadows a global one and
+   steer with it: the steer is refused and the turn keeps loading the global
+   body. Send a second prompt while the catalog read fails: it is refused as
+   busy and the running turn still loads its remote Skill.
+
+`test:e2e:remote-host`, `test:e2e:remote-mvp` and `test:e2e:remote-mvp-ui`
+exercise isolated parts of this path. Real SSH transport and installation
+require a separately authorized target; loopback is not that acceptance.
 
 ## E2E-231: The desktop drives a remote Host over an SSH tunnel
 
@@ -631,7 +668,10 @@ browser milestones are scheduled.
   reconnect. 7) Bootstrap the key-only machine with a password supplied.
   8) Inspect the desktop's process arguments and `remote-hosts.json` while a
   password-authenticated host is connected. 9) Attempt to submit a password
-  containing a newline through the IPC channel directly.
+  containing a newline through the IPC channel directly. 10) On a Windows
+  client with forced askpass support, repeat the password steps and check that
+  the native helper does not open a database or write a password file. Try a
+  wrong pipe capability, a confirmation prompt and a request after disposal.
 - **Expected**: Key mode lets the user choose a local identity file; its path
   is read-only in the form and is passed to the existing `ssh -i` flow. The app
   never reads or uploads the key contents. Cancel preserves the prior choice, the
@@ -650,7 +690,8 @@ browser milestones are scheduled.
   `ssh` argument contains the password, no askpass file or directory remains
   after the connect completes, and the on-disk record stores the password only
   as keychain ciphertext — never in cleartext. A password containing a newline
-  is refused with `INVALID_ARGUMENT` before any remote command runs.
+  is refused with `INVALID_ARGUMENT` before any remote command runs. An invalid
+  capability, confirmation or expired pipe returns no password.
 - **Specs linked**: `05-security/02-remote-control-security.md` §§3.4 and 13
   (gate 21), `02-architecture/05-remote-agent-control.md` §5.2,
   `06-delivery/07-remote-control-rollout.md` §2
@@ -660,6 +701,8 @@ browser milestones are scheduled.
   required. The chooser control is covered by
   `apps/desktop/test/settings-remote-hosts.test.mjs`; the SSH credential seam is
   covered offline by `apps/desktop/test/remote-host-ssh-password.test.mjs`.
+  `apps/desktop/test/remote-host-windows-askpass.test.mjs` exercises the pipe
+  and, on Windows CI, the native helper with OpenSSH `ssh-keygen` offline.
 
 ## E2E-REMOTE-HOST-settings-compact-inventory
 

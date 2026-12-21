@@ -877,11 +877,9 @@ const sidecarRuntime = createSidecarRuntime({
   browserHost,
   plugins,
   sessionProjects,
+  skillScopes: createdSessionLaunchRuntime.skillScopes,
   loadUserSkillBody,
   activeUserSkills,
-  // A mode-private id is resolved against the session's current mode; a stale
-  // selection (mode switched, skill disabled or moved) throws instead of
-  // falling back to a same-named global skill (issue #2544 §3).
   loadModeSkillBody: modeSkills.loadForSession,
   // Runtime consumers honor the inline-visualization switch; the Skills page
   // keeps reading the raw host state above.
@@ -1048,6 +1046,7 @@ function registerIpc() {
     getTurnFinalization: (id: string, turn: string) => sessionCoordination.turnFinalizations.get(sessionCoordination.planSubmissionTurnKey(id, turn)),
     isTurnDispatchable,
     sessionProjects,
+    skillScopes: createdSessionLaunchRuntime.skillScopes,
     persistenceOutbox,
     logger,
     plugins,

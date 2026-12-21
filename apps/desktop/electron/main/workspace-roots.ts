@@ -3,6 +3,7 @@ import type {
   PluginWorkspaceRoot,
   ProjectGroupRecord,
 } from "@pi-desktop/shared";
+import { matchProjectPath } from "../../shared/project-path.ts";
 
 /**
  * The project-group roots behind the one visible workspace (ADR 0249, ADR 0263).
@@ -30,25 +31,15 @@ export function knownProjectGroups(): ProjectGroupRecord[] | null {
   return groups;
 }
 
-/**
- * Compare folder spellings the way the project UI does: one separator, no
- * trailing slash, case-insensitive. Windows and macOS are case-insensitive in
- * practice and the stored spelling of a picked folder is not guaranteed to
- * match the spelling the workspace reports.
- */
-function comparable(path: string): string {
-  return path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
-}
-
 /** The roots of `path`'s group in group order, primary first. */
 function rootsOf(group: ProjectGroupRecord): PluginWorkspaceRoot[] {
-  const primary = comparable(group.primaryPath);
+  const primary = matchProjectPath(group.roots, group.primaryPath, (root) => [root.path]);
   return [...group.roots]
     .sort((left, right) => left.position - right.position)
     .map((root) => ({
       path: root.path,
       name: root.name,
-      primary: comparable(root.path) === primary,
+      primary: root === primary,
     }));
 }
 
@@ -60,10 +51,7 @@ export function workspaceRootsFor(
   path: string | null,
 ): Pick<PluginWorkspaceInfo, "projectId" | "roots"> {
   if (!path || !groups) return {};
-  const wanted = comparable(path);
-  const group = groups.find((candidate) =>
-    candidate.roots.some((root) => comparable(root.path) === wanted),
-  );
+  const group = matchProjectPath(groups, path, (candidate) => candidate.roots.map((root) => root.path));
   if (!group) return {};
   const roots = rootsOf(group);
   if (roots.length === 0) return {};

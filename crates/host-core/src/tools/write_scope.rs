@@ -206,17 +206,17 @@ impl BoundWriteScope {
         create_parents: bool,
     ) -> io::Result<ScopedTarget<'a>> {
         let grant = self.grant(path).ok_or(io::ErrorKind::PermissionDenied)?;
-        pinned_target(path, create_parents.then_some(grant.create_from))
+        open_pinned(path, create_parents.then_some(grant.create_from))
     }
 }
 
-fn pinned_target<'a>(path: &'a Path, create_from: Option<&Path>) -> io::Result<ScopedTarget<'a>> {
+/// Pin each component from the absolute volume root, not from a previously
+/// resolved string. Never follow a link introduced by a concurrent namespace
+/// change, even while creating missing parents below `create_from`.
+fn open_pinned<'a>(path: &'a Path, create_from: Option<&Path>) -> io::Result<ScopedTarget<'a>> {
     if !path.is_absolute() || !plain_path(path) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    // Pin each component from the absolute volume root, not from a
-    // previously resolved string. Never follow a link introduced by a
-    // concurrent namespace change, even while creating missing parents.
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let volume = path.ancestors().last().ok_or(io::ErrorKind::InvalidInput)?;
@@ -228,7 +228,7 @@ fn pinned_target<'a>(path: &'a Path, create_from: Option<&Path>) -> io::Result<S
             return Err(io::ErrorKind::InvalidInput.into());
         };
         address.push(child);
-        let may_create = create_from.is_some_and(|root| address.starts_with(root));
+        let may_create = create_from.is_some_and(|from| address.starts_with(from));
         pinned.open_dir(child, may_create)?;
         pinned.verify_address(&address)?;
     }
@@ -253,7 +253,7 @@ pub(crate) fn pin_artifact_directory(
 ) -> io::Result<ArtifactDirectory> {
     let anchor = directory.join(".anchor");
     Ok(ArtifactDirectory(
-        pinned_target(&anchor, Some(base))?.parent,
+        open_pinned(&anchor, Some(base))?.parent,
     ))
 }
 
@@ -261,11 +261,11 @@ pub(crate) fn check_artifact_directory(
     directory: &Path,
     create_from: Option<&Path>,
 ) -> io::Result<()> {
-    pinned_target(&directory.join(".anchor"), create_from).map(drop)
+    open_pinned(&directory.join(".anchor"), create_from).map(drop)
 }
 
 pub(crate) fn open_artifact_file(path: &Path) -> io::Result<fs::File> {
-    let target = pinned_target(path, None)?;
+    let target = open_pinned(path, None)?;
     let file = target.parent.open_read(target.name)?;
     require_single_link(&file)?;
     platform::verify_file_address(&file, path)?;
@@ -281,7 +281,7 @@ pub(crate) fn save_artifact_copy(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn write_new_file(path: &Path, base: Option<&Path>, bytes: &[u8]) -> io::Result<()> {
-    let target = pinned_target(path, base)?;
+    let target = open_pinned(path, base)?;
     let mut file = target.parent.open_write(target.name, true)?;
     require_single_link(&file)?;
     platform::verify_file_address(&file, path)?;
@@ -295,9 +295,8 @@ fn write_new_file(path: &Path, base: Option<&Path>, bytes: &[u8]) -> io::Result<
 }
 
 pub(crate) fn discard_artifact_object(path: &Path) -> io::Result<()> {
-    pinned_target(path, None)?.remove()
+    open_pinned(path, None)?.remove()
 }
-
 /// A checked pathname anchored to its actual parent object, not a second
 /// lookup through potentially replaced ancestor names.
 pub(super) struct ScopedTarget<'a> {
@@ -307,10 +306,15 @@ pub(super) struct ScopedTarget<'a> {
 }
 
 impl ScopedTarget<'_> {
-    pub(super) fn read(&self) -> io::Result<Vec<u8>> {
-        let mut file = self.parent.open_read(self.name)?;
+    fn open_read(&self) -> io::Result<fs::File> {
+        let file = self.parent.open_read(self.name)?;
         require_single_link(&file)?;
         platform::verify_file_address(&file, self.path)?;
+        Ok(file)
+    }
+
+    pub(super) fn read(&self) -> io::Result<Vec<u8>> {
+        let mut file = self.open_read()?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         Ok(bytes)
@@ -335,6 +339,26 @@ impl ScopedTarget<'_> {
     pub(super) fn remove(&self) -> io::Result<()> {
         self.parent.remove_file(self.name, self.path)
     }
+}
+
+/// Reuse the platform-specific component pins for bounded workspace reads.
+/// No creation or mutation capability leaves this module.
+pub(crate) fn open_workspace_file(root: &Path, path: &Path) -> io::Result<fs::File> {
+    if !root.is_absolute() || !plain_path(path) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    // Same containment as a scoped write grant: inside the root, never
+    // through `.git`, and never creating a missing component.
+    let inside = path.strip_prefix(root).is_ok_and(|relative| {
+        !relative.as_os_str().is_empty()
+            && !relative
+                .components()
+                .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+    });
+    if !inside {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    open_pinned(path, None)?.open_read()
 }
 
 fn require_single_link(file: &fs::File) -> io::Result<()> {

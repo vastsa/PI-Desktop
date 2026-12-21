@@ -189,17 +189,20 @@ password for a host the user paired that way, under these rules:
 - The password is supplied by the user in Settings, is passed to the system
   `ssh` client through OpenSSH's askpass helper, and is never an `ssh`
   argument, an environment variable value, or part of a URL.
-- Credential material exists on disk only inside a `0700` directory as a `0600`
-  file, only while an `ssh` child can still prompt for it, and is removed on
-  every path including a failed forward and `dispose`.
+- POSIX temporary password material exists only inside a `0700` directory as
+  a `0600` file. Windows uses the bundled native helper and a local named pipe
+  authenticated with a separate random capability, never a plaintext file
+  ([Windows native SSH askpass](../../adr/windows-ssh-askpass.md)). Release
+  material and pending clients as soon as no child can still prompt, including
+  a failed forward and `dispose`.
 - It is persisted at rest only through the same OS-keychain encryption the
   device token uses, and a password that cannot be decrypted costs the secret
   rather than the paired host.
 - The renderer never receives it: `RemoteHostSummary` and
   `RemoteHostSshMetadata` carry no secret field.
 - A password containing a line break cannot survive the askpass round trip and
-  is rejected before any remote command runs. Windows OpenSSH cannot execute
-  the helper and is refused with a remedy instead.
+  is rejected before any remote command runs. The Windows helper must not
+  answer confirmation or notification prompts or initialize the normal Host.
 - Password mode is exclusive: `PubkeyAuthentication=no` and
   `NumberOfPasswordPrompts=1`. Default identities are not tried, because an
   encrypted local key would consume the single askpass answer as a passphrase.
@@ -253,6 +256,19 @@ and a symlink escaping the root is skipped. Desktop validates the response and
 merges it after local global defaults; remote HOME defaults and nested directory
 traversal are excluded. Instruction text is untrusted repository data, not a grant
 of tool, filesystem or credential authority.
+
+Project Skill access uses owner-only `workspace/files`. The Host accepts the
+selected canonical root inside the browse root or as a registered project root.
+If the selected path now resolves elsewhere, reject both listing and reading
+even when the new target is also a browsable project.
+Only `.agents/skills/*.md` and `.agents/skills/<directory>/SKILL.md` qualify.
+The caller supplies no document path, glob, HOME override or write operation.
+Reject escaping links and non-regular files. Bound enumeration to 1,024
+directory entries, 256 records, 128 KiB per document and 768 KiB of list
+metadata; an oversized or non-UTF-8 document is skipped, an exceeded catalog
+limit fails. Validate replies before use. Skill text grants no new permissions;
+a missing, moved, disabled or disconnected remote source cannot redirect a call
+to a local document.
 
 Loss of a Write/Edit/Bash transport reply yields the Desktop-side
 `REMOTE_MUTATION_OUTCOME_UNKNOWN` error with `retriable: false`, not an automatic

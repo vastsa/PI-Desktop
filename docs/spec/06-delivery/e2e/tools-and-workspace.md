@@ -945,6 +945,57 @@ journeys cover successful reads, saves and directory browsing.
   [idle page release ADR](../../../adr/browser-idle-page-release.md).
 - **Status**: Automated native Chromium path.
 
+## E2E-BROWSER-element-pick-adds-reference-to-composer: Pick a page element into the chat
+
+- **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
+  profile, a built Desktop preload, and a localhost page owned by a conversation, with a list, a link
+  covered by a `::before` overlay, a cross-site (out-of-process) iframe with
+  an inline click handler, and a form
+  containing a script, inline handlers, password and one-time-code inputs. No
+  real account or provider requests.
+- **Steps**: Load the shipped Browser chrome page with the real BrowserHost and
+  guest page. Click the picker button before Mute tab and Open externally and click the
+  form's padding once inspection is ready. Verify the draft and submit it to
+  a local capture callback. Pick the list the same
+  way, then a button inside the iframe, then the link through its overlay.
+  Repeat inside a same-process cross-origin frame, on a button labelled by
+  a one-time code, a sensitive option and a 50,000-node subtree. Cancel a
+  blocked file write and verify cleanup. Start three more picks and end them
+  with Escape in the page, Escape in the chrome, and a page navigation.
+- **Expected**: The picker is enabled only for a started page. While picking,
+  the address field becomes the pick bar with the "click an element" prompt.
+  The click selects the form (not the page's own click handling) and alone
+  relays one message for the conversation that owns the page, with only the
+  session and one text: a comment header with URL, title, and selector, then
+  a restrictive content security policy and the bounded subtree, with no script, no `on*` attribute, and
+  redacted password/one-time-code values. The iframe button is picked as
+  itself (not the iframe), its header adds the frame's URL, and its own click
+  handler does not run. A click on the overlay adds the link it decorates
+  (header with its selector and `link` role) and does not follow it. The
+  address bar returns at once
+  with no confirmation to dismiss, and the clipboard is untouched. The
+  Composer of that conversation stores the text as `<date>_<time>_<label>.html`
+  in the session scratch, inserts its file card at the caret, takes focus for
+  the user's request, and keeps existing cards and draft text. Another
+  conversation rejects the message. Submission includes the scratch path
+  in place, never raw markup. Refusal is not reported as success. If the
+  user switches conversations while the file is stored,
+  nothing is inserted. A pick from a page that moved to another conversation
+  is refused, and the bar shows the failure until closed. Each cancellation
+  closes the bar, turns Chromium inspect mode off, and adds nothing.
+- **Automation**: `node scripts/e2e-browser-element-pick.mjs`
+  (`pnpm test:e2e:browser-element-pick`; real inspect clicks, preload,
+  scratch persistence, React Composer and prompt serialization),
+  `composer-browser-element.test.mjs` (Composer insert),
+  `browser-element-picker.test.mjs` (serialization and relay checks),
+  `browser-host-element-pick.test.mjs` (pick lifecycle), and
+  `browser-element-pick-chrome.test.mjs` (chrome states). The E2E replaces
+  only the plugin panel bridge with a minimal preload and captures the relay
+  instead of a Composer.
+- **Specs**: `07-plugins/03-plugin-api.md` (browser element picking),
+  [ADR](../../../adr/browser-element-pick-to-composer.md), issue #2393.
+- **Status**: Automated native Chromium/service paths and Composer unit path.
+
 ## E2E-BROWSER-audio-mute: A user mutes one Browser tab from the toolbar
 
 - **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
@@ -2504,6 +2555,17 @@ are withdrawn with ADR 0165.
   `apps/desktop/test/git-clone.test.mjs`); full UI scenario Draft (run only in a
   capable environment when this surface changes)
 
+## Project root spelling and LAN admission
+
+- Open a group whose primary is `//?/UNC/NAS/Repo` and whose registered roots
+  use ordinary UNC and extended drive spellings. Inspect the plugin workspace,
+  edit the primary, and open an archived session from a paired browser.
+- Expect one primary, original paths in order, and a denied send until restore.
+  An ambiguous drive-letter case variant must not select another group.
+- Run `node --test apps/desktop/test/{workspace-roots,sidebar-session-groups,lan-webui-archive-admission,lan-webui-organization}.test.mjs`,
+  `pnpm test:e2e:project-edit` and `pnpm test:e2e:lan-webui`. Repeat on a Windows
+  host with a real UNC share, a disconnected drive, and case-sensitive siblings.
+
 ## E2E-261: Creating from a closed project folder reopens its group
 
 - **Preconditions**: A durable project group exists for a local folder and is
@@ -2765,6 +2827,18 @@ their windows). The Electron half — the automatic mint through the tool, the
 indicator, Stop aborting the turn, the drawn cursor, and the loop against a real
 model — is still `NOT RUN`, and so is anything needing Screen Recording. The
 permission-request UI below has isolated fixture automation.
+
+## E2E-COMPUTER-USE-composer-grant-layout
+
+- With an active grant for the current session, a running turn and a follow-up
+  draft, set the composer to 402px, 450px and 500px at 150% font size. Check
+  English and Simplified Chinese, then repeat at 768px and 100%.
+- Verify that the target, capture mode and remaining steps sit above the
+  toolbar. Hit-test the grant's Stop and the draft's Send independently.
+- Press the grant's Stop. Verify that the grant is revoked, the current turn
+  stops and the status row disappears without leaving a gap.
+- **Automation**: `node --test apps/desktop/test/computer-use-composer.test.mjs`
+  mounts the production controls in Electron with synthetic grant and voice IPC.
 
 ## E2E-COMPUTER-USE-request-accessibility-from-settings
 
@@ -3221,3 +3295,20 @@ session data is used.
 - **Milestone**: M6+.
 - **Status**: Automated by the commands in Steps. Performance is separate:
   [paired local baseline](../../../project/ptc-baseline.md).
+
+## Displayed-line provenance survives workspace resets and restarts
+
+- Read a 40-line file in full, then simulate a workspace switch (in-memory
+  hashline snapshots dropped) and a host restart (new store over the same data
+  directory). Read a 5-line window, then `Edit` a line that was only displayed
+  by the first full Read.
+- Expected: the `Edit` succeeds instead of failing with `EDIT_LINES_UNSEEN`.
+  Changing the file content does not inherit the old text's displayed lines.
+  Deleting the session removes its provenance file, and the startup sweep
+  removes files for sessions that no longer exist.
+- Automated coverage: `hashline_provenance_survives_workspace_reset`,
+  `hashline_provenance_survives_process_restart`, and the
+  `tools::hashline::store::tests` persistence, digest isolation, bounds,
+  corrupt-file, drop, and sweep cases. Run `node scripts/e2e-hashline-provenance.mjs`
+  against a built host for the real RPC reset, restart, changed-text rejection,
+  and session deletion path.
