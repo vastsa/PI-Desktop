@@ -45,7 +45,10 @@ journeys cover successful reads, saves and directory browsing.
   It drives real parent/delegate pi loops through the real Host: independent
   read dispatch, ordered results, prompt isolation, mixed Read/Write dispatch,
   a successful real-tag Edit, differently named hard-link Read/Write in both
-  source orders, individual review rollback and simultaneous ask-mode approvals.
+  source orders, individual review rollback, an all-Read batch whose provider
+  tool-call ids are 458-byte Responses-style composites (registered and
+  executed, not rejected by the Host id budget) and simultaneous ask-mode
+  approvals.
   File symbolic links run where the OS grants creation; otherwise record an
   explicit skip and retain hard-link coverage. This is dispatch/content evidence,
   not a production throughput or Electron UI measurement.
