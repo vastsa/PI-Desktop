@@ -31,7 +31,6 @@ function harness(overrides = {}) {
   const calls = [];
   const api = {
     deleteSessionMessage: async (input) => { calls.push(["delete", input]); return { ok: true, deleted: true, deletedCount: 3 }; },
-    activateSessionRevision: async (input) => { calls.push(["activate", input]); return { messages: previous }; },
     retractPendingSessionPrompt: async (input) => { calls.push(["retract", input]); return { ok: true, retracted: true, removedCount: 1 }; },
     abort: async () => {}, ...overrides.api,
   };
@@ -54,10 +53,6 @@ test("delete uses only the durable id and removes the entire user turn", async (
 test("failed delete rolls back and exposes the durable error", async () => {
   const h = harness({ api: { deleteSessionMessage: async () => { throw new Error("delete failed"); } } });
   await h.actions.deleteMessage("u1"); assert.deepEqual(h.state().messages, previous); assert.equal(h.state().error, "delete failed");
-});
-test("activation requests canonical prefix with no historical messages", async () => {
-  const h = harness(); await h.actions.activateMessageRevision("u2", 1);
-  assert.deepEqual(h.calls, [["activate", { sessionId: "s", rootUserId: "u2", revisionIndex: 1, requireCanonicalPrefix: true }]]);
 });
 for (const outcome of ["success", "exception", "reply_started"]) {
   test(`smart stop preserves durable state and drafts on ${outcome}`, async () => {
@@ -92,7 +87,6 @@ function ipcHarness(pending = false, result = { ok: true }) {
 for (const [channel, method, input] of [
   ["sessionDeleteMessage", "session.deleteMessage", { sessionId: "s", messageId: "u1" }],
   ["sessionRetractPendingPrompt", "session.retractPendingPrompt", { sessionId: "s", userMessageId: "u2", turnId: "turn" }],
-  ["sessionActivateRevision", "session.activateRevision", { sessionId: "s", rootUserId: "u1", revisionIndex: 2, requireCanonicalPrefix: true }],
 ]) {
   test(`${channel} strictly drains before host mutation under rewrite fence`, async () => {
     const h = ipcHarness(); assert.ok(IPC_WHITELIST.has(IPC.invoke[channel])); await h.invoke(channel, input);
@@ -103,11 +97,9 @@ for (const [channel, method, input] of [
     assert.deepEqual(h.events, [["lock"], ["fence"], ["strict-drain", "s"], ["rollback"], ["release"]]);
   });
 }
-test("legacy replace and explicit prefix activation retain old wire shapes", async () => {
+test("legacy replace retains its old wire shape", async () => {
   const h = ipcHarness(); await h.invoke("sessionReplaceMessages", { sessionId: "s", messages: previous });
-  await h.invoke("sessionActivateRevision", { sessionId: "s", rootUserId: "u2", revisionIndex: 1, prefix: previous });
   assert.deepEqual(h.events.find(([kind]) => kind === "session.replaceMessages"), ["session.replaceMessages", { sessionId: "s", messages: previous }]);
-  assert.deepEqual(h.events.find(([kind]) => kind === "session.activateRevision"), ["session.activateRevision", { sessionId: "s", rootUserId: "u2", revisionIndex: 1, prefix: previous }]);
 });
 
 test("failed optimistic delete preserves unrelated callbacks received while awaiting the host", async () => {
@@ -118,15 +110,6 @@ test("failed optimistic delete preserves unrelated callbacks received while awai
   assert.deepEqual(h.state().messages.map((message) => message.id), [...previous.map((message) => message.id), "a3"]);
 });
 
-test("activation does not overwrite a prompt admitted while its response is pending", async () => {
-  let h;
-  h = harness({ api: { activateSessionRevision: async () => {
-    h.update({ isRunning: true, messages: [...h.state().messages, row("u3", "user")] });
-    return { messages: previous };
-  } } });
-  await h.actions.activateMessageRevision("u2", 1);
-  assert.equal(h.state().messages.at(-1).id, "u3");
-});
 
 test("smart stop refuses a different pending user projected during its reload", async () => {
   const messages = previous.slice(0, 4);
@@ -165,9 +148,9 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
   const huge = [...previous];
   huge[1] = { ...huge[1], content: "A".repeat(65 * 1024 * 1024) };
   const wire = [];
-  const ipc = ipcHarness(false, (method) => method === "session.activateRevision"
-    ? { messages: huge }
-    : { ok: true, deleted: true, deletedCount: 2, retracted: true, removedCount: 1 });
+  const ipc = ipcHarness(false, () => ({
+    ok: true, deleted: true, deletedCount: 2, retracted: true, removedCount: 1,
+  }));
   let bridge;
   const shared = { ErrorCodes, IPC, IPC_WHITELIST };
   const rendererHealth = load("../electron/shared/renderer-health.ts", {});
@@ -180,7 +163,7 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
     electron: { contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } }, webUtils: {}, ipcRenderer: { on(channel) { assert.equal(channel, rendererHealth.RENDERER_HEALTH_PORT); }, invoke: async (channel, input) => {
       wire.push(JSON.stringify({ channel, input }));
       const key = Object.keys(IPC.invoke).find((key) => IPC.invoke[key] === channel);
-      assert.ok(["sessionDeleteMessage", "sessionRetractPendingPrompt", "sessionActivateRevision"].includes(key));
+      assert.ok(["sessionDeleteMessage", "sessionRetractPendingPrompt"].includes(key));
       return { ok: true, data: await ipc.invoke(key, input) };
     } } }, "@pi-desktop/shared": shared, "@pi-desktop/shared/protocol": shared,
     // Boot-animation descriptor decoding (D679); no argument, nothing to read.
@@ -201,9 +184,6 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
   assert.ok(Buffer.byteLength(wire[0]) < 256);
   assert.equal(h.state().messages[1].content, huge[1].content);
   assert.deepEqual(h.state().messages.map((message) => message.id), ["u1", "t1", "a1"]);
-  h.update({ messages: huge });
-  await h.actions.activateMessageRevision("u2", 1);
-  assert.equal(h.state().messages[1].content, huge[1].content);
   const submitted = { messageCountBeforeSend: 3, draft: { text: "second", fileReferences: [] } };
   const stopMessages = huge.slice(0, 4);
   // Agent abort is outside the transcript mutation channel under test.
@@ -215,7 +195,7 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
   await stop.actions.abort();
   assert.equal(await submitted.abortResolution, true);
   assert.equal(stop.state().messages[1].content, huge[1].content);
-  assert.equal(wire.length, 3);
+  assert.equal(wire.length, 2);
   assert.ok(wire.every((frame) => Buffer.byteLength(frame) < 256));
 });
 
