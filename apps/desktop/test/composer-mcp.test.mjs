@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
-const { createComposerCommandService } = await import("../electron/main/ipc/composer-ipc.ts");
+const { createComposerCommandService, registerComposerIpc } = await import("../electron/main/ipc/composer-ipc.ts");
 
 const record = (id, extra = {}) => ({ id, label: "Documentation", transport: "http", enabled: true, createdAt: "", updatedAt: "", ...extra });
 const ready = (serverId) => ({ serverId, state: "ready", toolCount: 1, toolNames: ["search"], updatedAt: 0 });
@@ -94,6 +94,7 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace, o
     emitAgentEvent() {}, setNotificationViewingSessionId() {},
     optionalWorkspaceRoot: async () => projectPath,
     composerCommandService: commandService,
+    turnSkillSources: options.turnSkillSources ?? { published: () => [], current: async () => [] },
     loadComposerTemplatesCached: async () => [],
   });
   return { calls, sidecarCalls, released: () => released,
@@ -439,4 +440,84 @@ test("remote sessions do not offer or expand the local-only visualize skill", as
   const skillIds = (commands) => commands.flatMap((c) => c.kind === "skill" ? [c.skillId] : []);
   assert.ok(skillIds(await catalog.buildComposerCommands(null)).includes("pi-desktop/visualize"));
   assert.ok(!skillIds(await catalog.buildComposerCommands(null, { remote: true })).includes("pi-desktop/visualize"));
+});
+
+test("draft, session menu, prompt and steering resolve only the bound remote project skills", async () => {
+  const projectPath = "remote-project:target";
+  const remoteWorkspace = { hostKey: "host-b", path: "/same" };
+  let menu;
+  const localRoots = [];
+  let enabled = true;
+  const activeUserSkills = async (root, binding) => {
+    if (root === projectPath) assert.deepEqual(binding, remoteWorkspace);
+    return enabled ? [{ id: root === projectPath ? "bound" : "draft", name: root }] : [];
+  };
+  const catalog = registerComposerIpc({
+    registrar: { handle: (_, handler) => { menu = handler; } },
+    optionalWorkspaceRoot: async () => "remote-project:draft",
+    getComposerSession: async id => id === "target" ? { projectPath, remoteWorkspace } : undefined,
+    plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
+    agentExtensions: { allCommands: () => [] }, pluginActiveInProject: () => true,
+    activeUserSkills,
+    refreshUserMcp: async root => localRoots.push(root),
+    loadComposerTemplatesCached: async root => { localRoots.push(root); return []; },
+  });
+  assert.equal((await menu()).commands.find(c => c.skillId === "draft")?.title, "remote-project:draft");
+  const selected = (await menu({ sessionId: "target" })).commands.find(c => c.skillId === "bound");
+  assert.equal(selected?.title, projectPath);
+  await assert.rejects(menu({ sessionId: "gone" }));
+  const input = `/${selected.name} inspect`;
+  // The turn published the bound project's Skill; steering re-reads the catalog.
+  const published = [{ id: "bound", name: projectPath }];
+  const released = [];
+  const fixture = promptFixture(catalog, projectPath, remoteWorkspace, {
+    turnSkillSources: {
+      published: (sessionId, turnId) => sessionId === "target" && turnId === "turn-1" ? published : [],
+      current: activeUserSkills,
+    },
+    bridge: {
+      queue: { list: () => [] },
+      reserveTranscriptMessageId: (_sessionId, id) => () => released.push(id),
+    },
+  });
+  await fixture.prompt(input);
+  await fixture.steer(input);
+  const prompt = fixture.calls.find(c => c.method === "session.appendMessage").params.message;
+  const steer = fixture.sidecarCalls.find(c => c.method === "agent.steer").params.message;
+  for (const row of [prompt, steer]) {
+    assert.equal(row.command, input);
+    assert.equal(row.skillMentions?.[0].id, "bound");
+    assert.match(row.content, /"bound"/);
+  }
+  // A Skill the turn published but the catalog has since lost is refused,
+  // never forwarded to the running turn as plain text.
+  enabled = false;
+  const steered = fixture.sidecarCalls.filter(c => c.method === "agent.steer").length;
+  await assert.rejects(fixture.steer(input), { errorCode: "SKILL_SOURCE_CHANGED" });
+  const deliveryId = "550e8400-e29b-41d4-a716-4466554400d2";
+  await assert.rejects(fixture.steer(input, { [TRUSTED_STEERING_DELIVERY]: deliveryId }), {
+    errorCode: "SKILL_SOURCE_CHANGED",
+  });
+  assert.ok(released.includes(deliveryId));
+  assert.equal(fixture.sidecarCalls.filter(c => c.method === "agent.steer").length, steered);
+  assert.ok(localRoots.every(root => root === null));
+});
+
+test("a local session's menu keeps the window workspace its send path expands against", async () => {
+  let menu;
+  const roots = [];
+  registerComposerIpc({
+    registrar: { handle: (_, handler) => { menu = handler; } },
+    optionalWorkspaceRoot: async () => "/work/window",
+    // A temporary session has no project; a project session may differ from the window.
+    getComposerSession: async id => (id === "temporary" ? {} : { projectPath: "/work/other" }),
+    plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
+    agentExtensions: { allCommands: () => [] }, pluginActiveInProject: () => true,
+    activeUserSkills: async () => [],
+    loadComposerTemplatesCached: async root => { roots.push(root); return []; },
+  });
+  await menu({ sessionId: "temporary" });
+  await menu({ sessionId: "project" });
+  await menu();
+  assert.deepEqual(roots, ["/work/window", "/work/window", "/work/window"]);
 });

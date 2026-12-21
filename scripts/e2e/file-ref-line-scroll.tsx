@@ -17,6 +17,7 @@ function AttachmentFixture() {
 }
 
 const targetPath = "src/ProductCatalogService.java";
+const windowsScratch = String.raw`C:\Users\Alice\.pi-desktop\scratch\fixture-session\report.md`;
 const targetLine = 311;
 const content = Array.from({ length: 360 }, (_, index) => `// line ${index + 1}`).join("\n");
 const readPaths: string[] = [];
@@ -33,8 +34,9 @@ window.piDesktop = {
     if (channel === IPC.invoke.fsResolveRef) {
       const ref = String(input?.ref ?? "");
       if (ref === "late.java") await new Promise<void>((resolve) => { pauseResolve = resolve; });
-      const external = ref.startsWith("/") || ref.startsWith("attachments/");
-      const absolutePath = external ? ref.startsWith("/") ? ref : `/scratch/${ref}` : `/workspace/${ref}`;
+      const absolute = ref.startsWith("/") || ref === windowsScratch;
+      const external = absolute || ref.startsWith("attachments/");
+      const absolutePath = external ? absolute ? ref : `/scratch/${ref}` : `/workspace/${ref}`;
       return { ok: true, data: { match: { root: external ? "scratch" : "workspace", relativePath: ref,
         absolutePath, matchedBy: "exact-relative", sessionScratch: external,
         ...(!external ? { projectRoot: { path: "/workspace", name: "Fixture", primary: true } } : {}) } } };
@@ -69,7 +71,7 @@ void i18n.use(initReactI18next).init({ lng: "en", fallbackLng: "en", keySeparato
     <div className="fixture-markdown"><Markdown renderDiagrams={false} source={[
       "[核查报告.md](核查报告.md)", "[FilesTab.tsx](src/FilesTab.tsx:125:8)",
       "[scratch](/scratch/run.java:25)", "[worktree](/worktree/branch.java:33)",
-      "[late](late.java:10)", "[page](page.html)",
+      "[late](late.java:10)", `[page](page.html) [Windows report](${windowsScratch}:12:3)`,
     ].join("\n\n")} /></div>
     <FilesTab />
   </I18nextProvider>));
@@ -101,6 +103,9 @@ void i18n.use(initReactI18next).init({ lng: "en", fallbackLng: "en", keySeparato
     links[2].click();
     await until(() => decode().path === "/scratch/run.java", "scratch file did not open File Manager");
     const scratch = decode();
+    links[6].click();
+    await until(() => decode().path === windowsScratch, "Windows Markdown lost its scratch directory separator");
+    const windows = decode();
     links[3].click();
     await until(() => decode().path === "/worktree/branch.java", "worktree path changed");
     const worktree = decode();
@@ -152,7 +157,7 @@ void i18n.use(initReactI18next).init({ lng: "en", fallbackLng: "en", keySeparato
     pauseResolve!();
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     const staleIgnored = beforeSessionSwitch === JSON.stringify(useAppStore.getState().workPanelTabs);
-    return { positioned, repeated, markdown, scratch, worktree, attachment, readsBeforeFallback, legacy, denied, staleIgnored,
+    return { positioned, repeated, markdown, scratch, windows, worktree, attachment, readsBeforeFallback, legacy, denied, staleIgnored,
       latestClickWon, pluginEnableCalls, readPaths };
   };
 }).catch(console.error);

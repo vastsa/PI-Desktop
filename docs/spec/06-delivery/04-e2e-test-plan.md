@@ -258,6 +258,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | C / D / Quality — Sidebar lists at high zoom | E2E-LAYOUT-sidebar-height |
 | C / D / Quality — Reversible idle-session archiving | E2E-SESSION-auto-archive |
 | E / Quality — Browser screenshot timeout recovery | E2E-BROWSER-capture-resize |
+| C / E / Quality — Browser element picked into the Composer as a file reference | E2E-BROWSER-element-pick-adds-reference-to-composer |
 | E / Quality — Hidden Browser pages released after 30 idle minutes | E2E-BROWSER-idle-page-release |
 | A / C / Quality — Sidebar material and settings return | E2E-LAYOUT-sidebar-settings |
 | C / Quality — Destination loading and focus | E2E-087b |
