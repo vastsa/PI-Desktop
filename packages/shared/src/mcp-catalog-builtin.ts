@@ -10,7 +10,7 @@ import type { McpCatalogFile } from "./mcp-catalog.js";
 
 export const BUILTIN_MCP_CATALOG: McpCatalogFile = {
   schemaVersion: 1,
-  updatedAt: "2026-09-12",
+  updatedAt: "2026-12-20",
   source: "builtin",
   servers: [
     {
@@ -161,6 +161,18 @@ export const BUILTIN_MCP_CATALOG: McpCatalogFile = {
       verified: true,
       transport: "http",
       url: "https://mcp.deepwiki.com/mcp",
+    },
+    {
+      id: "health-vietnam",
+      name: "Health Vietnam",
+      description: "医疗指南、知识图谱与临床指标参考计算器",
+      author: "Health Vietnam",
+      homepage: "https://github.com/healthvietnam/healthvietnam.com",
+      categories: ["docs", "data"],
+      verified: true,
+      transport: "http",
+      url: "https://healthvietnam.com/mcp",
+      notes: "仅供教育与参考，不能用于诊断；请勿发送个人健康信息",
     },
     {
       id: "notion",
