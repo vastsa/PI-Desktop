@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow } from "electron";
@@ -26,7 +27,31 @@ async function run(): Promise<void> {
     <a id="next" href="${outsideNextUrl}">Next local file</a>`);
   const outsideStartUrl = pathToFileURL(realpathSync(outsideStart)).href;
 
-  const server = createServer((_request, response) => {
+  const certificates = join(process.cwd(), "scripts/e2e/fixtures/certificates");
+  const tls = createHttpsServer({
+    key: readFileSync(join(certificates, "localhost-key.pem")),
+    cert: readFileSync(join(certificates, "localhost-cert.pem")),
+  }, (_request, response) => response.end("TLS fixture"));
+  tls.listen(0, "127.0.0.1");
+  await once(tls, "listening");
+  const tlsAddress = tls.address();
+  assert(tlsAddress && typeof tlsAddress !== "string");
+  const untrusted = "https://localhost:" + tlsAddress.port;
+  let blockedHits = 0;
+  const blocked = createServer((_request, response) => {
+    blockedHits++;
+    response.end("unexpected");
+  });
+  blocked.listen(0, "127.0.0.1");
+  await once(blocked, "listening");
+  const other = blocked.address();
+  assert(other && typeof other !== "string");
+  const forbidden = `http://127.0.0.1:${other.port}/`;
+  const server = createServer((request, response) => {
+    if (request.url === "/redirect") {
+      response.writeHead(302, { Location: forbidden }).end();
+      return;
+    }
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     response.end("<!doctype html><title>HTTP page</title><p>HTTP fixture</p>");
   });
@@ -36,7 +61,9 @@ async function run(): Promise<void> {
   assert(address && typeof address !== "string");
   const httpUrl = `http://127.0.0.1:${address.port}/`;
   const window = new BrowserWindow({ width: 800, height: 600, show: false });
-  const pane = new BrowserPane(() => {});
+  process.env.PI_CODE_BROWSER_ALLOWED_ORIGINS = [httpUrl, untrusted].join(",");
+  const popups: string[] = [];
+  const pane = new BrowserPane(() => {}, (url) => popups.push(url));
 
   try {
     pane.setWindow(window);
@@ -75,6 +102,20 @@ async function run(): Promise<void> {
     assert.equal(wc.getURL(), httpUrl, "missing files never reach Electron navigation");
     assert.equal(pane.getState()?.loadError, "LOCAL_FILE_NOT_ALLOWED");
 
+    assert.equal(await pane.navigateAndWait(forbidden, workspace), null);
+    const load = (url: string) => wc.executeJavaScript(
+      `fetch(${JSON.stringify(url)}, {mode:"no-cors"}).then(() => true, () => false)`,
+    );
+    assert.equal(await load(httpUrl), true);
+    assert.equal(await load(forbidden), false);
+    assert.equal(await load(httpUrl + "redirect"), false);
+    await wc.executeJavaScript(`window.open(${JSON.stringify(forbidden)}); window.open(location.href); void 0`);
+    assert.deepEqual(popups, [httpUrl]);
+    await pane.navigateAndWait(httpUrl + "redirect", workspace, 5_000);
+    assert.equal(blockedHits, 0);
+    await pane.navigateAndWait(untrusted, workspace, 5_000);
+    assert.match(pane.getState()?.loadError ?? "", /ERR_CERT_/);
+
     console.log(JSON.stringify({
       ok: true,
       electron: process.versions.electron,
@@ -83,10 +124,14 @@ async function run(): Promise<void> {
       absolutePath: true,
       localFileLink: true,
       httpPageLoads: true,
+      blockedCrossOriginRequests: true,
+      rejectedUntrustedCertificate: true,
       missingFileBlocked: true,
     }));
   } finally {
     pane.dispose();
+    blocked.close();
+    tls.close();
     if (!window.isDestroyed()) window.destroy();
     await new Promise<void>((resolve, reject) => {
       server.close((error) => error ? reject(error) : resolve());

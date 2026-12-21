@@ -539,10 +539,14 @@ Rules the control encodes:
   connection; a later explicit tool call retries the handshake
   and can recover without an edit or Test connection. Removed tools return
   `TOOL_NOT_FOUND`. Recovery never replays a failed `tools/call`, which may
-  already have performed a mutation. An HTTP timeout, expired session, or
+  already have performed a mutation. An HTTP timeout, failed session repair, or
   proxy response of 502, 503, or 504 marks the connection failed. Cancelling
   a call releases its wait for recovery without stopping a shared handshake. If a settings probe fails during a business call,
   explicit recovery waits for that call to finish before replacing its client.
+- Session assembly connects at most 16 active servers per workspace. Servers
+  beyond that cap are excluded from that workspace's catalog, Composer commands,
+  and tool dispatch. They report `skippedOverCap` so the Settings page explains
+  why they produced no tools.
 - Test connection uses the requested settings project, or the currently open
   project when no project is supplied. It retries that workspace and clears the
   same server's other idle failed workspace connections, so a successful test
@@ -550,6 +554,31 @@ Rules the control encodes:
   connections in other projects, active tool calls, and ongoing handshakes are
   preserved. The returned test status describes the tested workspace.
 
+- A Streamable HTTP request that actually carried the session id obtained by
+  `initialize` and receives HTTP `404` invalidates that cached session. The
+  client shares one fresh handshake and full catalog discovery across concurrent
+  callers, within the original call deadline. A tool call still returns its
+  original failure even if the replacement handshake fails. HTTP status alone
+  cannot establish whether a proxy or handler failed after execution, so the
+  client never resends it automatically. Later explicit
+  calls reuse the repaired connection and validate against the fresh catalog.
+  Cancellation, close, configuration changes, and narrowed scope stop recovery
+  or prevent later dispatch. Already accepted calls on the retiring transport
+  may finish without being replayed. Old replies, close callbacks, and settings
+  probes cannot overwrite the replacement session. An expiry probe without a
+  replacement reports `idle` and permits rediscovery. A session-bearing
+  cancellation notification's `404` also retires the stale session without
+  restarting the canceled call. Catalog assembly adopts background recovery
+  completed after caller cancellation or timeout. Repeated
+  failures do not recurse; a later explicit call can recover. Initial or
+  stateless `404`, cross-origin requests without a forwarded session, other HTTP
+  errors, network failures, timeouts, JSON-RPC errors, and tool errors do not
+  trigger this session repair. A generic HTTP `404` after actual execution
+  receives the same no-replay guarantee as a genuine session-expiry response.
+- A configured `mcp-protocol-version` header override replaces the built-in
+  version only on its configured origin. Cross-origin redirects keep the
+  built-in protocol version and receive none of the configured headers or
+  session id.
 - Streamable HTTP `202 Accepted` acknowledgements for notifications and client
   responses are not JSON-RPC replies. Any acknowledgement body is discarded,
   including plain-text `Accepted`; ordinary request replies still follow the
@@ -570,7 +599,9 @@ Rules the control encodes:
   server that rejects both transports keeps the original streamable HTTP error,
   except that authentication and permission errors from the GET take precedence.
   The transport chosen by initialize is fixed for the session; closing the
-  client aborts the stream, and a stream that ends closes the session. Invalid
+  client aborts the stream even while the endpoint event is still pending, so a
+  late endpoint cannot resurrect the connection, and a stream that ends closes
+  the session. Invalid
   JSON or a non-object message on the legacy stream closes the session and
   fails pending calls immediately, without logging the response body.
 - The MCP row shows “Authorization required” only when runtime status explicitly

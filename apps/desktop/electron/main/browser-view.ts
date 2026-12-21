@@ -23,6 +23,26 @@ import { BrowserBackingHost } from "./browser-backing-host";
 const PARTITION = "persist:work-browser";
 const LIVE_RELOAD_DEBOUNCE_MS = 250;
 
+// Browser guests share one partition. Its policy is deployment-owned and
+// independent of which tab is visible or whether a renderer is attached.
+export function browserOrigins(value: string | undefined): Set<string> | undefined {
+  if (value === undefined) return undefined;
+  const origins = new Set<string>();
+  for (const item of value.split(",")) {
+    const raw = item.trim();
+    if (!/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(raw) || !isAllowedHttpUrl(raw)) continue;
+    origins.add(new URL(raw).origin);
+  }
+  return origins;
+}
+
+function permitsOrigin(origins: Set<string> | undefined, url: string): boolean {
+  if (!origins) return true;
+  const target = new URL(url);
+  return (target.protocol === "http:" || target.protocol === "https:") &&
+    !target.username && !target.password && origins.has(target.origin);
+}
+
 export function normalizeUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -143,6 +163,7 @@ export class BrowserPane {
   private loadError: { url: string; message: string } | null = null;
   private cancelPending: (() => void) | null = null;
 
+  private readonly origins = browserOrigins(process.env.PI_CODE_BROWSER_ALLOWED_ORIGINS);
   private readonly onOpenUrl?: (url: string) => void;
   private readonly backingHost: BrowserBackingHost;
 
@@ -252,7 +273,7 @@ export class BrowserPane {
     const target = localPath
       ? pathToFileURL(localPath).toString()
       : localInput ? null : normalizeUrl(raw);
-    if (!target) {
+    if (!target || (!localPath && !permitsOrigin(this.origins, target))) {
       this.beginManagedNavigation();
       this.loadError = { url: raw, message: localInput ? "LOCAL_FILE_NOT_ALLOWED" : "INVALID_URL" };
       const state = this.getState();
@@ -375,7 +396,7 @@ export class BrowserPane {
     const url = this.getWebContents()?.getURL();
     if (!url) return;
     const allowed = parseAllowedExternalUrl(url);
-    if (allowed) {
+    if (allowed && permitsOrigin(this.origins, allowed)) {
       void shell.openExternal(allowed);
       return;
     }
@@ -502,9 +523,18 @@ export class BrowserPane {
     surface.setBounds(this.bounds);
     this.surface = surface;
     const wc = view.webContents;
+    const origins = this.origins;
+    if (origins) {
+      // Electron keeps only the last listener for a session. Capture no pane
+      // here: the same policy covers redirects and subresources in every tab.
+      wc.session.webRequest.onBeforeRequest((details, callback) => {
+        const network = /^(?:https?|wss?|ftp):/i.test(details.url);
+        callback({ cancel: network && !permitsOrigin(origins, details.url) });
+      });
+    }
     wc.setWindowOpenHandler(({ url }) => {
       const allowed = parseAllowedExternalUrl(url);
-      if (allowed) {
+      if (allowed && permitsOrigin(this.origins, allowed)) {
         if (this.onOpenUrl) this.onOpenUrl(allowed);
         else void shell.openExternal(allowed);
       }
@@ -514,7 +544,7 @@ export class BrowserPane {
       callback(false);
     });
     wc.on("will-navigate", (event, url) => {
-      if (isAllowedHttpUrl(url)) {
+      if (isAllowedHttpUrl(url) && permitsOrigin(this.origins, url)) {
         this.nativeNavigationPending = this.hasCurrentStateEventScope();
         return;
       }

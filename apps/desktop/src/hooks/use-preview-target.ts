@@ -245,12 +245,8 @@ function useResolveChatFileRef() {
  *
  * A project or session-scratch `.html` page stays with the side browser
  * (ADR 0163): it is a page to run, not a file to read. A direct click on a
- * plain project file starts or retries the bundled file view; a positioned
- * `path:line` reference uses the host file tab, which can scroll to the line.
- * The plugin view accepts opaque path locations and has no line-navigation
- * contract, so positioned references keep their path unchanged and use the
- * host viewer's existing scroll support. Other scratch and attachment files
- * also use the host file tab.
+ * project file starts or retries the bundled view. Older views still receive
+ * literal paths only. The host viewer handles positions they cannot display.
  */
 export function useOpenChatFileRef() {
   const { t } = useTranslation();
@@ -273,6 +269,7 @@ export function useOpenChatFileRef() {
       const line = options?.line;
       const column = options?.column;
       const destination = options?.destination;
+      const hasPosition = line !== undefined || column !== undefined;
       void (async () => {
         const resolved = await resolveRef(path, baseDir, options);
         if (!resolved) return;
@@ -310,6 +307,27 @@ export function useOpenChatFileRef() {
           showToast(t("chat.fileManagerUnavailable"), { variant: "error" });
           return;
         }
+        const openInManager = (path: string) => {
+          const positioned = useAppStore.getState().pluginViews.some((view) =>
+            view.pluginId === FILE_MANAGER_PLUGIN_TAB.pluginId &&
+            view.viewId === FILE_MANAGER_PLUGIN_TAB.viewId && view.positionedFileManager,
+          );
+          if (!hasPosition && !(positioned && path.startsWith("pi-file-open:"))) {
+            openTab(fileManagerPluginTab(path));
+            return;
+          }
+          const validPosition = line !== undefined && Number.isSafeInteger(line) && line > 0 &&
+            (column === undefined || (Number.isSafeInteger(column) && column > 0));
+          if (positioned && (!hasPosition || validPosition)) {
+            const payload = { version: 1, requestId: crypto.randomUUID(), path, line, column };
+            const location = "pi-file-open:v1:" + encodeURIComponent(JSON.stringify(payload));
+            if (location.length <= 8192) {
+              openTab(fileManagerPluginTab(location));
+              return;
+            }
+          }
+          openFile(resolved.path, mimeType, { line, column });
+        };
         if (destination === "file-manager") {
           if (current.workspace?.remote) {
             showToast(t("chat.fileManagerOpenFailed"), { variant: "error" });
@@ -327,11 +345,7 @@ export function useOpenChatFileRef() {
             showToast(t("chat.fileManagerOpenFailed"), { variant: "error" });
             return;
           }
-          openTab(
-            fileManagerPluginTab(
-              resolved.inProject ? resolved.path : resolved.absolutePath,
-            ),
-          );
+          openInManager(resolved.inProject ? resolved.path : resolved.absolutePath);
           return;
         }
         if (destination === "built-in-browser") {
@@ -363,7 +377,6 @@ export function useOpenChatFileRef() {
           }
           return;
         }
-        const hasPosition = line !== undefined || column !== undefined;
         if (
           !current.workspace?.remote &&
           !hasPosition &&
@@ -377,7 +390,7 @@ export function useOpenChatFileRef() {
           openUrl(resolved.absolutePath);
           return;
         }
-        if (!current.workspace?.remote && resolved.inProject && !hasPosition) {
+        if (!current.workspace?.remote && resolved.inProject) {
           if (await ensureFileManagerView(workspacePath)) {
             const latest = useAppStore.getState();
             if (
@@ -386,7 +399,7 @@ export function useOpenChatFileRef() {
             ) {
               return;
             }
-            openTab(fileManagerPluginTab(resolved.path));
+            openInManager(resolved.path);
             return;
           }
           const latest = useAppStore.getState();

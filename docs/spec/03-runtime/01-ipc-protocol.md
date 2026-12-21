@@ -1673,6 +1673,14 @@ share that child; sessions in different workspaces use separate children.
 A projectless session uses the user's home directory. Idle cached connections
 may be closed under the runtime's connection limit and are reconnected when
 the session needs them again.
+Session assembly connects at most 16 active servers per workspace. Servers
+beyond that cap are excluded from that workspace's session; a shared HTTP
+connection may still serve another workspace. Their status reports
+`skippedOverCap: true` so `mcp.list` and the Settings page show why they
+produced no tools instead of dropping them silently. `mcp.list` reports
+statuses for the project the query names, falling back to the open workspace.
+It reports that workspace's own stdio client state. Composer and explicit tool
+dispatch use the same admission limit, including for previously discovered names.
 Stopping a session aborts its in-flight user MCP tool calls. The client sends
 `notifications/cancelled` for each active request without closing a connection
 used by other sessions; a completed or canceled tool call is never replayed.
@@ -1709,6 +1717,7 @@ type McpServerStatus = {
  toolNames?: string[]
  message?: string
  updatedAt: number
+ skippedOverCap?: boolean
 }
 ```
 
@@ -1865,6 +1874,7 @@ When authorization-server metadata has no `registration_endpoint` and no reusabl
 - `McpServerStatus` includes:
   - `hasOauth: boolean` — whether the server has an encrypted OAuth secret stored in host-core (`secret:mcp:<serverId>:oauth`).
   - `authRequired: boolean` — flags that a connection attempt or `tools/call` returned HTTP 401 Unauthorized and user re-authentication is required.
+  - `skippedOverCap: boolean` — the server stayed above the per-workspace active-server cap at the last session assembly and was excluded from that workspace's session; its configuration is intact and it may still be connected for another workspace.
 - OAuth tokens (`accessToken`, `refreshToken`, `expiresAt`, `resource`, `clientId`, `redirectUris`) are persisted exclusively in host-core encrypted secrets under `secret:mcp:<serverId>:oauth` and never exposed to the renderer. Authorization-server endpoints must be HTTPS (loopback HTTP is the only exception). Token-endpoint error bodies stay in main-process logs and are not copied into renderer events.
 
 ## 12c. Subagent API (D202)
@@ -1978,6 +1988,14 @@ Renderer IPC kept for the Plan-safe preview facade and URL fallback:
 
 - `browser/openExternal({url?})` — allowlisted http(s)/mailto, or the current
   guest URL when omitted
+- The bundled `pi.file-manager/manager` view at `0.9.1-pi.5` advertises
+  `positionedFileManager: true` in addition to `sessionFileManager: true`.
+  Its opaque location may contain `pi-file-open:v1:` followed by URI-encoded
+  JSON with `version: 1`, a unique `requestId` (1–128 characters), a nonempty
+  `path` and optional positive, one-based integer `line` and `column`. A column
+  requires a line. The encoded location is limited to 8192 characters.
+  Unversioned paths remain literal outside the reserved namespace. The
+  `-pi.4` view retains session isolation without positioned requests.
 - Renderer plugin-view open/close requests may carry `sessionId` and `tabId`.
   Open binds the resource tab after checking the plugin contribution and scope;
   close releases only that tab's retained page (or the session's pages when no

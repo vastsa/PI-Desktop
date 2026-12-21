@@ -33,7 +33,9 @@ const stopApplication = async () => {
   const running = application;
   application = undefined;
   if (!running) return;
-  // Close dialogs are outside this fixture; bound cleanup of its own process.
+  // Enter automated shutdown only after the real desktop session is done.
+  // A quit confirmation would otherwise block the restart on Windows.
+  await running.evaluate(() => { process.env.PI_DESKTOP_BOOT_PROBE = "1"; });
   const fallback = setTimeout(() => running.process().kill("SIGKILL"), 5_000);
   try { await running.close(); } finally { clearTimeout(fallback); }
 };
@@ -190,7 +192,7 @@ try {
   const assertReference = (detail) => {
     const user = detail.session.messages.find((message) => message.role === "user");
     assert.deepEqual(user.attachments.map(({ ref, lineRange }) => ({ ref, lineRange: {start: lineRange.start, end: lineRange.end} })), [
-      { ref: source, lineRange: { start: 1, end: 2 } },
+      { ref: source.replaceAll("\\", "/"), lineRange: { start: 1, end: 2 } },
     ]);
     assert.equal(detail.session.messages.some((message) => message.role === "tool" || message.toolCall), false);
   };

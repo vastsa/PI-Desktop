@@ -31,10 +31,9 @@ told which file to show.
    to nothing, the files-panel ignore set applies, and a reference that matches
    nothing opens **nothing** and reports itself.
 2. **The destination follows where the reference resolved.** A project file opens
-   in `pi.file-manager`, except a positioned reference (`:line`, `:line:column`,
-   `:line-range`, `#Lline[-Lend]`), which opens in the host's read-only `file:` tab
-   so the requested source line can be shown — the bundled view has no
-   line-navigation contract. Scratch and attachment files open in the host `file:`
+   in `pi.file-manager`. [Positioned project references](file-manager-positions.md)
+   use its location contract when available. Earlier views still send these
+   references to the host's read-only tab. Scratch and attachment files open in the host `file:`
    tab because they live outside that view's project root. An unpositioned
    `.html` / `.htm` file in the session's project group or own scratch directory
    opens in the side browser (ADR 0163), with browser roots resolved from the

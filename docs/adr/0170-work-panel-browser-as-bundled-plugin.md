@@ -8,6 +8,8 @@
   [ADR 0105](0105-files-as-a-bundled-plugin.md) ·
   [07-plugins](../spec/07-plugins/README.md)
 
+See also [Deployment origin restrictions](browser-deployment-origins.md).
+
 ## Context
 
 The work-panel browser was a host-built launcher row (`HEADER_TOOLS`) plus a
