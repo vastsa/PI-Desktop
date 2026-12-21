@@ -163,11 +163,13 @@ is forwarded from the host's `plugin.installProgress` notification.
 The shipped `pluginChanged` event carries a `reason` so the renderer can decide
 what to refetch. Reasons include `install`, `loadDev`, `reload`, `settings`,
 `scope`, `enable`, `disable`, `uninstall`, `crash`, `service`, `restore`,
-`market.install`, `market.applyUpdates`, and `themes` (runtime `themes.upsert` /
-`themes.remove` / `themes.setVariables`). `service` fires on every
-supervision transition and is the cheapest of them — only the service list needs
-a reload. `restore` fires once when startup recovery has loaded the enabled
-plugins, so a surface that listed them earlier still sees them.
+`recover`, `market.install`, `market.applyUpdates`, and `themes` (runtime
+`themes.upsert` / `themes.remove` / `themes.setVariables`). `service` fires on
+every supervision transition and is the cheapest of them — only the service
+list needs a reload. `restore` fires once when startup recovery has loaded the
+enabled plugins, so a surface that listed them earlier still sees them.
+`recover` fires when a host that exited on an unresponsive parent was reloaded
+by the supervisor, so its contributions and views reappear without a restart.
 
 `settingsChanged` (`pi-desktop/app/event/settingsChanged`) carries a settings
 patch when the **host** writes app settings outside the renderer path — today

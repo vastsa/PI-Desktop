@@ -108,7 +108,12 @@ function positiveIntEnv(name, fallback) {
 }
 const PING_INTERVAL_MS = positiveIntEnv("PI_PLUGIN_PING_INTERVAL_MS", 10_000);
 const PING_MISSES = positiveIntEnv("PI_PLUGIN_PING_MISSES", 2);
+// Exit status for "the parent stopped answering pings" (EX_TEMPFAIL). The
+// parent may only be stalled, so the broker treats this as recoverable.
+// Must match PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE in plugin-runtime.ts.
+const PARENT_UNRESPONSIVE_EXIT_CODE = 75;
 let missedPings = 0;
+let lastPongAt = Date.now();
 let nextPingId = 1;
 
 let pluginId = "";
@@ -923,7 +928,35 @@ function onHostMessage(handler) {
 if (parentPort) {
   const heartbeat = setInterval(() => {
     missedPings += 1;
-    if (missedPings > PING_MISSES || !trySend({ t: "ping", id: nextPingId++ })) {
+    if (missedPings > PING_MISSES) {
+      clearInterval(heartbeat);
+      // The parent may only be stalled, not gone. Record why this exit is
+      // recoverable with numeric counters only; a parent-port frame queued
+      // behind earlier pings can be dropped when the host exits, so write a
+      // short line to stderr for the broker's plugin.stdio audit stream.
+      let exiting = false;
+      let flushFallback;
+      const exitAfterFlush = () => {
+        if (exiting) return;
+        exiting = true;
+        if (flushFallback) clearTimeout(flushFallback);
+        process.exit(PARENT_UNRESPONSIVE_EXIT_CODE);
+      };
+      flushFallback = setTimeout(exitAfterFlush, 100);
+      try {
+        process.stderr.write(
+          `plugin host: parent unresponsive after ${missedPings} missed pings ` +
+            `(heartbeat timeout: pingMisses=${PING_MISSES} ` +
+            `pingIntervalMs=${PING_INTERVAL_MS} ` +
+            `sinceLastPongMs=${Date.now() - lastPongAt})\n`,
+          exitAfterFlush,
+        );
+      } catch {
+        // stderr may be gone too; the exit code still reaches the broker.
+        exitAfterFlush();
+      }
+    }
+    if (!trySend({ t: "ping", id: nextPingId++ })) {
       clearInterval(heartbeat);
       process.exit(0);
     }
@@ -939,6 +972,7 @@ onHostMessage((message) => {
   if (!message || typeof message !== "object") return;
   if (message.t === "pong") {
     missedPings = 0;
+    lastPongAt = Date.now();
     return;
   }
   if (message.t === "res") {

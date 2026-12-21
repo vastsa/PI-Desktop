@@ -35,6 +35,7 @@ import { createDesktopConsentService } from "../plugin-desktop-consent";
 import { PluginRuntime } from "../plugin-runtime";
 import { createSpeechService } from "./speech-service";
 import { PluginShortcutRegistry } from "../plugin-shortcut-registry";
+import { reportPluginCrash, reportPluginRecovered } from "./plugin-host-events";
 import { PluginWebSocketRegistry } from "../plugin-websocket";
 import { hostGlobalShortcutBindings } from "../bootstrap/launcher";
 import { UserMcpRuntime } from "../user-mcp";
@@ -448,26 +449,14 @@ export function createPluginServices({
     },
     complete: createPluginCompletion({ getHost, resolveAgentRuntimeLaunch, vendorOAuth }),
     onPluginSettingsChanged: () => { void invalidateCacheWarming(); },
-    // A plugin host process dying is contained: contributions are already
-    // deregistered by the runtime, we only have to tell the user and the UI.
-    onPluginCrash: ({ pluginId, exitCode, exitCodeHex }) => {
-      logger.app("plugin", "error", "plugin host process crashed", {
-        pluginId,
-        code: "PLUGIN_CRASHED",
-        data: {
-          exitCode,
-          ...(exitCodeHex ? { exitCodeHex } : {}),
-        },
-      });
-      // No toast here: the runtime already raised one through `showToast` on the
-      // same code path, and a second identical message reads as two failures.
-      // The view's page outlived the process behind its bridge, so it is a dead
-      // surface. Drop it; the renderer re-opens it on the pluginChanged event if
-      // the tab is still active and the plugin came back.
-      pluginViews.closePlugin(pluginId);
-      if (pluginId === BROWSER_PLUGIN_ID) browserHost.disposeGuest();
-      sendToRenderer(IPC.event.pluginChanged,{ reason: "crash", pluginId });
-    },
+    // A crash is contained: the runtime already cleaned contributions and
+    // toast state; the UI drops stale views and refreshes on pluginChanged.
+    onPluginCrash: (info) =>
+      reportPluginCrash(
+        { logger, pluginViews, browserHost, sendToRenderer, browserPluginId: BROWSER_PLUGIN_ID },
+        info,
+      ),
+    onPluginRecovered: (info) => reportPluginRecovered({ logger, sendToRenderer }, info),
     // Supervision state is UI-only: the runtime owns restarts, the renderer just
     // reflects what happened.
     onServiceChange: (status) => {
