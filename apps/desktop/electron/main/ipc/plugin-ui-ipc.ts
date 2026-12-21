@@ -206,7 +206,10 @@ export function registerPluginUiIpc({
           pluginName: loaded.manifest.name,
           icon: view.icon,
           order: Number.isFinite(view.order) ? Number(view.order) : index,
-          ...(supportsSessionFileManager(pluginId, view.id, loaded.manifest.version) ? { sessionFileManager: true } : {}),
+          ...(supportsSessionFileManager(pluginId, view.id, loaded.manifest.version) ? {
+            sessionFileManager: true,
+            ...(loaded.manifest.version === "0.9.1-pi.5" ? { positionedFileManager: true } : {}),
+          } : {}),
         });
       });
     }

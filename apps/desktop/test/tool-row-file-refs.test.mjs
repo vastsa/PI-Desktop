@@ -374,3 +374,23 @@ test("a URL target keeps the embedded browser and never reaches file resolution"
   assert.deepEqual(calls.urls, [["https://example.com/docs"]]);
   assert.deepEqual(calls.tabs, []);
 });
+
+test("positioned references open the scoped manager with distinct request IDs and fall back on older views", async () => {
+  reset({ pluginView: true });
+  nextMatch = projectMatch();
+  const target = { kind: "file", path: "src/dir/a.ts", line: 12, column: 4 };
+  await click(target);
+  assert.deepEqual(calls.files, [["src/dir/a.ts", undefined, { line: 12, column: 4 }]]);
+  listedPluginViews[0].positionedFileManager = true;
+  await click(target);
+  await click(target);
+  assert.equal(calls.tabs.length, 2);
+  const requests = calls.tabs.map(({ location }) => {
+    assert.ok(location.startsWith("pi-file-open:v1:"));
+    return JSON.parse(decodeURIComponent(location.slice("pi-file-open:v1:".length)));
+  });
+  const { requestId, ...file } = requests[0];
+  assert.deepEqual(file, { version: 1, path: target.path, line: 12, column: 4 });
+  assert.ok(requestId);
+  assert.notEqual(requestId, requests[1].requestId);
+});

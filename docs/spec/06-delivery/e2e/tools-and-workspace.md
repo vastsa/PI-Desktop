@@ -706,6 +706,16 @@ journeys cover successful reads, saves and directory browsing.
 ## E2E-059: Embedded browser preview isolation and overlays
 
 - **Preconditions**: A local dev server is running; a URL or BrowserPreview artifact exists; HTML fixtures exist both inside and outside the workspace.
+- **Restricted intranet**: Run `pnpm test:e2e:browser-local-files`. The
+  fixture allows only its own HTTP and HTTPS origins. Check the second port
+  receives no direct, redirected, popup or subresource requests. An untrusted
+  localhost certificate must produce a certificate error. On the target image
+  also check an approved HTTPS endpoint with its trusted test CA. Repeat with
+  no policy to verify normal access. Run `node scripts/e2e-browser-console-read.mjs`
+  for debugger readiness and console events.
+- **Cold preview**: Close the Browser, open a small local HTML artifact via
+  BrowserPreview and let the page finish loading before the toolbar attaches.
+  Verify that the first open shows the HTML and filename without a retry.
 - **Steps**: 1) Activate the artifact, enter `localhost:<port>` and
   `localhost:<port>/index.html` without a scheme, and submit each. Enter a
   dotted host with a port (for example, `example.com:8080`), then verify an
@@ -860,12 +870,18 @@ journeys cover successful reads, saves and directory browsing.
   before UI mounting. Close C and try unknown/closed targets. Exercise every
   Browser API through real concurrent plugin invocations with spoofed argument
   identities. Restore missing renderer tabs while the panel is collapsed.
+  Open a guarded page that closes itself when console timing reveals an enabled
+  `Runtime` domain; snapshot, fill, click, evaluate and read its console, then
+  enable `Runtime` through raw CDP.
 - **Expected**: A's actions, pixels and screenshot path belong to A; B is
   unchanged and remains the only visible guest. No background action reveals
   a page. Renderer reload retains native identity and inputs. C executes before
   mounting. Unknown/closed targets fail without fallback. Restored tabs are
   scoped, duplicate-free and do not reopen or replace a user's selected resource.
   Hidden backing hosts remain invisible and release with the last parked page.
+  The guarded page stays open through every host operation and closes only
+  after the explicit `Runtime.enable`; later operations on it fail with
+  `UNAVAILABLE`.
 - **Automation**: `node scripts/e2e-browser-background.mjs`,
   `browser-background-session.test.mjs`, `browser-tab-restore.test.mjs`,
   `browser-capture-resize.test.mjs`, and `plugin-tool-invocations.test.mjs`.
@@ -2431,24 +2447,22 @@ are withdrawn with ADR 0165.
   through successful recovery. Terminal failure and Stop retain their existing
   closure behavior. Covered by the parameterized runtime overflow user-path test.
 
-## E2E-262: Transcript positioned file references open and scroll the host file viewer
+## E2E-262: Positioned project references and offline previews
 
-- **Preconditions:** Isolated Electron/Chromium, an active workspace and session,
-  the bundled file-manager view available, and deterministic filesystem IPC
-  fixtures.
-- **Steps:** Render a real transcript `path:line-range` reference followed by
-  sentence punctuation; click its verified file chip and wait for the host file
-  viewer to load. Unit coverage also exercises `path:line:column` and GitHub
-  `path#Lline[-Lend]` references.
-- **Expected:** Despite the bundled file-manager view being available, the
-  positioned reference opens in the host's read-only file tab. The file request
-  retains the range's starting line, and the viewer scrolls that line into the
-  visible center area. The path and file contents remain the same as the
-  reference target.
-- **Specs:** `04-ux/08` §11.8; ADR 0262.
-- **Status:** `node scripts/e2e-file-ref-line-scroll.mjs` mounts production
-  `LinkifiedText` and `FilesTab` in isolated Electron with filesystem IPC
-  fixtures; no real project files or provider are used.
+- Use a project with two sessions, a text file, a Markdown table, task list,
+  sibling image and an offline Chinese PDF. Load the bundled manager.
+- Click two locations in the same file. Verify the editor reaches each line,
+  a missing line reports a stale location and unsaved changes survive a
+  request for another file. Save same-named files in both sessions and
+  confirm their respective project roots and draft contents.
+- In preview, confirm the table, disabled checkbox and local image render
+  without a remote image request. Search Chinese text across PDF pages.
+  Credential paths remain blocked and remote files stay read-only.
+- With an older view, confirm the host file tab scrolls to the first line
+  of a range. Check initial install and upgrade select the bundled version.
+- Run `pnpm test:e2e:file-manager-directory`, `pnpm test:e2e:remote-file-manager`
+  and `node scripts/e2e-file-ref-line-scroll.mjs` using isolated fixtures.
+  See ADR 0262 and `04-ux/08` §11.8.
 
 ## E2E-263: Collapsing a project resets its loaded session history
 

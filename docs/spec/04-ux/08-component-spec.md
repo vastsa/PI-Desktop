@@ -1319,6 +1319,8 @@ entirely inside the plugin's isolated page:
 - BrowserPreview creates and loads its host-owned page before requesting its
   side-panel resource tab; it never rewrites the prior tab. Background navigation
   runs immediately in the calling session's connected page. A blank tab stays empty.
+- When the Browser toolbar becomes visible, it receives the selected tab's
+  current state, including a preview that finished loading before attachment.
 - The browser stays in the side panel. Collapsing it, switching conversations,
   navigating to Settings, unmounting chrome or reloading the shell does not stop
   a retained page or its AI operations. Main detaches presentation on shell reload
@@ -3924,8 +3926,13 @@ Anatomy:
   in the bundled `pi.file-manager` view (the host `file:` tab when that view is
   unavailable), a session-scratch or attachment file in the host `file:` tab,
   and a `.html`/`.htm` page of the primary folder in the side browser. A
-  positioned `path:line` reference uses the host read-only `file:` tab and
-  scrolls the requested line into view. A
+  positioned project reference opens at the requested line and optional column
+  in a view advertising `positionedFileManager`. Older views use the host
+  read-only tab for positioned requests. Invalid coordinates display a warning.
+  Changing files still prompts for unsaved edits. A repeated location never
+  discards an edited buffer. GFM previews render read-only tasks, tables and
+  autolinks. Relative images use the scoped file bridge, never a remote URL.
+  A
   primary-folder file is addressed to the view as a project-relative path and a
   sibling-folder file as an absolute one, which is also how scratch and
   attachment files are addressed. A reference that matches no file opens nothing

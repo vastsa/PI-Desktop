@@ -124,7 +124,7 @@ function sessionOwnsView(pluginId: string, viewId: string, sessionId?: string): 
 
 /** Only the bundled build understands the private, page-scoped file requests. */
 export function supportsSessionFileManager(pluginId: string, viewId: string, version?: string): boolean {
-  return pluginId === "pi.file-manager" && viewId === "manager" && version === "0.9.1-pi.4";
+  return pluginId === "pi.file-manager" && viewId === "manager" && (version === "0.9.1-pi.4" || version === "0.9.1-pi.5");
 }
 
 function pageKey(pluginId: string, viewId: string, sessionId?: string): string {

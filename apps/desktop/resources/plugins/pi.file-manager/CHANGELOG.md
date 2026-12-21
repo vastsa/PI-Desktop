@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1-pi.5 (Pie Code)
+
+- Render GFM tables, task lists, links and project-relative images offline.
+- Open positioned project references at their source line and column. Repeated
+  requests keep the session's editor, and stale locations show a warning.
+
 ## 0.9.1-pi.4 (Pie Code)
 
 - Share the local project's File Manager entry, while keeping each session's

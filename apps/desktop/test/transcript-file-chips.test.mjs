@@ -60,8 +60,7 @@ test("a file chip is routed by where the reference resolved, never optimisticall
   assert.match(hook, /resolved\.inProject \|\| resolved\.scratch/);
   assert.match(hook, /isHtmlFilePath\(resolved\.absolutePath\)/);
   assert.match(hook, /openUrl\(resolved\.absolutePath\)/);
-  // Plain project files prefer the bundled file view. A path:line reference
-  // uses the host file tab because the bundled view has no line-navigation API.
+  // The scoped manager accepts positioned references when it advertises support.
   assert.match(hook, /FILE_MANAGER_PLUGIN_TAB/);
   // The resolver may now be handed the caller's options (issue #2113 adds
   // allowDirectory), but resolution still precedes any file-manager load.
@@ -79,7 +78,7 @@ test("a file chip is routed by where the reference resolved, never optimisticall
   assert.match(hook, /const hasPosition = line !== undefined \|\| column !== undefined/);
   assert.match(hook, /!hasPosition[\s\S]*?isHtmlFilePath/);
   assert.match(hook, /!hasPosition[\s\S]*?ensureFileManagerView/);
-  assert.match(hook, /fileManagerPluginTab\(resolved\.path\)/);
+  assert.match(hook, /openInManager\(resolved\.path\)/);
   assert.match(filesTab, /data-line=\{i \+ 1\}/);
   assert.match(filesTab, /viewerBodyRef\.current\?\.querySelector/);
   assert.match(filesTab, /if \(!file \|\| selectedLine == null\) return/);
@@ -87,7 +86,7 @@ test("a file chip is routed by where the reference resolved, never optimisticall
   assert.match(filesTab, /return \(\) => cancelAnimationFrame\(frame\)/);
   assert.match(filesTab, /selectedLine === undefined/);
   // Session scratch and attachment files live outside the plugin's project
-  // roots, and positioned references need the host viewer's line navigation.
+  // roots. Older views still use the host viewer for line navigation.
   assert.match(hook, /inProject: false/);
   assert.match(hook, /openFile\(resolved\.path, mimeType, \{ line, column \}\)/);
   // Only the explicit default-browser destination may request the OS handoff;
