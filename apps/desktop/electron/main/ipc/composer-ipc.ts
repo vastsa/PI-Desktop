@@ -27,7 +27,7 @@ export type ComposerIpcDependencies = {
    * so a same-named skill from another mode, a plugin or the global catalog is a
    * different entry and a disabled or moved one is simply absent.
    */
-  modeSkills?: (mode: string) => Promise<Array<{
+  modeSkills?: (mode: string, sessionId?: string) => Promise<Array<{
     id: string;
     name: string;
     description?: string;
@@ -49,6 +49,7 @@ export type ComposerCommandOptions = {
    * list exactly as before: builtin, plugin and global user skills only.
    */
   mode?: string;
+  sessionId?: string;
 };
 
 export type ComposerCommandService = {
@@ -74,9 +75,9 @@ export function createComposerCommandService({
    * nothing: the menu is a convenience here, and the send-time resolver refuses
    * the stale id on its own (`loadModeSkillDocument`), so hiding is enough.
    */
-  const loadModeSkillCommands = async (mode: string | undefined): Promise<ComposerCommand[]> => {
+  const loadModeSkillCommands = async (mode: string | undefined, sessionId?: string): Promise<ComposerCommand[]> => {
     if (!mode) return [];
-    const skills = await modeSkills?.(mode).catch(() => []);
+    const skills = await modeSkills?.(mode, sessionId).catch(() => []);
     return (skills ?? []).flatMap((skill) => skill.id
       ? [{
           name: `skill:${skill.id}`,
@@ -91,6 +92,7 @@ export function createComposerCommandService({
     root: string | null,
     remote: boolean,
     mode: string | undefined,
+    sessionId?: string,
   ): Promise<ComposerCommand[]> => {
     const builtins = builtinSkills({
       workspacePath: root,
@@ -127,7 +129,7 @@ export function createComposerCommandService({
     });
     // Mode-private entries come last and carry a mode-scoped id, so they never
     // collide with a builtin, plugin or global skill of the same local name.
-    return [...entries, ...(await loadModeSkillCommands(mode))];
+    return [...entries, ...(await loadModeSkillCommands(mode, sessionId))];
   };
 
   const buildComposerCommands = async (
@@ -166,6 +168,7 @@ export function createComposerCommandService({
       root,
       options.remote === true,
       options.mode,
+      options.sessionId,
     ).catch(() => []);
     const statuses = userMcp?.listStatuses(root) ?? [];
     const ready = new Set(statuses
@@ -210,11 +213,12 @@ export function registerComposerIpc({
   ...serviceDependencies
 }: ComposerIpcDependencies): ComposerCommandService {
   const service = createComposerCommandService(serviceDependencies);
-  registrar.handle(IPC.invoke.composerCommands, async (query?: { mode?: string }) => {
+  registrar.handle(IPC.invoke.composerCommands, async (query?: { mode?: string; sessionId?: string }) => {
     const root = await optionalWorkspaceRoot();
     const mode = typeof query?.mode === "string" && query.mode ? query.mode : undefined;
+    const sessionId = mode === "ptc" && typeof query?.sessionId === "string" ? query.sessionId : undefined;
     return {
-      commands: await service.buildComposerCommands(root, mode ? { mode } : {}),
+      commands: await service.buildComposerCommands(root, mode ? { mode, sessionId } : {}),
     };
   });
   return service;

@@ -120,7 +120,7 @@ export type StartTurnResult = { accepted: true; turn: RacpTurn; cursor: RacpCurs
 
 export type AgentWorkSnapshot = {
   sessionId: string;
-  mode: "agent" | "plan" | "goal";
+  mode: RacpSession["mode"];
   state: "idle" | "running" | "waiting-permission" | "waiting-input" | "finalizing";
   activeTurnId?: string;
   activeTurnStatus?: RacpTurn["status"];
@@ -366,6 +366,7 @@ export class AgentHost {
         return;
       }
       case "usage":
+      case "subagent_usage":
       case "turn_start":
       case "turn_end":
         this.emit(state, "turn.activity", { event }, meta2);
@@ -1299,7 +1300,7 @@ export class AgentHost {
       ...(record.itemType ? { itemType: record.itemType } : {}),
       ...(record.itemId ? { itemId: record.itemId } : {}),
       event: record.event ? { type: record.event.type } : undefined,
-      preview: encoded.slice(0, 2_000),
+      preview: Array.from(encoded.slice(0, 2_000)).join(""), // Detach the slice so V8 can release the full JSON.
     };
   }
 

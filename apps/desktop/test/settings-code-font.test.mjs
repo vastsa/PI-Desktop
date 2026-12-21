@@ -54,11 +54,15 @@ function fakeStyle() {
 test("each font setting owns one CSS variable and one fallback tier", () => {
   assert.deepEqual(
     { ...FONT_FAMILY_VARIABLES },
-    { fontFamily: "--font-sans", codeFontFamily: "--font-mono" },
+    {
+      fontFamily: "--font-sans",
+      replyFontFamily: "--font-reply",
+      codeFontFamily: "--font-mono",
+    },
   );
   assert.deepEqual(
     { ...FONT_FAMILY_KINDS },
-    { fontFamily: "sans", codeFontFamily: "mono" },
+    { fontFamily: "sans", replyFontFamily: "sans", codeFontFamily: "mono" },
   );
 });
 

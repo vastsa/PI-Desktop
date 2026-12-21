@@ -180,7 +180,7 @@ function delegateReport(message: ToolPresentationMessage): string | null {
 }
 
 /** The envelope's own text, used for a lifecycle row's one-line summary. */
-function envelopeTextOf(message: ToolPresentationMessage): string | null {
+export function envelopeTextOf(message: ToolPresentationMessage): string | null {
   const raw = message.toolResult;
   if (typeof raw === "string") return raw.trim() ? raw.trim() : null;
   const envelope = asRecord(raw);

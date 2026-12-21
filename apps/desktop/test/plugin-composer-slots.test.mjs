@@ -55,6 +55,53 @@ function hostOnly(html) {
   return html.replaceAll(/<div class="pi-plugin-slot"[^>]*><output data-probe="[^"]*">[^<]*<\/output><\/div>/g, "");
 }
 
+test("declarative controls mount without a renderer and follow the project and enable state", async (t) => {
+  const ssr = await composer(t);
+  const { syncHostUiSlots } = await ssr.load("/src/plugins/renderer-host/host-ui-slots.tsx");
+  t.after(() => syncHostUiSlots([], null));
+  const slot = { id: "test", title: { en: "Run task", "zh-CN": "执行任务" }, slot: "composerControl", position: "left" };
+  const plugin = { id: "demo.action", enabled: true, status: "ready", scope: { mode: "projects", projects: ["/app"] }, uiSlots: [
+    { ...slot, command: "demo.run" }, { ...slot, id: "status", title: "Connected", tone: "success" },
+    { ...slot, id: "menu", title: "Menu", items: [{ command: "demo.run", title: "Start" }] },
+  ] };
+  const empty = ssr.toolbar();
+  syncHostUiSlots([plugin], "/other");
+  assert.equal(ssr.toolbar(), empty);
+  syncHostUiSlots([plugin], "/app");
+  assert.match(ssr.toolbar(), /Run task.*Connected.*Menu.*Start/);
+  const active = ssr.registry.getSnapshot();
+  syncHostUiSlots([structuredClone(plugin)], "/app");
+  assert.equal(ssr.registry.getSnapshot(), active);
+  syncHostUiSlots([{ ...plugin, enabled: false }], "/app");
+  assert.equal(ssr.toolbar(), empty);
+});
+
+test("suggestion controls use the owner's left slot and disappear with the group", async (t) => {
+  const ssr = await composer(t);
+  const { composerSuggestion } = await ssr.load("/src/features/chat/composer/plugins/suggestion-bridge.ts");
+  const { mountSuggestionControls } = await ssr.load("/src/features/chat/composer/plugins/suggestion-controls.tsx");
+  const sessionId = "session-1";
+  const pluginId = "demo.followups";
+  const unmount = mountSuggestionControls();
+  const unregister = composerSuggestion.register({ draftRevision: () => 1,
+    read: () => ({ sessionId, draftKey: sessionId, text: "", references: [] }) });
+  t.after(() => { unmount(); unregister(); });
+  const show = (navigate, regenerate, candidates = ["first", "second"]) => {
+    const options = { pluginId, retainForSession: true };
+    const revision = composerSuggestion.getTarget(sessionId, options);
+    composerSuggestion.offer({ ...options, sessionId, revision, candidates, requestId: "request",
+      controls: { navigate, regenerate }, expiresAt: Date.now() + 10000, validUntil: Date.now() + 10000 });
+    return sidesOf(ssr.toolbar());
+  };
+  assert.deepEqual(show(false, false), { left: HOST_LEFT, right: HOST_RIGHT });
+  assert.deepEqual(show(true, true).left.slice(HOST_LEFT.length), ["Previous suggestion", "Accept", "Next suggestion", "Regenerate suggestion"]);
+  assert.equal(ssr.registry.entriesForSide("composerControl", "left")[0].pluginId, pluginId);
+  assert.deepEqual(show(false, true).left.slice(HOST_LEFT.length), ["Regenerate suggestion"]);
+  assert.deepEqual(show(true, false, ["only"]).left.slice(HOST_LEFT.length), ["Accept"]);
+  composerSuggestion.dismiss();
+  assert.deepEqual(sidesOf(ssr.toolbar()), { left: HOST_LEFT, right: HOST_RIGHT });
+});
+
 test("the toolbar is the host's own until a plugin adds a control", async (t) => {
   const ssr = await composer(t);
   const plain = ssr.toolbar();

@@ -64,7 +64,7 @@ export function ComposerModePicker({
           className={`icon-btn mode-chip composer-mode-chip ${open ? "active" : ""}`}
           data-mode={mode}
           data-planning={planningLive ? "true" : undefined}
-          tooltip={planningLive ? planningCopy : t("settings.mode")}
+          tooltip={planningLive ? planningCopy : mode === "ptc" ? t("settings.modePtcDesc") : t("settings.mode")}
           ariaLabel={
             planningLive
               ? `${t("settings.mode")}: ${label}. ${planningCopy}`
@@ -96,6 +96,7 @@ export function ComposerModePicker({
           type="button"
           role="menuitemradio"
           aria-checked={mode === candidate}
+          title={candidate === "ptc" ? t("settings.modePtcDesc") : undefined}
           disabled={controlsBlocked}
           className={`composer-plus-item ${mode === candidate ? "active" : ""}`}
           onClick={async () => {

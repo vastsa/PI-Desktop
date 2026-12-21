@@ -8,12 +8,12 @@
     "en": {
       "name": "Official Enhancements",
       "description": "Next-message suggestions, prompt enhancement, session titles, and optional local memory.",
-      "safetyNotes": "Reads the tail of the selected conversation to suggest the next message and to name sessions, and writes only inside the plugin's own data directory. Memory stays local. The optional memory policy is a fixed paragraph appended to the system prompt by an agent extension, which runs with the agent's own trust."
+      "safetyNotes": "Uses recent messages for suggestions and titles. Memories are stored locally. Recall sends matches to the conversation model; compaction sends one level and the pending write to the compaction model. The optional policy runs with agent trust."
     },
     "zh-CN": {
       "name": "官方增强功能",
       "description": "提供后续消息建议、提示词增强、自动会话标题和可选的本地记忆。",
-      "safetyNotes": "仅读取所选会话的末尾内容用于生成后续消息建议与会话标题，写入范围限于插件自己的数据目录。记忆保存在本地。可选的记忆策略是由 Agent 扩展追加到系统提示词的固定段落，该扩展与 Agent 同权限运行。"
+      "safetyNotes": "读取近期消息生成建议和标题。记忆保存在本地；召回会将匹配条目交给对话模型，压缩会将当前级别的有效条目与待写内容交给压缩模型。可选的记忆策略由与 Agent 同权限的扩展执行。"
     }
   },
   "author": "PI-Desktop",
@@ -64,7 +64,6 @@
         "undoTitle": { "en": "Undo prompt enhancement", "zh-CN": "撤销提示词增强" }
       }
     ],
-    "skills": ["skills/memory.md"],
     "agentExtensions": ["agent/memory-policy.mjs"]
   },
   "permissions": [
@@ -76,7 +75,6 @@
     "session.autoTitle",
     "composer.suggest",
     "agent.tool.register",
-    "agent.prompt.inject",
     "agent.extension"
   ],
   "engines": {

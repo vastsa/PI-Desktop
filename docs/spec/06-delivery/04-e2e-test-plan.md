@@ -26,6 +26,11 @@ that owns its domain; keep its ID unique across all files.
 | UI Shell | [`e2e/ui-shell.md`](e2e/ui-shell.md) |
 | Live Sessions and Remote Control | [`e2e/live-and-remote.md`](e2e/live-and-remote.md) |
 
+Desktop model hot switching uses [E2E-MODEL-active-request-switch](e2e/providers-and-models.md#e2e-model-active-request-switch)
+and `node scripts/e2e-model-hot-switch.mjs`: a real Composer selection while an
+actual Bash tool waits at a loopback barrier, through Main, Rust and sidecar.
+Run with the built native Host and isolated scratch profile; no real providers.
+
 ---
 
 ## 2. Non-goals
@@ -181,6 +186,10 @@ The minimum selection is:
 - Subagent lifecycle: `pnpm test:e2e` and `pnpm test:e2e:subagents`.
 - Imported-extension dependency installation or registry-boundary changes: `pnpm test:e2e:plugin-import-deps`.
 - Trusted extension or plugin-extension changes: `pnpm test:e2e:trusted-extensions`.
+- Renderer UI slots, declarative controls and deferred renderer activation:
+  `pnpm test:e2e:plugin-ui-slots` and `pnpm test:e2e:plugin-slot-history --base origin/main`
+  (both parts of `E2E-PLUGIN-ui-slots-demand`). The latter writes two PNGs
+  and raw samples for three synthetic million-token conversations.
 - Session collaboration / Session Orchestrator: `pnpm test:e2e:collaboration`.
 - Completion-notice silence or the silent-turn contract (D193 / D446): `pnpm test:e2e:session-completion`.
 - Session collaboration, completion batches, and the session-context default
@@ -222,8 +231,16 @@ identify the platform validation still needed.
 
 ## 8. Traceability Matrix
 
+The tables map scenarios to acceptance areas and milestones, not automation
+results. [E2E-088](e2e/conversation.md#e2e-088-composer-agent-ptc-plan-goal-chip-updates-the-session)
+and [E2E-117](e2e/plans-goals-automation.md#e2e-117-agent-ptc-plan-goal-ux-and-locales-contain-no-chat-controls)
+are partially automated; each distinguishes desktop checks from the automated suites.
+
 | Acceptance | Scenarios |
 |---|---|
+| C / Quality — Malformed Markdown in delegated replies and checkpoints | [E2E-1177](e2e/conversation.md#e2e-1177-malformed-markdown-stays-local) |
+| E / Quality — Computer use input budget, cursor feedback and bounded Windows holds | [E2E-COMPUTER-USE-desktop-grant-is-automatic-and-stoppable](e2e/tools-and-workspace.md#e2e-computer-use-desktop-grant-is-automatic-and-stoppable) |
+| Security / Quality — GitHub mention changes and automatic PR review | [E2E-1176](e2e/release-and-platform.md#e2e-1176-github-mention-changes-and-automatic-pr-review) |
 | B / Quality — Model limit presets and list layout | E2E-MODELS-list-layout |
 | C / E / Security / Quality — Gemini work setup | E2E-LIVE-VOICE-gemini-work-schema |
 | C / Quality — Continue after malformed tool output | E2E-RUNTIME-malformed-tool-call-continue-recovery |
@@ -238,16 +255,19 @@ identify the platform validation still needed.
 | C / G / Quality — Plugins navigation | E2E-NAV-plugins-button-goes-back |
 | C / D / Quality — Sidebar row states | E2E-LAYOUT-sidebar-row-states |
 | C / D / Quality — Sidebar lists at high zoom | E2E-LAYOUT-sidebar-height |
+| C / D / Quality — Reversible idle-session archiving | E2E-SESSION-auto-archive |
 | E / Quality — Browser screenshot timeout recovery | E2E-BROWSER-capture-resize |
 | E / Quality — Hidden Browser pages released after 30 idle minutes | E2E-BROWSER-idle-page-release |
 | A / C / Quality — Sidebar material and settings return | E2E-LAYOUT-sidebar-settings |
 | C / Quality — Destination loading and focus | E2E-087b |
 | A / H / Quality — Renderer process crash recovery | E2E-RUNTIME-renderer-crash-recovery |
+| A / H / Quality — Recover a frozen window during a live turn | E2E-RUNTIME-renderer-stall |
 | C / F / Quality — Project folder with chats detaches and deletes safely | E2E-048c |
 | B / F / Security — Provider copy | E2E-PROVIDER-copy-config-without-credentials |
 | C / Quality — Self-hosted endpoint receives the session id | E2E-PROVIDER-custom-endpoint-session-identity |
 | B / F / Quality — Selected model order | E2E-MODEL-selected-order-persists |
 | E / F / Quality — MCP server timeout override | E2E-261 |
+| B / C — Model switching during a running turn | E2E-MODEL-active-request-switch |
 | B / C / Quality — Task thinking override | E2E-SUBAGENT-task-thinking-override |
 | A — App startup | E2E-001, E2E-002, E2E-003, E2E-004, E2E-067, E2E-076, E2E-079, E2E-092, E2E-097, E2E-143, E2E-150, E2E-168, E2E-204 |
 | A / C / F / Quality — Tray session navigation | E2E-TRAY-bounded-session-navigation |
@@ -274,6 +294,7 @@ identify the platform validation still needed.
 | Quality (turn changed-files disclosure) | E2E-CHAT-turn-changed-files-summary |
 | C / E / G / Quality — Pi kernel upgrade | E2E-PI-130-kernel-upgrade |
 | C / E / G / Quality — Pi kernel upgrade | E2E-PI-140-kernel-upgrade |
+| C / E / F / H / Quality — Built-in Agent prompt override reaches the model | E2E-MODE-agent-prompt-override |
 | C / E / G / Quality — Pi kernel upgrade | E2E-PI-180-kernel-upgrade |
 | C — Conversation & stream (IME slash alias) | E2E-255 |
 | E — Tools & permissions (Skill residency) | E2E-254 |
@@ -333,6 +354,7 @@ identify the platform validation still needed.
 | M5 (Skill residency) | E2E-254 |
 | M6 | E2E-104, E2E-105, E2E-106, E2E-107, E2E-108, E2E-109, E2E-110, E2E-111, E2E-112, E2E-113, E2E-114, E2E-115, E2E-116, E2E-117, E2E-118, E2E-119, E2E-120, E2E-103, E2E-172 |
 | M6+ | E2E-121, E2E-122, E2E-148, E2E-150, E2E-151, E2E-154, E2E-155, E2E-158, E2E-159, E2E-160, E2E-161, E2E-162, E2E-163, E2E-166, E2E-168, E2E-173, E2E-174, E2E-176, E2E-179, E2E-196a, E2E-196b, E2E-196c, E2E-198, E2E-199, E2E-200, E2E-202, E2E-203, E2E-205, E2E-209, E2E-SETTINGS-inline-capability-imports, E2E-210, E2E-UPDATE-preference-and-once-only-reminder, E2E-212, E2E-213, E2E-214, E2E-215, E2E-216, E2E-217, E2E-218, E2E-259, E2E-219, E2E-257, E2E-SUBAGENT-settlement-updates-before-parent-poll, E2E-PLUGIN-fs-root-follows-the-calling-session, E2E-SUBAGENT-resume-a-settled-delegation |
+| M6+ (Model switching during a running turn) | E2E-MODEL-active-request-switch |
 | M6+ (Task thinking override) | E2E-SUBAGENT-task-thinking-override |
 | M6+ (Session Orchestrator) | E2E-PLUGIN-session-orchestrator-real-workers |
 | M6+ (Selected model order) | E2E-MODEL-selected-order-persists |
@@ -351,7 +373,7 @@ identify the platform validation still needed.
 | Post-baseline local automation (MCP `pi_session_get` large compaction) | E2E-MCP-session-get-projects-large-compaction |
 | Post-MVP remote control | E2E-221, E2E-222, E2E-223, E2E-224, E2E-225, E2E-226, E2E-227, E2E-228, E2E-229, E2E-230, E2E-231, E2E-232, E2E-REMOTE-HOST-settings-compact-inventory |
 | [LAN WebUI MVP](../01-product/03-lan-webui-mvp.md) (M6+, partially automated) | [LAN companion scenarios](e2e/live-and-remote.md#lan-webui-mvp-acceptance): E2E-269, E2E-270, E2E-271, E2E-272, E2E-273, E2E-274, E2E-275, E2E-276 |
-| Trusted extensions (R7 v1) | E2E-DIALOG-long-text-boundaries, E2E-241, E2E-242, E2E-HOOKS-prompt-chain, E2E-HOOKS-context-every-request, E2E-HOOKS-cancel-and-dispose, E2E-TRUSTED-EXTENSION-custom-agent-stream-and-binding, E2E-243, E2E-TRUSTED-EXTENSION-temporary-session-cwd-is-scratch, E2E-244, E2E-245, E2E-PLUGIN-imported-pi-package-skills, E2E-PLUGIN-import-extension-installs-dependencies, E2E-PLUGIN-import-extension-reports-missing-dependency, E2E-PLUGIN-declared-provider-appears-in-the-native-provider-list, E2E-PLUGIN-provider-catalog-add-service |
+| Trusted extensions (R7 v1) | E2E-DIALOG-long-text-boundaries, E2E-241, E2E-242, E2E-HOOKS-prompt-chain, E2E-HOOKS-context-every-request, E2E-HOOKS-context-strategy, E2E-HOOKS-cancel-and-dispose, E2E-TRUSTED-EXTENSION-custom-agent-stream-and-binding, E2E-243, E2E-TRUSTED-EXTENSION-temporary-session-cwd-is-scratch, E2E-244, E2E-245, E2E-PLUGIN-imported-pi-package-skills, E2E-PLUGIN-import-extension-installs-dependencies, E2E-PLUGIN-import-extension-reports-missing-dependency, E2E-PLUGIN-declared-provider-appears-in-the-native-provider-list, E2E-PLUGIN-provider-catalog-add-service |
 | Trusted extensions (R7 v1 npm recovery) | E2E-PLUGIN-import-extension-recovers-missing-npm |
 | Post-MVP regression coverage (plugin tool dispatch) | E2E-PLUGIN-slow-tool-is-not-cut-off-by-host-dispatch |
 | M6+ (Project delete) | E2E-PROJECT-delete-removes-project-and-owned-sessions |
@@ -371,6 +393,7 @@ identify the platform validation still needed.
 | F — Persistence (catalog window provenance) | E2E-MODEL-catalog-window-correction-reaches-saved-bindings |
 | Quality (catalog window provenance) | E2E-MODEL-catalog-window-correction-reaches-saved-bindings |
 | M6+ (catalog window provenance) | E2E-MODEL-catalog-window-correction-reaches-saved-bindings |
+| M6+ (Agent prompt override) | E2E-MODE-agent-prompt-override |
 | C — Conversation & stream (delegate context budget) | E2E-SUBAGENT-context-overflow-compacts-before-failing, E2E-SUBAGENT-context-overflow-reports-actionable-failure, E2E-SUBAGENT-resume-seeds-within-context-budget |
 | Quality (delegate context budget) | E2E-SUBAGENT-context-overflow-compacts-before-failing, E2E-SUBAGENT-context-overflow-reports-actionable-failure, E2E-SUBAGENT-resume-seeds-within-context-budget |
 | M6+ (delegate context budget) | E2E-SUBAGENT-context-overflow-compacts-before-failing, E2E-SUBAGENT-context-overflow-reports-actionable-failure, E2E-SUBAGENT-resume-seeds-within-context-budget |
@@ -389,6 +412,7 @@ identify the platform validation still needed.
 | Quality (crash report) | E2E-PLUGIN-crash-report-names-the-exit-code |
 | C / E / F / Quality — Background Bash tasks outlive their turn | E2E-265 |
 | C / E / Security / Quality — Codemode sandboxed nested calls | E2E-CODEMODE-sandboxed-nested-calls |
+| C / E / F / G / Security — PTC routing, activity and upgrades | [E2E-1178](e2e/tools-and-workspace.md#e2e-1178-ptc-routing-approval-and-partial-execution) |
 | C / Quality — Idle sidecar runtimes are released and rebuild without a cache reset | E2E-SIDECAR-idle-runtime-release-keeps-cache-prefix |
 
 The `US-UI-*` visual scenarios (§UI shell visual scenarios) trace to the
@@ -416,6 +440,14 @@ open locations in the shipped plugin and verifies visible source coordinates,
 repeat navigation, drafts and external attachment metadata. E2E-262 in
 `e2e/tools-and-workspace.md` pairs it with the production conversation click
 journey (`scripts/e2e-file-ref-line-scroll.mjs`) and legacy fallback checks.
+For Markdown Preview, open a document with a bare HTTPS URL followed by
+punctuation, a reference link, and a named link whose target contains
+parentheses. Click or press Enter and verify that the exact targets open in
+the system browser while the view stays on the document. Verify that code
+URLs remain literal, raw HTML renders as text, unsafe protocols do not open,
+and refusal by the Host shows the address. The source `verify-markdown.mjs`
+fixture covers document read, link rendering, activation, and the plugin
+receiver with a mocked host shell.
 `e2e-remote-file-manager.mjs` checks scoped SSH reads and local/remote switches
 through the Desktop bridge. The pinned source and its document-tab, Git and
 loading checks are recorded in the bundled plugin’s `UPSTREAM.md`.

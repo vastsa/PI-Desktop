@@ -10,6 +10,7 @@ import { HostedSearchRow } from "./HostedSearchRow";
 import { SubagentTopology } from "./SubagentDetail";
 import { SubagentRowCard } from "./SubagentRowCard";
 import { ToolRow } from "./ToolRow";
+import { ScriptActivityRow } from "./ScriptActivityRow";
 import { useRenderBlocks, type RenderBlock } from "./render-blocks";
 
 function itemKey(item: AssistantActivityItem) {
@@ -66,6 +67,9 @@ const ActivityItemBlock = memo(function ActivityItemBlock({
     // already a complete tool-level row (file header + diff body), so rendering
     // the generic tool row above it would repeat the file header.
     if (item.kind === "tool") {
+      if (item.message.toolName === "codemode" && !item.message.parentToolCallId) {
+        return <ScriptActivityRow key={item.message.id} message={item.message} calls={item.nested} onUserInteraction={onUserInteraction} />;
+      }
       // Single-row style: each delegation is its own card, never an
       // expandable tool row; its transcript opens in the Work panel.
       if (delegateCards && delegation) {

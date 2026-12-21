@@ -9,7 +9,7 @@ import type {
   SessionSummary,
 } from "@pi-desktop/agent-host";
 import { RacpError } from "@pi-desktop/agent-host";
-import { ErrorCodes } from "@pi-desktop/shared";
+import { ErrorCodes, normalizeBuiltinMode } from "@pi-desktop/shared";
 import type {
   RacpItemSummary,
   RacpPermissionMode,
@@ -65,8 +65,7 @@ export function requireHostRpc(getHost: () => HostRpc | null): HostRpc {
 }
 
 export function toSessionSummary(record: HostSessionRecord): SessionSummary {
-  const mode =
-    record.mode === "plan" || record.mode === "goal" ? record.mode : "agent";
+  const mode = normalizeBuiltinMode(record.mode);
   const permissionMode: RacpPermissionMode =
     record.permissionMode === "accept-edits" || record.permissionMode === "auto"
       ? record.permissionMode

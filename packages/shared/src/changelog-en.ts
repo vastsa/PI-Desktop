@@ -2,9 +2,33 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
-    version: "0.25.0",
-    date: "2026-12-03",
+    version: "0.25.1",
+    date: "2026-12-20",
     highlights: [
+      "Background Bash tasks and subagents keep working across turns without blocking the current turn, and their results return automatically in a new turn.",
+      "If background work cannot be confirmed stopped when rewriting a conversation, the rewrite now stops with an error instead of truncating the transcript while results may still arrive.",
+      "Task, subagent and background-task Stop controls share one busy state across TaskDock, detail views and the composer, and failed stop notices stay with their conversation.",
+      "Session context cards switch conversations faster, resize with less layout shift, and open automatically only when new context arrives.",
+      "The bundled File Manager adds left or right sidebar docking and Markdown previews.",
+      "Computer use on Windows recognizes elevated windows by integrity level, so windows at the same elevation work while higher-integrity windows and password fields stay protected.",
+      "Automatic compaction now counts projected system and tool-schema updates before deciding to compact, preventing oversized requests.",
+    ],
+  },
+  {
+    version: "0.25.0",
+    date: "2026-12-19",
+    highlights: [
+      "Change the model or thinking level while a task runs: the next model request in the same turn uses your new choice, without restarting the work.",
+      "Scheduled tasks offer ready-made templates, such as a weekly worktree cleanup, weekly project report and daily GitHub digest, that fill in the create form.",
+      "Drag the bottom edge of Recent sessions in the sidebar to set its height. The height and folded state are remembered, and more sessions load as you scroll.",
+      "In the composer, Enter or a click attaches a folder as a removable card, and file and folder cards can be copied and pasted within a draft.",
+      "If you turned off scheduled tasks globally, enabled tasks resume after the update. Hiding them in the sidebar does not stop them. Pause each task you want to stop.",
+      "Choose pi-desktop or Codex-style compression for all conversations, or select a strategy from a trusted plugin.",
+      "Choose PTC in the composer or type /ptc-mode to group tool calls in a sandboxed script. Each call still follows your permission settings.",
+      "Hover over a reply’s usage to see cache, output and model call details. The context panel now compares the last request, this turn and the full session.",
+      "In Settings → Behavior, choose whether to archive inactive sessions after 7, 14, or 30 days. Large sidebars also update more efficiently.",
+      "If the window freezes, choose Reload interface in the prompt or tray menu to keep running tasks going without restarting the app.",
+      "Local Review highlights code syntax in recorded diffs and follows the light or dark theme.",
       "Computer use now works on Windows through UI Automation, falling back to real mouse and keyboard input when a control offers no accessibility action.",
       "Click an image in a conversation to view it in a lightbox over the chat: step through that message's images, zoom with pinch or the zoom controls, and drag or scroll to pan.",
       "Agents can show screenshots and saved images inline in the conversation instead of only linking to the file.",
@@ -16,7 +40,10 @@ export const enEntries: ChangelogEntry[] = [
       "Very long conversations open faster by loading recent context first and older history on demand, and recover cleanly after an interrupted save.",
       "The work panel browser shows the current page state as soon as its toolbar appears.",
       "The Dock and taskbar no longer show an unread count; task results appear in the session sidebar and system notifications.",
-      "The Pi runtime is updated to 1.8.0: more temporary provider errors are retried automatically, and OpenRouter image models use the endpoint each one is served on.",
+      "The Pi runtime is updated to 1.10.0: more temporary provider errors are retried automatically, and OpenRouter image models use the endpoint each one is served on.",
+      "Choose GPT-6.3 Astra on OpenAI API and ChatGPT accounts that offer it.",
+      "Codemode scripts can use api() to look up the tools and arguments available in the current session.",
+      "Plugins can show simple chat controls without loading custom UI code, and load richer components only when needed.",
     ],
   },
   {

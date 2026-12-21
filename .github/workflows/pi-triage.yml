@@ -3,9 +3,6 @@
 # This job is silent: it posts no comment unless a duplicate is found. Treat this
 # file as data only — there is no `@pi` mention involved, and the model gets no
 # tools.
-#
-# `workflow_dispatch` runs the same pipeline on a named issue, which is how the
-# configuration is checked without publishing a test issue.
 name: Pi Triage
 
 on:
@@ -13,17 +10,48 @@ on:
     types: [opened]
   workflow_dispatch:
     inputs:
+      apply:
+        description: Apply labels and possible duplicate comments to the issue (otherwise only validate configuration)
+        type: boolean
+        default: false
       issue_number:
-        description: Issue number to triage
-        required: true
+        description: Issue number (required only when applying changes)
         type: string
 
 concurrency:
-  group: pi-triage-${{ inputs.issue_number || github.event.issue.number }}
+  group: pi-triage-${{ github.event.issue.number || (inputs.apply && inputs.issue_number) || 'validate' }}
   cancel-in-progress: false
 
 jobs:
+  validate:
+    if: github.event_name == 'workflow_dispatch' && !inputs.apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Tioit-Wang/pi-agent-action
+          ref: b6b80e9b864c7c0108e2a741fd037fd9173791cc
+          path: pi-agent-action
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+      - name: Validate triage configuration and repository labels without applying changes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun --no-env-file run pi-agent-action/scripts/check-triage-config.ts --config .github/pi-triage.yml --repo "$GITHUB_REPOSITORY"
+
   triage:
+    if: github.event_name == 'issues' || inputs.apply
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -31,13 +59,26 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v7
-
-      - uses: Tioit-Wang/pi-agent-action@v1
         with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Check the issue and select the triage model
+        id: model
+        uses: actions/github-script@v8
+        with:
+          script: |
+            await require('./scripts/pi-triage.cjs').checkTarget({ github, context })
+            require('./scripts/pi-models.cjs').select(core, 'triage')
+
+      - uses: Tioit-Wang/pi-agent-action@b6b80e9b864c7c0108e2a741fd037fd9173791cc
+        with:
+          github_token: ${{ github.token }}
           triage: "true"
           issue_number: ${{ inputs.issue_number }}
-          provider: custom
-          model: hy4-flash
-          base_url: https://platform.aimom.net/v1
-          api_style: openai-completions
+          provider: ${{ steps.model.outputs.provider }}
+          model: ${{ steps.model.outputs.model }}
+          thinking: ${{ steps.model.outputs.thinking }}
+          base_url: ${{ steps.model.outputs.base_url }}
+          api_style: ${{ steps.model.outputs.api_style }}
           api_key: ${{ secrets.API_KEY }}

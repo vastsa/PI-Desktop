@@ -880,7 +880,7 @@ test("the pi-ai OAuth catalog supplies wire identities, not model limits", async
   );
   // Copilot retired claude-opus-5 upstream (Pi 1.6.1); 5.5 is its current Opus.
   assert.equal(GITHUB_COPILOT_MODELS["claude-opus-5.5"]?.api, "anthropic-messages");
-  for (const modelId of ["gpt-5.6-sol", "gpt-5.6-luna", "grok-4.6"]) {
+  for (const modelId of ["gpt-5.6-sol", "gpt-5.6-luna", "grok-4.7"]) {
     const model = GITHUB_COPILOT_MODELS[modelId];
     assert.ok(model, `github-copilot catalog must include ${modelId}`);
     assert.equal(model.api, "openai-responses");
@@ -1291,8 +1291,13 @@ test("a ChatGPT account lists the models /codex/models returns for its client ve
         detail: [{ loc: ["query", "client_version"], msg: "Field required" }],
       }), { status: 400 });
     }
+    const [major, minor] = url.searchParams.get("client_version").split(".").map(Number);
     return new Response(JSON.stringify({
-      models: [{ slug: "gpt-6-luna", visibility: "list" }, { slug: "gpt-6.1-sol", visibility: "list" }],
+      models: [
+        { slug: "gpt-6-luna", visibility: "list" },
+        { slug: "gpt-6.1-sol", visibility: "list" },
+        ...(major > 0 || minor >= 177 ? [{ slug: "gpt-6.3-astra", visibility: "list" }] : []),
+      ],
     }), { status: 200, headers: { "content-type": "application/json" } });
   };
   const { host, events, oauth } = harness({
@@ -1305,10 +1310,12 @@ test("a ChatGPT account lists the models /codex/models returns for its client ve
   oauth.respond({ loginId, promptId: prompt.request.promptId, value: codexLoginCode() });
   const done = await waitFor(events, "done");
   const row = host.providers.get(done.providerId);
-  assert.deepEqual(row.models.map((model) => model.id), ["gpt-6-luna", "gpt-6.1-sol"]);
+  assert.deepEqual(row.models.map((model) => model.id), ["gpt-6-luna", "gpt-6.1-sol", "gpt-6.3-astra"]);
   assert.equal(seen[0].pathname, "/backend-api/codex/models");
   const binding = await oauth.bindingFor(done.providerId, "gpt-6.1-sol");
   assert.equal(binding.baseUrl, "https://chatgpt.com/backend-api");
+  const astra = await oauth.bindingFor(done.providerId, "gpt-6.3-astra");
+  assert.equal(astra.apiStyle, "openai_codex_responses");
 });
 
 test("a failed ChatGPT model list logs the status and a token-free response excerpt", async () => {

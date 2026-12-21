@@ -90,6 +90,17 @@ impl Fixture {
         )
         .await
     }
+
+    async fn scratch(&self) -> PathBuf {
+        let result = self
+            .rpc(
+                "session.getScratchPath",
+                json!({"sessionId":self.session_id}),
+            )
+            .await
+            .unwrap();
+        PathBuf::from(result["path"].as_str().unwrap())
+    }
 }
 
 fn assert_scope_denied(result: Value) {
@@ -325,6 +336,42 @@ async fn write_scope_never_replaces_approval_and_approval_never_replaces_scope()
 }
 
 #[tokio::test]
+async fn write_scope_allows_an_explicit_scratch_report_and_parent_readback() {
+    let f = Fixture::new(false).await;
+    f.configure("agent", "ask").await;
+    let scratch = f.scratch().await;
+    let report = scratch.join("report.md");
+    let scope = Some(json!([report.to_str().unwrap().replace('\\', "/")]));
+    assert!(!scratch.exists());
+    let write = f.write(&report, scope.clone()).await;
+    assert_eq!(write["content"]["root"], "scratch", "{write}");
+    assert_eq!(write["content"]["review"]["reversible"], false, "{write}");
+    assert_scope_denied(f.write(scratch.join("sibling.md"), scope.clone()).await);
+    let edit = f
+        .tool(
+            "Edit",
+            json!({"path":report,"tag":write["content"]["tag"],"ops":"PUT 1.=1:\n+report ready"}),
+            scope,
+        )
+        .await;
+    assert_eq!(edit["content"]["root"], "scratch", "{edit}");
+    assert_eq!(edit["content"]["review"]["reversible"], false, "{edit}");
+    let read = f.tool("Read", json!({"path":report}), None).await;
+    assert_eq!(read["content"]["root"], "scratch", "{read}");
+    assert!(read["content"]["content"]
+        .as_str()
+        .unwrap()
+        .contains("report ready"));
+    assert!(!scratch.join("sibling.md").exists());
+    assert!(!f.root.join("report.md").exists());
+    let state = f.state.lock().await;
+    assert!(state.session_grants.is_empty());
+    assert!(artifacts::list(&state.db, Some(&f.session_id), 10)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn write_scope_does_not_initialize_contained_roots_when_refused() {
     let f = Fixture::new(false).await;
     let (scratch, visualization) = {
@@ -334,11 +381,78 @@ async fn write_scope_does_not_initialize_contained_roots_when_refused() {
             visualizations::session_dir(&st.data_dir, &f.session_id).unwrap(),
         )
     };
-    for dir in [scratch, visualization] {
-        let path = dir.join("outside.html");
-        assert_scope_denied(f.write(&path, Some(json!([path]))).await);
-        assert!(!dir.exists());
+    let other = scratch.with_file_name("other-session");
+    let external = f.root.with_file_name("external");
+    let target = scratch.join("out.md");
+    for entries in [
+        json!([]),
+        json!(["."]),
+        json!(["out.md"]),
+        json!([other]),
+        json!([scratch.join("other.md")]),
+    ] {
+        assert_scope_denied(f.write(&target, Some(entries)).await);
     }
+    for path in [
+        other.join("out.md"),
+        scratch.join("../other-session/out.md"),
+        scratch.join("missing/out.md"),
+        visualization.join("outside.html"),
+        external.join("out.md"),
+    ] {
+        assert_scope_denied(f.write(&path, Some(json!([path]))).await);
+    }
+    assert_scope_denied(
+        f.write(scratch.join(".GiT/config"), Some(json!([scratch])))
+            .await,
+    );
+    let sensitive = f.write(scratch.join(".env"), Some(json!([scratch]))).await;
+    assert_eq!(
+        sensitive["errorCode"], "WORKSPACE_PATH_DENIED",
+        "{sensitive}"
+    );
+    f.configure("plan", "auto").await;
+    let plan = f.write(&target, Some(json!([scratch]))).await;
+    assert_eq!(plan["errorCode"], "WRITE_DISABLED_IN_PLAN", "{plan}");
+    assert!(!scratch.parent().unwrap().exists());
+    assert!(!visualization.exists());
+    assert!(!external.exists());
+    assert!(!f
+        .state
+        .lock()
+        .await
+        .data_dir
+        .join("review-changes")
+        .exists());
+}
+
+#[tokio::test]
+async fn write_scope_keeps_scratch_and_workspace_grants_separate() {
+    let f = Fixture::new(false).await;
+    let scratch = f.scratch().await;
+    let reports = scratch.join("reports");
+    let path = reports.join("nested/out.md");
+    let scope = Some(json!(["src", reports]));
+    let write = f.write(&path, scope.clone()).await;
+    assert_eq!(write["content"]["root"], "scratch", "{write}");
+    assert_scope_denied(f.write("reports/nested/out.md", scope.clone()).await);
+    assert_scope_denied(f.write(scratch.join("src/out.md"), scope.clone()).await);
+    for dest in [scratch.join("unlisted/out.md"), f.root.join("src/out.md")] {
+        let args = json!({"path":path,"tag":write["content"]["tag"],"ops":format!("MV {}", dest.display())});
+        assert_scope_denied(f.tool("Edit", args, scope.clone()).await);
+        assert!(!dest.parent().unwrap().exists());
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+    let renamed = scratch.join("final.md");
+    let args = json!({"path":path,"tag":write["content"]["tag"],"ops":format!("MV {}", renamed.display())});
+    let moved = f.tool("Edit", args, Some(json!([scratch]))).await;
+    assert_eq!(moved["content"]["root"], "scratch", "{moved}");
+    assert!(!path.exists());
+    assert_eq!(fs::read_to_string(renamed).unwrap(), "new\n");
+    assert_eq!(
+        f.write("src/out.md", scope).await["content"]["root"],
+        "workspace"
+    );
 }
 
 #[tokio::test]

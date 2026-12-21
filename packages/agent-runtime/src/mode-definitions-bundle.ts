@@ -34,6 +34,7 @@ import { parseStrictModeYaml } from "./mode-yaml.js";
  */
 export const MODE_BUNDLE_KEYS: ReadonlySet<string> = new Set([
   "name",
+  "builtinOverride",
   "label",
   "description",
   "permission",
@@ -325,7 +326,7 @@ export function parseModeBundle(input: {
 export function renameModeBundle(source: string, id: string): string {
   const lines = source.replace(/^\uFEFF/, "").split(/\r?\n/);
   let replaced = false;
-  const rewritten = lines.map((line) => {
+  const rewritten = lines.filter(line => !/^builtinOverride\s*:/.test(line)).map((line) => {
     if (replaced) return line;
     const match = /^name[ \t]*:([ \t]*)(.*)$/.exec(line);
     if (!match) return line;

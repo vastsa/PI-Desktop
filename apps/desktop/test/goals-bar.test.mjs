@@ -27,6 +27,7 @@ const fixture = (overrides = {}) => ({
   sessionId: "session-goal",
   objective: "Ship the persistent goal",
   acceptance: "The bar shows the goal after a Goal send",
+  acceptanceRevision: 1,
   status: "active",
   revision: 4,
   maxTurns: 5,
@@ -111,8 +112,8 @@ async function withGoalBar(run) {
       Object.assign(useGoalsStore.getInitialState(), { goals: {} });
     };
     const renderSession = (sessionId) => renderToStaticMarkup(translate(createElement(GoalBar, { sessionId })));
-    const renderPanel = (goal, defaultExpanded = false) =>
-      renderToStaticMarkup(translate(createElement(GoalBarPanel, { goal, defaultExpanded })));
+    const renderPanel = (goal, defaultExpanded = false, run = null) =>
+      renderToStaticMarkup(translate(createElement(GoalBarPanel, { goal, defaultExpanded, run })));
     await run({ renderSession, renderPanel, seed, clear, actions, model });
   } finally {
     await server.close();
@@ -126,16 +127,18 @@ test("a session without a goal renders nothing at all", async () => {
   });
 });
 
-test("an active goal shows its objective, its turns and Pause", async () => {
-  await withGoalBar(async ({ renderSession, seed }) => {
-    seed(fixture());
-    const html = renderSession("session-goal");
+test("an active Goal and its run share one status/control bar", async () => {
+  await withGoalBar(async ({ renderPanel }) => {
+    const run = goalRun({ state: "running", roundsCompleted: 3, maxTurns: 5 });
+    const html = renderPanel(fixture(), false, run);
     assert.match(html, /role="region"/);
     assert.match(html, /aria-label="Session goal"/);
     assert.match(html, /data-status="active"/);
     assert.ok(html.includes("Ship the persistent goal"), html);
-    assert.ok(html.includes("3/5 turns"), html);
+    assert.ok(html.includes("Rounds 3/5"), html);
     assert.match(html, /aria-label="Pause goal"/);
+    assert.match(html, /Elapsed /);
+    assert.equal((html.match(/data-testid="(?:goal-bar|mode-run-bar)"/g) ?? []).length, 1, "one region owns Goal and run state");
     assert.ok(!html.includes("Resume goal"), html);
     assert.match(html, /aria-expanded="false"/);
     // Collapsed: details and the note stay out of the way.
@@ -143,10 +146,9 @@ test("an active goal shows its objective, its turns and Pause", async () => {
   });
 });
 
-test("a paused goal offers Resume instead of Pause", async () => {
-  await withGoalBar(async ({ renderSession, seed }) => {
-    seed(fixture({ status: "paused" }));
-    const html = renderSession("session-goal");
+test("a paused Goal run offers Resume instead of Pause in the same bar", async () => {
+  await withGoalBar(async ({ renderPanel }) => {
+    const html = renderPanel(fixture({ status: "paused" }), false, goalRun({ state: "paused" }));
     assert.ok(html.includes("Paused"), html);
     assert.match(html, /aria-label="Resume goal"/);
     assert.ok(!html.includes("Pause goal"), html);
@@ -203,11 +205,11 @@ test("editing a goal sends goals.update with the revision the user acted on", as
   });
 });
 
-test("an open Goal run also receives the new objective", async () => {
+test("an open Goal run receives the new objective and edited budgets", async () => {
   await withGoalBar(async ({ actions, model }) => {
-    const goal = fixture();
+    const goal = fixture({ turnsUsed: 2, tokensUsed: 5000 });
     const { calls, deps } = stubDeps(goal);
-    const draft = { ...model.goalDraft(goal), objective: "Ship it differently" };
+    const draft = { ...model.goalDraft(goal), objective: "Ship it differently", maxTurns: "8", maxTokens: "24000" };
     const outcome = await actions.saveGoalEdit({ goal, draft, run: goalRun() }, deps);
 
     assert.equal(outcome.status, "saved");
@@ -218,6 +220,7 @@ test("an open Goal run also receives the new objective", async () => {
       runId: "run-1",
       expectedRevision: 9,
       input: "Ship it differently",
+      budget: { maxTurns: 6, maxTokens: 19000 },
     });
   });
 });

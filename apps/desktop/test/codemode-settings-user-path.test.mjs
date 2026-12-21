@@ -1,8 +1,3 @@
-/**
- * Isolated Electron user path for the Codemode switch (ADR
- * codemode-sandbox-boundary). The switch lives in Agent behavior → Execution,
- * is off by default, and toggling it writes exactly `codemodeEnabled`.
- */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -22,6 +17,8 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { AgentBehaviorSettings } from "../../apps/desktop/src/features/settings/pages/AgentBehaviorSettings";
+import { ScriptActivityRow } from "../../apps/desktop/src/features/chat/transcript/ScriptActivityRow";
+import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 const writes = [];
 window.piDesktop = {
@@ -39,8 +36,8 @@ await i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
 });
 
-function Harness() {
-  const [settings, setSettings] = React.useState({ defaultMode: "agent", theme: "light", language: "en", developerMode: false });
+function Harness({ codemodeEnabled }) {
+  const [settings, setSettings] = React.useState({ defaultMode: "agent", codemodeEnabled, theme: "light", language: "en", developerMode: false });
   const saveSettings = async (patch) => {
     writes.push(patch);
     setSettings((current) => ({ ...current, ...patch }));
@@ -55,19 +52,14 @@ async function settle() { await frame(); await frame(); }
 
 window.codemodeSettingsProbe = async () => {
   await settle();
-  const toggle = () => document.querySelector('[role="switch"][aria-label="Codemode scripts"]');
-  if (!toggle()) throw new Error("the Codemode switch is missing");
-  const offByDefault = toggle().getAttribute("aria-checked") === "false";
-  // Row descriptions are offered through the help control's accessible label.
-  const describesApprovals = [...document.querySelectorAll("[aria-label]")].some(
-    (node) => node.getAttribute("aria-label").includes("Each nested call still uses your permission mode and approvals."),
-  );
-  flushSync(() => toggle().click());
+  const legacyToggle = document.querySelector('[role="switch"][aria-label="Codemode scripts"]');
+  const option = name => [...document.querySelectorAll("button")].find(element => element.textContent.trim() === name);
+  const agentDefault = option("Agent").getAttribute("aria-pressed") === "true";
+  flushSync(() => option("PTC").click());
   await settle();
-  const onAfterClick = toggle().getAttribute("aria-checked") === "true";
-  flushSync(() => toggle().click());
+  const ptcSelected = option("PTC").getAttribute("aria-pressed") === "true";
+  flushSync(() => option("Agent").click());
   await settle();
-  const offAfterSecondClick = toggle().getAttribute("aria-checked") === "false";
   const cacheToggle = () => document.querySelector('[role="switch"][aria-label="Keep prompt cache warm (experimental)"]');
   if (!cacheToggle()) throw new Error("the foreground cache warming switch is missing");
   const cacheOffByDefault = cacheToggle().getAttribute("aria-checked") === "false";
@@ -77,14 +69,68 @@ window.codemodeSettingsProbe = async () => {
   flushSync(() => cacheToggle().click());
   await settle();
   const cacheOffAfterSecondClick = cacheToggle().getAttribute("aria-checked") === "false";
+  const disableLegacy = () => option("Disable Agent scripts");
+  if (disableLegacy()) throw new Error("new profiles must not show migration controls");
+  flushSync(() => rootNode.render(React.createElement(Harness, { key: "upgraded", codemodeEnabled: true })));
+  await settle();
+  if (!disableLegacy()) throw new Error("an upgraded user cannot turn off Agent scripts");
+  flushSync(() => disableLegacy().click());
+  await settle();
+  const legacyDisabled = !disableLegacy() && option("Agent").getAttribute("aria-pressed") === "true";
+  const script = { id: "script", toolCallId: "script", toolName: "codemode", toolStatus: "running",
+    role: "tool", toolArgs: { code: "return '<safe>';" } };
+  const calls = ["Read", "Read", "Write", "plugin_publish"].map((toolName, index) => ({
+    toolName, id: "nested-" + index, toolCallId: "nested-" + index, role: "tool", nestedParentToolCallId: "script",
+    toolArgs: { path: index + ".md", token: "hidden-argument" }, toolStatus: index === 3 ? "running" : "success",
+  }));
+  const pending = { probe: [{ nestedParentToolCallId: "script" }] };
+  useAppStore.setState({ activeSessionId: "probe", pendingPermissions: pending });
+  const render = () => flushSync(() => rootNode.render(React.createElement(ScriptActivityRow, {
+    message: script, calls, onUserInteraction() {},
+  })));
+  render();
+  const preview = document.body.textContent;
+  const waiting = preview.includes("Awaiting approval") && preview.includes("Files changed: 1") &&
+    !preview.includes("0.md") && !preview.includes("hidden-argument") && !preview.includes("<safe>") &&
+    document.querySelectorAll(".script-preview").length === 3;
+  const toggle = () => flushSync(() => document.querySelector(".script-heading").click());
+  const heading = () => document.querySelector(".script-heading").textContent;
+  toggle();
+  const inspecting = heading().includes("Awaiting approval") && document.querySelectorAll("[data-message-id]").length === 5;
+  flushSync(() => useAppStore.setState({ pendingPermissions: {} }));
+  const approved = heading().includes("Running") && !heading().includes("Awaiting approval");
+  toggle();
+  flushSync(() => useAppStore.setState({ pendingPermissions: pending }));
+  calls[3] = { ...calls[3], toolStatus: "error", toolResult: { details: { denied: true } } };
+  script.toolStatus = "error";
+  script.toolResult = { content: [{ type: "text", text: "partial result" }] };
+  render();
+  const denied = document.body.textContent.includes("Denied: 1") && !document.body.textContent.includes("Awaiting approval");
+  toggle();
+  const expanded = document.body.textContent.includes("<safe>") && !document.querySelector("safe") &&
+    document.body.textContent.includes("partial result") && document.querySelectorAll("[data-message-id]").length === 5;
+  toggle();
+  const folded = !document.body.textContent.includes("partial result") && document.body.textContent.includes("Files changed: 1");
+  calls[3] = { ...calls[3], toolStatus: "running", toolResult: undefined };
+  script.toolStatus = "running";
+  script.toolResult = undefined;
+  render();
+  const pendingStop = heading().includes("Awaiting approval");
+  calls[3] = { ...calls[3], toolStatus: "error", toolResult: { details: { errorKind: "aborted" } } };
+  script.toolStatus = "error";
+  script.toolResult = { details: { errorKind: "aborted" } };
+  render();
+  const stopped = pendingStop && heading().includes("Stopped") && heading().includes("Verify the outcome") &&
+    !heading().includes("Awaiting approval") && !heading().includes("Denied:");
   return {
-    offByDefault, describesApprovals, onAfterClick, offAfterSecondClick,
+    waiting, inspecting, approved, denied, expanded, folded, stopped,
+    agentDefault, ptcSelected, legacyToggle: Boolean(legacyToggle), legacyDisabled,
     cacheOffByDefault, cacheOnAfterClick, cacheOffAfterSecondClick, writes,
   };
 };
 `;
 
-test("Agent Behavior experiment switches default off and persist independently", {
+test("Agent Behavior switches between Agent and PTC independently of the legacy setting and cache warming", {
   timeout: 60_000,
   skip:
     process.platform === "linux" && !process.env.DISPLAY
@@ -102,6 +148,7 @@ test("Agent Behavior experiment switches default off and persist independently",
       },
       outfile: join(temp, "renderer.js"),
       bundle: true,
+      loader: { ".css": "empty" },
       platform: "browser",
       format: "esm",
       jsx: "automatic",
@@ -132,6 +179,16 @@ app.whenReady().then(async () => {
   try {
     await win.loadFile(path.join(__dirname, "index.html"));
     const result = await win.webContents.executeJavaScript("window.codemodeSettingsProbe()");
+    await win.webContents.executeJavaScript("document.querySelector('.script-heading').focus()");
+    win.webContents.debugger.attach();
+    try {
+      const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+      await win.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...enter, type: "keyDown", text: String.fromCharCode(13) });
+      await win.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...enter, type: "keyUp" });
+      result.keyboardExpanded = await win.webContents.executeJavaScript(
+        "document.activeElement.getAttribute('aria-expanded') === 'true' && document.querySelector('.script-activity code')?.textContent.includes('<safe>')",
+      );
+    } finally { win.webContents.debugger.detach(); }
     console.log("CODEMODE_SETTINGS_PROBE " + JSON.stringify(result));
     app.exit(0);
   } catch (error) { console.error(error?.stack ?? error); app.exit(1); }
@@ -164,16 +221,19 @@ app.whenReady().then(async () => {
     const line = output.split(/\r?\n/).find((item) => item.startsWith("CODEMODE_SETTINGS_PROBE "));
     assert(line, output.slice(-6000));
     assert.deepEqual(JSON.parse(line.slice("CODEMODE_SETTINGS_PROBE ".length)), {
-      offByDefault: true,
-      describesApprovals: true,
-      onAfterClick: true,
-      offAfterSecondClick: true,
+      waiting: true, inspecting: true, approved: true, denied: true, expanded: true, folded: true, stopped: true,
+      keyboardExpanded: true,
+      agentDefault: true,
+      ptcSelected: true,
+      legacyToggle: false,
+      legacyDisabled: true,
       cacheOffByDefault: true,
       cacheOnAfterClick: true,
       cacheOffAfterSecondClick: true,
       writes: [
-        { codemodeEnabled: true }, { codemodeEnabled: false },
+        { defaultMode: "ptc" }, { defaultMode: "agent" },
         { foregroundCacheWarmingEnabled: true }, { foregroundCacheWarmingEnabled: false },
+        { codemodeEnabled: false },
       ],
     });
   } finally {

@@ -32,7 +32,7 @@ test("the dispatch key selects a Host claim, not caller-provided provenance", ()
 });
 
 /** Exercise the registered Desktop IPC handler; only the Host/sidecar and app services are fixtures. */
-function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = () => response, revision, pushQueued } = {}) {
+function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = () => response, revision, pushQueued, stopSubagents, cancelContinuations } = {}) {
   const handlers = new Map();
   const calls = [], sidecarCalls = [], rows = [], events = [];
   const modeInputs = [], observed = [], started = [], finished = [];
@@ -47,6 +47,7 @@ function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = ()
     if (method === "session.get") return { session: { id: params.id, messages: [] } };
     if (method === "session.beginTurn") return structuredClone(await beginTurn(params));
     if (method === "session.truncateFrom" && revision) return { revision };
+    if (method === "backgroundContinuations.cancel") return cancelContinuations ? cancelContinuations(params) : { ok: true };
     if (method === "session.appendMessage") {
       rows.push(structuredClone(params.message));
       return { insertedUserMessageId: params.message.id };
@@ -55,6 +56,9 @@ function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = ()
   } };
   const sidecar = { setProjectInstructionRoot() {}, clearProjectInstructionRoot() {}, clearVendorAuthBindings() {}, async call(method, params) {
     sidecarCalls.push({ method, params: structuredClone(params) });
+    if (method === "agent.stopSubagents") {
+      return stopSubagents ? stopSubagents(params) : { pending: [] };
+    }
     return dispatch(method, params);
   } };
   registerAgentIpc({
@@ -220,6 +224,38 @@ test("abort waits for prompt admission before dispatching to the sidecar", async
   await Promise.all([prompt, abort]);
   assert.equal(f.rows[0].sessionMessage, undefined);
   assert.deepEqual(f.observed, [{ sessionId: "target", turnId: "turn-1", messageId: f.rows[0].id }]);
-  assert.deepEqual(f.sidecarCalls[1], { method: "agent.abort", params: { sessionId: "target", turnId: "turn-1" } });
+  assert.deepEqual(f.sidecarCalls[1], { method: "agent.abort", params: { sessionId: "target", scope: "turn", turnId: "turn-1" } });
   assert.deepEqual(f.finished, [["target", "aborted", "TURN_ABORTED", { turnId: "turn-1" }]]);
+});
+
+test("transcript rewrite aborts before truncation when background work cannot be stopped", async () => {
+  for (const options of [
+    {
+      stopSubagents: async () => {
+        throw Object.assign(new Error("stop refused"), { errorCode: "AGENT_BUSY" });
+      },
+    },
+    {
+      stopSubagents: async () => ({ pending: ["still-running-delegate"] }),
+    },
+    {
+      cancelContinuations: async () => {
+        throw Object.assign(new Error("cancel refused"), { errorCode: "HOST_UNAVAILABLE" });
+      },
+    },
+  ]) {
+    const f = promptFixture(options);
+    const messageId = "11111111-1111-1111-1111-111111111111";
+    await assert.rejects(
+      f.prompt({
+        sessionId: "target",
+        content: "edited",
+        messageId,
+        truncateFromMessageId: "original",
+      }),
+      { errorCode: "BACKGROUND_STOP_FAILED" },
+    );
+    assert.equal(f.calls.some((call) => call.method === "session.truncateFrom"), false);
+    assert.deepEqual(f.rows, []);
+  }
 });

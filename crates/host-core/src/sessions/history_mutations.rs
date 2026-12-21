@@ -4,6 +4,40 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
+pub(super) fn invalidate_strategy_cache(db: &Database, session_id: &str) -> Result<()> {
+    let conn = db.conn();
+    anyhow::ensure!(
+        conn.is_autocommit(),
+        "context cache invalidation must commit before rewriting history"
+    );
+    conn.execute(
+        "DELETE FROM context_strategy_cache WHERE session_id = ?1",
+        [session_id],
+    )?;
+    Ok(())
+}
+
+pub(super) fn replace_canonical_history(
+    db: &Database,
+    session_id: &str,
+    created_at: &str,
+    records: &[MessageRecord],
+) -> Result<()> {
+    let compactions: Vec<CompactionRecord> =
+        transcripts::read_compactions(db.data_dir(), session_id)?
+            .into_iter()
+            .filter(|record| compaction_valid_for_records(record, records))
+            .collect();
+    invalidate_strategy_cache(db, session_id)?;
+    transcripts::write_transcript_with_compactions(
+        db.data_dir(),
+        session_id,
+        created_at,
+        records,
+        &compactions,
+    )
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteMessageResult {

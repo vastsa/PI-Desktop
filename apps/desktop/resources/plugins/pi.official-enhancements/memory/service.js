@@ -43,6 +43,7 @@ function createMemoryService(api, options = {}) {
   let tail = Promise.resolve();
   const levelTails = new Map();
   let disposed = false;
+  let settingsRevision = 0;
 
   function check(signal) {
     if (disposed) fail("UNAVAILABLE", "Memory is unavailable after plugin unload.");
@@ -149,7 +150,7 @@ function createMemoryService(api, options = {}) {
   }
 
   function findOwned(data, args, owner) {
-    return data.entries.findIndex((entry) => entry.id === args.id
+    return data.entries.findIndex((entry) => isActive(entry) && entry.id === args.id
       && entry.scope === args.scope && entry.owner === owner);
   }
 
@@ -208,8 +209,9 @@ function createMemoryService(api, options = {}) {
     const identical = owned.find((entry) => entry.content === content);
     if (identical && (!key || sameKey.some((entry) => entry.id === identical.id))) return publicEntry(identical);
 
-    const totalChars = owned.reduce((sum, entry) => sum + entry.content.length, 0);
-    if (owned.length >= limits.entries || totalChars + content.length > limits.totalChars) {
+    const remaining = owned.filter((entry) => !sameKey.includes(entry));
+    const totalChars = remaining.reduce((sum, entry) => sum + entry.content.length, 0);
+    if (remaining.length >= limits.entries || totalChars + content.length > limits.totalChars) {
       fail("CAPACITY", `This memory level is full (${limits.entries} entries / ${limits.totalChars} characters). Remove or supersede records first.`);
     }
 
@@ -258,9 +260,9 @@ function createMemoryService(api, options = {}) {
   }
 
   /** Apply one change and publish the document atomically. */
-  async function commit(data, args, bound, source, remove, signal) {
+  async function commit(data, args, bound, source, remove, ctx) {
     const memory = change(data, args, bound, source, remove);
-    await store.write(data, () => guard(bound, signal));
+    await store.write(data, () => guard(bound, ctx));
     return memory;
   }
 
@@ -272,7 +274,7 @@ function createMemoryService(api, options = {}) {
    * believed — `validateCompactionResult` re-checks it, and the pending write is
    * never part of it, so the user's own words cannot be paraphrased away.
    */
-  async function compactLevel(plan, signal) {
+  async function compactLevel(plan, signal, beforeRequest) {
     if (typeof options.compress !== "function") {
       fail("COMPACTION_FAILED", "No compactor is configured, so a full memory level cannot be written.");
     }
@@ -286,6 +288,7 @@ function createMemoryService(api, options = {}) {
         entries: plan.active.map(({ id, title, content, revision }) => ({ id, title, content, revision })),
         pendingWrite: { title: plan.pending.title, content: plan.pending.content },
         modelKey: plan.modelKey ?? "",
+        beforeRequest,
         signal,
       });
     } catch (error) {
@@ -320,13 +323,16 @@ function createMemoryService(api, options = {}) {
    * answering "still too big" cannot loop and cannot spend a completion per
    * attempt.
    */
-  async function writeOperation(args, bound, source, remove, signal) {
+  async function writeOperation(args, bound, source, remove, ctx) {
+    const signal = ctx?.signal;
     const owner = scopeOwner(args.scope, bound);
 
     const planned = await serial(async () => {
       const data = await store.read();
+      const enabled = data.settings.enabled && data.settings[`${args.scope}Enabled`];
+      if (ctx && (!enabled || !data.settings.aiWriteEnabled)) fail("DISABLED", "AI memory writes are turned off.");
       if (remove) {
-        const memory = await commit(data, args, bound, source, true, signal);
+        const memory = await commit(data, args, bound, source, true, ctx);
         return { done: { memory, compressed: false, view: snapshot(data, bound) } };
       }
       // Length is checked before capacity, so an entry the level could never
@@ -337,8 +343,8 @@ function createMemoryService(api, options = {}) {
         entries: data.entries, scope: args.scope, owner, content, replacesId: args.id,
         limits: data.settings.limits,
       });
-      if (!scale.exceeds) {
-        const memory = await commit(data, args, bound, source, false, signal);
+      if (!scale.exceeds || !enabled) {
+        const memory = await commit(data, args, bound, source, false, ctx);
         return { done: { memory, compressed: false, view: snapshot(data, bound) } };
       }
       // The projection is a rule about the level, not about this write: an
@@ -350,8 +356,8 @@ function createMemoryService(api, options = {}) {
       let probeResult = null;
       try {
         probeResult = change(probe, args, bound, source, false);
-      } catch {
-        probeResult = null;
+      } catch (error) {
+        if (error?.code !== "MEMORY_CAPACITY") throw error;
       }
       const before = probeResult && data.entries.find((entry) => entry.id === probeResult.id);
       const after = probeResult && probe.entries.find((entry) => entry.id === probeResult.id);
@@ -359,34 +365,46 @@ function createMemoryService(api, options = {}) {
       // this: a repeated save. An update always bumps the revision, so it still
       // compacts when the projection says the level is at its ceiling.
       if (before && after && before.revision === after.revision && before.content === after.content) {
-        await store.write(probe, () => guard(bound, signal));
+        await guard(bound, ctx);
         return { done: { memory: probeResult, compressed: false, view: snapshot(probe, bound) } };
       }
 
+      const active = activeEntries(data.entries, args.scope, owner).filter((entry) =>
+        entry.id !== args.id && (args.id || !title || normalizeKey(entry.title) !== normalizeKey(title)));
+      if (!active.length) {
+        const memory = await commit(data, args, bound, source, false, ctx);
+        return { done: { memory, compressed: false, view: snapshot(data, bound) } };
+      }
       return {
         scope: args.scope,
         owner,
+        settingsRevision,
         target: compactionTarget(args.scope, data.settings.limits),
         limits: data.settings.limits,
         modelKey: data.settings.compactionModelKey,
         fingerprint: levelFingerprint(data.entries, args.scope, owner),
-        active: activeEntries(data.entries, args.scope, owner).map(publicEntry),
+        active: active.map(publicEntry),
         pending: { title, content },
         scale,
       };
     }, signal);
     if (planned.done) return planned.done;
 
-    const accepted = await compactLevel(planned, signal);
+    const beforeRequest = async () => {
+      await guard(bound, ctx);
+      if (settingsRevision !== planned.settingsRevision) fail("DISABLED", "Memory settings changed. Retry the write.");
+    };
+    await beforeRequest();
+    const accepted = await compactLevel(planned, signal, beforeRequest);
 
     return serial(async () => {
       const data = await store.read();
       if (levelFingerprint(data.entries, planned.scope, planned.owner) !== planned.fingerprint) {
         fail("CONFLICT", "This memory level changed while it was being compacted. Refresh memories and retry.");
       }
-      await guard(bound, signal);
+      await beforeRequest();
       applyCompaction(data, planned, accepted, args.id);
-      const memory = await commit(data, args, bound, source, false, signal);
+      const memory = await commit(data, args, bound, source, false, ctx);
       return { memory, compressed: true, view: snapshot(data, bound) };
     }, signal);
   }
@@ -437,6 +455,7 @@ function createMemoryService(api, options = {}) {
   }
 
   return {
+    settings: () => serial(async () => (await store.read()).settings),
     state: () => serial(async () => {
       const bound = await context();
       const data = await store.read();
@@ -463,6 +482,7 @@ function createMemoryService(api, options = {}) {
       assertUsageWithinLimits(data.entries, settings.limits);
       data.settings = settings;
       await store.write(data, () => guard(bound));
+      settingsRevision++;
       return snapshot(data, bound);
     }),
     save: (args) => withLevel(args?.scope, () => manual(args, false)),
@@ -477,6 +497,7 @@ function createMemoryService(api, options = {}) {
           ? ["action", "scope", "content", "title", "id", "expectedRevision"]
           : ["action", "scope", "id", "expectedRevision"]);
       const bound = await context(ctx ?? {});
+      const revision = settingsRevision;
       const data = await store.read();
       if (!data.settings.enabled) fail("DISABLED", "Memory is turned off. The user can enable it in Enhancements settings.");
       if (!data.settings[read ? "aiReadEnabled" : "aiWriteEnabled"]) {
@@ -486,6 +507,7 @@ function createMemoryService(api, options = {}) {
       if (read) {
         const result = recall(data.entries, bound, data.settings, args);
         await guard(bound, ctx);
+        if (settingsRevision !== revision) fail("DISABLED", "Memory settings changed. Retry recall.");
         return result;
       }
       scopeOwner(args.scope, bound);
@@ -494,7 +516,7 @@ function createMemoryService(api, options = {}) {
       // is in force as soon as it is stored, and the panel lists it for editing
       // or removal. Nothing is left waiting for a confirmation.
       return withLevel(args.scope, async () => {
-        const written = await writeOperation(args, bound, "ai", args.action === "delete", ctx?.signal);
+        const written = await writeOperation(args, bound, "ai", args.action === "delete", ctx);
         return { ok: true, memory: written.memory, ...(written.compressed ? { compressed: true } : {}) };
       });
     },

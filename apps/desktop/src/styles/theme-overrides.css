@@ -264,7 +264,7 @@
   white-space: nowrap;
 }
 
-/* Keep the Agent/Plan/Goal trigger stable while its localized label changes.
+/* Keep the mode trigger stable while its localized label changes.
    The width covers the longest built-in label plus the menu caret, and scales
    with the label's font: the label multiplies --font-scale (--text-sm), so a
    fixed 96px clipped it to "智…" at 115% (#1866). The icon and caret keep

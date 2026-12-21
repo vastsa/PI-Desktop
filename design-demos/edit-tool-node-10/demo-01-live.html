@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方案 01+ · 行内链接 + 流式实时节点 + 命令高亮</title>
+<style>
+:root{
+  color-scheme:dark;
+  --font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,"PingFang SC","Microsoft YaHei UI",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --bg:#181818;--bg-under:#000;--bg-2:#212121;--bg-3:#282828;--bg-inset:#0d0d0d;
+  --text:#fff;--text-2:rgba(255,255,255,.70);--text-3:rgba(255,255,255,.52);--text-4:rgba(255,255,255,.38);
+  --border:rgba(255,255,255,.08);--border-soft:rgba(255,255,255,.05);--border-strong:rgba(255,255,255,.14);
+  --tile:rgba(255,255,255,.035);--tile-hover:rgba(255,255,255,.06);--tile-deep:rgba(255,255,255,.08);
+  --success:#40c977;--warning:#ff8549;--error:#ff6764;
+  --r4:4px;--r6:6px;--r8:8px;--r10:10px;--r12:12px;--r14:14px;
+  --t11:11px;--t115:11.5px;--t12:12px;--t125:12.5px;--t14:14px;
+  --shadow-dialog:0 16px 48px rgba(0,0,0,.55);
+  --shadow-lift:0 1px 4px rgba(0,0,0,.13);
+}
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#fff;--bg-under:#f9f9f9;--bg-2:#fff;--bg-3:#f3f3f3;--bg-inset:#f3f3f3;
+  --text:#1a1c1f;--text-2:rgba(26,28,31,.74);--text-3:#5d5d5d;--text-4:#afafaf;
+  --border:rgba(26,28,31,.08);--border-soft:rgba(26,28,31,.05);--border-strong:rgba(26,28,31,.12);
+  --tile:rgba(26,28,31,.035);--tile-hover:rgba(26,28,31,.06);--tile-deep:rgba(26,28,31,.08);
+  --success:#00a240;--warning:#e25507;--error:#e02e2a;
+  --shadow-dialog:0 16px 48px rgba(0,0,0,.12);
+  --shadow-lift:0 1px 4px rgba(0,0,0,.06);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:var(--font-sans);background:var(--bg);color:var(--text);font-size:var(--t14);line-height:1.55;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible{outline:1.5px solid var(--accent,#fff);outline-offset:1px}
+h1,h2,h3,p{margin:0}
+.demo-bar{display:flex;align-items:center;gap:12px;height:46px;padding:0 16px;border-bottom:1px solid var(--border);background:var(--bg-2);flex:0 0 auto}
+.demo-bar .tag{flex:0 0 auto;font:500 var(--t11)/1 var(--font-mono);color:var(--text-3);border:1px solid var(--border);border-radius:var(--r6);padding:4px 7px}
+.demo-bar h1{font-size:var(--t125);font-weight:600;white-space:nowrap}
+.demo-bar .idea{flex:1;min-width:0;color:var(--text-3);font-size:var(--t115);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon-btn{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:var(--r8);color:var(--text-3)}
+.icon-btn:hover{background:var(--tile-hover);color:var(--text)}
+.app{display:flex;height:calc(100% - 46px);min-height:520px;background:var(--bg)}
+.side{flex:0 0 200px;min-width:0;display:flex;flex-direction:column;background:var(--bg-under);border-right:1px solid var(--border-soft);padding:10px 8px}
+.side-brand{display:flex;align-items:center;gap:8px;padding:2px 6px 10px;font-size:var(--t12);font-weight:600;color:var(--text-2)}
+.side-logo{width:16px;height:16px;border-radius:5px;background:linear-gradient(140deg,var(--text-2),var(--text-4))}
+.side-label{padding:8px 6px 4px;font-size:var(--t11);color:var(--text-4);letter-spacing:.04em}
+.side-item{display:block;width:100%;text-align:left;padding:6px 8px;border-radius:var(--r8);color:var(--text-3);font-size:var(--t12);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side-item:hover{background:var(--tile-hover);color:var(--text-2)}
+.side-item.is-active{background:var(--tile-deep);color:var(--text)}
+.side-spacer{flex:1}
+.side-foot{padding:8px 6px 0;border-top:1px solid var(--border-soft);color:var(--text-4);font-size:var(--t11)}
+.main{flex:1;min-width:0;display:flex;flex-direction:row}
+.chat{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.chat-head{display:flex;align-items:baseline;gap:10px;height:44px;padding:0 20px;border-bottom:1px solid var(--border-soft);flex:0 0 auto}
+.chat-head b{font-size:var(--t125);font-weight:600}
+.chat-head span{font-size:var(--t115);color:var(--text-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.band{flex:1;min-height:0;overflow:auto;padding:18px 20px 24px;display:flex;flex-direction:column;gap:14px}
+.band-in{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.u-turn{display:flex;justify-content:flex-end}
+.u-msg{max-width:80%;background:var(--tile-deep);border-radius:var(--r14) var(--r14) var(--r4) var(--r14);padding:9px 13px;font-size:var(--t14);color:var(--text)}
+.a-turn{display:flex;flex-direction:column;gap:8px}
+.a-text{color:var(--text-2);font-size:var(--t14)}
+.prose{color:var(--text-2);font-size:var(--t14)}
+.prose b{color:var(--text);font-weight:600}
+.mono{font-family:var(--font-mono);font-size:var(--t115)}
+.composer{flex:0 0 auto;padding:8px 20px 14px}
+.composer-in{width:100%;max-width:760px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;height:44px;padding:0 8px 0 14px;background:var(--bg-2);border-radius:var(--r14);color:var(--text-4);font-size:var(--t14);box-shadow:0 3px 7.5px rgba(0,0,0,.04),0 0 20px rgba(0,0,0,.05)}
+.send{width:28px;height:28px;border-radius:var(--r8);display:flex;align-items:center;justify-content:center;background:var(--tile-deep);color:var(--text-3)}
+.dock{flex:0 0 320px;min-width:0;display:flex;flex-direction:column;background:var(--bg-2);border-left:1px solid var(--border-soft)}
+.dock-tabs{display:flex;align-items:center;gap:2px;height:44px;padding:0 10px;border-bottom:1px solid var(--border-soft);flex:0 0 auto}
+.dock-tab{padding:5px 8px;border-radius:var(--r8);font-size:var(--t12);color:var(--text-3);white-space:nowrap}
+.dock-tab:hover{color:var(--text-2);background:var(--tile-hover)}
+.dock-tab.is-active{color:var(--text);background:var(--tile-deep)}
+.dock-body{flex:1;min-height:0;overflow:auto}
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,8px);opacity:0;pointer-events:none;padding:8px 12px;border-radius:var(--r10);background:var(--bg-3);border:1px solid var(--border);box-shadow:var(--shadow-dialog);color:var(--text);font-size:var(--t12);max-width:78vw;transition:opacity .16s,transform .16s}
+.toast.is-on{opacity:1;transform:translate(-50%,0)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:620px){.side{display:none}}
+@media (max-width:790px){.dock{display:none}}
+@media (max-width:790px){.dock.keep{display:flex;flex:1 1 auto;border-left:0}}
+:root{--accent:#fff;--accent-ink:#181818}
+:root[data-theme="light"]{--accent:#1a1c1f;--accent-ink:#fff}
+.ico{display:inline-flex;width:16px;height:16px;flex:0 0 auto;align-items:center;justify-content:center;color:var(--text-3)}
+.p{min-width:0;font-family:var(--font-mono);font-size:var(--t115);line-height:1.5;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left;border-radius:var(--r6)}
+.p:hover{color:var(--text);text-decoration:underline;text-underline-offset:2px}
+.p:focus-visible{outline:1.5px solid var(--accent);outline-offset:1px}
+.p[data-outside]{direction:ltr;unicode-bidi:isolate}
+.p b{font-weight:500;color:var(--text)}
+.p>span{display:block;overflow:hidden;text-overflow:ellipsis;direction:ltr;unicode-bidi:isolate}
+.cnt{display:inline-flex;flex:0 0 auto;gap:5px;font-family:var(--font-mono);font-size:var(--t11);line-height:1.5}
+.cnt .a{color:var(--success)}
+.cnt .d{color:var(--error)}
+.cv{display:inline-flex;width:16px;height:16px;flex:0 0 auto;align-items:center;justify-content:center;color:var(--text-3);transition:transform .12s ease}
+.cv svg{display:block}
+.open>.cv,.is-open>.cv{transform:rotate(90deg)}
+.diff{margin:4px 0 6px;border-radius:var(--r10);background:var(--tile);overflow:auto;max-height:320px}
+.diff-hunk{padding:2px 8px;background:color-mix(in oklab,var(--text) 4%,transparent);color:var(--text-3);font-family:var(--font-mono);font-size:var(--t11);line-height:1.7}
+.diff-line{display:flex;font-family:var(--font-mono);font-size:var(--t115);line-height:1.7}
+.diff-line .sg{width:18px;flex:0 0 auto;text-align:center;color:var(--text-3);user-select:none}
+.diff-line .tx{flex:1;min-width:0;padding-right:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.diff-line.add{background:color-mix(in oklab,var(--success) 12%,transparent)}
+.diff-line.add .sg{color:var(--success)}
+.diff-line.del{background:color-mix(in oklab,var(--error) 12%,transparent)}
+.diff-line.del .sg{color:var(--error)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:var(--r8);font-size:var(--t12);color:var(--text-2);background:var(--tile);white-space:nowrap}
+.btn:hover{background:var(--tile-hover);color:var(--text)}
+.btn.is-primary{background:var(--accent);color:var(--accent-ink)}
+.btn.is-primary:hover{opacity:.88}
+.btn.is-danger:hover{color:var(--error)}
+.btn[disabled]{opacity:.45;cursor:default}
+.mark{width:10px;flex:0 0 auto;text-align:center;font-family:var(--font-mono);font-size:var(--t11);font-weight:500;color:var(--text-3)}
+.mark.is-added{color:var(--success)}
+.mark.is-deleted{color:var(--error)}
+.pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:var(--r6);background:var(--tile);font-size:var(--t11);color:var(--text-3);white-space:nowrap}
+.pill.is-ok{color:var(--success)}
+.pill.is-err{color:var(--error)}
+.pill.is-warn{color:var(--warning)}
+.kbd{font-family:var(--font-mono);font-size:var(--t11);padding:1px 5px;border-radius:var(--r4);background:var(--tile-deep);color:var(--text-3)}
+.hint{font-size:var(--t11);color:var(--text-4)}
+/* dock 内的文件编辑器（模拟） */
+.ed-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border-soft)}
+.ed-head .fname{font-size:var(--t12);font-weight:500;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ed-path{padding:8px 12px;border-bottom:1px solid var(--border-soft);font-family:var(--font-mono);font-size:var(--t11);color:var(--text-4);word-break:break-all}
+.ed-code{margin:0;padding:12px;font-family:var(--font-mono);font-size:var(--t115);line-height:1.75;color:var(--text-3);white-space:pre;overflow:auto}
+.ed-code .k{color:var(--text-2)}
+.ed-empty{display:flex;height:100%;align-items:center;justify-content:center;padding:24px;text-align:center;color:var(--text-4);font-size:var(--t12)}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:var(--font-sans);background:var(--bg);color:var(--text);font-size:var(--t14);line-height:1.55;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+h1,p{margin:0}
+:root{--syn-cmd:#61afef;--syn-flag:#d19a66;--syn-str:#98c379;--syn-path:#e5c07b;--syn-punct:#abb2bf}
+:root[data-theme="light"]{--syn-cmd:#4078f2;--syn-flag:#986801;--syn-str:#50a14f;--syn-path:#c18401;--syn-punct:#383a42}
+.trow{margin:1px 0}
+.line{display:flex;align-items:center;gap:6px;min-height:26px;padding:2px 6px;margin:0 -6px;border-radius:var(--r10);color:var(--text-2);font-size:var(--t125);cursor:default}
+.line:hover{background:var(--tile-hover);color:var(--text)}
+.nm{flex:0 0 auto;white-space:nowrap}
+.line .p{flex:0 1 auto;max-width:100%}
+.line .cnt{margin-left:auto}
+.line .cv{transition:transform .12s ease}
+.trow.open .cv{transform:rotate(90deg)}
+.trow [data-body]{margin:4px 0 6px 22px}
+.cnt.bump .a,.cnt.bump .d{animation:bump .22s ease}
+@keyframes bump{0%{transform:translateY(1px);opacity:.55}100%{transform:none;opacity:1}}
+.hint-parse{color:var(--text-4);font-family:var(--font-mono);font-size:var(--t115)}
+.caption{display:flex;align-items:center;gap:8px;margin:2px 0 8px;color:var(--text-4);font-size:var(--t11)}
+.caption .dotlive{width:6px;height:6px;border-radius:50%;background:var(--success)}
+.acts{display:flex;gap:8px;margin-top:8px}
+.err{margin:0;color:var(--error);font-size:var(--t12)}
+.diff-wrap{position:relative}
+.diff.stream{margin-top:2px;max-height:210px;overflow:auto;overscroll-behavior:contain;scroll-behavior:auto}
+.follow-chip{position:absolute;right:10px;bottom:8px;height:22px;padding:0 8px;border-radius:var(--r6);background:var(--bg-3);border:1px solid var(--border);color:var(--text-2);font-size:var(--t11);box-shadow:var(--shadow-lift)}
+.follow-chip:hover{color:var(--text)}
+.command{flex:0 1 auto;min-width:0;max-width:100%;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--font-mono);font-size:var(--t115);color:var(--text-2)}
+.tk-cmd{color:var(--syn-cmd)}
+.tk-sub{color:var(--text)}
+.tk-arg{color:var(--text-2)}
+.tk-flag{color:var(--syn-flag)}
+.tk-str{color:var(--syn-str)}
+.tk-path{color:var(--syn-path)}
+.tk-punct{color:var(--syn-punct)}
+.tk-num{color:var(--syn-flag)}
+.tk-ok{color:var(--success)}
+.tk-err{color:var(--error)}
+.term-wrap{position:relative}
+.term{margin-top:2px;border-radius:var(--r10);background:var(--bg-inset);padding:8px 0;max-height:210px;overflow:auto;overscroll-behavior:contain}
+.tline{display:flex;gap:8px;padding:0 12px;font-family:var(--font-mono);font-size:var(--t115);line-height:1.7;color:var(--text-3);white-space:pre-wrap;overflow-wrap:anywhere}
+.tline .gut{width:12px;flex:0 0 auto;color:var(--text-4);user-select:none}
+.tline.is-err{color:var(--error)}
+.tline.is-err .gut{color:var(--error)}
+.tline.is-exit{color:var(--text-4);margin-top:4px}
+.tline.is-caret .txt::after{content:"▍";color:var(--text-3);animation:blink 1s step-end infinite}
+@keyframes blink{50%{opacity:0}}
+.copy-btn{display:inline-flex;width:22px;height:22px;flex:0 0 auto;align-items:center;justify-content:center;border-radius:var(--r6);color:var(--text-4)}
+.copy-btn:hover{background:var(--tile-hover);color:var(--text)}
+.tk-warn{color:var(--warning)}
+</style>
+</head>
+<body>
+<header class="demo-bar">
+  <span class="tag">方案 01+</span>
+  <h1>行内链接 · 流式编辑 + 命令高亮</h1>
+  <p class="idea">只有路径文字本身是链接；流式时计数与输出跟随底部（上滑后出现「↓ 最新」）；命令行按 one-dark-pro / one-light 着色，输出按成功 / 警告 / 数字分级。</p>
+  <button class="btn" id="replay">重播流式</button>
+  <button class="btn" id="pause">暂停</button>
+  <button class="icon-btn" id="theme" title="切换深浅主题">◐</button>
+</header>
+<div class="app">
+<aside class="side">
+  <div class="side-brand"><span class="side-logo"></span>PI-Desktop</div>
+  <div class="side-label">会话</div>
+  <button class="side-item is-active">把编辑路径统一成绝对路径</button>
+  <button class="side-item">重构工作面板标签页</button>
+  <button class="side-item">修复 Windows 路径提示</button>
+  <div class="side-spacer"></div>
+  <div class="side-foot">本地工作区 · F:/PI-Desktop</div>
+</aside>
+<div class="main">
+  <div class="chat">
+    <div class="chat-head"><b>会话</b><span>本地工作区 · 流式节点与命令高亮</span></div>
+    <div class="band"><div class="band-in">
+      <div class="u-turn"><div class="u-msg">把编辑工具的路径改成绝对路径，点开就是内置文件编辑器；顺便把命令行的显示做漂亮点。</div></div>
+      <div class="a-turn">
+        <p class="a-text" id="say"></p>
+        <div class="caption"><span class="dotlive"></span>只有路径文字本身是链接；其余区域只负责展开 / 折叠。流式时计数与输出都会跟随到底部</div>
+
+        <div class="trow" id="editRow" data-row hidden>
+          <div class="line" role="button" tabindex="0" data-toggle aria-expanded="false" aria-controls="editBody">
+            <span class="ico"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.5l2.3 2.3-7.1 7.1-3 .7.7-3z"/><path d="M9.6 4.1l2.3 2.3"/></svg></span>
+            <span class="nm" id="editName">正在编辑</span>
+            <span class="hint-parse" id="editParsing">解析参数 path…</span>
+            <button class="p" id="editPath" type="button" data-path="" data-root="workspace" hidden><span></span></button>
+            <span class="cnt" id="editCnt" hidden><span class="a" id="editAdd">+0</span><span class="d" id="editDel">−0</span></span>
+            <span class="spin" id="editSpin" aria-hidden="true"></span>
+            <span class="cv" aria-hidden="true"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></span>
+          </div>
+          <div data-body id="editBody" hidden></div>
+        </div>
+
+        <div class="trow" id="bashRow" data-row hidden>
+          <div class="line" role="button" tabindex="0" data-toggle aria-expanded="false" aria-controls="bashBody">
+            <span class="ico"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5l3 3-3 3"/><path d="M8 11h4.5"/></svg></span>
+            <span class="nm" id="bashName">正在运行</span>
+            <code class="command" id="bashCmd"></code>
+            <span class="pill is-ok" id="bashExit" hidden>exit 0</span>
+            <button class="copy-btn" type="button" data-act data-say="已复制命令" title="复制命令"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="7" height="8" rx="1.5"/><path d="M3.5 10.5V4a1.5 1.5 0 011.5-1.5h5"/></svg></button>
+            <span class="spin" id="bashSpin" aria-hidden="true"></span>
+            <span class="cv" aria-hidden="true"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></span>
+          </div>
+          <div data-body id="bashBody" hidden></div>
+        </div>
+
+        <div class="trow" id="writeRow" data-row hidden>
+          <div class="line" role="button" tabindex="0" data-toggle aria-expanded="false" aria-controls="writeBody">
+            <span class="ico"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.5l2.3 2.3-7.1 7.1-3 .7.7-3z"/><path d="M9.6 4.1l2.3 2.3"/></svg></span>
+            <span class="nm" id="writeName">正在写入</span>
+            <span class="hint-parse" id="writeParsing">解析参数 path…</span>
+            <button class="p" id="writePath" type="button" data-path="" data-root="workspace" hidden><span></span></button>
+            <span class="cnt" id="writeCnt" hidden><span class="a" id="writeAdd">+0</span></span>
+            <span class="spin" id="writeSpin" aria-hidden="true"></span>
+            <span class="cv" aria-hidden="true"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></span>
+          </div>
+          <div data-body id="writeBody" hidden></div>
+        </div>
+
+        <p class="a-text" id="finalSay" hidden>完成：编辑计数停在 +16 −3 / +13，命令退出码 0；展开可看真实 diff 与完整输出。</p>
+      </div>
+    </div></div>
+    <div class="composer"><div class="composer-in"><span>给 PI-Desktop 发消息…</span><span class="send">↑</span></div></div>
+  </div>
+  <aside class="dock">
+    <div class="dock-tabs">
+      <button class="dock-tab is-active">文件</button>
+      <button class="dock-tab">审查</button>
+      <span style="flex:1"></span>
+      <button class="icon-btn" data-act data-say="关闭工作面板" title="关闭">✕</button>
+    </div>
+    <div class="dock-body">
+      <div class="ed-head"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5L12.5 6v7.5H4z"/><path d="M9 2.5V6h3.5"/></svg><span class="fname" id="edFile">未打开文件</span></div>
+      <div class="ed-path" id="edPath">点击对话里的路径，在内置文件编辑器中打开</div>
+      <pre class="ed-code" id="edCode">// 内置文件编辑器</pre>
+    </div>
+  </aside>
+</div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+(function(){
+  var EDIT={ path:'F:/PI-Desktop/apps/desktop/src/components/ReviewChangeCard.tsx', root:'workspace',
+    hunk:'@@ -201,3 +201,16 @@',
+    removed:['  <span className="review-change-card-path" title={change.path}>','    {reviewFilePathLabel(change.path)}','  </span>'],
+    added:['export function ReviewFilePath({ path, root }: { path: string; root?: string }) {',
+      '  const absolute = isAbsoluteFilePath(path) ? path : root ? root + "/" + path : path;',
+      '  return (',
+      '    <button',
+      '      type="button"',
+      '      className="review-change-card-path"',
+      '      title={absolute}',
+      '      onClick={(event) => {',
+      '        event.stopPropagation();',
+      '        openInEditor(absolute);',
+      '      }}',
+      '    >',
+      '      {absolute}',
+      '    </button>',
+      '  );',
+      '}'] };
+  var WRITE={ path:'C:/Users/v_wyxgwang/.pi-desktop/visualizations/a0bab71c/turn-changes.html', root:'workspace',
+    hunk:'@@ -0,0 +1,13 @@',
+    added:['<!doctype html>','<html lang="zh-CN">','<head>','  <meta charset="utf-8">','  <title>本轮改动</title>','</head>','<body>','  <section class="turn-changes">','    <h2>本轮改动 · 5 个文件</h2>','    <button class="turn-changes-file">…</button>','  </section>','</body>','</html>'] };
+  var BASH={ cmd:'pnpm vitest run apps/desktop/test/tool-row-streaming.test.mjs --reporter=dot --run',
+    lines:[
+      {k:'dim',t:'RUN  v3.2.4 F:/PI-Desktop'},
+      {k:'ok',t:'✓ resolves the edit row while args stream (12ms)'},
+      {k:'ok',t:'✓ keeps +N −M on one counts element (4ms)'},
+      {k:'ok',t:'✓ follows the tail while lines stream (9ms)'},
+      {k:'warn',t:'⚠ 1 skipped: snapshot not recorded yet'},
+      {k:'dim',t:'Test Files  1 passed (1)'},
+      {k:'dim',t:'     Tests  3 passed | 1 skipped (4)'},
+      {k:'dim',t:'  Duration  38ms'}
+    ] };
+  var SAY='先把编辑与写入的路径换成绝对路径，让它们在参数流式到达时就出现，再跑一遍工具行的测试。';
+  var $=function(id){return document.getElementById(id)};
+  var paused=false, token=0, timer;
+  function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
+  async function gate(){while(paused)await sleep(70)}
+  function say(m){var t=$('toast');if(!t)return;t.textContent=m;t.classList.add('is-on');clearTimeout(timer);timer=setTimeout(function(){t.classList.remove('is-on')},2000)}
+  function bump(id){var c=$(id);c.classList.remove('bump');void c.offsetWidth;c.classList.add('bump')}
+  function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+
+  /* 命令高亮：按 token 分类，颜色取自产品代码块所用的 one-dark-pro / one-light */
+  function tokenize(cmd){
+    var out=[], first=true;
+    cmd.trim().split(' ').forEach(function(p){
+      if(!p)return;
+      if(out.length)out.push(['ws',' ']);
+      if(p.charAt(0)==='-'&&p.length>1){
+        var eq=p.indexOf('=');
+        if(eq>0){out.push(['flag',p.slice(0,eq)]);out.push(['punct','=']);out.push(['str',p.slice(eq+1)]);return}
+        out.push(['flag',p]);return;
+      }
+      if(p==='|'||p==='&&'||p==='||'||p===';'||p==='>'||p==='<'||p==='>>'){out.push(['punct',p]);return}
+      var q=p.charAt(0);
+      if((q==='"'||q==="'")&&p.length>1&&p.charAt(p.length-1)===q){out.push(['str',p]);return}
+      if(p.indexOf('/')>=0||(p.indexOf('.')>0&&p.lastIndexOf('.')>p.lastIndexOf('/'))){out.push(['path',p]);return}
+      out.push([first?'cmd':'arg',p]); first=false;
+    });
+    return out;
+  }
+
+  function stripMark(s){var c=s.charAt(0); if(c==='✓'||c==='⚠'||c==='✗'){return s.slice(2)} return s}
+  function paintCommand(el,cmd){
+    el.innerHTML=tokenize(cmd).map(function(t){
+      if(t[0]==='ws')return esc(t[1]);
+      return '<span class="tk-'+t[0]+'">'+esc(t[1])+'</span>';
+    }).join('');
+  }
+  function paintOut(text){
+    return esc(text).replace(/d+(.d+)?(ms|s)?/g,function(m){return '<span class="tk-num">'+m+'</span>'});
+  }
+
+  /* 流式跟随：只在“粘着底部”时自动滚动，用户上滑则停下并给出「↓ 最新」 */
+  function followed(el,chip){
+    if(el.__auto!==false)el.scrollTop=el.scrollHeight;
+    if(chip)chip.hidden=(el.__auto!==false);
+  }
+  function wireFollow(el,chip){
+    el.__auto=true;
+    el.addEventListener('scroll',function(){
+      var near=el.scrollHeight-el.scrollTop-el.clientHeight<28;
+      el.__auto=near;
+      if(chip)chip.hidden=near;
+    });
+    if(chip)chip.addEventListener('click',function(){
+      el.__auto=true;el.scrollTop=el.scrollHeight;chip.hidden=true;
+    });
+  }
+  function diffShell(body,id){
+    body.innerHTML='<div class="diff-wrap"><div class="diff stream" id="'+id+'"></div><button class="follow-chip" type="button" hidden>↓ 最新</button></div>';
+    var wrap=body.firstElementChild;
+    wireFollow(wrap.querySelector('.diff'),wrap.querySelector('.follow-chip'));
+    return wrap.querySelector('.diff');
+  }
+  function termShell(body){
+    body.innerHTML='<div class="term-wrap"><div class="term"></div><button class="follow-chip" type="button" hidden>↓ 最新</button></div>';
+    var wrap=body.firstElementChild;
+    wireFollow(wrap.querySelector('.term'),wrap.querySelector('.follow-chip'));
+    return wrap.querySelector('.term');
+  }
+  function addLine(diff,type,text){
+    var d=document.createElement('div');
+    d.className='diff-line '+type;
+    d.innerHTML='<span class="sg">'+(type==='add'?'+':'-')+'</span><span class="tx"></span>';
+    d.querySelector('.tx').textContent=text;
+    diff.appendChild(d);
+    followed(diff,diff.parentElement.querySelector('.follow-chip'));
+  }
+  function addTermLine(term,line,cls){
+    var d=document.createElement('div');
+    d.className='tline'+(cls?' '+cls:'');
+    d.innerHTML='<span class="gut"></span><span class="txt">'+paintOut(line)+'</span>';
+    term.appendChild(d);
+    followed(term,term.parentElement.querySelector('.follow-chip'));
+    return d;
+  }
+
+  function reset(){
+    ['editRow','writeRow','bashRow'].forEach(function(id){
+      var row=$(id); row.hidden=true; row.classList.remove('open','done');
+      var tg=row.querySelector('[data-toggle]'); if(tg)tg.setAttribute('aria-expanded','false');
+      var body=row.querySelector('[data-body]'); body.hidden=true; body.innerHTML='';
+      var p=row.querySelector('.p');
+      if(p){p.hidden=true;p.setAttribute('data-path','');p.firstElementChild.textContent='';}
+      var hint=row.querySelector('.hint-parse'); if(hint){hint.hidden=false;hint.textContent='解析参数 path…';}
+      var cnt=row.querySelector('.cnt'); if(cnt)cnt.hidden=true;
+      var spin=row.querySelector('.spin'); if(spin)spin.hidden=false;
+    });
+    $('editName').textContent='正在编辑'; $('writeName').textContent='正在写入'; $('bashName').textContent='正在运行';
+    $('editAdd').textContent='+0'; $('editDel').textContent='−0'; $('writeAdd').textContent='+0';
+    $('bashExit').hidden=true; $('bashCmd').innerHTML='';
+    $('say').textContent=''; $('finalSay').hidden=true;
+    $('edFile').textContent='未打开文件';
+    $('edPath').textContent='点击对话里的路径，在内置文件编辑器中打开';
+    $('edCode').textContent='// 内置文件编辑器';
+  }
+  async function type(el,text,t){
+    el.textContent='';
+    for(var i=0;i<text.length;i++){
+      if(t!==token)return false;
+      await gate();
+      el.textContent+=text[i];
+      await sleep(15);
+    }
+    return true;
+  }
+  async function waitPath(prefix,t){
+    var path=$(prefix+'Path'), hint=$(prefix+'Parsing');
+    var full=prefix==='edit'?EDIT.path:WRITE.path;
+    path.hidden=false;
+    for(var i=0;i<full.length;i+=5){
+      if(t!==token)return false;
+      await gate();
+      path.firstElementChild.textContent=full.slice(0,i+5);
+      await sleep(13);
+    }
+    path.firstElementChild.textContent=full;
+    path.setAttribute('data-path',full);
+    hint.hidden=true;
+    $(prefix+'Cnt').hidden=false;
+    return true;
+  }
+
+  async function runEdit(t){
+    var row=$('editRow'); row.hidden=false; await sleep(220);
+    if(t!==token)return false;
+    if(!await waitPath('edit',t))return false;
+    var body=$('editBody');
+    var diff=diffShell(body,'editDiff');
+    for(var i=0;i<EDIT.removed.length;i++){
+      if(t!==token)return false;
+      await gate();
+      addLine(diff,'del',EDIT.removed[i]);
+      $('editDel').textContent='−'+(i+1);
+      bump('editCnt');
+      await sleep(190);
+    }
+    for(var j=0;j<EDIT.added.length;j++){
+      if(t!==token)return false;
+      await gate();
+      addLine(diff,'add',EDIT.added[j]);
+      $('editAdd').textContent='+'+(j+1);
+      bump('editCnt');
+      await sleep(140);
+    }
+    if(t!==token)return false;
+    $('editName').textContent='执行中…';
+    await sleep(380);
+    if(t!==token)return false;
+    row.classList.add('done');
+    $('editName').textContent='编辑';
+    $('editSpin').hidden=true;
+    var head=document.createElement('div');
+    head.className='diff-hunk'; head.textContent=EDIT.hunk;
+    diff.insertBefore(head,diff.firstChild);
+    if(diff.__auto!==false){diff.scrollTop=diff.scrollHeight;}
+    var chip=body.querySelector('.follow-chip'); if(chip)chip.hidden=(diff.__auto!==false);
+    var acts=document.createElement('div');
+    acts.className='acts';
+    acts.innerHTML='<button class="btn" data-act data-say="已复制 diff">复制 diff</button><button class="btn is-danger" data-act data-say="已回滚该改动">回滚此改动</button>';
+    body.appendChild(acts);
+    return true;
+  }
+
+  async function runBash(t){
+    var row=$('bashRow'); row.hidden=false;
+    paintCommand($('bashCmd'),BASH.cmd);
+    await sleep(120);
+    if(t!==token)return false;
+    var body=$('bashBody');
+    var term=termShell(body);
+    var caret=addTermLine(term,'$ '+BASH.cmd,'is-caret');
+    await sleep(260);
+    for(var i=0;i<BASH.lines.length;i++){
+      if(t!==token)return false;
+      await gate();
+      if(caret&&caret.parentElement)caret.remove();
+      var line=BASH.lines[i];
+      var cls=line.k==='ok'?'':line.k==='warn'?'':'';
+      var el=addTermLine(term,stripMark(line.t),cls);
+      var txt=el.querySelector('.txt');
+      if(line.k==='ok')txt.insertAdjacentHTML('afterbegin','<span class="tk-ok">✓</span> ');
+      if(line.k==='warn')txt.insertAdjacentHTML('afterbegin','<span class="tk-warn">⚠</span> ');
+      caret=addTermLine(term,'','is-caret');
+      await sleep(240);
+    }
+    if(t!==token)return false;
+    if(caret&&caret.parentElement)caret.remove();
+    addTermLine(term,'Process exited with code 0','is-exit');
+    $('bashName').textContent='运行';
+    $('bashSpin').hidden=true;
+    $('bashExit').hidden=false;
+    return true;
+  }
+
+  async function runWrite(t){
+    var row=$('writeRow'); row.hidden=false; await sleep(220);
+    if(t!==token)return false;
+    if(!await waitPath('write',t))return false;
+    var body=$('writeBody');
+    var diff=diffShell(body,'writeDiff');
+    for(var i=0;i<WRITE.added.length;i++){
+      if(t!==token)return false;
+      await gate();
+      addLine(diff,'add',WRITE.added[i]);
+      $('writeAdd').textContent='+'+(i+1);
+      bump('writeCnt');
+      await sleep(140);
+    }
+    if(t!==token)return false;
+    $('writeName').textContent='执行中…';
+    await sleep(360);
+    if(t!==token)return false;
+    row.classList.add('done');
+    $('writeName').textContent='编辑';
+    $('writeSpin').hidden=true;
+    var head=document.createElement('div');
+    head.className='diff-hunk'; head.textContent=WRITE.hunk;
+    diff.insertBefore(head,diff.firstChild);
+    var chip=body.querySelector('.follow-chip'); if(chip)chip.hidden=true;
+    var acts=document.createElement('div');
+    acts.className='acts';
+    acts.innerHTML='<button class="btn" data-act data-say="已复制 diff">复制 diff</button><button class="btn is-danger" data-act data-say="已回滚该改动">回滚此改动</button>';
+    body.appendChild(acts);
+    return true;
+  }
+
+  async function run(t){
+    reset();
+    if(!await type($('say'),SAY,t))return;
+    if(!await runEdit(t))return;
+    await sleep(260);
+    if(!await runBash(t))return;
+    await sleep(260);
+    if(!await runWrite(t))return;
+    if(t!==token)return;
+    $('finalSay').hidden=false;
+  }
+
+  document.addEventListener('click',function(e){
+    var p=e.target.closest('[data-path]');
+    if(p){
+      e.stopPropagation();
+      var full=p.getAttribute('data-path'); if(!full){say('路径仍在解析中…');return}
+      say('在内置文件编辑器中打开 '+full);
+      $('edFile').textContent=full.split('/').pop();
+      $('edPath').textContent=full;
+      $('edCode').textContent='// '+full.split('/').pop()+'  ·  内置文件编辑器当前打开的文件';
+      return;
+    }
+    var act=e.target.closest('[data-act]');
+    if(act){say(act.getAttribute('data-say')||act.textContent.trim());return}
+    var tg=e.target.closest('[data-toggle]');
+    if(tg){
+      var row=tg.closest('[data-row]');
+      var b=row.querySelector('[data-body]');
+      var open=row.classList.toggle('open');
+      b.hidden=!open; tg.setAttribute('aria-expanded',String(open));
+      if(open){
+        var sc=b.querySelectorAll('.diff,.term');
+        for(var si=0;si<sc.length;si++){ if(sc[si].__auto!==false){ sc[si].scrollTop=sc[si].scrollHeight; } }
+        var chip=b.querySelector('.follow-chip'); if(chip)chip.hidden=true;
+      }
+    }
+  });
+  document.addEventListener('keydown',function(e){
+    if(e.key!=='Enter'&&e.key!==' ')return;
+    var p=e.target.closest('[data-toggle],[data-path]');
+    if(p){e.preventDefault();p.click()}
+  });
+  $('theme').addEventListener('click',function(){
+    var r=document.documentElement;
+    r.setAttribute('data-theme',r.getAttribute('data-theme')==='light'?'dark':'light');
+  });
+  $('replay').addEventListener('click',function(){token++;paused=false;$('pause').textContent='暂停';run(token)});
+  $('pause').addEventListener('click',function(){paused=!paused;this.textContent=paused?'继续':'暂停'});
+  run(++token);
+})();
+</script>
+</body>
+</html>

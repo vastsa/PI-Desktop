@@ -1,4 +1,3 @@
-use super::scheduled_settings::{enabled, require_enabled};
 use super::{json, plan_rpc_err, rpc_err, AppState, JsonRpcError, Value};
 use crate::{scheduled, sessions};
 
@@ -36,12 +35,6 @@ fn handle_with_workspace_policy(
     workspace: Option<String>,
     allow_workspace_override: bool,
 ) -> Result<Value, JsonRpcError> {
-    if matches!(
-        method,
-        "scheduled.create" | "scheduled.update" | "scheduled.delete" | "scheduled.run"
-    ) {
-        require_enabled(st)?;
-    }
     match method {
         "scheduled.list" => {
             let tasks = scheduled::list_tasks(&st.db)
@@ -114,11 +107,14 @@ fn handle_with_workspace_policy(
             Ok(json!({ "ok": ok }))
         }
         "scheduled.import" => {
-            let tasks = params
+            let mut tasks = params
                 .get("tasks")
                 .and_then(|v| v.as_array())
                 .cloned()
                 .unwrap_or_default();
+            for task in &mut tasks {
+                scheduled::preserve_legacy_mode(task);
+            }
             let imported = scheduled::import_tasks(&st.db, &tasks)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "imported": imported }))
@@ -180,7 +176,7 @@ fn handle_with_workspace_policy(
                 .unwrap_or_else(|| json!({}));
             let options = sessions::SessionCreateOptions {
                 title: Some(task.title.clone()),
-                mode: Some("agent".into()),
+                mode: Some(task.mode.clone()),
                 thinking_level: task.thinking_level.clone(),
                 provider_id: task.provider_id.clone().or_else(|| {
                     settings
@@ -209,12 +205,8 @@ fn handle_with_workspace_policy(
             let uses_task_execution_settings = task.permission_mode.is_some()
                 || task.thinking_level.is_some()
                 || (task.provider_id.is_some() && task.model_id.is_some());
-            // A `reuse` task continues its own previous conversation, but only
-            // while that conversation still exists and still belongs to the same
-            // project; a deleted one, or a re-pointed task, opens a fresh one.
-            let target_project = options.project_path.clone();
             let reused = if task.session_mode == "reuse" {
-                scheduled::reusable_session(&st.db, id, target_project.as_deref())
+                scheduled::reusable_session(&st.db, id, options.project_path.as_deref(), &task.mode)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
             } else {
                 None
@@ -260,9 +252,6 @@ fn handle_with_workspace_policy(
             }))
         }
         "scheduled.due" => {
-            if !enabled(st)? {
-                return Ok(json!({ "ids": [] }));
-            }
             let ids = scheduled::automation::due(&st.db, crate::db::now_ms())
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "ids": ids }))

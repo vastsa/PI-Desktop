@@ -40,6 +40,22 @@ test("runtime metrics use exact output when provider usage is present", () => {
   assert.deepEqual(metrics, { ttftMs: 1_200, tps: 40, estimated: false });
 });
 
+test("runtime metrics expose TTFT before stream timing is available", () => {
+  const createdAt = "2026-01-01T00:00:00.000Z";
+  const metrics = composerRuntimeMetrics(
+    [{
+      id: "a",
+      role: "assistant",
+      content: "abcdefgh",
+      createdAt,
+      status: "streaming",
+      providerWaitMs: 1_200,
+    }],
+    Date.parse(createdAt),
+  );
+  assert.deepEqual(metrics, { ttftMs: 1_200, estimated: true });
+});
+
 test("runtime metrics fall back to estimated output and mark it estimated", () => {
   const metrics = composerRuntimeMetrics([
     {
