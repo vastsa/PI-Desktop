@@ -849,6 +849,37 @@ describe("mutation recovery guard is batch-aware", () => {
     },
   );
 
+  it("ends the batch when an immediate sibling cannot receive the terminate flag", async () => {
+    const requests: AgentMessage[][] = [];
+    const events: any[] = [];
+    const invalid = { ok: false, isError: true, errorCode: "EDIT_RANGE_INVALID", content: {} };
+    const host = mutationHost({ e1: invalid, e2: invalid, e3: invalid }, true);
+    const runtime = createRuntime({
+      host,
+      projectPath: "/root",
+      onEvent: (envelope) => { events.push((envelope as any).event); },
+    });
+    (runtime as any).models = {
+      streamSimple: scriptedStream(
+        [
+          [toolCall("e1", "Edit", editArgs)],
+          [toolCall("e2", "Edit", editArgs)],
+          [toolCall("invalid-read", "Read", {}), toolCall("e3", "Edit", editArgs)],
+        ],
+        requests,
+      ),
+    };
+    try {
+      await runtime.prompt("Fix it while reading a file.");
+    } finally {
+      await runtime.dispose();
+    }
+    expect(requests.length).toBe(3);
+    expect(terminatedIds(events)).toContain("e3");
+    expect(budgetErrors(events).some((event) => event.type === "error")).toBe(true);
+    expect((runtime as any).turnHadError).toBe(true);
+  });
+
   it("counts the shell patch bucket once per assistant batch", async () => {
     const requests: AgentMessage[][] = [];
     const events: any[] = [];

@@ -518,11 +518,12 @@ successful-write resets. A new parent prompt resets only the parent's recovery
 state; still-running delegates retain theirs until they settle.
 
 When the count reaches the limit the triggering tool result carries
-`terminate: true` and every other result of that same assistant batch does too,
-because pi stops early only when the whole batch terminates. A write that lands
-on the exhausted key clears the pending termination and its history, so a turn
-that already recovered does not later report the guard error. Stopping there
-must not leave a turn
+`terminate: true`; results of that same assistant batch finalized after it do
+too, and the runtime ends the turn at the next boundary even when an immediate
+or already-finalized sibling cannot carry a late flag. A write that lands on the
+exhausted key clears the pending termination and its history, so a turn that
+already recovered does not later report the guard error. Stopping there must
+not leave a turn
 that merely ends: the runtime finalizes the assistant row with
 `MUTATION_RETRY_BUDGET_EXHAUSTED` — retriable, `details.kind` of `edit` or
 `patch-command`, plus the last error code and a class-specific `details.recovery`

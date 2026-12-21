@@ -2479,6 +2479,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // queued renderer prompt ends a completed turn at the next boundary,
       // without treating an error or abort as a graceful stop.
       finishTurn: async ({ message }) => {
+        // An immediate or already-finalized sibling cannot receive a late
+        // terminate flag; stop at the turn boundary instead of asking the
+        // provider again after the mutation budget was exhausted.
+        if (this.pendingMutationTermination) return { action: "end" };
         if (message.stopReason === "error" || message.stopReason === "aborted") return;
         // A paused run's turn has used its wrap-up requests (ADR mode-definitions).
         if (this.modeState.closeoutExhausted()) return { action: "end" };

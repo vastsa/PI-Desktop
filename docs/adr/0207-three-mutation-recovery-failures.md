@@ -37,11 +37,12 @@ one strike and at most one grace per failure key. Sibling calls on the same path
 do not count as separate retries, while the failure key remains the owner plus
 target path (or shell patch bucket).
 
-Reaching the limit marks every result of that batch `terminate: true`, because
-pi stops early only when the whole batch terminates. A landed write on the
-exhausted key clears the pending termination, so a turn that already recovered
-does not later report that the guard stopped it. Delegate and prompt scopes are
-unchanged.
+Reaching the limit marks the triggering result and every batch result finalized
+after it `terminate: true`, and the runtime ends the turn before another request
+even when an immediate or already-finalized sibling cannot carry a late flag.
+A landed write on the exhausted key clears the pending termination, so a turn
+that already recovered does not later report that the guard stopped it.
+Delegate and prompt scopes are unchanged.
 
 ## Consequences
 
