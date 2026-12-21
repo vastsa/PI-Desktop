@@ -133,14 +133,18 @@ created after cancellation, and suppresses recovery. Other non-zero exit codes
 keep the service-only supervision above. `plugin.crash` and the restart audit
 entries carry `reason: "parent-unresponsive"` for this exit.
 Development plugins keep their watcher and approved permission/file-scope
-ceiling across recovery; a manifest widened while the host was down is refused
-until reviewed from the Plugins page.
+ceiling across recovery; a manifest that widens permissions/scope or changes
+its plugin identity while the host was down is refused until reviewed from the
+Plugins page. A missing plugin directory at reload time is recorded as a failed
+`plugin.service.restart` (`NOT_FOUND`) and surfaces the deferred crash notice
+rather than disappearing silently.
 Cancellation, publication, teardown, and deregistration are bound to the
 specific loaded instance (and its load epoch), never only the plugin id: a
 cancelled recovery that later finishes must not publish MCP tools/clients or
 clear contributions belonging to a newer generation re-enabled in the meantime.
-Manual enable/disable actions therefore win even when they happen while a
-recovery is in flight.
+MCP tools are published only after every declared server has settled and the
+final cancellation check still passes. Manual enable/disable actions therefore
+win even when they happen while a recovery is in flight.
 
 ### App quit
 

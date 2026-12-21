@@ -162,8 +162,24 @@ export class PluginCrashSupervisor<T extends CrashSupervisedPlugin> {
     if (this.host.isDisposed()) return;
     const record = this.records.get(pluginId);
     if (!record || record.revision !== revision) return;
-    // The user may have re-enabled, disabled or removed the plugin while we waited.
-    if (this.host.isLoaded(pluginId) || !existsSync(loaded.path)) return;
+    // The user may have re-enabled or disabled the plugin while we waited.
+    if (this.host.isLoaded(pluginId)) return;
+    if (!existsSync(loaded.path)) {
+      this.records.delete(pluginId);
+      this.host.markServicesFailed(loaded, attempt, "plugin directory missing");
+      this.host.audit({
+        pluginId,
+        api: "plugin.service.restart",
+        ok: false,
+        attempt,
+        errorCode: "NOT_FOUND",
+        message: "plugin directory missing",
+        ...(parentUnresponsive ? { reason: "parent-unresponsive" } : {}),
+        ts: Date.now(),
+      });
+      if (parentUnresponsive) this.host.showCrashToast(loaded);
+      return;
+    }
     const epoch = this.host.loadEpoch(pluginId);
     try {
       await this.host.reload(loaded, attempt, epoch);

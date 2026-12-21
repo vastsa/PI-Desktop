@@ -485,7 +485,11 @@ window; opening a normal panel afterward must still work.
   child created after cancellation. Disable and immediately re-enable while a
   recovery is still completing async work: the newer instance, its host, and
   its registered tools remain intact; the stale recovery never publishes its
-  MCP tools or clears the new generation's contributions.
+  MCP tools or clears the new generation's contributions. A development
+  manifest that changes identity or widens scope is refused, a missing plugin
+  directory records a failed restart audit plus the deferred crash toast, and
+  multi-server MCP tools remain unpublished until every server settles and the
+  final cancellation check passes.
 - **Specs linked**: `07-plugins/05-plugin-lifecycle.md`,
   `07-plugins/12-plugin-ipc-and-host-services.md`, `07-plugins/03-plugin-api.md`,
   ADR 0040

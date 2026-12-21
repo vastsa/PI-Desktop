@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { register } from "node:module";
 import test from "node:test";
 import { fork } from "node:child_process";
 import { once } from "node:events";
@@ -11,6 +12,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = join(here, "..");
 const hostProcessEntry = join(desktopRoot, "electron/main/plugin-host-process.mjs");
 const preload = pathToFileURL(join(here, "helpers/fake-parent-port-preload.mjs")).href;
+register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
+const { PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE } = await import(
+  "../electron/main/plugin-crash-supervisor.ts"
+);
 
 function writeFixturePlugin() {
   const dir = mkdtempSync(join(tmpdir(), "pi-host-heartbeat-"));
@@ -74,7 +79,7 @@ test("host exits 75 with parent-unresponsive counters when pongs stop", async ()
   // Pings are deliberately left unanswered; the host must report why it exits.
   const [code, signal] = await exited;
   assert.equal(signal, null);
-  assert.equal(code, 75);
+  assert.equal(code, PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE);
   assert.match(
     stderr.join(""),
     /plugin host: parent unresponsive after 2 missed pings \(heartbeat timeout: pingMisses=1 pingIntervalMs=200 sinceLastPongMs=\d+\)/,

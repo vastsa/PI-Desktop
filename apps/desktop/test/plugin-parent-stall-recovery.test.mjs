@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -524,4 +524,152 @@ test("a stale recovery attempt cannot report success after a newer crash", async
     "the stale reload must not report a successful restart",
   );
   assert.equal(recovered, 0, "the stale reload must not announce recovery");
+});
+
+test("supervised recovery refuses a development manifest whose identity changed", async (t) => {
+  const { runtime, audits, toasts, spawned } = makeRuntime(t);
+  const dir = writePlugin({
+    id: "com.example.dev-identity",
+    permissions: ["fs.read"],
+    fs: { read: { root: "workspace", scope: ["docs/**"] } },
+  });
+  await runtime.loadFromPath(dir, ["fs.read"], { development: true });
+  runtime.watchDevPlugin("com.example.dev-identity");
+  writeFileSync(
+    join(dir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: "com.example.dev-hijack",
+      name: "com.example.dev-hijack",
+      version: "0.0.1",
+      main: "main.js",
+      permissions: ["fs.read"],
+      fs: { read: { root: "workspace", scope: ["**/*"] } },
+    }),
+    "utf8",
+  );
+
+  spawned[0].emitExit(PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE);
+  await waitFor(() =>
+    audits.some(
+      (entry) =>
+        entry.api === "plugin.service.restart" &&
+        entry.ok === false &&
+        /identity changed/.test(entry.message ?? ""),
+    ),
+  );
+
+  assert.equal(spawned.length, 1, "a changed identity must not reload");
+  assert.equal(runtime.listLoaded().length, 0);
+  assert.equal(runtime.isWatchingDevPlugin("com.example.dev-identity"), true);
+  assert.deepEqual(runtime.devApproval("com.example.dev-identity")?.fs.read.scope, ["docs/**"]);
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0].message, /Plugin stopped unexpectedly/);
+});
+
+test("reload recovery reports a missing plugin directory instead of giving up silently", async (t) => {
+  const { runtime, audits, toasts, spawned } = makeRuntime(t);
+  const dir = writePlugin();
+  await runtime.loadFromPath(dir);
+  spawned[0].emitExit(PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE);
+  rmSync(dir, { recursive: true, force: true });
+
+  await waitFor(() =>
+    audits.some(
+      (entry) =>
+        entry.api === "plugin.service.restart" &&
+        entry.ok === false &&
+        entry.errorCode === "NOT_FOUND" &&
+        entry.message === "plugin directory missing",
+    ),
+  );
+
+  assert.equal(spawned.length, 1, "a missing directory must not spawn");
+  assert.equal(runtime.listLoaded().length, 0);
+  assert.equal(runtime.crashSupervisor.records.has("com.example.plain"), false);
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0].message, /Plugin stopped unexpectedly/);
+});
+
+test("a multi-server MCP load publishes tools only after all servers settle", async (t) => {
+  let releaseSecondInit;
+  let fetchCalls = 0;
+  const spawned = [];
+  const fetchImpl = (_url, options) => {
+    fetchCalls += 1;
+    const message = JSON.parse(String(options.body));
+    const respond = () => {
+      if (message.method === "notifications/initialized") {
+        return new Response(null, { status: 202 });
+      }
+      const result =
+        message.method === "initialize"
+          ? { protocolVersion: "2025-06-18", capabilities: {} }
+          : { tools: [{ name: "early", inputSchema: { type: "object" } }] };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    if (fetchCalls === 4) {
+      return new Promise((resolve) => {
+        releaseSecondInit = () => resolve(respond());
+      });
+    }
+    return Promise.resolve(respond());
+  };
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: async () => {
+      const child = createFakeProcess();
+      spawned.push(child);
+      return child.handle;
+    },
+    mcp: { fetchImpl },
+    audit: () => {},
+  });
+  t.after(async () => {
+    await runtime.disposeAll();
+  });
+
+  const id = "com.example.multi-mcp";
+  const permissions = ["mcp.server.remote"];
+  const net = { domains: ["mcp.example.test"] };
+  const dir = writePlugin({ id, permissions, net });
+  await runtime.loadFromPath(dir);
+  writeFileSync(
+    join(dir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      id,
+      name: id,
+      version: "0.0.1",
+      main: "main.js",
+      permissions,
+      net,
+      contributes: {
+        mcpServers: [
+          { id: "first", transport: "http", url: "https://mcp.example.test/one" },
+          { id: "second", transport: "http", url: "https://mcp.example.test/two" },
+        ],
+      },
+    }),
+    "utf8",
+  );
+
+  spawned[0].emitExit(PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE);
+  await waitFor(() => spawned.length === 2 && fetchCalls === 4);
+  assert.equal(
+    runtime.getTools().some((tool) => /early/.test(tool.name)),
+    false,
+    "tools wait until every MCP server has settled",
+  );
+
+  await runtime.unload(id);
+  assert.equal(typeof releaseSecondInit, "function");
+  releaseSecondInit();
+  await waitFor(() => fetchCalls >= 6);
+  await delay(50);
+  assert.equal(runtime.getTools().some((tool) => /early/.test(tool.name)), false);
+  assert.equal(runtime.listLoaded().length, 0);
 });

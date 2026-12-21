@@ -1530,7 +1530,7 @@ export class PluginRuntime {
       isLoaded: (pluginId) => this.loaded.has(pluginId),
       loadEpoch: (pluginId) => this.loadEpoch(pluginId),
       reload: (loaded, _attempt, expectedLoadEpoch) =>
-        this.loadFromPath(loaded.path, [...loaded.permissions], { expectedLoadEpoch }).then(() => undefined),
+        this.loadFromPath(loaded.path, [...loaded.permissions], { expectedLoadEpoch, expectedPluginId: loaded.manifest.id }).then(() => undefined),
       showCrashToast: (loaded) => this.showCrashToast(loaded),
       markServicesFailed: (loaded, attempts, message) => this.markServices(loaded, "failed", attempts, message),
       audit: (entry) => this.services.audit?.(entry),
@@ -2118,7 +2118,7 @@ export class PluginRuntime {
   async loadFromPath(
     pluginPath: string,
     grantedPermissions?: string[],
-    options: { development?: boolean; expectedLoadEpoch?: number } = {},
+    options: { development?: boolean; expectedLoadEpoch?: number; expectedPluginId?: string } = {},
   ): Promise<PluginManifest> {
     if (this.disposed) {
       throw apiError(
@@ -2138,6 +2138,12 @@ export class PluginRuntime {
       throw new Error(`PLUGIN_INVALID: ${validated.error}`);
     }
     const manifest = validated.manifest;
+    if (options.expectedPluginId !== undefined && manifest.id !== options.expectedPluginId) {
+      throw apiError(
+        "PERMISSION_DENIED",
+        `manifest identity changed from ${options.expectedPluginId} to ${manifest.id}; reload it from the Plugins page to review`,
+      );
+    }
     const startEpoch = this.loadEpoch(manifest.id);
     const expectedLoadEpoch = options.expectedLoadEpoch;
     const preserveSupervision = expectedLoadEpoch !== undefined;
@@ -4156,6 +4162,7 @@ export class PluginRuntime {
     if (isCancelled()) return;
 
     const clients: McpServerClient[] = [];
+    const pendingTools: Array<{ fullName: string; tool: RegisteredPluginTool }> = [];
     const closeClients = () => {
       for (const client of clients) {
         try {
@@ -4243,20 +4250,23 @@ export class PluginRuntime {
       for (const tool of tools) {
         const name = pluginMcpToolKey(server.id, tool.name);
         const fullName = pluginToolName(pluginId, name);
-        this.tools.set(fullName, {
+        pendingTools.push({
           fullName,
-          pluginId,
-          name,
-          description:
-            tool.description ?? `${server.label ?? server.id} tool "${tool.name}" (MCP)`,
-          // Remote code the desktop cannot inspect; never silently auto-approved.
-          risk: "medium",
-          schema: tool.inputSchema,
-          execute: async (toolArgs, ctx) => this.mcpCalls.run(
-            ctx?.sessionId,
-            (signal) => client.callTool(tool.name, toolArgs, signal),
-            ctx?.signal,
-          ),
+          tool: {
+            fullName,
+            pluginId,
+            name,
+            description:
+              tool.description ?? `${server.label ?? server.id} tool "${tool.name}" (MCP)`,
+            // Remote code the desktop cannot inspect; never silently auto-approved.
+            risk: "medium",
+            schema: tool.inputSchema,
+            execute: async (toolArgs, ctx) => this.mcpCalls.run(
+              ctx?.sessionId,
+              (signal) => client.callTool(tool.name, toolArgs, signal),
+              ctx?.signal,
+            ),
+          },
         });
       }
     }
@@ -4267,6 +4277,9 @@ export class PluginRuntime {
     }
     loaded.mcpClients = clients;
     this.mcpClients.set(pluginId, clients);
+    for (const { fullName, tool } of pendingTools) {
+      this.tools.set(fullName, tool);
+    }
   }
 
   private skipMcpServer(
