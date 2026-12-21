@@ -165,6 +165,48 @@ being fetched on every subsequent poll.
 - **Status:** Automated in `node scripts/e2e-scheduled.mjs`; run against the
   request candidate per AGENTS.md, with tested head and base recorded.
 
+## E2E-SCHEDULED-target-session-reuse
+
+- **Preconditions:** Isolated desktop profile, Host and reused local
+  dependencies; one project with at least two user conversations and a second
+  project; local fixture model so no provider credentials are needed.
+- **Steps:** Create a `reuse` task and select **Target session**, verifying
+  **Auto (host default)** and a most-recently-active, mode-matched candidate
+  list scoped to the task's project; save a target and confirm the **Target
+  session** fact in the task detail. Run now and read the admitted run's
+  transcript inside the chosen conversation, including with a second task
+  targeting the same chat and with a user turn in progress. Switch the project,
+  clear the target back to Auto, switch the task to `perRun`, then delete the
+  targeted conversation and point a task at a conversation from the other
+  project through a workspace-scoped caller; repeat the run for each state.
+- **Expected:** A saved target writes directly into the existing conversation
+  without creating a scheduler-owned session; `task_runs.owns_session = 0`
+  keeps that chat in the sidebar and session search, while legacy NULL runs
+  stay scheduler-owned. Switching the project resets an incompatible target;
+  clearing the pin resumes Auto reuse (`COALESCE(owns_session, 1) = 1`) rather
+  than continuing in the previously targeted chat; `perRun` ignores the pin.
+  Deleted, cross-project or mode-incompatible targets fall back safely to Auto,
+  a workspace-scoped caller cannot pin outside its workspace, and a busy target
+  retries instead of recording a dispatch failure. Two tasks sharing one target
+  keep separate run records by turn, and the task's permission mode remains a
+  per-turn ceiling.
+- **Coverage:** `crates/host-core/src/rpc/scheduled_target_session_tests.rs`
+  (persistence, dispatch, workspace boundary, clear-to-Auto, `perRun`, deleted
+  and cross-workspace fallback, sidebar visibility),
+  `apps/desktop/test/scheduled-workspace.test.mjs` (picker, detail facts,
+  workspace/mode candidate filtering), and
+  `apps/desktop/test/scheduled-runner.test.mjs` (turn-keyed runs, early turn
+  finalization, busy-target retry and permission ceiling). These are Host and
+  renderer/main-process regression suites, not a native Electron E2E run.
+- **Specs:** `03-runtime/04-data-storage.md` §4.11,
+  `03-runtime/06-host-rpc-protocol.md` (Scheduled tasks), `04-ux/01-ui-ia.md`
+  §3.3; ADR scheduled-desktop-automations.
+- **Acceptance:** Additive `config_json` contract; legacy `reuse` behavior is
+  unchanged when no target is saved.
+- **Milestone:** Post-MVP desktop automations.
+- **Status:** Automated in the Host and renderer/main-process regression
+  suites; the native desktop user path through this scenario stays manual.
+
 ### Scheduled execution-status wording (English / Simplified Chinese)
 
 - Open Scheduled with a normally ended session whose transcript reports that

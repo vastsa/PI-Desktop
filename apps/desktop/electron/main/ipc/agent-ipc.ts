@@ -42,7 +42,7 @@ export type AgentIpcDependencies = {
   completionNoticeTurns: Set<string>;
   recordTurnStart: (sessionId: string, turnId: string) => void;
   observePersistedUserMessage?: (input: PluginSessionUserMessagePersisted) => void;
-  scheduledRunsBySession?: ReadonlyMap<string, string>;
+  scheduledRunsBySession?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** Whether the named turn can still start or steer host work. */
   isTurnDispatchable: (sessionId: string, turnId: string | null | undefined) => boolean;
   activeTurnUsages: Map<string, MessageUsage>;

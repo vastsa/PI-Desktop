@@ -152,6 +152,11 @@ export type ScheduledTask = {
    * continues the conversation its previous run used (`reuse`).
    */
   sessionMode?: ScheduledSessionMode;
+  /**
+   * Optional existing conversation id a `reuse` task writes into instead of
+   * opening a scheduler-owned conversation.
+   */
+  targetSessionId?: string;
   providerId?: string;
   modelId?: string;
 };

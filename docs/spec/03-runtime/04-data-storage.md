@@ -1478,8 +1478,8 @@ The task page also reads at most 200 runs per task, the bound
 The existing JSON extension stores `schedule: {hour, minute, weekday}`,
 `intervalMinutes` (5–1440; required by an `interval` cadence and read by no other
 one, so a schedule that keeps the field keeps its value), `nextRunAt` (epoch
-milliseconds), `workspacePath`, and `sessionMode` (`perRun` or `reuse`, absent
-means `perRun`) for desktop automations.
+milliseconds), `workspacePath`, `sessionMode` (`perRun` or `reuse`, absent
+means `perRun`), and optional `targetSessionId` for desktop automations.
 Optional `weekdays` stores 1–7 unique integers in 0–6, overriding legacy
 `weekday` for weekly schedules. Missing `weekdays` preserves the single-day
 behavior. Invalid or empty selections are rejected before mutation. No table
@@ -1512,11 +1512,18 @@ the old Electron JSON file after upgrade keeps the prior Agent fallback for
 `ptc` in `mode` or `operatingMode`, including serialized task configuration.
 The top-level wire `ScheduledTask.mode` is a normalized projection of this
 JSON value. Manual and automatic dispatch use that mode for the run session.
-With `sessionMode: "reuse"`, check only the most recent run. Its session must
+With `sessionMode: "reuse"`, if `targetSessionId` is set and that session still
+exists, belongs to the same project, and matches the task's built-in mode, the
+run writes directly into that conversation without creating a scheduler-owned
+session (`task_runs.owns_session = 0`, keeping the user conversation visible in
+the sidebar and session search). Otherwise, check only the most recent
+scheduler-owned run (`COALESCE(owns_session, 1) = 1`). Its session must
 still exist, belong to the same project and match the task's built-in mode.
 A saved custom `ptc` snapshot or open legacy `ptc` run cannot serve as built-in
 PTC. If reuse fails, open a fresh conversation without reconfiguring the old
-one or searching older runs for a match.
+one or searching older runs for a match. In `perRun` mode, `targetSessionId` is
+ignored. Workspace-scoped callers that cannot override `workspacePath` cannot
+point `targetSessionId` at a session outside their workspace.
 A scheduled or unattended run whose mode is a contract mode (Plan or Goal) is
 explicitly rejected before provider work, `.pi/<kind>/*.md` creation, approval,
 or queue insertion with `PLAN_REQUIRES_INTERACTIVE_SESSION` — one shared code
