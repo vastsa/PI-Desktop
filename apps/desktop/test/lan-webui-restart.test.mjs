@@ -64,7 +64,7 @@ function publicRequest(lan, host, path, { body, cookie, headers = {} } = {}) {
   const outgoing = request(lan.origin + path, {
     method: body ? "POST" : "GET",
     headers: {
-      Host: host, "X-Forwarded-Proto": "https", ...(cookie && { Cookie: cookie }),
+      Host: host, "X-Forwarded-Proto": "https", Connection: "close", ...(cookie && { Cookie: cookie }),
       ...(body && { Origin: `https://${host}`, "Content-Type": "application/json" }), ...headers,
     },
   });
