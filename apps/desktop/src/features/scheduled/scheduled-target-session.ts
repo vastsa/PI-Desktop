@@ -6,7 +6,12 @@ export function normalizeWorkspacePath(path?: string | null): string {
   if (!trimmed) return "";
   const slashes = trimmed.replaceAll("\\", "/");
   const withoutTrailing = slashes.length > 1 ? slashes.replace(/\/+$/, "") : slashes;
-  return withoutTrailing.toLocaleLowerCase();
+  // Host-core matches project paths exactly on case-sensitive filesystems, so
+  // folding case everywhere would offer sessions from another workspace. Only
+  // Windows drive paths use the case-insensitive canonicalization contract.
+  return /^[A-Za-z]:\//.test(withoutTrailing)
+    ? withoutTrailing.toLocaleLowerCase()
+    : withoutTrailing;
 }
 
 /** Whether a session belongs to the given workspace (both empty also match). */

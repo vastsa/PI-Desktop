@@ -684,6 +684,24 @@ test("target session candidates filter by workspace, drop automation transcripts
   });
 });
 
+test("workspace path comparison folds case only for Windows drive paths", async () => {
+  await withVite(async (server) => {
+    const helper = await server.ssrLoadModule("/src/features/scheduled/scheduled-target-session.ts");
+    assert.equal(helper.sessionMatchesWorkspace({ projectPath: "/Users/dev/Foo" }, "/Users/dev/foo"), false);
+    assert.equal(helper.sessionMatchesWorkspace({ projectPath: "/Users/dev/Foo/" }, "/USERS/DEV/FOO"), false);
+    assert.equal(helper.sessionMatchesWorkspace({ projectPath: "/Users/dev/project/" }, "/Users/dev/project"), true);
+    assert.equal(helper.sessionMatchesWorkspace({ projectPath: "C:\\Dev\\Project\\" }, "c:/dev/project"), true);
+    assert.deepEqual(
+      helper.targetSessionCandidates(
+        [{ id: "same", mode: "agent", projectPath: "/Users/dev/project", updatedAt: "2026-01-01T10:00:00Z" },
+         { id: "different-case", mode: "agent", projectPath: "/Users/dev/Project", updatedAt: "2026-01-02T10:00:00Z" }],
+        "/Users/dev/project",
+      ).map((s) => s.id),
+      ["same"],
+    );
+  });
+});
+
 test("editor and task detail render target session selection, auto fallback, and missing diagnostics", async () => {
   await withVite(async (server) => {
     const sessions = [

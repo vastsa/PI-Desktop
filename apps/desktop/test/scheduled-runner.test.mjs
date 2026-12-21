@@ -99,12 +99,13 @@ test("dispatch failure is recorded and cannot leave an overlapping active run", 
       runs,
       isCurrent: () => true,
       prompt: async () => {
+        assert.equal(runs.has("session"), true, "a refused prompt is still claimed first");
         throw new Error("provider unavailable");
       },
     }),
     /provider unavailable/,
   );
-  assert.equal(runs.size, 0);
+  assert.equal(runs.size, 0, "a failed dispatch clears its claim");
   assert.deepEqual(calls.at(-1), [
     "scheduled.finishRun",
     { runId: "run", status: "error", errorCode: "SCHEDULE_DISPATCH_FAILED" },
@@ -269,4 +270,54 @@ test("dispatch forwards the task permission mode as a per-turn ceiling", async (
       return { accepted: true, turnId: "turn-1" };
     },
   });
+});
+
+test("a turn ending before the prompt reply settles its claimed run", async () => {
+  const calls = [];
+  const runs = new Map();
+  const host = {
+    async call(method, params) {
+      calls.push([method, params]);
+      return { sessionId: "session", runId: "run", prompt: "Inspect" };
+    },
+  };
+  await executeScheduledTask({
+    host, id: "task", automatic: true, runs, isCurrent: () => true,
+    prompt: async () => {
+      // agentPrompt reads `has(sessionId)` for both the plugin user-message
+      // observer and cache-warming eligibility; finishTurn peeks by turn id.
+      assert.equal(runs.has("session"), true);
+      const runId = peekScheduledRun(runs, "session", "turn-1");
+      assert.equal(runId, "run", "finishTurn must find the run before the reply");
+      releaseScheduledRun(runs, "session", "turn-1", runId);
+      return { accepted: true, turnId: "turn-1" };
+    },
+  });
+  assert.equal(runs.size, 0, "a settled run must not be registered again");
+  assert.equal(calls.some(([method]) => method === "scheduled.finishRun"), false);
+});
+
+test("concurrent claims on one target session settle in dispatch order", async () => {
+  const runs = new Map();
+  const byId = {
+    first: { sessionId: "shared", runId: "run-1", prompt: "first" },
+    second: { sessionId: "shared", runId: "run-2", prompt: "second" },
+  };
+  const host = { async call(_method, params) { return byId[params.id]; } };
+  const settle = [];
+  const prompt = async (_sessionId, content) => new Promise((resolve) => {
+    settle.push(() => resolve({ accepted: true, turnId: content === "first" ? "turn-1" : "turn-2" }));
+  });
+  const first = executeScheduledTask({ host, id: "first", automatic: true, runs, isCurrent: () => true, prompt });
+  const second = executeScheduledTask({ host, id: "second", automatic: true, runs, isCurrent: () => true, prompt });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settle.length, 2);
+  assert.deepEqual(scheduledRunIdsForSession(runs, "shared").sort(), ["run-1", "run-2"]);
+  // The oldest unbound claim belongs to the turn that host-core admitted first.
+  assert.equal(peekScheduledRun(runs, "shared", "turn-1"), "run-1");
+  releaseScheduledRun(runs, "shared", "turn-1", "run-1");
+  assert.equal(peekScheduledRun(runs, "shared", "turn-2"), "run-2");
+  for (const resolve of settle) resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual(scheduledRunIdsForSession(runs, "shared"), ["run-2"]);
 });

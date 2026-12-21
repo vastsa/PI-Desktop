@@ -6,9 +6,57 @@ export type ScheduledLaunch = { sessionId: string; prompt: string; runId: string
  * scheduled runs (two tasks targeting the same chat), so a single run per
  * session would let the second dispatch overwrite the first and strand it as
  * `running` forever. The empty-string key holds a run whose prompt result did
- * not report a turn id yet.
+ * not report a turn id yet; NUL-prefixed `pending:<runId>` keys hold runs whose
+ * prompt has not reported back, so concurrent claims cannot overwrite each
+ * other.
  */
 export type ScheduledRunsBySession = Map<string, Map<string, string>>;
+
+const PENDING_TURN_PREFIX = "\0pending:";
+
+function pendingTurnKey(runId: string): string {
+  return `${PENDING_TURN_PREFIX}${runId}`;
+}
+
+/** Unbound entries, including the legacy empty turn key. */
+function isPendingTurnKey(key: string): boolean {
+  return key === "" || key.startsWith(PENDING_TURN_PREFIX);
+}
+
+/**
+ * Claim a run before its prompt is sent. The agent IPC uses the session entry
+ * to exclude scheduled prompts from user-message plugin observation and cache
+ * warming, and finishTurn can settle a turn that ends before the prompt reply.
+ */
+export function claimScheduledRun(
+  runs: ScheduledRunsBySession,
+  sessionId: string,
+  runId: string,
+): void {
+  let byTurn = runs.get(sessionId);
+  if (!byTurn) {
+    byTurn = new Map();
+    runs.set(sessionId, byTurn);
+  }
+  byTurn.set(pendingTurnKey(runId), runId);
+}
+
+/** Move a claim onto the turn the prompt created, once that turn id is known. */
+export function bindScheduledRun(
+  runs: ScheduledRunsBySession,
+  sessionId: string,
+  runId: string,
+  turnId: string | undefined,
+): void {
+  const byTurn = runs.get(sessionId);
+  const claimKey = pendingTurnKey(runId);
+  if (byTurn?.get(claimKey) !== runId) return;
+  // finishTurn already released the claim: the run settled and re-adding it
+  // would leave a stale entry that would never be finalized again.
+  if (!turnId) return;
+  byTurn.delete(claimKey);
+  byTurn.set(turnId, runId);
+}
 
 export function recordScheduledRun(
   runs: ScheduledRunsBySession,
@@ -30,7 +78,16 @@ export function peekScheduledRun(
   turnId: string,
 ): string | undefined {
   const byTurn = runs.get(sessionId);
-  return byTurn?.get(turnId) ?? byTurn?.get("");
+  if (!byTurn) return undefined;
+  const bound = byTurn.get(turnId);
+  if (bound) return bound;
+  // A turn can end before its prompt reply reaches the runner. Only one turn
+  // is active per session (host-core refuses the rest with AGENT_BUSY), so the
+  // oldest unbound claim is the one that owns this turn.
+  for (const [key, value] of byTurn) {
+    if (isPendingTurnKey(key)) return value;
+  }
+  return undefined;
 }
 
 export function releaseScheduledRun(
@@ -42,7 +99,7 @@ export function releaseScheduledRun(
   const byTurn = runs.get(sessionId);
   if (!byTurn) return;
   for (const [key, value] of byTurn) {
-    if (value === runId && (key === turnId || key === "" || turnId === "")) {
+    if (value === runId && (key === turnId || isPendingTurnKey(key) || isPendingTurnKey(turnId))) {
       byTurn.delete(key);
       break;
     }
@@ -91,14 +148,20 @@ export async function executeScheduledTask(options: {
     if (!isCurrent()) throw new Error("scheduled runtime stopped");
     let attempts = 0;
     for (;;) {
+      // Claim before the prompt is admitted, then bind the claim to the turn
+      // the prompt created. Registering only after the reply left a window in
+      // which agentPrompt treated the turn as a normal user message and a
+      // fast finishTurn could not find its run.
+      claimScheduledRun(runs, launch.sessionId, launch.runId);
       try {
         const result = await prompt(launch.sessionId, launch.prompt, launch.task?.permissionMode);
-        // Record only after the prompt accepted, keyed by the turn it
-        // created, so concurrent runs on one session never overwrite each
-        // other and a failed dispatch leaves no stale entry behind.
-        recordScheduledRun(runs, launch.sessionId, promptTurnId(result), launch.runId);
+        bindScheduledRun(runs, launch.sessionId, launch.runId, promptTurnId(result));
         return launch;
       } catch (error) {
+        // Never leave a claim for a prompt that was refused, and do not keep
+        // one during a busy-target wait: an unrelated turn ending in that
+        // window must not settle this run.
+        releaseScheduledRun(runs, launch.sessionId, "", launch.runId);
         // A target session with an active turn is busy, not broken: wait for
         // it instead of recording a failed run for every collision.
         attempts += 1;
@@ -107,6 +170,7 @@ export async function executeScheduledTask(options: {
       }
     }
   } catch (error) {
+    releaseScheduledRun(runs, launch.sessionId, "", launch.runId);
     try {
       await host.call("scheduled.finishRun", {
         runId: launch.runId,
