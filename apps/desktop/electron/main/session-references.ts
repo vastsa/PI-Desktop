@@ -70,8 +70,12 @@ export function formatSessionExcerpt(
 /** A change of primary folder leaves existing chats on their original roots (ADR 0249). */
 async function localProjectRoots(host: HostProcess, current: string): Promise<Set<string>> {
   const { groups } = await host.call<{ groups: ProjectGroupRecord[] }>("project.groups.list", {});
-  const group = groups.find(item => !item.remote && item.roots.some(root => root.path === current));
-  return new Set(group?.roots.map(root => root.path));
+  for (const group of groups) {
+    if (group.remote) continue;
+    const roots = new Set(group.roots.map(root => normalizeProjectPath(root.path)));
+    if (roots.has(current)) return roots;
+  }
+  return new Set();
 }
 
 /**
@@ -114,7 +118,7 @@ export async function resolveSessionReferences({
         continue;
       }
       const source = normalizeProjectPath(referenced.projectPath);
-      let sameProject = current === source;
+      let sameProject = current !== "" && current === source;
       if (
         !sameProject && current && source &&
         !current.startsWith("remote-project:") && !source.startsWith("remote-project:")

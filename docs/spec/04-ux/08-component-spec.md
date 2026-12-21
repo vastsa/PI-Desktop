@@ -5112,7 +5112,7 @@ Conversation overflow                    Composer draft (unsent)
 - The draft shows a pasted link as that chip, and the submitted text still
   carries the link: prose is never rewritten on the wire, and the attached
   excerpt is additive.
-- Boundary: excerpts stay within the same project. Different local roots must
+- Boundary: both chats must have a nonempty project path. Different local roots must
   be registered in the same current Host project group (ADR 0249); directory
   ancestry alone is insufficient. The current conversation is dropped before
   any read, and a link to another project, an

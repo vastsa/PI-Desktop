@@ -1171,6 +1171,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   to primary, then create B under the new primary. Sending A’s link in B still
   includes the excerpt. Detach A’s folder and send the link in a fresh chat
   under B’s folder; the new request must contain no excerpt from A.
+  Repeat with mixed Windows separators in the Host root records before
+  detachment. Two chats without a project must never exchange excerpts.
 - **Specs linked**: `04-ux/08-component-spec.md` §20B,
   `03-runtime/04-data-storage.md`, `03-runtime/02-agent-runtime.md`
 - **Acceptance criterion**: C — Conversation & stream

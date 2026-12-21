@@ -40,6 +40,27 @@ function fakeHost(sessions, groups = []) {
 
 const silentLogger = { app() {} };
 
+test("two sessions without a project do not share an excerpt", async () => {
+  const host = fakeHost({ source: { messages: [{ content: "private" }] } });
+  const attached = await resolveSessionReferences({
+    host, logger: silentLogger, sessionId: "current", content: formatSessionLink("source"),
+  });
+  assert.deepEqual(attached, []);
+});
+
+test("normalize both Host roots before matching a Windows group", async () => {
+  const host = fakeHost({
+    source: { projectPath: "D:/Lib", messages: [{ content: "marker" }] },
+    other: { projectPath: "D:/lib", messages: [{ content: "unregistered" }] },
+  }, [{ roots: [{ path: "D:\\Repo" }, { path: "D:/Lib/" }] }]);
+  const attached = await resolveSessionReferences({
+    host, logger: silentLogger, sessionId: "current", projectPath: "D:/Repo/",
+    content: ["source", "other"].map(formatSessionLink).join(" "),
+  });
+  assert.deepEqual(attached.map(item => item.ref), ["source"]);
+  assert.match(attached[0].text, /marker/);
+});
+
 test("a session link follows current Host group roots, not directory ancestry or detached paths", async () => {
   const member = "/Users/dev/library";
   const groups = [{ roots: [{ path: PROJECT }, { path: member }], detachedPaths: ["/old"] }];
