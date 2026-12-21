@@ -1455,6 +1455,7 @@ pub fn remove_session_files(data_dir: &Path, session_id: &str) {
         transcript.with_extension("jsonl.tmp"),
         transcript.with_extension("jsonl.layout"),
         transcript.with_extension("jsonl.layout.tmp"),
+        transcript.with_extension("layout.tmp"),
         transcript,
         legacy_revisions,
         inflight.with_extension("json.tmp"),
