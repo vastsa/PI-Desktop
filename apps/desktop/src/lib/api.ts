@@ -24,7 +24,6 @@ import type {
   AgentPromptRequest,
   AgentSteerRequest,
   UiMessage,
-  MessageRevisionSummary,
   AgentPromptResponse,
   SpeechStatus,
   SpeechSynthesizeRequest,
@@ -1354,26 +1353,6 @@ export const api = {
     invoke<{ ok: true; retracted: boolean; removedCount: number; reason?: string }>(
       IPC.invoke.sessionRetractPendingPrompt, input,
     ),
-  saveSessionRevision: (input: {
-    sessionId: string;
-    rootUserId: string;
-    messages: UiMessage[];
-    makeActive?: boolean;
-  }) =>
-    invoke<{ revision: MessageRevisionSummary }>(IPC.invoke.sessionSaveRevision, input),
-  listSessionRevisions: (sessionId: string, rootUserId: string) =>
-    invoke<{ revisions: MessageRevisionSummary[] }>(IPC.invoke.sessionListRevisions, {
-      sessionId,
-      rootUserId,
-    }),
-  activateSessionRevision: (input: {
-    sessionId: string;
-    rootUserId: string;
-    revisionIndex: number;
-    prefix?: UiMessage[];
-    requireCanonicalPrefix?: boolean;
-  }) =>
-    invoke<{ messages: UiMessage[] }>(IPC.invoke.sessionActivateRevision, input),
   steer: (req: AgentSteerRequest) =>
     invoke<AgentPromptResponse>(IPC.invoke.agentSteer, req),
   prompt: (req: AgentPromptRequest) =>

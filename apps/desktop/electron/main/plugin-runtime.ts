@@ -610,7 +610,6 @@ const SESSION_READ_DESKTOP_OPERATIONS = new Set([
   SESSION_LIST_DESKTOP_OPERATION,
   "session/get",
   "session/listMessages",
-  "session/listRevisions",
 ]);
 
 /** The single session a targeted session read names, when its args carry one. */
