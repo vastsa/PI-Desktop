@@ -583,20 +583,36 @@ async fn captures_retain_bytes_beyond_the_removed_capture_budget() {
         "previewLimit"
     );
     let current = fixture.state.lock().await;
-    let (objects, bytes, unavailable): (i64, i64, i64) = current
-        .db
-        .conn()
-        .query_row(
-            "SELECT
-               (SELECT count(*) FROM session_artifact_objects WHERE session_id=?1),
-               (SELECT COALESCE(sum(size),0) FROM session_artifact_objects WHERE session_id=?1),
-               (SELECT count(*) FROM session_artifact_versions WHERE session_id=?1 AND unavailable IS NOT NULL)",
-            [&session],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(objects, 5);
-    assert_eq!(bytes, 5 * 13 * 1024 * 1024);
+    let (objects, bytes, versions, source_bytes, unavailable): (i64, i64, i64, i64, i64) =
+        current
+            .db
+            .conn()
+            .query_row(
+                "SELECT
+                   (SELECT count(*) FROM session_artifact_objects WHERE session_id=?1),
+                   (SELECT COALESCE(sum(size),0) FROM session_artifact_objects WHERE session_id=?1),
+                   (SELECT count(*) FROM session_artifact_versions WHERE session_id=?1 AND digest IS NOT NULL),
+                   (SELECT COALESCE(sum(size),0) FROM session_artifact_versions WHERE session_id=?1 AND digest IS NOT NULL),
+                   (SELECT count(*) FROM session_artifact_versions WHERE session_id=?1 AND unavailable IS NOT NULL)",
+                [&session],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+    assert_eq!(
+        objects, 1,
+        "identical zero-filled outputs deduplicate to one object"
+    );
+    assert_eq!(bytes, 13 * 1024 * 1024);
+    assert_eq!(versions, 5);
+    assert_eq!(source_bytes, 5 * 13 * 1024 * 1024);
     assert_eq!(unavailable, 0);
 }
 
