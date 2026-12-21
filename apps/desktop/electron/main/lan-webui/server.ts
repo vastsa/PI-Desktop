@@ -5,7 +5,7 @@ import type { LanDevice } from "@pi-desktop/shared";
 import { isLanMultipartContentType, MAX_MULTIPART_BYTES, readLanAttachmentPrompt, readRequestBytes, UPLOAD_MESSAGE_ID } from "./multipart";
 import { sendOriginErrorPage } from "./origin-error";
 import { LanError, type LanChange, type LanRequest } from "./ports";
-import { createPublicLogin, isProxyRequest, type PasswordVerifier } from "./public-auth";
+import { clientAddress, createPublicLogin, isProxyRequest, type PasswordVerifier } from "./public-auth";
 import { LABEL_MAX, MAX_DEVICES, type LanPairedDevice } from "./state";
 
 export type LanAsset = { type: string; body: string | Uint8Array };
@@ -176,7 +176,7 @@ export function createLanServer(options: {
     const authenticate = login;
     const body = await readBody(request, authenticate ? 4096 : MAX_BODY);
     if (authenticate) {
-      await authenticate(body.password);
+      await authenticate(body.password, clientAddress(request));
     } else {
       expireCode();
       const supplied = typeof body.code === "string" ? body.code.trim() : "";

@@ -32,6 +32,10 @@ operator must trust the local machine and proxy, dedicate the site to WebUI,
 secure the external endpoint, and remove the route when it is unused. A
 forwarded scheme is an assertion by the proxy, not proof of TLS. A shared
 password is not per-user identity: revoking one session cannot exclude a
-password holder. Rotation invalidates all public sessions. A listener-wide
-login budget bounds password hashing work but can delay legitimate logins;
-the proxy should add source-aware throttling.
+password holder. Rotation invalidates all public sessions. Password retries
+are limited per client address: the proxy must append the real client address
+to `X-Forwarded-For`, and only the rightmost valid entry is read, so without
+that header every client shares the loopback bucket. The failure count is an
+in-memory, bounded map (1024 addresses, oldest evicted first) that a restart
+or password change clears, so a blocked client does not delay other clients;
+the proxy should still add its own source-aware throttling.
