@@ -58,18 +58,27 @@ async function s9() {
   } finally {
     await legacy.stop();
   }
-  assert.equal(f.schemaVersion(room.dataDir), 43, "the fixture must be a schema v43 database");
+  if (f.schemaVersion(room.dataDir) !== 43) {
+    throw new Error(
+      "fixture precondition: the historical binary must produce a schema v43 database, got " +
+        f.schemaVersion(room.dataDir),
+    );
+  }
 
   const host = new Host(currentBinary, room.dataDir, { quiet: true });
   try {
     await host.start();
     const before = f.snapshot(room.dataDir);
-    assert.ok(
-      before.projects.some((row) => f.baseName(row.path) === "owner-main"),
-      "the fixture has no standalone project row at owner-main: " + JSON.stringify(before.projects),
-    );
+    if (!before.projects.some((row) => f.baseName(row.path) === "owner-main")) {
+      throw new Error(
+        "fixture precondition: no standalone project row at owner-main: " +
+          JSON.stringify(before.projects),
+      );
+    }
     const ownerChatsBefore = sessionsUnder(before, "owner-main");
-    assert.ok(ownerChatsBefore.includes(ownerChat.id), "the fixture chat is not bound to owner-main");
+    if (!ownerChatsBefore.includes(ownerChat.id)) {
+      throw new Error("fixture precondition: the chat is not bound to owner-main");
+    }
 
     await host.call("projects.remove", {
       path: room.folders["borrower-main"],
@@ -108,9 +117,17 @@ const probes = [
     run: s9,
   },
 ];
-
 let unexpectedPasses = 0;
 let knownFailures = 0;
+let realFailures = 0;
+
+// Only a rule assertion is the recorded product gap. Prep, process start and
+// fixture errors must fail the run so an environment fault cannot look like a
+// known product gap.
+function isRecordedGap(error) {
+  return error?.code === "ERR_ASSERTION";
+}
+
 for (const probe of probes) {
   try {
     await probe.run();
@@ -123,15 +140,28 @@ for (const probe of probes) {
         "\n  The recorded gap is fixed on this build: promote this probe into the gating suite.",
     );
   } catch (error) {
-    knownFailures += 1;
-    console.log(
-      "KNOWN-FAIL " + probe.id + " — " + probe.title + "\n  " + (error?.message ?? String(error)),
-    );
+    if (isRecordedGap(error)) {
+      knownFailures += 1;
+      console.log(
+        "KNOWN-FAIL " + probe.id + " — " + probe.title + "\n  " + (error?.message ?? String(error)),
+      );
+    } else {
+      realFailures += 1;
+      console.error(
+        "FAIL " + probe.id + " — " + probe.title + " (environment or fixture failure, not a recorded gap)",
+      );
+      console.error(error?.stack ?? String(error));
+    }
   }
 }
 
-if (unexpectedPasses > 0) {
-  console.error("\n" + unexpectedPasses + " probe(s) now pass and must be promoted to a gate");
+if (unexpectedPasses > 0 || realFailures > 0) {
+  if (unexpectedPasses > 0) {
+    console.error("\n" + unexpectedPasses + " probe(s) now pass and must be promoted to a gate");
+  }
+  if (realFailures > 0) {
+    console.error("\n" + realFailures + " probe(s) failed to run");
+  }
   process.exitCode = 1;
 } else {
   console.log("\n" + knownFailures + " recorded probe failure(s); none promoted yet");

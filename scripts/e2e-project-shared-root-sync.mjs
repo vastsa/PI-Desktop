@@ -126,7 +126,20 @@ function note(line) {
   console.log("  · " + line);
 }
 
+/** A failure of the rule under probe: the recorded product gap. */
+function gap(message) {
+  const error = new Error(message);
+  error.name = "RecordedGap";
+  return error;
+}
+
+function isRecordedGap(error) {
+  return error?.name === "RecordedGap" || error?.code === "ERR_ASSERTION";
+}
+
 let knownFailure = null;
+let infrastructureFailure = null;
+let cleanupFailure = null;
 let a;
 let b;
 
@@ -188,7 +201,7 @@ try {
   const ownerInstructions = (await rpc(a.host, "project.group.instructions.get", { groupId: ownerNow.id })).content;
   const ownerMemory = await rpc(a.host, "project.group.memory.get", { groupId: ownerNow.id });
   if (ownerInstructions !== "Owner instructions v1") {
-    throw new Error(
+    throw gap(
       "device A's Owner instructions were cleared by the round trip: " +
         JSON.stringify({
           ownerInstructions,
@@ -226,7 +239,7 @@ try {
     String(mapping.logicalId).startsWith("project-group:"),
   );
   if (settledInstructions !== "Owner instructions v1") {
-    throw new Error(
+    throw gap(
       "device A's Owner instructions were cleared after repeated sync rounds: " +
         JSON.stringify({ settledInstructions }),
     );
@@ -237,7 +250,7 @@ try {
       JSON.stringify(settledMemory).slice(0, 300),
   );
   if (groupMappings.length !== settledGroups.length) {
-    throw new Error(
+    throw gap(
       "device A keeps " +
         groupMappings.length +
         " group mappings for " +
@@ -247,12 +260,14 @@ try {
     );
   }
 } catch (error) {
-  knownFailure = error;
+  if (isRecordedGap(error)) knownFailure = error;
+  else infrastructureFailure = error;
 } finally {
   for (const host of [a?.host, b?.host]) {
     try {
       if (host) await host.stop();
     } catch (error) {
+      cleanupFailure ??= error;
       console.error("host stop failed: " + error.message);
     }
   }
@@ -260,12 +275,29 @@ try {
     await store.cleanup();
     await store.close();
   } catch (error) {
+    cleanupFailure ??= error;
     console.error("s3 fixture cleanup failed: " + error.message);
   }
-  await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }).catch(() => {});
+  if (cleanupFailure) {
+    console.error("keeping the scenario data directory because cleanup failed: " + root);
+  } else {
+    await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }).catch(
+      (error) => {
+        cleanupFailure ??= error;
+        console.error("scenario cleanup failed: " + error.message);
+      },
+    );
+  }
 }
 
-if (knownFailure) {
+if (infrastructureFailure || cleanupFailure) {
+  console.error("FAIL S10 — the probe could not run or clean up; this is not a recorded gap");
+  console.error(
+    (infrastructureFailure ?? cleanupFailure)?.stack ??
+      String(infrastructureFailure ?? cleanupFailure),
+  );
+  process.exitCode = 1;
+} else if (knownFailure) {
   console.log(
     "KNOWN-FAIL S10 — a synced project group's context survives a round trip between two devices\n  " +
       (knownFailure?.message ?? String(knownFailure)),

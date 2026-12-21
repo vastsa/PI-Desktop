@@ -329,11 +329,12 @@ pnpm build:js
 CARGO_TARGET_DIR=<primary>/target cargo build -p host-core --locked
 export PI_DESKTOP_HOST_BIN=<primary>/target/debug/pi-desktop-host-core
 export PI_SCRATCH_DIR=<session scratch>
-node scripts/e2e-project-shared-roots.mjs              # S1-S6, S9, S11
-node scripts/e2e-project-shared-root-migration.mjs      # S7, S8
-node scripts/e2e-project-config-sync-shared-root.mjs    # S10
+node scripts/e2e-project-shared-roots.mjs              # S1-S6 and S11 (Windows only)
+node scripts/e2e-project-shared-root-migration.mjs     # S7, S8
+node scripts/e2e-project-shared-root-probes.mjs        # S9 recorded probe
+node scripts/e2e-project-shared-root-sync.mjs          # S10 recorded probe
 node scripts/e2e-project-edit.mjs                       # U1
-pnpm test:e2e:lan-webui                                 # L1, after adding the scenario
+node --test apps/desktop/test/lan-webui-archive-admission.test.mjs  # L1 protocol level
 ```
 
 For `S7` and `S8`, also point `PI_DESKTOP_LEGACY_HOST_BIN` at a v43 build of
@@ -369,13 +370,15 @@ node scripts/e2e-project-shared-roots.mjs
 node scripts/e2e-project-shared-root-migration.mjs
 ```
 
-`S10` joins the existing config-sync suite in the same job, and `U1` extends the
-`test:e2e:project-edit` probe inside the Electron job. `L1` becomes a second
-file in the `test:e2e:lan-webui` script, which today runs only
-`apps/desktop/test/lan-webui-browser-user-path.e2e.mjs` (`package.json:137`), so
-that entry must list both files. `S9` and `S11` are probes: until S9 is fixed
-they are reported, not gated, which the workflow must express explicitly (a
-recorded expected failure, not a silently skipped step).
+`U1` extends the `test:e2e:project-edit` probe inside the Electron job. L1's
+protocol claims stay with
+`apps/desktop/test/lan-webui-archive-admission.test.mjs`; a rendered phone page
+scenario is deferred. `S11` is already a Windows-only gate inside
+`scripts/e2e-project-shared-roots.mjs`, so non-Windows runners skip it. Only
+`S9` and `S10` are recorded expected failures, each in its own script; their
+scripts exit non-zero when a prepare or fixture step fails, so an environment
+fault cannot be reported as a known gap, and exit non-zero once the probe
+starts passing.
 
 ## Out of scope
 

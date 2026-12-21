@@ -28,21 +28,23 @@ function scenario(id, title, run) {
 async function withHost(id, run) {
   const room = f.openScenario(scratch, id);
   const host = f.hostFor(binary, room.dataDir);
-  let started = false;
+  let failure = null;
   try {
     await host.start();
-    started = true;
     await run({ host, room, folders: room.folders });
   } catch (error) {
     error.message = id + ": " + error.message + "\n  data dir: " + room.dataDir;
-    throw error;
-  } finally {
-    try {
-      if (started) await host.stop();
-    } finally {
-      if (process.env.KEEP_SCENARIO !== "1") f.removeScenario(room);
-    }
+    failure = error;
   }
+  // Host.start() spawns the child before the handshake, so a failed start
+  // still owns a process; always try to stop it.
+  try {
+    await host.stop();
+  } catch (error) {
+    if (!failure) failure = error;
+  }
+  if (!failure && process.env.KEEP_SCENARIO !== "1") f.removeScenario(room);
+  if (failure) throw failure;
 }
 
 async function beginTurn(host, sessionId) {
@@ -546,6 +548,7 @@ scenario("S6", "A shared folder's chats stay with their primary owner", async ()
   }),
 );
 
+if (process.platform === "win32") {
 scenario("S11", "An alias-spelled standalone project's folder still refuses another project", async () => {
   const room = f.openScenario(scratch, "S11");
   const first = f.hostFor(binary, room.dataDir);
@@ -602,6 +605,8 @@ scenario("S11", "An alias-spelled standalone project's folder still refuses anot
     }
   }
 });
+
+}
 
 let failed = 0;
 for (const entry of scenarios) {

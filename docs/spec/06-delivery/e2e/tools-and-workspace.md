@@ -664,18 +664,16 @@ journeys cover successful reads, saves and directory browsing.
   membership labels, write-access hint, primary-folder conflict and the three
   localized refusal messages (`INDEPENDENT_OWNER`, `SECONDARY_WITHOUT_OWNER`,
   `SHARED_ROOT_IN_USE`) exercised by the Electron project-edit probe. Host-level
-  acceptance scenarios S1-S6 run in `scripts/e2e-project-shared-roots.mjs`, the
-  v43 upgrade, backup and downgrade refusal (S7-S8) in
-  `scripts/e2e-project-shared-root-migration.mjs`, and the recorded historical
-  borrowing-group probe (S9) in `scripts/e2e-project-shared-root-probes.mjs`.
-  The LAN attribution and archive rules are covered at the HTTP listener by
-  `apps/desktop/test/lan-webui-archive-admission.test.mjs`. Two recorded probes
-  cover the config-sync round trip in
-  `scripts/e2e-project-shared-root-sync.mjs` and the historical borrowing-group
-  delete in `scripts/e2e-project-shared-root-probes.mjs`; each reports
-  KNOWN-FAIL on the PR head and exits non-zero once it starts passing, so it
-  must then be promoted into the gating suite (see
-  `docs/project/e2e-project-shared-roots-design.md`).
+  acceptance scenarios S1-S6 and the Windows-only extended-length alias check
+  S11 run in `scripts/e2e-project-shared-roots.mjs` (non-Windows runners skip
+  S11), the v43 upgrade, backup and downgrade refusal (S7-S8) in
+  `scripts/e2e-project-shared-root-migration.mjs`, and two recorded probes:
+  `scripts/e2e-project-shared-root-probes.mjs` (S9 historical borrowing-group
+  delete) and `scripts/e2e-project-shared-root-sync.mjs` (S10 config-sync round
+  trip). Each probe reports KNOWN-FAIL on the PR head and exits non-zero once it
+  starts passing, so it must then be promoted into the gating suite. The LAN
+  attribution and archive rules are covered at the HTTP listener by
+  `apps/desktop/test/lan-webui-archive-admission.test.mjs`.
 
 ## E2E-PROJECT-relocate-single-root-with-existing-sessions
 
