@@ -3,7 +3,7 @@ import type { ChangelogEntry } from "./changelog.js";
 export const enEntries: ChangelogEntry[] = [
   {
     version: "0.25.1",
-    date: "2026-12-20",
+    date: "2026-12-21",
     highlights: [
       "Background Bash tasks and subagents keep working across turns without blocking the current turn, and their results return automatically in a new turn.",
       "If background work cannot be confirmed stopped when rewriting a conversation, the rewrite now stops with an error instead of truncating the transcript while results may still arrive.",
@@ -25,6 +25,7 @@ export const enEntries: ChangelogEntry[] = [
       "Windows chat links and images keep path separators before punctuation, so files in .pi-desktop session directories open at the intended path.",
       "Reply typography axes are now independent: Reply text size resizes the AI reply, its code blocks and the prompt bubble, while Interface text size moves only the interface, and the reply and code font pickers style their own text instead of inheriting the interface stack. An installation that only had an interface size keeps the transcript size it already showed, and portable backups and config sync now carry the reply size, reply font and typography axes marker.",
       "The bundled File Manager is updated to 0.16.0: Session artifacts support tree and list layouts with an expand-all/collapse-all control, and the view shares the workbench layout, session directory routing and preview surfaces.",
+      "LAN WebUI conversations can choose the reasoning level: tap the chip beside the model to pick from the levels the current model accepts, also from the new-conversation page, and the next turn uses it on both the phone and Desktop.",
     ],
   },
   {

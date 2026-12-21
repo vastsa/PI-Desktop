@@ -3,7 +3,7 @@ import type { ChangelogEntry } from "./changelog.js";
 export const frEntries: ChangelogEntry[] = [
   {
     version: "0.25.1",
-    date: "2026-12-20",
+    date: "2026-12-21",
     highlights: [
       "Les tâches Bash en arrière-plan et les sous-agents continuent de fonctionner d’un tour à l’autre sans bloquer le tour en cours, et leurs résultats reviennent automatiquement dans un nouveau tour.",
       "Lors de la réécriture d’une conversation, s’il est impossible de confirmer l’arrêt du travail en arrière-plan, la réécriture s’arrête désormais sur une erreur au lieu de tronquer la transcription pendant que des résultats peuvent encore arriver.",
@@ -25,6 +25,7 @@ export const frEntries: ChangelogEntry[] = [
       "Sous Windows, les liens et images de chat conservent les séparateurs de chemin avant la ponctuation, afin que les fichiers des répertoires de session .pi-desktop s'ouvrent au chemin prévu.",
       "Les axes de typographie des réponses sont désormais indépendants : la taille du texte de réponse redimensionne la réponse IA, ses blocs de code et la bulle de saisie, tandis que la taille du texte d'interface ne déplace que l'interface, et les sélecteurs de police de réponse et de code appliquent leur propre police au lieu d'hériter de la pile de l'interface. Une installation qui n'avait qu'une taille d'interface conserve la taille de transcription déjà affichée, et les sauvegardes portables ainsi que la synchronisation de configuration transportent désormais la taille de réponse, la police de réponse et le marqueur des axes typographiques.",
       "Le gestionnaire de fichiers intégré passe en 0.16.0 : les artefacts de session prennent désormais en charge les vues arborescente et en liste avec un contrôle tout développer/tout réduire, et la vue partage la disposition de l’espace de travail, la navigation par dossier de session et les surfaces d’aperçu.",
+      "Les conversations LAN WebUI peuvent choisir le niveau de raisonnement : touchez la puce à côté du modèle pour choisir parmi les niveaux qu'accepte le modèle actuel, y compris depuis la page de nouvelle conversation ; le tour suivant l'utilise sur le téléphone comme sur Desktop.",
     ],
   },
   {

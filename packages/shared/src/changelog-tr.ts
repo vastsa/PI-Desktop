@@ -3,7 +3,7 @@ import type { ChangelogEntry } from "./changelog.js";
 export const trEntries: ChangelogEntry[] = [
   {
     version: "0.25.1",
-    date: "2026-12-20",
+    date: "2026-12-21",
     highlights: [
       "Arka plan Bash görevleri ve alt ajanlar, geçerli turu engellemeden turlar arasında çalışmaya devam eder ve sonuçları yeni bir turda otomatik olarak döner.",
       "Bir konuşma yeniden yazılırken arka plan çalışmasının durduğu doğrulanamazsa yeniden yazma artık hata vererek durur; sonuçlar gelmeye devam edebilecekken transkript kesilmez.",
@@ -25,6 +25,7 @@ export const trEntries: ChangelogEntry[] = [
       "Windows'ta sohbet bağlantıları ve görseller noktalama işaretlerinden önce yol ayırıcılarını korur; böylece .pi-desktop oturum dizinlerindeki dosyalar amaçlanan yolda açılır.",
       "Yanıt tipografi eksenleri artık bağımsızdır: Yanıt metni boyutu yapay zekâ yanıtını, içindeki kod bloklarını ve istem balonunu boyutlandırırken Arayüz metni boyutu yalnızca arayüzü değiştirir ve yanıt ile kod yazı tipi seçicileri arayüz yığınını devralmak yerine kendi metinlerini biçimlendirir. Yalnızca arayüz boyutu ayarlanmış bir kurulum, zaten gösterdiği transkript boyutunu korur; taşınabilir yedekler ve yapılandırma eşitleme artık yanıt boyutunu, yanıt yazı tipini ve tipografi ekseni işaretini de taşır.",
       "Paketlenmiş Dosya Yöneticisi 0.16.0'a güncellendi: Oturum çıktıları artık tümünü genişlet/tümünü daralt denetimiyle ağaç ve liste düzenlerini destekliyor; görünüm ortak çalışma alanı düzenini, oturum dizini yönlendirmesini ve önizleme yüzeylerini kullanıyor.",
+      "LAN WebUI sohbetlerinde akıl yürütme düzeyi seçilebilir: modelin yanındaki düğmeye dokunup geçerli modelin desteklediği düzeylerden birini seçin; yeni sohbet sayfasında da seçilebilir ve sonraki tur hem telefonda hem Desktop'ta bunu kullanır.",
     ],
   },
   {

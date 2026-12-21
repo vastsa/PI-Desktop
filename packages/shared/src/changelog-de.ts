@@ -3,7 +3,7 @@ import type { ChangelogEntry } from "./changelog.js";
 export const deEntries: ChangelogEntry[] = [
   {
     version: "0.25.1",
-    date: "2026-12-20",
+    date: "2026-12-21",
     highlights: [
       "Hintergrund-Bash-Aufgaben und Subagenten laufen über Züge hinweg weiter, ohne den aktuellen Zug zu blockieren; ihre Ergebnisse erscheinen automatisch in einem neuen Zug.",
       "Wenn beim Neuschreiben einer Unterhaltung nicht bestätigt werden kann, dass Hintergrundarbeit beendet ist, bricht das Neuschreiben jetzt mit einem Fehler ab, statt das Transkript zu kürzen, während Ergebnisse noch eintreffen können.",
@@ -25,6 +25,7 @@ export const deEntries: ChangelogEntry[] = [
       "Chat-Links und Bilder unter Windows behalten Pfadtrenner vor Satzzeichen, sodass Dateien in .pi-desktop-Sitzungsverzeichnissen am beabsichtigten Pfad geöffnet werden.",
       "Die Achsen der Antworttypografie sind jetzt unabhängig: Antwort-Textgröße ändert die KI-Antwort, ihre Codeblöcke und die Eingabeblase, während die Oberflächentextgröße nur die Oberfläche bewegt und die Schriftartwähler für Antwort und Code ihren eigenen Text gestalten, statt den Oberflächen-Stack zu erben. Eine Installation, die nur eine Oberflächengröße hatte, behält die bereits angezeigte Transkriptgröße, und portable Backups sowie die Konfigurationssynchronisierung tragen jetzt Antwortgröße, Antworschrift und die Typografieachsen-Markierung.",
       "Der mitgelieferte Dateimanager wurde auf 0.16.0 aktualisiert: Sitzungsartefakte unterstützen jetzt Baum- und Listenansichten mit „Alle erweitern/Alle reduzieren“ und nutzen das gemeinsame Arbeitsbereich-Layout, die Sitzungsordner-Navigation und die Vorschauoberflächen.",
+      "In LAN-WebUI-Unterhaltungen lässt sich die Denkstufe wählen: Tippe auf den Chip neben dem Modell und wähle eine der Stufen, die das aktuelle Modell unterstützt – auch auf der Seite für neue Unterhaltungen; der nächste Zug nutzt sie auf Telefon und Desktop.",
     ],
   },
   {

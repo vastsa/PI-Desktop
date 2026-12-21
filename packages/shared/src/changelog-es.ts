@@ -3,7 +3,7 @@ import type { ChangelogEntry } from "./changelog.js";
 export const esEntries: ChangelogEntry[] = [
   {
     version: "0.25.1",
-    date: "2026-12-20",
+    date: "2026-12-21",
     highlights: [
       "Las tareas de Bash en segundo plano y los subagentes siguen funcionando entre turnos sin bloquear el turno actual, y sus resultados vuelven automáticamente en un turno nuevo.",
       "Si al reescribir una conversación no se puede confirmar que el trabajo en segundo plano se detuvo, la reescritura ahora se detiene con un error en lugar de truncar la transcripción mientras aún pueden llegar resultados.",
@@ -25,6 +25,7 @@ export const esEntries: ChangelogEntry[] = [
       "Los enlaces de chat e imágenes en Windows conservan los separadores de ruta antes de la puntuación, de modo que los archivos en directorios de sesión .pi-desktop se abren en la ruta prevista.",
       "Los ejes de tipografía de la respuesta ahora son independientes: el tamaño del texto de respuesta ajusta la respuesta de la IA, sus bloques de código y la burbuja de indicación, mientras el tamaño del texto de la interfaz solo mueve la interfaz, y los selectores de fuente de respuesta y código aplican su propia fuente en lugar de heredar la pila de la interfaz. Una instalación que solo tenía tamaño de interfaz conserva el tamaño de transcripción que ya mostraba, y las copias de seguridad portátiles y la sincronización de configuración ahora incluyen el tamaño de respuesta, la fuente de respuesta y la marca de ejes tipográficos.",
       "El Administrador de archivos incluido se actualizó a 0.16.0: los artefactos de sesión ahora admiten vistas de árbol y lista con un control para expandir o contraer todo, y la vista comparte el diseño del área de trabajo, la navegación por carpetas de sesión y las vistas previas.",
+      "Las conversaciones de LAN WebUI pueden elegir el nivel de razonamiento: toca el chip junto al modelo para elegir entre los niveles que admite el modelo actual, también desde la página de nueva conversación, y el siguiente turno lo usa tanto en el teléfono como en Desktop.",
     ],
   },
   {
