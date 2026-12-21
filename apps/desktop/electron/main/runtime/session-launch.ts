@@ -54,6 +54,7 @@ import { createUserSkillResolver } from "./user-skill-resolver";
 import { createSessionSkillScopes } from "./session-skill-scopes";
 import type { UserMcpRuntime } from "../user-mcp";
 import type { RuntimeState } from "./context";
+import { probeModelList } from "../model-discovery";
 import type { RuntimeProvider } from "./provider-catalog";
 
 const ErrorCodes = {
@@ -298,6 +299,21 @@ export function createSessionLaunchRuntime({
   }
 
   async function discoveredContextWindow(provider: RuntimeProvider, modelId: string): Promise<number | undefined> {
+    const baseUrl = (provider.baseUrl ?? "").trim().replace(/\/+$/, "");
+    if (/^(?:https?:\/\/)?(?:127\.0\.0\.1|localhost)(?::|\/|$)/.test(baseUrl)) {
+      try {
+        const probe = await probeModelList({
+          baseUrl,
+          apiKey: provider.apiKey ?? "unused",
+          headers: provider.headers,
+          discoveryStyle: "openai_models",
+        });
+        const live = probe.models.find((model) => modelWireIdsEqual(model.modelId, modelId))?.contextWindow;
+        if (typeof live === "number" && Number.isSafeInteger(live) && live > 0) return live;
+      } catch {
+        // Fall back to the cached discovery below.
+      }
+    }
     try {
       const { models } = await runtimeState.host!.call<{
         models: (Pick<ModelInfo, "modelId" | "discoveryState"> & { reportedContextWindow?: number })[];
