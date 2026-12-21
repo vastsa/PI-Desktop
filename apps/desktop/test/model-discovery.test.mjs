@@ -91,6 +91,8 @@ test("a model list's own capacity report is kept, nothing is guessed when absent
       { id: "openrouter-style", context_length: 200_000, max_tokens: 8_192 },
       { id: "gemini-style", inputTokenLimit: 1_048_576, outputTokenLimit: 65_536 },
       { id: "camel-style", contextWindow: 32_000, maxTokens: 4_096 },
+      { id: "llamacpp-style", max_model_len: 1_048_576, meta: { n_ctx: 1_048_576 } },
+      { id: "meta-only", meta: { n_ctx: 262_144 } },
       { id: "silent" },
       { id: "zero", context_window: 0 },
       { id: "unsafe", context_window: Number.MAX_SAFE_INTEGER + 1 },
@@ -104,6 +106,8 @@ test("a model list's own capacity report is kept, nothing is guessed when absent
   assert.equal(byId.get("gemini-style").contextWindow, 1_048_576);
   assert.equal(byId.get("gemini-style").maxTokens, 65_536);
   assert.equal(byId.get("camel-style").contextWindow, 32_000);
+  assert.equal(byId.get("llamacpp-style").contextWindow, 1_048_576);
+  assert.equal(byId.get("meta-only").contextWindow, 262_144);
   // An omitted or non-positive capacity states nothing: no guessed default.
   assert.equal(byId.get("silent").contextWindow, undefined);
   assert.equal(byId.get("silent").maxTokens, undefined);

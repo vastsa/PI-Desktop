@@ -70,7 +70,9 @@ export function createCatalogSlice({
 
     loadProviderModels: async (providerId) => {
       const { refreshedProviderModels, providerModelLoads, providerModelRetry } = catalogRuntime;
-      if (refreshedProviderModels.has(providerId)) return;
+      const provider = get().providers.find((candidate) => candidate.id === providerId);
+      const isLocalEngine = /^(?:127\.0\.0\.1|localhost)(?::|\/|$)/.test(provider?.baseUrl ?? "");
+      if (refreshedProviderModels.has(providerId) && !isLocalEngine) return;
       // A failed discovery waits out its backoff; this also stops callers that
       // were coalesced onto the failed load from each starting another probe.
       const retry = providerModelRetry.get(providerId);
