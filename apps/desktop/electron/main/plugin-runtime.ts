@@ -9,7 +9,7 @@ import {
   rmSync,
 } from "node:fs";
 import type { Stats } from "node:fs";
-import { open as openFile } from "node:fs/promises";
+import { open as openFile, readdir, stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -6465,35 +6465,50 @@ export class PluginRuntime {
         },
         glob: async (pattern: string) => {
           this.assertPermission(loaded, "fs.read");
-          const rule = loaded.fsPolicy.read ?? { root: "workspace", scope: [] };
+          const readPolicy = loaded.fsPolicy.read;
+          const rule = readPolicy ?? { root: "workspace", scope: [] };
+          const invocation = this.inFlightTool(pluginId);
           const root = this.fsRoot(loaded, rule);
           assertLocalPluginRoot(root);
           if (!root) throw apiError("NOT_FOUND", "No workspace is open");
+          const ensureCurrent = () => {
+            if (loaded.disposing || this.loaded.get(pluginId) !== loaded) {
+              throw apiError("PLUGIN_UNLOADED", "The plugin was unloaded during the file request");
+            }
+            this.assertPermission(loaded, "fs.read");
+            if (this.inFlightTool(pluginId) !== invocation || loaded.fsPolicy.read !== readPolicy || this.fsRoot(loaded, rule) !== root) {
+              throw apiError("WORKSPACE_CHANGED", "The file view's workspace has changed");
+            }
+          };
           const matches: string[] = [];
-          const visit = (dir: string, rel = "") => {
+          // Slow workspace I/O must not hold up the plugin host's heartbeat.
+          const visit = async (dir: string, rel = ""): Promise<void> => {
             if (matches.length >= MAX_GLOB_MATCHES) return;
             let entries: string[] = [];
             try {
-              entries = readdirSync(dir);
+              entries = await readdir(dir);
             } catch {
               return;
             }
+            ensureCurrent();
             for (const entry of entries) {
               if (matches.length >= MAX_GLOB_MATCHES) return;
               const full = join(dir, entry);
               const nextRel = rel ? `${rel}/${entry}` : entry;
-              let st: ReturnType<typeof statSync>;
+              ensureCurrent();
+              let st: Stats;
               try {
-                st = statSync(full);
+                st = await stat(full);
               } catch {
                 continue;
               }
+              ensureCurrent();
               if (st.isDirectory()) {
                 // Skipped rather than filtered: walking a node_modules tree to
                 // discard every hit is the slow way to return nothing.
                 if (GLOB_SKIP_DIRS.has(entry)) continue;
                 if (this.isProtectedPath(full)) continue;
-                visit(full, nextRel);
+                await visit(full, nextRel);
                 continue;
               }
               if (!matchFsGlob(nextRel, pattern)) continue;
@@ -6509,7 +6524,8 @@ export class PluginRuntime {
               matches.push(nextRel);
             }
           };
-          visit(realpathOrSelf(root));
+          await visit(realpathOrSelf(root));
+          ensureCurrent();
           this.services.audit?.({
             pluginId,
             api: "fs.glob",
