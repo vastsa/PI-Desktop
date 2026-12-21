@@ -1079,11 +1079,14 @@ journeys cover successful reads, saves and directory browsing.
   is outside the project root, or targets the root itself, keeps the root chain
   rather than clearing the project instructions; instruction files are still
   read only from inside the root. A fixture-backed sidecar run verifies that a
-  nested read applies nested rules and a following attachment read restores the
-  root rules without loading an outside `AGENTS.md`. If path-specific resolution exceeds its
-  two-second deadline or the host is unavailable, the
-  file tool continues with the base chain and does not retain a sibling
-  directory's rules. Repeated file tools in the same directory during one
+  nested read delivers the nested rules with its result, the system prompt keeps
+  the root rules, and a following attachment read adds nothing and never loads
+  an outside `AGENTS.md`. Within one turn, reads in different directories and a
+  root `AGENTS.md` edited mid-turn leave provider-bound system messages
+  unchanged; each new or edited entry arrives once in a tool result. Compaction
+  makes those entries eligible again. If path-specific resolution exceeds its
+  two-second deadline or the host is unavailable, the file tool continues with
+  the base chain and delivers no sibling directory's rules. Repeated file tools in the same directory during one
   prompt reuse one path-resolution claim; the next prompt resolves again so
   changed instruction files are observed. The resolver uses the session-bound
   project root passed at runtime launch and does not issue a per-file
@@ -1092,7 +1095,8 @@ journeys cover successful reads, saves and directory browsing.
 - **Acceptance**: C (chat/stream), F (persistence)
 - **Milestone**: M5
 - **Status**: Resolver and runtime behavior are automated in
-  `project-instructions.test.ts` and `runtime.test.ts`; the fixture-backed
+  `project-instructions.test.ts`, `project-instruction-updates.test.ts`, and
+  `runtime.test.ts`; the fixture-backed
   sidecar scenario runs through `pnpm test:e2e:hosted-search`. The broader full
   provider/UI journey remains Draft.
 
