@@ -16,13 +16,15 @@ therefore changes the cached prefix and can invalidate the entire conversation.
 
 ## Decision
 
-1. The parent's system prompt keeps the chain the runtime started with.
-   Path-specific resolution no longer recomposes it.
+1. The parent's system prompt keeps the chain the runtime started with and
+   defines how to interpret updates in tool results. It directs the model to
+   apply the latest version of each source, scoped to the owning directory and
+   its descendants, with the closest applicable directory taking precedence.
 2. The runtime tracks the latest content the model has received for each
    instruction source. A resolved chain queues entries that are new or changed;
    reverting from `A` to `B` and back to `A` delivers each transition. The next
    parent tool result carries them once in a `<project-instructions>` block
-   naming the accessed paths and explaining source scope and precedence.
+   naming the accessed paths and referring to the system policy.
    On restore, runtime-owned delivery metadata carried by active tool results
    seeds the record, so rebuilding the runtime without compaction does not
    repeat exact entries. Text that merely resembles a marker is ignored.
@@ -41,10 +43,11 @@ therefore changes the cached prefix and can invalidate the entire conversation.
 - File tools can discover or observe edited rules without rewriting the
   provider-cached request prefix.
 - Nested rules stay in conversation after the model leaves their directory.
-  Their scope is stated in the delivered block instead of being enforced by
-  removing them, and entries closer to the file take precedence.
-- Root and global instructions present at session start retain system-prompt
-  authority. Mid-session instructions arrive with tool-result authority.
+  The system policy instructs the model to ignore sibling rules. This is model
+  guidance. The Host independently enforces file permissions.
+- Root and global instructions present at session start remain in the system
+  prompt. The system policy defines which tool-result updates supersede those
+  project instructions.
 - A deleted rule file is not retracted from existing context. Root-chain
   changes between prompts are handled by runtime rebuild as specified in
   ADR 0037.

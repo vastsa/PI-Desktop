@@ -199,13 +199,21 @@ async fn file_batch_rpc_executes_calls_with_long_provider_tool_call_ids() {
     .unwrap();
     assert_eq!(result["ok"], true, "{result}");
     assert!(result["content"].to_string().contains("before"), "{result}");
-    assert!(request(
-        &state,
-        "tools.fileBatchRegister",
-        json!({"sessionId":session,"batchId":"other","ordinal":0,"toolCallId":"","toolName":"Read","args":args}),
-    )
-    .await
-    .is_err());
+    for (id, message) in [
+        (String::new(), "toolCallId must not be empty"),
+        ("é".repeat(32 * 1024 + 1), "toolCallId exceeds 64 KiB"),
+    ] {
+        let error = request(
+            &state,
+            "tools.fileBatchRegister",
+            json!({"sessionId":session,"batchId":"other","ordinal":0,"toolCallId":id,"toolName":"Read","args":args}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, 1002);
+        assert_eq!(error.data, Some(json!({"errorCode":"INVALID_PARAMS"})));
+        assert_eq!(error.message, message);
+    }
     request(
         &state,
         "tools.fileBatchClose",

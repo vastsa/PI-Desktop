@@ -1066,9 +1066,10 @@ journeys cover successful reads, saves and directory browsing.
      file in that directory.
   5. Edit the root instruction while the session is idle, then submit a
      follow-up task.
-- **Expected**: The initial runtime receives the root chain. Before the file
-  tool executes, the nested instruction is appended after its root source and
-  therefore takes precedence. In one directory, `AGENTS.override.md` wins over
+- **Expected**: The initial runtime receives the root chain and the scope
+  policy. A nested update is delivered in the file tool result. When the model
+  acts on that directory, the policy gives the closest applicable rule
+  precedence and excludes sibling rules. In one directory, `AGENTS.override.md` wins over
   `AGENTS.md`; `CLAUDE.md` and `.claude/CLAUDE.md` are fallback names. The idle
   follow-up uses changed root content rather than reusing the prior runtime.
   Empty, unreadable, oversized, and out-of-root instruction files do not block
@@ -1099,6 +1100,29 @@ journeys cover successful reads, saves and directory browsing.
   `runtime.test.ts`, including restored-history deduplication; the fixture-backed
   sidecar scenario runs through `pnpm test:e2e:hosted-search`. The broader full
   provider/UI journey remains Draft.
+
+## E2E-TOOLS-file-recovery
+
+- **Preconditions:** Built JavaScript packages, Host and Sidecar, a loopback Responses provider,
+  an isolated workspace with conflicting sibling project rules, and Ask mode.
+- **Steps:** Issue parallel writes with a composite ID and a short ID. Resolve
+  the second write first and force a provider retry after both results. Restart
+  the Sidecar and compare replay. Stop a new write while approval is pending,
+  submit a late approval, compact the session, and restart again. Have the
+  provider send three same-path Edit batches with the first containing siblings.
+- **Expected:** The system prompt is stable and defines the scope of the
+  sibling rules. The approved write executes once. The denied and stopped
+  writes preserve the original files. Replay keeps argument bytes, call IDs,
+  and result order. The failure budget stops after the third batch. Empty and
+  oversized IDs report different `INVALID_PARAMS` messages in the Host RPC
+  fixture.
+- **Specs linked:** `03-runtime/02-agent-runtime.md`, `03-runtime/03-tools-and-permissions.md`,
+  `03-runtime/06-host-rpc-protocol.md`, `03-runtime/18-line-anchored-edit-contract.md`.
+- **Acceptance:** C (chat/stream), E (tools and permissions), F (persistence)
+- **Milestone:** M6+
+- **Status:** Automated with `node scripts/e2e-file-recovery.mjs`. For #100,
+  run against each built Sidecar using `--bundle` and save each run's requests,
+  delivery counts, replay order, and terminal statuses with `--report`.
 
 ## E2E-093: Mutating tools serialize and recover from stale edit context
 

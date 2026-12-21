@@ -418,11 +418,52 @@ export function mutationTerminationMessage(
  * key. Reaching the limit marks the whole batch for termination.
  */
 export class MutationRecoveryGuard {
+  private pending?: PendingMutationTermination;
   private counts = new Map<string, number>();
   private graces = new Set<string>();
   private countedBatches = new Map<string, object | symbol>();
   private terminatedBatches = new WeakMap<object, string>();
   private callBatches = new Map<string, object>();
+
+  get pendingTermination(): PendingMutationTermination | undefined {
+    return this.pending;
+  }
+
+  takeTermination(): PendingMutationTermination | undefined {
+    const pending = this.pending;
+    this.pending = undefined;
+    return pending;
+  }
+
+  settleCall(
+    owner: string | undefined,
+    callId: string,
+    toolName: string,
+    mutationPath: string | undefined,
+    params: Record<string, unknown> | undefined,
+    result: { ok: boolean; denied?: boolean; errorCode?: string },
+  ): PendingMutationTermination | undefined {
+    const batch = this.takeCallBatch(owner ?? "parent", callId);
+    const patch = toolName === "Bash" && isPatchCommand(params?.command);
+    const targetKey = patch ? BASH_PATCH_FAILURE_KEY : mutationPath;
+    if (!targetKey) return undefined;
+    const key = `${owner ?? "parent"}\0${targetKey}`;
+    if (result.ok) {
+      this.recordSuccess(key, batch);
+      return undefined;
+    }
+    if (result.denied || (!patch && toolName !== "Edit") ||
+        !this.countFailure(key, result.errorCode, batch)) return undefined;
+    const termination: PendingMutationTermination = {
+      kind: patch ? "patch-command" : "edit",
+      target: typeof params?.path === "string" ? params.path : "the patch command",
+      lastErrorCode: result.errorCode,
+      key,
+    };
+    this.terminateBatch(batch, key);
+    if (owner === undefined) this.pending = termination;
+    return termination;
+  }
 
   /** Records which assistant batch a prepared call belongs to. */
   recordCallBatch(owner: string, toolCallId: string, batch: object): void {
@@ -474,6 +515,7 @@ export class MutationRecoveryGuard {
 
   /** A landed write clears that key's history and any stop armed for it. */
   recordSuccess(succeededKey: string, batch: object | undefined): void {
+    if (this.pending?.key === succeededKey) this.pending = undefined;
     this.counts.delete(succeededKey);
     this.countedBatches.delete(succeededKey);
     for (const key of this.graces) {
@@ -486,6 +528,7 @@ export class MutationRecoveryGuard {
 
   /** Releases one owner's state: parent prompt reset or delegate settlement. */
   clearOwner(owner: string): void {
+    if (owner === "parent") this.pending = undefined;
     const prefix = `${owner}\0`;
     for (const key of this.counts.keys()) {
       if (key.startsWith(prefix)) this.counts.delete(key);
@@ -502,6 +545,7 @@ export class MutationRecoveryGuard {
   }
 
   dispose(): void {
+    this.pending = undefined;
     this.counts.clear();
     this.graces.clear();
     this.countedBatches.clear();
@@ -509,3 +553,10 @@ export class MutationRecoveryGuard {
     this.terminatedBatches = new WeakMap<object, string>();
   }
 }
+
+type PendingMutationTermination = {
+  kind: "edit" | "patch-command";
+  target: string;
+  lastErrorCode?: string;
+  key: string;
+};

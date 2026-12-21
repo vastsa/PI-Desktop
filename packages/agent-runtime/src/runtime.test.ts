@@ -543,179 +543,14 @@ describe("ordered read preparation", () => {
       resolvers.get("a")!({ ok: true, content: "A" });
       await pending;
       const results = requests[1].filter((message) => message.role === "toolResult");
-      expect(results.map((message: any) => message.toolCallId)).toEqual(["a", "b"]);
+      expect(results.map((message) => message.toolCallId)).toEqual(["a", "b"]);
       // Both chains reach the model once, with the batch's results.
-      const delivered = JSON.stringify(results.map((message: any) => message.content));
+      const delivered = JSON.stringify(results.map((message) => message.content));
       expect(delivered.split("rules:a/file.ts")).toHaveLength(2);
       expect(delivered.split("rules:b/file.ts")).toHaveLength(2);
       expect(internal.agent.state.systemPrompt).not.toContain("rules:");
     } finally {
       for (const resolve of resolvers.values()) resolve({ ok: true, content: "cleanup" });
-      await runtime.dispose();
-    }
-  });
-
-  it("keeps the system prompt when a file tool loads new or edited instructions", async () => {
-    const requests: AgentMessage[][] = [];
-    let rootRules = "Old root rules.";
-    const host = {
-      call: vi.fn(async (method: string, args: any) => {
-        if (method === "project.instructions.resolve") {
-          return { entries: [
-            { source: "AGENTS.md", content: rootRules },
-            ...(args.path.startsWith("pkg/") ? [{ source: "pkg/AGENTS.md", content: "Package rules." }] : []),
-          ] };
-        }
-        if (method === "tools.execute") {
-          // The root file is rewritten while the turn is running.
-          rootRules = "New root rules.";
-          return { ok: true, content: "file contents" };
-        }
-        return undefined;
-      }),
-    };
-    const runtime = createRuntime({ host, projectInstructions: { entries: [{ source: "AGENTS.md", content: "Old root rules." }] } });
-    const internal = runtime as any;
-    const replies = [
-      [{ type: "toolCall", id: "pkg-read", name: "Read", arguments: { path: "pkg/a.ts" } }],
-      [{ type: "toolCall", id: "docs-read", name: "Read", arguments: { path: "docs/b.md" } }],
-      [{ type: "text", text: "done" }],
-    ];
-    internal.models = {
-      streamSimple: (_model: unknown, context: { messages: AgentMessage[] }) => {
-        requests.push([...context.messages]);
-        const content = replies[requests.length - 1];
-        const reason = content[0].type === "toolCall" ? "toolUse" : "stop";
-        const message = assistantMessage({ content, stopReason: reason }) as AssistantMessage;
-        const stream = createAssistantMessageEventStream();
-        queueMicrotask(() => {
-          stream.push({ type: "start", partial: message });
-          stream.push({ type: "done", reason, message });
-          stream.end(message);
-        });
-        return stream;
-      },
-    };
-    try {
-      await runtime.prompt("Read the package and the docs.", "user-instructions", "turn-instructions");
-      expect(requests).toHaveLength(3);
-      const systems = requests.map((messages) => messages.filter((message) => message.role === "system"));
-      expect(systems[1]).toEqual(systems[0]);
-      expect(systems[2]).toEqual(systems[0]);
-      const resultText = (messages: AgentMessage[], id: string) => JSON.stringify(
-        messages.find((message: any) => message.role === "toolResult" && message.toolCallId === id),
-      );
-      const pkg = resultText(requests[1], "pkg-read");
-      expect(pkg).toContain("Package rules.");
-      expect(pkg).not.toContain("root rules.");
-      const docs = resultText(requests[2], "docs-read");
-      expect(docs).toContain("New root rules.");
-      expect(docs).not.toContain("Package rules.");
-    } finally {
-      await runtime.dispose();
-    }
-  });
-
-  it("does not redeliver restored project instructions after a runtime rebuild", async () => {
-    const root = { source: "AGENTS.md", content: "Root rules." };
-    const nested = { source: "pkg/AGENTS.md", content: "Package rules." };
-    const createdAt = "2026-12-21T00:00:00.000Z";
-    let persistedResult: unknown;
-    const host = {
-      call: vi.fn(async (method: string, args?: any) => {
-        if (method === "project.instructions.resolve") {
-          return { entries: [root, nested] };
-        }
-        if (method === "tools.execute") {
-          return {
-            ok: true,
-            content: args?.args?.path === "pkg/a.ts" ? "old file" : "new file",
-          };
-        }
-        return undefined;
-      }),
-    };
-    const first = createRuntime({
-      host,
-      projectPath: "/project",
-      projectInstructions: { entries: [root] },
-      onEvent: (envelope) => {
-        const event = (envelope as any).event;
-        if (event?.type === "tool_end" && event.toolCallId === "old-read") {
-          persistedResult = event.result;
-        }
-      },
-    });
-    (first as any).models = {
-      streamSimple: scriptedStream(
-        [[toolCall("old-read", "Read", { path: "pkg/a.ts" })]],
-      ),
-    };
-    try {
-      await first.prompt("Read the package file.");
-      expect(persistedResult).toBeDefined();
-    } finally {
-      await first.dispose();
-    }
-
-    const history = [
-      { id: "user-1", role: "user", content: "Earlier read", createdAt, status: "complete" },
-      { id: "assistant-1", role: "assistant", content: "", createdAt, status: "complete" },
-      {
-        id: "tool-1", role: "tool", content: "old file", createdAt, status: "complete",
-        toolCallId: "old-read", toolName: "Read", toolArgs: { path: "pkg/a.ts" },
-        toolStatus: "success", toolResult: persistedResult,
-      },
-    ];
-    const requests: AgentMessage[][] = [];
-    const runtime = createRuntime({
-      host,
-      history: history as any,
-      projectPath: "/project",
-      projectInstructions: { entries: [root] },
-    });
-    (runtime as any).models = {
-      streamSimple: scriptedStream(
-        [[toolCall("new-read", "Read", { path: "pkg/b.ts" })]],
-        requests,
-      ),
-    };
-    try {
-      await runtime.prompt("Read another package file.");
-      const newResult = requests.at(-1)!
-        .find((message: any) => message.role === "toolResult" && message.toolCallId === "new-read");
-      expect(JSON.stringify(newResult)).toContain("new file");
-      expect(JSON.stringify(newResult)).not.toContain("Package rules.");
-    } finally {
-      await runtime.dispose();
-    }
-  });
-
-  it("leaves instruction updates for the agent's own result and never re-delivers a fallback", async () => {
-    const host = { call: vi.fn(async (method: string, args: any) => {
-      if (method !== "project.instructions.resolve") return { ok: true, content: "read" };
-      if (args.path.startsWith("slow/")) throw new Error("parent host proxy timeout");
-      return { entries: [{ source: "AGENTS.md", content: "Edited root rules." }] };
-    }) };
-    const runtime = createRuntime({
-      host,
-      projectInstructions: { entries: [{ source: "AGENTS.md", content: "Startup root rules." }] },
-    });
-    const internal = runtime as any;
-    try {
-      await runtimeTool(runtime, "Read").execute("inner-read", { path: "src/a.ts" });
-      const inner = await internal.afterToolCall({
-        toolCall: { type: "toolCall", id: "inner-read", name: "Read", arguments: { path: "src/a.ts" } },
-        args: { path: "src/a.ts" },
-        result: { content: [{ type: "text", text: "read" }], details: undefined },
-        isError: false,
-      });
-      expect(JSON.stringify(inner ?? {})).not.toContain("Edited root rules.");
-      expect(internal.projectInstructionUpdates.take()).toContain("Edited root rules.");
-
-      await runtimeTool(runtime, "Read").execute("slow-read", { path: "slow/b.ts" });
-      expect(internal.projectInstructionUpdates.take()).toBeUndefined();
-    } finally {
       await runtime.dispose();
     }
   });
@@ -733,9 +568,6 @@ describe("ordered read preparation", () => {
       await childTools[0].execute("child-read", { path: "child/b.ts" });
       expect(apply).toHaveBeenCalledWith({ entries: [{ source: "AGENTS.md", content: "rules:child/b.ts" }] });
       expect(internal.agent.state.systemPrompt).not.toContain("rules:");
-      const update = internal.projectInstructionUpdates.take();
-      expect(update).toContain("rules:parent/a.ts");
-      expect(update).not.toContain("rules:child/b.ts");
     } finally { await runtime.dispose(); }
   });
 
@@ -788,337 +620,6 @@ function scriptedStream(batches: unknown[][], requests: AgentMessage[][] = []) {
     return stream;
   };
 }
-
-describe("mutation recovery guard is batch-aware", () => {
-  const editArgs = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
-
-  /** Host answering each tool call by id; optional file batches serialize writes. */
-  function mutationHost(byId: Record<string, unknown>, fileBatches = false) {
-    const byPath = new Map<string, Promise<unknown>>();
-    return {
-      call: vi.fn(async (method: string, params?: any) => {
-        if (method === "project.instructions.resolve") return { entries: [] };
-        if (method === "tools.fileBatchCapabilities") return { version: 1, supported: fileBatches };
-        if (method === "tools.fileBatchRegister") return { ticket: `ticket-${params?.toolCallId}` };
-        if (
-          method === "tools.fileBatchSeal" ||
-          method === "tools.fileBatchClose" ||
-          method === "tools.fileBatchAbandon"
-        ) {
-          return { ok: true };
-        }
-        if (method !== "tools.execute") return undefined;
-        const result = byId[params?.toolCallId as string];
-        if (!fileBatches) return result;
-        const path = String(params?.args?.path ?? "");
-        const previous = byPath.get(path) ?? Promise.resolve();
-        const mine = previous.then(() => result);
-        byPath.set(path, mine.catch(() => undefined));
-        return mine;
-      }),
-    };
-  }
-
-  function budgetErrors(events: any[]) {
-    return events.filter(
-      (event) =>
-        (event.type === "message_end" &&
-          event.message?.error?.code === "MUTATION_RETRY_BUDGET_EXHAUSTED") ||
-        (event.type === "error" && event.error?.code === "MUTATION_RETRY_BUDGET_EXHAUSTED"),
-    );
-  }
-
-  function terminatedIds(events: any[]) {
-    return events
-      .filter((event) => event.type === "tool_end" && event.result?.terminate === true)
-      .map((event) => event.toolCallId as string)
-      .sort();
-  }
-
-  it.each([false, true])(
-    "counts one strike and one grace for a whole assistant batch of Edit mismatches (file batches: %s)",
-    async (fileBatches) => {
-      const requests: AgentMessage[][] = [];
-      const events: any[] = [];
-      const stale = {
-        ok: false,
-        isError: true,
-        errorCode: "EDIT_TAG_MISMATCH",
-        content: { error: "stale tag" },
-      };
-      const host = mutationHost(
-        { m1: stale, m2: stale, m3: stale, m4: stale, m5: stale, m6: stale },
-        fileBatches,
-      );
-      const runtime = createRuntime({
-        host,
-        projectPath: "/root",
-        onEvent: (envelope) => { events.push((envelope as any).event); },
-      });
-      (runtime as any).models = {
-        streamSimple: scriptedStream(
-          [
-            [
-              toolCall("m1", "Edit", editArgs),
-              toolCall("m2", "Edit", { ...editArgs, tag: "BBBB" }),
-              toolCall("m3", "Edit", { ...editArgs, ops: "PUT 2.=2:\n+other" }),
-            ],
-            [toolCall("m4", "Edit", editArgs)],
-            [toolCall("m5", "Edit", editArgs)],
-            [toolCall("m6", "Edit", editArgs)],
-          ],
-          requests,
-        ),
-      };
-      try {
-        await runtime.prompt("Fix the typo");
-      } finally {
-        await runtime.dispose();
-      }
-      expect(requests.length).toBe(4);
-      expect(terminatedIds(events)).toEqual(["m6"]);
-      expect(budgetErrors(events).filter((event) => event.type === "message_end")).toHaveLength(1);
-      expect(budgetErrors(events).filter((event) => event.type === "error")).toHaveLength(1);
-      expect((runtime as any).turnHadError).toBe(true);
-    },
-  );
-
-  it.each([false, true])(
-    "terminates every call of the batch that reaches the mutation budget (file batches: %s)",
-    async (fileBatches) => {
-      const requests: AgentMessage[][] = [];
-      const events: any[] = [];
-      const invalid = { ok: false, isError: true, errorCode: "EDIT_RANGE_INVALID", content: {} };
-      const host = mutationHost({ e1: invalid, e2: invalid, e3: invalid, e4: invalid }, fileBatches);
-      const runtime = createRuntime({
-        host,
-        projectPath: "/root",
-        onEvent: (envelope) => { events.push((envelope as any).event); },
-      });
-      (runtime as any).models = {
-        streamSimple: scriptedStream(
-          [
-            [toolCall("e1", "Edit", editArgs)],
-            [toolCall("e2", "Edit", editArgs)],
-            [
-              toolCall("e3", "Edit", editArgs),
-              toolCall("e4", "Edit", { ...editArgs, tag: "FFFF", ops: "PUT 2.=2:\n+x" }),
-            ],
-          ],
-          requests,
-        ),
-      };
-      try {
-        await runtime.prompt("Fix it");
-      } finally {
-        await runtime.dispose();
-      }
-      expect(requests.length).toBe(3);
-      expect(terminatedIds(events)).toEqual(["e3", "e4"]);
-      const row = budgetErrors(events).find((event) => event.type === "message_end");
-      expect(row?.message.error.details).toEqual(
-        expect.objectContaining({ kind: "edit", lastErrorCode: "EDIT_RANGE_INVALID" }),
-      );
-      expect((runtime as any).turnHadError).toBe(true);
-      expect(runtime.getStatus().isRunning).toBe(false);
-    },
-  );
-
-  it("ends the batch when an immediate sibling cannot receive the terminate flag", async () => {
-    const requests: AgentMessage[][] = [];
-    const events: any[] = [];
-    const invalid = { ok: false, isError: true, errorCode: "EDIT_RANGE_INVALID", content: {} };
-    const host = mutationHost({ e1: invalid, e2: invalid, e3: invalid }, true);
-    const runtime = createRuntime({
-      host,
-      projectPath: "/root",
-      onEvent: (envelope) => { events.push((envelope as any).event); },
-    });
-    (runtime as any).models = {
-      streamSimple: scriptedStream(
-        [
-          [toolCall("e1", "Edit", editArgs)],
-          [toolCall("e2", "Edit", editArgs)],
-          [toolCall("invalid-read", "Read", {}), toolCall("e3", "Edit", editArgs)],
-        ],
-        requests,
-      ),
-    };
-    try {
-      await runtime.prompt("Fix it while reading a file.");
-    } finally {
-      await runtime.dispose();
-    }
-    expect(requests.length).toBe(3);
-    expect(terminatedIds(events)).toContain("e3");
-    expect(budgetErrors(events).some((event) => event.type === "error")).toBe(true);
-    expect((runtime as any).turnHadError).toBe(true);
-  });
-
-  it("counts the shell patch bucket once per assistant batch", async () => {
-    const requests: AgentMessage[][] = [];
-    const events: any[] = [];
-    const corrupt = {
-      ok: false,
-      isError: true,
-      errorCode: "TOOL_FAILED",
-      content: { exitCode: 128, stderr: "corrupt patch" },
-    };
-    const host = mutationHost({ p1: corrupt, p2: corrupt, p3: corrupt, p4: corrupt, p5: corrupt });
-    const runtime = createRuntime({
-      host,
-      projectPath: "/root",
-      onEvent: (envelope) => { events.push((envelope as any).event); },
-    });
-    (runtime as any).models = {
-      streamSimple: scriptedStream(
-        [
-          [
-            toolCall("p1", "Bash", { command: "git apply a.patch" }),
-            toolCall("p2", "Bash", { command: "patch -p1 < b.diff" }),
-            toolCall("p3", "Bash", { command: "apply_patch <<'EOF'\n*** Begin Patch\nEOF" }),
-          ],
-          [toolCall("p4", "Bash", { command: "git apply d.patch" })],
-          [toolCall("p5", "Bash", { command: "git apply e.patch" })],
-        ],
-        requests,
-      ),
-    };
-    try {
-      await runtime.prompt("Apply the patch");
-    } finally {
-      await runtime.dispose();
-    }
-    expect(requests.length).toBe(3);
-    expect(terminatedIds(events)).toEqual(["p5"]);
-    const row = budgetErrors(events).find((event) => event.type === "message_end");
-    expect(row?.message.error.details).toEqual(expect.objectContaining({ kind: "patch-command" }));
-    expect((runtime as any).turnHadError).toBe(true);
-  });
-
-  it("clears the pending mutation termination when a same-path write lands", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pi-mutation-batch-"));
-    try {
-      await mkdir(join(root, "src"));
-      await writeFile(join(root, "src", "example.ts"), "original\n");
-      const results = [
-        { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
-        { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
-        { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
-        { ok: true, isError: false, content: { tag: "C3D4" } },
-      ];
-      let call = 0;
-      const host = {
-        call: vi.fn(async (method: string) =>
-          method === "tools.execute" ? results[call++] : undefined),
-      };
-      const events: any[] = [];
-      const runtime = createRuntime({
-        host,
-        projectPath: root,
-        onEvent: (envelope) => { events.push((envelope as any).event); },
-      });
-      const edit = runtimeTool(runtime, "Edit");
-      const args = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
-      try {
-        await edit.execute("edit-1", args);
-        await edit.execute("edit-2", args);
-        const crossing = await edit.execute("edit-3", args);
-        expect(crossing.terminate).toBe(true);
-        const landed = await edit.execute("edit-4", args);
-        expect(landed.terminate).toBeUndefined();
-        expect((runtime as any).pendingMutationTermination).toBeUndefined();
-        await (runtime as any).handleAgentEvent({ type: "agent_end", messages: [] });
-        expect(budgetErrors(events)).toHaveLength(0);
-        expect((runtime as any).turnHadError).toBe(false);
-      } finally {
-        await runtime.dispose();
-      }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  it("keeps the pending termination when a success lands on a different path", async () => {
-    const results = [
-      { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
-      { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
-      { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} },
-      { ok: true, isError: false, content: { tag: "C3D4" } },
-    ];
-    let call = 0;
-    const host = {
-      call: vi.fn(async (method: string) =>
-        method === "tools.execute" ? results[call++] : undefined),
-    };
-    const events: any[] = [];
-    const runtime = createRuntime({
-      host,
-      projectPath: "/root",
-      onEvent: (envelope) => { events.push((envelope as any).event); },
-    });
-    const edit = runtimeTool(runtime, "Edit");
-    const args = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
-    try {
-      await edit.execute("edit-1", args);
-      await edit.execute("edit-2", args);
-      await edit.execute("edit-3", args);
-      await edit.execute("edit-4", { ...args, path: "src/other.ts" });
-      expect((runtime as any).pendingMutationTermination).toBeDefined();
-      await (runtime as any).handleAgentEvent({ type: "agent_end", messages: [] });
-      expect(budgetErrors(events).some((event) => event.type === "error")).toBe(true);
-    } finally {
-      await runtime.dispose();
-    }
-  });
-
-  it("keeps the parent's pending termination when a delegate lands on the same path", async () => {
-    const events: any[] = [];
-    let failing = true;
-    const host = {
-      call: vi.fn(async (method: string) => {
-        if (method !== "tools.execute") return undefined;
-        return failing
-          ? { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} }
-          : { ok: true, isError: false, content: { tag: "C3D4" } };
-      }),
-    };
-    const runtime = createRuntime({
-      host,
-      onEvent: (envelope) => { events.push((envelope as any).event); },
-    });
-    const internal = runtime as unknown as {
-      agent: Agent;
-      scopeDelegateTools: (tools: AgentTool[], definition: SubagentDefinition, owner: string) => AgentTool[];
-      pendingMutationTermination?: unknown;
-      handleAgentEvent: (event: unknown) => Promise<void>;
-    };
-    const edit = internal.agent.state.tools.find((tool) => tool.name === "Edit")!;
-    const definition: SubagentDefinition = {
-      name: "writer",
-      description: "Edits files",
-      prompt: "Edit the file",
-      source: "user",
-      tools: ["Edit"],
-    };
-    const [delegate] = internal.scopeDelegateTools([edit], definition, "writer-run");
-    const args = { path: "src/example.ts", tag: "ABCD", ops: "PUT 1.=1:\n+fresh" };
-    try {
-      await edit.execute("parent-1", args);
-      await edit.execute("parent-2", args);
-      const crossing = await edit.execute("parent-3", args);
-      expect(crossing.terminate).toBe(true);
-      expect(internal.pendingMutationTermination).toBeDefined();
-      failing = false;
-      expect(await delegate.execute("child-1", args)).not.toHaveProperty("terminate", true);
-      expect(internal.pendingMutationTermination).toBeDefined();
-      await internal.handleAgentEvent({ type: "agent_end", messages: [] });
-      expect(budgetErrors(events).some((event) => event.type === "error")).toBe(true);
-    } finally {
-      await runtime.dispose();
-    }
-  });
-});
 
 /** Host whose `tools.execute` responses are held until the test releases them. */
 function gatedHost(fileBatches = false) {
@@ -1971,7 +1472,7 @@ function runtimeMatches(
     thinkingLevel: (runtime as any).thinkingLevel,
     pluginTools: (runtime as any).pluginTools,
     pluginSkills: (runtime as any).pluginSkills,
-    projectInstructions: (runtime as any).projectInstructions,
+    projectInstructions: (runtime as unknown as { projectInstructions?: ProjectInstructions }).projectInstructions,
     customSystemPrompt: (runtime as any).customSystemPrompt,
     projectMemory: (runtime as any).projectMemory,
     projectPath: (runtime as any).projectPath,
@@ -1994,7 +1495,7 @@ function runtimeFirstMismatch(
     thinkingLevel: (runtime as any).thinkingLevel,
     pluginTools: (runtime as any).pluginTools,
     pluginSkills: (runtime as any).pluginSkills,
-    projectInstructions: (runtime as any).projectInstructions,
+    projectInstructions: (runtime as unknown as { projectInstructions?: ProjectInstructions }).projectInstructions,
     customSystemPrompt: (runtime as any).customSystemPrompt,
     projectMemory: (runtime as any).projectMemory,
     projectPath: (runtime as any).projectPath,
@@ -3139,12 +2640,9 @@ describe("DesktopAgentRuntime configuration matching", () => {
         const read = (runtime as any).agent.state.tools.find(
           (tool: any) => tool.name === "Read",
         );
-        const updates = (runtime as any).projectInstructionUpdates;
         await read.execute("tool-in", { path: join(root, "nested", "file.ts") });
-        expect(updates.take()).toContain("Use nested rules.");
 
         await read.execute("tool-out", { path: join(outside, "attached.txt") });
-        expect(updates.take()).toBeUndefined();
         expect((runtime as any).agent.state.systemPrompt).toContain("Use root rules.");
         expect((runtime as any).agent.state.systemPrompt).not.toContain("Use nested rules.");
         expect(host.call.mock.calls.filter(([method]) => method === "project.instructions.resolve"))
@@ -3180,10 +2678,6 @@ describe("DesktopAgentRuntime configuration matching", () => {
     await read.execute("tool-1", { path: "packages/api/handler.ts" });
 
     expect(host.call.mock.calls[0][0]).toBe("project.instructions.resolve");
-    expect((runtime as any).agent.state.systemPrompt).not.toContain("Run API tests.");
-    const update = (runtime as any).projectInstructionUpdates.take();
-    expect(update).toContain("## packages/api/AGENTS.md");
-    expect(update).toContain("Run API tests.");
     await runtime.dispose();
   });
 
@@ -3223,8 +2717,6 @@ describe("DesktopAgentRuntime configuration matching", () => {
     await tool.execute(`tool-${toolName}`, params);
 
     expect(host.call.mock.calls[0][0]).toBe("project.instructions.resolve");
-    expect((runtime as any).agent.state.systemPrompt).not.toContain("Use API rules.");
-    expect((runtime as any).projectInstructionUpdates.take()).toContain("Use API rules.");
     await runtime.dispose();
   });
 
@@ -3252,19 +2744,12 @@ describe("DesktopAgentRuntime configuration matching", () => {
       (tool: any) => tool.name === "Read",
     );
 
-    const updates = (runtime as any).projectInstructionUpdates;
-    const prompt = (runtime as any).agent.state.systemPrompt;
+    const { agent } = runtime as unknown as { agent: Agent };
+    const prompt = agent.state.systemPrompt;
     await read.execute("tool-a", { path: "packages/a/file.ts" });
-    const first = updates.take();
-    expect(first).toContain("Use root rules.");
-    expect(first).toContain("Use A rules.");
 
     await read.execute("tool-b", { path: "packages/b/file.ts" });
-    const second = updates.take();
-    expect(second).toContain("Use B rules.");
-    expect(second).not.toContain("Use A rules.");
-    expect(second).not.toContain("Use root rules.");
-    expect((runtime as any).agent.state.systemPrompt).toBe(prompt);
+    expect(agent.state.systemPrompt).toBe(prompt);
     await runtime.dispose();
   });
 
@@ -3353,13 +2838,9 @@ describe("DesktopAgentRuntime configuration matching", () => {
       (tool: any) => tool.name === "Read",
     );
 
-    const updates = (runtime as any).projectInstructionUpdates;
     await read.execute("tool-a", { path: "packages/a/file.ts" });
-    expect(updates.take()).toContain("Use A rules.");
 
     await read.execute("tool-b", { path: "packages/b/file.ts" });
-    // The fallback is the chain already in the system prompt: nothing new.
-    expect(updates.take()).toBeUndefined();
 
     expect(host.call.mock.calls[2]).toEqual([
       "project.instructions.resolve",
@@ -10661,37 +10142,6 @@ describe("DesktopAgentRuntime inline context compaction", () => {
     await runtime.dispose();
   });
 
-  it("makes delivered project instructions eligible again after compaction", async () => {
-    const rootRules = { source: "AGENTS.md", content: "Use root rules." };
-    const packageRules = { source: "pkg/AGENTS.md", content: "Use package rules." };
-    const host = {
-      call: vi.fn(async (method: string) =>
-        method === "project.instructions.resolve"
-          ? { entries: [rootRules, packageRules] }
-          : undefined),
-    };
-    const runtime = createRuntime({
-      host,
-      history,
-      projectInstructions: { entries: [rootRules] },
-      compactionStrategy: "fresh_window",
-    });
-    vi.spyOn(runtime as any, "contextBudget").mockImplementation(
-      ((messages: unknown) =>
-        JSON.stringify(messages).includes("[context rollover:")
-          ? { ...overBudget(), tokens: 40_000 }
-          : overBudget()) as never,
-    );
-
-    await (runtime as any).loadPathInstructions("Read", { path: "pkg/a.ts" });
-    expect((runtime as any).projectInstructionUpdates.take()).toContain("Use package rules.");
-    await expect((runtime as any).runCompaction("manual", false)).resolves.toBe(true);
-    await (runtime as any).loadPathInstructions("Read", { path: "pkg/a.ts" });
-    expect((runtime as any).projectInstructionUpdates.take()).toContain("Use package rules.");
-
-    await runtime.dispose();
-  });
-
   it("stamps the summary family on its checkpoint too", async () => {
     const host = { call: vi.fn().mockResolvedValue(undefined) };
     const runtime = createRuntime({ host, history });
@@ -10768,7 +10218,6 @@ describe("DesktopAgentRuntime plugin skills (D174)", () => {
     const prompt = (runtime as any).agent.state.systemPrompt;
     expect(prompt).toContain("# Skills");
     expect(prompt).not.toContain("Use tabs.");
-    expect((runtime as any).projectInstructionUpdates.take()).toContain("Use tabs.");
 
     await runtime.dispose();
   });

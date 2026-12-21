@@ -57,13 +57,17 @@ pub struct FileBatches {
 impl FileBatches {
     pub fn register(&mut self, call: BatchCall) -> Result<String, &'static str> {
         self.sweep();
+        if call.tool_call_id.is_empty() {
+            return Err("toolCallId must not be empty");
+        }
+        if call.tool_call_id.len() > MAX_TOOL_CALL_ID_BYTES {
+            return Err("toolCallId exceeds 64 KiB");
+        }
         if !is_file_tool(&call.tool_name)
             || call.ordinal > 100_000
             || [&call.session_id, &call.batch_id]
                 .iter()
                 .any(|s| s.is_empty() || s.len() > 256)
-            || call.tool_call_id.is_empty()
-            || call.tool_call_id.len() > MAX_TOOL_CALL_ID_BYTES
             || call
                 .delegation_id
                 .as_ref()

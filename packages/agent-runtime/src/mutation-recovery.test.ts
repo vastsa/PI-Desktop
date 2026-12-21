@@ -222,4 +222,22 @@ describe("MutationRecoveryGuard", () => {
     guard.clearOwner("parent");
     expect(guard.countFailure("parent\0/tmp/example.ts", "EDIT_PARSE_FAILED", {})).toBe(false);
   });
+
+  it("only clears a parent stop for a successful mutation from the same owner and path", () => {
+    const guard = new MutationRecoveryGuard();
+    const failed = { ok: false, errorCode: "EDIT_PARSE_FAILED" };
+    const args = { path: "example.ts" };
+    for (const call of ["1", "2", "3"]) {
+      guard.settleCall(undefined, call, "Edit", "/tmp/example.ts", args, failed);
+    }
+    expect(guard.pendingTermination).toMatchObject({ target: "example.ts", lastErrorCode: "EDIT_PARSE_FAILED" });
+
+    const success = { ok: true };
+    guard.settleCall("delegate", "4", "Write", "/tmp/example.ts", args, success);
+    guard.settleCall(undefined, "5", "Write", "/tmp/other.ts", { path: "other.ts" }, success);
+    expect(guard.pendingTermination).toBeDefined();
+
+    guard.settleCall(undefined, "6", "Write", "/tmp/example.ts", args, success);
+    expect(guard.takeTermination()).toBeUndefined();
+  });
 });

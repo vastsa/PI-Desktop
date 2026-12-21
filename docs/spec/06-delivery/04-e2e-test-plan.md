@@ -209,6 +209,7 @@ identify the platform validation still needed.
 | C / E / F / Quality / Security — Session Todo checklist | E2E-CHAT-session-todo-checklist |
 | C / E / Security / Quality — Live Voice four-stage interaction | E2E-LIVE-VOICE-four-stage-ui |
 | C / F / Quality — Replayed tool argument bytes survive restart | E2E-PROVIDER-tool-argument-replay-order |
+| C / E / F — Recover file operations across retry, Stop, compaction, and restart | E2E-TOOLS-file-recovery |
 | C / F — Hourly task updates | E2E-SCHEDULED-manual-to-hourly |
 | C / F / Quality — Saved project isolation | E2E-SCHEDULED-manual-workspace-binding |
 | C / F / Quality — Desktop automations | E2E-SCHEDULED-desktop-automation-lifecycle |

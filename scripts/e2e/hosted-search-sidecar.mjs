@@ -32,6 +32,7 @@ export class OfflineSidecar {
     this.host = host;
     this.timeoutMs = timeoutMs;
     this.events = [];
+    this.diagnostics = [];
     this.hostCalls = [];
     this.messages = new Map();
     this.pending = new Map();
@@ -40,6 +41,7 @@ export class OfflineSidecar {
     this.closed = false;
     this.stopping = false;
     this.expectContextValidationError = false;
+    this.expectedErrorCodes = new Set();
     this.allowProviderRetries = false;
     child.on("error", (error) => this.fail(error));
     this.exit = new Promise((resolve) => child.once("close", (code, signal) => {
@@ -111,13 +113,17 @@ export class OfflineSidecar {
       else pending.resolve(frame.result);
       return;
     }
+    if (frame.method === "agent.diagnostic") {
+      this.diagnostics.push(frame.params);
+      return;
+    }
     assert.equal(frame.method, "agent.event", "unexpected sidecar notification");
     const envelope = frame.params;
     this.events.push(envelope);
     const event = envelope.event;
-    const expectedError = (error) => this.expectContextValidationError &&
-      error?.code === "INTERNAL" && error.retriable === false &&
-      error.details?.origin === "local" && error.details?.phase === "context-validation";
+    const expectedError = (error) => this.expectedErrorCodes.has(error?.code) ||
+      (this.expectContextValidationError && error?.code === "INTERNAL" &&
+        error.retriable === false && error.details?.origin === "local" && error.details?.phase === "context-validation");
     if (event.type === "message_end") {
       const message = event.message;
       this.messages.set(message.id, message);
@@ -157,9 +163,8 @@ export class OfflineSidecar {
     throw new Error(`Timeout: ${label}; events=${this.events.slice(-8).map(({ event }) => event.type).join(",")}`);
   }
 
-  async prompt(params, content) {
+  async prompt(params, content, turnId = `${params.sessionId}-turn-${Date.now()}-${++this.sequence}`) {
     const start = this.events.length;
-    const turnId = `${params.sessionId}-turn-${Date.now()}-${++this.sequence}`;
     const userMessageId = `${turnId}-user`;
     // Electron/host normally persist the user row before agent.prompt. The
     // sidecar emits assistant/tool rows, not a duplicate user message_end.

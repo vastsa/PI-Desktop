@@ -86,12 +86,13 @@ function respondSse(res, model, plan, serial) {
     emit("response.output_item.done", { output_index, item: completed });
     output.push(completed);
   }
-  if (plan.tool) {
+  for (const [index, tool] of (plan.tools ?? (plan.tool ? [plan.tool] : [])).entries()) {
     const output_index = output.length;
-    const args = JSON.stringify(plan.tool.args);
+    const args = JSON.stringify(tool.args);
+    const suffix = index === 0 ? serial : `${serial}_${index}`;
     const item = {
-      id: `fc_offline_${serial}`, call_id: `call_offline_${serial}`, type: "function_call",
-      name: plan.tool.name, arguments: "", status: "in_progress",
+      id: tool.itemId ?? `fc_offline_${suffix}`, call_id: tool.callId ?? `call_offline_${suffix}`, type: "function_call",
+      name: tool.name, arguments: "", status: "in_progress",
     };
     const locator = { output_index, item_id: item.id };
     emit("response.output_item.added", { output_index, item });
@@ -113,7 +114,7 @@ function respondSse(res, model, plan, serial) {
   res.end();
 }
 
-export async function startProvider(dir, handler) {
+export async function startProvider(dir, handler, { requireSearch = true } = {}) {
   const requests = [];
   let failure;
   const server = createServer(async (req, res) => {
@@ -131,8 +132,15 @@ export async function startProvider(dir, handler) {
       const body = JSON.parse(raw);
       requests.push(body);
       assert.equal(body.stream, true);
-      assert.ok(body.tools.some((tool) => tool.type === "web_search"), "native search must be enabled on the real request");
+      if (requireSearch) {
+        assert.ok(body.tools.some((tool) => tool.type === "web_search"), "native search must be enabled on the real request");
+      }
       const plan = await handler(body, requests);
+      if (plan.retry) {
+        res.writeHead(503, { "Content-Type": "application/json", "Retry-After": "0" });
+        res.end(JSON.stringify({ error: { message: "Fixture retry", type: "server_error" } }));
+        return;
+      }
       respondSse(res, body.model, plan, requests.length);
     } catch (error) {
       failure ??= error;

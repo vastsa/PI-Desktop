@@ -22,7 +22,8 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 - **Automated coverage:** `transcript-payload.test.ts` proves the live wire
   projection; `scripts/e2e-compaction-restore-tool-pairs.mjs` drives real
   Sidecar restarts and asserts nested/array argument bytes plus multi-tool
-  pairing.
+  pairing. `scripts/e2e-file-recovery.mjs` exercises Responses, including
+  out-of-order completion and source-order replay after restart.
 - **Specs linked:** `03-runtime/02-agent-runtime.md`.
 - **Acceptance:** C (chat/stream), F (persistence)
 - **Milestone:** M6+

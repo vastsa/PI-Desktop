@@ -96,8 +96,9 @@ permission decision or disk operation.
 
 Host resources replace sidecar PathMutex around calls on the supported path;
 the legacy path retains its original locking. Existing permission, Hashline,
-mutation-recovery and model result semantics remain in force. Parent/delegate
-path instructions still mutate only their own prompt. pi submits tool results
+mutation-recovery and model result semantics remain in force. Delegates update
+their own prompt with resolved path instructions. The parent receives scoped
+updates in tool results under its startup system policy. Pi submits tool results
 in source order, irrespective of completion order. The guarantee covers file
 tools and rollback coordinated by one Host process; arbitrary external writers,
 Bash and another Host instance are not participants in this lease protocol.

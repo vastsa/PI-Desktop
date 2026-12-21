@@ -1,7 +1,7 @@
 import { appendLocalFileReferenceContext } from "@pi-desktop/shared";
 import { buildJobTools } from "./background-job-tools.js";
 import {
-  BASH_PATCH_FAILURE_KEY, MutationRecoveryGuard, mutationFailureKey, isPatchCommand,
+  MutationRecoveryGuard, mutationFailureKey,
   mutationTerminationAdvice, mutationTerminationMessage,
 } from "./mutation-recovery.js";
 import { DESKTOP_AGENT_IDENTITY } from "./agent-identity.js";
@@ -147,6 +147,7 @@ import type { RuntimeHost } from "./host-client.js";
 import { classifyAgentError } from "./agent-errors.js";
 import {
   captureAssistantProviderReplay,
+  orderRestoredToolRows,
   restoreAssistantProviderReplay,
   providerReplayForBubble,
   providerReplayToolCallSignatures,
@@ -275,8 +276,9 @@ import {
 } from "./reasoning-replay.js";
 import { genericModelConfig, visionFromModelConfig } from "./model-capabilities.js";
 import type { ProjectInstructions } from "./project-instructions.js";
-import { projectInstructionsPrompt } from "./project-instructions-prompt.js";
+import { PROJECT_INSTRUCTION_UPDATE_POLICY, projectInstructionsPrompt } from "./project-instructions-prompt.js";
 import {
+  PATH_INSTRUCTION_RESOLUTION_TIMEOUT_MS,
   PROJECT_INSTRUCTION_DELIVERY,
   ProjectInstructionUpdates,
   projectInstructionsFromStructuredContent,
@@ -819,7 +821,8 @@ function emptyFileOps(): CompactionPreparation["fileOps"] {
   return { read: new Set(), written: new Set(), edited: new Set() };
 }
 /** Path-scoped rules are best-effort and must not stall a file tool turn. */
-export const PATH_INSTRUCTION_RESOLUTION_TIMEOUT_MS = 2_000;
+export { PATH_INSTRUCTION_RESOLUTION_TIMEOUT_MS };
+
 const PATH_SCOPED_INSTRUCTION_TOOLS = new Set([
   "Read",
   "Write",
@@ -892,17 +895,6 @@ type ToolCatalogEntry = {
   name: string;
   description: string;
 };
-
-type PathInstructionResolution = {
-  instructions?: ProjectInstructions;
-  fallback: boolean;
-};
-
-function pathInstructionScope(path: string): string {
-  const normalized = path.replaceAll("\\", "/");
-  const slash = normalized.lastIndexOf("/");
-  return slash >= 0 ? normalized.slice(0, slash) || "/" : ".";
-}
 
 /**
  * Appended for one automatic re-run after a turn that produced nothing the
@@ -2005,11 +1997,6 @@ export class DesktopAgentRuntime {
   private builtinTools = new WeakSet<AgentTool>();
   private instructionExecution = new AsyncLocalStorage<(instructions: ProjectInstructions | undefined) => void>();
   private projectMemory?: string;
-  /** Per-prompt claims prevent repeated path-resolution RPCs for one directory. */
-  private pathInstructionClaims = new Map<
-    string,
-    Promise<PathInstructionResolution>
-  >();
   /* Timing anchors (D137). `requestStartedAt` marks the moment the agent is
    * free to issue the next provider request — turn start, or the last tool
    * result coming back — so `providerWaitMs` below is the model's own latency
@@ -2105,14 +2092,6 @@ export class DesktopAgentRuntime {
   private mutationRecovery = new MutationRecoveryGuard();
   /** Tool-call ownership keeps concurrent delegates' mutation budgets apart. */
   private mutationOwners = new Map<string, string>();
-  /** Why the recovery guard ended the turn, pending its visible error row. */
-  private pendingMutationTermination?: {
-    kind: "edit" | "patch-command";
-    target: string;
-    lastErrorCode?: string;
-    /** Failure key whose budget was exhausted; a landed write on it cancels this. */
-    key?: string;
-  };
   private terminatingToolCalls = new Set<string>();
   private delegateMutationTerminations = new Map<string, { code: string; message: string }>();
   private fullEntries: MessageEntry[];
@@ -2494,7 +2473,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // An immediate or already-finalized sibling cannot receive a late
         // terminate flag; stop at the turn boundary instead of asking the
         // provider again after the mutation budget was exhausted.
-        if (this.pendingMutationTermination) return { action: "end" };
+        if (this.mutationRecovery.pendingTermination) return { action: "end" };
         if (message.stopReason === "error" || message.stopReason === "aborted") return;
         // A paused run's turn has used its wrap-up requests (ADR mode-definitions).
         if (this.modeState.closeoutExhausted()) return { action: "end" };
@@ -2670,6 +2649,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         ...(this.customSystemPrompt?.append ? [this.customSystemPrompt.append] : []),
         ...(optionalToolsPrompt ? [optionalToolsPrompt] : []),
         ...(projectPrompt ? [projectPrompt] : []),
+        ...(this.projectPath && !this.remoteWorkspace ? [PROJECT_INSTRUCTION_UPDATE_POLICY] : []),
         ...(memoryPrompt ? [memoryPrompt] : []),
         ...(this.scratchDir ? [
           `Your scratch directory for this session is \`${formatScratchDirForShell(this.commandShell, this.scratchDir)}\` (in Bash: ${shellScratchVariable(this.commandShell)}).`,
@@ -3289,7 +3269,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     let carrierToolSignatures = new Map<string, string>();
     let compactedCarrier: AssistantMessage | undefined;
     let previousRowId: string | undefined;
-    for (const m of orderSystemRows(history)) {
+    for (const m of orderRestoredToolRows(orderSystemRows(history), compactionThroughMessageId)) {
       // A carrier before this boundary is removed by context compaction. Tool
       // rows after it must reconstruct their calls on a surviving carrier.
       if (compactionThroughMessageId && previousRowId === compactionThroughMessageId) {
@@ -3963,87 +3943,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (fileLineRead && (result.denied || result.errorCode === "PERMISSION_DENIED")) {
           fileLineRead.blocked = true;
         }
-        const failedToolExecution = !result.ok && result.denied !== true;
-        const failedEditPath =
-          toolName === "Edit" &&
-          failedToolExecution &&
-          typeof recordParams?.path === "string"
-            ? recordParams.path
-            : undefined;
-        const failedPatchCommand =
-          toolName === "Bash" &&
-          failedToolExecution &&
-          isPatchCommand(recordParams?.command);
         const mutationOwner = this.mutationOwners.get(toolCallId);
-        const mutationBatch = this.mutationRecovery.takeCallBatch(
-          mutationOwner ?? "parent",
-          toolCallId,
+        const termination = this.mutationRecovery.settleCall(
+          mutationOwner, toolCallId, toolName, mutationPath, recordParams, result,
         );
-        const targetKey = failedEditPath
-          ? mutationPath
-          : failedPatchCommand
-            ? BASH_PATCH_FAILURE_KEY
-            : undefined;
-        const failureKey = targetKey
-          ? `${mutationOwner ?? "parent"}\0${targetKey}`
-          : undefined;
-        const mutationFailureKind = failedEditPath
-          ? "edit"
-          : failedPatchCommand
-            ? "patch-command"
-            : undefined;
-        // One assistant message is one blind attempt: the guard spends at most
-        // one strike and one grace per failure key for the whole batch.
-        const terminateAfterMutationFailure =
-          failureKey !== undefined &&
-          this.mutationRecovery.countFailure(
-            failureKey,
-            typeof result.errorCode === "string" ? result.errorCode : undefined,
-            mutationBatch,
-          );
-        // The guard counts consecutive failures. A write that landed is
-        // progress, so it clears that path's history and any stop armed for it.
-        if (!failureKey && result.ok) {
-          const succeededTarget =
-            PATH_MUTATING_TOOLS.has(toolName) && typeof recordParams?.path === "string"
-              ? mutationPath
-              : toolName === "Bash" && isPatchCommand(recordParams?.command)
-                ? BASH_PATCH_FAILURE_KEY
-                : undefined;
-          const succeededKey = succeededTarget
-            ? `${mutationOwner ?? "parent"}\0${succeededTarget}`
-            : undefined;
-          if (succeededKey !== undefined) {
-            this.mutationRecovery.recordSuccess(succeededKey, mutationBatch);
-            if (this.pendingMutationTermination?.key === succeededKey) {
-              this.pendingMutationTermination = undefined;
-            }
-          }
-        }
-        if (terminateAfterMutationFailure && failureKey !== undefined) {
+        if (termination) {
           this.terminatingToolCalls.add(toolCallId);
-          // Every result of this batch must carry terminate for pi to stop.
-          this.mutationRecovery.terminateBatch(mutationBatch, failureKey);
-          // The loop stops after this batch, so nothing downstream would
-          // explain why. Hold the reason for agent_end to turn into a visible
-          // row instead of a turn that just ends.
-          if (!mutationOwner) {
-            this.pendingMutationTermination = {
-              kind: mutationFailureKind ?? "edit",
-              target: failedEditPath ?? "the patch command",
-              ...(typeof result.errorCode === "string"
-                ? { lastErrorCode: result.errorCode }
-                : {}),
-              key: failureKey,
-            };
-          } else {
-            const kind = mutationFailureKind ?? "edit";
+          if (mutationOwner !== undefined) {
             this.delegateMutationTerminations.set(toolCallId, {
               code: "MUTATION_RETRY_BUDGET_EXHAUSTED",
               message: mutationTerminationMessage(
-                kind,
-                failedEditPath ?? "the patch command",
-                result.errorCode,
+                termination.kind, termination.target, termination.lastErrorCode,
               ),
             });
           }
@@ -4151,7 +4061,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         return {
           content: [{ type: "text", text }, ...imageBlocks],
           details,
-          ...(terminateAfterMutationFailure ? { terminate: true } : {}),
+          ...(termination ? { terminate: true } : {}),
           isError: result.isError === true || result.ok === false,
         };
       };
@@ -6837,34 +6747,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       : "";
     if (!path) return undefined;
 
-    const key = `${this.projectPath ?? ""}\u0000${pathInstructionScope(path)}`;
-    let resolution = this.pathInstructionClaims.get(key);
-    if (!resolution) {
-      resolution = this.host
-        .call<ProjectInstructions | undefined>(
-          "project.instructions.resolve",
-          {
-            sessionId: this.sessionId,
-            path,
-            ...(this.projectPath ? { projectPath: this.projectPath } : {}),
-          },
-          PATH_INSTRUCTION_RESOLUTION_TIMEOUT_MS,
-        )
-        .then((instructions) => ({ instructions, fallback: false }))
-        .catch(() => ({
-          // Path-scoped rules are best-effort. Do not carry a sibling path's
-          // rules into this tool call when the resolver or host is unavailable.
-          instructions: undefined,
-          fallback: true,
-        }));
-      this.pathInstructionClaims.set(key, resolution);
-    }
-    const resolved = await resolution;
-    // A delegate replaces its own prompt. The parent keeps the prompt it
-    // started with and queues only entries the model has not received.
-    const instructions = resolved.fallback ? this.projectInstructions : resolved.instructions;
-    if (apply) apply(instructions);
-    else if (!resolved.fallback) this.projectInstructionUpdates.resolved(path, instructions);
+    await this.projectInstructionUpdates.resolvePath(path, () =>
+      this.host.call<ProjectInstructions | undefined>(
+        "project.instructions.resolve",
+        { sessionId: this.sessionId, path, ...(this.projectPath ? { projectPath: this.projectPath } : {}) },
+        PATH_INSTRUCTION_RESOLUTION_TIMEOUT_MS,
+      ), this.projectInstructions, apply);
   }
 
   /**
@@ -7114,7 +7002,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.providerRetryAbort?.abort();
     this.providerRetryAbort = undefined;
     this.clearMutationRecovery("parent");
-    this.pendingMutationTermination = undefined;
     this.turnHadError = false;
   }
 
@@ -9355,9 +9242,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * affordance (spec 18-line-anchored-edit-contract §9.3).
    */
   private reportMutationTermination(): void {
-    const termination = this.pendingMutationTermination;
+    const termination = this.mutationRecovery.takeTermination();
     if (!termination) return;
-    this.pendingMutationTermination = undefined;
     const recovery = mutationTerminationAdvice(
       termination.kind,
       termination.lastErrorCode,
@@ -9503,8 +9389,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.resetDeferredToolsForPrompt();
     // Claims are message-scoped: a later prompt must observe edited or newly
     // created instruction files instead of reusing a previous chain.
-    this.pathInstructionClaims.clear();
-    this.projectInstructionUpdates.clearPending();
+    this.projectInstructionUpdates.beginPrompt();
     this.turnId = durableTurnId;
     this.acceptingSteering = true;
     this.pendingUserMessageId = undefined;
@@ -9697,8 +9582,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.turnSubagentUsage = undefined;
     // Capabilities and path-scoped instruction claims belong to one prompt.
     this.subagentOverrideProviders = {};
-    this.pathInstructionClaims.clear();
-    this.projectInstructionUpdates.clearPending();
+    this.projectInstructionUpdates.beginPrompt();
     this.pendingUserMessageId = userMessageId;
     this.resetRunRecoveryState();
     this.autonomousExecution = false;
@@ -10103,12 +9987,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.resolvePendingAskTools();
     this.abortRunningDelegations();
     this.delegationWaitTargets = undefined;
-    this.pathInstructionClaims.clear();
+    this.projectInstructionUpdates.beginPrompt();
     this.failedHostToolCalls.clear();
     this.mutationRecovery.dispose();
     this.mutationOwners.clear();
     this.delegateMutationTerminations.clear();
-    this.pendingMutationTermination = undefined;
     this.terminatingToolCalls.clear();
     this.delegateToolCalls.clear();
     this.appendedDelegationRowIds.clear();

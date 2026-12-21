@@ -6,6 +6,7 @@ import type { CommandShellOption, UiMessage } from "@pi-desktop/shared";
 import {
   MAX_PROVIDER_REPLAY_BYTES,
   captureAssistantProviderReplay,
+  orderRestoredToolRows,
   providerReplayForBubble,
   providerReplayToolCallSignatures,
   restoreAssistantProviderReplay,
@@ -57,9 +58,25 @@ describe("assistant provider replay", () => {
       { type: "toolCall", id: "call-1", name: "Read", arguments: {}, thoughtSignature: "fc-1" },
       { type: "toolCall", id: "call-2", name: "Read", arguments: {} },
     ]);
-    expect(replay).toEqual({ version: 1, blocks: [], toolCalls: [{ id: "call-1", signature: "fc-1" }] });
+    expect(replay).toEqual({
+      version: 1, blocks: [], toolCalls: [{ id: "call-1", signature: "fc-1" }],
+      toolCallOrder: ["call-1", "call-2"],
+    });
     expect([...providerReplayToolCallSignatures(replay)]).toEqual([["call-1", "fc-1"]]);
     expect(providerReplayToolCallSignatures({ version: 2, toolCalls: [{ id: "a", signature: "b" }] }).size).toBe(0);
+  });
+
+  it("preserves the set of rows on each side of a checkpoint when ordering restored tools", () => {
+    const createdAt = "2026-12-21T00:00:00.000Z";
+    const assistant: UiMessage = {
+      id: "assistant", role: "assistant", content: "", createdAt,
+      providerReplay: { version: 1, blocks: [], toolCallOrder: ["one", "two", "three"] },
+    };
+    const tool = (id: string): UiMessage => ({ id, role: "tool", content: "", createdAt, toolCallId: id });
+    const rows = [assistant, tool("three"), tool("two"), tool("one")];
+    expect(orderRestoredToolRows([...rows]).map(({ id }) => id)).toEqual(["assistant", "one", "two", "three"]);
+    expect(orderRestoredToolRows([...rows], "two").map(({ id }) => id)).toEqual(["assistant", "three", "two", "one"]);
+    expect(rows.map(({ id }) => id)).toEqual(["assistant", "three", "two", "one"]);
   });
 
   it("drops the replay data of a row above the size ceiling", () => {

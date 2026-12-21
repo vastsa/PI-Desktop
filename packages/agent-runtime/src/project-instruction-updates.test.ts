@@ -58,7 +58,7 @@ describe("ProjectInstructionUpdates", () => {
     expect(updates.take()).toContain("a rules");
     updates.reset();
     updates.resolved("a/x.ts", chain(["a/AGENTS.md", "a rules"]));
-    updates.clearPending();
+    updates.beginPrompt();
     expect(updates.take()).toBeUndefined();
     updates.resolved("a/x.ts", chain(["a/AGENTS.md", "a rules"]));
     expect(updates.take()).toContain("a rules");
@@ -91,6 +91,13 @@ describe("ProjectInstructionUpdates", () => {
     const changed = updates.take()!;
     expect(changed).toContain("Rule A");
     expect(changed).not.toContain("Rule B");
+
+    const startup = { entries: [{ ...nested, content: "Rule A" }] };
+    const restored = new ProjectInstructionUpdates(startup, history);
+    restored.resolved("pkg/b.ts", startup);
+    expect(restored.take()).toContain("## pkg/AGENTS.md\n\nRule A");
+    restored.resolved("pkg/b.ts", startup);
+    expect(restored.take()).toBeUndefined();
   });
 
   it("ignores instruction-shaped text that has no runtime delivery provenance", () => {

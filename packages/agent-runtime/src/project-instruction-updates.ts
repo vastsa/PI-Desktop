@@ -11,6 +11,11 @@ export const PROJECT_INSTRUCTION_DELIVERY: unique symbol = Symbol(
 );
 
 const STRUCTURED_KEY = "__piDesktopProjectInstructions";
+export const PATH_INSTRUCTION_RESOLUTION_TIMEOUT_MS = 2_000;
+
+type InstructionResolution =
+  | { instructions: ProjectInstructions | undefined }
+  | undefined;
 
 type DeliveredMessage = AgentMessage & {
   [PROJECT_INSTRUCTION_DELIVERY]?: readonly ProjectInstruction[];
@@ -58,8 +63,7 @@ export class ProjectInstructionUpdates {
   /** Instruction source -> the content the model has already received. */
   private known = new Map<string, string>();
   private pending: Array<{ path: string; chain: ProjectInstructions }> = [];
-  /** Latest runtime-owned delivery per source retained in restored context. */
-  private delivered = new Map<string, string>();
+  private claims = new Map<string, Promise<InstructionResolution>>();
 
   constructor(base?: ProjectInstructions, messages?: readonly AgentMessage[]) {
     this.reset(base, messages);
@@ -71,10 +75,9 @@ export class ProjectInstructionUpdates {
    */
   reset(base?: ProjectInstructions, messages?: readonly AgentMessage[]): void {
     this.known = new Map((base?.entries ?? []).map((entry) => [entry.source, entry.content]));
-    this.delivered = new Map();
     for (const message of messages ?? []) {
       for (const entry of (message as DeliveredMessage)[PROJECT_INSTRUCTION_DELIVERY] ?? []) {
-        this.delivered.set(entry.source, entry.content);
+        this.known.set(entry.source, entry.content);
       }
     }
   }
@@ -82,6 +85,26 @@ export class ProjectInstructionUpdates {
   /** Record the chain resolved for a file tool before the tool runs. */
   resolved(path: string, chain: ProjectInstructions | undefined): void {
     if (chain?.entries.length) this.pending.push({ path, chain });
+  }
+
+  async resolvePath(
+    path: string,
+    resolve: () => Promise<ProjectInstructions | undefined>,
+    base?: ProjectInstructions,
+    applyToDelegate?: (instructions: ProjectInstructions | undefined) => void,
+  ): Promise<void> {
+    const normalized = path.replaceAll("\\", "/");
+    const slash = normalized.lastIndexOf("/");
+    const directory = slash >= 0 ? normalized.slice(0, slash) || "/" : ".";
+    let claim = this.claims.get(directory);
+    if (!claim) {
+      claim = resolve().then((instructions) => ({ instructions }), () => undefined);
+      this.claims.set(directory, claim);
+    }
+    const resolved = await claim;
+    if (this.claims.get(directory) !== claim) return;
+    if (applyToDelegate) applyToDelegate(resolved ? resolved.instructions : base);
+    else if (resolved) this.resolved(path, resolved.instructions);
   }
 
   /**
@@ -129,12 +152,9 @@ export class ProjectInstructionUpdates {
     const paths: string[] = [];
     const fresh: ProjectInstruction[] = [];
     for (const { path, chain } of pending) {
-      const entries = chain.entries.filter((entry) =>
-        this.known.get(entry.source) !== entry.content &&
-        this.delivered.get(entry.source) !== entry.content);
+      const entries = chain.entries.filter((entry) => this.known.get(entry.source) !== entry.content);
       for (const entry of entries) {
         this.known.set(entry.source, entry.content);
-        this.delivered.set(entry.source, entry.content);
       }
       if (entries.length) paths.push(path);
       fresh.push(...entries);
@@ -146,7 +166,8 @@ export class ProjectInstructionUpdates {
   }
 
   /** Chains that no tool result carried are dropped with their prompt. */
-  clearPending(): void {
+  beginPrompt(): void {
+    this.claims.clear();
     this.pending = [];
   }
 }
@@ -159,7 +180,7 @@ export function projectInstructionUpdatePrompt(
   const accessed = [...new Set(paths)].map((path) => `\`${path}\``).join(", ");
   return [
     "<project-instructions>",
-    `PI-Desktop loaded these project instructions while accessing ${accessed}. They apply to files in each source's directory and below. An entry here replaces any earlier version from the same source file, and entries closer to the file take precedence.`,
+    `PI-Desktop loaded these project instructions while accessing ${accessed}. Apply them according to the project instruction scope and precedence in the system prompt.`,
     "",
     ...entries.flatMap((entry) => [`## ${entry.source}`, "", entry.content.trimEnd(), ""]),
     "</project-instructions>",
