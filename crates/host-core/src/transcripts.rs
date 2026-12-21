@@ -241,6 +241,10 @@ impl<R: std::io::BufRead> std::io::Read for SingleLineReader<'_, R> {
             self.done = true;
             return Ok(0);
         }
+        // serde_json's reader may request one byte at a time. Inspect only
+        // the bytes this call can consume, rather than rescanning the whole
+        // remaining buffer for every byte of a large message.
+        let buf = &buf[..buf.len().min(out.len())];
         let (take, hit_nl) = match buf.iter().position(|&b| b == b'\n') {
             Some(pos) => (pos, true),
             None => (buf.len(), false),
@@ -2778,5 +2782,42 @@ mod tests {
             stored.message.created_at, second.message.created_at,
             "a checkpoint decided earlier must not land on top of a later one"
         );
+    }
+}
+
+#[cfg(test)]
+mod single_line_reader_tests {
+    use super::SingleLineReader;
+    use std::io::{BufReader, Cursor, Read};
+
+    #[test]
+    fn short_reads_stop_at_the_first_newline_and_preserve_the_next_record() {
+        for capacity in [1, 2, 7, 8192] {
+            let first = "x".repeat(32_769);
+            let input = format!("{first}\nnext\n");
+            let mut reader = BufReader::with_capacity(capacity, Cursor::new(input));
+            let mut actual = Vec::new();
+            let mut line = SingleLineReader {
+                inner: &mut reader,
+                done: false,
+            };
+            let mut byte = [0];
+            while line.read(&mut byte).unwrap() != 0 {
+                actual.push(byte[0]);
+            }
+            assert_eq!(actual, first.as_bytes());
+            let mut rest = String::new();
+            reader.read_to_string(&mut rest).unwrap();
+            assert_eq!(rest, "next\n");
+        }
+        let mut reader = Cursor::new(b"\nnext");
+        let mut line = SingleLineReader {
+            inner: &mut reader,
+            done: false,
+        };
+        assert_eq!(line.read(&mut [0; 64]).unwrap(), 0);
+        let mut rest = String::new();
+        reader.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "next");
     }
 }
