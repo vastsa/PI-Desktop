@@ -227,6 +227,8 @@ identify the platform validation still needed.
 | B / C / F / M6+ — Saved endpoint capacity, compaction and upgrade | [E2E-PROVIDER-saved-endpoint-context-window](e2e/providers-and-models.md#e2e-provider-saved-endpoint-context-window-saved-route-capacity-and-upgrade) |
 | B / F / Quality — Selected model order | E2E-MODEL-selected-order-persists |
 | E / F / Quality — MCP server timeout override | E2E-261 |
+| E / G / Quality — MCP active-server cap | E2E-MCP-active-cap |
+| E / G / Security / Quality — MCP HTTP session recovery | E2E-MCP-HTTP-session-expiry, E2E-MCP-HTTP-legacy-SSE |
 | A — App startup | E2E-001, E2E-002, E2E-003, E2E-004, E2E-067, E2E-076, E2E-079, E2E-092, E2E-097, E2E-143, E2E-150, E2E-168, E2E-204 |
 | A / C / F / Quality — Tray session navigation | E2E-TRAY-bounded-session-navigation |
 | A / B / C / D / E / F — Pie Code offline workbench | E2E-PIE-CODE-offline-workbench |

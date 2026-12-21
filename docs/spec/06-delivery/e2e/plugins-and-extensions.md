@@ -3640,6 +3640,59 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Status**: Covered by the existing HTTP client integration fixture and a
   focused component-render validation; no live IDA process required.
 
+## E2E-MCP-active-cap — Servers beyond the active cap explain why they were skipped
+
+- **Preconditions**: A workspace with 17 enabled user MCP servers, plus a
+  selected project that reuses a global server id. No provider or live MCP
+  service is needed.
+- **Steps**: Assemble the workspace session and inspect `mcp.list` and the real
+  Settings MCP page. Remove one admitted server, assemble again, then query a
+  different open workspace while the Settings page still views the selected
+  project.
+- **Expected**: Only the first 16 servers contribute tools. The seventeenth
+  status reports `skippedOverCap: true` and the Settings row shows the neutral
+  project-admission warning instead of a failure. A shadowed global duplicate
+  inherits neither the project status nor its warning. Removing an admitted
+  server readmits the skipped server, removes the warning, and restores its
+  tools. Composer and calls to remembered tool names respect the same cap.
+  Status follows the queried project. A test or OAuth result for a different
+  project or a shadowed global record cannot update the visible project row.
+- **Specs**: `07-plugins/01-plugin-system.md` §12.2;
+  `03-runtime/01-ipc-protocol.md` §12a.
+- **Acceptance**: E — Tools and permissions; G — Plugin lifecycle.
+- **Milestone**: Maintenance.
+- **Status**: Automated by `user-mcp.test.mjs` and
+  `mcp-over-cap-badge-user-path.test.mjs`.
+
+## E2E-MCP-HTTP-session-expiry — An expired HTTP session recovers without Test connection
+
+- **Preconditions**: An isolated real host-core registry and a loopback
+  Streamable HTTP server with a controlled session registry. No provider,
+  running Desktop, or user's MCP configuration is used.
+- **Steps**:
+  1. Save the HTTP server through `mcp.upsert`, read `mcp.active`, assemble its
+     tools with the production user MCP runtime, and call the discovered tool.
+  2. Expire the server-side session while the endpoint stays available; call
+     the tool, observe its failure and session repair, then make a separate
+     explicit call without searching or testing the connection.
+  3. Repeat with a failing replacement handshake, then execute an echo but
+     replace its HTTP response with a generic `404`. Disable the server through
+     the real registry and try once more.
+  4. In focused integration coverage, verify concurrent failures, cancellation,
+     close, configuration and scope changes, settings probes, background
+     recovery after a caller timeout, removed tools, and the original deadline.
+- **Expected**: One fresh initialization without the stale id, a refreshed tool
+  catalog and ready status. The failed invocation keeps its failure and is
+  never resent, including a generic post-execution `404`. Separate explicit
+  calls reuse the repaired session, concurrent failures share one recovery, and
+  disabled, resized, closed, or switched-project sessions cannot dispatch.
+- **Specs**: `07-plugins/01-plugin-system.md` §12.2; ADR 0038; ADR 0056.
+- **Acceptance**: E — Tools and permissions; G — Plugin lifecycle.
+- **Milestone**: Maintenance.
+- **Status**: Automated by `pnpm test:e2e:mcp-session-expiry` using real
+  registry RPC, the production runtime/client, and loopback HTTP. Boundary
+  coverage is in `mcp-http-session-expiry.test.mjs` and `user-mcp.test.mjs`.
+
 ## E2E-MCP-HTTP-SSE-held-open — A streamable HTTP reply lands before the server ends the stream (issue #1188)
 
 - **Preconditions**: A local mock Streamable HTTP server writes its JSON-RPC
@@ -3667,15 +3720,20 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   transport: `GET /mcp` opens an event stream and announces
   `/messages?session=…`; `POST /mcp` answers `405` (repeat with `404` and
   `400`). No provider credentials needed.
-- **Steps**: Configure the server with the `http` transport and an
-  `authorization` header; connect, discover the tools, and call one. Close the
-  client. Repeat with an endpoint on another origin, with `401` from the POST,
-  and with a server that rejects both POST and GET.
+- **Steps**: Configure the server with the `http` transport, an `authorization`
+  header, and an `mcp-protocol-version` override; connect, discover the tools,
+  and call one. Close the client. Close another client after the fallback GET
+  opens but before its `endpoint` event arrives. Repeat with an endpoint on
+  another origin, with `401` from the POST, and with a server that rejects both
+  POST and GET.
 - **Expected**: Handshake, discovery, and the call succeed over the event
   stream, every message goes to the announced endpoint with the configured
-  header, and closing the client ends the stream. A cross-origin endpoint is
-  refused before any message is posted, `401` does not fall back, and a server
-  speaking neither transport reports the original `HTTP_ERROR` status.
+  header, and the configured protocol version applies only to that origin.
+  Closing the client ends the stream; a late endpoint event after close never
+  revives it or receives an initialize POST. A cross-origin endpoint is refused
+  before any message is posted, cross-origin redirects neither forward custom
+  headers nor override the built-in protocol version, `401` does not fall back,
+  and a server speaking neither transport reports the original `HTTP_ERROR`.
 - **Specs**: 07-plugins/01-plugin-system §12.2; ADR 0038.
 - **Acceptance**: HTTP transport integration and the main-process MCP handshake.
 - **Milestone**: Maintenance.
