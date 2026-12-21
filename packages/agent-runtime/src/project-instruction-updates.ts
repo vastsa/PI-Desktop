@@ -91,7 +91,7 @@ export class ProjectInstructionUpdates {
    */
   deliver(context: AfterToolCallContext, result: AfterToolCallResult | undefined): AfterToolCallResult | undefined {
     const update = this.takeUpdate();
-    const existing = result?.structuredContent ?? context.result.structuredContent;
+    const existing = result?.structuredContent ?? context.result?.structuredContent;
     const existingRecord = isJsonObject(existing) ? existing : undefined;
     const mustSanitize = existingRecord !== undefined && Object.hasOwn(existingRecord, STRUCTURED_KEY);
     if (!update.text && !mustSanitize) return result;
@@ -108,7 +108,7 @@ export class ProjectInstructionUpdates {
     return {
       ...result,
       ...(update.text
-        ? { content: [...(result?.content ?? context.result.content), { type: "text", text: update.text }] }
+        ? { content: [...(result?.content ?? context.result?.content ?? []), { type: "text", text: update.text }] }
         : {}),
       structuredContent,
     };
