@@ -262,6 +262,15 @@ pub(crate) fn check_artifact_directory(
     open_pinned(&directory.join(".anchor"), create_from).map(drop)
 }
 
+/// Whether `path` currently names one ordinary, single-link file. This
+/// classifies links before artifact capture so their rejection is treated as
+/// intentional cleanup rather than a transient capture failure.
+pub(crate) fn artifact_entry_single_link(path: &Path) -> io::Result<bool> {
+    let target = open_pinned(path, None)?;
+    let file = target.parent.open_read(target.name)?;
+    platform::is_single_link(&file)
+}
+
 pub(crate) fn open_artifact_file(path: &Path) -> io::Result<fs::File> {
     let target = open_pinned(path, None)?;
     let file = target.parent.open_read(target.name)?;

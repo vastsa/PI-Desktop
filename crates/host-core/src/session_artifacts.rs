@@ -6,7 +6,8 @@ use crate::workspace::simple_canonicalize;
 use anyhow::{ensure, Result};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
+use std::sync::{Arc, LazyLock};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -18,6 +19,65 @@ mod tests;
 
 const MAX_FILES: usize = 256;
 const MAX_ENTRIES: usize = 2048;
+const MAX_DEPTH: usize = 12;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct ActiveExecutionKey {
+    session: String,
+    turn: String,
+    execution: String,
+}
+
+static ACTIVE_EXECUTIONS: LazyLock<StdMutex<HashSet<ActiveExecutionKey>>> =
+    LazyLock::new(|| StdMutex::new(HashSet::new()));
+
+struct ActiveExecution(ActiveExecutionKey);
+
+impl ActiveExecution {
+    fn acquire(session: &str, turn: &str, execution: &str) -> Self {
+        let key = ActiveExecutionKey {
+            session: session.to_owned(),
+            turn: turn.to_owned(),
+            execution: execution.to_owned(),
+        };
+        let mut active = ACTIVE_EXECUTIONS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        active.insert(key.clone());
+        Self(key)
+    }
+}
+
+impl Drop for ActiveExecution {
+    fn drop(&mut self) {
+        let mut active = ACTIVE_EXECUTIONS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        active.remove(&self.0);
+    }
+}
+
+pub(super) fn execution_is_active(session: &str, turn: &str, execution: &str) -> bool {
+    let active = ACTIVE_EXECUTIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    active.contains(&ActiveExecutionKey {
+        session: session.to_owned(),
+        turn: turn.to_owned(),
+        execution: execution.to_owned(),
+    })
+}
+
+pub(super) fn active_output_paths(session: &str) -> HashSet<PathBuf> {
+    let active = ACTIVE_EXECUTIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    active
+        .iter()
+        .filter(|key| key.session == session)
+        .map(|key| PathBuf::from(&key.turn).join(&key.execution))
+        .collect()
+}
 
 pub(crate) struct Capture {
     state: Arc<Mutex<AppState>>,
@@ -28,6 +88,7 @@ pub(crate) struct Capture {
     execution_id: String,
     notifications: tokio::sync::mpsc::UnboundedSender<String>,
     output_handle: Option<write_scope::ArtifactDirectory>,
+    active: Option<ActiveExecution>,
 }
 
 #[derive(Clone, Copy)]
@@ -82,6 +143,7 @@ impl Capture {
             execution_id: Uuid::new_v4().to_string(),
             notifications: notifications.clone(),
             output_handle: None,
+            active: None,
         })
     }
 
@@ -93,12 +155,14 @@ impl Capture {
     }
 
     pub(crate) async fn prepare(&mut self, shell: &str) -> Option<String> {
+        self.active = None;
         let directory = self.outputs();
         let base = self.root.parent()?.to_owned();
         let value = crate::tools::shell::format_scratch_dir_for_shell(
             crate::tools::shell::dialect_for_id(shell),
             &directory,
         );
+        let active = ActiveExecution::acquire(&self.session_id, &self.turn_id, &self.execution_id);
         let result = tokio::task::spawn_blocking(move || {
             write_scope::pin_artifact_directory(&directory, &base)
         })
@@ -108,10 +172,11 @@ impl Capture {
             return None;
         };
         self.output_handle = Some(handle);
+        self.active = Some(active);
         Some(value.to_str()?.to_owned())
     }
 
-    pub(crate) async fn finish(self, job_id: Option<String>, outcome: Outcome) {
+    pub(crate) async fn finish(mut self, job_id: Option<String>, outcome: Outcome) {
         if !matches!(
             tokio::task::spawn_blocking(move || self.collect(job_id.as_deref(), outcome)).await,
             Ok(Ok(()))
@@ -120,48 +185,107 @@ impl Capture {
         }
     }
 
-    fn collect(&self, job_id: Option<&str>, outcome: Outcome) -> Result<()> {
+    fn record_output(
+        &self,
+        name: &str,
+        path: &Path,
+        job_id: Option<&str>,
+        outcome: Outcome,
+    ) -> Result<()> {
+        self.record(objects::Version {
+            source: "managed-output",
+            name,
+            path,
+            expected: None,
+            job_id,
+            outcome,
+        })
+    }
+
+    fn collect(&mut self, job_id: Option<&str>, outcome: Outcome) -> Result<()> {
         let directory = self.outputs();
         let handle = self
             .output_handle
-            .as_ref()
+            .take()
             .ok_or_else(|| anyhow::anyhow!("missing output handle"))?;
         handle.verify(&directory)?;
-        let mut count = 0;
+        let mut attempted = 0;
+        let mut incomplete = false;
+        let mut failed = false;
+        let mut retryable: Vec<(PathBuf, String)> = Vec::new();
         let entries = walkdir::WalkDir::new(&directory)
             .follow_root_links(false)
             .follow_links(false)
-            .max_depth(12)
+            .max_depth(MAX_DEPTH + 1)
             .into_iter();
-        for entry in entries.take(MAX_ENTRIES) {
-            let Ok(entry) = entry else {
-                tracing::warn!("session output entry unavailable");
-                continue;
+        for (visited, entry) in entries.enumerate() {
+            if visited == MAX_ENTRIES {
+                tracing::warn!("session output entry limit reached; preserving unchecked outputs");
+                incomplete = true;
+                break;
+            }
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    tracing::warn!(%error, "session output entry unavailable; preserving outputs");
+                    incomplete = true;
+                    continue;
+                }
             };
+            if entry.depth() > MAX_DEPTH {
+                tracing::warn!("session output depth limit reached; preserving unchecked outputs");
+                incomplete = true;
+                break;
+            }
             if !entry.file_type().is_file() || ignore_rules::is_sensitive_path(entry.path()) {
                 continue;
             }
             let relative = entry.path().strip_prefix(&directory)?;
             let Some(name) = relative.to_str() else {
+                tracing::warn!("session output path is not UTF-8; preserving it");
+                incomplete = true;
                 continue;
             };
-            if count == MAX_FILES {
-                tracing::warn!("session output file limit reached");
+            if attempted == MAX_FILES {
+                tracing::warn!("session output file limit reached; preserving unchecked outputs");
+                incomplete = true;
                 break;
             }
-            let version = objects::Version {
-                source: "managed-output",
-                name,
-                path: entry.path(),
-                expected: None,
-                job_id,
-                outcome,
-            };
-            if self.record(version).is_err() {
-                tracing::warn!("skipped unavailable or unsafe session output");
+            match write_scope::artifact_entry_single_link(entry.path()) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    tracing::warn!(%error, "session output could not be classified; preserving it");
+                    failed = true;
+                    continue;
+                }
             }
-            count += 1;
+            attempted += 1;
+            if let Err(error) = self.record_output(name, entry.path(), job_id, outcome) {
+                tracing::warn!(%error, %name, "session output capture failed; preserving it");
+                retryable.push((entry.path().to_path_buf(), name.to_owned()));
+            }
         }
+        if !incomplete {
+            for (path, name) in retryable {
+                if let Err(error) = self.record_output(&name, &path, job_id, outcome) {
+                    tracing::warn!(%error, %name, "session output retry failed; preserving it");
+                    failed = true;
+                }
+            }
+        } else {
+            failed = true;
+        }
+        self.active = None;
+        if failed || incomplete {
+            tracing::warn!(
+                failed,
+                incomplete,
+                "session outputs preserved after incomplete capture"
+            );
+            return Ok(());
+        }
+        drop(handle);
         // Prune unrecorded entries from this execution only, so a concurrent
         // execution's in-flight output directory is never touched.
         let swept = {
@@ -175,8 +299,7 @@ impl Capture {
         };
         if let Err(error) = swept {
             tracing::warn!(%error, "could not prune unrecorded session outputs");
-        }
-        if count == 0 && handle.verify(&directory).is_ok() {
+        } else if attempted == 0 {
             let _ = std::fs::remove_dir(&directory);
         }
         Ok(())

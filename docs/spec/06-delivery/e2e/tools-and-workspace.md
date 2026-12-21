@@ -7,20 +7,27 @@
 
 Run `node scripts/e2e-session-artifacts.mjs` with the candidate Host binary
 and built Shared package. Use only the isolated profile and synthetic files.
-Create three sessions in one project. Write a generator via the native tool,
+Create seven sessions in one project. Write a generator via the native tool,
 run it concurrently with identical call IDs, and release a yielded command
-after its origin turn and another prompt have ended. Require isolated output
-directories, dynamic binary and same-name text versions, no credentials or
-scratch drafts, and no Bash Review change. Delete live output, edit the script
+after its origin turn and another prompt have ended. Each run emits `.env`, a
+hard link, a directory link (a junction on Windows) and a scratch draft target;
+require isolated output directories, dynamic binary and same-name text
+versions, removal of credentials and links without following them, untouched
+scratch targets, and no Bash Review change. Delete live output, edit the script
 outside the tool and restart. Assert exact retained bytes, cross-session
 denial, pagination, empty-round filtering, and no list or preview access to
 truncated history. After truncation, require the discarded session's artifact
 versions, object rows/files and output directories to be reclaimed while the
-other session still sees its original versions and outputs. Large managed
-outputs over 16 MiB keep `tooLarge` metadata, stay locatable at their original
-path while present, and report `notFound` after removal; unrecorded output
-entries (`.env`, symlinks, hard links, drafts) are cleaned without following
-links. The other session must still see its original versions.
+other session still sees its original versions and outputs. A managed output
+over 16 MiB keeps `tooLarge` metadata, stays locatable at its original path
+while present, and reports `notFound` after removal. Drive a real background
+Bash that writes intermediate output, ends its turn, then delete an unrelated
+later round: the live output must survive, and after release the final file
+must be recorded and locatable. Block object publication so a capture cannot
+be recorded: the raw output must remain after reconciliation, and capture must
+succeed again after the storage fault is removed. Separately hide the origin turn of a live
+background task: retain its output until settlement, then reclaim it and leave
+the list empty.
 Also run a permitted native write in a turn without a user prompt. The write
 and Review must succeed without storing or announcing a session artifact.
 

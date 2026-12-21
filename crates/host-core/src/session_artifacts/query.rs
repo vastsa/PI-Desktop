@@ -94,6 +94,13 @@ impl Request {
     }
 }
 
+fn normalize_unavailable(value: Option<String>) -> Option<String> {
+    match value.as_deref() {
+        Some("quotaExceeded" | "captureLimit") => Some("tooLarge".to_string()),
+        _ => value,
+    }
+}
+
 impl List {
     fn execute(self, state: &Mutex<AppState>) -> Result<Value> {
         let limit = self.limit.unwrap_or(100);
@@ -138,7 +145,7 @@ impl List {
                 "revision":last, "versionId":row.get::<_, String>(1)?, "turnId":message,
                 "turnNumber":number, "source":row.get::<_, String>(3)?, "path":row.get::<_, String>(4)?,
                 "outcome":row.get::<_, String>(5)?, "size":row.get::<_, i64>(6)?,
-                "unavailable":row.get::<_, Option<String>>(7)?, "createdAt":row.get::<_, i64>(8)?,
+                "unavailable":normalize_unavailable(row.get::<_, Option<String>>(7)?), "createdAt":row.get::<_, i64>(8)?,
             }));
         }
         Ok(json!({"items":items,"turnCount":total,"nextBeforeRevision":next}))
@@ -153,7 +160,7 @@ impl Preview {
                  WHERE ver.session_id=?1 AND ver.id=?2 AND EXISTS
                     (SELECT 1 FROM messages WHERE session_id=?1 AND role='user' AND user_round=1 AND turn_id=ver.turn_id)",
                 params![self.session_id, self.version_id], |row| Ok(Snapshot {
-                    object: row.get(0)?, digest: row.get(1)?, size: row.get(2)?, unavailable: row.get(3)?,
+                    object: row.get(0)?, digest: row.get(1)?, size: row.get(2)?, unavailable: normalize_unavailable(row.get(3)?),
                     source: row.get(4)?, path: PathBuf::from(row.get::<_, String>(5)?), turn: row.get(6)?, execution: row.get(7)?,
                 }),
             ).optional()?)

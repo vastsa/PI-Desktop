@@ -42,9 +42,13 @@ that file exists, independently of size, `tooLarge`, digest or a missing
 object. Managed command outputs stay under their Host-managed output
 directory for every recorded version until that turn/version is pruned or
 the session is deleted. Capture settlement and startup reconciliation remove
-only unrecorded entries inside that directory without following links, and a
-transcript rewrite that hides a turn prunes its versions and reconciles
-unreferenced objects and output directories.
+explicit credentials, symlinks, directory junctions and hard links without
+following links. They preserve unrecorded regular files that may be incomplete,
+failed or legacy outputs, and a complete successful settlement removes only its
+own remaining unrecorded entries. Active executions remain protected for their
+whole lifetime, including cross-turn background output not yet recorded; a
+transcript rewrite that hides a turn prunes its versions and reclaims its
+outputs after live executions settle.
 
 The internal Host surface takes a session and opaque version IDs. The public
 gateway derives the session from the host selection, checks permissions and

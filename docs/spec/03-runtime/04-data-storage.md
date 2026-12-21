@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v42)
+# 04. Data Storage (Schema v43)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
@@ -1398,14 +1398,21 @@ the object store, size, digest or unavailable reason.
 Managed command outputs stay under
 `session-artifacts/<session>/outputs/<turn>/<execution>/` for every recorded
 version, including `tooLarge` versions, until that turn/version is pruned or
-the session is deleted (or the user removes the file). Capture settlement
-removes unrecorded entries from its own execution directory — credentials,
-symlinks, hard links and drafts — and startup reconciliation covers the
-remaining Host-managed output tree without following links or touching project
-files. A transcript rewrite that hides or deletes turns prunes versions whose
-turn has no visible `role='user' AND user_round=1` message, then reconciles
-unreferenced object rows/files and unreferenced output directories. Retained
-versions are never evicted for quota.
+the session is deleted (or the user removes the file). Capture settlement and
+startup reconciliation remove explicit credentials, symbolic links, directory
+junctions and hard links without following links or touching project files.
+Unrecorded regular files in a visible turn are preserved because they may be
+incomplete, failed or legacy captures; a complete successful settlement
+removes the remaining unrecorded entries in its own execution directory.
+Running captures are protected for their whole lifetime, including cross-turn
+background tasks and output not yet recorded, so a transcript rewrite never
+deletes live intermediate output. A transcript rewrite that hides or deletes
+turns prunes versions whose turn has no visible `role='user' AND user_round=1`
+message, then reconciles unreferenced object rows/files and hidden output
+directories; a hidden turn's live execution is reclaimed after it settles.
+Retained versions are never evicted for quota. Schema v43 normalizes legacy
+`quotaExceeded` and `captureLimit` metadata to `tooLarge` without changing
+stored objects or original output files.
 
 Session deletion cascades to both tables and retires only the Host-managed
 session directory. Startup reconciles orphan directories, unreferenced
@@ -1942,6 +1949,11 @@ limit, may exceed the targets. No cache eviction changes durable history.
   artifact queries skip the transcript read.
   The transaction leaves existing queue, review, transcript and artifact rows intact.
   Older binaries reject v42; restore the previous profile to downgrade.
+- **Schema v43** normalizes legacy `session_artifact_versions.unavailable`
+  values `quotaExceeded` and `captureLimit` to `tooLarge` after a verified
+  `pi.sqlite.v42.bak`. Objects, versions, paths and output files are unchanged;
+  the read API also normalizes either legacy value defensively. Older binaries
+  reject v43; restore the v42 backup to downgrade.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded

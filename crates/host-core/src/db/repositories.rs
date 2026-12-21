@@ -224,7 +224,7 @@ impl Database {
             26 => {
                 migrate_v26_to_v27(&conn, path)?;
             }
-            27..=41 => {}
+            27..=42 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -339,6 +339,9 @@ impl Database {
         }
         if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 41 {
             super::session_artifacts_migration::migrate(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 42 {
+            super::session_artifacts_migration::migrate_unavailable(&conn, path)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;
