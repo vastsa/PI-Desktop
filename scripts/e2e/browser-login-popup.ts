@@ -46,6 +46,13 @@ async function waitForAsync(probe: () => Promise<boolean>, message: string, time
 }
 
 async function trustedClick(wc: WebContents, selector: string): Promise<void> {
+  // A navigation resolves on commit; native input sent before the document
+  // finishes loading can be dropped by Chromium's input pipeline.
+  await waitForAsync(
+    // A navigation can replace the execution context between polls.
+    async () => await wc.executeJavaScript("document.readyState === 'complete'").then(
+      (ready) => ready === true, () => false),
+    "page did not finish loading before trusted click");
   const rect = await wc.executeJavaScript(`(() => {
     const element = document.querySelector(${JSON.stringify(selector)});
     if (!element) throw new Error("missing element");
