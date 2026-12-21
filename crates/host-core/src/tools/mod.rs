@@ -3350,7 +3350,7 @@ async fn run_foreground_bash(
         use crate::session_artifacts::Outcome;
         let outcome = match &result {
             Ok(value) if value["exitCode"] == 0 => Outcome::Completed,
-            _ if was_stopped => Outcome::Stopped,
+            Err((code, _)) if code == "TOOL_TIMEOUT" || was_stopped => Outcome::Stopped,
             _ => Outcome::Failed,
         };
         capture

@@ -11,13 +11,13 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 mod objects;
+mod outputs;
 pub(crate) mod query;
 #[cfg(test)]
 mod tests;
 
 const MAX_FILES: usize = 256;
 const MAX_ENTRIES: usize = 2048;
-const MAX_CAPTURE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(crate) struct Capture {
     state: Arc<Mutex<AppState>>,
@@ -127,7 +127,6 @@ impl Capture {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("missing output handle"))?;
         handle.verify(&directory)?;
-        let mut budget = MAX_CAPTURE_BYTES;
         let mut count = 0;
         let entries = walkdir::WalkDir::new(&directory)
             .follow_root_links(false)
@@ -158,10 +157,24 @@ impl Capture {
                 job_id,
                 outcome,
             };
-            if self.record(version, &mut budget).is_err() {
+            if self.record(version).is_err() {
                 tracing::warn!("skipped unavailable or unsafe session output");
             }
             count += 1;
+        }
+        // Prune unrecorded entries from this execution only, so a concurrent
+        // execution's in-flight output directory is never touched.
+        let swept = {
+            let state = self.state.blocking_lock();
+            outputs::sweep_execution(
+                &state.db,
+                &self.session_id,
+                &self.turn_id,
+                &self.execution_id,
+            )
+        };
+        if let Err(error) = swept {
+            tracing::warn!(%error, "could not prune unrecorded session outputs");
         }
         if count == 0 && handle.verify(&directory).is_ok() {
             let _ = std::fs::remove_dir(&directory);
@@ -173,38 +186,30 @@ impl Capture {
         let name = path
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("invalid file name"))?;
-        let mut budget = MAX_CAPTURE_BYTES;
-        self.record(
-            objects::Version {
-                source: "declared",
-                name,
-                path,
-                expected: None,
-                job_id: None,
-                outcome: Outcome::Completed,
-            },
-            &mut budget,
-        )
+        self.record(objects::Version {
+            source: "declared",
+            name,
+            path,
+            expected: None,
+            job_id: None,
+            outcome: Outcome::Completed,
+        })
     }
 
     pub(crate) async fn native(mut self, snapshot: String, path: PathBuf, digest: String) {
         self.execution_id = snapshot;
         let result = tokio::task::spawn_blocking(move || {
-            let mut budget = MAX_CAPTURE_BYTES;
             let name = path
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("invalid file name"))?;
-            self.record(
-                objects::Version {
-                    source: "native",
-                    name,
-                    path: &path,
-                    expected: Some(&digest),
-                    job_id: None,
-                    outcome: Outcome::Completed,
-                },
-                &mut budget,
-            )
+            self.record(objects::Version {
+                source: "native",
+                name,
+                path: &path,
+                expected: Some(&digest),
+                job_id: None,
+                outcome: Outcome::Completed,
+            })
         })
         .await;
         if !matches!(result, Ok(Ok(()))) {
@@ -216,6 +221,40 @@ impl Capture {
 pub(crate) fn remove_session(data: &Path, session_id: &str) {
     if let Ok(root) = session_root(data, session_id) {
         scratch::retire_owned_directory(&root);
+    }
+}
+
+/// Drop versions whose turn no longer has a visible top-level user round,
+/// then reconcile the object store and managed output directories.
+pub(crate) fn prune_invisible(db: &Database, session_id: &str) -> Result<()> {
+    ensure!(
+        scratch::safe_session_id(session_id),
+        "invalid session identity"
+    );
+    db.conn().execute(
+        "DELETE FROM session_artifact_versions AS ver
+         WHERE ver.session_id=?1 AND NOT EXISTS
+           (SELECT 1 FROM messages AS prompt
+            WHERE prompt.session_id=?1 AND prompt.turn_id=ver.turn_id
+              AND prompt.role='user' AND prompt.user_round=1)",
+        [session_id],
+    )?;
+    let mut result = Ok(());
+    if let Err(error) = objects::sweep(db, session_id) {
+        result = Err(error);
+    }
+    if let Err(error) = outputs::sweep(db, session_id) {
+        if result.is_ok() {
+            result = Err(error);
+        }
+    }
+    result
+}
+
+/// Transcript rewrites prune hidden versions without failing the user's edit.
+pub(crate) fn prune_after_rewrite(db: &Database, session_id: &str) {
+    if let Err(error) = prune_invisible(db, session_id) {
+        tracing::warn!(%error, "could not prune hidden session artifacts");
     }
 }
 
@@ -239,8 +278,11 @@ pub(crate) fn sweep(db: &Database, live: &HashSet<String>) {
             || (scratch::safe_session_id(session_id) && !live.contains(session_id))
         {
             scratch::retire_owned_directory(&entry.path());
-        } else if live.contains(session_id) && objects::sweep(db, session_id).is_err() {
-            tracing::warn!("could not reconcile session artifact objects");
+        } else if scratch::safe_session_id(session_id)
+            && live.contains(session_id)
+            && prune_invisible(db, session_id).is_err()
+        {
+            tracing::warn!(%session_id, "could not prune and reconcile session artifacts");
         }
     }
 }

@@ -3082,6 +3082,7 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
     tx.prepare_cached("UPDATE sessions SET last_seq = ?1, updated_at = ?2 WHERE id = ?3")?
         .execute(params![records.len() as i64, now_ms(), session_id])?;
     tx.commit()?;
+    crate::session_artifacts::prune_after_rewrite(db, session_id);
     Ok(())
 }
 
@@ -3986,6 +3987,7 @@ fn activate_message_revision_with_prefix(
     tx.prepare_cached("UPDATE sessions SET last_seq = ?1, updated_at = ?2 WHERE id = ?3")?
         .execute(params![records.len() as i64, now_ms(), session_id])?;
     tx.commit()?;
+    crate::session_artifacts::prune_after_rewrite(db, session_id);
     Ok(combined)
 }
 

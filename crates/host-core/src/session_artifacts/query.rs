@@ -171,6 +171,8 @@ impl Preview {
             return Ok(json!({"name":snapshot.path.file_name().and_then(|name| name.to_str())}));
         }
         if self.reveal {
+            // Locatability is independent of size, digest and stored objects:
+            // reveal only checks that the original file still exists.
             let path = if snapshot.source == "managed-output" {
                 ensure!(crate::scratch::safe_session_id(&snapshot.turn));
                 ensure!(snapshot

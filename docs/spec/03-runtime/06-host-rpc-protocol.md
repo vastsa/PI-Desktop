@@ -11,13 +11,17 @@
   (`native`, `declared` or `managed-output`), `path`, `outcome`, `size`, `createdAt` (ms)
   and nullable `unavailable`. A null cursor denotes the last page.
 - `sessionArtifacts.preview({sessionId, versionId})` returns `{base64}` for
-  verified bytes up to 2 MiB. Otherwise it returns `{unavailable}` with a
-  [retention reason](04-data-storage.md#410a-session-artifact-history),
-  `previewLimit`, `missingOrChanged` or `notFound`. Foreign, inactive and
-  unknown versions are indistinguishable. Neither method accepts a file path.
+  verified bytes up to 2 MiB. Otherwise it returns `{unavailable}` with
+  `tooLarge` (single-file store/safety bound), `previewLimit`,
+  `missingOrChanged` or `notFound`. Foreign, inactive and unknown versions are
+  indistinguishable. Neither method accepts a file path.
 - `sessionArtifacts.name` and `sessionArtifacts.target` take the same selector.
   The first returns just the suggested filename, even after deletion. The
-  second returns a checked original path to Main for system reveal only.
+  second returns the checked original path to Main for system reveal only,
+  whenever the original file still exists — regardless of size, `tooLarge`,
+  digest or missing stored object. It returns `notFound` after the file, turn
+  version or session is removed. Managed command outputs are kept under their
+  Host-managed output path for every recorded version until that cleanup.
 - `sessionArtifacts.saveCopy` takes the selector and an absolute `destination`
   from Main's native dialog, exclusively creates a new file outside host data,
   and returns `{saved:true}` or `{unavailable}`. It supports retained files

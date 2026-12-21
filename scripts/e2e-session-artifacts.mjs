@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { realpath, rm, writeFile } from "node:fs/promises";
+import { readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { resolveHostBinary } from "./e2e/host.mjs";
@@ -117,6 +117,12 @@ await withScenario("session-artifacts", async ({ host, workspace, dataDir }) => 
   await host.call("session.truncateFrom", { sessionId: first.sessionId, fromMessageId: "first" });
   assert.deepEqual((await list(first.sessionId)).items, []);
   assert.equal((await preview(first.sessionId, page.items[0].versionId)).unavailable, "notFound");
+  const firstRoot = join(dataDir, "session-artifacts", first.sessionId);
+  assert.deepEqual(await readdir(join(firstRoot, "objects")), []);
+  assert.deepEqual(await readdir(join(firstRoot, "outputs")), []);
+  const secondRoot = join(dataDir, "session-artifacts", second.sessionId);
+  assert.equal((await readdir(join(secondRoot, "objects"))).length, 2);
+  assert.ok((await readdir(join(secondRoot, "outputs"))).length > 0);
   assert.equal((await list(second.sessionId)).items.length, 2);
 }, resolveHostBinary(), await realpath(tmpdir()));
-console.log("Session artifact isolation, generated content, restart and truncation passed.");
+console.log("Session artifact isolation, generated content, restart, truncation and cleanup passed.");

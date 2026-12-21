@@ -14,7 +14,13 @@ directories, dynamic binary and same-name text versions, no credentials or
 scratch drafts, and no Bash Review change. Delete live output, edit the script
 outside the tool and restart. Assert exact retained bytes, cross-session
 denial, pagination, empty-round filtering, and no list or preview access to
-truncated history. The other session must still see its original versions.
+truncated history. After truncation, require the discarded session's artifact
+versions, object rows/files and output directories to be reclaimed while the
+other session still sees its original versions and outputs. Large managed
+outputs over 16 MiB keep `tooLarge` metadata, stay locatable at their original
+path while present, and report `notFound` after removal; unrecorded output
+entries (`.env`, symlinks, hard links, drafts) are cleaned without following
+links. The other session must still see its original versions.
 Also run a permitted native write in a turn without a user prompt. The write
 and Review must succeed without storing or announcing a session artifact.
 

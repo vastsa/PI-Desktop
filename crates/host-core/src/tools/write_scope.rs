@@ -295,6 +295,20 @@ fn write_new_file(path: &Path, base: Option<&Path>, bytes: &[u8]) -> io::Result<
 pub(crate) fn discard_artifact_object(path: &Path) -> io::Result<()> {
     open_pinned(path, None)?.remove()
 }
+
+/// Remove one non-directory entry beneath pinned artifact directories. The
+/// final component is never followed, so a symlink or hard link is unlinked
+/// as the entry itself, never through its target.
+pub(crate) fn remove_artifact_entry(path: &Path) -> io::Result<()> {
+    open_pinned(path, None)?.remove_entry()
+}
+
+/// Remove one ordinary directory beneath pinned artifact directories after
+/// its contents have been reconciled. An ancestor swap fails the pin.
+pub(crate) fn remove_artifact_directory(path: &Path) -> io::Result<()> {
+    open_pinned(path, None)?.remove_directory()
+}
+
 /// A checked pathname anchored to its actual parent object, not a second
 /// lookup through potentially replaced ancestor names.
 pub(super) struct ScopedTarget<'a> {
@@ -336,6 +350,14 @@ impl ScopedTarget<'_> {
 
     pub(super) fn remove(&self) -> io::Result<()> {
         self.parent.remove_file(self.name, self.path)
+    }
+
+    fn remove_entry(&self) -> io::Result<()> {
+        self.parent.remove_entry(self.name)
+    }
+
+    fn remove_directory(&self) -> io::Result<()> {
+        self.parent.remove_directory(self.name)
     }
 }
 
