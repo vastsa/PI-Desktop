@@ -2319,7 +2319,10 @@ export class PluginRuntime {
       );
       assertLoadActive();
     } catch (error) {
-      const cancelled = loadCancelled();
+      const cancelled =
+        this.disposed ||
+        (activeEpoch !== undefined && this.loadEpoch(manifest.id) !== activeEpoch) ||
+        (published?.disposing ?? false);
       await abandonLoad(loaded);
       if (!cancelled) {
         this.services.audit?.({

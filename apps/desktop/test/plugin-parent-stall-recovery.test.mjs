@@ -754,3 +754,76 @@ test("a failed plugin init is audited as plugin.load.error", async (t) => {
   assert.equal(error.errorCode, "PLUGIN_LOAD_FAILED");
   assert.equal(error.pluginId, "com.example.plain");
 });
+
+test("a host crash during init is audited as plugin.load.error", async (t) => {
+  let onExit = () => {};
+  let initPosted = false;
+  const child = {
+    postMessage(message) {
+      if (message?.t === "init") initPosted = true;
+    },
+    onMessage() {},
+    onExit(handler) {
+      onExit = handler;
+    },
+    onLog() {},
+    kill() {},
+  };
+  const audits = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: async () => child,
+    audit: (entry) => audits.push(entry),
+  });
+  t.after(async () => {
+    await runtime.disposeAll();
+  });
+  const dir = writePlugin();
+
+  const loading = runtime.loadFromPath(dir);
+  await waitFor(() => initPosted);
+  onExit(7);
+  await assert.rejects(loading, { code: "PLUGIN_CRASHED" });
+  assert.ok(audits.some((entry) => entry.api === "plugin.crash" && entry.exitCode === 7));
+  const error = audits.find((entry) => entry.api === "plugin.load.error");
+  assert.ok(error, "a crash during init must still record the failed load");
+  assert.equal(error.errorCode, "PLUGIN_CRASHED");
+});
+
+test("explicit cancellation during init suppresses plugin.load.error", async (t) => {
+  let onMessage = () => {};
+  const state = { init: false };
+  const child = {
+    postMessage(message) {
+      if (message?.t === "init") {
+        state.init = true;
+        return;
+      }
+      if (message?.t === "call") {
+        queueMicrotask(() => onMessage({ t: "res", id: message.id, ok: true, value: null }));
+      }
+    },
+    onMessage(handler) {
+      onMessage = handler;
+    },
+    onExit() {},
+    onLog() {},
+    kill() {},
+  };
+  const audits = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: async () => child,
+    audit: (entry) => audits.push(entry),
+  });
+  t.after(async () => {
+    await runtime.disposeAll();
+  });
+  const dir = writePlugin();
+
+  const loading = runtime.loadFromPath(dir);
+  await waitFor(() => state.init);
+  await runtime.unload("com.example.plain");
+  await assert.rejects(loading, { code: "PLUGIN_UNLOADED" });
+  assert.equal(audits.some((entry) => entry.api === "plugin.load.error"), false);
+});
