@@ -349,9 +349,10 @@ type ToolBudgetHealth = {
   folder first. `project.group.create` applies the same rule to its additional
   folders but still merges standalone projects, which is the explicit merge path.
   Claiming a folder another project uses as an additional root returns
-  `data.ownerName` while that folder owns data, and detaching that folder from
-  its owner, or demoting it from the primary root, returns
-  `data.reason = "SHARED_ROOT_IN_USE"` until the other project drops it. An empty
+  `data.reason = "SECONDARY_WITHOUT_OWNER"` and `data.ownerName` while that
+  folder owns data, and detaching that folder from the owner, or demoting it from
+  the primary root, returns `data.reason = "SHARED_ROOT_IN_USE"` until the other
+  project drops it. An empty
   folder can still be shared, and creating a group from several folders and
   upgrading a standalone project into a group remain the explicit merge path.
   Detached roots keep their sessions. Unused detached paths are suppressed
@@ -360,7 +361,8 @@ type ToolBudgetHealth = {
   existing project row. The canonical path and
   path-scoped memory move while the project id, chats, scheduled tasks, and
   group id remain stable. A folder another project registered as an additional
-  root follows the relocation to the new path. An empty shadow row at the new
+  root follows the relocation to the new path, deduplicated when that project
+  already registers it. An empty shadow row at the new
   path is absorbed; a
   target with its own chats, tasks, or memory is rejected, and every database
   change rolls back together on failure. If the old root still exists, the

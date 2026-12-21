@@ -76,7 +76,8 @@ stored owner is refused in every other entry point:
   (`SECONDARY_WITHOUT_OWNER`), because the folder would move to the borrower or
   end up with no owner at all;
 - claiming it as a primary root while another project uses it as an additional
-  root, because that project's deletion would then take the chats along;
+  root (`SECONDARY_WITHOUT_OWNER`), because that project's deletion would then
+  take the chats along;
 - detaching it from the project that owns it, or demoting it from the primary
   root, while another project still registers it (`SHARED_ROOT_IN_USE`), because
   the borrower would inherit chats it does not own or the folder would end up
@@ -102,5 +103,7 @@ separators, trailing slashes, and any Windows extended-length prefix
 the filesystem — `canonicalize` returns the on-disk casing of a folder that
 exists, so two spellings of one folder share a key while two case-sensitive
 directories stay two projects. The key performs no filesystem probe, so an
-ownership decision never blocks on an offline drive; a share spelled with a
-different case while it is offline is tracked in #2933.
+ownership decision never blocks on an offline drive. A folder shared under a
+different case while it is offline therefore keeps its own key and its own
+registration: resolution prefers an exact registered spelling and folds case
+only when no exact spelling exists (03-runtime/01-ipc-protocol.md).

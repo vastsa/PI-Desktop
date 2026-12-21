@@ -143,7 +143,8 @@ is canonicalized and executed against that root under the normal session
 permission mode, while arbitrary external paths still require the ordinary
 permission flow. Windows case-insensitive fallback for workspace roots requires
 a single primary match with no distinct registered spelling of the same folded
-path. Project deletion distinguishes primary conflicts (`details.ownerName`) and
+path, and an exact registered spelling always resolves that registration first.
+Project deletion distinguishes primary conflicts (`details.ownerName`) and
 shared membership (`details.reason = "SHARED_ROOT"`) from busy sessions or tasks.
 Adding a folder that still owns chats, memory, or scheduled work without a stored
 owner — its own standalone project, or only another project's additional folder —

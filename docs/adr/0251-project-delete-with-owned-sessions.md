@@ -23,8 +23,9 @@ leave the group without a valid primary.
    transcript, scratch, and review files go with it, clears the project's durable
    memory, is idempotent for an unknown path, and never touches the folder on disk.
 3. A path that is only an additional root of stored project groups is refused
-   with `details.reason = "SHARED_ROOT"`, because the user must remove the folder
-   from those projects first. `projects.remove({ path, deleteGroup: true })`
+   with the host RPC `CONFLICT` and `data.reason = "SHARED_ROOT"` (the renderer
+   maps it to `details.reason`), because the user must remove the folder from
+   those projects first. `projects.remove({ path, deleteGroup: true })`
    names a group's primary path and deletes that group record together with its
    primary root and the additional roots no other group uses; a folder another
    group still registers keeps its record, chats, memory, and scheduled tasks.

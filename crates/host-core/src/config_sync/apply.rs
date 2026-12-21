@@ -37,6 +37,31 @@ fn mapped_project_paths(config: &StoredConfig, payload: &Value) -> Result<Option
     Ok(Some(paths))
 }
 
+/// The local stored project group a synced group-scoped entity belongs to.
+///
+/// The synced logical identity wins, so an import keeps updating one project
+/// across a primary-folder change on either device; the mapped paths are only a
+/// fallback for a group this device has never seen.
+fn synced_project_group(
+    st: &mut AppState,
+    entity: &PortableEntity,
+    paths: &[String],
+) -> Result<Option<crate::db::ProjectGroupRecord>> {
+    if let Some(logical_id) = entity
+        .payload
+        .get("projectGroupLogicalId")
+        .and_then(Value::as_str)
+    {
+        if let Some(group) = domains::project_group_by_logical_id(st, logical_id)? {
+            return Ok(Some(group));
+        }
+    }
+    Ok(st
+        .db
+        .primary_group_for_path(&paths[0])?
+        .filter(|group| !group.legacy))
+}
+
 fn mapped_project_path(config: &StoredConfig, entity: &PortableEntity) -> Result<Option<String>> {
     if let Some(root_id) = entity.root_mapping_key() {
         if let Some(path) = config.project_mappings.get(&root_id) {
@@ -327,17 +352,7 @@ fn apply_entity(
             // Follow the group by its synced identity first: the mapped paths
             // are ordered by the sender, and a primary-folder change there must
             // not turn this import into a second project that takes the memory.
-            let group = match group_logical_id {
-                Some(logical_id) => domains::project_group_by_logical_id(st, logical_id)?,
-                None => None,
-            };
-            let group = match group {
-                Some(group) => Some(group),
-                None => st
-                    .db
-                    .primary_group_for_path(&paths[0])?
-                    .filter(|group| !group.legacy),
-            };
+            let group = synced_project_group(st, entity, &paths)?;
             let group_id = if let Some(group) = group {
                 group.id
             } else if entity.deleted {
@@ -464,11 +479,7 @@ fn apply_entity(
         }
         let paths = mapped_project_paths(config, &entity.payload)?;
         let group_id = if let Some(paths) = paths {
-            if let Some(group) = st
-                .db
-                .primary_group_for_path(&paths[0])?
-                .filter(|group| !group.legacy)
-            {
+            if let Some(group) = synced_project_group(st, entity, &paths)? {
                 group.id
             } else if entity.deleted {
                 return Ok(());

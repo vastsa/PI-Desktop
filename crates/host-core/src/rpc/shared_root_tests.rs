@@ -594,3 +594,123 @@ async fn demoting_a_primary_another_project_borrows_keeps_its_chats() {
         .unwrap();
     assert_eq!(context["context"]["groupId"], json!(owner_id));
 }
+
+#[tokio::test]
+async fn claiming_another_projects_additional_folder_as_a_primary_names_that_project() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["first", "shared"]);
+    let [first, shared] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    call(
+        "project.group.create",
+        json!({ "name": "First", "folders": [first, shared] }),
+    )
+    .await
+    .unwrap();
+    {
+        let app = state.lock().await;
+        session_at(&app.db, shared);
+    }
+
+    // A new project cannot adopt a folder another project still uses as an
+    // additional root: the chat would move out of the project that uses it.
+    let conflict = call(
+        "project.group.create",
+        json!({ "name": "Second", "folders": [shared] }),
+    )
+    .await
+    .unwrap_err();
+    let details = conflict.data.unwrap();
+    assert_eq!(details["reason"], "SECONDARY_WITHOUT_OWNER");
+    assert_eq!(details["ownerName"], "First");
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    assert_eq!(groups["groups"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn relocating_a_shared_folder_onto_a_borrowed_path_keeps_one_root() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["borrower", "old", "moved"]);
+    let [borrower, old, moved] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    call(
+        "project.group.create",
+        json!({ "name": "Owner", "folders": [old] }),
+    )
+    .await
+    .unwrap();
+    let borrowing = call(
+        "project.group.create",
+        json!({ "name": "Borrower", "folders": [borrower] }),
+    )
+    .await
+    .unwrap();
+    let borrower_id = borrowing["group"]["id"].as_str().unwrap().to_string();
+    // The borrower already registers the path the owner is about to move to.
+    call(
+        "project.group.update",
+        json!({ "groupId": borrower_id, "name": "Borrower", "folders": [borrower, old, moved] }),
+    )
+    .await
+    .unwrap();
+    {
+        let app = state.lock().await;
+        session_at(&app.db, old);
+    }
+
+    // The old primary no longer exists on disk, so saving its replacement
+    // relocates the project onto the path the borrower already registers.
+    fs::remove_dir_all(old).unwrap();
+    let owner_group = {
+        let groups = call("project.groups.list", json!({})).await.unwrap();
+        let listed = groups["groups"].as_array().unwrap().to_vec();
+        listed
+            .into_iter()
+            .find(|group| group["primaryPath"] == json!(old))
+            .expect("owner group still points at the old path")
+    };
+    let owner_id = owner_group["id"].as_str().unwrap().to_string();
+    call(
+        "project.group.update",
+        json!({ "groupId": owner_id, "name": "Owner", "folders": [moved], "primary": moved }),
+    )
+    .await
+    .expect("the repair relocates onto the borrowed path");
+
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    let listed = groups["groups"].as_array().unwrap();
+    let borrower_group = listed
+        .iter()
+        .find(|group| group["id"] == json!(borrower_id))
+        .expect("borrower still exists");
+    let roots: Vec<_> = borrower_group["roots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|root| {
+            (
+                root["path"].as_str().unwrap().to_string(),
+                root["position"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        roots,
+        vec![(borrower.clone(), 0), (moved.clone(), 1)],
+        "the relocated root replaces the duplicate registration"
+    );
+}

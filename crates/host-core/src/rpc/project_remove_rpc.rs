@@ -14,7 +14,10 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 use super::{drop_session_side_data, project_group_rpc::group_error, rpc_err, JsonRpcError};
-use crate::db::{canonical_project_path, project_path_key, Database, ProjectPrimaryConflict};
+use crate::db::{
+    canonical_project_path, project_path_key, Database, ProjectFolderOwnerConflict,
+    ProjectPrimaryConflict,
+};
 use crate::sessions;
 use crate::state::AppState;
 
@@ -172,7 +175,9 @@ pub(super) async fn handle(
                 st.db
                     .remove_project_from_group(&stored_group.id, &primary_path)
                     .map_err(|error| {
-                        if error.is::<ProjectPrimaryConflict>() {
+                        if error.is::<ProjectPrimaryConflict>()
+                            || error.is::<ProjectFolderOwnerConflict>()
+                        {
                             group_error(error)
                         } else {
                             rpc_err(1000, error.to_string(), "INTERNAL")
@@ -506,7 +511,9 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(claimed.data.unwrap()["ownerName"], "Third");
+        let claimed = claimed.data.unwrap();
+        assert_eq!(claimed["reason"], "SECONDARY_WITHOUT_OWNER");
+        assert_eq!(claimed["ownerName"], "Third");
 
         // Once the third project drops the folder, it is its own project again
         // and a new group can adopt it.

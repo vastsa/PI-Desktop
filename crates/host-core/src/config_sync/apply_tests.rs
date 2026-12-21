@@ -823,3 +823,95 @@ fn group_memory_import_follows_the_group_identity_across_a_primary_change() -> R
         .contains("remote memory"));
     Ok(())
 }
+
+#[test]
+fn group_instructions_import_follows_the_group_identity_across_a_primary_change() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut st = AppState::open(dir.path())?;
+    let (mut config, key) = test_config_and_key()?;
+    save_config(&st, &config)?;
+
+    let first = tempfile::tempdir()?;
+    let second = tempfile::tempdir()?;
+    let first_path = first.path().to_string_lossy().to_string();
+    let second_path = second.path().to_string_lossy().to_string();
+    let group = st
+        .db
+        .create_project_group("Grouped", &[first_path.clone(), second_path.clone()])?;
+    st.db
+        .set_project_group_instructions(&group.id, "local instructions")?;
+
+    let local_before = capture_manifest(&mut st, &config, &key)?;
+    let instructions_entity = local_before
+        .entities
+        .iter()
+        .find(|entity| {
+            entity.domain == domains::DOMAIN_INSTRUCTIONS
+                && entity.payload["projectGroupLogicalId"].is_string()
+        })
+        .cloned()
+        .ok_or_else(|| anyhow!("group instructions entity was not captured"))?;
+    let logical_id = instructions_entity.payload["projectGroupLogicalId"]
+        .as_str()
+        .ok_or_else(|| anyhow!("group instructions entity has no logical id"))?
+        .to_string();
+    config
+        .project_group_mappings
+        .insert(logical_id, vec![first_path.clone(), second_path.clone()]);
+    save_config(&st, &config)?;
+
+    // Locally the second folder became primary, so the mapped list no longer
+    // starts at the group's primary folder.
+    st.db.update_project_group(
+        &group.id,
+        "Grouped",
+        &[first_path.clone(), second_path.clone()],
+        Some(&second_path),
+    )?;
+
+    let mut remote_entity = instructions_entity.clone();
+    remote_entity.payload["content"] = json!("remote instructions");
+    domains::refresh_digest(&mut remote_entity);
+    let bundle = single_entity_bundle(local_before.clone(), remote_entity, "rev-ins-1");
+    apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
+
+    let stored: Vec<_> = st
+        .db
+        .list_project_groups()?
+        .into_iter()
+        .filter(|group| !group.legacy)
+        .collect();
+    assert_eq!(
+        stored.len(),
+        1,
+        "the import must not create a second project"
+    );
+    assert_eq!(stored[0].id, group.id);
+    assert_eq!(
+        st.db.get_project_group_instructions(&group.id)?,
+        "remote instructions"
+    );
+
+    // A tombstone captured against the imported state clears the same group the
+    // mapped paths no longer start with.
+    let after_import = capture_manifest(&mut st, &config, &key)?;
+    let mut deleted_entity = after_import
+        .entities
+        .iter()
+        .find(|entity| {
+            entity.domain == domains::DOMAIN_INSTRUCTIONS
+                && entity.payload["projectGroupLogicalId"].is_string()
+        })
+        .cloned()
+        .ok_or_else(|| anyhow!("group instructions entity was not recaptured"))?;
+    deleted_entity.deleted = true;
+    domains::refresh_digest(&mut deleted_entity);
+    let bundle = single_entity_bundle(after_import.clone(), deleted_entity, "rev-ins-2");
+    apply_bundle_locked(&mut st, &mut config, &key, None, &after_import, &bundle)?;
+    assert_eq!(
+        st.db.get_project_group_instructions(&group.id)?,
+        "",
+        "a deleted entity clears the same group it was imported into"
+    );
+    Ok(())
+}

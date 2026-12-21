@@ -28,7 +28,8 @@ impl Database {
     /// A stored group's primary root stays exclusive. A folder that is only
     /// another group's additional root has no stored primary owner, yet making it
     /// primary would move its chats out of that project and let this project's
-    /// deletion take them along, so it is refused until it owns nothing.
+    /// deletion take them along, so it is refused with `SECONDARY_WITHOUT_OWNER`
+    /// until it owns nothing.
     pub(super) fn ensure_primary_available(
         &self,
         path: &str,
@@ -54,9 +55,13 @@ impl Database {
         if !super::project_path_migration::project_path_owns_data(&self.conn, path)? {
             return Ok(());
         }
-        Err(ProjectPrimaryConflict {
+        // The folder is another project's additional root, not its primary: the
+        // remedy is to promote it there first, so the refusal carries the reason
+        // whose message names that step instead of a primary-folder swap.
+        Err(ProjectFolderOwnerConflict {
             owner_name: member.name.clone(),
             path: path.to_string(),
+            reason: "SECONDARY_WITHOUT_OWNER",
         }
         .into())
     }
@@ -218,6 +223,15 @@ impl Database {
             }
             if !changed {
                 continue;
+            }
+            // A borrower that already registers the relocation target keeps one
+            // root: the rewritten entry must not leave two identical folders.
+            let mut seen = std::collections::HashSet::new();
+            group
+                .roots
+                .retain(|root| seen.insert(project_path_key(&root.path)));
+            for (position, root) in group.roots.iter_mut().enumerate() {
+                root.position = position as i64;
             }
             group.primary_path = group.roots[0].path.clone();
             group.updated_at = now_ms();
