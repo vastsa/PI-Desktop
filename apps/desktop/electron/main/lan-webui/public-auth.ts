@@ -1,7 +1,15 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { isIP } from "node:net";
 import { PUBLIC_WEBUI_MIN_PASSWORD } from "@pi-desktop/shared";
 import { LanError } from "./ports";
+
+/** Failed password attempts allowed per client address inside one rolling window. */
+export const PUBLIC_LOGIN_FAILURE_LIMIT = 5;
+export const PUBLIC_LOGIN_FAILURE_WINDOW_MS = 60_000;
+/** Upper bound on tracked client addresses; the oldest entry is evicted first. */
+export const PUBLIC_LOGIN_MAX_CLIENTS = 1024;
+const UNKNOWN_CLIENT = "unknown";
 
 export type PasswordVerifier = { salt: string; hash: string };
 
@@ -36,19 +44,78 @@ export async function makeVerifier(password: string): Promise<PasswordVerifier> 
   return { salt, hash: (await derive(password, salt)).toString("hex") };
 }
 
+/** Canonical IP literal for throttling, or null when the value is not an address. */
+function canonicalIp(raw: string): string | null {
+  const value = raw.trim().replace(/^"(.*)"$/, "$1").trim();
+  const version = isIP(value);
+  if (!version) return null;
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(value);
+  if (mapped) return mapped[1]!;
+  if (version === 4) return value;
+  try {
+    return new URL(`http://[${value}]/`).hostname.slice(1, -1);
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * Client bucket for the password retry limit. A trusted reverse proxy appends
+ * the real client address as the rightmost `X-Forwarded-For` entry, so only
+ * that entry is read; earlier entries are client-supplied. Without the header
+ * (or without a valid address in it) every request shares the peer address,
+ * which for the loopback upstream means one bucket for all clients.
+ */
+export function clientAddress(request: IncomingMessage): string {
+  const forwarded = request.headersDistinct?.["x-forwarded-for"] ?? [];
+  for (const header of [...forwarded].reverse()) {
+    for (const entry of header.split(",").reverse()) {
+      const address = canonicalIp(entry);
+      if (address) return address;
+    }
+  }
+  return canonicalIp(request.socket?.remoteAddress ?? "") ?? UNKNOWN_CLIENT;
+}
+
 export function createPublicLogin(verifier: PasswordVerifier, now: () => number = Date.now) {
   let busy = false;
-  let failures: number[] = [];
-  return async (password: unknown) => {
-    failures = failures.filter((time) => time > now() - 60_000);
-    if (busy || failures.length >= 5) throw new LanError(429, "LOGIN_LIMIT");
+  // In-memory only: a restart clears every failure, and the map is bounded.
+  const failures = new Map<string, number[]>();
+
+  function recentFailures(client: string, time: number): number[] {
+    const recent = (failures.get(client) ?? []).filter((at) => at > time - PUBLIC_LOGIN_FAILURE_WINDOW_MS);
+    if (recent.length) failures.set(client, recent);
+    else failures.delete(client);
+    return recent;
+  }
+
+  function recordFailure(client: string, time: number) {
+    const recent = recentFailures(client, time);
+    recent.push(time);
+    // Re-insert so iteration order stays least-recently-failed first.
+    failures.delete(client);
+    failures.set(client, recent);
+    for (const [key, times] of failures) {
+      if (failures.size <= PUBLIC_LOGIN_MAX_CLIENTS) break;
+      if (times.every((at) => at <= time - PUBLIC_LOGIN_FAILURE_WINDOW_MS)) failures.delete(key);
+    }
+    while (failures.size > PUBLIC_LOGIN_MAX_CLIENTS) {
+      const oldest = failures.keys().next().value;
+      if (oldest === undefined) break;
+      failures.delete(oldest);
+    }
+  }
+
+  return async (password: unknown, client: string = UNKNOWN_CLIENT) => {
+    if (busy || recentFailures(client, now()).length >= PUBLIC_LOGIN_FAILURE_LIMIT) throw new LanError(429, "LOGIN_LIMIT");
     busy = true;
     try {
       if (typeof password !== "string" || !password || password.length > 256 ||
           !timingSafeEqual(await derive(password, verifier.salt), Buffer.from(verifier.hash, "hex"))) {
-        failures.push(now());
+        recordFailure(client, now());
         throw new LanError(401, "LOGIN_FAILED");
       }
+      failures.delete(client);
     } finally {
       busy = false;
     }
