@@ -141,6 +141,26 @@ globalThis.projectEditProbe = async () => {
   await until(() => !hasSecondaryFolderAccessHint(), "access hint removed with the new folder");
   await click("Add folder");
   await until(hasSecondaryFolderAccessHint, "access hint restored for the new folder");
+  const refusals: Array<[string, string, string]> = [
+    ["INDEPENDENT_OWNER", "Shared owner", en.project.secondaryFolderIndependentOwner],
+    ["SECONDARY_WITHOUT_OWNER", "Shared owner", en.project.secondaryFolderNeedsPrimaryOwner],
+    ["SHARED_ROOT_IN_USE", "Other borrower", en.project.sharedRootStillOwnsChats],
+  ];
+  let refusalsVerified = 0;
+  const bridge = window.piDesktop;
+  if (!bridge) throw new Error("piDesktop preload bridge unavailable in the probe");
+  for (const [reason, ownerName, template] of refusals) {
+    const expected = template.replace("{{name}}", ownerName);
+    const injected = await bridge.invoke("probe/set-save-failure", { reason, ownerName });
+    if (!injected) throw new Error("probe could not inject the " + reason + " refusal");
+    await click("Save changes");
+    await until(() => useAppStore.getState().toasts.some((toast) => toast.message === expected),
+      "localized refusal toast for " + reason + ": " +
+        JSON.stringify(useAppStore.getState().toasts.map((toast) => toast.message)));
+    if (!document.querySelector("#project-edit-name")) throw new Error("editor closed after " + reason);
+    refusalsVerified += 1;
+    useAppStore.setState({ toasts: [] });
+  }
   await click("Set as Primary folder: shared");
   await until(() => !hasSecondaryFolderAccessHint(), "access hint hidden when the new folder is primary");
   await click("Save changes");
@@ -160,5 +180,5 @@ globalThis.projectEditProbe = async () => {
   if (hasSecondaryFolderAccessHint() || !editorText().includes("Primary folder of Shared owner")) {
     throw new Error("Reopening should show membership without the access hint");
   }
-  return { ok: saved && shared, preserved, foldersPreserved, primaryPreserved, promoted, saved, shared };
+  return { ok: saved && shared && refusalsVerified === refusals.length, refusalsVerified, preserved, foldersPreserved, primaryPreserved, promoted, saved, shared };
 };

@@ -661,9 +661,21 @@ journeys cover successful reads, saves and directory browsing.
 - **Acceptance**: C (project editing), D (workspace identity), F (persistence).
 - **Milestone**: M5
 - **Status**: Host RPC and archive model regressions, with the editor's
-  membership labels, write-access hint and primary-folder conflict exercised by
-  the Electron project-edit probe; the ownership refusal copy mapping is
-  covered by the renderer unit tests instead of that probe.
+  membership labels, write-access hint, primary-folder conflict and the three
+  localized refusal messages (`INDEPENDENT_OWNER`, `SECONDARY_WITHOUT_OWNER`,
+  `SHARED_ROOT_IN_USE`) exercised by the Electron project-edit probe. Host-level
+  acceptance scenarios S1-S6 run in `scripts/e2e-project-shared-roots.mjs`, the
+  v43 upgrade, backup and downgrade refusal (S7-S8) in
+  `scripts/e2e-project-shared-root-migration.mjs`, and the recorded historical
+  borrowing-group probe (S9) in `scripts/e2e-project-shared-root-probes.mjs`.
+  The LAN attribution and archive rules are covered at the HTTP listener by
+  `apps/desktop/test/lan-webui-archive-admission.test.mjs`. Two recorded probes
+  cover the config-sync round trip in
+  `scripts/e2e-project-shared-root-sync.mjs` and the historical borrowing-group
+  delete in `scripts/e2e-project-shared-root-probes.mjs`; each reports
+  KNOWN-FAIL on the PR head and exits non-zero once it starts passing, so it
+  must then be promoted into the gating suite (see
+  `docs/project/e2e-project-shared-roots-design.md`).
 
 ## E2E-PROJECT-relocate-single-root-with-existing-sessions
 

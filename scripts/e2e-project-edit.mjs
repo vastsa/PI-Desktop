@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,6 +15,33 @@ const require = createRequire(join(root, "packages/agent-runtime/package.json"))
 const { build } = require("esbuild");
 const interactive = process.argv.includes("--interactive");
 const temp = await mkdtemp(join(tmpdir(), "pi-project-edit-"));
+/**
+ * Resolve the workspace's own package sources. A linked worktree's
+ * `node_modules` may point at another checkout's packages, which would bundle
+ * a stale `@pi-desktop/shared` into the probe; always bundle this checkout.
+ */
+function workspaceSources() {
+  return {
+    name: "workspace-package-sources",
+    setup(pluginBuild) {
+      const sources = new Map([
+        ["@pi-desktop/shared", join(root, "packages/shared/src/index.ts")],
+        ["@pi-desktop/shared/changelog-loader", join(root, "packages/shared/src/changelog-loader.ts")],
+        ["@pi-desktop/plugin-sdk", join(root, "packages/plugin-sdk/src/index.ts")],
+        ["@pi-desktop/voice-runtime/live", join(root, "packages/voice-runtime/src/live/index.ts")],
+      ]);
+      pluginBuild.onResolve({ filter: /^@pi-desktop\/(shared|plugin-sdk|voice-runtime)/ }, (args) => {
+        const path = sources.get(args.path);
+        if (!path) {
+          throw new Error("no workspace source mapped for " + args.path);
+        }
+        if (!existsSync(path)) throw new Error("missing workspace source " + path);
+        return { path };
+      });
+    },
+  };
+}
+
 await build({
   entryPoints: [join(root, "scripts/e2e/project-edit.tsx")],
   outfile: join(temp, "renderer.js"), bundle: true, platform: "browser", format: "esm",
@@ -22,6 +50,7 @@ await build({
     react: join(root, "apps/desktop/node_modules/react"),
     "react-dom": join(root, "apps/desktop/node_modules/react-dom") },
   nodePaths: [join(root, "apps/desktop/node_modules")],
+  plugins: [workspaceSources()],
 });
 const styles = ["tokens", "base", "ui-kit", "overlays", "settings", "projects", "project-create-dialog"];
 await writeFile(join(temp, "styles.css"), (await Promise.all(styles.map(name =>
@@ -52,7 +81,13 @@ const borrower={id:'borrower',name:'Other borrower',primaryPath:'/fixture/other'
  roots:[{path:'/fixture/other',name:'other',position:0},{path:'/fixture/shared',name:'shared',position:1}]};
 ipcMain.handle('pi-desktop/project-group/list',()=>({ok:true,data:{groups:[borrower,owner,group]}}));
 ipcMain.handle('pi-desktop/project/pickFolders',()=>({ok:true,data:{canceled:false,folders:['/fixture/shared']}}));
+let probeFailure=null;
+ipcMain.handle('probe/set-save-failure',(_event,failure)=>{ probeFailure=failure; return true; });
 ipcMain.handle('pi-desktop/project-group/update',(_event,input)=>{
+ // The probe drives one injected refusal per attempt to prove the localized
+ // reason copy, then falls back to the host-mirroring behavior below.
+ if(probeFailure){ const failure=probeFailure; probeFailure=null;
+   return {ok:false,error:{code:'CONFLICT',message:'project folder refused',details:failure}}; }
  // Mirrors the host: an explicit primary is promoted and stays the first root.
  const primary=input.primary??input.folders[0];
  if(primary===owner.primaryPath) return {ok:false,error:{code:'CONFLICT',message:'primary conflict',details:{ownerName:owner.name}}};
