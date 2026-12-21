@@ -252,9 +252,7 @@ pub(crate) fn pin_artifact_directory(
     base: &Path,
 ) -> io::Result<ArtifactDirectory> {
     let anchor = directory.join(".anchor");
-    Ok(ArtifactDirectory(
-        open_pinned(&anchor, Some(base))?.parent,
-    ))
+    Ok(ArtifactDirectory(open_pinned(&anchor, Some(base))?.parent))
 }
 
 pub(crate) fn check_artifact_directory(
