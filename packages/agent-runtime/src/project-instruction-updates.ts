@@ -3,7 +3,49 @@ import type {
   AfterToolCallResult,
   AgentMessage,
 } from "@earendil-works/pi-agent-core";
+import type { JsonObject, JsonValue } from "@earendil-works/pi-ai";
 import type { ProjectInstruction, ProjectInstructions } from "./project-instructions.js";
+
+export const PROJECT_INSTRUCTION_DELIVERY: unique symbol = Symbol(
+  "pi-desktop.project-instructions.delivery",
+);
+
+const STRUCTURED_KEY = "__piDesktopProjectInstructions";
+
+type DeliveredMessage = AgentMessage & {
+  [PROJECT_INSTRUCTION_DELIVERY]?: readonly ProjectInstruction[];
+};
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isJsonObject(value: JsonValue | undefined): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Recover only runtime-owned delivery metadata, never matching text markers. */
+export function projectInstructionsFromStructuredContent(
+  structuredContent: unknown,
+): ProjectInstruction[] | undefined {
+  if (!isPlainRecord(structuredContent)) return undefined;
+  const marker = structuredContent[STRUCTURED_KEY];
+  if (!isPlainRecord(marker) || marker.version !== 1 || !Array.isArray(marker.entries)) {
+    return undefined;
+  }
+  const entries: ProjectInstruction[] = [];
+  for (const entry of marker.entries) {
+    if (
+      !isPlainRecord(entry) ||
+      typeof entry.source !== "string" ||
+      typeof entry.content !== "string"
+    ) {
+      return undefined;
+    }
+    entries.push({ source: entry.source, content: entry.content });
+  }
+  return entries;
+}
 
 /**
  * Project instructions resolved after the system prompt was composed.
@@ -16,8 +58,8 @@ export class ProjectInstructionUpdates {
   /** Instruction source -> the content the model has already received. */
   private known = new Map<string, string>();
   private pending: Array<{ path: string; chain: ProjectInstructions }> = [];
-  /** Blocks retained in restored model context; matched while taking updates. */
-  private deliveredBlocks: string[] = [];
+  /** Runtime-owned deliveries retained in restored model context. */
+  private delivered = new Map<string, Set<string>>();
 
   constructor(base?: ProjectInstructions, messages?: readonly AgentMessage[]) {
     this.reset(base, messages);
@@ -29,7 +71,12 @@ export class ProjectInstructionUpdates {
    */
   reset(base?: ProjectInstructions, messages?: readonly AgentMessage[]): void {
     this.known = new Map((base?.entries ?? []).map((entry) => [entry.source, entry.content]));
-    this.deliveredBlocks = (messages ?? []).flatMap(deliveredInstructionBlocks);
+    this.delivered = new Map();
+    for (const message of messages ?? []) {
+      for (const entry of (message as DeliveredMessage)[PROJECT_INSTRUCTION_DELIVERY] ?? []) {
+        this.rememberDelivered(entry);
+      }
+    }
   }
 
   /** Record the chain resolved for a file tool before the tool runs. */
@@ -43,9 +90,28 @@ export class ProjectInstructionUpdates {
    * chains wait for the next result the model actually reads.
    */
   deliver(context: AfterToolCallContext, result: AfterToolCallResult | undefined): AfterToolCallResult | undefined {
-    const update = this.take();
-    if (!update) return result;
-    return { ...result, content: [...(result?.content ?? context.result.content), { type: "text", text: update }] };
+    const update = this.takeUpdate();
+    const existing = result?.structuredContent ?? context.result.structuredContent;
+    const existingRecord = isJsonObject(existing) ? existing : undefined;
+    const mustSanitize = existingRecord !== undefined && Object.hasOwn(existingRecord, STRUCTURED_KEY);
+    if (!update.text && !mustSanitize) return result;
+    const preserved: JsonObject = existingRecord
+      ? { ...existingRecord }
+      : existing === undefined
+        ? {}
+        : { value: existing };
+    delete preserved[STRUCTURED_KEY];
+    const structuredContent: JsonObject = {
+      ...preserved,
+      [STRUCTURED_KEY]: { version: 1, entries: update.entries },
+    };
+    return {
+      ...result,
+      ...(update.text
+        ? { content: [...(result?.content ?? context.result.content), { type: "text", text: update.text }] }
+        : {}),
+      structuredContent,
+    };
   }
 
   /**
@@ -54,6 +120,10 @@ export class ProjectInstructionUpdates {
    * deliver them once.
    */
   take(): string | undefined {
+    return this.takeUpdate().text;
+  }
+
+  private takeUpdate(): { text?: string; entries: ProjectInstruction[] } {
     const pending = this.pending;
     this.pending = [];
     const paths: string[] = [];
@@ -61,44 +131,33 @@ export class ProjectInstructionUpdates {
     for (const { path, chain } of pending) {
       const entries = chain.entries.filter((entry) =>
         this.known.get(entry.source) !== entry.content &&
-        !this.deliveredBlocks.some((block) => block.includes(renderedEntry(entry))));
-      for (const entry of entries) this.known.set(entry.source, entry.content);
+        !this.delivered.get(entry.source)?.has(entry.content));
+      for (const entry of entries) {
+        this.known.set(entry.source, entry.content);
+        this.rememberDelivered(entry);
+      }
       if (entries.length) paths.push(path);
       fresh.push(...entries);
     }
-    return projectInstructionUpdatePrompt(paths, fresh);
+    return {
+      text: projectInstructionUpdatePrompt(paths, fresh),
+      entries: fresh,
+    };
   }
 
   /** Chains that no tool result carried are dropped with their prompt. */
   clearPending(): void {
     this.pending = [];
   }
-}
 
-function deliveredInstructionBlocks(message: AgentMessage): string[] {
-  if (message.role !== "toolResult") return [];
-  const content: unknown = message.content;
-  const text = typeof content === "string"
-    ? content
-    : Array.isArray(content)
-      ? content.flatMap((block) => {
-          if (!block || typeof block !== "object") return [];
-          const candidate = block as { type?: unknown; text?: unknown };
-          return candidate.type === "text" && typeof candidate.text === "string"
-            ? [candidate.text]
-            : [];
-        }).join("\n")
-      : "";
-  const blocks: string[] = [];
-  const pattern = /<project-instructions>\n([\s\S]*?)\n<\/project-instructions>/g;
-  for (const match of text.matchAll(pattern)) {
-    if (match[1]) blocks.push(match[1]);
+  private rememberDelivered(entry: ProjectInstruction): void {
+    let contents = this.delivered.get(entry.source);
+    if (!contents) {
+      contents = new Set();
+      this.delivered.set(entry.source, contents);
+    }
+    contents.add(entry.content);
   }
-  return blocks;
-}
-
-function renderedEntry(entry: ProjectInstruction): string {
-  return `## ${entry.source}\n\n${entry.content.trimEnd()}\n`;
 }
 
 export function projectInstructionUpdatePrompt(

@@ -276,7 +276,11 @@ import {
 import { genericModelConfig, visionFromModelConfig } from "./model-capabilities.js";
 import type { ProjectInstructions } from "./project-instructions.js";
 import { projectInstructionsPrompt } from "./project-instructions-prompt.js";
-import { ProjectInstructionUpdates } from "./project-instruction-updates.js";
+import {
+  PROJECT_INSTRUCTION_DELIVERY,
+  ProjectInstructionUpdates,
+  projectInstructionsFromStructuredContent,
+} from "./project-instruction-updates.js";
 import type { CustomSystemPrompt } from "./custom-system-prompt.js";
 import { projectMemoryPrompt } from "./project-memory-prompt.js";
 import {
@@ -1768,7 +1772,7 @@ export function toolResultFromUi(
         : MISSING_TOOL_RESULT_PLACEHOLDER,
     });
   }
-  return {
+  const result: ToolResultMessage = {
     role: "toolResult",
     toolCallId: m.toolCallId ?? "",
     toolName: m.toolName ?? "",
@@ -1788,6 +1792,11 @@ export function toolResultFromUi(
       m.isError === true,
     timestamp,
   };
+  const delivered = projectInstructionsFromStructuredContent(rawRecord?.structuredContent);
+  if (delivered?.length) {
+    Object.defineProperty(result, PROJECT_INSTRUCTION_DELIVERY, { value: delivered });
+  }
+  return result;
 }
 
 function estimateToolTokenUsage(

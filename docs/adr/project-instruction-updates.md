@@ -22,9 +22,9 @@ therefore changes the cached prefix and can invalidate the entire conversation.
    source. A resolved chain queues entries that are new or changed. The next
    parent tool result carries them once in a `<project-instructions>` block
    naming the accessed paths and explaining source scope and precedence.
-   On restore, active tool results that already contain such a block seed the
-   record, so rebuilding the runtime without compaction does not repeat
-   unchanged entries.
+   On restore, runtime-owned delivery metadata carried by active tool results
+   seeds the record, so rebuilding the runtime without compaction does not
+   repeat exact entries. Text that merely resembles a marker is ignored.
    Codemode calls and Composer file prefetches queue chains without consuming
    them because the model does not read those results as direct tool output.
    A resolver fallback queues nothing.
@@ -47,8 +47,8 @@ therefore changes the cached prefix and can invalidate the entire conversation.
 - A deleted rule file is not retracted from existing context. Root-chain
   changes between prompts are handled by runtime rebuild as specified in
   ADR 0037.
-- Restored context suppresses unchanged entries already present in active tool
-  results; a checkpoint that removed the carrying result makes them eligible
+- Restored context suppresses exact entries already carried by runtime delivery
+  metadata; a checkpoint that removed the carrying result makes them eligible
   again when the path is next resolved.
 
 ## Alternatives

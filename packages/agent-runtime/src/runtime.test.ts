@@ -39,7 +39,6 @@ import { builtinModeDefinition } from "./mode-definitions.js";
 
 import { COMPACTION_SUMMARY_MAX_RETRIES } from "./compaction-summary-input.js";
 import { loadInstructionChain, type ProjectInstructions } from "./project-instructions.js";
-import { projectInstructionUpdatePrompt } from "./project-instruction-updates.js";
 import { classifyAgentError } from "./agent-errors.js";
 import {
   PROVIDER_RATE_LIMIT_MAX_RETRIES,
@@ -620,28 +619,55 @@ describe("ordered read preparation", () => {
   it("does not redeliver restored project instructions after a runtime rebuild", async () => {
     const root = { source: "AGENTS.md", content: "Root rules." };
     const nested = { source: "pkg/AGENTS.md", content: "Package rules." };
-    const delivered = projectInstructionUpdatePrompt(["pkg/a.ts"], [nested])!;
     const createdAt = "2026-12-21T00:00:00.000Z";
+    let persistedResult: unknown;
+    const host = {
+      call: vi.fn(async (method: string, args?: any) => {
+        if (method === "project.instructions.resolve") {
+          return { entries: [root, nested] };
+        }
+        if (method === "tools.execute") {
+          return {
+            ok: true,
+            content: args?.args?.path === "pkg/a.ts" ? "old file" : "new file",
+          };
+        }
+        return undefined;
+      }),
+    };
+    const first = createRuntime({
+      host,
+      projectPath: "/project",
+      projectInstructions: { entries: [root] },
+      onEvent: (envelope) => {
+        const event = (envelope as any).event;
+        if (event?.type === "tool_end" && event.toolCallId === "old-read") {
+          persistedResult = event.result;
+        }
+      },
+    });
+    (first as any).models = {
+      streamSimple: scriptedStream(
+        [[toolCall("old-read", "Read", { path: "pkg/a.ts" })]],
+      ),
+    };
+    try {
+      await first.prompt("Read the package file.");
+      expect(persistedResult).toBeDefined();
+    } finally {
+      await first.dispose();
+    }
+
     const history = [
       { id: "user-1", role: "user", content: "Earlier read", createdAt, status: "complete" },
       { id: "assistant-1", role: "assistant", content: "", createdAt, status: "complete" },
       {
         id: "tool-1", role: "tool", content: "old file", createdAt, status: "complete",
         toolCallId: "old-read", toolName: "Read", toolArgs: { path: "pkg/a.ts" },
-        toolStatus: "success",
-        toolResult: { content: [{ type: "text", text: `old file\n${delivered}` }] },
+        toolStatus: "success", toolResult: persistedResult,
       },
     ];
     const requests: AgentMessage[][] = [];
-    const host = {
-      call: vi.fn(async (method: string) => {
-        if (method === "project.instructions.resolve") {
-          return { entries: [root, nested] };
-        }
-        if (method === "tools.execute") return { ok: true, content: "new file" };
-        return undefined;
-      }),
-    };
     const runtime = createRuntime({
       host,
       history: history as any,

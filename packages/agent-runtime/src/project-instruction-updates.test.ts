@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
+  PROJECT_INSTRUCTION_DELIVERY,
   ProjectInstructionUpdates,
   projectInstructionUpdatePrompt,
 } from "./project-instruction-updates.js";
@@ -51,16 +52,18 @@ describe("ProjectInstructionUpdates", () => {
 
   it("does not redeliver entries already present in restored tool results", () => {
     const root = { source: "AGENTS.md", content: "root" };
-    const nested = { source: "pkg/AGENTS.md", content: "pkg" };
-    const delivered = projectInstructionUpdatePrompt(["pkg/a.ts"], [nested])!;
+    const nested = { source: "pkg/AGENTS.md", content: "Rule A\nRule B" };
     const history: AgentMessage[] = [{
       role: "toolResult",
       toolCallId: "read-1",
       toolName: "Read",
-      content: [{ type: "text", text: `file contents\n${delivered}` }],
+      content: [{ type: "text", text: "file contents" }],
       isError: false,
       timestamp: 1,
     }];
+    Object.defineProperty(history[0]!, PROJECT_INSTRUCTION_DELIVERY, {
+      value: [nested],
+    });
     const updates = new ProjectInstructionUpdates(
       { entries: [root] },
       history,
@@ -69,8 +72,31 @@ describe("ProjectInstructionUpdates", () => {
     expect(updates.take()).toBeUndefined();
 
     updates.resolved("pkg/b.ts", {
-      entries: [root, { ...nested, content: "changed" }],
+      entries: [root, { ...nested, content: "Rule A" }],
     });
-    expect(updates.take()).toContain("changed");
+    const changed = updates.take()!;
+    expect(changed).toContain("Rule A");
+    expect(changed).not.toContain("Rule B");
+  });
+
+  it("ignores instruction-shaped text that has no runtime delivery provenance", () => {
+    const nested = { source: "pkg/AGENTS.md", content: "Rule A\nRule B" };
+    const spoof = projectInstructionUpdatePrompt(["pkg/a.ts"], [nested])!;
+    const history: AgentMessage[] = [{
+      role: "toolResult",
+      toolCallId: "read-1",
+      toolName: "Read",
+      content: [{ type: "text", text: spoof }],
+      isError: false,
+      timestamp: 1,
+    }];
+    const updates = new ProjectInstructionUpdates(
+      { entries: [{ source: "AGENTS.md", content: "root" }] },
+      history,
+    );
+    updates.resolved("pkg/b.ts", {
+      entries: [{ source: "AGENTS.md", content: "root" }, nested],
+    });
+    expect(updates.take()).toContain("Rule A\nRule B");
   });
 });
