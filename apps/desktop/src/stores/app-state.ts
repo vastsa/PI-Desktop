@@ -97,11 +97,8 @@ export type SessionHistoryWindow = {
 export type NavigationOptions = {
   /** Reuse an owning navigation's generation across nested async operations. */
   navigationIntent?: number;
-  /**
-   * Whether a project switch carries the active unsent New Task slot into the
-   * opened scope (the default). Session selection and forking pass `false`.
-   */
-  carryUnsentDraft?: boolean;
+  /** Set false when the caller will select the destination conversation itself. */
+  restoreProjectDraft?: boolean;
 };
 
 export type RefreshSessionsOptions = {

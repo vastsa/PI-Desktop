@@ -31,6 +31,7 @@ import { useComposerAttachments } from "../../apps/desktop/src/features/chat/com
 import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
 import { ComposerInput } from "../../apps/desktop/src/features/chat/composer/ComposerInput";
 import { ComposerAutocomplete } from "../../apps/desktop/src/components/ComposerAutocomplete";
+import { SessionLinkChip } from "../../apps/desktop/src/features/chat/transcript/shared";
 import {
   createFileReference,
   nextChipToken,
@@ -40,6 +41,7 @@ import { api } from "../../apps/desktop/src/lib/api";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import "../../apps/desktop/src/styles/tokens.css";
 import "../../apps/desktop/src/styles/composer.css";
+import "../../apps/desktop/src/styles/messages.css";
 
 let catalogReads = 0;
 api.fsIndex = async () => ({ entries: [
@@ -418,6 +420,31 @@ window.agentMentionProbe = async () => {
     "remote folder continuation attached a local card or stopped browsing",
   );
 
+  useAppStore.setState({ activeSessionId: undefined, workspace: { path: "/home-a", name: "A" } });
+  flushSync(() => rootNode.render(<Fixture agentsEnabled={false} sessionId={null} workspacePath="/home-a" />));
+  await type("draft in project A");
+  useAppStore.setState({ workspace: { path: "/home-b", name: "B" } });
+  flushSync(() => rootNode.render(<Fixture agentsEnabled={false} sessionId={null} workspacePath="/home-b" />));
+  await settle();
+  check(draft.value === "", "A's unmaterialized home draft appeared in B");
+  await type("draft in project B");
+  useAppStore.setState({ workspace: { path: "/home-a", name: "A" } });
+  flushSync(() => rootNode.render(<Fixture agentsEnabled={false} sessionId={null} workspacePath="/home-a" />));
+  await settle();
+  check(draft.value === "draft in project A", "returning to A lost its home draft");
+
+  const longTitle = "A long conversation title that must continue across multiple narrow transcript lines";
+  useAppStore.setState({ sessions: [{ id: "s2", title: longTitle }] });
+  flushSync(() => rootNode.render(
+    <div className="message-row user" style={{ width: 140, fontSize: 19, display: "block" }}>
+      Before <SessionLinkChip sessionId="s2" /> after
+    </div>,
+  ));
+  const chip = document.querySelector('[data-action="open-session-reference"]');
+  const label = chip?.querySelector(".composer-chip-name");
+  check(label?.textContent.includes(longTitle) && label.getClientRects().length > 1,
+    "a long user-message conversation reference did not wrap");
+  check(getComputedStyle(label).fontSize === "19px", "the reference did not inherit the message font");
   flushSync(() => rootNode.unmount());
   return { passed: true, serialized };
 };
@@ -436,6 +463,7 @@ test("the Composer preserves agent, card clipboard, folder, and project-switch b
       format: "esm",
       jsx: "automatic",
       define: { "process.env.NODE_ENV": '"production"' },
+      loader: { ".woff2": "empty", ".woff": "empty", ".ttf": "empty" },
       alias: {
         "@pi-desktop/i18n": join(root, "packages/i18n/src"),
         "@pi-desktop/shared": join(root, "packages/shared/src"),

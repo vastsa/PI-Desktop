@@ -49,7 +49,8 @@
   max-width: 240px;
 }
 
-.message-row:not(.user) .composer-chip {
+.message-row:not(.user) .composer-chip,
+.message-row .composer-chip[data-action="open-session-reference"] {
   height: auto;
   padding: 0 6px;
   font: inherit;
@@ -62,7 +63,7 @@
    next line and leaves the rest of its line blank, so this one is an inline run
    instead: it breaks with the text, its first line still reaches the right edge
    of the line it started on, and the tile continues over the break. */
-.message-row:not(.user) .composer-chip[data-action="open-session-reference"] {
+.message-row .composer-chip[data-action="open-session-reference"] {
   display: inline;
   /* An inline box is as tall as the font (about 1.18em here), so half of the
      leading has to come back as padding for the tile to cover the line box. */
@@ -74,13 +75,13 @@
 }
 
 /* `gap` only spaces flex items: an inline run needs the icon's own gap. */
-.message-row:not(.user) .composer-chip[data-action="open-session-reference"] .composer-chip-icon {
+.message-row .composer-chip[data-action="open-session-reference"] .composer-chip-icon {
   margin-right: 4px;
 }
 
 /* Break the label where the line needs it instead of ellipsising it: on a full
    line the label is the only part long enough to reach the right edge. */
-.message-row:not(.user) .composer-chip[data-action="open-session-reference"] .composer-chip-name {
+.message-row .composer-chip[data-action="open-session-reference"] .composer-chip-name {
   overflow: visible;
   overflow-wrap: anywhere;
   text-overflow: clip;

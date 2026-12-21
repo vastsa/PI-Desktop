@@ -1263,8 +1263,7 @@
 ## US-UI-11 Empty draft reuse
 - With an empty task B selected, let another session A in the same group
   receive a background update so A's updated time is newer.
-- Expect B to stay the first row under Recent while it is empty and composing;
-  A and the other empty rows keep their ordinary updated-time order.
+- Expect A ahead of B under Recent according to the updated times.
 - Click New task (or the project row's `+` for B's project). Expect the same
   empty B to be reused rather than a second draft; after B's first message is
   sent, New task creates a new durable empty slot. Empty drafts in another

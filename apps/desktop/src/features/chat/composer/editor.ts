@@ -332,14 +332,6 @@ export function chipKind(reference: ComposerFileReference): ChatNodeKind {
   });
 }
 
-function chipIconKey(reference: ComposerFileReference): string {
-  return chipKind(reference);
-}
-
-export function chipMonogram(reference: ComposerFileReference): string | null {
-  return chatNodeMonogram(chipKind(reference), reference.name);
-}
-
 function chipSvg(key: string, size = 13): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CHIP_ICON_SVG[key] ?? CHIP_ICON_SVG.file}</svg>`;
 }
@@ -364,7 +356,8 @@ function buildChipElement(
   chip.className = "composer-chip";
   chip.contentEditable = "false";
   chip.dataset.token = token;
-  chip.dataset.kind = chipKind(reference);
+  const kind = chipKind(reference);
+  chip.dataset.kind = kind;
   // A mark names the plugin that put it there where a file names its path.
   const origin = isPluginMark(reference)
     ? (reference.plugin?.pluginId ?? "")
@@ -376,7 +369,7 @@ function buildChipElement(
   chip.title = origin;
   // An image keeps the compact chip and opens its preview, a session chip opens
   // that conversation, and only plain text expands into editable draft text.
-  const image = !reference.localReference && chipIconKey(reference) === "image";
+  const image = !reference.localReference && kind === "image";
   if (image) chip.dataset.image = "";
   const session = reference.kind === "session";
   if (session) chip.dataset.sessionId = reference.path;
@@ -413,12 +406,12 @@ function buildChipElement(
   const icon = document.createElement("span");
   icon.className = "composer-chip-icon";
   icon.setAttribute("aria-hidden", "true");
-  const monogram = chipMonogram(reference);
+  const monogram = chatNodeMonogram(kind, reference.name);
   if (monogram) {
     // Painted from the attribute so a copied selection never includes a badge.
     icon.dataset.mono = monogram;
   } else {
-    icon.innerHTML = chipSvg(chipIconKey(reference), 13);
+    icon.innerHTML = chipSvg(kind, 13);
   }
 
   const nameSpan = document.createElement("span");

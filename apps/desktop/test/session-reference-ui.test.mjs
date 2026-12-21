@@ -308,7 +308,8 @@ test("sent file cards keep their saved line range and local file size", () => {
     "a saved line range remains a quieter suffix",
   );
   assert.ok(
-    html.indexOf(">b.ts (4:8)<") < html.indexOf(">notes.md · 2 KiB<"),
+    html.indexOf('>b.ts<span class="composer-chip-extra"> (4:8)</span>') <
+      html.indexOf(">notes.md · 2 KiB<"),
     "file cards keep their message order",
   );
 });

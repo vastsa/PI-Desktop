@@ -102,11 +102,11 @@ export function useComposerTransforms(options: {
         text,
         ...(providerId && modelId ? { modelKey: `${providerId}/${modelId}` } : {}),
       });
-      const currentSessionId = useAppStore.getState().activeSessionId;
+      const { activeSessionId: currentSessionId, workspace } = useAppStore.getState();
       if (
         requestRef.current !== requestToken ||
         currentSessionId !== sourceSessionId ||
-        draftKeyForSession(currentSessionId) !== sourceDraftKey ||
+        draftKeyForSession(currentSessionId, workspace?.path) !== sourceDraftKey ||
         versionRef.current !== sourceVersion ||
         !transformsRef.current.some((candidate) => composerTransformKey(candidate) === key)
       ) {
@@ -137,11 +137,11 @@ export function useComposerTransforms(options: {
         setEditorCaret(element, nextText.length);
       });
     } catch (error) {
-      const currentSessionId = useAppStore.getState().activeSessionId;
+      const { activeSessionId: currentSessionId, workspace } = useAppStore.getState();
       if (
         requestRef.current !== requestToken ||
         currentSessionId !== sourceSessionId ||
-        draftKeyForSession(currentSessionId) !== sourceDraftKey ||
+        draftKeyForSession(currentSessionId, workspace?.path) !== sourceDraftKey ||
         versionRef.current !== sourceVersion ||
         !transformsRef.current.some((candidate) => composerTransformKey(candidate) === key)
       ) {

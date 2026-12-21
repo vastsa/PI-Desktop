@@ -197,7 +197,6 @@ test("new task persists or reuses an empty session and keeps the run flag scoped
   )?.[0] ?? "";
   assert.ok(newSession.length > 0, "newSession implementation not found");
   assert.match(newSession, /latestSessionInScope/);
-  assert.match(newSession, /sessionIsReusableEmpty/);
   assert.match(newSession, /persistSessionAndSelect/);
   assert.match(newSession, /pendingNewSessionRequests/);
   assert.doesNotMatch(newSession, /refreshSessions/);

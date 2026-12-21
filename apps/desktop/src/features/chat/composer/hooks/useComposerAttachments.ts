@@ -11,7 +11,8 @@ import { FILE_LINES_CLIPBOARD_TYPE, MAX_FILE_LINE_REFERENCES, parseFileLineRefer
 import { materializeDraftSession, useAppStore } from "../../../../stores/app-store";
 import { api } from "../../../../lib/api";
 import {
-  HOME_DRAFT_KEY,
+  draftKeyForSession,
+  isHomeDraftKey,
   deleteComposerDraft,
   draftFileReference,
   writeComposerDraft,
@@ -191,8 +192,8 @@ export function useComposerAttachments({
       const currentSessionId = useAppStore.getState().activeSessionId;
       if (currentSessionId === sessionId) {
         draft.applyEditorDraft(nextText, nextReferences, selectionStart + inserted.length);
-      } else if (sourceDraftKey === HOME_DRAFT_KEY) {
-        deleteComposerDraft(HOME_DRAFT_KEY);
+      } else if (isHomeDraftKey(sourceDraftKey)) {
+        deleteComposerDraft(sourceDraftKey);
       }
       showToast(t, "chat.filesAttached", { count: chips.length }, "success");
     } catch (error) {
@@ -405,7 +406,8 @@ export function useComposerAttachments({
           result = await api.pasteFiles(sessionId, payload);
         }
         if (native && readComposerDraftRevision(sourceDraftKey) !== sourceRevision) {
-          if (useAppStore.getState().activeSessionId === sourceSessionId) {
+          const { activeSessionId: currentSessionId, workspace } = useAppStore.getState();
+          if (draftKeyForSession(currentSessionId, workspace?.path) === sourceDraftKey) {
             sourceValue = readEditorValue(editor);
             const selection = editorSelectionRange(editor);
             selectionStart = selection.start;
@@ -453,8 +455,8 @@ export function useComposerAttachments({
         const currentSessionId = useAppStore.getState().activeSessionId;
         if (currentSessionId === sessionId) {
           draft.applyEditorDraft(nextText, nextReferences, selectionStart + inserted.length);
-        } else if (sourceDraftKey === HOME_DRAFT_KEY) {
-          deleteComposerDraft(HOME_DRAFT_KEY);
+        } else if (isHomeDraftKey(sourceDraftKey)) {
+          deleteComposerDraft(sourceDraftKey);
         }
         if (!native) showToast(
           t,
@@ -572,11 +574,11 @@ export function useComposerAttachments({
           ...chips.map((chip) => draftFileReference(chip.reference)),
         ],
       });
-      const currentSessionId = useAppStore.getState().activeSessionId;
-      if (currentSessionId === sessionId) {
+      const { activeSessionId: currentSessionId, workspace } = useAppStore.getState();
+      if (draftKeyForSession(currentSessionId, workspace?.path) === targetKey) {
         draft.applyEditorDraft(nextText, nextReferences, selectionStart + inserted.length);
-      } else if (sourceDraftKey === HOME_DRAFT_KEY && sessionId) {
-        deleteComposerDraft(HOME_DRAFT_KEY);
+      } else if (isHomeDraftKey(sourceDraftKey) && sessionId) {
+        deleteComposerDraft(sourceDraftKey);
       }
       if (chips.length) showToast(t, "chat.filesAttached", { count: chips.length }, "success");
     } catch (error) {

@@ -691,10 +691,12 @@ visually distinct from list content.
   respect reduced motion.
 - Right-click the `Projects` heading or empty project-list chrome: open a
   single-item create menu that runs the same Create project dialog action
-- Click project `+`: activate that project, then select its most recent empty
-  session or create a durable empty session bound to its exact path
-- Click the `Sessions` heading message-plus action: clear the workspace, then
-  select the most recent empty temporary session or create a durable empty one
+- Click project `+`: activate that project and resolve New Task within its
+  exact path. Prefer the selected eligible empty session, then the most recent
+  eligible session with a cached draft, then the latest session if empty and
+  eligible. Otherwise create a durable empty session in the project.
+- Click the `Sessions` heading message-plus action: clear the workspace and
+  apply the same New Task reuse order within Temporary.
 - Sessions and Projects heading actions reveal together when their toolbar is
   hovered or keyboard-focused; the controls remain keyboard-reachable while
   visually hidden at rest
@@ -4738,10 +4740,9 @@ Conversation overflow                    Composer draft (unsent)
   the same active draft restores independent references that remain removable;
   other drafts and applications receive plain text. Sent file cards preserve a
   saved line range and a live local file's size in their visible label.
-- A chip inside a message borrows that message's own face, size and leading, and
-  its tile is sized and aligned by that leading so it covers exactly one line of
-  message text: the label sits on the line's baseline instead of poking out of
-  the composer's compact box. The 11.5px/20px metric is draft-only.
+- A conversation reference borrows the message's face, size and leading,
+  with the label aligned to the text baseline. User-message file nodes use the
+  compact Composer geometry defined in the design system.
 - A conversation reference is an inline run rather than an atomic chip: it breaks
   with the line it sits on, so a reference too wide for the line continues on the
   next line and leaves the line it started on filled. Chromium never fragments a

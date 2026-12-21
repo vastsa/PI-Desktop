@@ -46,7 +46,6 @@ import {
   selectRecentSessions,
 } from "../lib/sidebar-recent-sessions";
 import { listableSessions } from "../lib/session-origin";
-import { sessionIsReusableEmpty } from "../lib/session-create";
 import {
   composerDropItems,
   hasComposerFileDrag,
@@ -254,7 +253,6 @@ export function Sidebar({
   const sessionView = useAppStore((s) => s.sessionView);
   const projectSort = useAppStore((s) => s.projectSort);
   const runningSessions = useAppStore((s) => s.runningSessions);
-  const activeMessageCount = useAppStore((s) => s.messages.length);
   const sessionOutcomes = useAppStore((s) => s.sessionOutcomes);
   const pendingPermissions = useAppStore((s) => s.pendingPermissions);
   const setPage = useAppStore((s) => s.setPage);
@@ -1005,26 +1003,12 @@ export function Sidebar({
   );
   // Recent sessions: temporary chats plus every session shown under a retained
   // project, so a project's newest work stays visible while it is folded.
-  const composingSlotId = useMemo(() => {
-    if (!activeSessionId || page !== "chat") return null;
-    const selected = sessions.find(
-      (session) => session.id === activeSessionId,
-    );
-    if (!selected) return null;
-    return sessionIsReusableEmpty(selected, {
-      running: runningSessions[activeSessionId] === true,
-      liveMessageCount: activeMessageCount,
-    })
-      ? activeSessionId
-      : null;
-  }, [activeMessageCount, activeSessionId, page, runningSessions, sessions]);
   const recentSessions = useMemo(
     () => selectRecentSessions(
       [...temporarySessions, ...projectEntries.flatMap((entry) => entry.sessions)],
       pinnedSessionIds,
-      composingSlotId,
     ),
-    [composingSlotId, temporarySessions, projectEntries, pinnedSessionIds],
+    [temporarySessions, projectEntries, pinnedSessionIds],
   );
   const {
     visibleSessions: visibleRecentSessions,

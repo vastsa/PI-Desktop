@@ -25,30 +25,14 @@ test("recent sessions merge project and temporary chats newest first, without pi
   assert.deepEqual(sessions[0].id, "project-old", "input order is untouched");
 });
 
-test("the selected composing slot leads recent history without reordering other rows", () => {
+test("background activity stays newer than the composing slot", () => {
   const sessions = [
     { id: "a-background", updatedAt: at(9) },
     { id: "b-composing", updatedAt: at(2) },
     { id: "c-other-empty", updatedAt: at(1) },
   ];
   assert.deepEqual(
-    selectRecentSessions(sessions, new Set(), "b-composing").map(
-      (session) => session.id,
-    ),
-    ["b-composing", "a-background", "c-other-empty"],
-  );
-  assert.deepEqual(
-    selectRecentSessions(sessions, new Set()).map((session) => session.id),
-    ["a-background", "b-composing", "c-other-empty"],
-  );
-  assert.deepEqual(
-    selectRecentSessions(sessions, new Set(["b-composing"]), "b-composing").map(
-      (session) => session.id,
-    ),
-    ["a-background", "c-other-empty"],
-  );
-  assert.deepEqual(
-    selectRecentSessions(sessions, new Set(), "not-listed").map(
+    selectRecentSessions(sessions, new Set()).map(
       (session) => session.id,
     ),
     ["a-background", "b-composing", "c-other-empty"],

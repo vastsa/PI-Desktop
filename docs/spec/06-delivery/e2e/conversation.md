@@ -913,10 +913,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Reuse is decided from the in-memory list plus renderer empty signals
   (`messageCount`, live rows, running flag, submitted drafts), not a blocking
   `session.list`. If the selected in-scope session is eligible and empty, it
-  stays the reuse candidate; otherwise the latest empty session is selected on
-  the first frame; if neither is reusable, the empty home replaces the previous
-  transcript immediately and one durable empty session is created from
-  `session.create`. The composer becomes editable with the Send control
+  stays the reuse candidate. Then consider the destination's cached unsent
+  draft or its latest session if empty and eligible. If there is no candidate,
+  the empty home replaces the previous transcript immediately and one durable
+  empty session is created from `session.create`. The composer becomes editable with the Send control
   enabled as soon as the destination is selected; an earlier project's
   background turn cannot leave it disabled. Repeating the click while the slot
   is empty selects the same row and creates no duplicate.
@@ -1061,13 +1061,13 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   temporary group and clears the visible workspace, whatever project was
   active (issue #2455); only a project row's `+` or the empty-home project
   switcher creates inside a project. When the target group's latest session is
-  non-empty, the empty home
+  non-empty and there is no draft to resume, the empty home
   replaces the previous transcript on the first frame, then one new row is
   persisted from `session.create` (without a blocking `session.list` /
   `session.get` round-trip) and selected before the first send. A selected,
-  in-scope empty session is reused before the group's latest-session fallback;
-  while it stays empty and composing it leads Recent despite a newer
-  background update to another row. Repeated clicks select that same row (or
+  in-scope empty session is reused before a cached draft or the group's
+  latest-session fallback. Recent stays sorted by update time. Repeated clicks
+  select that same row (or
   do nothing when already selected) and create no duplicate. Sending updates the
   same row's title and message count; the project and temporary groups keep
   independent slots.
@@ -1080,23 +1080,21 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `session-create.test.mjs`, `session-project-scope.test.mjs`); full UI
   scenario Draft
 
-## E2E-SESSION-unsent-draft-follows-project-switch: An unsent New Task follows a project switch
+## E2E-SESSION-restore-project-drafts: Project scopes restore independent drafts
 
 - **Preconditions**: Two projects are open plus the Temporary group; the active
   New Task has not sent a message yet.
-- **Steps**: 1) Start a New Task in the first project and type text, a pasted
-  local file card, an image, and an absolute folder card without sending. 2) Switch projects from
-  the sidebar project row, then from the empty-home switcher, then leave for
-  Temporary, then return to the first project. 3) Send the message. 4) After
-  the reply, switch projects again.
-- **Expected**: Every switch keeps the same session id visible with its text,
-  pasted local file, image, and absolute folder card intact while the session
-  row regroups into the opened project or Temporary, and no second empty row
-  is created. Workspace-relative file chips follow the existing rule and drop
-  when their owning workspace changes. Sending posts that
-  one session in the project it was last moved to. After send, the conversation
-  stays in its project and the target group's empty slot is resolved as usual.
-  Session selection and forking never move an unsent draft.
+- **Steps**: 1) Start a New Task in each project. Enter different text and
+  attach an image, a workspace-relative file, and a local folder in each.
+  2) Return to each project using both the sidebar and the empty-home
+  switcher. Visit Temporary and repeat the switch. 3) Delay opening the
+  destination workspace and submit the source session's first message before
+  the destination becomes visible.
+- **Expected**: Each scope restores its own session, text, and attachments.
+  Unmaterialized home drafts also remain in their own scope. A prompt already
+  targeting the source session uses the source project's context. A stale
+  switch leaves the newest destination selected. Session selection and
+  forking open their requested conversation.
 - **Specs linked**: `04-ux/01-ui-ia.md` (§5), `04-ux/09-interaction-patterns.md`
   (§7.2), ADR 0113, ADR 0351
 - **Acceptance**: C (session lifecycle), F (persistence)
@@ -1104,7 +1102,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Status**: Source-level regression covered
   (`unsent-draft-project-switch.test.mjs`, `session-project-scope.test.mjs`);
   Electron Composer coverage in `composer-agent-mention-user-path.test.mjs`;
-  Kylin ARM64 UI scenario Draft
+  Kylin ARM64 offline IME and clipboard acceptance pending.
 
 ## E2E-011f2: A conversation leaves or joins a project from its crumb
 

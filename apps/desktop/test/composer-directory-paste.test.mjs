@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { FILE_LINES_CLIPBOARD_TYPE } from "@pi-desktop/shared";
+import { draftKeyForSession, isHomeDraftKey } from "../src/lib/composer-draft-cache.ts";
 
 function extract(source, name) {
   const tree = ts.createSourceFile("module.ts", source, ts.ScriptTarget.Latest, true);
@@ -30,7 +31,7 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
   const element = { textContent: "before after" };
   const context = {
     inputBlocked: false, attachmentsAllowed: true, activeSessionId,
-    draftKey: sourceSessionId ?? "home", largePasteThreshold: 1000,
+    draftKey: draftKeyForSession(sourceSessionId, workspacePath), largePasteThreshold: 1000,
     ref: { current: element }, valueRef: { current: element.textContent },
     previousWorkspacePathRef: { current: "/synthetic/project" },
     snapshotReferences: () => [], invalidateComposerTransforms() {},
@@ -69,7 +70,7 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
     readComposerDraft: () => undefined,
     document: { execCommand: (_command, _showUi, text) => { textInsertions.push(text); return true; } },
     insertClipboardText: (_editor, text) => { textInsertions.push(text); return true; },
-    deleteComposerDraft() {}, HOME_DRAFT_KEY: "home",
+    deleteComposerDraft() {}, draftKeyForSession, isHomeDraftKey,
     useAppStore: { getState: () => ({ activeSessionId, workspace: { path: workspacePath }, sessions: [{ id: "source" }, { id: "created" }] }) },
     materializeDraftSession: async () => { created.push(workspacePath); activeSessionId = "created"; return "created"; },
   };

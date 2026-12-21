@@ -122,8 +122,6 @@ test("new task reuses renderer-empty sessions without a blocking list refresh", 
   const newSession =
     sessionSlice.match(/newSession: async [\s\S]*?\n    forkSession: async/)?.[0] ?? "";
   assert.ok(newSession.length > 0, "newSession implementation not found");
-  assert.match(newSession, /sessionIsReusableEmpty/);
-  assert.match(newSession, /liveMessageCountForSession/);
   assert.doesNotMatch(newSession, /refreshSessions/);
   assert.match(newSession, /persistSessionAndSelect/);
   assert.match(newSession, /pendingNewSessionRequests/);

@@ -36,11 +36,11 @@ builtin command contracts.
   independently discoverable.
 - `New Task` starts in the temporary group, never the project the user happens
   to be viewing (issue #2455). Within the target group it reuses the selected
-  eligible empty session, then that group's most recent empty session;
-  otherwise it reveals the empty home on the first frame and creates the
-  durable empty session. The selected empty slot also leads the Recent list
-  while it stays empty and composing, so a background append cannot displace
-  it (#2405). The action is idempotent within the temporary group.
+  eligible empty session, then the newest eligible session with a draft,
+  then the latest session if empty and eligible. Otherwise it reveals the
+  empty home on the first frame and creates the durable empty session.
+  Recent keeps updated-time ordering. The action is idempotent within the
+  temporary group.
   Project-scoped actions — a project row's `+`, the empty-home
   project switcher, the project index, and worktree sessions — pass their
   target path explicitly and stay in that project. An active remote session

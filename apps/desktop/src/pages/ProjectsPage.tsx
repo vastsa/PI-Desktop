@@ -175,7 +175,7 @@ export function ProjectsPage() {
 
   const activate = async (
     path: string,
-    options?: { carryUnsentDraft?: boolean },
+    options?: { restoreProjectDraft?: boolean },
   ): Promise<boolean> => {
     try {
       const key = normalizeProjectPath(path);
@@ -212,7 +212,7 @@ export function ProjectsPage() {
   };
 
   const openProjectSession = async (path: string, sessionId: string) => {
-    if (!(await activate(path, { carryUnsentDraft: false }))) return;
+    if (!(await activate(path, { restoreProjectDraft: false }))) return;
     if (
       normalizeProjectPath(useAppStore.getState().workspace?.path) !==
       normalizeProjectPath(path)

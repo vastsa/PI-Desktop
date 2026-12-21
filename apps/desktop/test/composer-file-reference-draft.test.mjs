@@ -65,9 +65,8 @@ test("file card shows size, remains removable, and does not expand or preview co
   }
   const globals = {
     document: { createElement: element },
-    chipIconKey: () => "file",
     chipKind: (value) => chatNodeKind(value),
-    chipMonogram: (value) => chatNodeMonogram(chatNodeKind(value), value.name),
+    chatNodeMonogram,
     chipSvg: () => "",
     isPluginMark: () => false,
     fileLineLabel,

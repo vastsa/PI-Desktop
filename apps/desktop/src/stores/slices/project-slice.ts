@@ -37,7 +37,7 @@ import {
 } from "../../lib/sidebar-session-groups";
 import type { AppState } from "../app-state";
 import type { SessionRuntime } from "../runtime/session-runtime";
-import { carryUnsentDraftSession } from "../runtime/unsent-draft-carry";
+import { findProjectDraft } from "../runtime/project-draft";
 import type { StoreAccess } from "./types";
 
 export type ProjectSliceDependencies = StoreAccess & {
@@ -284,21 +284,7 @@ export function createProjectSlice({
       const switchesVisibleProject =
         normalizeProjectPath(get().activeProjectPath) !==
         normalizeProjectPath(workspace.path);
-      const carried =
-        switchesVisibleProject &&
-        !preserveConversation &&
-        !workspace.remote &&
-        opts?.carryUnsentDraft !== false &&
-        (await carryUnsentDraftSession(
-          { get, set, runtime },
-          workspace.path,
-          intent,
-        ));
-      if (!runtime.navigationIntentIsCurrent(intent)) return null;
-      if (
-        switchesVisibleProject &&
-        !preserveConversation
-      ) {
+      if (switchesVisibleProject && !preserveConversation) {
         get().resetWorkPanelContext();
       }
 
@@ -314,7 +300,7 @@ export function createProjectSlice({
           openProjectPaths,
           openProjects,
           page: "chat" as const,
-          ...(switchesVisibleProject && !preserveConversation && !carried
+          ...(switchesVisibleProject && !preserveConversation
             ? {
                 ...clearSessionPanes(),
                 activeSessionId: undefined,
@@ -335,7 +321,12 @@ export function createProjectSlice({
       } else {
         persistCurrentSidebar(get);
       }
-      return workspace;
+      if (switchesVisibleProject && !preserveConversation && !workspace.remote &&
+          opts?.restoreProjectDraft !== false) {
+        const draft = findProjectDraft(get(), runtime, workspace.path);
+        if (draft) await get().selectSession(draft.id, { navigationIntent: intent });
+      }
+      return runtime.navigationIntentIsCurrent(intent) ? workspace : null;
     },
 
     refreshProject: async (path) => {
@@ -445,16 +436,11 @@ export function createProjectSlice({
       const preserveConversation = runtime.isSessionSelectionForIntent(intent);
       await api.clearProject();
       if (!runtime.navigationIntentIsCurrent(intent)) return;
-      const carried =
-        !preserveConversation &&
-        opts?.carryUnsentDraft !== false &&
-        (await carryUnsentDraftSession({ get, set, runtime }, null, intent));
-      if (!runtime.navigationIntentIsCurrent(intent)) return;
       if (!preserveConversation) get().resetWorkPanelContext();
       set({
         workspace: null,
         activeProjectPath: undefined,
-        ...(preserveConversation || carried
+        ...(preserveConversation
           ? {}
           : {
               ...clearSessionPanes(),
@@ -464,6 +450,11 @@ export function createProjectSlice({
             }),
       });
       persistCurrentSidebar(get);
+      if (!preserveConversation && opts?.restoreProjectDraft !== false) {
+        const draft = findProjectDraft(get(), runtime, null);
+        if (draft) await get().selectSession(draft.id, { navigationIntent: intent });
+        if (!runtime.navigationIntentIsCurrent(intent)) return;
+      }
       const onboarding = await api.getOnboarding();
       if (!runtime.navigationIntentIsCurrent(intent)) return;
       set({ onboarding });
