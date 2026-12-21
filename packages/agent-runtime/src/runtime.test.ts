@@ -537,15 +537,18 @@ describe("ordered read preparation", () => {
       // Both entered before either result is released: no timing-based assertion.
       expect(host.call.mock.calls.filter(([method]) => method === "project.instructions.resolve").map(([, args]) => args.path))
         .toEqual(["a/file.ts", "b/file.ts"]);
-      expect(internal.agent.state.systemPrompt).toContain("rules:b/file.ts");
-      expect(internal.agent.state.systemPrompt).not.toContain("rules:a/file.ts");
+      expect(internal.agent.state.systemPrompt).not.toContain("rules:");
       resolvers.get("b")!({ ok: true, content: "B" });
       await Promise.resolve();
       resolvers.get("a")!({ ok: true, content: "A" });
       await pending;
-      expect(requests[1].filter((message) => message.role === "toolResult").map((message: any) => message.toolCallId))
-        .toEqual(["a", "b"]);
-      expect(internal.agent.state.systemPrompt).toContain("rules:b/file.ts");
+      const results = requests[1].filter((message) => message.role === "toolResult");
+      expect(results.map((message) => message.toolCallId)).toEqual(["a", "b"]);
+      // Both chains reach the model once, with the batch's results.
+      const delivered = JSON.stringify(results.map((message) => message.content));
+      expect(delivered.split("rules:a/file.ts")).toHaveLength(2);
+      expect(delivered.split("rules:b/file.ts")).toHaveLength(2);
+      expect(internal.agent.state.systemPrompt).not.toContain("rules:");
     } finally {
       for (const resolve of resolvers.values()) resolve({ ok: true, content: "cleanup" });
       await runtime.dispose();
@@ -564,8 +567,7 @@ describe("ordered read preparation", () => {
       await runtimeTool(runtime, "Read").execute("parent-read", { path: "parent/a.ts" });
       await childTools[0].execute("child-read", { path: "child/b.ts" });
       expect(apply).toHaveBeenCalledWith({ entries: [{ source: "AGENTS.md", content: "rules:child/b.ts" }] });
-      expect(internal.agent.state.systemPrompt).toContain("rules:parent/a.ts");
-      expect(internal.agent.state.systemPrompt).not.toContain("rules:child/b.ts");
+      expect(internal.agent.state.systemPrompt).not.toContain("rules:");
     } finally { await runtime.dispose(); }
   });
 
@@ -1470,7 +1472,7 @@ function runtimeMatches(
     thinkingLevel: (runtime as any).thinkingLevel,
     pluginTools: (runtime as any).pluginTools,
     pluginSkills: (runtime as any).pluginSkills,
-    projectInstructions: (runtime as any).baseProjectInstructions,
+    projectInstructions: (runtime as unknown as { projectInstructions?: ProjectInstructions }).projectInstructions,
     customSystemPrompt: (runtime as any).customSystemPrompt,
     projectMemory: (runtime as any).projectMemory,
     projectPath: (runtime as any).projectPath,
@@ -1493,7 +1495,7 @@ function runtimeFirstMismatch(
     thinkingLevel: (runtime as any).thinkingLevel,
     pluginTools: (runtime as any).pluginTools,
     pluginSkills: (runtime as any).pluginSkills,
-    projectInstructions: (runtime as any).baseProjectInstructions,
+    projectInstructions: (runtime as unknown as { projectInstructions?: ProjectInstructions }).projectInstructions,
     customSystemPrompt: (runtime as any).customSystemPrompt,
     projectMemory: (runtime as any).projectMemory,
     projectPath: (runtime as any).projectPath,
@@ -2639,7 +2641,6 @@ describe("DesktopAgentRuntime configuration matching", () => {
           (tool: any) => tool.name === "Read",
         );
         await read.execute("tool-in", { path: join(root, "nested", "file.ts") });
-        expect((runtime as any).agent.state.systemPrompt).toContain("Use nested rules.");
 
         await read.execute("tool-out", { path: join(outside, "attached.txt") });
         expect((runtime as any).agent.state.systemPrompt).toContain("Use root rules.");
@@ -2677,10 +2678,6 @@ describe("DesktopAgentRuntime configuration matching", () => {
     await read.execute("tool-1", { path: "packages/api/handler.ts" });
 
     expect(host.call.mock.calls[0][0]).toBe("project.instructions.resolve");
-    expect((runtime as any).agent.state.systemPrompt).toContain(
-      "packages/api/AGENTS.md",
-    );
-    expect((runtime as any).agent.state.systemPrompt).toContain("Run API tests.");
     await runtime.dispose();
   });
 
@@ -2720,11 +2717,10 @@ describe("DesktopAgentRuntime configuration matching", () => {
     await tool.execute(`tool-${toolName}`, params);
 
     expect(host.call.mock.calls[0][0]).toBe("project.instructions.resolve");
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use API rules.");
     await runtime.dispose();
   });
 
-  it("replaces sibling-directory instructions for each file path", async () => {
+  it("delivers each directory's new instructions once without touching the system prompt", async () => {
     const host = {
       call: vi
         .fn()
@@ -2748,12 +2744,12 @@ describe("DesktopAgentRuntime configuration matching", () => {
       (tool: any) => tool.name === "Read",
     );
 
+    const { agent } = runtime as unknown as { agent: Agent };
+    const prompt = agent.state.systemPrompt;
     await read.execute("tool-a", { path: "packages/a/file.ts" });
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use A rules.");
 
     await read.execute("tool-b", { path: "packages/b/file.ts" });
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use B rules.");
-    expect((runtime as any).agent.state.systemPrompt).not.toContain("Use A rules.");
+    expect(agent.state.systemPrompt).toBe(prompt);
     await runtime.dispose();
   });
 
@@ -2843,7 +2839,6 @@ describe("DesktopAgentRuntime configuration matching", () => {
     );
 
     await read.execute("tool-a", { path: "packages/a/file.ts" });
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use A rules.");
 
     await read.execute("tool-b", { path: "packages/b/file.ts" });
 
@@ -10222,7 +10217,7 @@ describe("DesktopAgentRuntime plugin skills (D174)", () => {
 
     const prompt = (runtime as any).agent.state.systemPrompt;
     expect(prompt).toContain("# Skills");
-    expect(prompt).toContain("Use tabs.");
+    expect(prompt).not.toContain("Use tabs.");
 
     await runtime.dispose();
   });

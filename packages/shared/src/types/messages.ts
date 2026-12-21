@@ -222,11 +222,14 @@ export type UiMessage = {
  * `toolCalls` keeps the signature a provider attached to a function call
  * (Gemini's `thoughtSignature`), keyed by call id. The calls themselves are
  * rebuilt from their tool rows, which carry the same id.
+ * `toolCallOrder` records source order for a multi-call response, since
+ * parallel tool rows may be persisted in completion order.
  */
 export type AssistantProviderReplay = {
   version: 1;
   blocks: AssistantProviderReplayBlock[];
   toolCalls?: AssistantProviderReplayToolCall[];
+  toolCallOrder?: string[];
 };
 
 /**

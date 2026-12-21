@@ -303,6 +303,8 @@ export class SubagentRun {
       // before failing. The budget derives from this run's resolved model.
       prepareNextTurnWithContext: (context, signal) =>
         this.prepareNextTurn(context, signal),
+      finishTurn: async () =>
+        this.mutationTermination ? { action: "end" } : undefined,
       afterToolCall: async (context) => this.afterToolCall(context),
       beforeToolCall: opts.beforeToolCall,
       initialState: {

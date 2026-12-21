@@ -86,13 +86,19 @@ AppState mutex while waiting. Cancelling an RPC future does not stop
 spawn_blocking: the blocking task retains the permit until its body ends.
 Unstarted calls are abandoned; a batch close cannot release active disk work.
 Registry limits are 512 calls globally, 128 per batch and 32 MiB of retained
-arguments. Unused metadata expires after 15 minutes; submitted/running calls
-are not expired through a pending permission decision or disk operation.
+arguments plus provider tool-call ids. Host identifiers (`sessionId`,
+`batchId`, `delegationId`) are non-empty and at most 256 bytes. The
+provider-issued `toolCallId` is an opaque token: it must be non-empty and is
+bounded separately at 64 KiB, so long composite ids (for example OpenAI
+Responses `call_<id>|<item_id>`) still register. Unused metadata expires after
+15 minutes; submitted/running calls are not expired through a pending
+permission decision or disk operation.
 
 Host resources replace sidecar PathMutex around calls on the supported path;
 the legacy path retains its original locking. Existing permission, Hashline,
-mutation-recovery and model result semantics remain in force. Parent/delegate
-path instructions still mutate only their own prompt. pi submits tool results
+mutation-recovery and model result semantics remain in force. Delegates update
+their own prompt with resolved path instructions. The parent receives scoped
+updates in tool results under its startup system policy. Pi submits tool results
 in source order, irrespective of completion order. The guarantee covers file
 tools and rollback coordinated by one Host process; arbitrary external writers,
 Bash and another Host instance are not participants in this lease protocol.

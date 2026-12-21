@@ -7,6 +7,28 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Provider setup, credentials, OAuth, model catalogs, wire protocols, usage, and hosted search.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PROVIDER-tool-argument-replay-order
+
+- **Preconditions:** A loopback Chat Completions provider and an isolated
+  session whose tool calls contain deliberately unsorted object keys,
+  including objects inside arrays.
+- **Steps:** Capture a live request, restart the runtime, resume the same
+  history, and capture the restored request. Exercise both direct checkpoint
+  restoration and multi-tool histories across assistant/tool cut boundaries.
+- **Expected:** Equivalent live and restored
+  `tool_calls[].function.arguments` strings are byte-identical, array order
+  is preserved, and every restored historical call stays paired with exactly
+  one result without executing again.
+- **Automated coverage:** `transcript-payload.test.ts` proves the live wire
+  projection; `scripts/e2e-compaction-restore-tool-pairs.mjs` drives real
+  Sidecar restarts and asserts nested/array argument bytes plus multi-tool
+  pairing. `scripts/e2e-file-recovery.mjs` exercises Responses, including
+  out-of-order completion and source-order replay after restart.
+- **Specs linked:** `03-runtime/02-agent-runtime.md`.
+- **Acceptance:** C (chat/stream), F (persistence)
+- **Milestone:** M6+
+- **Status:** Automated
+
 ## E2E-USAGE-explicit-zero-cache
 
 - Complete a controlled Pi request with nonzero input/output and explicit zero

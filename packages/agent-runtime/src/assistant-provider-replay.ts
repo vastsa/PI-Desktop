@@ -19,6 +19,7 @@ import type {
   AssistantProviderReplay,
   AssistantProviderReplayBlock,
   AssistantProviderReplayToolCall,
+  UiMessage,
 } from "@pi-desktop/shared";
 
 /**
@@ -49,6 +50,7 @@ export function captureAssistantProviderReplay(
   if (!Array.isArray(content)) return undefined;
   const blocks: AssistantProviderReplayBlock[] = [];
   const toolCalls: AssistantProviderReplayToolCall[] = [];
+  const toolCallOrder: string[] = [];
   let carriesReplay = false;
   for (const part of content) {
     if (!part || typeof part !== "object") continue;
@@ -83,6 +85,7 @@ export function captureAssistantProviderReplay(
       // call is rebuilt from its tool row, so only the id link is kept.
       const id = nonEmpty(block.id);
       const signature = nonEmpty(block.thoughtSignature);
+      if (id) toolCallOrder.push(id);
       if (id && signature) {
         carriesReplay = true;
         toolCalls.push({ id, signature });
@@ -97,11 +100,12 @@ export function captureAssistantProviderReplay(
       });
     }
   }
-  if (!carriesReplay) return undefined;
+  if (!carriesReplay && toolCallOrder.length < 2) return undefined;
   const replay: AssistantProviderReplay = {
     version: 1,
     blocks,
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
+    ...(toolCallOrder.length > 1 ? { toolCallOrder } : {}),
   };
   return Buffer.byteLength(JSON.stringify(replay), "utf8") > MAX_PROVIDER_REPLAY_BYTES
     ? undefined
@@ -200,14 +204,48 @@ export function restoreAssistantProviderReplay(
 /**
  * Replay data for a finished bubble. When the bubble's text is not this
  * response's own (it kept text from an earlier recovery attempt), the block
- * boundaries no longer apply; only the call-id-linked signatures remain.
+ * boundaries no longer apply. Call metadata still applies.
  */
 export function providerReplayForBubble(
   replay: AssistantProviderReplay | undefined,
   textMatchesResponse: boolean,
 ): AssistantProviderReplay | undefined {
   if (!replay || textMatchesResponse) return replay;
-  return replay.toolCalls?.length
-    ? { version: 1, blocks: [], toolCalls: replay.toolCalls }
+  return replay.toolCalls?.length || replay.toolCallOrder?.length
+    ? {
+      version: 1, blocks: [],
+      ...(replay.toolCalls ? { toolCalls: replay.toolCalls } : {}),
+      ...(replay.toolCallOrder ? { toolCallOrder: replay.toolCallOrder } : {}),
+    }
     : undefined;
+}
+
+/** Reorder recognized tool rows within each assistant's checkpoint segment. */
+export function orderRestoredToolRows(rows: UiMessage[], throughMessageId?: string): UiMessage[] {
+  let ranks = new Map<string, number>();
+  let positions: Array<{ index: number; rank: number; row: UiMessage }> = [];
+  const flush = () => {
+    const ordered = [...positions].sort((left, right) => left.rank - right.rank);
+    positions.forEach(({ index }, offset) => { rows[index] = ordered[offset]!.row; });
+    positions = [];
+  };
+  for (const [index, row] of rows.entries()) {
+    if (row.id === throughMessageId || row.modelSystem) flush();
+    if (row.parentToolCallId || row.nestedParentToolCallId) continue;
+    if (row.role === "assistant" || row.role === "user") {
+      flush();
+      ranks = new Map();
+      const ids = row.providerReplay?.version === 1 ? row.providerReplay.toolCallOrder : undefined;
+      if (Array.isArray(ids)) {
+        ids.forEach((id, rank) => {
+          if (typeof id === "string" && !ranks.has(id)) ranks.set(id, rank);
+        });
+      }
+    } else if (row.role === "tool" && row.toolCallId && row.id !== throughMessageId) {
+      const rank = ranks.get(row.toolCallId);
+      if (rank !== undefined) positions.push({ index, rank, row });
+    }
+  }
+  flush();
+  return rows;
 }

@@ -45,7 +45,10 @@ journeys cover successful reads, saves and directory browsing.
   It drives real parent/delegate pi loops through the real Host: independent
   read dispatch, ordered results, prompt isolation, mixed Read/Write dispatch,
   a successful real-tag Edit, differently named hard-link Read/Write in both
-  source orders, individual review rollback and simultaneous ask-mode approvals.
+  source orders, individual review rollback, an all-Read batch whose provider
+  returns a 458-byte Responses-style composite id followed by a normal id
+  (both registered and executed, not rejected by the Host id budget) and
+  simultaneous ask-mode approvals.
   File symbolic links run where the OS grants creation; otherwise record an
   explicit skip and retain hard-link coverage. This is dispatch/content evidence,
   not a production throughput or Electron UI measurement.
@@ -1063,9 +1066,10 @@ journeys cover successful reads, saves and directory browsing.
      file in that directory.
   5. Edit the root instruction while the session is idle, then submit a
      follow-up task.
-- **Expected**: The initial runtime receives the root chain. Before the file
-  tool executes, the nested instruction is appended after its root source and
-  therefore takes precedence. In one directory, `AGENTS.override.md` wins over
+- **Expected**: The initial runtime receives the root chain and the scope
+  policy. A nested update is delivered in the file tool result. When the model
+  acts on that directory, the policy gives the closest applicable rule
+  precedence and excludes sibling rules. In one directory, `AGENTS.override.md` wins over
   `AGENTS.md`; `CLAUDE.md` and `.claude/CLAUDE.md` are fallback names. The idle
   follow-up uses changed root content rather than reusing the prior runtime.
   Empty, unreadable, oversized, and out-of-root instruction files do not block
@@ -1076,11 +1080,14 @@ journeys cover successful reads, saves and directory browsing.
   is outside the project root, or targets the root itself, keeps the root chain
   rather than clearing the project instructions; instruction files are still
   read only from inside the root. A fixture-backed sidecar run verifies that a
-  nested read applies nested rules and a following attachment read restores the
-  root rules without loading an outside `AGENTS.md`. If path-specific resolution exceeds its
-  two-second deadline or the host is unavailable, the
-  file tool continues with the base chain and does not retain a sibling
-  directory's rules. Repeated file tools in the same directory during one
+  nested read delivers the nested rules with its result, the system prompt keeps
+  the root rules, and a following attachment read adds nothing and never loads
+  an outside `AGENTS.md`. Within one turn, reads in different directories and a
+  root `AGENTS.md` edited mid-turn leave provider-bound system messages
+  unchanged; each new or edited entry arrives once in a tool result. Compaction
+  makes those entries eligible again. If path-specific resolution exceeds its
+  two-second deadline or the host is unavailable, the file tool continues with
+  the base chain and delivers no sibling directory's rules. Repeated file tools in the same directory during one
   prompt reuse one path-resolution claim; the next prompt resolves again so
   changed instruction files are observed. The resolver uses the session-bound
   project root passed at runtime launch and does not issue a per-file
@@ -1089,9 +1096,33 @@ journeys cover successful reads, saves and directory browsing.
 - **Acceptance**: C (chat/stream), F (persistence)
 - **Milestone**: M5
 - **Status**: Resolver and runtime behavior are automated in
-  `project-instructions.test.ts` and `runtime.test.ts`; the fixture-backed
+  `project-instructions.test.ts`, `project-instruction-updates.test.ts`, and
+  `runtime.test.ts`, including restored-history deduplication; the fixture-backed
   sidecar scenario runs through `pnpm test:e2e:hosted-search`. The broader full
   provider/UI journey remains Draft.
+
+## E2E-TOOLS-file-recovery
+
+- **Preconditions:** Built JavaScript packages, Host and Sidecar, a loopback Responses provider,
+  an isolated workspace with conflicting sibling project rules, and Ask mode.
+- **Steps:** Issue parallel writes with a composite ID and a short ID. Resolve
+  the second write first and force a provider retry after both results. Restart
+  the Sidecar and compare replay. Stop a new write while approval is pending,
+  submit a late approval, compact the session, and restart again. Have the
+  provider send three same-path Edit batches with the first containing siblings.
+- **Expected:** The system prompt is stable and defines the scope of the
+  sibling rules. The approved write executes once. The denied and stopped
+  writes preserve the original files. Replay keeps argument bytes, call IDs,
+  and result order. The failure budget stops after the third batch. Empty and
+  oversized IDs report different `INVALID_PARAMS` messages in the Host RPC
+  fixture.
+- **Specs linked:** `03-runtime/02-agent-runtime.md`, `03-runtime/03-tools-and-permissions.md`,
+  `03-runtime/06-host-rpc-protocol.md`, `03-runtime/18-line-anchored-edit-contract.md`.
+- **Acceptance:** C (chat/stream), E (tools and permissions), F (persistence)
+- **Milestone:** M6+
+- **Status:** Automated with `node scripts/e2e-file-recovery.mjs`. For #100,
+  run against each built Sidecar using `--bundle` and save each run's requests,
+  delivery counts, replay order, and terminal statuses with `--report`.
 
 ## E2E-093: Mutating tools serialize and recover from stale edit context
 
@@ -1127,7 +1158,13 @@ journeys cover successful reads, saves and directory browsing.
     — or a third failed shell patch command — returns a terminating tool result
     plus a visible `MUTATION_RETRY_BUDGET_EXHAUSTED` row, stops the mutation
     workflow, and does not repeatedly modify an old patch artifact or its hunk
-    headers.
+    headers. Calls issued in one assistant batch count as one attempt per
+    failure key; mutation results finalized with it terminate, and the runtime
+    still ends the turn at the next boundary when an immediate sibling cannot
+    carry the late terminate flag. After exhaustion, a successful same-path write clears the pending termination and
+    the turn ends without a late `MUTATION_RETRY_BUDGET_EXHAUSTED` row or error
+    event; success on another path or in a delegate does not clear the parent's
+    pending stop.
   - The final file contains exactly the intended change, and diff/review data
     contains no partial or interleaved mutation.
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md`,

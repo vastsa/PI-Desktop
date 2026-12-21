@@ -518,6 +518,15 @@ with no remaining content still anchors the checkpoint. This changes only the
 model projection: stored history is not rewritten, results are not discarded,
 and historical tools are not executed again (issue #2306).
 
+When projecting tool calls into model requests, order each JSON object's keys
+deterministically, including objects inside arrays. Equivalent arguments from
+live and restored history then serialize identically, preserving that part of
+the provider's request prefix. Array order and argument values are preserved.
+New multi-call assistant rows record source-order call IDs in their optional
+provider replay metadata. On restore, the model projection orders matching
+tool results within their original assistant batch and checkpoint segment.
+Older rows without order metadata retain transcript order.
+
 PI-Desktop uses pi-agent-core for the agent loop and stable agent/event/tool
 types, and pi-ai for provider-facing requests and message estimation. The
 runtime owns its context projection, LLM-message conversion, token-estimation
@@ -1860,14 +1869,18 @@ The Electron main process first resolves the global
 `~/.pi/agent/AGENTS.md`, then project instruction files inside the
 session-bound project root when a runtime starts. For each project directory it
 uses at most one non-empty file in this order: `AGENTS.override.md`, `AGENTS.md`,
-`CLAUDE.md`, then `.claude/CLAUDE.md`. Entries are concatenated from project
-root to the target directory, so the closest file appears last and takes
-precedence. The initial chain targets the project root. Before a `Read`,
+`CLAUDE.md`, then `.claude/CLAUDE.md`. The resolver returns entries from project
+root to target directory. The initial chain targets the project root. Before a `Read`,
 `Write`, `Edit`, or `BrowserPreview` call, the sidecar asks Electron main to
-resolve the target path and replaces the active instruction section with that
-path's complete chain before the tool executes. This keeps rules lazy and
-prevents sibling-directory rules from persisting after the agent moves to a
-different file tree.
+resolve the target path's complete chain before the tool executes. This keeps
+rules lazy. A delegate replaces its instruction section with that chain. The
+parent keeps its system prompt, so the cached request prefix survives, and
+receives the chain's new or changed entries with the next tool result. The
+startup system policy directs the parent to use the latest version by source,
+ignore rules outside their project directory and its descendants, and prefer
+the closest applicable directory. `.claude/CLAUDE.md` belongs to the directory
+above `.claude`. This policy governs project guidance; Host authorization
+still governs every file operation.
 
 The session-bound project root is passed with the runtime launch metadata and
 registered by Electron main before each prompt or compaction request. The
@@ -1881,7 +1894,8 @@ Path-specific resolution is best-effort and has a 2-second deadline. If the
 resolver or its host RPC is unavailable or exceeds that deadline, the file
 tool continues with the runtime's base/root chain rather than waiting for the
 general host RPC timeout. A failed resolution never leaves a previously
-resolved sibling-directory chain active.
+resolved sibling-directory chain active in a delegate and delivers no new
+entries to the parent.
 
 All discovery stays within the session project root. A target path outside the
 project root, or the root path itself, resolves to the root's own chain instead
@@ -1896,8 +1910,14 @@ notice; project files after a truncated one are not loaded. Source paths are
 labelled under `# Project instructions`.
 The sidecar never reads workspace instructions directly. A changed root chain
 recreates an idle runtime on its next prompt; nested instructions are resolved
-again when a relevant file tool runs. The resolver's timeout and fallback
-are operational safeguards; they do not emit a separate timing log record.
+again when a relevant file tool runs. The parent's system prompt keeps the chain
+it started with: entries of a resolved chain that are new or changed reach the
+model once in a `<project-instructions>` block appended to the next tool
+result, and compaction makes them eligible again. Runtime-owned delivery
+metadata on active restored tool results seeds the delivered record, so a
+runtime rebuild without compaction does not repeat exact unchanged entries.
+Delegates still switch their own prompt to the chain of the path they touch.
+The resolver's timeout and fallback do not emit a separate timing log record.
 
 Settings provides dedicated management for the fixed global path. The Projects
 view project-list menu provides an `AGENTS.md` editor for its corresponding

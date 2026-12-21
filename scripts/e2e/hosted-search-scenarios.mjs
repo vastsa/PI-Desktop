@@ -4,11 +4,12 @@ import { join, resolve } from "node:path";
 import { OfflineSidecar, fixtureHost } from "./hosted-search-sidecar.mjs";
 import { assertReplay, functionResult, providerConfig, SEARCH_ITEM, startProvider } from "./hosted-search-provider.mjs";
 
-function parameters(baseUrl, dir, sessionId, projectPath = dir) {
+function parameters(baseUrl, dir, sessionId, projectPath = dir, projectInstructions) {
   return {
     sessionId, mode: "agent", thinkingLevel: "off", infiniteProviderRetry: false,
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
     provider: providerConfig(baseUrl), scratchDir: dir, projectPath,
+    ...(projectInstructions ? { projectInstructions } : {}),
     pluginTools: [], pluginSkills: [], trustedExtensions: [],
   };
 }
@@ -154,21 +155,36 @@ export async function runScenarios(bundle, root, timeoutMs, report, loadInstruct
   const attachmentPath = join(root, "project-instructions-outside-target", "outside", "attachment.txt");
   await run("project-instructions-outside-target", (body, requests) => {
     const input = JSON.stringify(body.input);
+    const system = JSON.stringify(body.input.filter((item) => item.role === "system"));
     if (requests.length === 1) {
       assertTool(body, "Read");
+      assert.match(system, /OFFLINE_PROJECT_ROOT_RULE/);
+      assert.doesNotMatch(system, /OFFLINE_NESTED_RULE|OFFLINE_OUTSIDE_RULE/);
       return { tool: { name: "Read", args: { path: "nested/fixture.txt" } } };
     }
     if (requests.length === 2) {
-      assert.match(input, /OFFLINE_PROJECT_ROOT_RULE/);
-      assert.match(input, /OFFLINE_NESTED_RULE/);
-      assert.doesNotMatch(input, /OFFLINE_OUTSIDE_RULE/);
-      assert.match(functionResult(body, "Read"), /OFFLINE_NESTED_CONTENT/);
+      assert.match(system, /OFFLINE_PROJECT_ROOT_RULE/);
+      assert.doesNotMatch(system, /OFFLINE_NESTED_RULE|OFFLINE_OUTSIDE_RULE/);
+      const nestedResult = functionResult(body, "Read");
+      assert.match(nestedResult, /OFFLINE_NESTED_CONTENT/);
+      assert.match(nestedResult, /OFFLINE_NESTED_RULE/);
+      assert.doesNotMatch(nestedResult, /OFFLINE_OUTSIDE_RULE/);
+      assert.equal(input.split("OFFLINE_NESTED_RULE").length - 1, 1,
+        "the nested instruction must arrive exactly once in the first tool result");
       return { tool: { name: "Read", args: { path: attachmentPath } } };
     }
     assert.equal(requests.length, 3, "outside-target Read must continue without retry");
-    assert.match(input, /OFFLINE_PROJECT_ROOT_RULE/);
-    assert.doesNotMatch(input, /OFFLINE_NESTED_RULE|OFFLINE_OUTSIDE_RULE/);
-    assert.match(input, /OFFLINE_ATTACHMENT_CONTENT/);
+    assert.match(system, /OFFLINE_PROJECT_ROOT_RULE/);
+    assert.doesNotMatch(system, /OFFLINE_NESTED_RULE|OFFLINE_OUTSIDE_RULE/);
+    const readOutputs = body.input
+      .filter((item) => item.type === "function_call_output")
+      .map((item) => item.output);
+    assert.match(readOutputs[0], /OFFLINE_NESTED_CONTENT/);
+    assert.match(readOutputs[0], /OFFLINE_NESTED_RULE/);
+    assert.match(readOutputs[1], /OFFLINE_ATTACHMENT_CONTENT/);
+    assert.doesNotMatch(readOutputs[1], /OFFLINE_NESTED_RULE|OFFLINE_OUTSIDE_RULE/);
+    assert.equal(input.split("OFFLINE_NESTED_RULE").length - 1, 1,
+      "the following outside read must not repeat the nested instruction");
     return { text: "PROJECT_ROOT_INSTRUCTIONS_RETAINED" };
   }, async ({ provider, start, dir }) => {
     assert.equal(typeof loadInstructionChain, "function", "the production instruction resolver must be built");
@@ -197,8 +213,9 @@ export async function runScenarios(bundle, root, timeoutMs, report, loadInstruct
       return baseHost(method, params);
     };
     const sidecar = await start("runtime", host);
+    const projectInstructions = await loadInstructionChain(projectRoot, undefined, globalPath);
     await sidecar.prompt(
-      parameters(provider.baseUrl, dir, "outside-target", projectRoot),
+      parameters(provider.baseUrl, dir, "outside-target", projectRoot, projectInstructions),
       "Read a nested source file, then inspect an attachment outside the project.",
     );
     assertText(sidecar, "PROJECT_ROOT_INSTRUCTIONS_RETAINED");
