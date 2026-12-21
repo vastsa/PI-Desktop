@@ -757,8 +757,10 @@ journeys cover successful reads, saves and directory browsing.
   dotted host with a port (for example, `example.com:8080`), then verify an
   explicit HTTP(S) URL and a rejected `javascript:` URL.
   2) Navigate site links; use back/forward/reload/stop. 3) Trigger a
-  `window.open` popup and a permission-requesting page (e.g. notification
-  prompt). 4) Open global search, then rename a session from the left sidebar;
+  `window.open` popup with window features (a local mock login page that opens
+  a sized popup, completes a callback, and closes itself, plus a cancel path),
+  an ordinary `target=_blank` link, and a permission-requesting page (e.g.
+  notification prompt). 4) Open global search, then rename a session from the left sidebar;
   close it and open Settings. Return to chat
   and trigger an inline tool permission card. 5) Switch to another panel tab
   and back; close the panel. 6) Use open-external. 7) From both an existing page
@@ -771,9 +773,15 @@ journeys cover successful reads, saves and directory browsing.
   From an HTTP page, try the same outside file link and enter a missing local
   file path.
 - **Expected**: Scheme-less input normalizes to http; nav state (URL bar,
-  back/forward enablement, load spinner) mirrors the page. Popups open in
-  the default browser (never in-app) only when the URL parses as http(s) or
-  mailto; popups using `file:`, `javascript:`, and custom schemes are denied.
+  back/forward enablement, load spinner) mirrors the page. An HTTP(S)
+  `window.open` request with window features opens a sandboxed child window in
+  the same browser session: the opener receives a window handle, the popup can
+  finish or cancel a mock login and close itself, and the opener resumes after
+  close. The popup cannot navigate to non-HTTP(S) URLs or open further in-app
+  windows. Ordinary new-window links and plain `window.open` calls follow Link
+  open destination (work-panel tab or default browser); `mailto:` opens
+  externally; popups using `file:`, `javascript:`, and custom schemes are
+  denied.
   Permission requests are denied; top-level navigation allows HTTP(S),
   in-workspace file links, and existing local file links from a local file
   page. HTTP pages cannot navigate to files outside the workspace. Missing

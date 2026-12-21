@@ -525,14 +525,37 @@ export class BrowserPane {
     surface.setBounds(this.bounds);
     this.surface = surface;
     const wc = view.webContents;
-    wc.setWindowOpenHandler(({ url }) => {
+    const routeWindowOpen = (url: string) => {
       const allowed = parseAllowedExternalUrl(url);
       if (allowed) {
         if (this.onOpenUrl) this.onOpenUrl(allowed);
         else void shell.openExternal(allowed);
       }
-      return { action: "deny" };
+      return { action: "deny" as const };
+    };
+    wc.setWindowOpenHandler(({ url, disposition, features }) => {
+      // A page-managed popup (for example an SSO window opened with window
+      // features) needs a real child window so window.open() returns a handle
+      // the page can observe and close. Links and plain window.open() calls
+      // keep opening in a work-panel tab or the system browser.
+      if (disposition === "new-window" && features.trim() && isAllowedHttpUrl(url)) {
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: {
+            autoHideMenuBar: true,
+            webPreferences: {
+              sandbox: true,
+              contextIsolation: true,
+              nodeIntegration: false,
+              webviewTag: false,
+              partition: PARTITION,
+            },
+          },
+        };
+      }
+      return routeWindowOpen(url);
     });
+    wc.on("did-create-window", (popup) => this.bindPopupWindow(popup, routeWindowOpen));
     wc.session.setPermissionRequestHandler((_wc, _permission, callback) => {
       callback(false);
     });
@@ -606,6 +629,24 @@ export class BrowserPane {
     if (this.visible) this.attach();
     else this.park();
     return view;
+  }
+
+  /**
+   * A window.open child keeps the pane's http(s)-only navigation policy and
+   * cannot create further in-app windows. Electron closes it with its opener,
+   * so disposing or replacing the pane releases it too.
+   */
+  private bindPopupWindow(
+    popup: BrowserWindow,
+    routeWindowOpen: (url: string) => { action: "deny" },
+  ): void {
+    const popupWc = popup.webContents;
+    const blockUnsafeNavigation = (event: { preventDefault: () => void }, url: string) => {
+      if (!isAllowedHttpUrl(url)) event.preventDefault();
+    };
+    popupWc.on("will-navigate", blockUnsafeNavigation);
+    popupWc.on("will-redirect", blockUnsafeNavigation);
+    popupWc.setWindowOpenHandler(({ url }) => routeWindowOpen(url));
   }
 
   private beginManagedNavigation(): number {

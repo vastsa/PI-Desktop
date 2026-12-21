@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- In the built-in Browser, a page-managed login popup opened with window
+  features gets a real window handle in the same browser session, so sign-in
+  flows such as Figma's Google login complete and can close the popup. The
+  popup stays sandboxed and can only navigate to HTTP(S) pages (#3046).
 - Windows can now use SSH password authentication with a compatible OpenSSH
   client. Remote project creation distinguishes denied or missing directories
   from connection failures, including paths entered by hand.

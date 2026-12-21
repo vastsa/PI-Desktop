@@ -27,6 +27,14 @@ Required (all **implemented**):
   `will-navigate` is enforced by each owning surface; the embedded Browser
   permits HTTP(S), workspace file links, and local-file navigation initiated
   from an already loaded local file, while other schemes remain blocked.
+- The embedded Browser is the only surface that creates an in-app child
+  window: an HTTP(S) `window.open` request with window features (`disposition`
+  `new-window`) opens a sandboxed, context-isolated child in the same
+  `persist:work-browser` session so the page receives a real window handle it
+  can observe and close. The child permits only HTTP(S) navigation, denies
+  further in-app windows, and remains bound to its opener. Plain `window.open`
+  calls, `target=_blank` links, `mailto:`, and non-HTTP(S) schemes keep the
+  deny-and-route policy above.
 - Every web contents Electron creates starts with a deny-all window-open
   handler and a blocked `<webview>` attach (`app.on("web-contents-created")`);
   the owning surface replaces the handler with its own policy, so a window
