@@ -518,6 +518,12 @@ with no remaining content still anchors the checkpoint. This changes only the
 model projection: stored history is not rewritten, results are not discarded,
 and historical tools are not executed again (issue #2306).
 
+When projecting tool calls into model requests, order each JSON object's keys
+deterministically, including objects inside arrays. Equivalent arguments from
+live and restored history then serialize identically, preserving that part of
+the provider's request prefix. Array order, argument values and the stored
+transcript are preserved.
+
 PI-Desktop uses pi-agent-core for the agent loop and stable agent/event/tool
 types, and pi-ai for provider-facing requests and message estimation. The
 runtime owns its context projection, LLM-message conversion, token-estimation
