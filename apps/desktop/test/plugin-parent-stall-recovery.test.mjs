@@ -165,6 +165,11 @@ test("other exit codes still leave a plain plugin down with one crash toast", as
   await delay(1100);
   assert.equal(spawned.length, 1, "an ordinary plugin crash is not auto-restarted");
   assert.equal(runtime.listLoaded().length, 0);
+  assert.equal(
+    runtime.crashSupervisor.records.has("com.example.plain"),
+    false,
+    "a non-restartable crash must not leave a stale supervisor record",
+  );
 });
 
 test("unloading a crashed plugin cancels its pending backoff", async (t) => {
@@ -310,6 +315,10 @@ test("supervised recovery keeps a development plugin watched with its approval",
       runtime.listLoaded().some((plugin) => plugin.manifest.id === "com.example.dev"),
   );
   assert.equal(runtime.isWatchingDevPlugin("com.example.dev"), true);
+  assert.equal(
+    runtime.listLoaded().find((plugin) => plugin.manifest.id === "com.example.dev")?.development,
+    true,
+  );
   assert.deepEqual(runtime.devApproval("com.example.dev")?.permissions, ["fs.read"]);
   assert.deepEqual(runtime.devApproval("com.example.dev")?.fs.read.scope, ["docs/**"]);
 });
@@ -460,4 +469,59 @@ test("cancelling supervised recovery and re-enabling keeps the new instance and 
     false,
     "a cancelled recovery must not publish MCP tools after re-enable",
   );
+});
+
+test("a stale recovery attempt cannot report success after a newer crash", async (t) => {
+  const { PluginCrashSupervisor } = await import("../electron/main/plugin-crash-supervisor.ts");
+  const dir = writePlugin({ id: "com.example.recovery-race" });
+  const audits = [];
+  let releaseReload;
+  let loaded = false;
+  let recovered = 0;
+  const supervisor = new PluginCrashSupervisor({
+    isDisposed: () => false,
+    isLoaded: () => loaded,
+    loadEpoch: () => 0,
+    reload: () =>
+      new Promise((resolve) => {
+        releaseReload = resolve;
+      }),
+    showCrashToast: () => {},
+    markServicesFailed: () => {},
+    audit: (entry) => audits.push(entry),
+    onRecovered: () => {
+      recovered += 1;
+    },
+  });
+  t.after(() => supervisor.cancelAll());
+  const crashed = {
+    manifest: { id: "com.example.recovery-race", name: "recovery-race" },
+    path: dir,
+    permissions: new Set(),
+  };
+
+  supervisor.supervise({
+    loaded: crashed,
+    codeLabel: "exit code 75",
+    parentUnresponsive: true,
+    restartable: true,
+  });
+  await waitFor(() => typeof releaseReload === "function");
+
+  supervisor.supervise({
+    loaded: { ...crashed },
+    codeLabel: "exit code 75",
+    parentUnresponsive: true,
+    restartable: true,
+  });
+  loaded = true;
+  releaseReload();
+  await delay(50);
+
+  assert.equal(
+    audits.some((entry) => entry.api === "plugin.service.restart" && entry.ok === true),
+    false,
+    "the stale reload must not report a successful restart",
+  );
+  assert.equal(recovered, 0, "the stale reload must not announce recovery");
 });

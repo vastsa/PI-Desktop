@@ -934,17 +934,28 @@ if (parentPort) {
       // recoverable with numeric counters only; a parent-port frame queued
       // behind earlier pings can be dropped when the host exits, so write a
       // short line to stderr for the broker's plugin.stdio audit stream.
+      let exiting = false;
+      let flushFallback;
+      const exitAfterFlush = () => {
+        if (exiting) return;
+        exiting = true;
+        if (flushFallback) clearTimeout(flushFallback);
+        process.exit(PARENT_UNRESPONSIVE_EXIT_CODE);
+      };
+      flushFallback = setTimeout(exitAfterFlush, 100);
+      flushFallback.unref?.();
       try {
         process.stderr.write(
           `plugin host: parent unresponsive after ${missedPings} missed pings ` +
             `(heartbeat timeout: pingMisses=${PING_MISSES} ` +
             `pingIntervalMs=${PING_INTERVAL_MS} ` +
             `sinceLastPongMs=${Date.now() - lastPongAt})\n`,
+          exitAfterFlush,
         );
       } catch {
         // stderr may be gone too; the exit code still reaches the broker.
+        exitAfterFlush();
       }
-      process.exit(PARENT_UNRESPONSIVE_EXIT_CODE);
     }
     if (!trySend({ t: "ping", id: nextPingId++ })) {
       clearInterval(heartbeat);

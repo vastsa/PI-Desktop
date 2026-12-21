@@ -57,6 +57,8 @@ export type CrashSupervisorHost<T extends CrashSupervisedPlugin> = {
 
 type RestartRecord = {
   attempts: number;
+  /** Bumped by every supervised crash so stale reload outcomes are ignored. */
+  revision: number;
   /** Pending restart, so an explicit unload can cancel it. */
   timer?: ReturnType<typeof setTimeout>;
   /** Clears `attempts` once the process has stayed up long enough. */
@@ -96,18 +98,22 @@ export class PluginCrashSupervisor<T extends CrashSupervisedPlugin> {
   }): void {
     if (this.host.isDisposed()) return;
     const pluginId = loaded.manifest.id;
-    const record = this.records.get(pluginId) ?? { attempts: 0 };
+    const existing = this.records.get(pluginId);
+    const record = existing ?? { attempts: 0, revision: 0 };
     if (record.healthy) clearTimeout(record.healthy);
     record.healthy = undefined;
-    this.records.set(pluginId, record);
     this.host.markServicesFailed(
       loaded,
       record.attempts,
       `plugin host process exited (${codeLabel})`,
     );
-    if (!restartable) return;
-
+    if (!restartable) {
+      this.records.delete(pluginId);
+      return;
+    }
+    record.revision = (record.revision ?? 0) + 1;
     record.attempts += 1;
+    this.records.set(pluginId, record);
     if (record.attempts > MAX_SERVICE_RESTARTS) {
       this.host.markServicesFailed(loaded, record.attempts - 1, "restart limit reached");
       this.host.audit({
@@ -135,9 +141,10 @@ export class PluginCrashSupervisor<T extends CrashSupervisedPlugin> {
       ...(parentUnresponsive ? { reason: "parent-unresponsive" } : {}),
       ts: Date.now(),
     });
+    const revision = record.revision;
     const timer = setTimeout(() => {
       record.timer = undefined;
-      void this.restartAfterCrash(loaded, record.attempts, parentUnresponsive);
+      void this.restartAfterCrash(loaded, record.attempts, parentUnresponsive, revision);
     }, delayMs);
     timer.unref?.();
     record.timer = timer;
@@ -147,15 +154,19 @@ export class PluginCrashSupervisor<T extends CrashSupervisedPlugin> {
     loaded: T,
     attempt: number,
     parentUnresponsive: boolean,
+    revision: number,
   ): Promise<void> {
     const pluginId = loaded.manifest.id;
     if (this.host.isDisposed()) return;
+    const record = this.records.get(pluginId);
+    if (!record || record.revision !== revision) return;
     // The user may have re-enabled, disabled or removed the plugin while we waited.
     if (this.host.isLoaded(pluginId) || !existsSync(loaded.path)) return;
     const epoch = this.host.loadEpoch(pluginId);
     try {
       await this.host.reload(loaded, attempt, epoch);
       if (this.host.isDisposed() || !this.host.isLoaded(pluginId)) return;
+      if (this.records.get(pluginId)?.revision !== revision) return;
       this.host.audit({
         pluginId,
         api: "plugin.service.restart",
@@ -175,6 +186,7 @@ export class PluginCrashSupervisor<T extends CrashSupervisedPlugin> {
     } catch (error) {
       if (this.host.isDisposed()) return;
       if (this.host.loadEpoch(pluginId) !== epoch) return;
+      if (this.records.get(pluginId)?.revision !== revision) return;
       const message = error instanceof Error ? error.message : String(error);
       this.host.markServicesFailed(loaded, attempt, message);
       this.host.audit({
