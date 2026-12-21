@@ -445,6 +445,17 @@ window; opening a normal panel afterward must still work.
 - **Acceptance**: G (plugin i18n)
 - **Status**: Automated in part (`apps/desktop/test/plugin-settings.test.mjs`, `plugin-work-panel-views.test.mjs`); UI walk-through Documented
 
+## E2E-024AB: Plugin workspace glob keeps the host responsive
+
+- **Steps**: Through the plugin host bridge, start a scoped glob over a test
+  workspace with more than 500 matching entries. Schedule an event-loop
+  callback before it finishes. Repeat while switching the workspace.
+- **Expected**: The callback runs during the scan; scope filters and the
+  500-match cap still apply. Switching workspace or unloading the plugin rejects
+  the pending request rather than returning stale names.
+- **Automated**: `apps/desktop/test/plugin-fs-scope.test.mjs`, with the
+  invoking-session root also covered by `plugin-fs-session-root.test.mjs`.
+
 ## E2E-024Y: Large-file plugin reads and dropped-file grants stay host-gated
 
 - **Preconditions**: A test plugin declares `fs.read`; the workspace contains a
