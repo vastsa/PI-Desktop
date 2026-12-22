@@ -512,7 +512,7 @@ files.
   carries the checkpoint generation and the compaction family, both opaque to
   the host.
 - Writers append with flush + fsync (message durability ≈ WAL
-  `synchronous=NORMAL`); full transcript rewrites (regenerate/edit, import) go through a sibling temp file + atomic rename. A normal
+  `synchronous=NORMAL`); full transcript rewrites (message delete, import) and suffix cuts (regenerate/edit) go through a sibling temp file + atomic rename. A normal
   context checkpoint is one appended line and never rewrites visible messages.
   A rewrite carries forward every checkpoint that is still valid against the
   rewritten messages, not just the newest one.
@@ -1733,7 +1733,7 @@ is the source of truth, the index is derived and self-healing.
 | turn terminal via `session.endTurn` | `completed`/`error`: remove the in-flight checkpoint only when its id is already indexed; otherwise leave it for the outbox or boot (D327). `recoverInflight`: append the leftover as `complete` when the turn is `completed`, otherwise as `aborted`, when its final row never landed | update `turns`; for completed/error insert one notification and prune to 200 in the same tx; aborted inserts none; a promoted checkpoint gets an index row under the turn |
 | Plan submission | host writes exact Markdown bytes to the task's `.pi/plan/*.md` file, reusing it on revision | insert one `plan_approvals(pending)` row with the snapshot, kind, structured title/question, artifact path/hash/size, and expiry before emitting the approval request |
 | Plan approval | verify the file path/hash/size and require confirmation of any changed content | atomically resolve `plan_approvals`, update `sessions.mode` and explicit `permission_mode`, and set `execution_state = 'queued'`; reject/expiry stay in the contract mode |
-| transcript truncate / retry / edit (`session.truncateFrom`) | host-owned suffix cut: abort leftover running turn, discard the tail without archiving, atomic prefix rewrite (temp + rename); preserve only a checkpoint whose boundary remains | single tx via `replace_messages`: delete index rows, bulk reinsert carrying each surviving message's owning `turn_id`, reset `last_seq`; drop inflight checkpoint |
+| transcript truncate / retry / edit (`session.truncateFrom`) | host-owned suffix cut: abort leftover running turn, discard the tail without archiving, copy the kept prefix byte for byte into a temp file and rename it over the transcript; re-append only a checkpoint behind the cut whose boundary remains | single tx: delete only the discarded index rows and reset `last_seq`; the file is replaced before that tx commits; drop inflight checkpoint. A history that cannot be cut this way takes the full rewrite in the next row |
 | message delete / unanswered smart Stop (`session.replaceMessages`) | atomic transcript rewrite (temp + rename); preserve only a checkpoint whose boundary remains | single tx: delete index rows, bulk reinsert carrying each surviving message's owning `turn_id`, reset `last_seq`; smart Stop keeps its structured composer snapshot only in renderer memory |
 
 | session fork (`session.fork`) | write a new transcript with remapped message/tool-call ids; copy/remap the checkpoint only when its boundary is included | single tx: clone session configuration, insert child index rows, set `last_seq`; remove child file on failure |
@@ -1768,6 +1768,22 @@ previous checkpoint authoritative rather than creating a memory-only state.
 An append failure after the file write leaves the transcript authoritative while
 its derived index is repaired by the next rewrite or by replaying an unindexed
 outbox message with a stale turn reference; repeated ids are deduped keep-last.
+
+A suffix cut (`session.truncateFrom`) keeps the bytes and index rows in front
+of the cut, so it neither decodes nor re-indexes them. It falls back to the
+full rewrite when that prefix cannot stand on its own:
+
+- the index does not list exactly the transcript's messages in order, or a user
+  row predates `user_round`;
+- a message line has no readable id, or a kept message has a later copy behind
+  the cut;
+- the file holds tool review states, which only a rewrite folds into their
+  message, or an unreadable checkpoint or one whose boundary is gone.
+
+The live file is replaced, never shortened in place, so a reader outside the
+state lock finishes on the file it opened. A crash between the replacement and
+the index commit leaves extra index rows; the next cut detects the mismatch
+and rewrites.
 
 The renderer never needs the whole JSONL file to open a session. Its
 `session.get` request may specify a zero-based exclusive `messageBefore`, a

@@ -3456,7 +3456,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   `fromMessageId` only — no `session.replaceMessages` of the discarded array
   and no revision metadata in the response. The kept prefix never appears in an
   NDJSON request. The leftover running turn is `aborted` before `beginTurn`.
-  The discarded tail is removed, not archived. A second retry while a cut is in
+  The discarded tail is removed, not archived, and the kept messages are not
+  re-encoded or re-indexed. A second retry while a cut is in
   flight does not ship another full transcript. The UI error is not
   `host RPC timeout: session.replaceMessages`.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
@@ -3467,7 +3468,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Status**: Covered by host-core unit tests:
   `truncate_from_drops_the_tail_and_aborts_the_running_turn`,
   `truncate_from_rejects_an_unknown_message`,
-  `truncate_from_rpc_cuts_without_shipping_the_kept_prefix`. Desktop journey
+  `truncate_from_rpc_cuts_without_shipping_the_kept_prefix`, and
+  `crates/host-core/src/sessions/truncate/tests.rs`, which compares a cut at
+  every message with a full rewrite and checks that the kept bytes and index
+  rows are untouched. Desktop journey
   remains Draft.
 
 ## E2E-146: A turn that produces no visible text re-runs once

@@ -60,6 +60,8 @@
   already showed, and from then on the two sizes are independent. Portable
   backups and config sync now carry the reply size, reply font, and the
   typography axes marker.
+- Regenerating, retrying or editing a message in a long conversation no longer
+  freezes other conversations and settings while the kept history is rewritten.
 
 Stable release notes shown in the app remain in
 `packages/shared/src/changelog-*.ts`; this unreleased entry does not change the
