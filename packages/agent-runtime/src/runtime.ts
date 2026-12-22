@@ -2551,7 +2551,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const policy = toolDeclarationPolicy(binding.model, [...this.toolCatalog.values()], this.deferredToolNames, this.composeSystemPrompt(), binding.provider.id, direct);
     const tools = policy.tools ?? [...this.toolCatalog.values()].filter(tool => direct ? direct.has(tool.name)
       : this.isCoreTool(tool.name) || tool.name === TOOL_SEARCH_NAME || active.has(tool.name));
-    const messages = [...this.liveSessionContext(undefined, binding.model).messages, ...additional];
+    // Updates are journaled only at dispatch. Preflight must already see them,
+    // or the dispatch guard rejects a request that was never compacted.
+    const pendingSystem = this.agent.state.messages.filter(
+      (message) => message.role === "system" && !this.systemJournal.isPersisted(message));
+    const messages = [...this.liveSessionContext(undefined, binding.model).messages, ...pendingSystem, ...additional];
     for (const message of this.pendingSteering.keys()) if (!messages.includes(message)) messages.push(message);
     return withModelToolDeclarations({ messages, tools }, tools,
       this.trackToolActivation || direct || policy.tools || policy.fallback ? toolActivationSection(policy.key, active) : undefined, Boolean(direct));
