@@ -97,7 +97,7 @@ fn cut_suffix(db: &Database, session_id: &str, at: CutAt) -> Result<Option<Trunc
     let Some(plan) = cut::plan(db.data_dir(), session_id, &created_at, at)? else {
         return Ok(None);
     };
-    if !index_mirrors(db, session_id, &plan.ids)? {
+    if !index_mirrors(db, session_id, &plan.ids, plan.kept)? {
         return Ok(None);
     }
     let kept_count = i64::try_from(plan.kept)?;
@@ -125,8 +125,9 @@ fn cut_suffix(db: &Database, session_id: &str, at: CutAt) -> Result<Option<Trunc
 
 /// Whether the index holds exactly these messages in this order. Rows without
 /// a `user_round` also need the rewrite: artifact pruning would read them as
-/// hidden rounds and delete files the kept history still shows.
-fn index_mirrors(db: &Database, session_id: &str, ids: &[String]) -> Result<bool> {
+/// hidden rounds and delete files the kept history still shows. So does a kept
+/// row still marked streaming: its settled text may have reached only the file.
+fn index_mirrors(db: &Database, session_id: &str, ids: &[String], kept: usize) -> Result<bool> {
     let last_seq: i64 = db
         .conn()
         .prepare_cached("SELECT last_seq FROM sessions WHERE id = ?1")?
@@ -135,15 +136,15 @@ fn index_mirrors(db: &Database, session_id: &str, ids: &[String]) -> Result<bool
         return Ok(false);
     }
     let mut stmt = db.conn().prepare_cached(
-        "SELECT id, seq, role = 'user' AND user_round IS NULL
+        "SELECT id, seq, (role = 'user' AND user_round IS NULL) OR (seq < ?2 AND streaming IS 1)
          FROM messages WHERE session_id = ?1 ORDER BY seq",
     )?;
-    let mut rows = stmt.query(params![session_id])?;
+    let mut rows = stmt.query(params![session_id, i64::try_from(kept)?])?;
     let mut expected = ids.iter().zip(0i64..);
     while let Some(row) = rows.next()? {
         let (id, seq): (String, i64) = (row.get(0)?, row.get(1)?);
-        let unclassified: bool = row.get(2)?;
-        if unclassified || expected.next() != Some((&id, seq)) {
+        let outdated: bool = row.get(2)?;
+        if outdated || expected.next() != Some((&id, seq)) {
             return Ok(false);
         }
     }
