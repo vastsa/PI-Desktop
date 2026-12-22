@@ -32,6 +32,7 @@ import {
   type McpServerRecord,
   type Mode,
   type ModeDefinition,
+  type LiveContextWindowMetadata,
   type ModelBinding,
   type ModelInfo,
   modelWireIdsEqual,
@@ -94,7 +95,12 @@ export type SessionLaunchRuntimeDependencies = {
     capabilities: ReturnType<typeof capabilitiesFromModelConfig>;
   };
   normalizeThinkingLevel: (value: unknown) => SessionThinkingLevel;
-  onLiveContextWindow?: (providerId: string, modelId: string, contextWindow: number) => void;
+  onLiveContextWindow?: (
+    providerId: string,
+    modelId: string,
+    contextWindow: number,
+    metadata?: LiveContextWindowMetadata,
+  ) => void;
 };
 
 export function createSessionLaunchRuntime({
@@ -308,6 +314,7 @@ export function createSessionLaunchRuntime({
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 1_500);
         try {
+          const probeStartedAt = Date.now();
           const probe = await probeModelList({
             baseUrl,
             apiKey: provider.apiKey ?? "unused",
@@ -317,9 +324,12 @@ export function createSessionLaunchRuntime({
           });
           const live = probe.models.find((model) => modelWireIdsEqual(model.modelId, modelId))?.contextWindow;
           if (typeof live === "number" && Number.isSafeInteger(live) && live > 0) {
-          onLiveContextWindow?.(provider.id, modelId, live);
-          return live;
-        }
+            onLiveContextWindow?.(provider.id, modelId, live, {
+              baseUrl,
+              probeStartedAt,
+            });
+            return live;
+          }
         } finally {
           clearTimeout(timer);
         }

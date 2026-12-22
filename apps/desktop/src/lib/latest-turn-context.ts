@@ -1,10 +1,12 @@
 import type {
   ContextCompactionMark,
   MessageUsage,
+  LiveContextWindowEntry,
   ModelInfo,
   ProviderPublic,
   UiMessage,
 } from "@pi-desktop/shared";
+import { liveContextWindowForProvider } from "./live-context";
 import { DEFAULT_CONTEXT_WINDOW, resolveKnownContextWindow } from "./context-usage";
 import { getSessionMessageSnapshot } from "./session-transcript-updates";
 import { getTranscriptProjection } from "./transcript-projection";
@@ -45,7 +47,7 @@ export function latestTurnContextInspector(
   providers: ProviderPublic[],
   compactions?: readonly ContextCompactionMark[],
   currentModel?: { providerId?: string; modelId?: string },
-  liveContextWindows?: Record<string, number>,
+  liveContextWindows?: Record<string, LiveContextWindowEntry>,
 ): LatestTurnContextInspector | undefined {
   const compaction = compactions?.at(-1);
   let latestUsageMessage: UiMessage | undefined;
@@ -89,17 +91,25 @@ export function latestTurnContextInspector(
   const knownContextWindow = resolveKnownContextWindow(
     windowModel?.providerId, windowModel?.modelId, providerModels, providers,
   );
-  const liveKey = windowModel?.providerId && windowModel?.modelId
-    ? `${windowModel.providerId}:${windowModel.modelId}` : undefined;
-  const binding = windowModel?.providerId && windowModel?.modelId
-    ? providers.find((candidate) => candidate.id === windowModel.providerId)?.models?.find(
-        (candidate) => candidate.id === windowModel.modelId,
+  const windowProviderId = windowModel?.providerId;
+  const windowModelId = windowModel?.modelId;
+  const provider = windowProviderId
+    ? providers.find((candidate) => candidate.id === windowProviderId)
+    : undefined;
+  const binding = windowProviderId && windowModelId
+    ? provider?.models?.find((candidate) =>
+        candidate.id.trim().toLowerCase() === windowModelId.trim().toLowerCase())
+    : undefined;
+  const liveContextWindow = windowProviderId && windowModelId &&
+    binding?.contextWindowSource !== "user"
+    ? liveContextWindowForProvider(
+        liveContextWindows,
+        windowProviderId,
+        windowModelId,
+        provider,
       )
     : undefined;
-  const liveContextWindow = liveKey && binding?.contextWindowSource !== "user"
-    ? liveContextWindows?.[liveKey] : undefined;
-  const effectiveContextWindow = liveContextWindow && Number.isSafeInteger(liveContextWindow) && liveContextWindow > 0
-    ? liveContextWindow : knownContextWindow;
+  const effectiveContextWindow = liveContextWindow ?? knownContextWindow;
 
   const { entries } = getTranscriptProjection(messages, compactions);
   let latestTurn: ReturnType<typeof getAssistantTurnSummary> | undefined;

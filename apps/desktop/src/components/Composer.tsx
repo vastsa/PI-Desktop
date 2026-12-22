@@ -155,8 +155,8 @@ export function Composer({
   );
   const loadProviderModels = useAppStore((s) => s.loadProviderModels);
   useEffect(() => {
-    return api.onProviderContextChanged(({ providerId, modelId, contextWindow }) => {
-      setLiveContextWindow(providerId, modelId, contextWindow);
+    return api.onProviderContextChanged(({ providerId, modelId, contextWindow, baseUrl, probeStartedAt }) => {
+      setLiveContextWindow(providerId, modelId, contextWindow, { baseUrl, probeStartedAt });
     });
   }, [setLiveContextWindow]);
   useEffect(() => {

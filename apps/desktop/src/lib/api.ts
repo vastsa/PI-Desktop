@@ -1062,12 +1062,12 @@ export const api = {
     });
   },
   onProviderContextChanged: (
-    listener: (payload: { providerId: string; modelId: string; contextWindow: number }) => void,
+    listener: (payload: { providerId: string; modelId: string; contextWindow: number; baseUrl?: string; probeStartedAt?: number }) => void,
   ) => {
     if (!window.piDesktop?.on) return () => undefined;
     return window.piDesktop.on(IPC.event.providerContextChanged, (payload) => {
       if (payload && typeof payload === "object") {
-        listener(payload as { providerId: string; modelId: string; contextWindow: number });
+        listener(payload as { providerId: string; modelId: string; contextWindow: number; baseUrl?: string; probeStartedAt?: number });
       }
     });
   },

@@ -1,8 +1,8 @@
 import { currentWorkPanelContext } from "./work-panel-slice";
 import { receiveFileManagerEntry } from "../../lib/project-file-manager-tab";
 import { rememberModelInList, saveRecentModels } from "../../lib/recent-models";
-import type { AppNotification } from "@pi-desktop/shared";
-import { isLocalEngineBaseUrl } from "@pi-desktop/shared";
+import type { AppNotification, LiveContextWindowEntry } from "@pi-desktop/shared";
+import { canonicalEndpointUrl, isLocalEngineBaseUrl, modelWireIdsEqual } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { reconcileSessionList } from "../helpers/store-helpers";
 import { latestSessionOutcomes } from "../../lib/sidebar-session-status";
@@ -10,6 +10,7 @@ import type { AppState } from "../app-state";
 import { providerModelRetryDelayMs, type CatalogRuntime } from "../runtime/catalog-runtime";
 import type { SessionRuntime } from "../runtime/session-runtime";
 import type { StoreAccess } from "./types";
+import { liveContextEvidenceStartedAt, liveContextKey, reconcileLiveContextWindows } from "../../lib/live-context";
 
 export type CatalogSliceDependencies = StoreAccess & {
   catalogRuntime: CatalogRuntime;
@@ -52,6 +53,7 @@ export function createCatalogSlice({
       }
     },
     refreshProviders: async () => {
+      const refreshStartedAt = Date.now();
       const generation = catalogRuntime.beginProviderRefresh();
       const [providers, sessions, settings, onboarding] = await Promise.all([
         api.listProviders(),
@@ -60,9 +62,11 @@ export function createCatalogSlice({
         api.getOnboarding(),
       ]);
       if (generation !== catalogRuntime.providerGeneration()) return;
+      catalogRuntime.completeLiveContextRefresh(undefined, refreshStartedAt);
       set(state => ({
         providers: providers.providers,
         providerModels: {},
+        liveContextWindows: {},
         sessions: reconcileSessionList(sessions.sessions, state, sessionRuntime),
         settings,
         onboarding,
@@ -70,18 +74,78 @@ export function createCatalogSlice({
       if (get().ready) get().scanSessionAutoArchive({ runningSessionIds: sessions.runningSessionIds });
     },
 
-    setLiveContextWindow: (providerId, modelId, contextWindow) => {
-      if (!Number.isFinite(contextWindow) || contextWindow <= 0) return;
-      set((state) => ({
-        liveContextWindows: {
-          ...state.liveContextWindows,
-          [`${providerId}:${modelId}`]: Math.round(contextWindow),
-        },
-      }));
+    setLiveContextWindow: (providerId, modelId, contextWindow, metadata, probeStartedAt) => {
+      const rounded = Math.round(contextWindow);
+      if (!Number.isSafeInteger(rounded) || rounded <= 0) return;
+      set((state) => {
+        const provider = state.providers?.find((candidate) => candidate.id === providerId);
+        const binding = provider?.models?.find((candidate) =>
+          modelWireIdsEqual(candidate.id, modelId));
+        if (binding?.contextWindowSource === "user") return {};
+        const metadataObject = typeof metadata === "object" && metadata !== null
+          ? metadata
+          : undefined;
+        const metadataBaseUrl = typeof metadata === "string"
+          ? metadata
+          : typeof metadataObject?.baseUrl === "string"
+            ? metadataObject.baseUrl
+            : "";
+        const baseUrl = metadataBaseUrl.trim();
+        const rawProbeStartedAt = probeStartedAt ?? metadataObject?.probeStartedAt;
+        const hasProbeStartedAt = rawProbeStartedAt !== undefined;
+        if (hasProbeStartedAt && (
+          typeof rawProbeStartedAt !== "number" ||
+          !Number.isFinite(rawProbeStartedAt) ||
+          rawProbeStartedAt < 0
+        )) return {};
+        const providerBaseUrl = provider?.baseUrl?.trim() ?? "";
+        if (baseUrl && (
+          !providerBaseUrl ||
+          canonicalEndpointUrl(baseUrl) !== canonicalEndpointUrl(providerBaseUrl)
+        )) return {};
+        const key = liveContextKey(providerId, modelId);
+        const current = state.liveContextWindows?.[key];
+        const currentEvidenceAt = liveContextEvidenceStartedAt(current);
+        const cutoff = catalogRuntime.liveContextRefreshCutoff(providerId);
+        if (rawProbeStartedAt !== undefined) {
+          if (cutoff !== null && rawProbeStartedAt <= cutoff) return {};
+          if (currentEvidenceAt !== undefined && rawProbeStartedAt <= currentEvidenceAt) return {};
+        } else {
+          // Unversioned legacy calls are not fresh probe evidence. Preserve the
+          // three-argument API only when it agrees with the latest catalog.
+          if (currentEvidenceAt !== undefined) return {};
+          if (cutoff !== null) {
+            const known = state.providerModels?.[providerId]?.find((candidate) =>
+              modelWireIdsEqual(candidate.modelId, modelId))?.contextWindow;
+            if (known !== rounded) return {};
+          }
+        }
+        const hasMetadata = typeof metadata === "string" || metadataObject !== undefined;
+        const ownerBaseUrl = baseUrl || providerBaseUrl;
+        const entry: LiveContextWindowEntry = ownerBaseUrl || hasMetadata
+          ? {
+              contextWindow: rounded,
+              ...(ownerBaseUrl ? { baseUrl: ownerBaseUrl } : {}),
+              ...(hasProbeStartedAt ? { probeStartedAt: rawProbeStartedAt } : {}),
+            }
+          : rounded;
+        return {
+          liveContextWindows: {
+            ...(state.liveContextWindows ?? {}),
+            [key]: entry,
+          },
+        };
+      });
     },
     loadProviderModels: async (providerId) => {
       const { refreshedProviderModels, providerModelLoads, providerModelRetry } = catalogRuntime;
       const provider = get().providers.find((candidate) => candidate.id === providerId);
+      const requestedEndpoint = canonicalEndpointUrl(provider?.baseUrl);
+      const endpointIsCurrent = () => {
+        const currentProvider = get().providers.find((candidate) => candidate.id === providerId);
+        if (!currentProvider && provider) return false;
+        return canonicalEndpointUrl(currentProvider?.baseUrl) === requestedEndpoint;
+      };
       const isLocalEngine = isLocalEngineBaseUrl(provider?.baseUrl);
       if (refreshedProviderModels.has(providerId) && !isLocalEngine) return;
       // A failed discovery waits out its backoff; this also stops callers that
@@ -109,7 +173,7 @@ export function createCatalogSlice({
               providerId,
               source: "cache",
             });
-            if (generation !== catalogRuntime.providerGeneration()) return;
+            if (generation !== catalogRuntime.providerGeneration() || !endpointIsCurrent()) return;
             hydrated = cached.models.length > 0;
             set((state) => ({
               providerModels: {
@@ -123,37 +187,51 @@ export function createCatalogSlice({
         }
 
         let discovered = false;
+        let endpointChanged = false;
         try {
+          const refreshStartedAt = Date.now();
           const refreshed = await api.listProviderModels({
             providerId,
             source: "refresh",
           });
           if (generation !== catalogRuntime.providerGeneration()) return;
+          if (!endpointIsCurrent()) {
+            endpointChanged = true;
+            return;
+          }
           // Main reports a failed live sweep as `error` beside whatever
           // fallback it could offer, rather than throwing.
           discovered = !refreshed.error;
-          if (
-            (refreshed.source === "remote" || refreshed.source === "catalog") &&
-            refreshed.models.length > 0
-          ) {
+          const remoteDiscovered = refreshed.source === "remote" && !refreshed.error;
+          if (remoteDiscovered) {
+            catalogRuntime.completeLiveContextRefresh(providerId, refreshStartedAt);
+          }
+          const shouldSetModels = remoteDiscovered || (
+            refreshed.models.length > 0 &&
+            (refreshed.source === "remote" || refreshed.source === "catalog" || !hydrated)
+          );
+          if (shouldSetModels) {
             set((state) => ({
               providerModels: {
                 ...state.providerModels,
                 [providerId]: refreshed.models,
               },
-            }));
-          } else if (!hydrated && refreshed.models.length > 0) {
-            set((state) => ({
-              providerModels: {
-                ...state.providerModels,
-                [providerId]: refreshed.models,
-              },
+              ...(remoteDiscovered ? {
+                liveContextWindows: reconcileLiveContextWindows(
+                  state.liveContextWindows ?? {},
+                  providerId,
+                  state.providers.find((candidate) => candidate.id === providerId),
+                  refreshed.models,
+                  refreshStartedAt,
+                  refreshed.effectiveBaseUrl,
+                ),
+              } : {}),
             }));
           }
         } catch {
           // Keep the cached catalog; the menu already has a usable fallback.
         } finally {
-          if (generation === catalogRuntime.providerGeneration()) {
+          if (generation === catalogRuntime.providerGeneration() && !endpointChanged) {
             if (discovered) {
               refreshedProviderModels.add(providerId);
               providerModelRetry.delete(providerId);

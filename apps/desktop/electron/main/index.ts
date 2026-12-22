@@ -414,8 +414,13 @@ const createdSessionLaunchRuntime = createSessionLaunchRuntime({
   bindingForModel,
   effectiveSubagentModelConfig,
   normalizeThinkingLevel,
-  onLiveContextWindow: (providerId, modelId, contextWindow) =>
-    sendToRenderer(IPC.event.providerContextChanged, { providerId, modelId, contextWindow }),
+  onLiveContextWindow: (providerId, modelId, contextWindow, metadata) =>
+    sendToRenderer(IPC.event.providerContextChanged, {
+      providerId,
+      modelId,
+      contextWindow,
+      ...(metadata ?? {}),
+    }),
 });
 sessionLaunchRuntime = createdSessionLaunchRuntime;
 const {
