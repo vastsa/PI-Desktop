@@ -287,3 +287,36 @@ fn a_cut_at_a_session_message_is_refused_without_changes() {
     assert_eq!(raw(&fx), bytes);
     assert_eq!(projection(&fx), seen);
 }
+
+/// The settled reply reached the transcript; its index update did not.
+fn interrupted_settlement() -> Fixture {
+    let fx = history();
+    let mut partial = message("a3", "assistant", "delta part");
+    partial.status = Some("streaming".into());
+    append_message(&fx.db, &fx.session, &partial, None).unwrap();
+    let mut settled = message("a3", "assistant", "echo answer");
+    settled.status = Some("complete".into());
+    let (record, _) = ui_to_record(&settled);
+    assert!(transcripts::update_message(fx.db.data_dir(), &fx.session, &record).unwrap());
+    let next = message("u4", "user", "foxtrot question");
+    append_message(&fx.db, &fx.session, &next, None).unwrap();
+    fx
+}
+
+fn indexed_reply(fx: &Fixture) -> (String, i64) {
+    fx.db
+        .conn()
+        .query_row(
+            "SELECT text, streaming FROM messages WHERE id = 'a3'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_cut_refreshes_a_reply_whose_settlement_missed_the_index() {
+    let fx = interrupted_settlement();
+    truncate_from(&fx.db, &fx.session, Some("u4"), None).unwrap();
+    assert_eq!(indexed_reply(&fx), ("echo answer".into(), 0));
+}
