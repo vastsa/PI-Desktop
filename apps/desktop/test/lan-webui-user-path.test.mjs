@@ -354,3 +354,43 @@ test("a paired browser can switch only to configured chat models in an idle loca
   assert.equal(sessions.find(({ id }) => id === "s-a1").mode, "agent");
   assert.equal(sessions.find(({ id }) => id === "s-tmp").modelId, undefined);
 });
+
+test("a paired browser can choose the reasoning level the current model accepts", async (t) => {
+  const { phone, activeTurns, queue, calls } = await setup(t);
+  const path = "/v1/sessions/s-a1";
+  const read = async () => (await phone.request("GET", path)).body.thinking;
+
+  // An unpinned session shows the saved default model's ladder and default.
+  const initial = await read();
+  assert.deepEqual([initial.level, initial.levels], ["medium", ["omit", "low", "medium", "high"]]);
+  assert.equal((await phone.request("GET", "/v1/sessions/s-plan")).body.thinking, undefined);
+  const choose = { level: "high", revision: initial.revision };
+  assert.equal((await phone.request("POST", `${path}/thinking`, choose, { "X-CSRF-Token": "" })).status, 403);
+  assert.equal((await phone.request("POST", `${path}/thinking`, { ...choose, permissionMode: "auto" })).body.code, "INVALID_ARGUMENT");
+  assert.equal((await phone.request("POST", `${path}/thinking`, { ...choose, level: "turbo" })).body.code, "INVALID_ARGUMENT");
+  assert.equal((await phone.request("POST", `${path}/thinking`, { ...choose, level: "max" })).body.code, "THINKING_UNAVAILABLE");
+  assert.equal((await phone.request("POST", "/v1/sessions/s-plan/thinking", choose)).body.code, "READ_ONLY");
+  activeTurns.set("s-a1", "active-turn");
+  assert.equal((await phone.request("POST", `${path}/thinking`, choose)).body.code, "THINKING_BUSY");
+  activeTurns.delete("s-a1");
+  queue.set("s-a1", [{ id: "queued-turn", content: "next" }]);
+  assert.equal((await phone.request("POST", `${path}/thinking`, choose)).body.code, "THINKING_BUSY");
+  queue.delete("s-a1");
+  assert.equal(calls.filter(([channel]) => channel === "configure").length, 0);
+
+  // The level is saved with the model it was chosen for, behind the Host's guard.
+  assert.deepEqual(await phone.request("POST", `${path}/thinking`, choose), { status: 200, body: { ok: true } });
+  assert.deepEqual(calls.find(([channel]) => channel === "configure")[1], ["s-a1", {
+    mode: "agent", providerId: "local-ai", modelId: "steady-chat", thinkingLevel: "high",
+    expectedAgentModel: { projectPath: "/work/a", providerId: null, modelId: null },
+  }]);
+  const saved = await read();
+  assert.equal(saved.level, "high");
+  assert.equal((await phone.request("GET", path)).body.modelLabel, "steady-chat");
+
+  // Moving to a model without reasoning control retires the earlier choice.
+  const { body: catalog } = await phone.request("GET", `${path}/models`);
+  await phone.request("POST", `${path}/model`, { providerId: "local-ai", modelId: "swift-chat", revision: catalog.revision });
+  assert.deepEqual(await read(), { level: "off", levels: ["off"], revision: (await read()).revision });
+  assert.equal((await phone.request("POST", `${path}/thinking`, { level: "low", revision: saved.revision })).body.code, "CONFLICT");
+});

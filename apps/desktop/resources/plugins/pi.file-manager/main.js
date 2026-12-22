@@ -41,6 +41,8 @@
  */
 
 const fs = require("node:fs/promises");
+const { AsyncLocalStorage } = require("node:async_hooks");
+const requestRoot = new AsyncLocalStorage();
 const zlib = require("node:zlib");
 const path = require("node:path");
 const { isRemoteWorkspace, invokeRemote } = require("./remote-workspace.js");
@@ -68,12 +70,19 @@ const MAX_XLSX_TEXT_CHARS = 2 * 1024 * 1024;
 /** 这些扩展名是工作簿容器：读出来的是派生文本，写回只会毁掉文件。 */
 const WORKBOOK_EXT = /^\.(?:xlsx|xlsm|xltx|xltm)$/;
 const MAX_WRITE_BYTES = 8 * 1024 * 1024;
-const MAX_LIST_ENTRIES = 3000;
+const LIST_PAGE_SIZE = 512;
+const listSessions = new Map();
+function releaseListing(cursor) {
+  const listing = listSessions.get(cursor);
+  if (!listing) return;
+  clearTimeout(listing.expiry);
+  listSessions.delete(cursor);
+}
+const nameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 /** prefs.projectRoots 最多记多少个项目；超出按最久没用过的淘汰。 */
 const MAX_PROJECT_ROOTS = 20;
 const MAX_SEARCH_MATCHES = 60;
-const MAX_SEARCH_SCANNED = 200000;
-const SEARCH_BUDGET_MS = 3000;
+const SEARCH_BUDGET_MS = 100;
 const MAX_SEARCH_SESSIONS = 4;
 const AUDIT_MAX_BYTES = 1024 * 1024;
 
@@ -242,6 +251,8 @@ async function exists(target) {
  * projectGroup()：两者刻意分开，免得视图把「基点」当成「组的身份」来记忆。
  */
 async function currentRoot() {
+  const directory = requestRoot.getStore();
+  if (directory) return directory;
   const workspace = await pi.workspace.get();
   if (!workspace?.path) return null;
   if (isRemoteWorkspace(workspace)) throw fail("REMOTE_UNSUPPORTED", "Remote files must use the Host read gateway");
@@ -253,10 +264,21 @@ async function currentRoot() {
  * 与 roots 原样透传给视图（宿主没给就一个都不带）。视图只从这里认「这是哪个组、
  * 一共有哪些 folder」，当前看的是哪个由 prefs.projectRoots 推导。
  */
-async function projectGroup() {
-  const workspace = await pi.workspace.get();
-  if (!workspace?.path) return null;
-  return rootPayload(workspace, primaryRootOf(rootsOf(workspace)));
+async function projectGroup(workspace) {
+  const project = workspace?.path ? rootPayload(workspace, primaryRootOf(rootsOf(workspace))) : null;
+  if (isRemoteWorkspace(workspace) || !pi.session?.getActiveDirectory) return project;
+  let directory;
+  try {
+    directory = await pi.session.getActiveDirectory();
+  } catch (error) {
+    console.warn('Session directory unavailable:', /^[A-Z_]{1,32}$/.test(error?.code) ? error.code : 'INTERNAL');
+    return project;
+  }
+  if (!directory?.sessionId || typeof directory.path !== "string" || !path.isAbsolute(directory.path)) return project;
+  const sessionDirectory = { sessionId: directory.sessionId, path: directory.path };
+  if (!directory.projectPath) return { path: directory.path, name: path.basename(directory.path), sessionDirectory };
+  if (!project || !samePath(project.path, directory.projectPath)) return project;
+  return { ...project, sessionDirectory };
 }
 
 /** 把一个 root 包成发给视图的形状（基点路径 + 名字 + 组信息）。 */
@@ -417,6 +439,12 @@ async function resolveTarget(payload, mode) {
  * 项目外路径，那条路仍归 resolveExternal 管。
  */
 async function resolveGroupAbsolute(rawPath, mode) {
+  const directory = requestRoot.getStore();
+  if (directory) {
+    const abs = path.resolve(rawPath);
+    if (!isInside(directory.path, abs)) throw fail("ESCAPE", "path escapes the selected directory");
+    return resolveInsideRoot(relativeToRoot(directory.path, abs), { mode });
+  }
   const workspace = await pi.workspace.get();
   if (!workspace?.path) throw fail("NO_WORKSPACE", "no project is open");
 
@@ -584,6 +612,7 @@ async function selectRoot(workspace, rootPath) {
  */
 function dropRootScopedCaches() {
   gitViewEpoch = gitEpoch();
+  for (const cursor of listSessions.keys()) releaseListing(cursor);
   searchSessions.clear();
   for (const key of [...sqliteHandles.keys()]) closeSqliteHandle(key);
 }
@@ -791,7 +820,7 @@ function childSpawnFn() {
 /** 探测成功的 git 可执行文件；null = 还没试过。 */
 let gitBinary = null;
 
-function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS, signal } = {}) {
+function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS, signal, consume } = {}) {
   const spawn = childSpawnFn();
   if (!spawn) return Promise.reject(fail("GIT_UNAVAILABLE", "child processes are unavailable"));
   if (signal?.aborted) {
@@ -859,6 +888,14 @@ function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS, 
     }, timeoutMs);
 
     child.stdout?.on("data", (chunk) => {
+      if (settled) return;
+      if (consume) {
+        try { consume(chunk); } catch (error) {
+          child.kill("SIGKILL");
+          finish(reject, error);
+        }
+        return;
+      }
       size += chunk.length;
       if (size > maxBytes) {
         // 超量就掐掉：面板里没人看得完 8 MiB 的状态，掐掉还少占内存。
@@ -1074,6 +1111,7 @@ function invalidateGitSnapshots() {
 }
 
 async function gitSnapshotFor(rootPath) {
+  if (requestRoot.getStore()?.session) return null;
   const cached = gitCache.get(rootPath);
   if (cached?.pending) return cached.pending;
   if (cached && Date.now() - cached.at < GIT_SNAPSHOT_TTL_MS) return cached.snapshot;
@@ -1411,7 +1449,7 @@ async function gitContext(payload) {
 
 // Git uses '/' on every OS. Do not normalize an unsafe spelling into a different file.
 // Walk even missing parents: a deleted file may have vanished with its whole directory.
-async function gitFileAllowed(root, rel, mode, nested = [], fingerprint) {
+async function gitFileAllowed(root, rel, mode, nested = [], recordStamp) {
   if (typeof rel !== "string" || !rel || /[\\\x00-\x1f\ufffd]/.test(rel) || path.win32.isAbsolute(rel) || /^[A-Za-z]:/.test(rel) ||
       rel.split("/").some(s => !s || s === "." || s === "..") || isDenied(rel, mode)) return false;
   if (process.platform === "win32" && rel.split("/").some(s => /[:. ]$|:/.test(s) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(s))) return false;
@@ -1423,15 +1461,15 @@ async function gitFileAllowed(root, rel, mode, nested = [], fingerprint) {
     let st;
     try { st = await fs.lstat(part); } catch (e) { return e.code === "ENOENT"; }
     if (st.isSymbolicLink() || (part === target ? !st.isFile() : !st.isDirectory())) return false;
-    if (part === target && fingerprint) fingerprint.update(JSON.stringify([rel, st.ino, st.size, st.ctimeMs, st.mtimeMs]));
+    if (part === target && recordStamp) recordStamp(JSON.stringify([rel, st.ino, st.size, st.ctimeMs, st.mtimeMs]));
     if (part !== target && await exists(path.join(part, ".git"))) return false;
   }
   return true;
 }
 
-async function panelCommand(ctx, args, allowed = [0]) {
+async function panelCommand(ctx, args, allowed = [0], consume) {
   if (ctx?.signal?.aborted) throw fail("GIT_ABORTED", "Git command cancelled.");
-  const result = await runGitCommand(ctx.root, [...(ctx.options || []), ...args], { maxBytes: MAX_STATUS_BYTES, signal: ctx?.signal });
+  const result = await runGitCommand(ctx.root, [...(ctx.options || []), ...args], { maxBytes: MAX_STATUS_BYTES, signal: ctx?.signal, consume });
   if (result.aborted || ctx?.signal?.aborted) throw fail("GIT_ABORTED", "Git command cancelled.");
   if (result.timedOut || result.truncated) throw fail("GIT_LIMIT", "Git exceeded the time or output limit. Use Git directly for this repository.");
   if (!allowed.includes(result.code)) throw fail("GIT_FAILED", result.stderr.trim().slice(0, 1000) || "Git failed. Check the repository and refresh Changes.");
@@ -1475,7 +1513,6 @@ async function panelState(ctx) {
     panelCommand(ctx, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], [0, 1]),
   ]);
   const records = parsePorcelainV1(status.stdout);
-  if (records.length > 2000) throw fail("GIT_LIMIT", "Too many changed files. Use Git directly or reduce the changes.");
   const entries = [], restricted = new Set();
   const fingerprint = require("node:crypto").createHash("sha256");
   // Both sides matter: a staged symlink may have been replaced by a regular disk file.
@@ -1484,8 +1521,14 @@ async function panelState(ctx) {
     if (!/^:(?:100644|100755|000000) (?:100644|100755|000000) [a-f0-9]+ [a-f0-9]+ [ADMT]$/.test(fields[i])) restricted.add(fields[i + 1]);
   }
   const visibleStaged = new Set();
-  for (const rec of records) {
-    if (restricted.has(rec.path) || !(await gitFileAllowed(ctx.root, rec.path, "write", ctx.nested, fingerprint))) continue;
+  const checked = await mapConcurrent(records, async rec => {
+    let stamp;
+    const allowed = !restricted.has(rec.path) && await gitFileAllowed(ctx.root, rec.path, "write", ctx.nested, value => { stamp = value; });
+    return { rec, allowed, stamp };
+  });
+  for (const { rec, allowed, stamp } of checked) {
+    if (!allowed) continue;
+    if (stamp) fingerprint.update(stamp);
     const info = classifyRecord(rec);
     if (!info) continue;
     entries.push({ path: rec.path, index: rec.x, worktree: rec.y, status: info.status });
@@ -1500,11 +1543,11 @@ async function panelState(ctx) {
 async function handleGitChanges(payload) {
   const ctx = await gitContext(payload);
   const s = await panelState(ctx);
-  const refs = gitText(await panelCommand(ctx, ["for-each-ref", "--count=101", "--format=%(refname)", "refs/heads/"]));
+  const refs = gitText(await panelCommand(ctx, ["for-each-ref", "--format=%(refname)", "refs/heads/"]));
   const branches = refs ? refs.split(/\r?\n/).map(ref => ref.slice("refs/heads/".length)) : [];
   if ((await gitContext(payload)).key !== ctx.key) throw staleGit();
   return { ok: true, entries: s.entries, revision: s.revision, branch: s.ref.replace(/^refs\/heads\//, "") || "HEAD", hidden: s.hidden,
-    blocked: s.blocked, branches: branches.slice(0, 100), branchesTruncated: branches.length > 100 };
+    blocked: s.blocked, branches, branchesTruncated: false };
 }
 
 async function handleGitAction(action, payload) {
@@ -2506,16 +2549,38 @@ async function handleOpenWith(payload) {
 
 // ── 读 ──────────────────────────────────────────────────────────────────────
 
+async function mapConcurrent(items, read) {
+  const values = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const index = next++;
+      values[index] = await read(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(16, items.length) }, worker));
+  return values;
+}
+
 async function handleList(payload) {
   const { rootPath, abs, rel } = await resolveInsideRoot(payload?.path ?? "", {
     allowRoot: true,
   });
 
-  const rules = await rulesForDirectory(rootPath, rel);
-
-  let dirents;
+  const cursor = payload?.cursor;
+  const session = listSessions.get(cursor);
+  if (cursor != null && (!session || session.abs !== abs || session.rootPath !== rootPath)) {
+    throw fail("WORKSPACE_CHANGED", "Directory listing expired. Refresh to read it again.");
+  }
+  releaseListing(cursor);
+  const snapshotPromise = session?.snapshot ?? gitSnapshotFor(rootPath);
+  const rules = session?.rules ?? await rulesForDirectory(rootPath, rel);
+  let dirents = session?.dirents;
   try {
-    dirents = await fs.readdir(abs, { withFileTypes: true });
+    if (!dirents) {
+      dirents = (await fs.readdir(abs, { withFileTypes: true })).filter(entry => entry.name !== ".git");
+      dirents.sort((left, right) => Number(right.isDirectory()) - Number(left.isDirectory()) || nameOrder.compare(left.name, right.name));
+    }
   } catch (error) {
     if (error?.code === "ENOENT") throw fail("NOT_FOUND", "directory not found");
     if (error?.code === "ENOTDIR") throw fail("INVALID_PATH", "not a directory");
@@ -2525,18 +2590,11 @@ async function handleList(payload) {
     throw error;
   }
 
-  const entries = [];
-  let truncated = false;
-
-  for (const dirent of dirents) {
-    if (dirent.name === ".git") continue;
-    if (entries.length >= MAX_LIST_ENTRIES) {
-      truncated = true;
-      break;
-    }
-
+  const start = session?.offset ?? 0;
+  const end = payload?.paged || session ? start + LIST_PAGE_SIZE : dirents.length;
+  const batch = await mapConcurrent(dirents.slice(start, end), async dirent => {
     const childRel = rel ? `${rel}/${dirent.name}` : dirent.name;
-    if (isDenied(childRel, "read")) continue;
+    if (isDenied(childRel, "read")) return null;
 
     const childAbs = path.join(abs, dirent.name);
     const isSymlink = dirent.isSymbolicLink();
@@ -2544,12 +2602,15 @@ async function handleList(payload) {
 
     let size;
     let mtimeMs;
+    let directoryId;
     try {
-      const stat = isSymlink ? await fs.lstat(childAbs) : await fs.stat(childAbs);
+      const stat = await fs.lstat(childAbs);
+      if (stat.isSymbolicLink() !== isSymlink || stat.isDirectory() !== isDirectory) return null;
       mtimeMs = stat.mtimeMs;
+      if (isDirectory) directoryId = directoryIdentity(stat);
       if (!isDirectory) size = stat.size;
     } catch {
-      continue;
+      return null;
     }
 
     let escapes = false;
@@ -2562,27 +2623,24 @@ async function handleList(payload) {
       }
     }
 
-    entries.push({
+    return {
       name: dirent.name,
       path: childRel,
       isDirectory: isDirectory && !isSymlink,
+      ...(directoryId ? { directoryId } : {}),
       size,
       mtimeMs,
       ignored: rules.length > 0 && matchesRules(childRel, isDirectory, rules),
       isSymlink,
       outside: escapes,
-    });
-  }
-
-  entries.sort((left, right) => {
-    if (left.isDirectory !== right.isDirectory) return left.isDirectory ? -1 : 1;
-    return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: "base" });
+    };
   });
+  const entries = batch.filter(Boolean);
 
   // git 状态：整个工作区一次算完（2s 缓存），文件各取各的，目录取子树的汇总。
   // 非仓库 / 没有 git 时 snapshot 为 null，整列就是 null——树照旧，只是没有徽标。
-  const snapshot = await gitSnapshotFor(rootPath);
-  const gitGroups = snapshot ? rollupByChildDirectory(snapshot, rel) : new Map();
+  const snapshot = await snapshotPromise;
+  const gitGroups = session?.gitGroups ?? (snapshot ? rollupByChildDirectory(snapshot, rel) : new Map());
   for (const entry of entries) {
     entry.git = snapshot
       ? entry.isDirectory
@@ -2591,11 +2649,20 @@ async function handleList(payload) {
       : null;
   }
 
+  if ((await currentRoot())?.path !== rootPath) throw fail("WORKSPACE_CHANGED", "The active directory changed.");
+  const nextCursor = end < dirents.length ? gitEpoch() : null;
+  if (nextCursor) {
+    const expiry = setTimeout(() => releaseListing(nextCursor), 30000);
+    expiry.unref?.();
+    listSessions.set(nextCursor, { abs, rootPath, rules, dirents, offset: end, snapshot: snapshotPromise, gitGroups, expiry });
+    while (listSessions.size > 16) releaseListing(listSessions.keys().next().value);
+  }
   return {
     ok: true,
     path: rel,
     entries,
-    truncated,
+    nextCursor,
+    truncated: false,
     ignoreActive: rules.length > 0,
     git: snapshot ? summarizeGit(snapshot) : { available: false },
   };
@@ -3164,6 +3231,10 @@ async function handleRename(payload) {
   return { ok: true, entry: entryFromStat(name, nextRel, await fs.stat(nextAbs)) };
 }
 
+function directoryIdentity(stat) {
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;
+}
+
 async function handleMove(payload) {
   const source = await resolveInsideRoot(payload?.from ?? "", { mode: "write" });
   const target = await resolveInsideRoot(payload?.toDir ?? "", { mode: "write", allowRoot: true });
@@ -3171,7 +3242,7 @@ async function handleMove(payload) {
     throw fail("WORKSPACE_CHANGED", "The folder changed during the drag. Please try again.");
   }
 
-  const targetStat = await fs.stat(target.abs).catch(() => null);
+  const targetStat = await (target.isRoot ? fs.stat(target.abs) : fs.lstat(target.abs)).catch(() => null);
   if (!targetStat?.isDirectory()) throw fail("INVALID_PATH", "the destination is not a directory");
   if (source.abs === target.abs) return { ok: true, entry: null };
 
@@ -3185,8 +3256,14 @@ async function handleMove(payload) {
   const nextRel = target.rel ? `${target.rel}/${name}` : name;
   if (nextAbs === source.abs) return { ok: true, entry: null };
   if (isDenied(nextRel, "write")) throw fail("DENIED_PATH", `refused path: ${nextRel}`);
+  const sourceStat = await fs.lstat(source.abs);
+  const expected = payload.expectedSource;
+  if (sourceStat.isSymbolicLink() || (expected && (sourceStat.isDirectory() !== expected.isDirectory ||
+      (expected.isDirectory ? directoryIdentity(sourceStat) !== expected.directoryId :
+        sourceStat.mtimeMs !== expected.mtimeMs || sourceStat.size !== expected.size)))) {
+    throw fail("STALE_MOVE", "The source changed. Refresh the folder and try again.");
+  }
   if (await exists(nextAbs)) throw fail("EXISTS", "an entry with that name already exists");
-
   try {
     await fs.rename(source.abs, nextAbs);
   } catch (error) {
@@ -3258,12 +3335,16 @@ async function handleSearch(payload) {
   const limit = Math.min(Math.max(Number(payload?.limit) || MAX_SEARCH_MATCHES, 1), 200);
 
   let session = cursor ? searchSessions.get(cursor) : null;
+  if (cursor && (!session || session.rootPath !== rootPath || session.needle !== query.toLowerCase())) {
+    throw fail("WORKSPACE_CHANGED", "Search expired. Run the search again.");
+  }
   if (!session) {
     // 栈里是「目录帧」而不是目录路径：帧被完整扫完才出栈，否则命中上限时
     // 该目录剩余条目会被永久丢掉（分页会漏结果）。
     session = {
       id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       createdAt: Date.now(),
+      rootPath,
       needle: query.toLowerCase(),
       stack: [{ dir: "", entries: null, index: 0, rules: [] }],
       scanned: 0,
@@ -3274,8 +3355,7 @@ async function handleSearch(payload) {
 
   const matches = [];
   const deadline = Date.now() + SEARCH_BUDGET_MS;
-  const outOfBudget = () =>
-    matches.length >= limit || Date.now() > deadline || session.scanned >= MAX_SEARCH_SCANNED;
+  const outOfBudget = () => matches.length >= limit || Date.now() > deadline;
 
   while (session.stack.length > 0) {
     if (outOfBudget()) break;
@@ -3329,7 +3409,8 @@ async function handleSearch(payload) {
     for (const child of children) session.stack.push(child);
   }
 
-  const done = session.scanned >= MAX_SEARCH_SCANNED || session.stack.length === 0;
+  if ((await currentRoot())?.path !== rootPath) throw fail("WORKSPACE_CHANGED", "The search folder changed.");
+  const done = session.stack.length === 0;
   if (done) searchSessions.delete(session.id);
 
   return {
@@ -3606,12 +3687,12 @@ async function sqliteHandle(relPath) {
     if (now - entry.usedAt > SQLITE_IDLE_MS) closeSqliteHandle(key);
   }
 
-  const cached = sqliteHandles.get(rel);
+  const cached = sqliteHandles.get(abs);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
     cached.usedAt = Date.now();
     return { db: cached.db, rel, abs, stat };
   }
-  if (cached) closeSqliteHandle(rel);
+  if (cached) closeSqliteHandle(abs);
 
   const db = new sqlite.DatabaseSync(abs, { readOnly: true });
   try {
@@ -3631,7 +3712,7 @@ async function sqliteHandle(relPath) {
     throw error;
   }
 
-  sqliteHandles.set(rel, { db, mtimeMs: stat.mtimeMs, size: stat.size, usedAt: Date.now() });
+  sqliteHandles.set(abs, { db, mtimeMs: stat.mtimeMs, size: stat.size, usedAt: Date.now() });
   pruneSqliteHandles();
   return { db, rel, abs, stat };
 }
@@ -3882,7 +3963,15 @@ function sanitizePrefs(partial) {
   return next;
 }
 
-async function handlePrefsSet(payload) {
+let settingsQueue = Promise.resolve();
+
+function handlePrefsSet(payload) {
+  const result = settingsQueue.then(() => persistPrefs(payload));
+  settingsQueue = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function persistPrefs(payload) {
   const partial = payload?.partial;
   // 只有动了 root 记忆才需要知道当前项目是谁（并顺手丢掉按相对路径缓存的
   // 搜索会话与 SQLite 句柄——两个 root 下的同名相对路径不是同一个文件）。
@@ -3893,11 +3982,17 @@ async function handlePrefsSet(payload) {
   if (touchesRoots) {
     const workspace = await pi.workspace.get().catch(() => null);
     workspacePath = workspace?.path ?? null;
+    if (payload.workspacePath !== undefined &&
+        (typeof workspacePath !== "string" || typeof payload.workspacePath !== "string" || !samePath(payload.workspacePath, workspacePath))) {
+      throw fail('WORKSPACE_CHANGED', 'The workspace changed before the folder selection was saved.');
+    }
     key = workspacePath ? projectKeyOf(workspace) : null;
     if (key) previous = (prefs.projectRoots ?? {})[key];
   }
 
-  prefs = sanitizePrefs(partial);
+  const next = sanitizePrefs(partial);
+  await pi.plugin.setSettings({ fmPrefs: next });
+  prefs = next;
 
   const rootSwitched = Boolean(key && (prefs.projectRoots ?? {})[key] !== previous);
   if (rootSwitched) {
@@ -3905,23 +4000,22 @@ async function handlePrefsSet(payload) {
     invalidateGitSnapshots();
   }
 
-  await pi.plugin.setSettings({ fmPrefs: prefs });
   if (rootSwitched) notifyHistoryContextCard(workspacePath);
   return { ok: true, prefs };
 }
 
-async function handleHello() {
+async function handleHello(workspace) {
   // 组形状（主根）+ 偏好。这里**不是**当前基点：视图按 workspace.get 的同一形状
   // 认这个字段，基点由 prefs.projectRoots 推导（两条投递路径形状一致，
   // 「r:<主根路径>」这个记忆键才是稳的）。
-  const root = await projectGroup();
+  const root = await projectGroup(workspace);
   return {
     ok: true,
     root,
     limits: {
       maxReadBytes: MAX_READ_BYTES,
       maxWriteBytes: MAX_WRITE_BYTES,
-      maxListEntries: MAX_LIST_ENTRIES,
+      maxListEntries: LIST_PAGE_SIZE,
     },
     ignoreFiles: IGNORE_FILE_NAMES,
     // 这个运行时能不能监听：不能的话视图把「自动刷新」开关显示成不可用，
@@ -3962,9 +4056,6 @@ async function handleLinkOpen(payload) {
 // ── 通道路由 ────────────────────────────────────────────────────────────────
 
 const CHANNELS = {
-  "fm.hello": handleHello,
-  "fm.prefs.get": handleHello,
-  "fm.prefs.set": handlePrefsSet,
   "fm.list": handleList,
   "fm.read": handleRead,
   "fm.write": handleWrite,
@@ -3977,7 +4068,7 @@ const CHANNELS = {
   "fm.sqlite.rows": handleSqliteRows,
   "fm.sqlite.query": handleSqliteQuery,
   ...require("./git-sync").createGitSync({ gitContext, gitBusy, invalidateGitSnapshots, onHistoryChanged: notifyHistoryContextCard, isDenied, audit }),
-  ...require("./git-history").createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, onRegisterInvalidator: (fn) => historyInvalidators.push(fn) }),
+  ...require("./git-history").createGitHistory({ gitContext, panelCommand, gitFileAllowed, mapConcurrent, fail, onRegisterInvalidator: (fn) => historyInvalidators.push(fn) }),
   "fm.git.batch": require("./git-batch").createGitBatch({ gitContext, panelState, panelCommand, gitFileAllowed, gitCheckIndexPath, gitBusy, staleGit, invalidateGitSnapshots, audit, fail }),
   "fm.git.diff": handleGitDiff,
   "fm.git.changes": handleGitChanges,
@@ -3995,18 +4086,43 @@ const CHANNELS = {
 };
 
 async function onPanelInvoke(channel, payload) {
-  const handler = CHANNELS[channel];
-  if (!handler) return { ok: false, code: "UNSUPPORTED", message: `unknown channel: ${channel}` };
   try {
+    if (channel === 'fm.prefs.set') return await handlePrefsSet(payload);
     const workspace = await pi.workspace.get();
-    if (channel === 'fm.write' && payload?.expectedRoot && (!workspace || !samePath(selectedRootOf(workspace)?.path ?? '', payload.expectedRoot))) {
-      throw fail('WORKSPACE_CHANGED', 'The selected folder changed before this document could be saved.');
+    if (channel === "fm.hello" || channel === "fm.prefs.get") return await handleHello(workspace);
+    if (channel === "fm.workspace") return { ok: true, root: await projectGroup(workspace) };
+    const handler = CHANNELS[channel];
+    if (!handler) return { ok: false, code: "UNSUPPORTED", message: `unknown channel: ${channel}` };
+    if (payload?.sessionDirectory !== undefined) {
+      const group = await projectGroup(workspace);
+      const directory = group?.sessionDirectory;
+      if (!directory || directory.sessionId !== payload.sessionDirectory?.sessionId ||
+          typeof directory.path !== "string" || typeof payload.sessionDirectory?.path !== "string" ||
+          !samePath(directory.path, payload.sessionDirectory.path) ||
+          (payload.workspacePath !== undefined &&
+            (typeof payload.workspacePath !== "string" || !samePath(payload.workspacePath, group.path))) ||
+          (payload.expectedRoot !== undefined &&
+            (typeof payload.expectedRoot !== "string" || !samePath(payload.expectedRoot, directory.path)))) {
+        throw fail("WORKSPACE_CHANGED", "The active session directory changed.");
+      }
+      if (channel.startsWith("fm.git.")) throw staleGit();
+      return await requestRoot.run({ path: directory.path, name: path.basename(directory.path), session: true }, () => handler(payload));
     }
-    if (payload?.workspacePath !== undefined && payload.workspacePath !== workspace?.path) {
+    if (payload?.workspacePath !== undefined &&
+        (typeof workspace?.path !== "string" || typeof payload.workspacePath !== "string" ||
+          !samePath(payload.workspacePath, workspace.path))) {
       throw fail("WORKSPACE_CHANGED", "The workspace changed while the file was loading");
     }
-    if (isRemoteWorkspace(workspace) && !["fm.hello", "fm.prefs.get", "fm.prefs.set", "fm.link.open"].includes(channel)) {
-      return await invokeRemote(pi, workspace, channel, payload ?? {}, { isDenied, maxListEntries: MAX_LIST_ENTRIES });
+    if (isRemoteWorkspace(workspace) && channel !== "fm.link.open") {
+      return await invokeRemote(pi, workspace, channel, payload ?? {}, { isDenied });
+    }
+    if (payload?.expectedRoot !== undefined) {
+      const selected = workspace?.path && selectedRootOf(workspace);
+      if (!selected || typeof payload.expectedRoot !== 'string' || !samePath(selected.path, payload.expectedRoot)) {
+        if (channel.startsWith('fm.git.')) throw staleGit();
+        throw fail('WORKSPACE_CHANGED', 'The selected folder changed.');
+      }
+      return await requestRoot.run(rootPayload(workspace, selected), () => handler(payload));
     }
     return await handler(payload ?? {});
   } catch (error) {
@@ -4139,6 +4255,7 @@ async function onLoad() {
 
 async function onUnload() {
   gitViewEpoch = undefined;
+  for (const cursor of listSessions.keys()) releaseListing(cursor);
   searchSessions.clear();
   for (const key of [...sqliteHandles.keys()]) closeSqliteHandle(key);
   invalidateGitSnapshots();

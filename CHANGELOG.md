@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- LAN WebUI conversations now show a session context card from the right side
+  of the bar: the branch, the files the session changed and the todo
+  checklist. It fits phones as a full-width drop-down and tablets and desktop
+  windows as a compact floating card, reads context only while open and never
+  exposes local paths.
+- LAN WebUI conversations can now choose the reasoning level. Tap the chip
+  beside the model to pick from the levels the current model accepts; the new
+  conversation page offers the same choice. The level applies to the next turn
+  on both the phone and Desktop.
+- In the built-in Browser, a page-managed login popup opened with window
+  features gets a real window handle in the same browser session, so sign-in
+  flows such as Figma's Google login complete and can close the popup. The
+  popup stays sandboxed and can only navigate to HTTP(S) pages. It appears only
+  for a visible browser page, one at a time, after a trusted user click or
+  key press; it hides with the panel and closes when the page navigates or the
+  tab closes (#3046).
 - Windows can now use SSH password authentication with a compatible OpenSSH
   client. Remote project creation distinguishes denied or missing directories
   from connection failures, including paths entered by hand.

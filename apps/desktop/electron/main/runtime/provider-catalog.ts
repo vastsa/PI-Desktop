@@ -70,6 +70,37 @@ export type ProviderCatalogRuntimeDependencies = {
   modelsDevCatalog: ModelsDevCatalog;
 };
 
+/** The provider/model a session's next turn resolves to: its pin, else the saved default. */
+export function resolveSessionCapabilityTarget(
+  session: RuntimeSession,
+  providers: readonly RuntimeProvider[],
+  defaults?: SessionCapabilityDefaults,
+): { provider: RuntimeProvider; modelId: string } | null {
+  const pinnedProvider = session.providerId
+    ? providers.find((item) => item.id === session.providerId)
+    : undefined;
+  if (session.providerId && (!pinnedProvider || pinnedProvider.enabled === false)) return null;
+  const provider =
+    pinnedProvider ||
+    (defaults?.defaultProviderId
+      ? providers.find((item) => item.id === defaults.defaultProviderId)
+      : undefined);
+  if (!provider) return null;
+  const pinnedModelId =
+    pinnedProvider && session.modelId ? session.modelId : undefined;
+  const inheritedModelId =
+    provider.id === defaults?.defaultProviderId
+      ? defaults.defaultModelId
+      : undefined;
+  const modelId =
+    pinnedModelId ||
+    inheritedModelId ||
+    provider.models?.[0]?.id ||
+    provider.defaultModelId;
+  if (!modelId) return null;
+  return { provider, modelId };
+}
+
 export function createProviderCatalogRuntime({
   getHost,
   modelsDevCatalog,
@@ -432,36 +463,6 @@ export function createProviderCatalogRuntime({
       loadSessionCapabilityDefaults(),
     ]);
     return { providers, defaults };
-  };
-
-  const resolveSessionCapabilityTarget = (
-    session: RuntimeSession,
-    providers: readonly RuntimeProvider[],
-    defaults?: SessionCapabilityDefaults,
-  ): { provider: RuntimeProvider; modelId: string } | null => {
-    const pinnedProvider = session.providerId
-      ? providers.find((item) => item.id === session.providerId)
-      : undefined;
-    if (session.providerId && (!pinnedProvider || pinnedProvider.enabled === false)) return null;
-    const provider =
-      pinnedProvider ||
-      (defaults?.defaultProviderId
-        ? providers.find((item) => item.id === defaults.defaultProviderId)
-        : undefined);
-    if (!provider) return null;
-    const pinnedModelId =
-      pinnedProvider && session.modelId ? session.modelId : undefined;
-    const inheritedModelId =
-      provider.id === defaults?.defaultProviderId
-        ? defaults.defaultModelId
-        : undefined;
-    const modelId =
-      pinnedModelId ||
-      inheritedModelId ||
-      provider.models?.[0]?.id ||
-      provider.defaultModelId;
-    if (!modelId) return null;
-    return { provider, modelId };
   };
 
   const enrichSession = <T extends RuntimeSession>(

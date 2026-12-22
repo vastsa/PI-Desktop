@@ -833,3 +833,55 @@ async fn guarded_model_change_refuses_stale_model_and_mode() {
     let error = h.call("session.configure", params).await.unwrap_err();
     assert_eq!(error["data"]["errorCode"], "CONFLICT");
 }
+
+#[tokio::test]
+async fn guarded_reasoning_change_keeps_model_and_refuses_policy_fields() {
+    let h = Harness::new("agent");
+    let before = h
+        .call("session.get", json!({ "id": h.session_id }))
+        .await
+        .unwrap();
+    let expected = json!({
+        "projectPath": before["session"]["projectPath"],
+        "providerId": null,
+        "modelId": null,
+    });
+    let pick = json!({
+        "id": h.session_id, "mode": "agent", "providerId": "local-ai", "modelId": "steady-chat",
+        "expectedAgentModel": expected,
+    });
+    h.call("session.configure", pick).await.unwrap();
+
+    let current = json!({
+        "projectPath": before["session"]["projectPath"],
+        "providerId": "local-ai",
+        "modelId": "steady-chat",
+    });
+    let mut params = json!({
+        "id": h.session_id, "mode": "agent", "providerId": "local-ai", "modelId": "steady-chat",
+        "thinkingLevel": "high", "expectedAgentModel": current,
+    });
+    let updated = h.call("session.configure", params.clone()).await.unwrap();
+    assert_eq!(updated["session"]["thinkingLevel"], "high");
+    assert_eq!(updated["session"]["modelId"], "steady-chat");
+    assert_eq!(updated["session"]["mode"], "agent");
+
+    params["permissionMode"] = json!("auto");
+    let error = h
+        .call("session.configure", params.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error["data"]["errorCode"], "INVALID_PARAMS");
+
+    // A level chosen for one model is never applied after the model moved.
+    params.as_object_mut().unwrap().remove("permissionMode");
+    params["thinkingLevel"] = json!("low");
+    params["expectedAgentModel"]["modelId"] = json!("swift-chat");
+    let error = h.call("session.configure", params).await.unwrap_err();
+    assert_eq!(error["data"]["errorCode"], "CONFLICT");
+    let after = h
+        .call("session.get", json!({ "id": h.session_id }))
+        .await
+        .unwrap();
+    assert_eq!(after["session"]["thinkingLevel"], "high");
+}
