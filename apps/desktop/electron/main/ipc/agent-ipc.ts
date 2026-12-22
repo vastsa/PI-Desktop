@@ -422,25 +422,6 @@ export function registerAgentIpc({
     if (!background && !modeOrigin) {
       continuationCircuitBreaker?.recordUserPrompt(req.sessionId);
     }
-    if (background) {
-      // Continuation eligibility follows the mode's declared permission, not its
-      // id. A custom mode with `permission: agent` carries the Agent tool policy
-      // (ADR mode-definitions §6), so it must receive the same automatic
-      // continuation as the builtin Agent mode. Comparing the id rejected every
-      // custom Agent mode, and `PERMISSION_DENIED` is a permanent dispatch error,
-      // so the delivery was dropped instead of retried.
-      const sessionMode = typeof session.mode === "string" && session.mode ? session.mode : "agent";
-      const allowsContinuation = isBuiltinMode(sessionMode)
-        ? sessionMode === "agent"
-        : (await modeRuns.definitionForPrompt(sessionMode))?.permission === "agent";
-      if (background.kind === "subagent") {
-        if (!allowsContinuation) {
-          throw Object.assign(new Error("Subagent continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
-        }
-      } else if (!allowsContinuation || settings.backgroundJobContinuationEnabled === false || session.remoteWorkspace) {
-        throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
-      }
-    }
     // Validate explicit MCP selection before a turn or history replacement.
     // Use the session's project, never the currently focused renderer project.
     const mcpExpansion = !sessionMessageId && /^\/mcp:\S/.test(req.content)
@@ -580,6 +561,23 @@ export function registerAgentIpc({
         startGoal: req.startGoal,
       });
       modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
+      if (background) {
+        // Admission uses the same snapshot and stage as execution. A saved run
+        // therefore keeps its own permission even when the catalog is edited or
+        // the mode is removed; simple modes use their current definition.
+        const sessionMode = typeof session.mode === "string" && session.mode ? session.mode : "agent";
+        const allowsContinuation = isBuiltinMode(sessionMode)
+          ? sessionMode === "agent"
+          : modeDefinition !== undefined &&
+            modePermissionFor(modeDefinition, preparedMode?.modeTurn?.stageId) === "agent";
+        if (background.kind === "subagent") {
+          if (!allowsContinuation) {
+            throw Object.assign(new Error("Subagent continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
+          }
+        } else if (!allowsContinuation || settings.backgroundJobContinuationEnabled === false || session.remoteWorkspace) {
+          throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
+        }
+      }
     } catch (error) {
       await finishTurn(req.sessionId, modeOrigin ? "aborted" : "error", (error as any)?.errorCode, {
         turnId: durableTurnId,

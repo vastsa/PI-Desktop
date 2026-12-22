@@ -4,6 +4,7 @@ import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { createBackgroundContinuationCoordinator, backgroundContinuationRequest, backgroundContinuationOrigin, backgroundCompletionMessage } = await import("../electron/main/runtime/background-continuations.ts");
 const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
+const { createModeRunCoordinator } = await import("../electron/main/runtime/mode-runs.ts");
 const { IPC } = await import("@pi-desktop/shared");
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check) { for (let n = 0; n < 200; n++) { if (check()) return; await pause(10); } assert.fail("condition not reached"); }
@@ -97,13 +98,16 @@ for (const option of [{ enabled: false }, { mode: "plan" }, { mode: "ptc" }, { f
 // compared `session.mode` with the builtin id "agent", so every custom mode was
 // rejected with PERMISSION_DENIED, which is a permanent dispatch error — the
 // delivery was dropped and the parent never woke up.
-async function subagentContinuation({ mode, modeDefinitions }) {
+async function subagentContinuation({ mode, modeDefinitions, run = null, claimDefinition = undefined }) {
   const handlers = new Map(), prompts = [], messages = [], finished = [];
+  const activeRun = run ? { revision: 1, input: "", artifactPaths: {}, ...run } : null;
   const host = { async call(method, params) {
     if (method === "settings.get") return {};
     if (method === "session.get") return { session: { id: "s", mode, messages: [] } };
     if (method === "session.beginTurn") return { turnId: "next" };
     if (method === "session.appendMessage") { messages.push(params.message); return {}; }
+    if (method === "modes.get") return { run: activeRun };
+    if (method === "modes.claimTurn") return { claimed: true, run: activeRun, definition: claimDefinition };
     assert.fail(method);
   } };
   const sidecar = { setProjectInstructionRoot() {}, async call(method, params) {
@@ -111,9 +115,20 @@ async function subagentContinuation({ mode, modeDefinitions }) {
     prompts.push(params);
     return { accepted: true, turnId: "next" };
   } };
+  const modeRuns = activeRun
+    ? createModeRunCoordinator({
+        getHost: () => host,
+        catalog: { definition: async id => modeDefinitions[id] },
+        startContinuation: async () => {},
+        abortTurn: async () => {},
+        notifyTurn: async () => {},
+        logger: { app() {} },
+        isQuitting: () => false,
+      })
+    : { definitionForPrompt: async id => modeDefinitions[id], prepareTurn: async () => undefined };
   registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
-    modeRuns: { definitionForPrompt: async id => modeDefinitions[id], prepareTurn: async () => undefined },
+    modeRuns,
     getHost: () => host, getSidecar: () => sidecar, getAgentHostBridge: () => null,
     logger: { app() {} }, persistenceOutbox: {}, dataDir: "/unused-no-attachments",
     activeTurns: new Map(), activeTurnUsages: new Map(), completionNoticeTurns: new Set(),
@@ -165,6 +180,67 @@ test("an unknown custom mode does not gain continuation by falling back", async 
   const fixture = await subagentContinuation({ mode: "missing-mode", modeDefinitions: {} });
   await assert.rejects(fixture.prompt(), { errorCode: "PERMISSION_DENIED" });
   assert.equal(fixture.prompts.length, 0);
+});
+
+function stagedPermissionDefinition(permission, stagePermission) {
+  return {
+    ...agentPermissionMode,
+    permission,
+    stages: [{ id: "work", permission: stagePermission, prompt: "Work on the stage." }],
+  };
+}
+
+function stagedRun(mode) {
+  return { id: "run-1", modeId: mode, stageId: "work", state: "running", activeTurnId: null };
+}
+
+test("a contract-default run admits subagent reports during its Agent-permission stage", async () => {
+  const definition = stagedPermissionDefinition("contract", "agent");
+  const fixture = await subagentContinuation({
+    mode: "orchestrator",
+    modeDefinitions: { orchestrator: definition },
+    run: stagedRun("orchestrator"),
+    claimDefinition: definition,
+  });
+  await fixture.prompt();
+  assert.equal(fixture.prompts.length, 1);
+});
+
+test("an Agent-default run refuses subagent reports during its contract-permission stage", async () => {
+  const definition = stagedPermissionDefinition("agent", "contract");
+  const fixture = await subagentContinuation({
+    mode: "orchestrator",
+    modeDefinitions: { orchestrator: definition },
+    run: stagedRun("orchestrator"),
+    claimDefinition: definition,
+  });
+  await assert.rejects(fixture.prompt(), { errorCode: "PERMISSION_DENIED" });
+  assert.equal(fixture.prompts.length, 0);
+});
+
+test("a saved run keeps its stage permission after the catalog definition changes", async () => {
+  const saved = stagedPermissionDefinition("contract", "agent");
+  const edited = stagedPermissionDefinition("agent", "contract");
+  const fixture = await subagentContinuation({
+    mode: "orchestrator",
+    modeDefinitions: { orchestrator: edited },
+    run: stagedRun("orchestrator"),
+    claimDefinition: saved,
+  });
+  await fixture.prompt();
+  assert.equal(fixture.prompts.length, 1);
+});
+
+test("a saved run keeps its stage permission after the catalog entry is removed", async () => {
+  const saved = stagedPermissionDefinition("contract", "agent");
+  const fixture = await subagentContinuation({
+    mode: "orchestrator",
+    modeDefinitions: {},
+    run: stagedRun("orchestrator"),
+    claimDefinition: saved,
+  });
+  await fixture.prompt();
+  assert.equal(fixture.prompts.length, 1);
 });
 
 
