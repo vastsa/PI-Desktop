@@ -16115,3 +16115,38 @@ it("attaches a RangeError cause when the dispatch guard rejects an oversized req
     await runtime.dispose();
   }
 });
+
+it("compacts when a pending system update crosses the limit on top of journaled ones", async () => {
+  const runtime = createRuntime();
+  const inner = runtime as any;
+  try {
+    inner.model = {
+      ...inner.model,
+      contextWindow: 128_000,
+      maxTokens: 8192,
+      compat: { ...inner.model.compat, supportsMidConvoSystemMessages: true },
+    };
+    const update = (revision: number): Message => ({
+      role: "system", content: "", timestamp: revision + 1,
+      sections: { skills: String(revision).padEnd(20_000, "中") },
+    });
+    const journaled = [0, 1, 2, 3].map(update);
+    journaled.forEach((message, index) => inner.systemJournal.remember(message, `row-${index}`));
+    vi.spyOn(inner, "liveSessionContext").mockReturnValue({ messages: journaled });
+    const compact = vi.spyOn(inner, "runCompaction").mockResolvedValue(true);
+    inner.agent.state.messages = [...journaled];
+    await inner.prepareUpcomingModelRequest("completed_turn");
+    expect(compact).not.toHaveBeenCalled();
+
+    const pending = update(4);
+    inner.agent.state.messages = [...journaled, pending];
+    await inner.prepareUpcomingModelRequest("completed_turn");
+    expect(compact).toHaveBeenCalledTimes(1);
+    // Once journaled, durable history owns the update: never count it twice.
+    inner.systemJournal.remember(pending, "row-4");
+    const messages = inner.prospectiveModelContext(inner.currentModelBinding()).messages;
+    expect(messages.includes(pending)).toBe(false);
+  } finally {
+    await runtime.dispose();
+  }
+});
