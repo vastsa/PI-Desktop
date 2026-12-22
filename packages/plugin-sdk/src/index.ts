@@ -1263,6 +1263,8 @@ export type PluginAppCapabilities = {
   sessionUserMessagePersisted?: boolean;
   composerSuggestionCandidates?: boolean;
   composerSessionSuggestions?: boolean;
+  /** Host brings the main window forward for a click-originated `session/open`. */
+  sessionOpenActivatesWindow?: boolean;
 };
 
 

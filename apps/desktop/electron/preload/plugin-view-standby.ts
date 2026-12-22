@@ -31,32 +31,37 @@ export function adoptStandbyLocation(event: string, handler: (...args: unknown[]
 // duplicate IPC invokes on first activation.
 const pendingStandbyInvokes = new Map<string, Promise<unknown>>();
 
-function standbyInvokeKey(channel: string, payload?: Record<string, unknown>): string | null {
+function standbyInvokeKey(
+  channel: string,
+  payload: Record<string, unknown> | undefined,
+  userGesture: boolean,
+): string | null {
   try {
-    return `${channel}:${JSON.stringify(payload ?? {})}`;
+    return `${channel}:${userGesture ? "gesture" : "plain"}:${JSON.stringify(payload ?? {})}`;
   } catch {
     return null;
   }
 }
 
 export const pluginViewTransport = {
-  invoke: (channel: string, payload?: Record<string, unknown>) => {
+  invoke: (channel: string, payload?: Record<string, unknown>, userGesture = false) => {
+    const gesture = userGesture === true;
     if (waiting && activated) {
-      const key = standbyInvokeKey(channel, payload);
+      const key = standbyInvokeKey(channel, payload, gesture);
       if (key === null) {
-        return activated.then(() => ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {}));
+        return activated.then(() => ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {}, gesture));
       }
       const existing = pendingStandbyInvokes.get(key);
       if (existing) return existing;
       const promise = activated.then(() => {
         pendingStandbyInvokes.delete(key);
-        return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {});
+        return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {}, gesture);
       });
       pendingStandbyInvokes.set(key, promise);
       return promise;
     }
-    return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {});
+    return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {}, gesture);
   },
-  send: (channel: string, payload?: Record<string, unknown>) => waiting ? undefined
-    : ipcRenderer.sendSync("pi-plugin-panel-bridge", channel, payload ?? {}),
+  send: (channel: string, payload?: Record<string, unknown>, userGesture = false) => waiting ? undefined
+    : ipcRenderer.sendSync("pi-plugin-panel-bridge", channel, payload ?? {}, userGesture === true),
 };

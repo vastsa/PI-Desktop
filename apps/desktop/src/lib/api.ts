@@ -1428,8 +1428,14 @@ export const api = {
   listPlugins: () =>
     invoke<{ plugins: PluginSummary[] }>(IPC.invoke.pluginList),
   /** One renderer slot component asking its own plugin for one JSON answer. */
-  pluginRendererCall: (pluginId: string, method: string, args?: unknown) =>
-    invoke(IPC.invoke.pluginRendererCall, pluginId, method, args),
+  pluginRendererCall: (pluginId: string, method: string, args?: unknown, userGesture?: boolean) =>
+    invoke(
+      IPC.invoke.pluginRendererCall,
+      pluginId,
+      method,
+      args,
+      ...(userGesture === true ? [true] : []),
+    ),
   /**
    * Picking a folder only reports what it declares; the load happens in
    * `confirmLoadDevPlugin` once the user has seen that.
