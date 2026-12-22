@@ -154,7 +154,7 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
   assert.match(hostPermissions, /"new_context"/);
 });
 
-test("a delegate gets the session's turn-boundary budget protection (ADR 0299)", () => {
+test("a delegate gets the session's turn-boundary budget protection (ADR 0299)", async () => {
   // The delegate Agent wires the same hook the session does, and the budget
   // comes from the shared module evaluated against the run's resolved model.
   assert.match(subagent, /prepareNextTurnWithContext:\s*\(context, signal\)\s*=>/);
@@ -176,8 +176,14 @@ test("a delegate gets the session's turn-boundary budget protection (ADR 0299)",
   // lifecycle details the parent sees carry both flags (ADR 0299 decision 4).
   assert.match(subagent, /contextCompactions\?: number/);
   assert.match(subagent, /contextDegraded\?: boolean/);
-  assert.match(runtime, /contextCompactions: record\.result\.contextCompactions/);
-  assert.match(runtime, /contextDegraded: record\.result\.contextDegraded/);
+  const { delegationSummary, settledDelegationMessage } = await import(
+    "../../../packages/agent-runtime/src/delegation-message.ts"
+  );
+  const result = { contextCompactions: 2, contextDegraded: true };
+  const summary = delegationSummary({ delegationId: "worker", status: "completed", result });
+  const { toolResult } = settledDelegationMessage({}, summary, result);
+  assert.equal(toolResult.details.contextCompactions, 2);
+  assert.equal(toolResult.details.contextDegraded, true);
   // A resumed chain is seeded within the delegate's own budget (decision 7):
   // the oldest tool call/result pairs leave first, and a stripped carrier
   // stops claiming "toolUse".
