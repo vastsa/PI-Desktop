@@ -392,6 +392,35 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `createNotification` flag for the cross-turn-running, settled, failed,
   explicitly-overridden, and other-session cases.
 
+## E2E-CHAT-subagent-terminal-delivery
+
+- **Steps:** With the local deterministic provider, issue one prompt. Release
+  40 successive batches only after the parent yields, two workers together in
+  batch nine and one otherwise. Start the next batch from the report itself.
+- **Expected:** 41 distinct completed Task snapshots, 40 automatic tool rows
+  and one user message. Each report is present once in the actual model input
+  and matches the transcript. All 41 findings reach the final answer. No
+  confirmation, settings change or manual follow-up is required. All ACKs drain.
+- **Failure paths:** Complete a test run with failing assertions, then fail a
+  separate chain three times for the same classified reason. Deliver all four
+  results. Only another resume of that chain asks; decline launches nothing,
+  approval covers one attempt. Inspect a failure without child rows and a
+  partial report in the work panel. Verify the diagnosis belongs to that run.
+- **Composer retry gate:** In `test:e2e:async-scheduling`, respond with a
+  provider length stop for each worker. Resume via the oldest ID. Approve
+  attempt four and decline attempt five in the composer. Expect four unique
+  partial reports matching the four settled Task rows, one synchronous
+  refusal, one user message, no fifth worker and no outstanding delivery.
+  A new steering instruction may reopen the question only after consumption;
+  the instruction itself is not consent.
+- **Recovery:** Fail dispatch of `[A,B]`, then settle `C`. Keep the written
+  batch intact and deliver `C` separately. Drop an ACK and verify no second
+  prompt. Distinguish worker exit from transport loss; refresh the list to see
+  unresolved outcomes. Stop all during recovery and verify no later restart.
+- **Coverage:** `pnpm test:e2e:async-scheduling` covers the 40-batch path and
+  Stop all. Runtime delegation tests, Desktop component tests and
+  `subagent-handoff.test.mjs` cover failure, confirmation and handoff edges.
+
 ## E2E-CHAT-fork-completed-reply-while-running
 
 - **Preconditions:** Isolated real desktop profile, configured model, two turns
@@ -5176,12 +5205,13 @@ renderer's durable transcript reads. No real model or provider is contacted.
 - **Preconditions**: Built agent runtime and a loopback provider fixture; real
   Agent, SDK transport, Task/TaskStop and delegate history. Host Read is a fixture.
 - **Steps**: Spawn two delegates, let each finish a Read, then leave both provider
-  streams active. Fail the parent request, send a later prompt with both resume
-  ids, and inspect the resumed requests. Repeat with user Stop and TaskStop.
-- **Expected**: Parent failure returns the session to idle; both delegates settle
-  failed with SUBAGENT_PARENT_FAILED and resume with their own prior Read context.
-  Explicit Stop/TaskStop produce aborted/stopped; both resume attempts are rejected
-  without starting another delegate. No automatic restart occurs.
+  streams active. Fail or abort only the parent request, then release the two
+  streams. Inspect the reports and resume both delegates. Repeat with model
+  TaskStop and direct desktop cancellation instead of parent failure.
+- **Expected**: The parent returns to idle without terminating the workers.
+  Both complete, deliver their own reports and resume with their own Read
+  context. Direct cancellation delivers stopped reports; model TaskStop returns
+  them synchronously without duplicate delivery. Neither permits a resume.
 - **Specs linked**: 03-runtime/02-agent-runtime.md §5f; ADR 0279.
 - **Acceptance**: C, E, Quality. **Milestone**: Maintenance.
 - **Status**: Automated headless runtime/provider integration via

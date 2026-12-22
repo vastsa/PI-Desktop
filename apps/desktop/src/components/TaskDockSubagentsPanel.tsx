@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SubagentLiveSummary } from "@pi-desktop/shared";
+import { isSubagentRunning, liveSubagentOutcome } from "../lib/subagent-live";
 import { Button } from "./ui";
 import { SubagentAvatar } from "./SubagentAvatar";
 
@@ -30,7 +31,7 @@ export function SubagentsPanel({
 }) {
   const { t } = useTranslation();
   const [now, setNow] = useState(Date.now);
-  const hasRunning = subagents.some((item) => item.status === "running");
+  const hasRunning = subagents.some(isSubagentRunning);
 
   useEffect(() => {
     if (!hasRunning) return;
@@ -50,14 +51,15 @@ export function SubagentsPanel({
     >
       <div className="task-list" role="list">
         {subagents.map((item) => {
-          const running = item.status === "running";
+          const status = liveSubagentOutcome(item);
+          const running = status === "running";
           const stopping = stoppingIds.has(item.delegationId);
           const isSelected = activeWorkPanelTabId === `subagent:${item.delegationId}`;
           const elapsed = Math.max(0, (item.completedAt ?? now) - item.startedAt);
           const meta = [
             item.modelId || null,
-            running && item.activeTool ? item.activeTool : t(`chat.subagentStatus.${item.status}`),
-            formatElapsed(elapsed),
+            running && item.activeTool ? item.activeTool : t(`chat.subagentStatus.${status}`),
+            status !== "unconfirmed" && formatElapsed(elapsed),
           ]
             .filter(Boolean)
             .join(" \u00b7 ");
@@ -66,7 +68,7 @@ export function SubagentsPanel({
             <div
               key={item.delegationId}
               className={`task-row dock-subagent-row${isSelected ? " is-selected" : ""}`}
-              data-state={item.status}
+              data-state={status}
               role="listitem"
             >
               <div className="task-band">
@@ -83,7 +85,7 @@ export function SubagentsPanel({
                     }
                   }}
                 >
-                  <SubagentAvatar status={item.status} size="sm" />
+                  <SubagentAvatar status={status} size="sm" />
                   <span className="dock-subagent-name" dir="auto">
                     {item.agentName}
                   </span>
@@ -102,6 +104,10 @@ export function SubagentsPanel({
                   </Button>
                 ) : null}
               </div>
+              {item.issue ? <div className="dock-subagent-issue">
+                {t(`chat.subagentIssue.${item.issue}`)}
+                {item.deliveryErrorCode ? <> <code>{item.deliveryErrorCode}</code></> : null}
+              </div> : null}
             </div>
           );
         })}

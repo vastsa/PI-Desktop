@@ -765,6 +765,7 @@ export const es = {
     "subagentCreating": "Iniciando subagente…",
     "subagentStatus": {
       "running": "En ejecución",
+      "unconfirmed": "Resultado sin confirmar",
       "completed": "Completado",
       "timed_out": "Tiempo de espera agotado",
       "aborted": "Detenido",
@@ -772,6 +773,14 @@ export const es = {
       "failed": "Fallido",
       "denied": "Denegado"
     },
+    "subagentIssue": {
+      "outcome_unconfirmed": "Se perdió la conexión con el entorno de ejecución. No se pudo confirmar el resultado. Revisa los cambios realizados. La tarea no se reinició automáticamente.",
+      "delivery_unconfirmed": "El informe se guardó, pero no se pudo confirmar si lo recibió el agente principal.",
+      "report_missing": "No se pudo recuperar el texto del informe.",
+      "delivery_rejected": "Se rechazó la entrega del informe al agente principal."
+    },
+    "subagentPartialOutput": "Salida parcial",
+    "subagentDiagnostic": "Diagnóstico",
     "processingFor": "Procesando · {{time}}",
     "processedFor": "Procesado durante {{time}}",
     "thinkingFor": "Pensando · {{time}}",

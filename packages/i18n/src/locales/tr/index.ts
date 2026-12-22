@@ -773,6 +773,7 @@ export const tr = {
     subagentCreating: "Alt ajan başlatılıyor…",
     subagentStatus: {
       running: "Çalışıyor",
+      unconfirmed: "Sonuç doğrulanamadı",
       completed: "Tamamlandı",
       timed_out: "Zaman aşımı",
       aborted: "Durduruldu",
@@ -780,6 +781,14 @@ export const tr = {
       failed: "Başarısız",
       denied: "Reddedildi",
     },
+    subagentIssue: {
+      outcome_unconfirmed: "Çalışma ortamıyla bağlantı kesildi. Sonuç doğrulanamadı. Mevcut değişiklikleri kontrol edin. Görev otomatik olarak yeniden başlatılmadı.",
+      delivery_unconfirmed: "Rapor kaydedildi ancak ana ajanın raporu alıp almadığı doğrulanamadı.",
+      report_missing: "Rapor metni kurtarılamadı.",
+      delivery_rejected: "Raporun ana ajana iletilmesi reddedildi.",
+    },
+    subagentPartialOutput: "Kısmi çıktı",
+    subagentDiagnostic: "Tanılama",
     processingFor: "İşleniyor · {{time}}",
     processedFor: "{{time}} işlendi",
     thinkingFor: "Düşünülüyor · {{time}}",

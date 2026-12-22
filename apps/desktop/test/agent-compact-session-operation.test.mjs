@@ -46,7 +46,7 @@ function createSessionOperations() {
   };
 }
 
-function buildHarness({ hostCall, sidecarCall }) {
+function buildHarness({ hostCall, sidecarCall, subagentContinuations }) {
   const handlers = new Map();
   const acquireSessionOperation = createSessionOperations();
   const activeTurns = new Map();
@@ -76,6 +76,9 @@ function buildHarness({ hostCall, sidecarCall }) {
     "../runtime/background-stop": {
       stopBackgroundWorkForTranscriptRewrite: async () => ({ ok: true }),
     },
+    "../runtime/subagent-handoff": load("../electron/main/runtime/subagent-handoff.ts", {
+      "./background-continuations": {},
+    }),
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,
       backgroundCompletionMessage: () => assert.fail("compaction must not deliver a background result"),
@@ -104,6 +107,7 @@ function buildHarness({ hostCall, sidecarCall }) {
     persistenceOutbox: { dropSession: async () => undefined },
     dataDir: "data-dir",
     activeTurns,
+    subagentContinuations,
     completionNoticeTurns: new Set(),
     recordTurnStart() {},
     isTurnDispatchable: () => true,
@@ -136,6 +140,26 @@ function buildHarness({ hostCall, sidecarCall }) {
 const compact = (h, req) => h.handlers.get(IPC.invoke.agentCompact)(req);
 const prompt = (h, req) => h.handlers.get(IPC.invoke.agentPrompt)(req);
 const abort = (h, req) => h.handlers.get(IPC.invoke.agentAbort)(req);
+
+test("Stop All revokes reports claimed while the session is stopping, unlike a turn-only abort", async () => {
+  const pending = new Set(["before-stop"]);
+  const h = buildHarness({
+    hostCall: async () => ({ ok: true }),
+    sidecarCall: async (method, { scope }) => {
+      assert.equal(method, "agent.abort");
+      if (scope === "all") pending.add("settled-during-stop");
+      return { ok: true };
+    },
+    subagentContinuations: { cancel(sessionId) {
+      assert.equal(sessionId, "s1");
+      pending.clear();
+    } },
+  });
+  await abort(h, { sessionId: "s1", scope: "turn" });
+  assert.deepEqual([...pending], ["before-stop"]);
+  await abort(h, { sessionId: "s1", scope: "all" });
+  assert.deepEqual([...pending], []);
+});
 
 test("a prompt that queues behind compaction setup is refused by the compacting mark", async () => {
   let releaseSettings;

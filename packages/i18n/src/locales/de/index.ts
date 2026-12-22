@@ -766,6 +766,7 @@ export const de = {
     "subagentCreating": "Starte Subagent…",
     "subagentStatus": {
       "running": "Läuft",
+      "unconfirmed": "Ergebnis unbestätigt",
       "completed": "Abgeschlossen",
       "timed_out": "Zeitüberschreitung",
       "aborted": "Angehalten",
@@ -773,6 +774,14 @@ export const de = {
       "failed": "Fehlgeschlagen",
       "denied": "Abgelehnt"
     },
+    "subagentIssue": {
+      "outcome_unconfirmed": "Die Verbindung zur Laufzeitumgebung wurde getrennt. Das Ergebnis konnte nicht bestätigt werden. Prüfe die bisherigen Änderungen. Die Aufgabe wurde nicht automatisch neu gestartet.",
+      "delivery_unconfirmed": "Der Bericht wurde gespeichert, aber der Empfang durch den Hauptagenten konnte nicht bestätigt werden.",
+      "report_missing": "Der Berichtstext konnte nicht wiederhergestellt werden.",
+      "delivery_rejected": "Die Zustellung an den Hauptagenten wurde abgelehnt."
+    },
+    "subagentPartialOutput": "Teilausgabe",
+    "subagentDiagnostic": "Diagnose",
     "processingFor": "Verarbeitung · {{time}}",
     "processedFor": "Verarbeitet für {{time}}",
     "thinkingFor": "Nachdenken · {{time}}",
