@@ -11,7 +11,7 @@ const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
 const { IPC, serializeInlineComposerFileReferences } = await import("@pi-desktop/shared");
 
 /** Drive the real prompt channel; only host, sidecar and launch are stubbed. */
-function promptFixture({ mode = "agent", projectPath = null, skills = [], templates = [] } = {}) {
+function promptFixture({ mode = "agent", projectPath = null, skills = [], templates = [], scheduledRunsBySession } = {}) {
   const handlers = new Map();
   const calls = [];
   const sidecarCalls = [];
@@ -56,15 +56,54 @@ function promptFixture({ mode = "agent", projectPath = null, skills = [], templa
     optionalWorkspaceRoot: async () => projectPath,
     composerCommandService: { buildComposerCommands: async () => skills },
     loadComposerTemplatesCached: async () => templates,
+    ...(scheduledRunsBySession ? { scheduledRunsBySession } : {}),
   });
   return {
-    async prompt(content) {
-      await handlers.get(IPC.invoke.agentPrompt)({ sessionId: "s", content });
+    async prompt(content, extra = {}) {
+      await handlers.get(IPC.invoke.agentPrompt)({ sessionId: "s", content, ...extra });
       return calls.find((call) => call.method === "session.appendMessage").params.message;
+    },
+    async promptRequest(request) {
+      await handlers.get(IPC.invoke.agentPrompt)(request);
     },
     sidecarCalls,
   };
 }
+
+test("a scheduled prompt binds only its claimed run at turn admission", async () => {
+  const { claimScheduledRun, peekScheduledRun } = await import("../electron/main/runtime/scheduled-runner.ts");
+  const { markAutomationRequest } = await import("../electron/main/runtime/user-message-provenance.ts");
+  const scheduledRunsBySession = new Map();
+  claimScheduledRun(scheduledRunsBySession, "s", "run-1");
+  const fixture = promptFixture({ scheduledRunsBySession });
+  await fixture.promptRequest({ sessionId: "s", content: "Inspect", scheduledRunId: "run-1" });
+  assert.equal(peekScheduledRun(scheduledRunsBySession, "s", "turn-1"), undefined,
+    "a renderer-like request cannot bind a scheduled claim");
+  const trusted = { sessionId: "s", content: "Inspect", scheduledRunId: "run-1" };
+  markAutomationRequest(trusted);
+  await fixture.promptRequest(trusted);
+  assert.deepEqual([...scheduledRunsBySession.get("s")], [["turn-1", "run-1"]]);
+  const forged = { sessionId: "s", content: "Inspect", scheduledRunId: "unclaimed" };
+  markAutomationRequest(forged);
+  await fixture.promptRequest(forged);
+  assert.deepEqual([...scheduledRunsBySession.get("s")], [["turn-1", "run-1"]]);
+});
+
+test("a legacy scheduled.run claim binds only when it is unambiguous", async () => {
+  const { claimLegacyScheduledRun, peekScheduledRun, releaseScheduledRun, soleLegacyRunIdForSession } = await import("../electron/main/runtime/scheduled-runner.ts");
+  const scheduledRunsBySession = new Map();
+  claimLegacyScheduledRun(scheduledRunsBySession, "s", "run-legacy");
+  claimLegacyScheduledRun(scheduledRunsBySession, "s", "run-second");
+  assert.equal(soleLegacyRunIdForSession(scheduledRunsBySession, "s"), undefined);
+  const fixture = promptFixture({ scheduledRunsBySession });
+  await fixture.promptRequest({ sessionId: "s", content: "Inspect" });
+  assert.equal(peekScheduledRun(scheduledRunsBySession, "s", "turn-1"), undefined,
+    "ambiguous claims stay unbound instead of settling the wrong run");
+  releaseScheduledRun(scheduledRunsBySession, "s", "", "run-second");
+  assert.equal(soleLegacyRunIdForSession(scheduledRunsBySession, "s"), "run-legacy");
+  await fixture.prompt("Inspect");
+  assert.equal(peekScheduledRun(scheduledRunsBySession, "s", "turn-1"), "run-legacy");
+});
 
 test("an accepted agent chip mid-sentence becomes an explicit Task instruction", async () => {
   // The composer serializes the chip; the leading space is what lets the

@@ -39,6 +39,8 @@ const LIVE_PHASE_KEYS: Partial<Record<AgentActivity["phase"], string>> = {
   retrying: "chat.processRunning",
   "waiting-tool-stop": "chat.waitingForToolStop",
   "waiting-subagents": "chat.processRunning",
+  "expert-checking": "chat.expertChecking",
+  "expert-revising": "chat.expertRevising",
 };
 
 /**

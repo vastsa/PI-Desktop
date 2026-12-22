@@ -103,6 +103,55 @@ impl Fixture {
     }
 }
 
+#[tokio::test]
+async fn scratch_creation_is_bound_to_a_live_session_and_its_project() {
+    let fixture = Fixture::new(false).await;
+    let directory = fixture.scratch().await;
+    assert!(!directory.exists());
+    let ensure = |project: Value| {
+        fixture.rpc(
+            "session.ensureScratchDirectory",
+            json!({"sessionId":fixture.session_id,"projectPath":project}),
+        )
+    };
+    assert!(ensure(Value::Null).await.unwrap()["path"].is_null());
+    assert!(!directory.exists());
+    let project = json!(fixture.root);
+    assert_eq!(
+        ensure(project.clone()).await.unwrap()["path"],
+        json!(directory)
+    );
+    assert!(directory.is_dir());
+    fixture
+        .rpc("session.delete", json!({"id":fixture.session_id}))
+        .await
+        .unwrap();
+    assert!(!directory.exists());
+    assert!(ensure(project).await.unwrap()["path"].is_null());
+    assert!(!directory.exists());
+}
+
+#[tokio::test]
+async fn temporary_scratch_requires_explicit_null_and_rejects_links() {
+    let fixture = Fixture::new(false).await;
+    let created = fixture.rpc("session.create", json!({})).await.unwrap();
+    let id = &created["session"]["id"];
+    let method = "session.ensureScratchDirectory";
+    assert!(fixture.rpc(method, json!({"sessionId":id})).await.is_err());
+    let input = json!({"sessionId":id, "projectPath":null});
+    let response = fixture.rpc(method, input.clone()).await.unwrap();
+    let directory = PathBuf::from(response["path"].as_str().unwrap());
+    assert!(directory.is_dir());
+    fs::remove_dir(&directory).unwrap();
+    link_dir(&fixture.root, &directory);
+    assert!(fixture.rpc(method, input.clone()).await.unwrap()["path"].is_null());
+    let parent = directory.parent().unwrap();
+    fs::remove_dir_all(parent).unwrap();
+    link_dir(&fixture.root, parent);
+    assert!(fixture.rpc(method, input).await.unwrap()["path"].is_null());
+    assert!(!fixture.root.join(id.as_str().unwrap()).exists());
+}
+
 fn assert_scope_denied(result: Value) {
     assert_eq!(result["errorCode"], "WRITE_SCOPE_VIOLATION", "{result}");
     assert_eq!(result["denied"], true, "{result}");

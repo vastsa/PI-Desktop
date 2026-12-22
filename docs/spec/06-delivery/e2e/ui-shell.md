@@ -2154,6 +2154,8 @@ Status: Automated (unit / component / Electron E2E):
 
 ## US-UI-73 Composer mode selector has stable width
 - Open the empty home and a docked thread in both English and zh-CN.
+- At 80%, 85%, 100%, 115%, 125% and 150% interface size, confirm the Agent
+  label and caret fit, including zh-CN at the two smallest sizes.
 - Open the Composer mode chip and switch between Agent/PTC/Plan/Goal several times.
 - Expect the chip to list the four builtins as checked menu items, to name only
   the committed mode, and to keep one fixed width sized for the longest built-in
@@ -3075,9 +3077,12 @@ PowerShell-launched fixture; activation must not restore the native outline.
   changes commit immediately and expose localized width semantics. The saved
   width survives relaunch and is restored after sidebar collapse; collapse does
   not convert the preferred width into the icon-rail width. MainChat never
-  falls below 450px, and the composer toolbar keeps its left and right groups
-  on one row without squeezed buttons. Mode/permission labels remain
-  single-line and ellipsized; no toolbar text is vertically split or overlapped.
+  falls below 450px. Core composer controls stay on one row. At 402, 450,
+  451, 500, 560, 561 and 641px stack widths, check EN and zh-CN with enlarged
+  text, voice, a long model name, Fast, a transform and a plan revision.
+  Labels remain single-line; the Fast mark fits inside the model button.
+  Additional plugin controls can reflow. Hit-test every action and check
+  that no two buttons intersect. Folder-drop actions remain whole buttons.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/07-ui-design-system.md`,
   `04-ux/08-component-spec.md`, `04-ux/09-interaction-patterns.md`,
   ADR 0141, ADR 0238, ADR 0290, D280, D408, D459

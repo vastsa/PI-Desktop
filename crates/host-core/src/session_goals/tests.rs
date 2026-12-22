@@ -740,6 +740,7 @@ fn pausing_and_resuming_the_goal_pauses_and_resumes_its_open_run() {
             session_id: session.clone(),
             input: "work".into(),
             turn_id: "t1".into(),
+            bind_existing_goal: false,
         },
     )
     .unwrap()

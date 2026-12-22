@@ -1,8 +1,8 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 40 as const;
+export const SCHEMA_VERSION = 43 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.25.1-beta.1";
+export const APP_VERSION = "0.25.1";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -202,9 +202,6 @@ export const IPC = {
     sessionDeleteMessage: "pi-desktop/session/deleteMessage",
     sessionRetractPendingPrompt: "pi-desktop/session/retractPendingPrompt",
     sessionReplaceMessages: "pi-desktop/session/replaceMessages",
-    sessionSaveRevision: "pi-desktop/session/saveRevision",
-    sessionListRevisions: "pi-desktop/session/listRevisions",
-    sessionActivateRevision: "pi-desktop/session/activateRevision",
     sessionGetScratchPath: "pi-desktop/session/getScratchPath",
     sessionOpenScratchPath: "pi-desktop/session/openScratchPath",
     projectOpenFolder: "pi-desktop/project/openFolder",
@@ -527,6 +524,13 @@ export const IPC = {
     workPanelTabMenu: "pi-desktop/workPanel/tabMenu",
     traySetSessionPreferences: "pi-desktop/tray/setSessionPreferences",
     nativeMenuAction: "pi-desktop/menu/nativeAction",
+    expertsList: "pi-desktop/experts/list",
+    expertsResolve: "pi-desktop/experts/resolve",
+    expertsConfirmResolve: "pi-desktop/experts/confirmResolve",
+    expertsPendingConfirmations: "pi-desktop/experts/pendingConfirmations",
+    taskEnterPlan: "pi-desktop/task/enterPlan",
+    taskExitPlan: "pi-desktop/task/exitPlan",
+    taskStartGoal: "pi-desktop/task/startGoal",
   },
   event: {
     lanWebUiCatalogChanged: "pi-desktop/lan-webui/catalogChanged",
@@ -575,6 +579,8 @@ export const IPC = {
      */
     pluginComposerSuggestion: "pi-desktop/plugin/composer/event/suggestion",
     composerFileLines: "pi-desktop/composer/event/fileLines",
+    /** A picked Browser element sent to the Composer (`BrowserElementAttachment`, #2393). */
+    composerBrowserElement: "pi-desktop/composer/event/browserElement",
     windowMaximized: "pi-desktop/window/event/maximized",
     windowFullScreen: "pi-desktop/window/event/fullscreen",
     windowWorkPanelResize: "pi-desktop/window/event/workPanelResize",
@@ -591,6 +597,8 @@ export const IPC = {
     modesChanged: "pi-desktop/modes/event/changed",
     goalsChanged: "pi-desktop/goals/event/changed",
     modesCatalogChanged: "pi-desktop/modes/event/catalogChanged",
+    expertsChanged: "pi-desktop/experts/event/changed",
+    sessionTaskChanged: "pi-desktop/task/event/changed",
     todosChanged: "pi-desktop/todos/event/changed",
     providersOauth: "pi-desktop/providers/oauth/event",
     mcpOauth: "pi-desktop/mcp/oauth/event",

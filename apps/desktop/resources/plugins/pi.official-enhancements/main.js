@@ -7,7 +7,8 @@
  */
 
 "use strict";
-const { writeFile } = require("node:fs/promises");
+const { readFile, writeFile, rename, rm } = require("node:fs/promises");
+const { randomUUID } = require("node:crypto");
 const { join } = require("node:path");
 const { createMemoryService } = require("./memory/service.js");
 const { MEMORY_COMPRESSION_PROMPT, memoryTool } = require("./memory/prompts.js");
@@ -18,6 +19,32 @@ let memoryToolAvailable = false;
 
 let policyPublications = Promise.resolve();
 let registered = false;
+
+async function publishSessionContext(path, state, unloading) {
+  if (typeof pi.agent?.setSessionContext !== "function") return;
+  state.sessionInstructions = true;
+  let previous;
+  try {
+    previous = JSON.parse(await readFile(path, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  }
+  if (unloading) {
+    state.accessKey = previous?.accessKey;
+    return;
+  }
+  if (state.enabled && state.aiReadEnabled) {
+    const scopes = `${Number(state.userEnabled)}${Number(state.projectEnabled)}-`;
+    state.accessKey = typeof previous?.accessKey === "string" && previous.accessKey.startsWith(scopes)
+      && /^[01]{2}-[a-f0-9-]{36}$/.test(previous.accessKey) ? previous.accessKey : scopes + randomUUID();
+  }
+  try {
+    await pi.agent.setSessionContext(state.accessKey ?? null);
+  } catch (error) {
+    delete state.accessKey;
+    console.error("[official-enhancements] session context unavailable", error?.code);
+  }
+}
 
 function publishMemoryPolicyState(settings) {
   const service = memoryService;
@@ -41,7 +68,14 @@ function publishMemoryPolicyState(settings) {
       for (const key of ["aiReadEnabled", "aiWriteEnabled", "userEnabled", "projectEnabled"]) state[key] = settings[key] === true;
     }
     const path = join(await pi.plugin.getDataPath(), "memory-policy.json");
-    await writeFile(path, JSON.stringify(state), { encoding: "utf8", mode: 0o600 });
+    await publishSessionContext(path, state, !service);
+    const temp = `${path}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temp, JSON.stringify(state), { flag: "wx", mode: 0o600 });
+      await rename(temp, path);
+    } finally {
+      await rm(temp, { force: true });
+    }
   });
   policyPublications = publication.catch((error) => {
     console.error("[official-enhancements] memory policy publication failed", error?.code);
@@ -906,8 +940,159 @@ async function enhanceText(text, modelKeyFromHost) {
  * models like to answer with a label, quotes, or a full stop, and the host
  * stores exactly what it is given.
  */
+function stripOuterCodeFence(value) {
+  const trimmed = value.trim();
+  const match = /^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\1\s*)?$/.exec(trimmed);
+  return match ? match[2].trim() : trimmed;
+}
+
+function isToolCallJsonObject(parsed) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const hasNameIn = (obj) =>
+    ["name", "tool", "tool_name", "toolName"].some(
+      (key) => typeof obj[key] === "string" && obj[key].trim().length > 0,
+  );
+  const hasPayloadIn = (obj) =>
+    ["arguments", "args", "parameters", "params", "input"].some((key) =>
+      Object.hasOwn(obj, key),
+  );
+  const hasName = hasNameIn(parsed);
+  const hasPayload = hasPayloadIn(parsed);
+  if (hasName && hasPayload) return true;
+  const nestedKeys = [
+    "function",
+    "function_call",
+    "functionCall",
+    "tool_call",
+    "toolCall",
+    "tool_use",
+    "toolUse",
+  ];
+  let hasNested = false;
+  for (const key of nestedKeys) {
+    const nested = parsed[key];
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+      hasNested = true;
+      if (hasNameIn(nested) && hasPayloadIn(nested)) return true;
+  }
+  }
+  if (
+    typeof parsed.type === "string" &&
+    /^(?:function|tool_use|tool_call|function_call)$/i.test(parsed.type.trim()) &&
+    (hasNested || hasName || hasPayload)
+  ) {
+    return true;
+  }
+  return ["tool_calls", "toolCalls", "function_calls", "functionCalls"].some(
+    (key) => Array.isArray(parsed[key]) && parsed[key].length > 0,
+  );
+}
+
+function looksLikeTruncatedToolCallJson(text) {
+  if (!text.startsWith("{") && !text.startsWith("[")) return false;
+  const compact = text.replace(/\s+/g, "").toLowerCase();
+  const hasNameKey = ['"name":"', '"tool":"', '"tool_name":"', '"toolname":"'].some((k) =>
+    compact.includes(k),
+  );
+  const hasPayloadKey = ['"arguments":', '"args":', '"parameters":', '"params":', '"input":'].some(
+    (k) => compact.includes(k),
+  );
+  if (hasNameKey && hasPayloadKey) return true;
+  const hasNestedWrapper = [
+    '"function":{',
+    '"function_call":{',
+    '"functioncall":{',
+    '"tool_call":{',
+    '"toolcall":{',
+    '"tool_use":{',
+    '"tooluse":{',
+  ].some((k) => compact.includes(k));
+  if (hasNestedWrapper && (hasNameKey || hasPayloadKey)) return true;
+  if (
+    ['"type":"function"', '"type":"tool_use"', '"type":"tool_call"', '"type":"function_call"'].some(
+      (k) => compact.includes(k),
+    ) &&
+    (hasNestedWrapper || hasNameKey || hasPayloadKey)
+  ) {
+    return true;
+  }
+  return ['"tool_calls":[', '"toolcalls":[', '"function_calls":[', '"functioncalls":['].some((k) =>
+    compact.includes(k),
+  );
+}
+
+function looksLikeTagCallPayload(after) {
+  const trimmed = after.trimStart();
+  return (
+    trimmed.startsWith("{") ||
+    trimmed.startsWith("[") ||
+    trimmed.startsWith("<function") ||
+    trimmed.startsWith("<invoke") ||
+    trimmed.startsWith("<parameter") ||
+    trimmed.startsWith("<arg") ||
+    trimmed.startsWith('"name":') ||
+    trimmed.startsWith("name:")
+  );
+}
+
+function isToolCallLikeTitle(value) {
+  if (typeof value !== "string") return false;
+  const candidate = stripOuterCodeFence(value)
+    .replace(/^(?:session\s+)?title\s*[:：]\s*/i, "")
+    .replace(/^["'“”‘’`「」『』]+|["'“”‘’`「」『』]+$/g, "")
+    .trim();
+  if (!candidate) return false;
+  const lower = candidate.toLowerCase();
+  for (const [open, close] of [
+    ["<tool call>", "</tool call>"],
+    ["<tool_call>", "</tool_call>"],
+    ["<tool-call>", "</tool-call>"],
+    ["<function_call>", "</function_call>"],
+    ["<function call>", "</function call>"],
+    ["<function_calls>", "</function_calls>"],
+    ["<tool_use>", "</tool_use>"],
+  ]) {
+    if (lower === open || lower === close) return true;
+    const pos = lower.indexOf(open);
+    if (pos >= 0) {
+      const after = lower.slice(pos + open.length);
+      if (looksLikeTagCallPayload(after) || after.includes(close)) return true;
+  }
+  }
+  if (
+    lower.includes("<function=") ||
+    lower.includes("<invoke name=") ||
+    lower.includes("<|dsml|") ||
+    lower.includes("<｜dsml｜") ||
+    lower.includes("<|tool_call")
+  ) {
+    return true;
+  }
+  const tcIdx = lower.indexOf("[tool_calls]");
+  if (tcIdx >= 0) {
+    const after = lower.slice(tcIdx + "[tool_calls]".length).trimStart();
+    if (!after || after.startsWith("[") || after.startsWith("{")) return true;
+  }
+  if (candidate.startsWith("{") || candidate.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (Array.isArray(parsed)) {
+        if (parsed.length > 0 && parsed.every((item) => isToolCallJsonObject(item))) {
+          return true;
+        }
+      } else if (isToolCallJsonObject(parsed)) {
+        return true;
+      }
+    } catch {
+      if (looksLikeTruncatedToolCallJson(candidate)) return true;
+    }
+  }
+  return false;
+}
+
 function normalizeGeneratedTitle(value, maxChars) {
   if (typeof value !== "string") return "";
+  if (isToolCallLikeTitle(value)) return "";
   const cleaned = value
     .trim()
     .replace(/^(?:session\s+)?title\s*[:：]\s*/i, "")
@@ -915,6 +1100,7 @@ function normalizeGeneratedTitle(value, maxChars) {
     .replace(/\s+/g, " ")
     .replace(/[.!?。！？:：]+$/u, "")
     .trim();
+  if (!cleaned || isToolCallLikeTitle(cleaned)) return "";
   // Count characters, not UTF-16 units: a CJK title is not twice as long.
   return Array.from(cleaned)
     .slice(0, Math.min(maxChars, HOST_TITLE_MAX_CHARS))
@@ -1319,6 +1505,11 @@ async function onUnload() {
 }
 
 module.exports = {
+  async onSessionContext({ sessionId }, { signal }) {
+    if (!memoryToolAvailable || !memoryService) return;
+    const text = await memoryService.overview({ sessionId, signal });
+    if (typeof text === "string" && !signal.aborted) return { text };
+  },
   onLoad,
   onUnload,
   onPanelInvoke,

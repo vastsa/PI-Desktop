@@ -27,6 +27,7 @@ function fixture() {
   });
   coordination.recordTurnStart(SESSION, TURN);
   const enqueued = [];
+  const enqueue = async (entry) => { enqueued.push(entry); };
   const steeringReplies = new Set();
   const completionNoticeTurns = new Set();
   const persistence = createEventPersistence({
@@ -49,9 +50,8 @@ function fixture() {
     },
     persistenceOutbox: {
       size: () => 0,
-      enqueue: async (entry) => {
-        enqueued.push(entry);
-      },
+      enqueue,
+      enqueueAndConfirm: enqueue,
       flush: async () => undefined,
     },
     addActiveTurnUsage() {},

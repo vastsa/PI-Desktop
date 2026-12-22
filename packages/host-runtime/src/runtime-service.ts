@@ -121,6 +121,7 @@ export class RuntimeService implements RuntimePort {
   private readonly pendingAbortReasons = new Map<string, TurnEndReason>();
   private readonly sessionOperations = new Map<string, Promise<void>>();
   private readonly listeners = new Set<(envelope: AgentEventEnvelope) => void>();
+  private readonly steeringPersistenceListeners = new Set<(sessionId: string, messageId: string, persisted: boolean) => void>();
   private readonly turnEndListeners = new Set<(info: TurnEndedInfo) => void>();
   private readonly events: TurnEventPipeline;
   private readonly detachers: Array<() => void> = [];
@@ -138,6 +139,9 @@ export class RuntimeService implements RuntimePort {
           this.finishTurn(sessionId, status, errorCode, finishOptions),
       },
       emit: (envelope) => this.emit(envelope),
+      steeringPersistence: (sessionId, messageId, persisted) => {
+        for (const listener of this.steeringPersistenceListeners) listener(sessionId, messageId, persisted);
+      },
       log: options.log,
       now: this.now,
       checkpointIntervalMs: options.checkpointIntervalMs,
@@ -236,6 +240,15 @@ export class RuntimeService implements RuntimePort {
     return () => this.listeners.delete(listener);
   }
 
+  hasPendingTranscriptMessage(sessionId: string, messageId: string): boolean {
+    return this.events.hasPendingMessage(sessionId, messageId);
+  }
+
+  onSteeringPersistence(listener: (sessionId: string, messageId: string, persisted: boolean) => void): () => void {
+    this.steeringPersistenceListeners.add(listener);
+    return () => this.steeringPersistenceListeners.delete(listener);
+  }
+
   onTurnEnded(listener: (info: TurnEndedInfo) => void): () => void {
     this.turnEndListeners.add(listener);
     return () => this.turnEndListeners.delete(listener);
@@ -249,9 +262,10 @@ export class RuntimeService implements RuntimePort {
   async dispose(): Promise<void> {
     this.disposed = true;
     for (const detach of this.detachers.splice(0)) detach();
-    await this.events.dispose();
     this.listeners.clear();
     this.turnEndListeners.clear();
+    this.steeringPersistenceListeners.clear();
+    await this.events.dispose();
   }
 
   // -------------------------------------------------------------------------
@@ -372,22 +386,40 @@ export class RuntimeService implements RuntimePort {
   async steer(request: TurnSteerRequest): Promise<{ accepted: boolean }> {
     const sessionId = request.sessionId.trim();
     if (request.sessionMessageId !== undefined || !this.isTurnDispatchable(sessionId, request.turnId)) return { accepted: false };
+    let steerSent = false;
     try {
       const host = this.requireHost();
       const sidecar = this.requireSidecar();
+      const deliveryId = request.deliveryId;
+      if (deliveryId !== undefined) {
+        const occupied = !UUID_PATTERN.test(deliveryId) ||
+          this.hasPendingTranscriptMessage(sessionId, deliveryId) || (
+          await host.call<{ contains?: boolean }>("session.containsMessage", {
+            id: sessionId, messageId: deliveryId,
+          })
+        ).contains === true;
+        if (occupied) {
+          this.options.log("warn", "steering delivery message id unusable", { sessionId, turnId: request.turnId });
+          return { accepted: false };
+        }
+      }
       await sidecar.call("agent.steeringContext", { sessionId, expectedTurnId: request.turnId });
       const detail = await host.call<{ session?: { messages?: UiMessage[] } }>("session.get", {
         id: sessionId,
         ...SESSION_METADATA_WINDOW,
       });
       const message: UiMessage = {
-        id: durableUserMessageId(request.userMessageId, detail.session?.messages ?? []),
+        // A promoted delivery carries its server-minted steering message id;
+        // the client message id may have been claimed by another write since
+        // admission.
+        id: deliveryId ?? durableUserMessageId(request.userMessageId, detail.session?.messages ?? []),
         role: "user",
         content: request.content,
         status: "complete",
         createdAt: new Date(this.now()).toISOString(),
         steering: true,
       };
+      steerSent = true;
       const result = await sidecar.call<{ accepted?: boolean }>("agent.steer", {
         sessionId,
         expectedTurnId: request.turnId,
@@ -398,7 +430,12 @@ export class RuntimeService implements RuntimePort {
       return { accepted: result?.accepted !== false };
     } catch (error) {
       this.options.log("warn", "steer failed", { sessionId, turnId: request.turnId, error: String(error) });
-      return { accepted: false };
+      const code = errorCodeOf(error);
+      // Context, attachment, and turn-state refusals happen before the steer
+      // RPC can mutate the turn, so the row stays a boundary delivery. Only a
+      // failure of the steer RPC itself has an unknown outcome.
+      if (!steerSent || code === "TURN_NOT_FOUND" || code === "AGENT_BUSY") return { accepted: false };
+      throw error;
     }
   }
 

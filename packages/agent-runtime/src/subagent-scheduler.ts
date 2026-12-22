@@ -518,6 +518,7 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
     this.scheduleLeaseTimer(sessionId, entry);
 
     if (active.length > 0) {
+      if (!entry.disposing && this.sessions.get(sessionId) === entry) this.notifyStatusChanged(sessionId);
       await Promise.race([
         Promise.allSettled(active.map((record) => record.completion)),
         new Promise<void>((resolve) => setTimeout(resolve, SUBAGENT_STOP_SETTLE_MS)),

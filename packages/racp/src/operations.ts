@@ -4,7 +4,7 @@ import {
   RacpApprovalResponseSchema,
   RacpSessionModeSchema,
   WorkspaceToolExecuteSchema, WorkspaceToolAbortSchema, WorkspaceFilesRequestSchema,
-  WorkspacePluginFilesRequestSchema,
+  WorkspacePluginFilesRequestSchema, isWorkspaceSkillList, isWorkspaceSkillRead,
   RacpCursorSchema,
   RacpInputResponseSchema,
   RacpRequestContextSchema,
@@ -69,23 +69,29 @@ const HistoryParams = Type.Object({
   beforeItemId: Type.Optional(Type.String()),
   limit: Type.Optional(Type.Integer({ minimum: 1 })),
 });
-const SessionCreateParams = Type.Object({
-  title: Type.Optional(Type.String()),
-  projectId: Type.Optional(Type.String()),
-  mode: Type.Optional(RacpSessionModeSchema),
-  providerId: Type.Optional(Type.String()),
-  modelId: Type.Optional(Type.String()),
-  thinkingLevel: Type.Optional(Type.String()),
-  permissionMode: Type.Optional(Type.Union([Type.Literal("ask"), Type.Literal("accept-edits"), Type.Literal("auto")])),
-});
-const SessionConfigureParams = Type.Object({
-  sessionId: Type.String({ minLength: 1 }),
-  mode: Type.Optional(RacpSessionModeSchema),
-  providerId: Type.Optional(Type.String()),
-  modelId: Type.Optional(Type.String()),
-  thinkingLevel: Type.Optional(Type.String()),
-  permissionMode: Type.Optional(Type.Union([Type.Literal("ask"), Type.Literal("accept-edits"), Type.Literal("auto")])),
-});
+const SessionCreateParams = Type.Object(
+  {
+    title: Type.Optional(Type.String()),
+    projectId: Type.Optional(Type.String()),
+    mode: Type.Optional(RacpSessionModeSchema),
+    providerId: Type.Optional(Type.String()),
+    modelId: Type.Optional(Type.String()),
+    thinkingLevel: Type.Optional(Type.String()),
+    permissionMode: Type.Optional(Type.Union([Type.Literal("ask"), Type.Literal("accept-edits"), Type.Literal("auto")])),
+  },
+  { additionalProperties: false },
+);
+const SessionConfigureParams = Type.Object(
+  {
+    sessionId: Type.String({ minLength: 1 }),
+    mode: Type.Optional(RacpSessionModeSchema),
+    providerId: Type.Optional(Type.String()),
+    modelId: Type.Optional(Type.String()),
+    thinkingLevel: Type.Optional(Type.String()),
+    permissionMode: Type.Optional(Type.Union([Type.Literal("ask"), Type.Literal("accept-edits"), Type.Literal("auto")])),
+  },
+  { additionalProperties: false },
+);
 const WorkspacePathParams = Type.Object({ sessionId: Type.String({ minLength: 1 }), path: Type.Optional(Type.String()) });
 const TerminalOpenParams = Type.Object({
   sessionId: Type.String({ minLength: 1 }),
@@ -170,7 +176,13 @@ export function createOperations(): Map<RacpOperation, OperationHandler> {
     if (!context.operations.workspaceFiles || !context.capabilities.workspaceFiles) {
       throw new RacpError("CAPABILITY_UNAVAILABLE", "this Host does not offer workspace files");
     }
-    return context.operations.workspaceFiles.read(check(WorkspaceFilesRequestSchema, params));
+    const input = check(WorkspaceFilesRequestSchema, params);
+    const result = await context.operations.workspaceFiles.read(input);
+    if ((input.operation === "skills.list" && !isWorkspaceSkillList(result)) ||
+        (input.operation === "skills.read" && (!isWorkspaceSkillRead(result) || (result.skill && result.skill.id !== input.id)))) {
+      throw new RacpError("INTERNAL", "invalid workspace Skill response");
+    }
+    return result;
   });
   handlers.set("workspace/pluginFiles", async (context, params) => {
     if (!context.operations.workspacePluginFiles || !context.capabilities.workspacePluginFiles) {

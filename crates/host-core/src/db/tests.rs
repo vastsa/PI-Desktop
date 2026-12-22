@@ -634,7 +634,6 @@ fn fresh_open_creates_latest_schema() {
         "turns",
         "notifications",
         "messages",
-        "message_revisions",
         "artifacts",
         "scheduled_tasks",
         "task_runs",
@@ -646,6 +645,10 @@ fn fresh_open_creates_latest_schema() {
     ] {
         assert!(table_exists(db.conn(), table), "missing {table}");
     }
+    assert!(
+        !table_exists(db.conn(), "message_revisions"),
+        "new databases must not create the retired answer-version index"
+    );
     let thinking_column: (String, String) = db
         .conn()
         .query_row(
@@ -698,11 +701,7 @@ fn fresh_open_creates_latest_schema() {
     assert_eq!(scheduled_mode_columns, 0);
 
     // v7: transcript payloads live in per-session files, not columns.
-    for (table, column) in [
-        ("messages", "content_json"),
-        ("messages", "meta_json"),
-        ("message_revisions", "messages_json"),
-    ] {
+    for (table, column) in [("messages", "content_json"), ("messages", "meta_json")] {
         let n: i64 = db
             .conn()
             .query_row(
@@ -893,10 +892,11 @@ fn migrates_v7_chat_modes_settings_and_scheduled_values_to_plan() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(mode, "plan");
+    // v7->v8 migrated `chat` -> `plan`; v40->v41 Epoch 2 normalizes `plan` -> `agent`.
+    assert_eq!(mode, "agent");
     assert_eq!(
         db.get_setting("app").unwrap().unwrap()["defaultMode"],
-        serde_json::json!("plan")
+        serde_json::json!("agent")
     );
     let settings = db.get_setting("app").unwrap().unwrap();
     assert_eq!(settings["theme"], serde_json::json!("dark"));

@@ -3,7 +3,7 @@ import type { ChangelogEntry } from "./changelog.js";
 export const trEntries: ChangelogEntry[] = [
   {
     version: "0.25.1",
-    date: "2026-12-20",
+    date: "2026-12-21",
     highlights: [
       "Arka plan Bash görevleri ve alt ajanlar, geçerli turu engellemeden turlar arasında çalışmaya devam eder ve sonuçları yeni bir turda otomatik olarak döner.",
       "Bir konuşma yeniden yazılırken arka plan çalışmasının durduğu doğrulanamazsa yeniden yazma artık hata vererek durur; sonuçlar gelmeye devam edebilecekken transkript kesilmez.",
@@ -12,6 +12,20 @@ export const trEntries: ChangelogEntry[] = [
       "Paketlenmiş Dosya Yöneticisi sola veya sağa kenar çubuğu yerleştirme ve Markdown önizlemeleri kazanır.",
       "Windows'ta bilgisayar kullanımı yükseltilmiş pencereleri bütünlük düzeyine göre tanır; aynı düzeydeki pencereler çalışırken daha yüksek bütünlüklü pencereler ve parola alanları korunur.",
       "Otomatik sıkıştırma, sıkıştırmaya karar vermeden önce beklenen sistem ve araç şeması güncellemelerini hesaba katar ve aşırı büyük istekleri önler.",
+      "Windows artık uyumlu bir OpenSSH istemcisiyle SSH parola kimlik doğrulaması kullanarak bağlanabilir; uzak proje oluşturma, elle girilen yollar dahil reddedilen veya eksik dizinleri bağlantı hatalarından ayırt eder.",
+      "Genel WebUI artık Ayarlar → Sistem altında ayrı olarak sunulur: bir parola belirleyin ve aynı makinedeki bir HTTPS ters proxy'yi gösterilen upstream adresine yönlendirin. Sabit bir alan adı veya IP gerekmez; LAN bağlantı noktası doğrudan adresini ve eşleştirme kontrollerini korur, reddedilen proxy isteklerini açıklar.",
+      "Yerleşik Tarayıcı'da Öğe seç'i seçip bir öğeye tıklayarak HTML'ini geçerli taslağa ekleyin; göndermeden önce dosyayı gözden geçirin veya kaldırın, seçimi iptal etmek için Escape'e basın.",
+      "Güvenilir eklentiler kendi sistem talimatlarını oturum, mod ve bağlam penceresi başına sabitleyebilir; bir oturumu geri yüklemek yetkilendirilmiş bölümleri yeniden kullanırken Desktop kurallarını veya diğer eklentilerin dinamik kancalarını sabitlemez.",
+      "Yapay zekâ hatırlama etkinleştirildiğinde Resmî İyileştirmeler sınırlı bir kullanıcı ve proje bellek özeti ekleyebilir: özet sonraki bağlam denetim noktasına kadar turlar ve yeniden başlatmalar boyunca sabit kalır, hatırlama arka plan konuşmaları dahil güncel olguları okur ve yapay zekâ yazmaları ayrı bir açık onay olarak kalır.",
+      "Dosya Yöneticisi'nin Oturum çıktıları görünümü kayıtlı sürümleri Git'ten bağımsız olarak dosya veya kullanıcı turuna göre gruplar: saklanan metni karşılaştırın, orijinali gösterin veya yeni bir kopya kaydedin; projesi olmayan konuşmalar da dahildir.",
+      "Bir oturum turundaki yerel Bash komutları artık oluşturulan çıktılar için her çalıştırmaya özel bir PI_OUTPUT_DIR alır; Host, sınırlı dosya sürümlerini taslak, çalışma alanı değişiklikleri ve inceleme geri alma işleminden ayrı olarak saklar.",
+      "Masaüstü konuşmaları etkin bir görev sırasında model ve düşünme düzeyini değiştirebilir: kaydedilen seçim bir sonraki normal model isteğinde uygulanır ve mevcut akışı ile yeniden denemelerini, başlamış araçları ve sonuçlarını, aynı konuşma ve turu korur.",
+      "Besteci, model değişikliğinin kuyrukta mı olduğunu yoksa iletiminin mi başarısız veya bilinmiyor olduğunu gösterir; bir sonraki istekten önce biten görevler seçimi sonraki kullanıcı turu için korur, mevcut alt ajanlar kendi modellerini korur ve yerel Pi, uzak Host oturumları ve başsız çalışma zamanları mevcut yeteneklerini korur.",
+      "Çalışma alanı okuma erişimi olan eklentiler, projenin kayıtlı klasörlerini değiştirmeden etkin yerel oturumun scratch dizinini keşfedebilir.",
+      "Windows'ta sohbet bağlantıları ve görseller noktalama işaretlerinden önce yol ayırıcılarını korur; böylece .pi-desktop oturum dizinlerindeki dosyalar amaçlanan yolda açılır.",
+      "Yanıt tipografi eksenleri artık bağımsızdır: Yanıt metni boyutu yapay zekâ yanıtını, içindeki kod bloklarını ve istem balonunu boyutlandırırken Arayüz metni boyutu yalnızca arayüzü değiştirir ve yanıt ile kod yazı tipi seçicileri arayüz yığınını devralmak yerine kendi metinlerini biçimlendirir. Yalnızca arayüz boyutu ayarlanmış bir kurulum, zaten gösterdiği transkript boyutunu korur; taşınabilir yedekler ve yapılandırma eşitleme artık yanıt boyutunu, yanıt yazı tipini ve tipografi ekseni işaretini de taşır.",
+      "Paketlenmiş Dosya Yöneticisi 0.16.0'a güncellendi: Oturum çıktıları artık tümünü genişlet/tümünü daralt denetimiyle ağaç ve liste düzenlerini destekliyor; görünüm ortak çalışma alanı düzenini, oturum dizini yönlendirmesini ve önizleme yüzeylerini kullanıyor.",
+      "LAN WebUI sohbetlerinde akıl yürütme düzeyi seçilebilir: modelin yanındaki düğmeye dokunup geçerli modelin desteklediği düzeylerden birini seçin; yeni sohbet sayfasında da seçilebilir ve sonraki tur hem telefonda hem Desktop'ta bunu kullanır.",
     ],
   },
   {

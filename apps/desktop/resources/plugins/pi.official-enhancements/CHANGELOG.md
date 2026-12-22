@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reuse fixed guidance across session restores on compatible hosts. Changes
+  to actions, scopes or tool availability invalidate the guidance separately.
+- With AI recall enabled, send one bounded user/project overview per context
+  window on compatible hosts. Reuse it after writes and restarts; use recall
+  for current details. Background tools now follow their own session.
 - Guide PTC through ToolSearch and the script SDK for enabled memory actions.
 - Fix host-bound memory writes, deletions and compaction. Register only enabled
   actions and scopes, remove the always-on skill, and keep disabled levels local.

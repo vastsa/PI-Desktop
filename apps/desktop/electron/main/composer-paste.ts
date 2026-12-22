@@ -16,9 +16,9 @@ import {
 } from "@pi-desktop/shared";
 
 const SAFE_SESSION_ID = /^[A-Za-z0-9_-]+$/;
-const MAX_FILES = 20;
+export const MAX_FILES = 20;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 128 * 1024 * 1024;
+export const MAX_TOTAL_BYTES = 128 * 1024 * 1024;
 const IMAGE_EXTENSIONS = new Set([
   ".avif",
   ".bmp",
@@ -64,7 +64,7 @@ function isImageMimeType(mimeType: string): boolean {
   return mimeType.startsWith("image/");
 }
 
-function isImageFile(name: string, mimeType: string): boolean {
+export function isImageFile(name: string, mimeType: string): boolean {
   if (isSvgAttachment(mimeType, name)) return false;
   if (isImageMimeType(mimeType)) return true;
   return IMAGE_EXTENSIONS.has(extname(name).toLowerCase());
@@ -112,13 +112,33 @@ export async function saveComposerPasteFiles(
   if (!SAFE_SESSION_ID.test(sessionId)) {
     throw new Error("invalid session id");
   }
+  const prepared = preparePasteFiles(files);
+  if (!prepared.length) return [];
+  const root = scratchPasteRoot(dataDir, sessionId);
+  await mkdir(root, { recursive: true });
+  return Promise.all(
+    prepared.map(async ({ bytes, mimeType, name }) => {
+      const path = pastedOutputPath(root, name);
+      await writeFile(path, bytes, { flag: "wx" });
+      return {
+        path,
+        name,
+        kind: isImageFile(name, mimeType) ? "image" : "file",
+        mimeType,
+        size: bytes.byteLength,
+      };
+    }),
+  );
+}
+
+export function preparePasteFiles(files: ComposerPasteFile[]) {
   if (!Array.isArray(files) || files.length === 0) return [];
   if (files.length > MAX_FILES) {
     throw new Error(`too many pasted files (maximum ${MAX_FILES})`);
   }
 
   let totalBytes = 0;
-  const prepared = files.map((file, index) => {
+  return files.map((file, index) => {
     if (!file || typeof file !== "object") {
       throw new Error("clipboard file is invalid");
     }
@@ -143,22 +163,6 @@ export async function saveComposerPasteFiles(
       name: fileNameOf(file.name, mimeType, index),
     };
   });
-
-  const root = scratchPasteRoot(dataDir, sessionId);
-  await mkdir(root, { recursive: true });
-  return Promise.all(
-    prepared.map(async ({ bytes, mimeType, name }) => {
-      const path = pastedOutputPath(root, name);
-      await writeFile(path, bytes, { flag: "wx" });
-      return {
-        path,
-        name,
-        kind: isImageFile(name, mimeType) ? "image" : "file",
-        mimeType,
-        size: bytes.byteLength,
-      };
-    }),
-  );
 }
 
 /**
@@ -198,6 +202,26 @@ export async function importComposerFiles(
   if (!SAFE_SESSION_ID.test(sessionId)) {
     throw new Error("invalid session id");
   }
+  const prepared = await prepareImports(paths);
+  if (!prepared.length) return [];
+  const root = scratchPasteRoot(dataDir, sessionId);
+  await mkdir(root, { recursive: true });
+  return Promise.all(
+    prepared.map(async ({ source, mimeType, size, name }) => {
+      const path = pastedOutputPath(root, name);
+      await copyFile(source, path, fsConstants.COPYFILE_EXCL);
+      return {
+        path,
+        name,
+        kind: isImageFile(name, mimeType) ? "image" : "file",
+        mimeType,
+        size,
+      };
+    }),
+  );
+}
+
+export async function prepareImports(paths: string[]) {
   if (!Array.isArray(paths) || paths.length === 0) return [];
   if (paths.length > MAX_FILES) {
     throw new Error(`too many imported files (maximum ${MAX_FILES})`);
@@ -251,19 +275,5 @@ export async function importComposerFiles(
     });
   }
 
-  const root = scratchPasteRoot(dataDir, sessionId);
-  await mkdir(root, { recursive: true });
-  return Promise.all(
-    prepared.map(async ({ source, mimeType, size, name }) => {
-      const path = pastedOutputPath(root, name);
-      await copyFile(source, path, fsConstants.COPYFILE_EXCL);
-      return {
-        path,
-        name,
-        kind: isImageFile(name, mimeType) ? "image" : "file",
-        mimeType,
-        size,
-      };
-    }),
-  );
+  return prepared;
 }

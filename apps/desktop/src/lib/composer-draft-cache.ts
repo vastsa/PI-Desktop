@@ -33,6 +33,10 @@ export type ComposerDraftFileInput = {
   plugin?: ComposerPluginPart;
 };
 
+export function isDraftAttachmentPath(path: string): boolean {
+  return path.startsWith("pi-draft:") || path.startsWith("pi-draft-ref:");
+}
+
 /** The draft-snapshot form of a live reference: its fields without session or id. */
 export function draftFileReference({
   size,

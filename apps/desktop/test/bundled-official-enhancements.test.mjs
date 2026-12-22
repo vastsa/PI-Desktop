@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { register } from "node:module";
+import { createRequire, register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 
@@ -34,7 +35,9 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   const contextReads = [];
   const transcriptReads = [];
   const suggestions = [];
+  const invalidations = [];
   const runtime = new PluginRuntime({
+    onPluginSettingsChanged: pluginId => invalidations.push(pluginId),
     hostEntry,
     spawnProcess,
     getActiveSession: () => ({ sessionId: "session-1", modelKey: "fixture/model" }),
@@ -52,6 +55,7 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
       return { text: completions.length === 1 ? "New generated title" : "Improved draft" };
     },
     session: {
+      get: async (_id, { sessionId }) => ({ sessionId, projectPath: null }),
       getAutoTitleContext: async (_id, { sessionId }) => {
         contextReads.push(sessionId);
         return sessionId === "session-1"
@@ -89,23 +93,31 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   assert.equal(memoryState.ok, true, JSON.stringify(memoryState));
   assert.equal(memoryState.settings.enabled, false);
   const findMemory = () => runtime.getTools().find((tool) => tool.pluginId === id && tool.name === "memory");
+  const providers = () => runtime.modelContextProviders(() => true, "sessionContext");
+  assert.deepEqual(providers(), []);
   assert.equal(findMemory(), undefined);
   await invoke("memory.settings", { partial: { enabled: true, aiWriteEnabled: true } });
   const memory = findMemory();
   assert.ok(memory);
   const { default: registerPolicy } = await import("../resources/plugins/pi.official-enhancements/agent/memory-policy.mjs");
   const handlers = new Map();
-  registerPolicy({
-    on: (event, handler) => handlers.set(event, handler),
+  const revisions = [];
+  const reloadPolicy = () => registerPolicy({
+    on: (event, handler, options) => { handlers.set(event, handler); revisions.push(options?.revision); },
     getAllTools: () => runtime.getTools().map((tool) => ({ name: tool.fullName })),
   });
-  const guidance = (mode) => handlers.get("before_agent_start")({ mode, systemPrompt: "Base" })?.systemPrompt;
+  reloadPolicy();
+  const guidance = (mode) => handlers.get("session_instructions")({ mode })?.text;
+  assert.equal(handlers.has("before_agent_start"), false);
   assert.match(guidance("agent"), /## Save/);
   assert.match(guidance("ptc"), /## Save/);
   assert.match(guidance("ptc"), /ToolSearch.*codemode.*tools\.plugin_pi_official_enhancements_memory/);
   assert.doesNotMatch(guidance("agent"), /codemode/);
   const ctx = { sessionId: "session-1", mode: "agent" };
   const savedFact = await memory.execute({ action: "save", scope: "user", content: "Use pnpm" }, ctx);
+  const [provider] = providers();
+  assert.match(await provider.read({ ...ctx, turnId: "turn", reason: "initial" }, new AbortController().signal), /Use pnpm/);
+  assert.doesNotMatch(guidance("agent"), /Use pnpm|Recall once/);
   const deletion = { action: "delete", scope: "user", id: savedFact.memory.id, expectedRevision: 1 };
   for (const mode of ["plan", "goal"]) {
     assert.doesNotMatch(guidance(mode), /## Save/);
@@ -115,7 +127,29 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   }
   await memory.execute(deletion, ctx);
   assert.equal((await invoke("memory.state")).entries.length, 0);
+  const readKey = provider.key;
+  const before = invalidations.length;
+  await invoke("memory.settings", { partial: { aiWriteEnabled: true } });
+  assert.equal(invalidations.length, before);
+  assert.equal(provider.eligible(), true);
+  await invoke("memory.settings", { partial: { aiWriteEnabled: false } });
+  assert.ok(invalidations.length > before);
+  assert.equal(providers()[0].key, readKey);
+  assert.equal(provider.eligible(), false);
+  reloadPolicy();
+  assert.notEqual(revisions.at(-1), revisions[0]);
+  assert.doesNotMatch(guidance("agent"), /## Save/);
+  await invoke("memory.settings", { partial: { projectEnabled: false } });
+  reloadPolicy();
+  assert.notEqual(revisions.at(-1), revisions.at(-2));
+  assert.doesNotMatch(guidance("agent"), /`project`/);
+  await invoke("memory.settings", { partial: { projectEnabled: true, aiWriteEnabled: true } });
+  reloadPolicy();
+  assert.equal(revisions.at(-1), revisions[0]);
+  assert.match(guidance("agent"), /## Save/);
   await invoke("memory.settings", { partial: { enabled: false } });
+  assert.equal(provider.eligible(), false);
+  assert.deepEqual(providers(), []);
   assert.equal(findMemory(), undefined);
   assert.equal(guidance("ptc"), undefined);
   await assert.rejects(memory.execute({ action: "recall" }, { sessionId: "session-1" }));
@@ -155,4 +189,73 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   await load();
   assert.deepEqual((await invoke("memory.state")).entries.map((entry) => entry.content).sort(),
     ["Keep this text verbatim.", "Use pnpm in projects 1 2 3 4"]);
+});
+
+test("official enhancements rejects pseudo tool calls and tool JSON titles before truncation", async () => {
+  const source = await readFile(join(pluginDir, "main.js"), "utf8");
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const runCase = async (completionText) => {
+    const listeners = new Map();
+    const writes = [];
+    const pi = {
+      plugin: { getSettings: async () => ({}), setSettings: async () => {} },
+      events: {
+        on: (name, callback) => listeners.set(name, callback),
+        off: (name) => listeners.delete(name),
+      },
+      session: {
+        getAutoTitleContext: async () => ({
+          expectedTitle: "Fallback",
+          userPrompt: "Fix the parser",
+          assistantReply: "Updated the parser.",
+        }),
+        setAutoTitle: async (input) => {
+          writes.push(input);
+          return { updated: true };
+        },
+      },
+      models: { list: async () => [{ key: "provider/default", isDefault: true }] },
+      agent: { complete: async () => ({ text: completionText }) },
+    };
+    const module = { exports: {} };
+    vm.runInNewContext(source, { pi, module, console, require: createRequire(join(pluginDir, "main.js")) });
+    await module.exports.onLoad();
+    listeners.get("session:turnEnded")?.({ sessionId: "one", turnId: "turn-1", reason: "completed" });
+    await tick();
+    module.exports.onUnload();
+    return writes;
+  };
+
+  for (const sample of [
+    '<tool call> {"name":"Skill","arguments":{"id":"alpha-skill"}}',
+    '<tool call> {"name":"Skill","arguments":{"id":"a',
+    'Let me invoke the skill:\n<tool call> {"name":"Skill","arguments":{"id":"alpha-skill"}}',
+    '<tool_call>\n<function=Read>\n<parameter=path>src/main.ts</parameter>\n</function>\n</tool_call>',
+    '<|DSML|function_calls><|DSML|invoke name="Skill"></|DSML|function_calls>',
+    '{"name":"Skill","arguments":{"id":"very-long-skill-identifier-that-exceeds-48-characters"}}',
+    '```json\n{"name":"Skill","arguments":{"id":"alpha-skill"}}\n```',
+    '[{"name":"Read","input":{"path":"README.md"}}]',
+    '{"type":"function","function":{"name":"Bash","arguments":"{\\"command\\":\\"ls\\"}"}}',
+    '{"functionCall":{"name":"Read","args":{}}}',
+    '{"function_call":{"name":"ls","arguments":"{}"}}',
+    '{"name":"Skill","arguments":{"id":"a',
+  ]) {
+    const writes = await runCase(sample);
+    assert.equal(writes.length, 0, `expected rejection for: ${sample}`);
+  }
+
+  for (const sample of [
+    "Fix Skill tool call handling",
+    "Debug <tool_call> title regression",
+    "<ToolCallCard> rendering fix",
+    "<tool call> format parser fix",
+    "JSON tool schema validation",
+  ]) {
+    const writes = await runCase(sample);
+    assert.deepEqual(JSON.parse(JSON.stringify(writes)), [{
+      sessionId: "one",
+      expectedTitle: "Fallback",
+      title: sample,
+    }]);
+  }
 });

@@ -3,6 +3,43 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Agent tools, permissions, files, projects, worktrees, browser, and computer use.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-SESSION-ARTIFACTS-host
+
+Run `node scripts/e2e-session-artifacts.mjs` with the candidate Host binary
+and built Shared package. Use only the isolated profile and synthetic files.
+Create eight sessions in one project. Write a generator via the native tool,
+run it concurrently with identical call IDs, and release a yielded command
+after its origin turn and another prompt have ended. Each run emits `.env`, a
+hard link, a directory link (a junction on Windows) and a scratch draft target;
+require isolated output directories, dynamic binary and same-name text
+versions, removal of credentials and links without following them, untouched
+scratch targets, and no Bash Review change. Delete live output, edit the script
+outside the tool and restart. Assert exact retained bytes, cross-session
+denial, pagination, empty-round filtering, and no list or preview access to
+truncated history. After truncation, require the discarded session's artifact
+versions, object rows/files and output directories to be reclaimed while the
+other session still sees its original versions and outputs. A managed output
+over 16 MiB keeps `tooLarge` metadata, stays locatable at its original path
+while present, and reports `notFound` after removal. Drive a real background
+Bash that writes intermediate output, ends its turn, then delete an unrelated
+later round: the live output must survive, and after release the final file
+must be recorded and locatable. Block object publication so a capture cannot
+be recorded: the raw output must remain after reconciliation, and capture must
+succeed again after the storage fault is removed. Separately hide the origin turn of a live
+background task: retain its output until settlement or cancellation, then reclaim it and leave
+the list empty.
+Also run a permitted native write in a turn without a user prompt. The write
+and Review must succeed without storing or announcing a session artifact.
+
+In an isolated Desktop profile open the bundled File Manager from the work
+panel. Produce the same `daily.csv` in turns one and three with an empty turn
+between them, plus binary output and a native write. Compare the CSV, filter
+to two turns, inspect the binary fallback, export a copy through the dialog
+and verify its bytes. Switch to another conversation in the same folder with
+a different `daily.csv`, then to a projectless conversation. No previous
+preview, version or result may survive the switch. Repeat with an installed
+package. Capture the panel before and after, not the user's running app.
+
 ## E2E-FILE-INDEX-git-deadline
 
 Drive `getWorkspaceFileIndex` and `searchWorkspaceFiles` against real fixture
@@ -720,9 +757,12 @@ journeys cover successful reads, saves and directory browsing.
   dotted host with a port (for example, `example.com:8080`), then verify an
   explicit HTTP(S) URL and a rejected `javascript:` URL.
   2) Navigate site links; use back/forward/reload/stop. 3) Trigger a
-  `window.open` popup and a permission-requesting page (e.g. notification
-  prompt). 4) Open global search, then rename a session from the left sidebar;
-  close it and open Settings. Return to chat
+  `window.open` popup with window features (a local mock login page that opens
+  a sized popup, completes a callback, and closes itself, plus a cancel path),
+  the same popup request from a hidden/background page and from a page without
+  user activation, an ordinary `target=_blank` link, and a
+  permission-requesting page (e.g. notification prompt). 4) Open global search,
+  then rename a session from the left sidebar; close it and open Settings. Return to chat
   and trigger an inline tool permission card. 5) Switch to another panel tab
   and back; close the panel. 6) Use open-external. 7) From both an existing page
   and a blank Browser tab, enter an existing HTML file inside the workspace by
@@ -734,9 +774,20 @@ journeys cover successful reads, saves and directory browsing.
   From an HTTP page, try the same outside file link and enter a missing local
   file path.
 - **Expected**: Scheme-less input normalizes to http; nav state (URL bar,
-  back/forward enablement, load spinner) mirrors the page. Popups open in
-  the default browser (never in-app) only when the URL parses as http(s) or
-  mailto; popups using `file:`, `javascript:`, and custom schemes are denied.
+  back/forward enablement, load spinner) mirrors the page. An HTTP(S)
+  `window.open` request with window features opens a sandboxed child window in
+  the same browser session: the opener receives a window handle, the popup can
+  finish or cancel a mock login and close itself, and the opener resumes after
+  close. The popup is parented to the app window, starts hidden, becomes
+  visible only after a trusted user activation in the presented pane, hides
+  while another page or session is shown, and closes when the opener navigates
+  or the tab closes. A hidden/background page or a request without user
+  activation never presents a window, and a second popup is denied while one
+  remains open. The popup cannot navigate to non-HTTP(S) URLs or open further
+  in-app windows. Ordinary new-window links and plain `window.open` calls
+  follow Link open destination (work-panel tab or default browser); `mailto:` opens
+  externally; popups using `file:`, `javascript:`, and custom schemes are
+  denied.
   Permission requests are denied; top-level navigation allows HTTP(S),
   in-workspace file links, and existing local file links from a local file
   page. HTTP pages cannot navigate to files outside the workspace. Missing
@@ -757,7 +808,7 @@ journeys cover successful reads, saves and directory browsing.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` §13a, `04-ux/08-component-spec.md`, `05-security/01-security.md`, ADR 0019, ADR 0168, ADR 0328
 - **Acceptance**: Quality, Security
 - **Milestone**: M5
-- **Status**: Partial automation: `scripts/e2e-browser-local-file-access.mjs` covers native local-file navigation; the address-bar and overlay workflow remains manual.
+- **Status**: Partial automation: `scripts/e2e-browser-local-file-access.mjs` covers native local-file navigation and `scripts/e2e-browser-login-popup.mjs` covers the login popup (foreground success/cancel, session switch hide/show, background and no-gesture admission, close on opener navigation); the address-bar and overlay workflow remains manual.
 
 ## E2E-BROWSER-capture-resize: Capture preserves live placement and restores the latest viewport
 
@@ -920,6 +971,57 @@ journeys cover successful reads, saves and directory browsing.
 - **Specs**: `07-plugins/03-plugin-api.md`,
   [idle page release ADR](../../../adr/browser-idle-page-release.md).
 - **Status**: Automated native Chromium path.
+
+## E2E-BROWSER-element-pick-adds-reference-to-composer: Pick a page element into the chat
+
+- **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
+  profile, a built Desktop preload, and a localhost page owned by a conversation, with a list, a link
+  covered by a `::before` overlay, a cross-site (out-of-process) iframe with
+  an inline click handler, and a form
+  containing a script, inline handlers, password and one-time-code inputs. No
+  real account or provider requests.
+- **Steps**: Load the shipped Browser chrome page with the real BrowserHost and
+  guest page. Click the picker button before Mute tab and Open externally and click the
+  form's padding once inspection is ready. Verify the draft and submit it to
+  a local capture callback. Pick the list the same
+  way, then a button inside the iframe, then the link through its overlay.
+  Repeat inside a same-process cross-origin frame, on a button labelled by
+  a one-time code, a sensitive option and a 50,000-node subtree. Cancel a
+  blocked file write and verify cleanup. Start three more picks and end them
+  with Escape in the page, Escape in the chrome, and a page navigation.
+- **Expected**: The picker is enabled only for a started page. While picking,
+  the address field becomes the pick bar with the "click an element" prompt.
+  The click selects the form (not the page's own click handling) and alone
+  relays one message for the conversation that owns the page, with only the
+  session and one text: a comment header with URL, title, and selector, then
+  a restrictive content security policy and the bounded subtree, with no script, no `on*` attribute, and
+  redacted password/one-time-code values. The iframe button is picked as
+  itself (not the iframe), its header adds the frame's URL, and its own click
+  handler does not run. A click on the overlay adds the link it decorates
+  (header with its selector and `link` role) and does not follow it. The
+  address bar returns at once
+  with no confirmation to dismiss, and the clipboard is untouched. The
+  Composer of that conversation stores the text as `<date>_<time>_<label>.html`
+  in the session scratch, inserts its file card at the caret, takes focus for
+  the user's request, and keeps existing cards and draft text. Another
+  conversation rejects the message. Submission includes the scratch path
+  in place, never raw markup. Refusal is not reported as success. If the
+  user switches conversations while the file is stored,
+  nothing is inserted. A pick from a page that moved to another conversation
+  is refused, and the bar shows the failure until closed. Each cancellation
+  closes the bar, turns Chromium inspect mode off, and adds nothing.
+- **Automation**: `node scripts/e2e-browser-element-pick.mjs`
+  (`pnpm test:e2e:browser-element-pick`; real inspect clicks, preload,
+  scratch persistence, React Composer and prompt serialization),
+  `composer-browser-element.test.mjs` (Composer insert),
+  `browser-element-picker.test.mjs` (serialization and relay checks),
+  `browser-host-element-pick.test.mjs` (pick lifecycle), and
+  `browser-element-pick-chrome.test.mjs` (chrome states). The E2E replaces
+  only the plugin panel bridge with a minimal preload and captures the relay
+  instead of a Composer.
+- **Specs**: `07-plugins/03-plugin-api.md` (browser element picking),
+  [ADR](../../../adr/browser-element-pick-to-composer.md), issue #2393.
+- **Status**: Automated native Chromium/service paths and Composer unit path.
 
 ## E2E-BROWSER-audio-mute: A user mutes one Browser tab from the toolbar
 
@@ -2480,6 +2582,17 @@ are withdrawn with ADR 0165.
   `apps/desktop/test/git-clone.test.mjs`); full UI scenario Draft (run only in a
   capable environment when this surface changes)
 
+## Project root spelling and LAN admission
+
+- Open a group whose primary is `//?/UNC/NAS/Repo` and whose registered roots
+  use ordinary UNC and extended drive spellings. Inspect the plugin workspace,
+  edit the primary, and open an archived session from a paired browser.
+- Expect one primary, original paths in order, and a denied send until restore.
+  An ambiguous drive-letter case variant must not select another group.
+- Run `node --test apps/desktop/test/{workspace-roots,sidebar-session-groups,lan-webui-archive-admission,lan-webui-organization}.test.mjs`,
+  `pnpm test:e2e:project-edit` and `pnpm test:e2e:lan-webui`. Repeat on a Windows
+  host with a real UNC share, a disconnected drive, and case-sensitive siblings.
+
 ## E2E-261: Creating from a closed project folder reopens its group
 
 - **Preconditions**: A durable project group exists for a local folder and is
@@ -2592,6 +2705,10 @@ are withdrawn with ADR 0165.
   the transcript, and the first request of the new turn extends the last request
   of the earlier turn byte for byte with the same tool declarations, as the kept
   session's does.
+- In a separate session register a trusted instruction source, dispose the
+  runtime, change its backing text and recreate the owner. The next request
+  extends the original prefix without extra instruction deltas. A new session
+  gets the edit; removing the plugin omits both versions on continuation.
 - Automated: `pnpm test:e2e:sidecar-idle-release` with built
   shared/host-runtime/agent-runtime and the candidate Host binary;
   `idle-runtimes.test.ts` covers the TTL, in-flight requests, pins, and release
@@ -2737,6 +2854,18 @@ their windows). The Electron half — the automatic mint through the tool, the
 indicator, Stop aborting the turn, the drawn cursor, and the loop against a real
 model — is still `NOT RUN`, and so is anything needing Screen Recording. The
 permission-request UI below has isolated fixture automation.
+
+## E2E-COMPUTER-USE-composer-grant-layout
+
+- With an active grant for the current session, a running turn and a follow-up
+  draft, set the composer to 402px, 450px and 500px at 150% font size. Check
+  English and Simplified Chinese, then repeat at 768px and 100%.
+- Verify that the target, capture mode and remaining steps sit above the
+  toolbar. Hit-test the grant's Stop and the draft's Send independently.
+- Press the grant's Stop. Verify that the grant is revoked, the current turn
+  stops and the status row disappears without leaving a gap.
+- **Automation**: `node --test apps/desktop/test/computer-use-composer.test.mjs`
+  mounts the production controls in Electron with synthetic grant and voice IPC.
 
 ## E2E-COMPUTER-USE-request-accessibility-from-settings
 
@@ -3179,8 +3308,8 @@ session data is used.
   legacy extension context use Plan. The old script cannot make another model
   request or write after a runtime mode change, even after switching back.
   Only opted-in Agent and PTC launches receive Jev and
-  Computer. Each older Host refuses a v40 copy without changing records.
-  The v39 backup and, when starting from v38, the v38 backup remain readable.
+  Computer. Each older Host refuses a v41 copy without changing records.
+  The v40 and v39 backups and, when starting from v38, the v38 backup remain readable.
   The damaged run stops with `MODE_SNAPSHOT_INVALID` and its session opens in
   Plan. Its original snapshot remains intact. The healthy workflow survives
   both upgrades and the restore probe leaves the backup byte-for-byte intact.
@@ -3193,3 +3322,20 @@ session data is used.
 - **Milestone**: M6+.
 - **Status**: Automated by the commands in Steps. Performance is separate:
   [paired local baseline](../../../project/ptc-baseline.md).
+
+## Displayed-line provenance survives workspace resets and restarts
+
+- Read a 40-line file in full, then simulate a workspace switch (in-memory
+  hashline snapshots dropped) and a host restart (new store over the same data
+  directory). Read a 5-line window, then `Edit` a line that was only displayed
+  by the first full Read.
+- Expected: the `Edit` succeeds instead of failing with `EDIT_LINES_UNSEEN`.
+  Changing the file content does not inherit the old text's displayed lines.
+  Deleting the session removes its provenance file, and the startup sweep
+  removes files for sessions that no longer exist.
+- Automated coverage: `hashline_provenance_survives_workspace_reset`,
+  `hashline_provenance_survives_process_restart`, and the
+  `tools::hashline::store::tests` persistence, digest isolation, bounds,
+  corrupt-file, drop, and sweep cases. Run `node scripts/e2e-hashline-provenance.mjs`
+  against a built host for the real RPC reset, restart, changed-text rejection,
+  and session deletion path.

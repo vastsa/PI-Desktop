@@ -278,9 +278,9 @@ async function planVisible(text = PLAN_TEXT) {
   return state.activePath === sessionIds.path && state.text.includes(text);
 }
 async function showTree() {
-  if (await plugin.evaluate(() => Boolean(document.querySelector('button[aria-label="Show file list"]')))) {
-    await plugin.click('button[aria-label="Show file list"]');
-  }
+  const explorer = '[role="tab"][data-view="files"][aria-controls="fm-sidebar"]';
+  const selected = await plugin.evaluate(selector => document.querySelector(selector)?.getAttribute("aria-selected"), explorer);
+  if (selected !== "true") await plugin.click(explorer);
 }
 async function chooseFile(path, text) {
   await showTree();

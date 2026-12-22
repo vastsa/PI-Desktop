@@ -1,52 +1,29 @@
 # 文件管理器（File Manager）
 
-## SSH workspaces
+## Session artifacts
 
-Remote directory browsing and text/image previews use the Host's scoped
-`pi.fs.list` / `pi.fs.readPreview` service, rather than this computer's Node
-filesystem. The panel labels remote projects as read-only. Text previews are
-limited to 512 KiB and images to 5 MiB; unsupported and oversized files report
-their status explicitly. Search, Git, watch, editing and local application
-actions are unavailable remotely. Returning to a local project restores the
-ordinary local features. Failed directory requests show their error and a Retry
-button instead of remaining on Loading.
+Choose the box in the activity bar to see the selected conversation's artifacts
+in the file manager workbench. The view shares the top bar, sidebar width and
+collapse controls, and reuses the file manager's document tabs, turn grouping
+and preview surfaces for text, Markdown, tables, images, media, PDF, JSON and
+Git-style comparison.
 
-This requires Desktop remote workspace metadata and the paired Host's
-`workspacePluginFiles` capability from the companion fix for
-[PI-Desktop #1711](https://github.com/vastsa/PI-Desktop/issues/1711). Older Hosts
-report an upgrade error; remote requests never substitute local files. Local
-projects remain compatible with the existing minimum Desktop version.
+Artifacts are shown as a file/folder tree with Git-style `A` / `M` status for
+the first retained version and later revisions. Use the tree/list switch beside
+the sidebar refresh button to choose a flat list; tree layout adds an
+expand-all/collapse-all button for roots, folders and turn groups. List rows
+keep root-qualified paths when roots are shown. Group by file or turn; clear the
+last-N input for all turns. When every artifact belongs to the current directory
+or workspace root the tree has no root headers; when an artifact lives outside
+it, the tree adds root folders for each workspace root or external location.
+Select a retained version to compare it with the preceding one, reveal the
+current original, or save a new copy. The preview never substitutes the current
+disk file. Git and editor drafts are independent.
 
-Run `pnpm verify:remote` and `pnpm verify:tree` in `views-src` for isolated
-regressions. Cross-repository Electron validation runs the production view and
-plugin process through Desktop's broker, a loopback RACP server and the real
-Host filesystem service; see `scripts/e2e-remote-file-manager.mjs` in the
-companion Desktop branch. It does not connect to user SSH servers or profiles.
-
-### Paired release for #1711
-
-Version 0.9.1 keeps this repair distinct from the existing v0.9.0 tag. The
-companion [Desktop PR #1824](https://github.com/vastsa/PI-Desktop/pull/1824)
-merged on 2026-10-27 as `467bc517` and adopted this source as the bundled
-hotfix `0.9.1-pi.1`, so the Desktop repair no longer depends on this repository
-being released. Merging and publishing this branch is a source-synchronisation
-step for the maintainer: tag the accepted commit and publish the same runtime
-bytes to the marketplace, preserving the existing v0.9.0 tag.
-
-Prepare the runtime with `node scripts/prepare-package.mjs`, then run the
-official `pi-plugin check dist/runtime` and `pi-plugin pack dist/runtime`.
-The runtime includes `remote-workspace.js` and
-`views/assets/pdfjs-LICENSES.txt` as well as the main process, manifest,
-built view, README and changelog; omitting either new runtime file makes the
-vendored update incomplete.
-
-If this repository publishes a release later, Desktop must copy that runtime, preserve its local
-MIT license and CommonJS marker, and update `UPSTREAM.md` and the bundled
-provenance tests using the real tag, commit, marketplace artifact checksum
-and per-file checksums. Run the cross-repository Electron journey against
-`apps/desktop/resources/plugins/pi.file-manager` on the updated Desktop PR
-integration candidate. A separate development-plugin run does not validate
-the shipped bundle.
+The host captures native writes, command deliveries under `PI_OUTPUT_DIR`
+and explicitly presented local files. It does not scan the project. The
+`session.artifacts.read` and `session.artifacts.preview` grants are required;
+older hosts and remote projects cannot supply these snapshots.
 
 ## Desktop file locations (0.14.0-pi.2)
 
@@ -126,15 +103,15 @@ the shipped bundle.
 
 - **加载反馈**：首次读取时按列表、正文、差异、表格或页面显示对应的骨架。快速请求不播放动效；系统启用「减少动态效果」时使用静态占位。同一目录、文件或数据集后台刷新时优先保留已显示的内容，失败时显示错误而不是持续播放动画。
 
-- **多文件标签**：右侧可同时打开多个文档，同一路径再次打开会定位已有标签。同名文件用父目录区分。每个标签独立保留草稿和查看模式；切换标签不会触发放弃提示。保存仅写当前文件，关闭有改动的标签前可选择保存、放弃或取消。Git 差异与文件标签共用内容区，不覆盖编辑草稿。
+- **Document tabs**: Reopening a file selects its tab. Files with matching names show their parent directory. Each tab keeps its own draft and view mode. Right-click a tab to save that draft, locate the file in Explorer, copy its path or close tabs. Git diffs share the same strip without replacing drafts; commit tabs offer **Copy commit SHA**. See [tab menus and moves](#tab-menus-and-moves).
 
 - **完整目录树**：懒加载、可按层展开、目录在前。每一行的图标随文件类型变化——文件夹、代码、JSON、Markdown、样式、HTML/Vue/Svelte、YAML/TOML、Shell、SQL、图片、压缩包、字体、锁文件等各有自己的字形与配色；`package.json`、`Dockerfile`、`LICENSE`、`.gitignore` 这类特殊文件名优先于扩展名判定。
 - **选中态与悬停态明确区分**：悬停是淡淡的中性底色（只表示鼠标位置）；选中是强调色底 + 左侧强调色竖条 + 前景色文字 + 中等字重，鼠标移开也保持，悬停到选中行上还会再加深一档，不会让人误以为选中丢了。
 - **右键菜单**：文件、目录和列表空白处只显示各自适用的操作，删除放在末尾。HTML、HTM 与 XHTML 可在「通过…打开」里选择内置浏览器；菜单保留方向键、Enter 与 Esc 导航。
 - **复制相对路径 / 复制绝对路径**：右键任一文件或文件夹即可。相对路径以当前浏览的文件夹为基准（正斜杠）；绝对路径是能直接贴到别处的完整路径（基点不是主文件夹时按那个文件夹拼）。成功与失败都给一条 toast 并带上复制的内容，不会静默地什么都没发生。
 - **通过…打开（二级子菜单）**：鼠标停在菜单项上即展开，列出**这台机器上真的装了的**程序：系统默认应用，以及 VS Code、Zed、Chrome、Edge 等（装了哪几个就列哪几个），选中就用那个程序打开当前条目。**按文件类型过滤**——编辑器什么都能打开（文件与文件夹都行），浏览器只出现在它真能渲染的网页类文件上（`.html` / `.htm` / `.shtml` / `.xhtml` / `.mhtml` / `.svg` / `.pdf` / `.xml`）：拿 Chrome 打开 `App.tsx` 只会看到一个纯文本加载页，那是噪音，所以干脆不列。探测只在启动时做一次、**按天缓存**（同一台机器同一天里，第二个窗口、第二次启动都直接读那份缓存），并且**不遍历目录**：只读注册表 `App Paths` 与 `StartMenuInternet`、在 `PATH` 上按候选命令名找可执行文件、再对少数固定安装位置各做一次 `stat`，每条都是 O(候选数)。一个程序都没探到时只留「系统默认应用」这一项，不放点了没反应的条目。
-- **底部活动栏 + 单侧栏**：活动栏横向收在底部，不占用面板横向宽度；视图切换（资源管理器、全项目文件名搜索、源代码管理）与侧栏左右停靠/收起按钮归为紧凑一组，并随侧栏停靠方向自动整体靠左或靠右对齐（持久化保存）。资源管理器的筛选只匹配已加载条目。拖动分隔条（或聚焦后按方向键）可调整宽度，拖拽与键盘方向随侧栏所在位置自动适配；更窄的面板自动为内容留出空间，不覆盖记住的宽度。点击当前活动图标、底部收起按钮或 `Ctrl/Cmd+B` 可收起侧栏。宿主请求打开文件时仍自动收起。
-- **项目组里的多文件夹切换**：宿主把一个项目注册成多个本地文件夹（`workspace.get` / 首次握手的 `roots`、`projectId`）时，面板左上角的文件夹名就是切换器——点开是这组 folder 的菜单，标出主文件夹、当前在看的那个打勾；键盘可达（`aria-haspopup` / `aria-expanded`，Escape 与点到外面都能关），树收起时也照常能用。**只有一个文件夹（或老宿主不送组信息）时，头部与以前完全一样**，不留一个点了没反应的入口。切换会把树、展开、选中、搜索与已打开的文件整体重来，并照旧先过「未保存改动」确认——取消就什么都不换。看的是哪个 folder **按项目记住**（宿主给了 `projectId` 就按项目 id，否则按主文件夹路径；记忆里的路径必须命中当前的 `roots` 才被信任，否则退回主文件夹；最多记 20 个项目、按最近写入淘汰），新项目从主文件夹开始。
+- **底部活动栏 + 单侧栏**：活动栏横向收在底部，不占用面板横向宽度；视图切换（资源管理器、全项目文件名搜索、源代码管理）与侧栏左右停靠/收起按钮归为紧凑一组，并随侧栏停靠方向自动整体靠左或靠右对齐（持久化保存）。资源管理器的筛选只匹配已加载条目。拖动分隔条（或聚焦后按方向键）可调整宽度，拖拽与键盘方向随侧栏所在位置自动适配；更窄的面板自动为内容留出空间，不覆盖记住的宽度。点击当前活动图标、底部收起按钮或 `Ctrl/Cmd+B` 可收起侧栏。支持会话目录的宿主保留当前侧栏开关状态，旧宿主打开文件时仍自动收起。
+- **项目组里的多文件夹切换**：宿主把一个项目注册成多个本地文件夹（`workspace.get` / 首次握手的 `roots`、`projectId`）时，面板左上角的文件夹名就是切换器——点开是这组 folder 的菜单，标出主文件夹、当前在看的那个打勾；键盘可达（`aria-haspopup` / `aria-expanded`，Escape 与点到外面都能关），树收起时也照常能用。**没有其他可切换目录时，顶部只显示当前目录名**，不留一个点了没反应的入口。切换会把树、展开、选中、搜索与已打开的文件整体重来，并照旧先过「未保存改动」确认——取消就什么都不换。看的是哪个 folder **按项目记住**（宿主给了 `projectId` 就按项目 id，否则按主文件夹路径；记忆里的路径必须命中当前的 `roots` 才被信任，否则退回主文件夹；最多记 20 个项目、按最近写入淘汰），新项目从主文件夹开始。
 - **代码高亮编辑**：CodeMirror 6，行号、查找替换、多光标、括号匹配、代码折叠；查找 / 替换面板与「跳转到行」对话框的输入框、占位文本与按钮显式跟随插件的亮 / 暗调色板，不会退回 CodeMirror 的白底默认样式。按文件名加载对应语言的语法高亮，覆盖 TypeScript/TSX、JavaScript/JSX、JSON、Markdown、CSS/SCSS/Sass/Less、HTML、Vue、XML、YAML、TOML、Properties、Python、Go、Rust、Java、C/C++、C#、Kotlin、Scala、Dart、Objective-C、PHP、Ruby、Lua、Shell、PowerShell、SQL、Dockerfile、Diff。全部随包内置、离线可用，不请求网络。`Ctrl/Cmd+S` 或工具栏按钮保存；**没有改动时不写盘**，保存后光标与滚动位置留在原处（不会跳回开头），界面显示的始终是磁盘上那份内容。焦点不在编辑器里（刚点过工具栏、或停在预览 / 表格 / 树视图）时 `Ctrl/Cmd+S` 同样有效。
 - **Markdown 预览 / 编辑切换**：打开 `.md` / `.markdown` / `.mdx` 时，工具栏出现「编辑 / 预览」切换。预览支持标题、围栏代码块（带同样的语法高亮）、引用、分隔线、有序/无序/任务列表（按缩进嵌套）、表格（含对齐）、行内 code / 粗体 / 斜体 / 删除线 / 链接 / 图片。切换会记住。
 - **PDF 预览（只读）**：打开 `.pdf` 即可连续上下滚动阅读，支持「单页 / 双页 / 双页（封面单独）」布局、上一页 / 下一页、输入页码跳转、缩放（10%–400%）、适应宽度与 100% 实际大小；适应宽度会跟随面板和分栏尺寸，按当前布局中已知最宽页面组的实际尺寸计算。滚动切页保持比例，封面和末尾落单页不会自动放大；惰性加载发现更宽页面时扩展宽度依据。点击「导航」展开侧栏：**缩略图**定位页面并标记当前页，**目录**展示 PDF 内置的嵌套书签并跳转，**文档信息**展示文件名、体积、页数、标题、作者与日期等元数据；没有内置书签时明确提示。有文字层的 PDF 可以选择并复制文字，并可全文查找（中英文命中高亮与计数、上一个 / 下一个匹配，支持区分大小写、全字匹配和正则表达式三种开关组合；无效正则会提示并清除命中，修正后恢复；Enter / Shift+Enter 跳转、Escape 关闭）；清空查询或关闭后清除高亮。焦点位于 PDF 阅读区时 Ctrl/Cmd+F 打开查找。扫描件显示原始图像，不提供 OCR。PDF.js、Worker、字体映射与图像 / 色彩解码资源全部随包内置，离线可用。主视图缓存邻近页面，缩略图按可见范围渲染并释放不再使用的页资源；窄面板的导航侧栏覆盖显示，跳转后自动收起，也可按 Escape 关闭。切换文件后释放文档与 Worker；单文件上限 **24 MiB**。
@@ -151,7 +128,7 @@ the shipped bundle.
 - **文件操作**：右键新建或重命名，把文件或文件夹拖到目标目录即可移动；拖回根目录无需输入路径。目标同名时不覆盖。搜索框旁的「全部展开 / 全部收起」作用于目录层级，不会关闭正在编辑的文件。
 - **用默认应用打开 / 在文件夹中显示**：文件右键即可（`fs.openDefault` / `fs.reveal`）。这两个动作由宿主执行，权限与范围同内置的 Files 视图。项目里换过文件夹之后，基点不是主文件夹时改送绝对路径——宿主这两条通道只接受工作区相对路径，送相对路径会被按主文件夹解析，两个文件夹里有同名文件就会打开另一个；宿主对「本项目已注册文件夹根」下的绝对路径有对应的窄放行（ADR 0253）。
 - **按文件名搜索**：整个项目范围内分页搜索，点击结果直接跳转并展开到该文件。
-- **宿主请求打开文件**：宿主可以要求视图打开某个文件，两条投递路径（视图入口 URL 的 `?piViewOpen=` 载荷、`view:open` 推送）都已接住，同一条请求重复投递只处理一次。三种路径形态各有各的基准：**项目内相对路径**以主文件夹为基准（当前看的若不是主文件夹，会先切回主文件夹再打开）；**落在同项目另一个 root 下的绝对路径**会先切到包含它的那个 root、再按「相对该 root」打开（祖先目录照旧展开、行照旧高亮，效果与点击搜索结果一致）；**组外的绝对路径**（会话临时目录 / 附件）照旧走 0.4.0 的外部行为——不进树、不高亮任何行、基点不动。打开前照旧走「未保存改动」确认，不会静默丢弃编辑。
+- **宿主请求打开文件**：宿主可以要求视图打开某个文件，两条投递路径（视图入口 URL 的 `?piViewOpen=` 载荷、`view:open` 推送）都已接住，同一条请求重复投递只处理一次。支持 `pi.session.getActiveDirectory()` 的宿主上，临时会话默认浏览会话目录，项目会话默认浏览项目目录，可在左上角下拉菜单切换。点击聊天中的会话文件会自动切到会话目录；点击项目文件则切回对应项目目录。切换后目录名短暂高亮并显示提示。会话目录不写入项目偏好，Git 操作仅用于项目目录。**项目内相对路径**以主文件夹为基准（当前看的若不是主文件夹，会先切回主文件夹再打开）；**落在同项目另一个 root 下的绝对路径**会先切到包含它的那个 root、再按「相对该 root」打开（祖先目录照旧展开、行照旧高亮，效果与点击搜索结果一致）；**其他绝对路径**（如附件或旧宿主指名的会话文件）照旧走 0.4.0 的外部行为——不进树、不高亮任何行、基点不动。打开前照旧走「未保存改动」确认，不会静默丢弃编辑。
 - **git 联动（状态 + 变更内容）**：文件列表里每一行带一个 git 徽标——**绿 `A` 新增**（含未跟踪的新文件）、**琥珀 `M` 已修改**、**红 `D` 已删除**、**蓝 `R` 已重命名**、**紫 `U` 冲突**——文件行尾再给出相对上次提交的增删行数（`+N` / `−N`）；**目录上给的是整棵子树的汇总**（取子树里最值得注意的那个状态 + 受影响文件数），所以不展开也能看出「哪个目录脏了」。悬停能看到完整说法（是否已暂存、是不是未跟踪）。左侧列表顶部一句话概览当前分支与各类变化的文件数（干净时显示「工作区干净」）。
   打开一个有改动的文件后，工具栏出现「变更」按钮（右键菜单里也有「查看变更」），点开是**逐行对照的 unified diff**：新增行绿底、删除行红底、两侧行号、hunk 头保留所在函数名，**已暂存（HEAD → 暂存区）与未暂存（暂存区 → 磁盘）分段标注**；未跟踪的新文件按「全文都是新增」展示，被删除的文件仍能看它删掉了什么。保存之后徽标与差异立刻跟上（主进程那边的状态快照被当场作废）。
   源代码管理侧栏可切换「更改 / 历史 / 分支」；分支列表只读，切换分支请使用 Git。更改按已暂存、工作树和未跟踪分组，单文件和批量暂存/取消暂存均可用。提交说明在切换侧栏时保留，提交成功后清空；可点击提交或按 `Ctrl/Cmd+Enter`。差异按文件、提交详情按 SHA 打开独立标签，与编辑标签共用内容区。顶栏同步菜单支持 Fetch / Fetch From、Pull（仅快进）/ Pull (Rebase)、Push / Push To 和需明确确认的 Force Push（带租约）。底部状态栏显示分支、基于本地跟踪引用的领先/落后，以及当前内容类型和源码光标位置。使用仓库配置的标准 HTTPS/SSH 远端；交互式凭据、特殊配置或冲突仍请用外部 Git。
@@ -177,6 +154,28 @@ in the project group and does not have to start with `workspace`.
 Unsaved or externally changed documents show a save/reload hint. If clipboard
 metadata cannot be attached, a toast explains the plain-text fallback.
 
+## Tab menus and moves
+
+Right-clicking a background tab does not switch editors. Close the clicked tab,
+other tabs, tabs to its right, saved tabs (including read-only Git views), or
+all tabs. A single confirmation lists the affected drafts. Cancel leaves the
+whole selection open; a failed save also stops the close. Earlier successful
+saves are not rolled back. Escape dismisses a menu and restores focus.
+
+In Explorer, right-click a file to open it or a folder to expand, collapse or
+refresh it. To move a local file, drag its row or open document tab onto a
+folder. Hover to expand a nested destination, or use the root drop zone to
+move a nested item back to the top level. Folder rows can also be dragged.
+Alternatively, choose **Cut** and then **Paste here** on a destination folder
+or the blank root area. Cut stays inside the current workspace and does not
+use the system clipboard. Choose **Cancel cut** on the source to clear it.
+
+Moves keep open drafts and their save paths together. Existing destinations
+are rejected. Save or close affected drafts before deleting a file or folder.
+These operations do not import OS files, move across projects, move symbolic
+links or write to SSH workspaces. Dragging from the tree into the Composer
+still creates a reference rather than moving the file.
+
 ## Drag a file into the Composer
 
 On a supporting Host, drag a regular local file from the tree to the current
@@ -190,12 +189,36 @@ The view can still reference a visible file while tree moves are unavailable,
 for example under `node_modules` or while saving an editor tab.
 See [PI-Desktop #2579](https://github.com/vastsa/PI-Desktop/issues/2579).
 
+## Large workspaces and Git history
+
+Open **Source Control → History** or **Branches → Branch graph**. The graph
+follows local branch tips in topological order. Choose the current branch to
+restrict it to HEAD's ancestry. The double ring marks HEAD, hollow nodes are
+merges, and branch labels identify tips. Hover for the full ref list and SHA.
+Scrolling near the end loads older commits; the button also works by keyboard.
+If a branch moves during pagination, refresh instead of mixing histories.
+This view never checks out a branch, contacts a remote or changes the index.
+
+Opening a commit compares it with its first parent. The first file page and
+patch appear together; remaining file names load automatically and can be
+filtered by path. Selecting a file fetches only its patch. Long text patches
+page in the view. On narrow panels the file list sits above the patch.
+
+The Explorer reads sorted directory snapshots in batches of 512. Search
+resumes until its traversal is complete. Large lists mount only a window
+around the viewport. SSH still shows only entries supplied by the read-only
+Host gateway. Path protection, command timeouts, the byte budget on buffered
+Git commands, the 96 KiB per-blob history preview budget and index-write
+safeguards remain in effect. A protected or unsupported file is not a cutoff
+for subsequent files. See [desktop checks](tests/electron/README.md) for the
+large-repository fixture.
+
 ## Session context card
 
 On PI-Desktop hosts with session context cards (`ui.contextCards`, 0.24.0-beta.7
 or later), the card lists the latest commits of the selected session's branch.
-The rows come from the same `fm.git.history` read as the History page, so the
-same root, repository-layout and branch checks apply: a folder without Git, a
+The card uses the current-branch mode of `fm.git.history`, not the all-local
+graph. The same root and layout checks apply: a folder without Git, a
 linked worktree, a detached HEAD or a failed read leaves the group out.
 
 **All** opens Source Control → History in this view; a row also opens its commit.
@@ -319,13 +342,13 @@ node ../pi-file-manager-smoke-test.cjs
 
 **这个插件用自己的 Node `fs` 读写当前项目里的文件，而不是宿主的 `pi.fs` 网关。**
 
-为什么必须这样：宿主的 `manifest.fs` 在语法上就**禁止整树写入**（写入 scope 不能是 `**`），任何一个能通过校验的窄 scope 都会让「保存」变成每次都弹权限确认；而且 `pi.fs.*` 没有创建/重命名/移动，`fs.glob` 与 `fs.list` 还有条数上限、会跳过 `node_modules`、屏蔽凭据路径。与之对应的代价是：**宿主的权限网关不介入这些调用**，所以安全责任由插件自己承担。manifest 里因此没有申报 `fs.write`（写权限根本无法诚实申报），只申报了 `ui.view`（视图本身）、`ui.contextCards`（会话右上角的提交历史卡片）、`shell.openExternal`（预览里的链接交给系统浏览器，宿主只放行 http(s)/mailto 并写审计日志）与 `fs.read`——**后者仅用于「用默认应用打开」与「在文件夹中显示」这两个只能由宿主代为执行的动作**（`fs.openDefault` / `fs.reveal`，权限与范围同内置的 Files 视图：root `workspace`、scope `**`）。这些通道由宿主按声明的范围校验，越界会被宿主自己拒掉。
+为什么必须这样：宿主的 `manifest.fs` 在语法上就**禁止整树写入**（写入 scope 不能是 `**`），任何一个能通过校验的窄 scope 都会让「保存」变成每次都弹权限确认；而且 `pi.fs.*` 没有创建/重命名/移动，`fs.glob` 与 `fs.list` 还有条数上限、会跳过 `node_modules`、屏蔽凭据路径。与之对应的代价是：**宿主的权限网关不介入这些调用**，所以安全责任由插件自己承担。manifest 里因此没有申报 `fs.write`（写权限根本无法诚实申报），只申报了 `ui.view`（视图本身）、`ui.contextCards`（会话右上角的提交历史卡片）、`shell.openExternal`（预览里的链接交给系统浏览器，宿主只放行 http(s)/mailto 并写审计日志）与 `fs.read`——**后者用于查询当前会话目录，以及「用默认应用打开」与「在文件夹中显示」这两个只能由宿主代为执行的动作**（`fs.openDefault` / `fs.reveal`，权限与范围同内置的 Files 视图：root `workspace`、scope `**`）。这些通道由宿主按声明的范围校验，越界会被宿主自己拒掉。
 
 插件自己实施的全部限制：
 
 | 限制 | 说明 |
 |---|---|
-| 路径包含 | 相对路径只接受相对**当前选中的那个已注册文件夹根**（folder root）的路径；绝对路径、`..`、以及 realpath 后落到该根之外的**符号链接 / junction** 一律拒绝。项目注册了多个文件夹时，包含基点仍然是**其中一个** root、绝不放大成整个组的并集（换基点只是换一扇门，门后的规则一条不变）；宿主请求打开的绝对路径若落在同项目的另一个 root 下，会先把基点切到包含它的那个 root、再按「相对该 root」解析，包含校验照旧全量生效。唯一的例外是宿主请求打开的项目外绝对路径（会话临时目录 / 附件）：视图带 `external: true` 时才放行，**不做根内包含校验**（它本来就在根外），黑名单与 realpath 检查照旧全量生效 |
+| 路径包含 | 相对路径只接受相对**当前选中的项目文件夹或宿主确认的当前会话目录**（folder root）的路径；绝对路径、`..`、以及 realpath 后落到该根之外的**符号链接 / junction** 一律拒绝。项目注册了多个文件夹时，包含基点仍然是**其中一个** root、绝不放大成整个组的并集（换基点只是换一扇门，门后的规则一条不变）；宿主请求打开的绝对路径若落在同项目的另一个 root 下，会先把基点切到包含它的那个 root、再按「相对该 root」解析，包含校验照旧全量生效。唯一的例外是宿主请求打开的其他外部绝对路径（如附件）：视图带 `external: true` 时才放行，**不做根内包含校验**（它本来就在根外），黑名单与 realpath 检查照旧全量生效 |
 | 敏感路径 | `.ssh`、`.aws`、`.gnupg`、`.gpg`、`.git/**`、`.npmrc`、`.netrc`、`_netrc`、`.git-credentials`、`id_rsa*`、`*.pem`、`*.key`、`*.p12` 等读写全拒；`node_modules` 可读不可写。`.env` 与 `.env.*` 自 0.14.0 起不再屏蔽，是普通的可编辑项目文件（issue #14） |
 | 原子写 | 先写同目录临时文件 → `fsync` → 保留原文件权限位 → `rename` 覆盖，中断不会留下半写文件 |
 | 冲突检测 | 以 `mtimeMs` + 文件大小作为乐观锁；文件在编辑器之外被改动过时**不会静默覆盖**，会先弹对话框让你选择覆盖 / 放弃 / 重新加载 |
@@ -348,7 +371,8 @@ node ../pi-file-manager-smoke-test.cjs
 - **删除会先弹确认框**：目录整体递归删除，路径限制与写操作一致（限在当前选中的 folder root 内、拒绝根目录本身与凭据类路径），并记入写入审计；删除不可撤销。
 - **「用默认应用打开」与「在文件夹中显示」只对文件有效**（宿主对目录返回 `INVALID_ARGUMENT`），入口在文件树的右键菜单里。
 - **Markdown 预览里的图片只加载当前文件夹根内的相对路径**：项目内相对路径图片走 `fm.read` 通道内联渲染；远程 URL、绝对路径、越界路径与项目外文档旁的图片仍保留为占位块，不额外开放网络或跨目录读取。
-- **项目外路径只能靠宿主指名**：只有宿主请求打开的文件可以落在项目根之外（会话临时目录 / 附件），并且要视图显式声明 `external`；目录树本身仍然只显示当前项目，插件不会自己去翻项目之外的路径。
+- **会话目录不是项目文件夹**：每次会话目录操作都核对宿主返回的会话标识和目录路径。项目和当前会话目录之外的文件仍需由宿主指名并显式声明 `external`，不会把其父目录加入目录树。
+- **跨会话草稿**：切换聊天时，会话目录中未保存的修改只暂存在当前面板内存中。回到原会话即可继续编辑、保存；即使另一会话中有同名文件也不会覆盖它。关闭面板、重载插件或退出应用前请先保存。手动切换目录、从会话目录跳到项目提交历史时仍会询问是否保存。
 - **一次只看一个文件夹根**：项目注册了多个 folder 时，目录树、搜索、SQLite 与所有路径校验都是相对**当前选中的那个 root** 解析的——要看另一个 folder 就在左上角切过去（切换会重建视图状态）。组里的文件夹不会合并成一棵树：包含基点任何时候都只有一个。
 - **二进制不可预览**：zip / apk / exe / tiff 只给提示——不解压、不列归档内容、不做十六进制查看。TIFF 单独说明：Chromium 解不了它，所以按二进制处理，而不是显示一张破图。
 - **图片、音视频与 PDF 只读**：只做查看，不进编辑器、不能改（不影响其它文件的编辑）。

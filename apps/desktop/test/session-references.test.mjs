@@ -14,12 +14,24 @@ const { formatSessionExcerpt, resolveSessionReferences } = await import(
 
 const PROJECT = "/Users/dev/project";
 
-/** Only the host surface the resolver uses: `session.get`. */
-function fakeHost(sessions) {
+test("Windows drive path separators match without folding distinct roots", async () => {
+  const host = fakeHost({
+    source: { projectPath: "D:\\Repo", messages: [{ content: "marker" }] },
+  });
+  const attached = await resolveSessionReferences({
+    host, logger: silentLogger, sessionId: "current", projectPath: "D:/Repo/",
+    content: formatSessionLink("source"),
+  });
+  assert.match(attached[0]?.text, /marker/);
+});
+
+/** Record the bounded session reads separately from project membership checks. */
+function fakeHost(sessions, groups = []) {
   const calls = [];
   return {
     calls,
     async call(method, params) {
+      if (method === "project.groups.list") return { groups };
       calls.push([method, params]);
       return { session: sessions[params?.id] };
     },
@@ -27,6 +39,65 @@ function fakeHost(sessions) {
 }
 
 const silentLogger = { app() {} };
+
+test("two sessions without a project do not share an excerpt", async () => {
+  const host = fakeHost({ source: { messages: [{ content: "private" }] } });
+  const attached = await resolveSessionReferences({
+    host, logger: silentLogger, sessionId: "current", content: formatSessionLink("source"),
+  });
+  assert.deepEqual(attached, []);
+});
+
+test("normalize both Host roots before matching a Windows group", async () => {
+  const host = fakeHost({
+    source: { projectPath: "D:/Lib", messages: [{ content: "marker" }] },
+    other: { projectPath: "D:/lib", messages: [{ content: "unregistered" }] },
+  }, [{ roots: [{ path: "D:\\Repo" }, { path: "D:/Lib/" }] }]);
+  const attached = await resolveSessionReferences({
+    host, logger: silentLogger, sessionId: "current", projectPath: "D:/Repo/",
+    content: ["source", "other"].map(formatSessionLink).join(" "),
+  });
+  assert.deepEqual(attached.map(item => item.ref), ["source"]);
+  assert.match(attached[0].text, /marker/);
+});
+
+test("a session link follows current Host group roots, not directory ancestry or detached paths", async () => {
+  const member = "/Users/dev/library";
+  const groups = [{ roots: [{ path: PROJECT }, { path: member }], detachedPaths: ["/old"] }];
+  const session = (id, projectPath) => ({ id, projectPath, messages: [{ role: "user", content: id }] });
+  const host = fakeHost({
+    member: session("member", member),
+    nested: session("nested", member + "/nested"),
+    detached: session("detached", "/old"),
+    loose: session("loose", undefined),
+  }, groups);
+  const resolve = () => resolveSessionReferences({
+    host, logger: silentLogger, sessionId: "current", projectPath: PROJECT,
+    content: ["member", "nested", "detached", "loose"].map(formatSessionLink).join(" "),
+  });
+  const attached = await resolve();
+  assert.deepEqual(attached.map(item => item.ref), ["member"]);
+  assert.match(attached[0].text, /user: member/);
+  groups[0].roots.pop();
+  assert.deepEqual(await resolve(), []);
+});
+
+test("a group lookup failure never grants access or drops an unrelated same-root link", async () => {
+  const host = fakeHost({
+    other: { projectPath: "/other", messages: [{ content: "private" }] },
+    local: { projectPath: PROJECT, messages: [{ content: "local" }] },
+  });
+  const call = host.call;
+  host.call = async (method, params) => {
+    if (method === "project.groups.list") throw new Error("unavailable");
+    return call(method, params);
+  };
+  const attached = await resolveSessionReferences({
+    host, logger: silentLogger, sessionId: "current", projectPath: PROJECT,
+    content: ["other", "local"].map(formatSessionLink).join(" "),
+  });
+  assert.deepEqual(attached.map(item => item.ref), ["local"]);
+});
 
 test("a session excerpt is bounded, ordered, and states what it left out", () => {
   const messages = Array.from({ length: 6 }, (_, index) => ({
