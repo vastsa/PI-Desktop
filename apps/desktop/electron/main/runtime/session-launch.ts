@@ -27,10 +27,12 @@ import {
   isAgentLikeMode,
   isCommandShellCatalog,
   isImageOnlyChatModel,
+  isLocalEngineBaseUrl,
   JEV_API_KEY_SECRET_REF,
   type McpServerRecord,
   type Mode,
   type ModeDefinition,
+  type LiveContextWindowMetadata,
   type ModelBinding,
   type ModelInfo,
   modelWireIdsEqual,
@@ -54,6 +56,7 @@ import { createUserSkillResolver } from "./user-skill-resolver";
 import { createSessionSkillScopes } from "./session-skill-scopes";
 import type { UserMcpRuntime } from "../user-mcp";
 import type { RuntimeState } from "./context";
+import { probeModelList } from "../model-discovery";
 import type { RuntimeProvider } from "./provider-catalog";
 import { prepareExpertForTurnLaunch, type ExpertServices, type ExpertSidecarPayload } from "../experts/index";
 import { normalizeBaseMode, type SessionExpertBinding } from "@pi-desktop/shared";
@@ -95,6 +98,12 @@ export type SessionLaunchRuntimeDependencies = {
     capabilities: ReturnType<typeof capabilitiesFromModelConfig>;
   };
   normalizeThinkingLevel: (value: unknown) => SessionThinkingLevel;
+  onLiveContextWindow?: (
+    providerId: string,
+    modelId: string,
+    contextWindow: number,
+    metadata?: LiveContextWindowMetadata,
+  ) => void;
 };
 
 export function createSessionLaunchRuntime({
@@ -113,6 +122,7 @@ export function createSessionLaunchRuntime({
   bindingForModel,
   effectiveSubagentModelConfig,
   normalizeThinkingLevel,
+  onLiveContextWindow,
 }: SessionLaunchRuntimeDependencies) {
   const isHostUnavailable = (error: unknown): boolean =>
     (error as { errorCode?: string } | null | undefined)?.errorCode ===
@@ -259,7 +269,46 @@ export function createSessionLaunchRuntime({
     return root;
   }
 
-  async function discoveredContextWindow(provider: RuntimeProvider, modelId: string): Promise<number | undefined> {
+  async function discoveredContextWindow(
+    provider: RuntimeProvider,
+    modelId: string,
+    /**
+     * The stored provider credential, already resolved by the caller. Host
+     * `providers.list` exposes `hasSecret`, not the key itself, so an
+     * authenticated local engine would otherwise answer 401 with
+     * `Bearer unused` and the launch would keep the stale published window.
+     */
+    credential?: { apiKey?: string },
+  ): Promise<number | undefined> {
+    const baseUrl = (provider.baseUrl ?? "").trim().replace(/\/+$/, "");
+    if (isLocalEngineBaseUrl(baseUrl)) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 1_500);
+        try {
+          const probeStartedAt = Date.now();
+          const probe = await probeModelList({
+            baseUrl,
+            apiKey: credential?.apiKey ?? provider.apiKey ?? "unused",
+            headers: provider.headers,
+            discoveryStyle: "openai_models",
+            signal: controller.signal,
+          });
+          const live = probe.models.find((model) => modelWireIdsEqual(model.modelId, modelId))?.contextWindow;
+          if (typeof live === "number" && Number.isSafeInteger(live) && live > 0) {
+            onLiveContextWindow?.(provider.id, modelId, live, {
+              baseUrl,
+              probeStartedAt,
+            });
+            return live;
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        // Fall back to the cached discovery below.
+      }
+    }
     try {
       const { models } = await runtimeState.host!.call<{
         models: (Pick<ModelInfo, "modelId" | "discoveryState"> & { reportedContextWindow?: number })[];

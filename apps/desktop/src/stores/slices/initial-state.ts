@@ -71,6 +71,7 @@ export function createInitialState(): AppStateData {
     sessionCompactions: {},
     providers: [],
     providerModels: {},
+    liveContextWindows: {},
     plugins: [],
     pluginThemes: [],
     pluginViews: [],
