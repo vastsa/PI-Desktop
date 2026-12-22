@@ -43,6 +43,10 @@ pub struct ScheduledTask {
     /// Whether each run continues one conversation or opens its own.
     #[serde(default = "default_session_mode")]
     pub session_mode: String,
+    /// Existing conversation a `reuse` task writes into instead of opening a
+    /// scheduler-owned one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_session_id: Option<String>,
     /// Presence distinguishes a saved project (including null) from legacy tasks.
     #[serde(skip)]
     pub(crate) workspace_bound: bool,
@@ -115,6 +119,12 @@ fn task_mode(value: &Value) -> String {
         return normalize_mode(Some(mode));
     }
     mode_from_config(&config_value(config_input(value)))
+}
+
+pub(crate) fn preserve_legacy_mode(task: &mut Value) {
+    if task_mode(task) == "ptc" {
+        task["mode"] = json!("agent");
+    }
 }
 
 fn config_with_mode(mut config: Value, mode: &str) -> String {
@@ -240,6 +250,12 @@ fn task_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledTask> {
             .filter(|mode| automation::TASK_SESSION_MODES.contains(mode))
             .unwrap_or("perRun")
             .to_string(),
+        target_session_id: config
+            .get("targetSessionId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
     })
 }
 
@@ -434,6 +450,17 @@ pub fn import_tasks(db: &Database, tasks: &[Value]) -> Result<usize> {
 
 /// Record a run start: stamps the task's last_run_at and opens a task_runs row.
 pub fn begin_run(db: &Database, task_id: &str, session_id: Option<&str>) -> Result<String> {
+    begin_run_with_ownership(db, task_id, session_id, true)
+}
+
+/// Record a run start, recording whether the scheduler owns the session (`true`)
+/// or targeted an existing user session (`false`).
+pub fn begin_run_with_ownership(
+    db: &Database,
+    task_id: &str,
+    session_id: Option<&str>,
+    owns_session: bool,
+) -> Result<String> {
     let conn = db.conn();
     let tx = conn.unchecked_transaction()?;
     let now = now_ms();
@@ -442,36 +469,78 @@ pub fn begin_run(db: &Database, task_id: &str, session_id: Option<&str>) -> Resu
     )?
     .execute(params![now, task_id])?;
     let run_id = Uuid::new_v4().to_string();
+    let owns_flag: i64 = if owns_session { 1 } else { 0 };
     tx.prepare_cached(
-        "INSERT INTO task_runs (id, task_id, session_id, started_at) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO task_runs (id, task_id, session_id, started_at, owns_session)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
     )?
-    .execute(params![run_id, task_id, session_id, now])?;
+    .execute(params![run_id, task_id, session_id, now, owns_flag])?;
     tx.commit()?;
     Ok(run_id)
 }
 
-/// The conversation a `reuse` task should continue: the session its newest run
-/// used, while that session still exists and still belongs to the same project.
-/// A deleted conversation — or a task re-pointed at another folder — starts a
-/// new one instead of replaying into the wrong workspace.
-pub fn reusable_session(
+/// Resolve an explicitly configured target session if it still exists, matches
+/// the task's mode, and belongs to the same workspace.
+pub fn targeted_session(
     db: &Database,
-    task_id: &str,
+    session_id: &str,
     project_path: Option<&str>,
+    task_mode: &str,
 ) -> Result<Option<String>> {
     let found: Option<String> = db
         .conn()
         .prepare_cached(
-            "SELECT r.session_id FROM task_runs r
-             JOIN sessions s ON s.id = r.session_id
+            "SELECT s.id FROM sessions s
              LEFT JOIN projects p ON p.id = s.project_id
-             WHERE r.task_id = ?1 AND r.session_id IS NOT NULL AND s.deleted_at IS NULL
-               AND ((?2 IS NULL AND s.project_id IS NULL) OR p.path = ?2)
-             ORDER BY r.started_at DESC LIMIT 1",
+             WHERE s.id = ?1
+               AND s.deleted_at IS NULL AND s.mode = ?3
+               AND ((?2 IS NULL AND s.project_id IS NULL) OR p.path = ?2)",
         )?
-        .query_row(params![task_id, project_path], |row| row.get(0))
+        .query_row(params![session_id, project_path, task_mode], |row| {
+            row.get(0)
+        })
         .optional()?;
-    Ok(found)
+    let Some(session_id) = found else {
+        return Ok(None);
+    };
+    if task_mode == "ptc" && !crate::mode_runs::allows_builtin_agent_tools(db, &session_id)? {
+        return Ok(None);
+    }
+    Ok(Some(session_id))
+}
+
+/// The conversation a `reuse` task should continue: the session its newest
+/// scheduler-owned run used, while that session still exists and still belongs
+/// to the same project. A deleted conversation — or a task re-pointed at
+/// another folder — starts a new one instead of replaying into the wrong
+/// workspace.
+pub fn reusable_session(
+    db: &Database,
+    task_id: &str,
+    project_path: Option<&str>,
+    task_mode: &str,
+) -> Result<Option<String>> {
+    let found: Option<String> = db
+        .conn()
+        .prepare_cached(
+            "SELECT s.id FROM sessions s
+             LEFT JOIN projects p ON p.id = s.project_id
+             WHERE s.id = (SELECT session_id FROM task_runs
+                           WHERE task_id = ?1 AND COALESCE(owns_session, 1) = 1
+                           ORDER BY started_at DESC, rowid DESC LIMIT 1)
+               AND s.deleted_at IS NULL AND s.mode = ?3
+               AND s.expert_plugin_id IS NULL
+               AND ((?2 IS NULL AND s.project_id IS NULL) OR p.path = ?2)",
+        )?
+        .query_row(params![task_id, project_path, task_mode], |row| row.get(0))
+        .optional()?;
+    let Some(session_id) = found else {
+        return Ok(None);
+    };
+    if task_mode == "ptc" && !crate::mode_runs::allows_builtin_agent_tools(db, &session_id)? {
+        return Ok(None);
+    }
+    Ok(Some(session_id))
 }
 
 pub fn finish_run(

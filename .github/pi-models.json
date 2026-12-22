@@ -8,12 +8,15 @@
   "stages": {
     "triage":         { "provider": "custom",   "model": "hy4-flash",           "thinking": "high" },
     "refine":         { "provider": "custom",   "model": "hy4-flash",           "thinking": "high" },
-    "analysis":       { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
+    "analysis":       { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "high" },
     "implementation": { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
     "correctness":    { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
     "security":       { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
     "data":           { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
-    "docs":           { "provider": "custom",   "model": "hy4-flash",           "thinking": "max" },
-    "summary":        { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" }
+    "docs":           { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "low" },
+    "shard":          { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "high" },
+    "verify":         { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "high" },
+    "delta":          { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "high" },
+    "summary":        { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "high" }
   }
 }

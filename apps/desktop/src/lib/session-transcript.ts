@@ -30,7 +30,14 @@ export function optimisticUserMessage(
   // an image chip is one: it also records where its path sits, so the row shows
   // the image in place before the durable echo arrives (D288).
   const rendered = fileReferences.flatMap((reference) => {
-    if (reference.kind === "directory" || reference.kind === "agent" || reference.kind === "skill") return [];
+    if (
+      reference.kind === "directory" ||
+      reference.kind === "agent" ||
+      reference.kind === "skill" ||
+      reference.kind === "task"
+    ) {
+      return [];
+    }
     const kind =
       reference.kind ??
       (IMAGE_PATH_PATTERN.test(reference.path) ? ("image" as const) : ("file" as const));

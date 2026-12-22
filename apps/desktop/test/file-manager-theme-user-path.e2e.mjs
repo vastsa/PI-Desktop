@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld("pluginBridge", {
         return { base: theme, locale: "en" };
       case "workspace.get":
         return workspace;
+      case "fm.workspace":
+        return { ok: true, root: workspace };
       case "fm.hello":
         return {
           ok: true,

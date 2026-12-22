@@ -1,3 +1,4 @@
+import { configureSessionModel } from "../runtime/session-model-selection";
 import i18n from "i18next";
 import type {
   Mode,
@@ -22,9 +23,7 @@ import {
   pinnedSessionModelBinding,
   sessionNeedsModelPin,
 } from "../../lib/session-model";
-import {
-  retainSessionPane,
-} from "../../lib/session-panes";
+import { clearSessionPanes, retainSessionPane } from "../../lib/session-panes";
 import {
   projectPathsForNewSessions,
   sessionMatchesProject,
@@ -36,7 +35,6 @@ import {
 import { api } from "../../lib/api";
 import { dropAskDraft } from "../../lib/pending-asks";
 import { isRemoteSession, safeSessionSummary, sessionAllows } from "../../lib/remote-session-safety";
-import { isAutomationSession } from "../../lib/session-origin";
 import { createRefreshCoordinator } from "../../lib/refresh-coordinator";
 import { openRemoteProjectSession, remoteProjectForSession } from "../../lib/remote-project-session";
 import {
@@ -47,6 +45,8 @@ import {
   mergeLiveSessionMessages,
 } from "../../lib/session-transcript";
 import { sessionReadLooksEmpty } from "../../lib/session-transcript-read";
+import { normalizeBaseMode } from "@pi-desktop/shared";
+import { useExpertsStore } from "../../features/experts/experts-store";
 import { transcriptViewMessages } from "../../lib/transcript-reading";
 import type {
   AppState,
@@ -189,7 +189,7 @@ export function createSessionSlice({
   const refreshSessionList = createRefreshCoordinator(async () => {
     const result = await api.listSessions();
     set((state) => {
-      const sessions = reconcileSessionList(result.sessions, state);
+      const sessions = reconcileSessionList(result.sessions, state, runtime);
       return sessions === state.sessions ? state : { sessions };
     });
     if (get().settings?.sessionAutoArchiveDays) get().scanSessionAutoArchive({ runningSessionIds: result.runningSessionIds });
@@ -270,7 +270,7 @@ export function createSessionSlice({
             session.id === sessionId
               ? {
                   ...session,
-                  mode: modeAfterPlanningUpdate(durableMode, hostState, () =>
+                  mode: session.baseMode ?? modeAfterPlanningUpdate(durableMode, hostState, () =>
                     sessionModeForPlanningState(hostState, nextKind),
                     wasPending ? checkpoint : undefined,
                   ),
@@ -414,6 +414,7 @@ export function createSessionSlice({
         );
       }
       set({ selectingSessionId: id, page: "chat", settingsOpen: false });
+      useExpertsStore.getState().leaveDraft();
       const outcomeAcknowledgement = get().acknowledgeSessionOutcome(id);
 
       const commitSelection = (
@@ -630,10 +631,13 @@ export function createSessionSlice({
         }
         rememberSessionCompactions(id, detail.session);
         void get().restorePendingPlan(id);
-        // Opening a session is where its unanswered cards become visible again
-        // after a renderer reload; the live stream only re-delivers new ones.
         void get().restorePendingInteractive(id);
         const selected = get().sessions.find((session) => session.id === id);
+        const boundExpert = selected?.expert ?? detail.session?.expert;
+        void useExpertsStore.getState().refreshSessionExpert(id, boundExpert);
+        if (boundExpert) {
+          void useExpertsStore.getState().refreshConfirmations(id);
+        }
         if (
           selected &&
           sessionAllows(selected, "canConfigureModel") &&
@@ -706,104 +710,53 @@ export function createSessionSlice({
       if (!(options && "projectPath" in options) && isRemoteSession(activeSession ?? (
         get().activeSessionId?.startsWith("remote:") ? { id: get().activeSessionId! } : undefined
       ))) throw new Error(i18n.t("remote:REMOTE_PROJECT_REQUIRED"));
-      // A global New Task (sidebar, titlebar, Cmd/Ctrl+N, palette, search)
-      // starts a temporary conversation; only an explicit `projectPath` (a
-      // project row's +, the home project picker, the project index, or a
-      // worktree) attaches it to a project (issue #2455). An active remote
-      // project is the exception above: it has no temporary group.
+      // D8: Pure in-memory New Task Draft — zero SQLite row or empty sidebar
+      // entry until the first message is sent. Entry point determines target scope:
+      // explicit `projectPath` (project `+` or Temporary) overrides; unified top
+      // New Task follows the currently selected project (or Temporary if none).
       const requestedProjectPath =
-        options && "projectPath" in options ? options.projectPath ?? null : null;
+        options && "projectPath" in options
+          ? options.projectPath ?? null
+          : get().activeProjectPath ?? get().workspace?.path ?? null;
       const isolated = options?.isolated === true;
-      const scopeKey = `${runtime.newSessionScopeKey(requestedProjectPath)}${isolated ? "\u0000isolated" : ""}`;
-      const pending = runtime.pendingNewSessionRequests.get(scopeKey);
-      if (pending) {
-        await pending;
-        return;
-      }
-
       const intent = runtime.beginNavigationIntent();
-      const request = (async () => {
-        if (
-          requestedProjectPath &&
-          !sessionMatchesProject(
-            { projectPath: get().activeProjectPath },
-            requestedProjectPath,
-          )
-        ) {
-          const workspace = await get().activateProject(requestedProjectPath, {
-            navigationIntent: intent,
-            carryUnsentDraft: !isolated,
-          });
-          if (!runtime.navigationIntentIsCurrent(intent)) return null;
-          if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
-        }
-        if (requestedProjectPath === null && get().workspace) {
-          await get().clearProject({ navigationIntent: intent, carryUnsentDraft: !isolated });
-          if (!runtime.navigationIntentIsCurrent(intent)) return null;
-        }
-
-        // The slot the user is looking at is the reuse candidate even when a
-        // background append made another session newer (#2405): prefer the
-        // selected, in-scope, fully eligible slot over the ordinary
-        // latest-session fallback. ADR 0113 keeps other empty rows in
-        // ordinary order — ranking every zero-count row ahead of history
-        // would reopen an unrelated older row when nothing is being composed.
-        const selected = get().sessions.find(
-          (session) => session.id === get().activeSessionId,
-        );
-        if (
-          selected &&
-          !isAutomationSession(selected) &&
-          sessionMatchesProject(selected, requestedProjectPath) &&
-          !sessionIsArchived(selected.id, get().sessionMeta) &&
-          sessionIsReusableEmpty(selected, {
-            isolated,
-            running: get().runningSessions[selected.id] === true,
-            liveMessageCount: runtime.liveMessageCountForSession(selected.id, get()),
-            submitted: runtime.submittedComposerDrafts.has(selected.id),
-          })
-        ) {
-          if (get().activeSessionId === selected.id && get().page === "chat") {
-            return selected.id;
-          }
-          await get().selectSession(selected.id, { navigationIntent: intent });
-          return runtime.navigationIntentIsCurrent(intent) ? selected.id : null;
-        }
-
-        const latest = runtime.latestSessionInScope(
-          get().sessions,
-          requestedProjectPath,
-          get().sessionMeta,
-        );
-        if (
-          latest &&
-          sessionIsReusableEmpty(latest, {
-            isolated,
-            running: get().runningSessions[latest.id] === true,
-            liveMessageCount: runtime.liveMessageCountForSession(latest.id, get()),
-            submitted: runtime.submittedComposerDrafts.has(latest.id),
-          })
-        ) {
-          if (get().activeSessionId === latest.id && get().page === "chat") return latest.id;
-          await get().selectSession(latest.id, { navigationIntent: intent });
-          return runtime.navigationIntentIsCurrent(intent) ? latest.id : null;
-        }
-
-        return await persistSessionAndSelect({
-          intent,
-          projectPath: requestedProjectPath,
-          draftConfiguration: null,
-          ...(isolated ? { isolated: true } : {}),
+      if (requestedProjectPath && !sessionMatchesProject({ projectPath: get().activeProjectPath }, requestedProjectPath)) {
+        const workspace = await get().activateProject(requestedProjectPath, {
+          navigationIntent: intent,
+          carryUnsentDraft: false,
         });
-      })();
-      runtime.pendingNewSessionRequests.set(scopeKey, request);
-      try {
-        await request;
-      } finally {
-        if (runtime.pendingNewSessionRequests.get(scopeKey) === request) {
-          runtime.pendingNewSessionRequests.delete(scopeKey);
-        }
+        if (!runtime.navigationIntentIsCurrent(intent)) return;
+        if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
+      } else if (requestedProjectPath === null && get().workspace) {
+        await get().clearProject({ navigationIntent: intent, carryUnsentDraft: false });
+        if (!runtime.navigationIntentIsCurrent(intent)) return;
       }
+      if (get().activeSessionId) {
+        runtime.cacheSessionTranscript(
+          get().activeSessionId!,
+          get().messages,
+          get().sessionHistory?.[get().activeSessionId!],
+        );
+      }
+      const experts = useExpertsStore.getState();
+      experts.openDraft(
+        requestedProjectPath ? { kind: "project", projectPath: requestedProjectPath } : { kind: "temporary" },
+        { isolated, defaultBaseMode: normalizeBaseMode(get().settings?.defaultMode) },
+      );
+      void experts.refreshCatalog(requestedProjectPath ?? null);
+      const syncedDraftMode = useExpertsStore.getState().draft.baseMode;
+      set((state) => ({
+        ...clearSessionPanes(),
+        activeSessionId: undefined,
+        selectingSessionId: undefined,
+        messages: [],
+        page: "chat",
+        settingsOpen: false,
+        isRunning: false,
+        ...(state.draftConfiguration
+          ? { draftConfiguration: { ...state.draftConfiguration, mode: syncedDraftMode } }
+          : {}),
+      }));
     },
 
     forkSession: async (id) => {
@@ -874,32 +827,47 @@ export function createSessionSlice({
       }
     },
 
-    configureActiveSession: async (config) => {
-      const sessionId = get().activeSessionId;
+    configureActiveSession: async (config, targetSessionId) => {
+      const sessionId = targetSessionId === undefined ? get().activeSessionId : targetSessionId;
       if (!sessionId) {
+        useExpertsStore.getState().setDraftBaseMode(normalizeBaseMode(config.mode));
         set((state) => ({
           draftConfiguration: {
-            mode: config.mode,
+            mode: normalizeBaseMode(config.mode),
             thinkingLevel: config.thinkingLevel,
-            providerId:
-              config.providerId ?? state.draftConfiguration?.providerId,
+            providerId: config.providerId ?? state.draftConfiguration?.providerId,
             modelId: config.modelId ?? state.draftConfiguration?.modelId,
-            permissionMode:
-              config.permissionMode ?? state.draftConfiguration?.permissionMode,
+            permissionMode: config.permissionMode ?? state.draftConfiguration?.permissionMode,
             fastMode: config.fastMode ?? state.draftConfiguration?.fastMode,
           },
         }));
         return;
       }
-      if (!sessionAllows(get().sessions.find((session) => session.id === sessionId), "canConfigureModel")) return;
+      const session = get().sessions.find((candidate) => candidate.id === sessionId);
+      if (!sessionAllows(session, "canConfigureModel")) return;
+      const changingMode = config.mode !== session?.mode;
+      if (changingMode && get().runningSessions[sessionId] && (session?.mode === "ptc" || config.mode === "ptc")) {
+        throw new Error(i18n.t("chat.ptcModeBusy"));
+      }
       if (get().pendingPlans[sessionId]?.status === "pending") return;
-      if (config.mode !== get().sessions.find((session) => session.id === sessionId)?.mode) {
+      // Only a running turn (or a save still settling) needs live delivery.
+      // An idle pin keeps the generic route that never resolves credentials.
+      if (
+        (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) &&
+        !changingMode && !isRemoteSession(session) &&
+        session.source !== "pi-native" && !sessionId.startsWith("native-pi:") &&
+        config.permissionMode === undefined && config.fastMode === undefined &&
+        config.providerId && config.modelId
+      ) {
+        await configureSessionModel({ get, set, runtime, flushPendingSessionConfiguration }, sessionId, {
+          providerId: config.providerId, modelId: config.modelId, thinkingLevel: config.thinkingLevel,
+        });
+        return;
+      }
+      if (changingMode) {
         runtime.sessionModeSelections.set(sessionId, (runtime.sessionModeSelections.get(sessionId) ?? 0) + 1);
       }
-      if (
-        get().runningSessions[sessionId] ||
-        runtime.sessionConfigurationFlushes.has(sessionId)
-      ) {
+      if (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) {
         runtime.pendingSessionConfigurations.set(
           sessionId,
           runtime.mergeSessionConfiguration(

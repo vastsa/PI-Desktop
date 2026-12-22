@@ -1,15 +1,21 @@
+import { ModelSwitchIndicator } from "./ModelSwitchIndicator";
 import type { Dispatch, SetStateAction } from "react";
 import type { TFunction } from "i18next";
 import {
   keybindingDisplayParts,
+  type ExpertBaseModePolicy,
   type Mode,
   type PermissionMode,
+  type SessionExpertBinding,
   type ShortcutPlatform,
   type SessionThinkingLevel,
   type PluginComposerTransformMeta,
 } from "@pi-desktop/shared";
 import { type AppState, useAppStore } from "../../../stores/app-store";
 import { ComposerModePicker } from "./ComposerModePicker";
+import { ComposerPlusMenu } from "./ComposerPlusMenu";
+import { ComposerExpertPicker } from "../../experts/ComposerExpertPicker";
+import { useExpertsStore } from "../../experts/experts-store";
 import { modeErrorMessage } from "../../modes/mode-run-model";
 import { ComposerPermissionPicker } from "./ComposerPermissionPicker";
 import { ContextUsageInspector } from "../../../components/ContextUsageInspector";
@@ -17,15 +23,16 @@ import { ComposerControlSlots } from "./ComposerControlSlots";
 import { TooltipButton } from "../../../components/ui";
 import {
   IconArrowUp,
-  IconPlus,
   IconSparkles,
   IconStop,
   IconUndo2,
 } from "../../../components/icons";
+import type { ComposerTaskKind } from "./task-chip";
 import { LiveVoiceControls } from "../../voice/live/LiveVoiceControls";
 import { ComputerUseIndicator } from "../../computer-use/ComputerUseIndicator";
 import { ComposerModelPicker } from "./ComposerModelPicker";
 import type { useComposerModelMenu } from "./hooks/useComposerModelMenu";
+import { useLiveSubagentsPassive, useLiveSubagentsStore } from "../subagents/live-subagents-store";
 
 type ModelMenuController = ReturnType<typeof useComposerModelMenu>;
 type ContextUsage = Parameters<typeof ContextUsageInspector>[0];
@@ -38,6 +45,11 @@ export type ComposerToolbarProps = {
   modelId?: string;
   thinkingLevel: SessionThinkingLevel;
   composerPermissionMode: Exclude<PermissionMode, "inherit">;
+  plusOpen: boolean;
+  setPlusOpen: Dispatch<SetStateAction<boolean>>;
+  activeTaskKind: ComposerTaskKind | null;
+  sessionTaskKind?: ComposerTaskKind | null;
+  onToggleTaskChip: (taskKind: ComposerTaskKind) => void;
   modeOpen: boolean;
   setModeOpen: Dispatch<SetStateAction<boolean>>;
   permissionOpen: boolean;
@@ -71,6 +83,10 @@ export type ComposerToolbarProps = {
   submit: () => Promise<void>;
   workSessionId?: string;
   workSessionLabel?: string;
+  boundExpert?: SessionExpertBinding | null;
+  allowedBaseModes?: ExpertBaseModePolicy | null;
+  projectPath?: string | null;
+  remoteWorkspace?: boolean;
 };
 
 /** Composer controls: mode, permission, model, plugin actions, and send/stop. */
@@ -82,6 +98,11 @@ export function ComposerToolbar({
   modelId,
   thinkingLevel,
   composerPermissionMode,
+  plusOpen,
+  setPlusOpen,
+  activeTaskKind,
+  sessionTaskKind,
+  onToggleTaskChip,
   modeOpen,
   setModeOpen,
   permissionOpen,
@@ -113,43 +134,55 @@ export function ComposerToolbar({
   abort,
   submit,
   workSessionId,
+  boundExpert,
+  allowedBaseModes,
+  projectPath,
+  remoteWorkspace,
 }: ComposerToolbarProps) {
   const platform = (window.piDesktop?.platform ?? "darwin") as ShortcutPlatform;
   const steeringShortcut = keybindingDisplayParts("Alt+Enter", platform).join("+");
-  return (
+  const toolbar = (
     <div className="composer-toolbar">
       <div className="composer-left">
-        <div className="composer-plus">
-          <TooltipButton
-            type="button"
-            className="icon-btn icon-btn-square"
-            tooltip={t("chat.addFiles")}
-            ariaLabel={t("chat.addFiles")}
-            disabled={controlsBlocked || pasting || !attachmentsAllowed}
-            onClick={() => {
-              setPermissionOpen(false);
-              void pickAndAttach();
-            }}
-          >
-            <IconPlus size={15} aria-hidden="true" />
-          </TooltipButton>
-        </div>
+        <ComposerPlusMenu
+          t={t}
+          open={plusOpen}
+          setOpen={setPlusOpen}
+          controlsBlocked={controlsBlocked}
+          attachmentsAllowed={attachmentsAllowed}
+          pasting={pasting}
+          runActive={runActive}
+          sessionId={workSessionId}
+          projectPath={projectPath}
+          remoteWorkspace={remoteWorkspace}
+          activeTaskKind={activeTaskKind}
+          sessionTaskKind={sessionTaskKind}
+          onCloseOtherMenus={() => {
+            modelMenu.setOpen(false);
+            setModeOpen(false);
+            setPermissionOpen(false);
+          }}
+          onUploadFiles={pickAndAttach}
+          onToggleTaskChip={onToggleTaskChip}
+        />
         {localToolsAllowed ? <LiveVoiceControls t={t} workSessionId={workSessionId} /> : null}
-        {localToolsAllowed ? (
-          <ComputerUseIndicator sessionId={workSessionId ?? null} abort={abort} />
-        ) : null}
         <ComposerModePicker
           t={t}
           mode={mode}
           planningLive={planningLive}
           open={modeOpen}
           setOpen={setModeOpen}
-          controlsBlocked={controlsBlocked}
+          controlsBlocked={controlsBlocked || runActive}
+          allowedBaseModes={allowedBaseModes}
           onCloseOtherMenus={() => {
             modelMenu.setOpen(false);
+            setPlusOpen(false);
             setPermissionOpen(false);
           }}
           onSelect={async (next) => {
+            if (!workSessionId) {
+              useExpertsStore.getState().setDraftBaseMode(next);
+            }
             try {
               await configureActiveSession({
                 mode: next,
@@ -158,7 +191,6 @@ export function ComposerToolbar({
                 thinkingLevel,
               });
             } catch (error) {
-              // MODE_RUN_ACTIVE / MODE_NOT_FOUND are named, not shown raw.
               showToast(modeErrorMessage(t, error), {
                 variant: "error",
               });
@@ -171,6 +203,7 @@ export function ComposerToolbar({
           controlsBlocked={controlsBlocked}
           onCloseOtherMenus={() => {
             modelMenu.setOpen(false);
+            setPlusOpen(false);
             setModeOpen(false);
           }}
           onSelect={async (candidate) => {
@@ -188,12 +221,21 @@ export function ComposerToolbar({
                   });
                 }
           }} />
+        <ComposerExpertPicker
+          t={t}
+          sessionId={workSessionId}
+          boundExpert={boundExpert}
+          projectPath={projectPath}
+          remoteWorkspace={remoteWorkspace}
+          controlsBlocked={controlsBlocked}
+        />
         {localToolsAllowed ? <ComposerControlSlots side="left" /> : null}
       </div>
 
       <div className="composer-right">
         {localToolsAllowed ? <ComposerControlSlots side="right" /> : null}
         {contextUsage ? <ContextUsageInspector {...contextUsage} /> : null}
+        <ModelSwitchIndicator sessionId={workSessionId} />
         <ComposerModelPicker
           t={t}
           controller={modelMenu}
@@ -204,7 +246,10 @@ export function ComposerToolbar({
           selectedProviderId={providerId}
           selectedModelId={modelId}
           controlsBlocked={controlsBlocked}
-          onCloseOtherMenus={() => setPermissionOpen(false)}
+          onCloseOtherMenus={() => {
+            setPlusOpen(false);
+            setPermissionOpen(false);
+          }}
           onOpenModelSettings={() => useAppStore.getState().setSettingsTab("agent")}
         />
         {composerTransforms.map((transform) => {
@@ -244,6 +289,13 @@ export function ComposerToolbar({
             <IconUndo2 size={15} aria-hidden="true" />
           </TooltipButton>
         ) : null}
+        <StopAllButton
+          t={t}
+          sessionId={workSessionId}
+          stopAllowed={stopAllowed}
+          abort={abort}
+          showToast={showToast}
+        />
         {runActive && !hasDraftContent ? (
           <TooltipButton
             type="button"
@@ -251,7 +303,7 @@ export function ComposerToolbar({
             tooltip={t("chat.stopGenerating")}
             ariaLabel={t("chat.stopGenerating")}
             disabled={!stopAllowed}
-            onClick={() => void abort().catch((error) => {
+            onClick={() => void abort("turn").catch((error) => {
               showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
             })}
           >
@@ -293,5 +345,54 @@ export function ComposerToolbar({
         )}
       </div>
     </div>
+  );
+
+  return (
+    <>
+      {localToolsAllowed ? (
+        <ComputerUseIndicator sessionId={workSessionId ?? null} abort={abort} />
+      ) : null}
+      {toolbar}
+    </>
+  );
+}
+
+function StopAllButton({
+  t,
+  sessionId,
+  stopAllowed,
+  abort,
+  showToast,
+}: {
+  t: TFunction;
+  sessionId?: string;
+  stopAllowed?: boolean;
+  abort: AppState["abort"];
+  showToast: AppState["showToast"];
+}) {
+  const liveSubagents = useLiveSubagentsPassive(sessionId);
+  const runningSubagents = liveSubagents.filter((item) => item.status === "running").length;
+  const runningBash = useLiveSubagentsStore((state) =>
+    sessionId ? (state.runningBashBySession[sessionId] ?? 0) : 0,
+  );
+  const backgroundCount = runningSubagents + runningBash;
+  if (backgroundCount === 0) return null;
+
+  return (
+    <TooltipButton
+      type="button"
+      className="composer-stop-all-btn"
+      tooltip={t("chat.stopAllTooltip")}
+      ariaLabel={t("chat.stopAll")}
+      disabled={!stopAllowed}
+      onClick={() =>
+        void abort("all").catch((error) => {
+          showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+        })
+      }
+    >
+      <IconStop size={12} aria-hidden="true" />
+      <span>{t("chat.stopAll")}</span>
+    </TooltipButton>
   );
 }

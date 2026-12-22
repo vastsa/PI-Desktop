@@ -19,6 +19,7 @@ export type ChatNodeKind =
   | "plugin"
   | "agent"
   | "skill"
+  | "task"
   | "fold";
 
 /** What either surface knows about a referenced node. */
@@ -36,6 +37,12 @@ export type ChatNodeInput = {
 
 const CODE_FILE_PATTERN =
   /\.(cjs|css|go|html?|java|js|json|jsx|kt|mjs|php|py|rb|rs|sh|sql|svelte|swift|toml|ts|tsx|vue|ya?ml)$/i;
+
+export function localFileLabel(name: string, bytes: number): string {
+  const unit = Math.min(3, Math.floor(Math.log2(Math.max(1, bytes)) / 10));
+  const size = bytes / 1024 ** unit;
+  return `${name} · ${Number(size.toFixed(1))} ${["B", "KiB", "MiB", "GiB"][unit]}`;
+}
 const ARCHIVE_FILE_PATTERN = /\.(7z|bz2|gz|jar|rar|tar|zip)$/i;
 const SHEET_FILE_PATTERN = /\.(csv|ods|xls|xlsx)$/i;
 const AUDIO_FILE_PATTERN = /\.(flac|m4a|mp3|ogg|wav)$/i;
@@ -50,7 +57,7 @@ function namedKind(kind: string, plugin: ChatNodeInput["plugin"]): ChatNodeKind 
   if (plugin?.kind === "mark") return "plugin";
   if (plugin?.kind === "fold") return "fold";
   if (kind === "session") return "session";
-  if (kind === "agent" || kind === "skill") return kind;
+  if (kind === "agent" || kind === "skill" || kind === "task") return kind;
   if (kind === "directory") return "dir";
   return null;
 }

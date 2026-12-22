@@ -3,6 +3,43 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Agent tools, permissions, files, projects, worktrees, browser, and computer use.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-SESSION-ARTIFACTS-host
+
+Run `node scripts/e2e-session-artifacts.mjs` with the candidate Host binary
+and built Shared package. Use only the isolated profile and synthetic files.
+Create eight sessions in one project. Write a generator via the native tool,
+run it concurrently with identical call IDs, and release a yielded command
+after its origin turn and another prompt have ended. Each run emits `.env`, a
+hard link, a directory link (a junction on Windows) and a scratch draft target;
+require isolated output directories, dynamic binary and same-name text
+versions, removal of credentials and links without following them, untouched
+scratch targets, and no Bash Review change. Delete live output, edit the script
+outside the tool and restart. Assert exact retained bytes, cross-session
+denial, pagination, empty-round filtering, and no list or preview access to
+truncated history. After truncation, require the discarded session's artifact
+versions, object rows/files and output directories to be reclaimed while the
+other session still sees its original versions and outputs. A managed output
+over 16 MiB keeps `tooLarge` metadata, stays locatable at its original path
+while present, and reports `notFound` after removal. Drive a real background
+Bash that writes intermediate output, ends its turn, then delete an unrelated
+later round: the live output must survive, and after release the final file
+must be recorded and locatable. Block object publication so a capture cannot
+be recorded: the raw output must remain after reconciliation, and capture must
+succeed again after the storage fault is removed. Separately hide the origin turn of a live
+background task: retain its output until settlement or cancellation, then reclaim it and leave
+the list empty.
+Also run a permitted native write in a turn without a user prompt. The write
+and Review must succeed without storing or announcing a session artifact.
+
+In an isolated Desktop profile open the bundled File Manager from the work
+panel. Produce the same `daily.csv` in turns one and three with an empty turn
+between them, plus binary output and a native write. Compare the CSV, filter
+to two turns, inspect the binary fallback, export a copy through the dialog
+and verify its bytes. Switch to another conversation in the same folder with
+a different `daily.csv`, then to a projectless conversation. No previous
+preview, version or result may survive the switch. Repeat with an installed
+package. Capture the panel before and after, not the user's running app.
+
 ## E2E-FILE-INDEX-git-deadline
 
 Drive `getWorkspaceFileIndex` and `searchWorkspaceFiles` against real fixture
@@ -563,6 +600,71 @@ journeys cover successful reads, saves and directory browsing.
   `sidebar-preferences.test.mjs`); rendered scenario Draft, with primary
   promotion covered by `node scripts/e2e-project-edit.mjs`
 
+## E2E-PROJECT-shared-secondary-roots
+
+- **Preconditions**: One project owns a folder as primary and has a saved chat
+  there. A second project has a different primary. A third project already
+  uses the first project's folder as a secondary root. An older chat is bound
+  to an exclusive secondary folder. An independent project has a saved chat in a
+  folder no project group owns, and another folder is empty.
+- **Steps**:
+  1. In Settings → Projects, edit the second project and add the first
+     project's primary folder. Inspect its membership and access labels.
+     Remove the pending folder and add it again.
+  2. Try to save with the shared folder as primary. Keep it as a secondary
+     folder, save again, and reopen the editor.
+  3. Run an absolute-path Write in the shared folder from the second project's
+     session. Compare it with a Write in an unrelated root of the first project.
+     Open the older chat and check its group context and file references.
+  4. With both projects mapped for sync, compare their root identities.
+     In the LAN WebUI reverse project order, archive the owner and try sending
+     to its chat. Restore the owner. Try removing the borrowing project's
+     primary from the sidebar with the shared folder next in line.
+  5. Search for the first project's chat in Projects. Compare the two project
+     counts and conversation lists, then delete the second project while the
+     first project's chat has active work.
+  6. Edit the second project, add the independent project's folder, inspect its
+     folder label, and save. Replace it with the empty folder and save. Open the
+     third project's editor, check the label of the folder it borrows, then
+     delete the first project and reopen the third project.
+  7. Try to add the older chat's exclusive folder to a second project, then
+     promote that folder to primary in the project that uses it and add it
+     again.
+- **Expected**: The editor names the primary owner and other secondary project.
+  The access hint appears while a new secondary folder is pending. It clears
+  when the folder is removed or marked primary. The primary conflict names the
+  owner, the secondary save succeeds, and reopening shows the folder memberships
+  without the access hint. A folder that is still an independent project is
+  labeled as that project's primary folder, and saving it as an additional
+  folder is refused with a message naming it, while an empty folder saves
+  normally. A folder another project already uses as an additional folder is
+  refused the same way until it becomes a primary folder, after which both
+  projects register it and the folder keeps the owner's context. Detaching a root
+  another project still registers, or demoting it from the primary root, is
+  refused until that project drops it. The
+  shared root
+  permits in-place writes under the
+  session's permission mode, while an unrelated path follows the external-path
+  approval flow. The older chat still resolves its sole group's instructions,
+  memory, and roots. Search and totals include the shared root, with the chat
+  listed under its primary owner. Deleting the borrowing project
+  preserves the owner's project, session, and running turn. Deleting the owner
+  removes its chats with it and leaves the folder registered by every borrowing
+  project, which then resolves that folder's context to its sole remaining
+  member. Sync keeps distinct
+  primary identities. The phone always lists the chat under its owner and
+  blocks sending while that owner is archived. A failed sidebar promotion
+  identifies the owner. On Windows a case-distinct secondary never inherits
+  the other spelling's private roots.
+- **Specs linked**: 03-runtime/06-host-rpc-protocol.md (Projects),
+  04-ux/08-component-spec.md (project editor).
+- **Acceptance**: C (project editing), D (workspace identity), F (persistence).
+- **Milestone**: M5
+- **Status**: Host RPC and archive model regressions, with the editor's
+  membership labels, write-access hint and primary-folder conflict exercised by
+  the Electron project-edit probe; the ownership refusal copy mapping is
+  covered by the renderer unit tests instead of that probe.
+
 ## E2E-PROJECT-relocate-single-root-with-existing-sessions
 
 - **Preconditions**: A legacy or stored single-root local project has an idle
@@ -720,9 +822,12 @@ journeys cover successful reads, saves and directory browsing.
   dotted host with a port (for example, `example.com:8080`), then verify an
   explicit HTTP(S) URL and a rejected `javascript:` URL.
   2) Navigate site links; use back/forward/reload/stop. 3) Trigger a
-  `window.open` popup and a permission-requesting page (e.g. notification
-  prompt). 4) Open global search, then rename a session from the left sidebar;
-  close it and open Settings. Return to chat
+  `window.open` popup with window features (a local mock login page that opens
+  a sized popup, completes a callback, and closes itself, plus a cancel path),
+  the same popup request from a hidden/background page and from a page without
+  user activation, an ordinary `target=_blank` link, and a
+  permission-requesting page (e.g. notification prompt). 4) Open global search,
+  then rename a session from the left sidebar; close it and open Settings. Return to chat
   and trigger an inline tool permission card. 5) Switch to another panel tab
   and back; close the panel. 6) Use open-external. 7) From both an existing page
   and a blank Browser tab, enter an existing HTML file inside the workspace by
@@ -734,9 +839,20 @@ journeys cover successful reads, saves and directory browsing.
   From an HTTP page, try the same outside file link and enter a missing local
   file path.
 - **Expected**: Scheme-less input normalizes to http; nav state (URL bar,
-  back/forward enablement, load spinner) mirrors the page. Popups open in
-  the default browser (never in-app) only when the URL parses as http(s) or
-  mailto; popups using `file:`, `javascript:`, and custom schemes are denied.
+  back/forward enablement, load spinner) mirrors the page. An HTTP(S)
+  `window.open` request with window features opens a sandboxed child window in
+  the same browser session: the opener receives a window handle, the popup can
+  finish or cancel a mock login and close itself, and the opener resumes after
+  close. The popup is parented to the app window, starts hidden, becomes
+  visible only after a trusted user activation in the presented pane, hides
+  while another page or session is shown, and closes when the opener navigates
+  or the tab closes. A hidden/background page or a request without user
+  activation never presents a window, and a second popup is denied while one
+  remains open. The popup cannot navigate to non-HTTP(S) URLs or open further
+  in-app windows. Ordinary new-window links and plain `window.open` calls
+  follow Link open destination (work-panel tab or default browser); `mailto:` opens
+  externally; popups using `file:`, `javascript:`, and custom schemes are
+  denied.
   Permission requests are denied; top-level navigation allows HTTP(S),
   in-workspace file links, and existing local file links from a local file
   page. HTTP pages cannot navigate to files outside the workspace. Missing
@@ -757,7 +873,7 @@ journeys cover successful reads, saves and directory browsing.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` §13a, `04-ux/08-component-spec.md`, `05-security/01-security.md`, ADR 0019, ADR 0168, ADR 0328
 - **Acceptance**: Quality, Security
 - **Milestone**: M5
-- **Status**: Partial automation: `scripts/e2e-browser-local-file-access.mjs` covers native local-file navigation; the address-bar and overlay workflow remains manual.
+- **Status**: Partial automation: `scripts/e2e-browser-local-file-access.mjs` covers native local-file navigation and `scripts/e2e-browser-login-popup.mjs` covers the login popup (foreground success/cancel, session switch hide/show, background and no-gesture admission, close on opener navigation); the address-bar and overlay workflow remains manual.
 
 ## E2E-BROWSER-capture-resize: Capture preserves live placement and restores the latest viewport
 
@@ -920,6 +1036,57 @@ journeys cover successful reads, saves and directory browsing.
 - **Specs**: `07-plugins/03-plugin-api.md`,
   [idle page release ADR](../../../adr/browser-idle-page-release.md).
 - **Status**: Automated native Chromium path.
+
+## E2E-BROWSER-element-pick-adds-reference-to-composer: Pick a page element into the chat
+
+- **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
+  profile, a built Desktop preload, and a localhost page owned by a conversation, with a list, a link
+  covered by a `::before` overlay, a cross-site (out-of-process) iframe with
+  an inline click handler, and a form
+  containing a script, inline handlers, password and one-time-code inputs. No
+  real account or provider requests.
+- **Steps**: Load the shipped Browser chrome page with the real BrowserHost and
+  guest page. Click the picker button before Mute tab and Open externally and click the
+  form's padding once inspection is ready. Verify the draft and submit it to
+  a local capture callback. Pick the list the same
+  way, then a button inside the iframe, then the link through its overlay.
+  Repeat inside a same-process cross-origin frame, on a button labelled by
+  a one-time code, a sensitive option and a 50,000-node subtree. Cancel a
+  blocked file write and verify cleanup. Start three more picks and end them
+  with Escape in the page, Escape in the chrome, and a page navigation.
+- **Expected**: The picker is enabled only for a started page. While picking,
+  the address field becomes the pick bar with the "click an element" prompt.
+  The click selects the form (not the page's own click handling) and alone
+  relays one message for the conversation that owns the page, with only the
+  session and one text: a comment header with URL, title, and selector, then
+  a restrictive content security policy and the bounded subtree, with no script, no `on*` attribute, and
+  redacted password/one-time-code values. The iframe button is picked as
+  itself (not the iframe), its header adds the frame's URL, and its own click
+  handler does not run. A click on the overlay adds the link it decorates
+  (header with its selector and `link` role) and does not follow it. The
+  address bar returns at once
+  with no confirmation to dismiss, and the clipboard is untouched. The
+  Composer of that conversation stores the text as `<date>_<time>_<label>.html`
+  in the session scratch, inserts its file card at the caret, takes focus for
+  the user's request, and keeps existing cards and draft text. Another
+  conversation rejects the message. Submission includes the scratch path
+  in place, never raw markup. Refusal is not reported as success. If the
+  user switches conversations while the file is stored,
+  nothing is inserted. A pick from a page that moved to another conversation
+  is refused, and the bar shows the failure until closed. Each cancellation
+  closes the bar, turns Chromium inspect mode off, and adds nothing.
+- **Automation**: `node scripts/e2e-browser-element-pick.mjs`
+  (`pnpm test:e2e:browser-element-pick`; real inspect clicks, preload,
+  scratch persistence, React Composer and prompt serialization),
+  `composer-browser-element.test.mjs` (Composer insert),
+  `browser-element-picker.test.mjs` (serialization and relay checks),
+  `browser-host-element-pick.test.mjs` (pick lifecycle), and
+  `browser-element-pick-chrome.test.mjs` (chrome states). The E2E replaces
+  only the plugin panel bridge with a minimal preload and captures the relay
+  instead of a Composer.
+- **Specs**: `07-plugins/03-plugin-api.md` (browser element picking),
+  [ADR](../../../adr/browser-element-pick-to-composer.md), issue #2393.
+- **Status**: Automated native Chromium/service paths and Composer unit path.
 
 ## E2E-BROWSER-audio-mute: A user mutes one Browser tab from the toolbar
 
@@ -1346,6 +1513,9 @@ journeys cover successful reads, saves and directory browsing.
   hidden takes its row with it — and the tab badge falls with
   the running count, so finished commands do not accumulate above the
   composer (#2632, #2634).
+  Running and pinned rows preserve newest-first start order, so a newly started
+  background task appears above older rows; Subagents keeps its own existing
+  newest-first order.
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md` (§5),
   `03-runtime/06-host-rpc-protocol.md` (§4)
 - **Acceptance criterion**: C, E, F
@@ -1608,8 +1778,9 @@ journeys cover successful reads, saves and directory browsing.
   Inspect the visible rows, then hover for full-path tooltips and inspect their
   accessible names. 3) Accept a file with Enter and confirm a leaf-name chip
   remains in the draft at the caret while the `@` token and full path stay
-  hidden. Accept a second file with Tab or click. Accept a directory result
-  and continue to a child file. 4) Send the completed references and inspect
+  hidden. Accept a second file with Tab or click. Select a local folder with
+  Enter, remove it and select it again by clicking. Browse a folder with Tab
+  or the arrow and continue to a child file. 4) Send the references and inspect
   the persisted user message.
 - **Expected**:
   - Each result persistently renders its leaf name followed by the entry's
@@ -1625,8 +1796,10 @@ journeys cover successful reads, saves and directory browsing.
     existing file, without replacement characters in its path.
   - Enter/Tab/click on a file replaces the `@` token with an inline chip that
     stays in the draft; that key does not send. File acceptance retains the
-    original complete `entry.path` behind the chip; directory acceptance
-    retains literal path continuation. At dispatch the sent and persisted
+    original complete `entry.path` behind the chip. Local folder selection
+    closes the menu and shows one removable card per folder. Browsing keeps
+    the path editable and the current folder selectable after its children.
+    The sent message retains the folder card. The sent and persisted
     prompt contains each complete path with existing whitespace quoting, and
     the agent can read both selected files normally.
 - **Specs linked**: `04-ux/08-component-spec.md` §11.8,
@@ -1888,7 +2061,7 @@ journeys cover successful reads, saves and directory browsing.
 
 ## E2E-123: asktool renders rich options, reminds the user, and returns answers
 
-- **Preconditions**: Agent, Plan, or Goal mode; a configured provider; a
+- **Preconditions**: Agent, PTC, Plan, or Goal mode; a configured provider; a
   session with an active transcript.
 - **Steps**: 1) Ask the agent to call `asktool` with a single-select question,
   a multi-select question, and question/option text with Markdown emphasis,
@@ -2241,14 +2414,14 @@ are withdrawn with ADR 0165.
     message carries no MIME type: a name whose extension says nothing is
     classified from its MIME type in the draft (and when an attachment carries
     one), and falls back to the document family — with its extension monogram —
-    once only the `@path` text is rendered after send. In the draft, a
-    positioned reference shows its file name followed by the `(start:end)`
-    suffix as a quieter mono run; a sent chip is the leaf name only (its
-    tooltip and accessible name keep the canonical path), with no range suffix
-    painted in the bubble. Selecting across draft nodes, or across a sent
-    message, and copying yields the reference text (the leaf name, plus the
-    draft range suffix where shown) without the monogram badge, which is
-    painted from `data-mono` rather than a text node.
+    once only the `@path` text is rendered after send. Saved ranges keep their
+    quiet mono `(start:end)` suffix and live local files keep their size label.
+    Compare the draft and user bubble: same 21px height, 4px side margins,
+    label size, badge and hue; only the draft has removal controls.
+  - Drag across text and chips in either direction, then repeat with Ctrl/Cmd+A.
+    Copy and paste over the selection and again at the caret. Verify order,
+    independent removal and correct send targets. Plain-text paste outside
+    the draft contains labels without badges, private tokens or hidden paths.
   - Each sent reference renders as a compact leaf-name chip, not as a full
     `@path`. The tooltip and accessible name keep the canonical path. Quoted
     and scratch-absolute paths are included.
@@ -2474,6 +2647,17 @@ are withdrawn with ADR 0165.
   `apps/desktop/test/git-clone.test.mjs`); full UI scenario Draft (run only in a
   capable environment when this surface changes)
 
+## Project root spelling and LAN admission
+
+- Open a group whose primary is `//?/UNC/NAS/Repo` and whose registered roots
+  use ordinary UNC and extended drive spellings. Inspect the plugin workspace,
+  edit the primary, and open an archived session from a paired browser.
+- Expect one primary, original paths in order, and a denied send until restore.
+  An ambiguous drive-letter case variant must not select another group.
+- Run `node --test apps/desktop/test/{workspace-roots,sidebar-session-groups,lan-webui-archive-admission,lan-webui-organization}.test.mjs`,
+  `pnpm test:e2e:project-edit` and `pnpm test:e2e:lan-webui`. Repeat on a Windows
+  host with a real UNC share, a disconnected drive, and case-sensitive siblings.
+
 ## E2E-261: Creating from a closed project folder reopens its group
 
 - **Preconditions**: A durable project group exists for a local folder and is
@@ -2586,6 +2770,10 @@ are withdrawn with ADR 0165.
   the transcript, and the first request of the new turn extends the last request
   of the earlier turn byte for byte with the same tool declarations, as the kept
   session's does.
+- In a separate session register a trusted instruction source, dispose the
+  runtime, change its backing text and recreate the owner. The next request
+  extends the original prefix without extra instruction deltas. A new session
+  gets the edit; removing the plugin omits both versions on continuation.
 - Automated: `pnpm test:e2e:sidecar-idle-release` with built
   shared/host-runtime/agent-runtime and the candidate Host binary;
   `idle-runtimes.test.ts` covers the TTL, in-flight requests, pins, and release
@@ -2731,6 +2919,18 @@ their windows). The Electron half — the automatic mint through the tool, the
 indicator, Stop aborting the turn, the drawn cursor, and the loop against a real
 model — is still `NOT RUN`, and so is anything needing Screen Recording. The
 permission-request UI below has isolated fixture automation.
+
+## E2E-COMPUTER-USE-composer-grant-layout
+
+- With an active grant for the current session, a running turn and a follow-up
+  draft, set the composer to 402px, 450px and 500px at 150% font size. Check
+  English and Simplified Chinese, then repeat at 768px and 100%.
+- Verify that the target, capture mode and remaining steps sit above the
+  toolbar. Hit-test the grant's Stop and the draft's Send independently.
+- Press the grant's Stop. Verify that the grant is revoked, the current turn
+  stops and the status row disappears without leaving a gap.
+- **Automation**: `node --test apps/desktop/test/computer-use-composer.test.mjs`
+  mounts the production controls in Electron with synthetic grant and voice IPC.
 
 ## E2E-COMPUTER-USE-request-accessibility-from-settings
 
@@ -3036,22 +3236,171 @@ session data is used.
 - Preconditions: deterministic localhost Responses fixture and a fake Host; no
   external model account. The packaged probe runs from a temporary directory
   with no reachable node_modules.
-- Steps: with the setting off, confirm `codemode` is not declared. Turn it on;
+- Steps: in Agent with the legacy value absent, confirm `codemode` is not declared. Seed the value as true;
   run a script that uses `api()` to inspect a callable file tool and an
   unavailable control tool, then reads a file. Run a script that calls a
   never-activated on-demand tool, lists models and requests a sub-model
   completion. Activate a plugin tool with
   ToolSearch and call it from a script while Host denies Bash. Stop a script
-  whose nested Bash call is held by Host. Replay a transcript that contains a
-  nested row. Toggle the Settings switch.
+  whose nested Bash call is held by Host. In both Agent and PTC, copy a file
+  with Host file batches enabled. In a separate script, await Bash
+  and read its output file in the same script. Then issue a final direct Bash
+  call in Agent. Replay a transcript that contains a
+  nested row. Select PTC in Session defaults and return to Agent.
 - Expected: nested Host calls carry `<callId>/<n>` and `nestedParentToolCallId`
-  only. `api()` shows the callable tool's signature and excludes the
+  only. Each batched Read and Write carries its own Host admission ticket.
+  `api()` shows the callable tool's signature and excludes the
   unavailable tool. The inactive tool is absent from the sandbox. Host denial rejects inside
-  the script; Stop sends `tools.abort` for the nested call; only the script
+  the script; Stop sends `tools.abort` for the nested call; only the direct
+  Agent Bash call requests `yieldAfterInitialWait` from Host; only the script
   result reaches the next request; model metadata carries no credential or
   header; each physical request emits distinct identified usage; nested rows
   are not replayed; the packaged worker and WASM run outside node_modules and a
-  missing asset fails the script; the switch is off by default and persists
-  `codemodeEnabled`, and Electron main forwards it only in Agent mode.
+  missing asset fails the script. The old switch is absent. Selecting PTC
+  enables scripts independently of `codemodeEnabled` and does not rewrite it.
+  With an existing `true` flag, disable Agent scripts once under Execution:
+  the action disappears, the default stays unchanged and only PTC keeps scripts.
 - Specs: `03-runtime/03-tools-and-permissions.md` §2.2, `04-ux/06-settings-ia.md`.
 - Acceptance: C / E / Security / Quality. Milestone: M6+. Status: automated.
+
+## E2E-1178: PTC routing, approval and partial execution
+
+- **Preconditions**: Build Host and JS, set `PI_SCRATCH_DIR` to an isolated
+  directory and use a display for Electron. No user profile or paid provider.
+- **Steps** (independent commands from the repository root):
+  1. Run `pnpm test:e2e:ptc` with the Host, Main's scheduled dispatcher and
+     sidecar. Make an hourly PTC task due and dispatch it automatically. Use
+     its saved session without reconfiguration. Activate local MCP and plugin
+     tools in an interactive session, run a six-call script, restart, approve once, deny after a
+     write and stop at a second write. Switch to Agent, back to PTC, and spawn
+     a collaboration worker. In PTC and in Agent with legacy scripts enabled,
+     replace a saved MCP record during approval and retry with a fresh catalog.
+  2. Run `node --test apps/desktop/test/codemode-settings-user-path.test.mjs`
+     separately. Change defaults, disable legacy Agent scripts, inspect pending
+     calls, expand the script while waiting, approve, deny and stop in separate
+     states, then focus the disclosure and expand it with Enter.
+  3. Run `node --test apps/desktop/test/plugin-execute-notification.test.mjs apps/desktop/test/plugin-tool-invocations.test.mjs`
+     with a replaced registration, a different project, and plugin and MCP
+     notifications arriving after turn ownership changed. Stop while each
+     bound call is pending, then deliver a success or a cancellation error.
+  4. Set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
+     `node scripts/e2e-legacy-goal-migration.mjs` for upgrade and downgrade.
+     Repeat with a v39 Host and check preservation of a context cache row.
+     Include a damaged return snapshot alongside a healthy workflow. Restart
+     and repeat the upgrade from an isolated copy of the v39 database backup.
+     Send two prompts to a saved custom `ptc` session after restart. Select
+     Agent, then explicitly select PTC, sending a prompt after each switch.
+     Resume both a staged `ptc` and a workflow returning to `ptc` through
+     Main, the new Host and a real offline sidecar after restart. Exercise
+     both legacy script preference values, discover and directly invoke a
+     plugin in the old Agent-level stage, approve it once and inspect the
+     `plugins.execute` notification. Import `scheduled-tasks.json`.
+  5. Run `node --test apps/desktop/test/mode-runs-main.test.mjs apps/desktop/test/jev-session-launch.test.mjs`
+     to inspect a reserved folder, edit and reset a new override, claim a
+     legacy stage, and compare launch credentials across the four builtins.
+  6. Run `pnpm --filter @pi-desktop/agent-runtime exec vitest run src/codemode/runtime-codemode.test.ts src/extensions/runtime-lifecycle.test.ts`
+     to change modes while a script awaits the Host, inspect `api("Bash")` with
+     continuation enabled across Agent → PTC → Agent, try a fallback Write
+     after a plugin call loses its turn, and start an extension session from
+     a saved legacy definition.
+  7. Run `node --test apps/desktop/test/background-continuations.test.mjs` to
+     attempt delivery of an Agent job after the session switches to PTC.
+  8. Run `cargo test -p host-core --locked scheduled_rpc::` to exercise Run now,
+     due work, reuse, mode changes, legacy snapshots and deleted conversations.
+  9. Run `cargo test -p host-core --locked turn_permission_tests` with the
+     continuation setting enabled and a PTC session claiming Agent in the call.
+     Run `pnpm --filter @pi-desktop/plugin-sdk typecheck` to verify the plugin
+     policy type against the dispatch checks in step 3.
+  10. Run `node --test apps/desktop/test/assistant-turns.test.mjs` with the
+      out-of-order, duplicate parent ID, missing parent and cross-turn cases.
+- **Expected**: The due task starts in PTC with Ask, exposes `codemode` but not
+  direct `Read`, and reads the fixture through a nested call. Run now honors
+  explicit PTC too. Only the last run's matching built-in session is reused;
+  a mismatch starts a new conversation without changing history. Deleting
+  that session clears the last run's reference. Never skip that run to
+  resume an older conversation, even if the older mode matches again.
+  Six child calls share a script result. Declarations stay stable,
+  bindings stay off the provider wire and restart requires fresh approval. A
+  denied action leaves prior writes intact. A direct Host mode switch during
+  approval is refused; Stop aborts the script and records its pending Write as
+  cancelled without creating the file. In both Agent scripts and PTC, deny
+  counts as a denial and Stop requires outcome verification even if the child
+  has no final event. Neither increments the failure count. Unlike Agent, PTC never offers direct
+  Read. Both modes support `runInBackground` without legacy `notifyOnExit` on
+  the model `Bash` schema. Automatic background continuation defaults to `true`
+  for eligible local parent Agent sessions (explicit `false` disables it);
+  yielded finite commands auto-deliver terminal outcomes while explicit daemons
+  auto-deliver only on abnormal failure (`failed`).
+  Main refuses a pending automatic turn in PTC without appending a tool result.
+  Host also denies automatic continuation registration in PTC regardless of the
+  caller's mode hint.
+  Bound Agent and PTC calls both deliver `agent` policy to the plugin, not the
+  script binding or a fourth plugin policy.
+  The worker starts in Agent. The renderer hides raw arguments, shows the last
+  three previews, pending state,
+  file and denial counts, and reveals code, output and child rows on expansion.
+  Out-of-order children join a unique parent within the turn. Unmatched and
+  ambiguous rows stay visible rather than hiding or misattributing operations.
+  Enter exposes the code and sets `aria-expanded` on the focused button.
+  Disabling legacy scripts leaves the default unchanged. Stop reaches the
+  plugin child's abort signal without stopping a sibling session. Bound plugin and MCP calls already in
+  flight settle once with `TOOL_TURN_CANCELLED` if Stop wins the race.
+  Stop or move the session to another project during MCP authentication:
+  the server receives no tool execution after authentication resumes.
+  Stale approvals cannot invoke replacements in either script path. In both
+  modes the stale call never reaches the MCP server; the fresh retry reaches it once.
+  A late bound call resolves once with `TOOL_TURN_CANCELLED`, not
+  `TOOL_NOT_FOUND`. A catch block cannot run the fallback Write or start a
+  model follow-up after cancellation. The next user turn still works.
+  Upgrading protects unresolved `ptc` sessions with Plan,
+  preserves matched policies and preferences, and keeps new PTC sessions across
+  restart. Previously unsupported `ptc` defaults and schedules stay Agent,
+  including JSON tasks imported after migration. The original JSON file is
+  backed up unchanged. New PTC selections stay PTC. An old custom `ptc` keeps
+  its direct tools without acquiring `codemode` from either preference value.
+  Upgrade an unmarked YAML `ptc` with a private reader and skill. After
+  restart, only the saved session offers that reader and can load the skill
+  from `/`; a fresh PTC session in the same workspace cannot reuse the menu.
+  Check that launch never reads Jev or enables Computer for the saved mode.
+  Disable the skill, move the folder or replace it with an explicit override:
+  reject stale lookups and never substitute global roles for the lost bundle.
+  Both prompts retain the saved mode. After switching away, only an explicit
+  PTC selection enables the script-only surface with Agent scripts disabled.
+  The direct plugin call retains its registration binding and turn identity
+  through approval. The model receives the result but not the binding.
+  A reserved file cannot be overwritten or reset. Old
+  staged turns claim their snapshot; ambiguous returns and new sessions from a
+  legacy extension context use Plan. The old script cannot make another model
+  request or write after a runtime mode change, even after switching back.
+  Only opted-in Agent and PTC launches receive Jev and
+  Computer. Each older Host refuses a v41 copy without changing records.
+  The v40 and v39 backups and, when starting from v38, the v38 backup remain readable.
+  The damaged run stops with `MODE_SNAPSHOT_INVALID` and its session opens in
+  Plan. Its original snapshot remains intact. The healthy workflow survives
+  both upgrades and the restore probe leaves the backup byte-for-byte intact.
+- **Specs linked**: [Tools and permissions, §2.3 PTC routing](../../03-runtime/03-tools-and-permissions.md),
+  [Component spec, §8.3a Tool scripts](../../04-ux/08-component-spec.md),
+  [Permission UX, §2 Mode matrix](../../04-ux/03-permission-ux.md),
+  [runtime](../../03-runtime/02-agent-runtime.md),
+  [storage](../../03-runtime/04-data-storage.md), [settings](../../04-ux/06-settings-ia.md).
+- **Acceptance criterion**: C / E / F / G / Security.
+- **Milestone**: M6+.
+- **Status**: Automated by the commands in Steps. Performance is separate:
+  [paired local baseline](../../../project/ptc-baseline.md).
+
+## Displayed-line provenance survives workspace resets and restarts
+
+- Read a 40-line file in full, then simulate a workspace switch (in-memory
+  hashline snapshots dropped) and a host restart (new store over the same data
+  directory). Read a 5-line window, then `Edit` a line that was only displayed
+  by the first full Read.
+- Expected: the `Edit` succeeds instead of failing with `EDIT_LINES_UNSEEN`.
+  Changing the file content does not inherit the old text's displayed lines.
+  Deleting the session removes its provenance file, and the startup sweep
+  removes files for sessions that no longer exist.
+- Automated coverage: `hashline_provenance_survives_workspace_reset`,
+  `hashline_provenance_survives_process_restart`, and the
+  `tools::hashline::store::tests` persistence, digest isolation, bounds,
+  corrupt-file, drop, and sweep cases. Run `node scripts/e2e-hashline-provenance.mjs`
+  against a built host for the real RPC reset, restart, changed-text rejection,
+  and session deletion path.

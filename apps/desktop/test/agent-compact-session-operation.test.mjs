@@ -56,6 +56,10 @@ function buildHarness({ hostCall, sidecarCall }) {
     setProjectInstructionRoot() {},
   };
   const agentIpc = load("../electron/main/ipc/agent-ipc.ts", {
+    "../agent-host-bridge": {
+      TRUSTED_STEERING_DELIVERY: Symbol("test-trusted-steering-delivery"),
+      TRUSTED_AGENT_HOST_MESSAGE_ID: Symbol("test-trusted-agent-host-message-id"),
+    },
     "@pi-desktop/shared": {
       IPC,
       ErrorCodes,
@@ -65,9 +69,13 @@ function buildHarness({ hostCall, sidecarCall }) {
       isGlobalPermissionMode: () => false,
       isRpcTimeoutError: () => false,
     },
+    "./composer-ipc": {},
     "../composer-mcp": { expandMcpInvocation: () => null },
     "../runtime/mode-runs": { modeContinuationOrigin: () => undefined },
     "../runtime/mode-sidecar-definition": load("../electron/main/runtime/mode-sidecar-definition.ts", {}),
+    "../runtime/background-stop": {
+      stopBackgroundWorkForTranscriptRewrite: async () => ({ ok: true }),
+    },
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,
       backgroundCompletionMessage: () => assert.fail("compaction must not deliver a background result"),
@@ -82,13 +90,14 @@ function buildHarness({ hostCall, sidecarCall }) {
     "../session-references": { resolveSessionReferences: async () => [] },
     "../agent-mentions": { resolvePromptAgentMentions: async () => [] },
     "../runtime/user-message-provenance": { isAutomationRequest: () => false },
+    "../runtime/scheduled-runner": { bindScheduledRun: () => undefined, soleLegacyRunIdForSession: () => undefined },
     "@pi-desktop/host-runtime": hostRuntime,
   });
   agentIpc.registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     getHost: () => host,
     getSidecar: () => sidecar,
-    getAgentHostBridge: () => ({ markAborting() {} }),
+    getAgentHostBridge: () => ({ markAborting() {}, reserveTranscriptMessageId: () => () => {} }),
     logger: { app() {} },
     agentExtensions: { cancelPrompts() {} },
     cancelSessionTools() {},

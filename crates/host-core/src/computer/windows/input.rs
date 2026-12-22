@@ -292,37 +292,88 @@ fn mouse_event(flags: MOUSE_EVENT_FLAGS) -> INPUT {
     }
 }
 
-/// Press a sequence of chords, each written `ctrl+shift+a`.
+/// Pause between consecutive chords in a multi-chord sequence so the target
+/// window's UI thread processes focus transitions (such as `tab` into a
+/// password field) before the next pre-chord check runs.
+const INTER_CHORD_SETTLE: Duration = Duration::from_millis(20);
+
+/// Parse every chord before any key is sent, so an unsupported trailing chord
+/// never leaves a partial sequence typed into the target.
+fn parse_chords(chords: &[String]) -> Result<Vec<(Vec<u16>, u16)>, String> {
+    chords
+        .iter()
+        .map(|chord| parse_chord(chord).ok_or_else(|| format!("unsupported key chord: {chord}")))
+        .collect()
+}
+
+/// Build the key-down and key-up event sequence for one parsed chord.
+fn chord_events(modifiers: &[u16], key: u16) -> Vec<INPUT> {
+    let mut events = Vec::new();
+    for modifier in modifiers {
+        events.push(keyboard_event(*modifier, 0, KEYBD_EVENT_FLAGS(0)));
+    }
+    // The navigation cluster shares its virtual-key codes with the numeric
+    // keypad; only the extended flag distinguishes them, and without it an
+    // arrow key arrives as a keypad digit in applications that read the flag.
+    let flags = if is_extended(key) {
+        KEYEVENTF_EXTENDEDKEY
+    } else {
+        KEYBD_EVENT_FLAGS(0)
+    };
+    events.push(keyboard_event(key, 0, flags));
+    events.push(keyboard_event(key, 0, flags | KEYEVENTF_KEYUP));
+    // Modifiers release in reverse order, which is what a user's hands do and
+    // what applications that watch modifier state expect.
+    for modifier in modifiers.iter().rev() {
+        events.push(keyboard_event(*modifier, 0, KEYEVENTF_KEYUP));
+    }
+    events
+}
+
+/// Dispatch parsed chords with a guard before each chord.
+///
+/// Split from [`press_chords_checked`] so unit tests can verify that a failing
+/// guard (such as focus moving into a password box after `tab`) stops the
+/// sequence before any later chord is sent.
+fn dispatch_chords<E>(
+    chords: &[String],
+    mut before_each: impl FnMut(usize) -> Result<(), E>,
+    mut send_chord: impl FnMut(&[u16], u16) -> Result<(), E>,
+    map_parse_error: impl Fn(String) -> E,
+) -> Result<(), E> {
+    let parsed = parse_chords(chords).map_err(map_parse_error)?;
+    for (index, (modifiers, key)) in parsed.into_iter().enumerate() {
+        before_each(index)?;
+        send_chord(&modifiers, key)?;
+    }
+    Ok(())
+}
+
+/// Press a sequence of chords, each written `ctrl+shift+a`, running
+/// `before_each` right before every chord is sent.
 ///
 /// The accepted vocabulary is deliberately closed: a key the table does not name
 /// is a refusal, so a model cannot reach an arbitrary system shortcut by
 /// spelling it, which is the same rule the macOS backend applies.
-pub(super) fn press_chords(chords: &[String]) -> Result<(), String> {
-    for chord in chords {
-        let (modifiers, key) =
-            parse_chord(chord).ok_or_else(|| format!("unsupported key chord: {chord}"))?;
-        let mut events = Vec::new();
-        for modifier in &modifiers {
-            events.push(keyboard_event(*modifier, 0, KEYBD_EVENT_FLAGS(0)));
-        }
-        // The navigation cluster shares its virtual-key codes with the numeric
-        // keypad; only the extended flag distinguishes them, and without it an
-        // arrow key arrives as a keypad digit in applications that read the flag.
-        let flags = if is_extended(key) {
-            KEYEVENTF_EXTENDEDKEY
-        } else {
-            KEYBD_EVENT_FLAGS(0)
-        };
-        events.push(keyboard_event(key, 0, flags));
-        events.push(keyboard_event(key, 0, flags | KEYEVENTF_KEYUP));
-        // Modifiers release in reverse order, which is what a user's hands do and
-        // what applications that watch modifier state expect.
-        for modifier in modifiers.iter().rev() {
-            events.push(keyboard_event(*modifier, 0, KEYEVENTF_KEYUP));
-        }
-        send(&events)?;
-    }
-    Ok(())
+pub(super) fn press_chords_checked<E>(
+    chords: &[String],
+    mut before_each: impl FnMut() -> Result<(), E>,
+    map_error: impl Fn(String) -> E,
+) -> Result<(), E> {
+    dispatch_chords(
+        chords,
+        |index| {
+            if index > 0 {
+                std::thread::sleep(INTER_CHORD_SETTLE);
+            }
+            before_each()
+        },
+        |modifiers, key| {
+            let events = chord_events(modifiers, key);
+            send(&events).map_err(&map_error)
+        },
+        &map_error,
+    )
 }
 
 fn keyboard_event(key: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
@@ -521,6 +572,51 @@ mod tests {
         let (modifiers, key) = parse_chord("ctrl+control+a").expect("parse");
         assert_eq!(modifiers.len(), 1);
         assert_eq!(key, 0x41);
+    }
+
+    #[test]
+    fn an_invalid_trailing_chord_rejects_the_whole_batch_before_sending() {
+        let chords = vec!["tab".to_string(), "power".to_string()];
+        let mut sent = 0usize;
+        let result = dispatch_chords(
+            &chords,
+            |_| Ok(()),
+            |_, _| {
+                sent += 1;
+                Ok(())
+            },
+            |message| message,
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            sent, 0,
+            "no chord may be sent when a later chord is invalid"
+        );
+    }
+
+    #[test]
+    fn a_failing_pre_chord_guard_stops_multi_chord_sequences() {
+        // Simulates `["tab", "a", "b"]` where `tab` moves focus into a password
+        // box: the guard allows chord 0 and refuses before chord 1 is sent.
+        let chords = vec!["tab".to_string(), "a".to_string(), "b".to_string()];
+        let mut sent_keys = Vec::new();
+        let result: Result<(), &'static str> = dispatch_chords(
+            &chords,
+            |index| {
+                if index == 0 {
+                    Ok(())
+                } else {
+                    Err("secure-input")
+                }
+            },
+            |_, key| {
+                sent_keys.push(key);
+                Ok(())
+            },
+            |_| "parse-error",
+        );
+        assert_eq!(result, Err("secure-input"));
+        assert_eq!(sent_keys, vec![VK_TAB.0]);
     }
 
     #[test]

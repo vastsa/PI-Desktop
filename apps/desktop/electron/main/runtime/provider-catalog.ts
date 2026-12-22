@@ -26,7 +26,6 @@ import {
 } from "../models-dev-catalog";
 import { rejectRetiredSettings, withoutRetiredSettings } from "../../../src/lib/retired-settings.ts";
 import { isTranscriptDisplayMode } from "../../../src/lib/transcript-display-mode.ts";
-import { normalizeRecentSessionsPreferences } from "../../../src/lib/sidebar-recent-sessions-settings.ts";
 import { resolveSessionAutoArchiveDays } from "../../../src/lib/session-auto-archive.ts";
 
 const ErrorCodes = {
@@ -71,6 +70,37 @@ export type ProviderCatalogRuntimeDependencies = {
   modelsDevCatalog: ModelsDevCatalog;
 };
 
+/** The provider/model a session's next turn resolves to: its pin, else the saved default. */
+export function resolveSessionCapabilityTarget(
+  session: RuntimeSession,
+  providers: readonly RuntimeProvider[],
+  defaults?: SessionCapabilityDefaults,
+): { provider: RuntimeProvider; modelId: string } | null {
+  const pinnedProvider = session.providerId
+    ? providers.find((item) => item.id === session.providerId)
+    : undefined;
+  if (session.providerId && (!pinnedProvider || pinnedProvider.enabled === false)) return null;
+  const provider =
+    pinnedProvider ||
+    (defaults?.defaultProviderId
+      ? providers.find((item) => item.id === defaults.defaultProviderId)
+      : undefined);
+  if (!provider) return null;
+  const pinnedModelId =
+    pinnedProvider && session.modelId ? session.modelId : undefined;
+  const inheritedModelId =
+    provider.id === defaults?.defaultProviderId
+      ? defaults.defaultModelId
+      : undefined;
+  const modelId =
+    pinnedModelId ||
+    inheritedModelId ||
+    provider.models?.[0]?.id ||
+    provider.defaultModelId;
+  if (!modelId) return null;
+  return { provider, modelId };
+}
+
 export function createProviderCatalogRuntime({
   getHost,
   modelsDevCatalog,
@@ -105,9 +135,13 @@ export function createProviderCatalogRuntime({
     const modelConfig = modelsDevCatalog.modelConfigFor({
       providerId: provider.id, vendorKey: provider.vendorKey, baseUrl: provider.baseUrl, modelId,
     }, catalogModelConfig);
+    const storedModel = bindingForModel(provider, modelId);
+    const resolvedLimits = storedModel
+      ? resolveBindingLimits(modelConfig, storedModel)
+      : { catalogConfig: modelConfig, binding: storedModel };
     const effectiveModelConfig = modelConfigWithBinding(
-      modelConfig,
-      bindingForModel(provider, modelId),
+      resolvedLimits.catalogConfig,
+      resolvedLimits.binding,
     );
     return {
       modelConfig: effectiveModelConfig,
@@ -180,7 +214,7 @@ export function createProviderCatalogRuntime({
     ) as T & { defaultCommandShell?: unknown; transcriptDisplayMode?: unknown };
     return {
       ...withoutRetiredSettings(value),
-      backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled === true,
+      backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled !== false,
       infiniteProviderRetry: (value as T & { infiniteProviderRetry?: unknown })
         .infiniteProviderRetry === true,
       keepAwakeWhileRunning: (value as T & { keepAwakeWhileRunning?: unknown })
@@ -193,10 +227,6 @@ export function createProviderCatalogRuntime({
       autoCollapseThinking:
         (value as T & { autoCollapseThinking?: unknown }).autoCollapseThinking !== false,
       sessionContextDefaultOpen: (value as T & { sessionContextDefaultOpen?: unknown }).sessionContextDefaultOpen !== false,
-      // Sidebar Recent-sessions preferences (#2714, #2706 / #2811). The same
-      // shared rule the renderer reads with, so an unusable value falls back to
-      // the shipped default instead of failing the whole settings read.
-      ...normalizeRecentSessionsPreferences(value),
       sessionAutoArchiveDays: resolveSessionAutoArchiveDays((value as T & { sessionAutoArchiveDays?: unknown }).sessionAutoArchiveDays),
       ...(Object.prototype.hasOwnProperty.call(value, "sidebarModules")
         ? {
@@ -433,36 +463,6 @@ export function createProviderCatalogRuntime({
       loadSessionCapabilityDefaults(),
     ]);
     return { providers, defaults };
-  };
-
-  const resolveSessionCapabilityTarget = (
-    session: RuntimeSession,
-    providers: readonly RuntimeProvider[],
-    defaults?: SessionCapabilityDefaults,
-  ): { provider: RuntimeProvider; modelId: string } | null => {
-    const pinnedProvider = session.providerId
-      ? providers.find((item) => item.id === session.providerId)
-      : undefined;
-    if (session.providerId && (!pinnedProvider || pinnedProvider.enabled === false)) return null;
-    const provider =
-      pinnedProvider ||
-      (defaults?.defaultProviderId
-        ? providers.find((item) => item.id === defaults.defaultProviderId)
-        : undefined);
-    if (!provider) return null;
-    const pinnedModelId =
-      pinnedProvider && session.modelId ? session.modelId : undefined;
-    const inheritedModelId =
-      provider.id === defaults?.defaultProviderId
-        ? defaults.defaultModelId
-        : undefined;
-    const modelId =
-      pinnedModelId ||
-      inheritedModelId ||
-      provider.models?.[0]?.id ||
-      provider.defaultModelId;
-    if (!modelId) return null;
-    return { provider, modelId };
   };
 
   const enrichSession = <T extends RuntimeSession>(

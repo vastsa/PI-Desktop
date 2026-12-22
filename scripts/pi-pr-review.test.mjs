@@ -9,6 +9,8 @@ import reports from "./pi-review-report.cjs";
 import models from "./pi-models.cjs";
 import triage from "./pi-triage.cjs";
 import paths from "./pi-ui-paths.cjs";
+import reviewState from "./pi-review-state.cjs";
+import reviewShards from "./pi-review-shards.cjs";
 
 const sha = "a".repeat(40);
 const branch = "fix/issue";
@@ -59,7 +61,7 @@ async function fixture(t) {
           },
           listWorkflowRunsForRepo: ({ event, head_sha }) => {
           assert.equal(event, "pull_request");
-          assert.equal(head_sha, sha);
+          assert.equal(head_sha, pr.head.sha);
           return s.runs;
         } },
         issues: {
@@ -90,7 +92,7 @@ async function fixture(t) {
     const file = join(temp, stage + "-events.json");
     const events = [
       { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Not the final review" }] } },
-      { type: "message_end", message: { role: "toolResult", toolName: "review_repo", isError: false, details:{operation:options?.operation ?? "read"}, content: [{ type: "text", text: "untrusted tool output" }] } },
+      { type: "message_end", message: { role: "toolResult", toolName: "review_repo", isError: false, details:{operation:options?.operation ?? "read", ...(options?.readPath ? { path: options.readPath } : {})}, content: [{ type: "text", text: "untrusted tool output" }] } },
       { type: "message_end", message: { role: "assistant", stopReason: options?.stopReason ?? "stop", content: [{ type: "thinking", thinking: "private" }, { type: "text", text }] } },
     ];
     await writeFile(file, JSON.stringify(events));
@@ -109,7 +111,7 @@ async function fixture(t) {
     s.tasks[stage] = task;
     assert.ok(task.startsWith(reports.promptFor(stage)));
     assert.ok(task.includes("untrusted data"));
-    return reports.saveStage(await execution(stage, options?.text ?? report[stage], options));
+    return reports.saveStage(await execution(stage, options?.text ?? report[stage] ?? "Checked shard callers", options));
   };
   s.runId = id => { api.context.runId = id; };
   s.publish = async (changes = {}) => review.publish(api, {
@@ -203,8 +205,7 @@ test("usage reports the pi-agent-action source and estimated USD amounts from li
   const body = state.comments[0].body;
   assert.match(body, /Est\. \(USD\)/);
   assert.ok(body.includes("$0.0204"));
-  assert.ok(body.includes("$0.0102"));
-  assert.ok(body.includes("**$0.0918**"));
+  assert.ok(body.includes("**$0.1020**"));
   assert.ok(body.includes("Run by [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action/)."));
   assert.doesNotMatch(body, /models\.dev|仅供参考|estimates?/i);
   assert.equal(models.pricing("no-such-model"), null);
@@ -765,6 +766,10 @@ test("workflow contracts preserve permission gates, only execute trusted code, a
   assert.match(mention, /restrict_untrusted_prs: "true"/);
   assert.match(mention, /bash,edit,write/);
   assert.doesNotMatch(mention, /allowed_non_write_users|allowed_bots|^ +prompt:/m);
+  assert.match(automatic, /concurrency:\n +group: >-\n +[\s\S]*event == 'pull_request' && github\.event\.workflow_run\.conclusion == 'success' && github\.event\.workflow_run\.head_repository\.id != null[\s\S]*format\('pi-review-noop-\{0\}', github\.run_id\)[\s\S]*cancel-in-progress: true/);
+  assert.match(automatic, /REVIEW_SIZE: \$\{\{ steps\.model\.outputs\.review_size \}\}/);
+  assert.match(automatic, /name: pi-review-plan\n +path: \$\{\{ runner\.temp \}\}\/pi-review-plan\.json/);
+  assert.doesNotMatch(automatic.split("\n  summarize:\n")[1], /name: pi-review-input/);
   assert.match(automatic, /no_tools: "true"/);
   assert.match(automatic, /allowed_tools: "review_repo"/);
   assert.match(automatic, /inspect:[\s\S]*timeout-minutes: 60/);
@@ -843,8 +848,15 @@ test("mention commands, review models and effort are independent", () => {
     assert.equal(models.mentionStage({payload:{comment:{body}}}), stage);
     assert.equal(models.mentionStage({payload:{review:{body}}}), stage);
   }
-  for (const key of ["triage", "refine", "docs"]) assert.equal(models.profile(key).model, "hy4-flash");
-  for (const key of ["implementation", "analysis", "security", "data", "docs", "summary"]) assert.equal(models.profile(key).thinking, "max");
+  for (const key of ["triage", "refine"]) assert.equal(models.profile(key).model, "hy4-flash");
+  const reviewEffort = { analysis: "high", correctness: "max", security: "max", data: "max",
+    docs: "low", shard: "high", verify: "high", delta: "high", summary: "high" };
+  for (const [stage, thinking] of Object.entries(reviewEffort)) {
+    assert.equal(models.profile(stage).provider, "deepseek");
+    assert.equal(models.profile(stage).model, "deepseek-v4.1-flash");
+    assert.equal(models.profile(stage).thinking, thinking);
+  }
+  assert.equal(models.profile("implementation").thinking, "max");
   assert.throws(() => models.profile("constructor"));
   assert.throws(() => models.profile("docs", {stages:{docs:{provider:"a", model:"b", thinking:"invalid"}}}));
   for (const stage of Object.keys(report)) assert.ok(reports.promptFor(stage).includes("Review only this dimension"));
@@ -854,4 +866,464 @@ test("mention commands, review models and effort are independent", () => {
 test("UI evidence triggers only for UI paths and excludes tests", () => {
   for (const name of ["apps/desktop/src/Button.tsx", "apps/desktop/src/styles/chat.css", "packages/i18n/src/en.ts"]) assert.ok(paths.isDesktopUI(name));
   for (const name of [undefined, "apps/desktop/src/Button.test.tsx", "docs/notes.md", "scripts/start.js"]) assert.ok(!paths.isDesktopUI(name));
+});
+
+test("multi-round stateful review transitions from full baseline to verify+delta and converges", async (t) => {
+  const s = await fixture(t);
+  const sha1 = "1".repeat(40);
+  const sha2 = "2".repeat(40);
+  const sha3 = "3".repeat(40);
+  const blobA1 = "a".repeat(40);
+  const blobB1 = "b".repeat(40);
+  const blobB2 = "c".repeat(40);
+  const blobDoc1 = "d".repeat(40);
+
+  // Round 1: initial full review with one medium finding and one advisory low nit.
+  s.pr.head.sha = sha1;
+  s.runs = [
+    { ...run("ci", 10), head_sha: sha1 },
+    { ...run("pr-base", 11), head_sha: sha1 },
+  ];
+  Object.assign(s.trigger, s.runs[0]);
+  s.files = [
+    { filename: "src/auth.ts", sha: blobA1, status: "modified", changes: 10, patch: "@@ -1 +1 @@\n+checkAuth()" },
+    { filename: "src/dispatch.ts", sha: blobB1, status: "modified", changes: 12, patch: "@@ -1 +1 @@\n+dispatch()" },
+  ];
+  s.pr.changed_files = s.files.length;
+
+  assert.equal(await s.prepare(), "123");
+  assert.equal(s.outputs.mode, "full");
+  assert.equal(s.outputs.round, "1");
+  assert.deepEqual(JSON.parse(s.outputs.stages), ["correctness", "security", "data", "docs"]);
+
+  await s.execute({
+    correctness: {
+      readPath: "src/dispatch.ts",
+      text: 'Dispatch skips cancel check.\n```pi-findings\n[{"severity":"medium","path":"src/dispatch.ts","line":14,"title":"Dispatch skips cancel check"}]\n```',
+    },
+    security: { readPath: "src/auth.ts", text: "Auth checks hold.\n```pi-findings\n[]\n```" },
+    data: { readPath: "src/dispatch.ts", text: "No data risk.\n```pi-findings\n[]\n```" },
+    docs: {
+      readPath: "src/dispatch.ts",
+      text: 'Add screenshot.\n```pi-findings\n[{"severity":"low","path":"src/dispatch.ts","line":1,"title":"Attach screenshot"}]\n```',
+    },
+  });
+  await s.publish({
+    text: 'Found one dispatch issue.\n```pi-ledger-delta\n{"updates":[],"newFindings":[{"severity":"medium","path":"src/dispatch.ts","line":14,"title":"Dispatch skips cancel check","dimension":"correctness"},{"severity":"low","path":"src/dispatch.ts","line":1,"title":"Attach screenshot","dimension":"docs"}]}\n```',
+  });
+
+  const r1Comment = s.comments.at(-1).body;
+  assert.doesNotMatch(r1Comment, /pi-ledger-delta|pi-findings/);
+  assert.match(r1Comment, /Round 1 · Full review · Verified coverage 2\/2 files · Tracked findings: 1 open \/ 0 resolved/);
+  const r1Ledger = reviewState.parseLedger(r1Comment);
+  assert.equal(r1Ledger.round, 1);
+  assert.equal(r1Ledger.baselineComplete, true);
+  assert.equal(r1Ledger.files["src/auth.ts"].read, true);
+  assert.equal(r1Ledger.files["src/dispatch.ts"].read, true);
+  assert.equal(r1Ledger.findings.length, 1);
+  assert.equal(r1Ledger.findings[0].id, "F-01");
+  assert.equal(r1Ledger.findings[0].status, "open");
+
+  // Round 2: author fixes src/dispatch.ts AND rebases onto a new main (base.sha changes), while src/auth.ts blob is unchanged.
+  s.pr.head.sha = sha2;
+  s.pr.base.sha = "9".repeat(40);
+  s.runs = [
+    { ...run("ci", 20), head_sha: sha2 },
+    { ...run("pr-base", 21), head_sha: sha2 },
+  ];
+  Object.assign(s.trigger, s.runs[0]);
+  s.files = [
+    { filename: "src/auth.ts", sha: blobA1, status: "modified", changes: 10, patch: "@@ -1 +1 @@\n+checkAuth()" },
+    { filename: "src/dispatch.ts", sha: blobB2, status: "modified", changes: 15, patch: "@@ -1 +1 @@\n+if (!aborted) dispatch()" },
+  ];
+  s.pr.changed_files = s.files.length;
+
+  assert.equal(await s.prepare(), "123");
+  assert.equal(s.outputs.mode, "followup");
+  assert.equal(s.outputs.round, "2");
+  assert.deepEqual(JSON.parse(s.outputs.stages), ["verify", "delta"]);
+
+  const verifyPrompt = await readFile(join(s.temp, "pi-review-verify.txt"), "utf8");
+  const deltaPrompt = await readFile(join(s.temp, "pi-review-delta.txt"), "utf8");
+  assert.ok(verifyPrompt.includes("F-01"));
+  assert.ok(deltaPrompt.includes("src/dispatch.ts"));
+  assert.ok(!deltaPrompt.includes('"filename":"src/auth.ts"'));
+
+  // Convergence guard: even if delta emits a medium nit on unchanged already-read src/auth.ts, it cannot become an open blocker.
+  await s.execute({
+    verify: {
+      readPath: "src/dispatch.ts",
+      text: 'F-01 is fixed.\n```pi-verifications\n[{"id":"F-01","status":"resolved","path":"src/dispatch.ts","line":14,"evidence":"checked abort"}]\n```',
+    },
+    delta: {
+      readPath: "src/dispatch.ts",
+      text: 'No regressions in delta.\n```pi-findings\n[{"severity":"medium","path":"src/auth.ts","line":2,"title":"Stylistic auth nit"}]\n```',
+    },
+  });
+  await s.publish({
+    text: 'F-01 resolved; no new regressions.\n```pi-ledger-delta\n{"updates":[{"id":"F-01","status":"resolved"}],"newFindings":[{"severity":"medium","path":"src/auth.ts","line":2,"title":"Stylistic auth nit","dimension":"delta"}]}\n```',
+  });
+
+  const r2Comment = s.comments.at(-1).body;
+  assert.match(r2Comment, /Round 2 · Follow-up · Verified coverage 2\/2 files \(1 delta\) · Tracked findings: 0 open \/ 1 resolved/);
+  const r2Ledger = reviewState.parseLedger(r2Comment);
+  assert.equal(r2Ledger.findings.length, 1);
+  assert.equal(r2Ledger.findings[0].status, "resolved");
+  assert.equal(r2Ledger.findings[0].resolvedRound, 2);
+
+  // Round 3: docs-only follow-up commit runs only docs stage instead of full code review.
+  s.pr.head.sha = sha3;
+  s.runs = [
+    { ...run("ci", 30), head_sha: sha3 },
+    { ...run("pr-base", 31), head_sha: sha3 },
+    { ...run("docs-check", 32), head_sha: sha3 },
+  ];
+  Object.assign(s.trigger, s.runs[0]);
+  s.files = [
+    { filename: "src/auth.ts", sha: blobA1, status: "modified", changes: 10, patch: "@@ -1 +1 @@\n+checkAuth()" },
+    { filename: "src/dispatch.ts", sha: blobB2, status: "modified", changes: 15, patch: "@@ -1 +1 @@\n+if (!aborted) dispatch()" },
+    { filename: "docs/guide/dispatch.md", sha: blobDoc1, status: "added", changes: 8, patch: "@@ -0,0 +1 @@\n+# Dispatch" },
+  ];
+  s.pr.changed_files = s.files.length;
+
+  assert.equal(await s.prepare(), "123");
+  assert.equal(s.outputs.mode, "followup");
+  assert.equal(s.outputs.round, "3");
+  assert.deepEqual(JSON.parse(s.outputs.stages), ["docs"]);
+});
+
+test("incomplete full baseline stays in full mode on next push and failed verify never silently closes open findings", async (t) => {
+  const s = await fixture(t);
+  const sha1 = "4".repeat(40);
+  const sha2 = "5".repeat(40);
+  const sha3 = "6".repeat(40);
+  s.pr.head.sha = sha1;
+  s.runs = [{ ...run("ci", 40), head_sha: sha1 }, { ...run("pr-base", 41), head_sha: sha1 }];
+  Object.assign(s.trigger, s.runs[0]);
+  s.files = [{ filename: "src/core.ts", sha: "a".repeat(40), status: "modified", changes: 5, patch: "+ok()" }];
+  s.pr.changed_files = 1;
+
+  await s.prepare();
+  await s.execute({ correctness: { CONCLUSION: "failure" }, security: { readPath: "src/core.ts", text: "ok" } });
+  await s.publish({ text: "Partial baseline" });
+  assert.equal(reviewState.parseLedger(s.comments.at(-1).body).baselineComplete, false);
+
+  // Push #2 must still run full mode because baseline was incomplete.
+  s.pr.head.sha = sha2;
+  s.runs = [{ ...run("ci", 42), head_sha: sha2 }, { ...run("pr-base", 43), head_sha: sha2 }];
+  Object.assign(s.trigger, s.runs[0]);
+  s.files = [{ filename: "src/core.ts", sha: "b".repeat(40), status: "modified", changes: 6, patch: "+ok2()" }];
+  await s.prepare();
+  assert.equal(s.outputs.mode, "full");
+  await s.execute({
+    correctness: {
+      readPath: "src/core.ts",
+      text: 'Bug.\n```pi-findings\n[{"severity":"high","path":"src/core.ts","line":3,"title":"Null deref"}]\n```',
+    },
+  });
+  await s.publish({
+    text: 'High bug.\n```pi-ledger-delta\n{"updates":[],"newFindings":[{"severity":"high","path":"src/core.ts","line":3,"title":"Null deref","dimension":"correctness"}]}\n```',
+  });
+  assert.equal(reviewState.parseLedger(s.comments.at(-1).body).baselineComplete, true);
+
+  // Push #3: verify stage fails; summary falsely attempts to resolve F-01 -> must keep F-01 open!
+  s.pr.head.sha = sha3;
+  s.runs = [{ ...run("ci", 44), head_sha: sha3 }, { ...run("pr-base", 45), head_sha: sha3 }];
+  Object.assign(s.trigger, s.runs[0]);
+  s.files = [{ filename: "src/core.ts", sha: "c".repeat(40), status: "modified", changes: 7, patch: "+ok3()" }];
+  await s.prepare();
+  assert.equal(s.outputs.mode, "followup");
+  assert.deepEqual(JSON.parse(s.outputs.stages), ["verify", "delta"]);
+  await s.execute({
+    verify: { CONCLUSION: "failure" },
+    delta: { readPath: "src/core.ts", text: "Delta clean.\n```pi-findings\n[]\n```" },
+  });
+  await s.publish({
+    text: 'Attempting premature close.\n```pi-ledger-delta\n{"updates":[{"id":"F-01","status":"resolved"}],"newFindings":[]}\n```',
+  });
+  const ledger3 = reviewState.parseLedger(s.comments.at(-1).body);
+  assert.equal(ledger3.findings[0].status, "open");
+});
+
+test("large PRs shard across subsystem domains with safe artifact names, scoped prompts, and credential isolation", async (t) => {
+  const s = await fixture(t);
+  s.files = [
+    ...Array.from({ length: 12 }, (_, i) => ({ filename: `crates/host-core/src/m${i}.rs`, sha: `${i}`.padStart(40, "1"), status: "modified", changes: 20, patch: `+fn f${i}() {}` })),
+    ...Array.from({ length: 12 }, (_, i) => ({ filename: `packages/agent-runtime/src/r${i}.ts`, sha: `${i}`.padStart(40, "2"), status: "modified", changes: 20, patch: `+export const r${i} = 1;` })),
+    ...Array.from({ length: 12 }, (_, i) => ({ filename: `apps/desktop/electron/main/e${i}.ts`, sha: `${i}`.padStart(40, "3"), status: "modified", changes: 20, patch: `+export const e${i} = 1;` })),
+    ...Array.from({ length: 12 }, (_, i) => ({ filename: `apps/desktop/src/ui/u${i}.tsx`, sha: `${i}`.padStart(40, "4"), status: "modified", changes: 20, patch: `+export const U${i} = () => null;` })),
+    { filename: "packages/agent-runtime/.env.local", sha: "e".repeat(40), status: "added", changes: 1, patch: "+SECRET_TOKEN=leaked" },
+    { filename: "docs/guide/ptc.md", sha: "f".repeat(40), status: "added", changes: 10, patch: "+# PTC Guide" },
+  ];
+  s.pr.changed_files = s.files.length;
+  s.runs.push(run("docs-check", 5));
+
+  assert.equal(await s.prepare(), "123");
+  assert.equal(s.outputs.mode, "full");
+  const stages = JSON.parse(s.outputs.stages);
+  assert.ok(stages.length >= 4 && stages.length <= 7, `unexpected shards: ${stages.join(",")}`);
+  assert.ok(stages.includes("docs"));
+  for (const stage of stages) {
+    assert.match(stage, /^[a-z0-9-]+$/);
+    const scopedPrompt = await readFile(join(s.temp, `pi-review-${stage}.txt`), "utf8");
+    assert.doesNotMatch(scopedPrompt, /SECRET_TOKEN=leaked/);
+  }
+  const hostPrompt = await readFile(join(s.temp, "pi-review-shard-host-core.txt"), "utf8");
+  assert.ok(hostPrompt.includes("crates/host-core/src/m0.rs"));
+  assert.ok(hostPrompt.includes("docs/spec/03-runtime/04-data-storage.md"));
+  assert.ok(!hostPrompt.includes("apps/desktop/src/ui/u0.tsx"));
+
+  const summary = await s.execute();
+  assert.match(summary, /Markdown/);
+  await s.publish({ text: "Sharded full review completed." });
+  assert.match(s.comments.at(-1).body, /Sharded full/);
+});
+
+test("untrusted ledger spoofing and non-maintainer directives are rejected while maintainer directives work", async (t) => {
+  const s = await fixture(t);
+  const sha1 = "7".repeat(40);
+  const sha2 = "8".repeat(40);
+  const fakeLedger = reviewState.serializeLedger({
+    v: 1, round: 9, mode: "full", reviewedSha: sha1, baseSha: s.pr.base.sha,
+    baselineComplete: true, nextFindingId: 2, files: { "save.ts": { blob: "aaaaaaaaaaaa", read: true } }, findings: [],
+  });
+  // Non-bot spoofing attempt must be completely ignored.
+  s.comments.push({ id: 1, user: { id: 999, type: "User", login: "attacker" }, body: fakeLedger });
+  assert.equal(reviewState.loadLatestLedger(s.comments), null);
+
+  // Corrupted or prototype-polluting payload returns null safely.
+  assert.equal(reviewState.parseLedger("<!-- pi-review-ledger:v1 z:not_valid_deflate -->"), null);
+
+  // Real bot ledger with one open finding F-01.
+  const realLedger = reviewState.serializeLedger({
+    v: 1, round: 1, mode: "full", reviewedSha: sha1, baseSha: s.pr.base.sha,
+    baselineComplete: true, nextFindingId: 2,
+    files: { "save.ts": { blob: reviewState.fileFingerprint(s.files[0]), read: true } },
+    findings: [{ id: "F-01", severity: "medium", status: "open", path: "save.ts", line: 1, title: "Old issue", dimension: "correctness", introducedRound: 1 }],
+  });
+  s.comments.push({ id: 2, user: { id: 41898282, type: "Bot", login: "github-actions[bot]" }, body: realLedger });
+  s.comments.push({ id: 3, user: { id: 100, type: "User", login: "external" }, body: "@pi dismiss F-01\n@pi full-review" });
+
+  const perms = { external: "read", maintainer: "write" };
+  const fakeApi = {
+    context: { repo: { owner: "org", repo: "app" } },
+    github: { rest: { repos: { getCollaboratorPermissionLevel: async ({ username }) => ({ data: { permission: perms[username] ?? "none" } }) } } },
+  };
+  const denied = await reviewState.resolveDirectives(fakeApi, s.comments, 1);
+  assert.equal(denied.forceFull, false);
+  assert.equal(denied.dismissed.size, 0);
+
+  s.comments.push({ id: 4, user: { id: 101, type: "User", login: "maintainer" }, body: "@pi dismiss F-01 accepted tradeoff\n@pi full-review" });
+  const allowed = await reviewState.resolveDirectives(fakeApi, s.comments, 1);
+  assert.equal(allowed.forceFull, true);
+  assert.equal(allowed.dismissed.get("F-01"), "accepted tradeoff");
+
+  // Confirm malformed raw tool-call trace output is rejected cleanly instead of passing as a completed stage.
+  const s2 = await fixture(t);
+  s2.pr.head.sha = sha2;
+  s2.runs = [{ ...run("ci", 50), head_sha: sha2 }, { ...run("pr-base", 51), head_sha: sha2 }];
+  Object.assign(s2.trigger, s2.runs[0]);
+  await s2.prepare();
+  await s2.execute({ correctness: { text: '{"operation":"read","path":"save.ts"}' } });
+  await s2.publish({ text: "Partial review." });
+  assert.ok(s2.failure);
+  assert.match(s2.comments.at(-1).body, /Incomplete stages.*correctness.*malformed/i);
+  assert.ok(reviewShards.SHARD_CODE_THRESHOLD === 30);
+});
+
+test("audit regressions: per-stage budget wiring, max-size ledger round-trip, failed delta retention, verify authority and convergence edge cases", async (t) => {
+  // 1. High #1: prepareStage emits review_size and register(pi) honors stageSizes from pi-review-plan.json over global REVIEW_SIZE.
+  const { default: registerRepo } = await import("./pi-review-repository.mjs");
+  const repoRoot = await mkdtemp(join(tmpdir(), "pi-stage-size-"));
+  t.after(() => rm(repoRoot, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
+  git("init", "-q");
+  await writeFile(join(repoRoot, "a.ts"), "export const a = 1;\n");
+  git("add", "--", "a.ts");
+  git("-c", "user.name=T", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  const baseCommit = git("rev-parse", "HEAD");
+  await writeFile(join(repoRoot, "a.ts"), "export const a = 2;\n");
+  git("add", "--", "a.ts");
+  git("-c", "user.name=T", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "head");
+  const headCommit = git("rev-parse", "HEAD");
+  await writeFile(join(repoRoot, "pi-review-plan.json"), JSON.stringify({ stageSizes: { delta: "small" } }));
+  const prevEnv = { REVIEW_BASE: process.env.REVIEW_BASE, REVIEW_HEAD: process.env.REVIEW_HEAD, STAGE: process.env.STAGE, REVIEW_SIZE: process.env.REVIEW_SIZE, RUNNER_TEMP: process.env.RUNNER_TEMP };
+  const prevCwd = process.cwd();
+  const handlers = {};
+  const retired = [];
+  try {
+    process.chdir(repoRoot);
+    Object.assign(process.env, { REVIEW_BASE: baseCommit, REVIEW_HEAD: headCommit, STAGE: "delta", REVIEW_SIZE: "large", RUNNER_TEMP: repoRoot });
+    registerRepo({ on(name, fn) { handlers[name] = fn; }, setActiveTools(tools) { retired.push(tools); }, registerTool() {} });
+  } finally {
+    process.chdir(prevCwd);
+    for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  const ev = { outcome: "completed", entries: [], message: { role: "assistant" }, toolResults: [{}] };
+  for (let i = 1; i < 16; i++) await handlers.turn_end(ev);
+  assert.deepEqual(retired, []);
+  const closed = await handlers.turn_end(ev);
+  assert.deepEqual(retired, [[]]);
+  assert.match(closed.entries.at(-1).content, /final Markdown/i);
+
+  // 2. High #4: 600 realistic long paths + 40 findings must serialize and parseLedger cleanly.
+  const maxFiles = Object.create(null);
+  for (let i = 0; i < 600; i++) {
+    maxFiles[`apps/desktop/src/features/workspace/components/PanelComponent${i}.tsx`] = { blob: `${i}`.padStart(12, "a"), read: i % 2 === 0 };
+  }
+  const maxFindings = Array.from({ length: 40 }, (_, i) => ({
+    id: `F-${String(i + 1).padStart(2, "0")}`,
+    severity: i < 5 ? "high" : "medium",
+    status: i < 20 ? "resolved" : "open",
+    path: `apps/desktop/src/features/workspace/components/PanelComponent${i}.tsx`,
+    line: i + 10,
+    title: `Detailed finding description number ${i + 1} with realistic prose length`,
+    dimension: "shard-renderer-1",
+    introducedRound: 1,
+    ...(i < 20 ? { resolvedRound: 2 } : {}),
+  }));
+  const maxSerialized = reviewState.serializeLedger({
+    v: 1, round: 5, mode: "followup", reviewedSha: "1".repeat(40), baseSha: "2".repeat(40),
+    baselineComplete: true, nextFindingId: 41, files: maxFiles, findings: maxFindings,
+  });
+  const maxParsed = reviewState.parseLedger(maxSerialized);
+  assert.ok(maxParsed, "600-file + 40-finding ledger must round-trip cleanly");
+  assert.equal(Object.keys(maxParsed.files).length, 600);
+  assert.equal(maxParsed.findings.length, 40);
+
+  // 3. Medium #5 + #6 + #7 + #10: failed delta preserves old blob, verify authority beats summary, path:line parsing & pathless guard, resolved eviction + high priority.
+  const priorLedger = {
+    v: 1, round: 1, mode: "full", reviewedSha: "1".repeat(40), baseSha: "2".repeat(40),
+    baselineComplete: true, nextFindingId: 41,
+    files: {
+      "src/old.ts": { blob: "aaaaaaaaaaaa", read: true },
+      "src/changed.ts": { blob: "bbbbbbbbbbbb", read: true },
+    },
+    findings: [
+      { id: "F-01", severity: "medium", status: "open", path: "src/changed.ts", line: 10, title: "Open bug", dimension: "correctness", introducedRound: 1 },
+      ...Array.from({ length: 39 }, (_, i) => ({
+        id: `F-${String(i + 2).padStart(2, "0")}`, severity: "medium", status: "resolved",
+        path: "src/old.ts", line: 1, title: `Closed ${i}`, dimension: "correctness", introducedRound: 1, resolvedRound: 1,
+      })),
+    ],
+  };
+  const reconciled = reviewState.reconcileLedger({
+    priorLedger,
+    plan: {
+      round: 2, mode: "followup", headSha: "3".repeat(40), baseSha: "2".repeat(40),
+      stages: ["verify", "delta"],
+      deltaPaths: ["src/changed.ts"],
+      currentFingerprints: { "src/old.ts": "aaaaaaaaaaaa", "src/changed.ts": "cccccccccccc" },
+    },
+    stageItems: [
+      { stage: "verify", completed: true, readPaths: ["src/old.ts"], text: 'Still open.\n```pi-verifications\n[{"id":"F-01","status":"still_open"}]\n```' },
+      { stage: "delta", completed: false, readPaths: [], text: null },
+    ],
+    // Summary falsely tries to resolve F-01, emits path:line nit on unchanged file, pathless medium nit, and one real high bug!
+    summaryText: 'Summary.\n```pi-ledger-delta\n{"updates":[{"id":"F-01","status":"resolved"}],"newFindings":[{"severity":"medium","path":"src/old.ts:42","title":"Nit with line suffix"},{"severity":"medium","path":"","title":"Pathless medium nit"},{"severity":"high","path":"src/old.ts:9","title":"Critical auth bypass"}]}\n```',
+    dismissed: new Map(),
+    failedStages: ["delta"],
+  });
+  // Failed delta MUST keep old blob so next push re-runs delta on src/changed.ts.
+  assert.equal(reconciled.files["src/changed.ts"].blob, "bbbbbbbbbbbb");
+  // Verify's still_open MUST beat tool-free summary's resolved attempt.
+  assert.equal(reconciled.findings.find((f) => f.id === "F-01").status, "open");
+  // Explicit empty pi-verifications ([]) is also authoritative and blocks summary from resolving open findings.
+  const emptyVerify = reviewState.reconcileLedger({
+    priorLedger,
+    plan: {
+      round: 2, mode: "followup", headSha: "3".repeat(40), baseSha: "2".repeat(40),
+      stages: ["verify"], deltaPaths: [],
+      currentFingerprints: { "src/old.ts": "aaaaaaaaaaaa", "src/changed.ts": "bbbbbbbbbbbb" },
+    },
+    stageItems: [{ stage: "verify", completed: true, readPaths: ["src/changed.ts"], text: "No resolutions.\n```pi-verifications\n[]\n```" }],
+    summaryText: 'Trying to resolve.\n```pi-ledger-delta\n{"updates":[{"id":"F-01","status":"resolved"}],"newFindings":[]}\n```',
+    dismissed: new Map(),
+    failedStages: [],
+  });
+  assert.equal(emptyVerify.findings.find((f) => f.id === "F-01").status, "open");
+  // Unchanged-file path:line medium nit and pathless medium nit MUST be suppressed; high bug MUST evict a resolved finding and be recorded with parsed path & line!
+  const highBug = reconciled.findings.find((f) => f.title === "Critical auth bypass");
+  assert.ok(highBug, "high finding must evict a resolved finding when at capacity");
+  assert.equal(highBug.path, "src/old.ts");
+  assert.equal(highBug.line, 9);
+  assert.ok(!reconciled.findings.some((f) => f.title.includes("Nit") || f.title.includes("Pathless")));
+
+  // 4. Medium #9 & #11 + Low #3 & #5: large follow-up delta shards, deletion-only schedules delta, docs/*.mjs stays code, quoted directives ignored, control-only output rejected.
+  const largeDelta = Array.from({ length: 35 }, (_, i) => ({ filename: `crates/host-core/src/f${i}.rs`, changes: 10 }));
+  const largeFollowup = reviewShards.planStages({ mode: "followup", files: largeDelta, delta: { deltaFiles: largeDelta, removedFiles: [], unreviewedFiles: [] }, openFindings: [], baseChanged: false });
+  assert.equal(largeFollowup.sharded, true);
+  assert.ok(largeFollowup.stages.every((st) => st.startsWith("shard-")));
+
+  const deletionOnly = reviewShards.planStages({
+    mode: "followup",
+    files: [{ filename: "src/a.ts", changes: 1 }],
+    delta: { deltaFiles: [], removedFiles: ["src/deleted-guard.ts"], unreviewedFiles: [] },
+    openFindings: [{ id: "F-01", path: "src/a.ts" }],
+    baseChanged: false,
+  });
+  assert.deepEqual(deletionOnly.stages, ["verify", "delta"]);
+  assert.equal(reviewShards.isDocPath("docs/scripts/check-docs.mjs"), false);
+  assert.equal(reviewShards.isDocPath("docs/adr/README.md"), true);
+
+  // Quoted directive in reply or code block must be ignored.
+  const quoted = reviewState.findDirectiveCandidates([
+    { user: { type: "User", login: "maintainer" }, body: "> @pi full-review\n```md\n@pi dismiss F-01\n```" },
+  ], -1);
+  assert.deepEqual(quoted, []);
+
+  // Control-only output must be rejected as empty; mid-prose mention of ```pi-findings must not truncate visible prose.
+  const controlOnlyFile = join(repoRoot, "ctrl.json");
+  await writeFile(controlOnlyFile, JSON.stringify([
+    { type: "message_end", message: { role: "toolResult", toolName: "review_repo", isError: false, details: { operation: "read", path: "a.ts" } } },
+    { type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "```pi-findings\n[]\n```" }] } },
+  ]));
+  const ctrlRes = await reports.result("correctness", { CONCLUSION: "success", EXECUTION_FILE: controlOnlyFile, USAGE: usage });
+  assert.equal(ctrlRes.completed, false);
+  assert.equal(ctrlRes.reason, "empty");
+  const proseMention = "The script strips inline ```pi-findings tags safely.\n\nKeep this second paragraph.";
+  assert.equal(reviewState.stripControlBlocks(proseMention), proseMention);
+});
+
+test("PR #3009 stress regressions: weight-aware shard merging isolates heavy E2E scripts and prioritizes production patches", async (t) => {
+  // 1. Heavy 12,000-line scripts shard must NOT merge into a heavy electron shard when lighter domains exist; "other" yields its ID to concrete domains.
+  const files = [
+    ...Array.from({ length: 30 }, (_, i) => ({ filename: `crates/host-core/src/h${i}.rs`, changes: 90 })),
+    ...Array.from({ length: 30 }, (_, i) => ({ filename: `apps/desktop/electron/main/e${i}.ts`, changes: 120 })),
+    ...Array.from({ length: 35 }, (_, i) => ({ filename: `apps/desktop/src/features/a/r${i}.tsx`, changes: 80 })),
+    ...Array.from({ length: 34 }, (_, i) => ({ filename: `apps/desktop/src/features/b/r${i}.tsx`, changes: 70 })),
+    ...Array.from({ length: 25 }, (_, i) => ({ filename: `packages/shared/src/c${i}.ts`, changes: 70 })),
+    ...Array.from({ length: 10 }, (_, i) => ({ filename: `packages/agent-runtime/src/a${i}.ts`, changes: 100 })),
+    ...Array.from({ length: 12 }, (_, i) => ({ filename: `examples/plugins/p${i}/index.js`, changes: 60 })),
+    ...Array.from({ length: 11 }, (_, i) => ({ filename: `scripts/e2e-suite-${i}.mjs`, changes: 1100 })),
+  ];
+  const shards = reviewShards.buildCodeShards(files);
+  assert.equal(shards.length, 6);
+  const scriptsShard = shards.find((s) => s.id === "shard-scripts");
+  assert.ok(scriptsShard, "heavy E2E scripts shard should stay isolated");
+  assert.equal(scriptsShard.files.length, 11);
+  assert.ok(!shards.some((s) => s.id === "shard-other"), "concrete domain ID must win over generic other on merge");
+
+  // 2. Production source patches must pack into the 81 KB prompt ahead of large test/locale/e2e files.
+  const s = await fixture(t);
+  s.files = [
+    ...Array.from({ length: 40 }, (_, i) => ({
+      filename: `apps/desktop/test/huge-${i}.test.mjs`,
+      sha: `${i}`.padStart(40, "a"),
+      status: "added",
+      changes: 50,
+      patch: "+" + "x".repeat(2500),
+    })),
+    {
+      filename: "apps/desktop/electron/main/security-gate.ts",
+      sha: "f".repeat(40),
+      status: "modified",
+      changes: 1,
+      patch: "+enforceAuthBoundary()",
+    },
+  ];
+  s.pr.changed_files = s.files.length;
+  await s.prepare();
+  const prompt = await s.prompt();
+  assert.ok(prompt.includes("+enforceAuthBoundary()"), "production patch must not be crowded out by earlier test files");
 });

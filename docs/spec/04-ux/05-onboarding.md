@@ -84,13 +84,13 @@ baseline, and a locale without its own copy falls back to it.
   profiles or change settings. The first action opens PR #2949; the others
   open Behavior, Chat, About and System settings respectively.
 - The 0.25.0-beta.3 preference cards carry the shipped controls: Show
-  thinking and Fold finished thinking on the reasoning card, and the Recent sessions
-  page size on the sidebar card. They start at the
+  thinking and Fold finished thinking on the reasoning card. They start at the
   current values, write the real setting when clicked (optimistically, rolled
   back if the save fails), and replay the slice — the preview and the app never
-  disagree. A slice that needs the room keeps one card height and trades
-  description height for a taller stage; the Recent sessions list scrolls past
-  ten rows, like the sidebar it copies.
+  disagree. The sidebar card carries a drag handle that resizes its own Recent
+  sessions list in memory, like the sidebar it copies; it writes no setting. A
+  slice that needs the room keeps one card height and trades description height
+  for a taller stage.
 - Destinations: Settings (a dialog above this one — the cards are unmounted
   while it is open and come back on the same card), a built-in page, a plugin
   page (navigating retires the cards), and `https://` links only for the system

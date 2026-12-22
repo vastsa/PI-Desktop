@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { register } from "node:module";
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -52,18 +52,24 @@ function run(overrides = {}) {
   };
 }
 
-function fixture({ open = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition } = {}) {
+function fixture({ open = null, goal = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition, ptcSnapshot } = {}) {
   const calls = [];
   const continuations = [];
   const aborts = [];
   const notices = [];
+  let currentGoal = goal;
   const host = {
     async call(method, params) {
       calls.push({ method, params });
-      if (method === "modes.get") return { run: open };
+      if (method === "modes.get") return { run: open, ...(params.includePtcSnapshot && ptcSnapshot ? { ptcSnapshot } : {}) };
+      if (method === "goals.get") return { goal: currentGoal };
+      if (method === "goals.setStatus") {
+        currentGoal = currentGoal ? { ...currentGoal, status: params.status, revision: (currentGoal.revision ?? 1) + 1 } : null;
+        return { goal: currentGoal, continue: false };
+      }
 
       if (method === "modes.start" || method === "modes.claimTurn") {
-        const answer = claim ?? { claimed: true, run: run({ activeTurnId: params.turnId }), enteredStage: method === "modes.start", definition: staged };
+        const answer = claim ?? { claimed: true, run: run({ activeTurnId: params.turnId }), enteredStage: method === "modes.start", definition: { ...staged, returnTo: featureReturnTo } };
         return answer.run?.modeId === "goal" ? { ...answer, goalAcceptance: "Tests pass", goalAcceptanceRevision: 2 } : answer;
       }
       if (method === "modes.startGoal") return { claimed: true, run: run({ modeId: "goal", activeTurnId: params.turnId }), enteredStage: true, definition: params.modeSnapshot };
@@ -181,6 +187,30 @@ test("an open run keeps its snapshot when its catalog definition is removed or m
   }
 });
 
+test("a saved ptc session uses its original policy and claims any existing stage before a user turn", async () => {
+  const input = { sessionId: "s1", turnId: "t2", sessionMode: "ptc", content: "more", origin: "user" };
+  const snapshot = { ...staged, id: "ptc" };
+  const open = run({ modeId: "ptc" });
+  const claim = { claimed: true, run: open, enteredStage: false, definition: snapshot };
+  const resumed = fixture({ open, claim, ptcSnapshot: snapshot });
+  const prepared = await resumed.coordinator.prepareTurn(input);
+  assert.equal(prepared?.modeTurn?.runId, open.id);
+  assert.deepEqual(prepared.definition, { ...snapshot, legacyPtc: true });
+  const simple = { ...snapshot, permission: "contract", stages: [] };
+  const saved = fixture({ ptcSnapshot: simple });
+  assert.deepEqual(await saved.coordinator.prepareTurn(input), { definition: { ...simple, legacyPtc: true } });
+  const starting = fixture({ ptcSnapshot: snapshot, claim });
+  assert.equal((await starting.coordinator.prepareTurn(input)).definition.legacyPtc, true);
+  assert.equal(starting.calls[1].method, "modes.start");
+  const invalid = fixture({ ptcSnapshot: { ...simple, id: "agent" } });
+  await assert.rejects(invalid.coordinator.prepareTurn(input), { errorCode: "MODE_SNAPSHOT_INVALID" });
+  const fresh = fixture();
+  assert.equal(await fresh.coordinator.prepareTurn(input), undefined);
+  assert.equal(fresh.coordinator.claimedTurns().size, 0);
+  const refused = fixture({ open, ptcSnapshot: snapshot, claim: { claimed: false, run: open } });
+  await assert.rejects(refused.coordinator.prepareTurn(input), { errorCode: "MODE_CLAIM_REJECTED" });
+});
+
 test("a rejected claim runs a user turn plainly but refuses a continuation", async () => {
   const rejected = { claimed: false, run: null, enteredStage: false };
   const { coordinator } = fixture({ open: run({ activeTurnId: "other" }), claim: rejected });
@@ -293,92 +323,27 @@ test("continuation authority survives only on the registered object", () => {
   assert.equal(modeContinuationOrigin(JSON.parse(JSON.stringify(request))), undefined);
 });
 
-test("a saved Agent prompt override reaches sidecar validation and restore removes it", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-agent-prompt-override-"));
+test("~/.pi/modes/ custom files and builtin prompt overrides are retired (D4)", async () => {
+  const dir = await mkdtemp(join(await realpath(tmpdir()), "pi-modes-retired-"));
   try {
+    await mkdir(join(dir, "agent"), { recursive: true });
+    await writeFile(join(dir, "agent", "mode.md"), "---\nname: agent\n---\nInjected override.\n");
+    await mkdir(join(dir, "review"), { recursive: true });
+    await writeFile(join(dir, "review", "mode.md"), "---\nname: review\npermission: contract\n---\nReview.\n");
+
     const catalog = createModeCatalogService({ dir });
-    const original = await catalog.read("agent");
-    const promptLine = "Please keep answers concise.";
-    const edited = `${original.source}\n${promptLine}\n`;
-    assert.equal((await catalog.validate("agent", edited)).ok, true);
-    await catalog.write("agent", edited);
-
-    const coordinator = createModeRunCoordinator({
-      catalog, getHost: () => null, startContinuation: async () => {}, abortTurn: async () => {},
-      notifyTurn: async () => {}, logger: { app() {} }, isQuitting: () => false,
-    });
-    const selected = await coordinator.definitionForPrompt("agent");
-    assert.equal(selected.source, "user");
-    assert.ok(selected.prompt.includes(promptLine));
-    const sidecarDefinition = toSidecarModeDefinition(selected);
-    const launch = parseModeLaunchParams({ mode: "agent", modeDefinition: sidecarDefinition });
-    assert.equal(launch.modeDefinition.prompt, selected.prompt);
-
-    await catalog.remove("agent");
-    assert.equal(await coordinator.definitionForPrompt("agent"), undefined);
-    assert.equal(parseModeLaunchParams({ mode: "agent" }).modeDefinition, undefined);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("the catalog reads, validates, writes and deletes user modes in its own directory", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-modes-"));
-  try {
-    const changes = [];
-    const catalog = createModeCatalogService({ dir, onChanged: (next) => changes.push(next) });
     const initial = await catalog.catalog();
-    assert.deepEqual(initial.modes.slice(0, 3).map((mode) => mode.id), ["agent", "plan", "goal"]);
-    assert.equal(initial.directory, dir);
+    assert.deepEqual(initial.modes.map((mode) => mode.id), ["agent", "ptc", "plan", "goal"]);
+    assert.equal((await catalog.definition("agent")).source, "builtin");
+    assert.equal(await catalog.definition("review"), undefined);
 
-    const source = "---\nname: review\nlabel: Review\npermission: contract\n---\nReview only.\n";
-    assert.equal((await catalog.validate("review", source)).ok, true);
-    const invalid = await catalog.validate("review", "---\nname: review\ntools: [Read]\n---\n");
-    assert.equal(invalid.ok, false);
-    // A builtin's folder only accepts that builtin, in its own shape.
-    await assert.rejects(catalog.write("plan", source), { errorCode: "MODE_DEFINITION_INVALID" });
-    await assert.rejects(catalog.write("review", "---\nname: review\npermission: auto\n---\n"), { errorCode: "MODE_DEFINITION_INVALID" });
-
-    const written = await catalog.write("review", source);
-    assert.ok(written.modes.some((mode) => mode.id === "review" && mode.available));
-    assert.equal(await readFile(join(dir, "review", "mode.md"), "utf8"), source);
-    assert.equal((await catalog.read("review")).source, source);
-    assert.equal((await catalog.read("plan")).builtin, true);
-    assert.equal((await catalog.snapshotFor("review")).permission, "contract");
-    assert.equal(await catalog.snapshotFor("plan"), undefined);
-    await assert.rejects(catalog.snapshotFor("missing"), { errorCode: "MODE_NOT_FOUND" });
-
-    // Editing a builtin writes its override; deleting it restores the shipped one.
-    const shippedGoal = (await catalog.read("goal")).source;
-    const goal = shippedGoal.replace("maxTurns: 20", "maxTurns: 50");
-    assert.equal((await catalog.validate("goal", goal)).ok, true);
-    const customized = await catalog.write("goal", goal);
-    assert.equal(await readFile(join(dir, "goal", "mode.md"), "utf8"), goal);
-    assert.ok(customized.modes.some((mode) => mode.id === "goal" && mode.source === "builtin" && mode.customized));
-    assert.deepEqual(await catalog.read("goal"), { id: "goal", source: goal, filePath: join(dir, "goal", "mode.md"), builtin: true });
-    assert.equal((await catalog.snapshotFor("goal")).budget.maxTurns, 50);
-    await catalog.remove("goal");
-    assert.deepEqual(await catalog.read("goal"), { id: "goal", source: shippedGoal, builtin: true });
-    assert.equal((await catalog.definition("goal")).source, "builtin");
-    await assert.rejects(catalog.remove("goal"), { errorCode: "MODE_NOT_FOUND" });
-
-    // A broken override is reported and the shipped builtin keeps running.
-    await mkdir(join(dir, "goal"), { recursive: true });
-    await writeFile(join(dir, "goal", "mode.md"), "---\nname: goal\n---\nmine\n");
-    const refreshed = await catalog.refresh();
-    assert.ok(refreshed.modes.some((mode) => mode.id === "goal" && mode.customized && mode.available));
-    assert.ok(refreshed.diagnostics.some((item) => item.modeId === "goal" && item.errors.length > 0));
-    assert.equal((await catalog.definition("goal")).source, "builtin");
-
-    // Outside its own folder a builtin id is still reserved.
-    await mkdir(join(dir, "shadow"), { recursive: true });
-    await writeFile(join(dir, "shadow", "mode.md"), "---\nname: plan\n---\nmine\n");
-    assert.ok((await catalog.refresh()).modes.some((mode) => mode.id === "plan" && mode.reserved));
-    assert.equal(await catalog.snapshotFor("plan"), undefined);
-
-    const removed = await catalog.remove("review");
-    assert.ok(!removed.modes.some((mode) => mode.id === "review"));
-    assert.ok(changes.length >= 3);
+    await assert.rejects(catalog.write("agent", "test"), { errorCode: "MODES_RETIRED" });
+    await assert.rejects(
+      catalog.writeBundle("review", { source: "name: review\n", prompt: "x", agents: {} }),
+      { errorCode: "MODES_RETIRED" },
+    );
+    await assert.rejects(catalog.copy("agent", "agent-copy"), { errorCode: "MODES_RETIRED" });
+    await assert.rejects(catalog.remove("agent"), { errorCode: "MODES_RETIRED" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -409,6 +374,17 @@ test("an open run or a settled session asks the Host nothing more (#2204)", asyn
   assert.equal(settled.calls.length, 1);
 });
 
+test("remove uses the claimed return target even when the source file now points at builtin PTC", async () => {
+  const { coordinator, notices } = fixture({
+    open: run(), featureReturnTo: "ptc",
+    claim: { claimed: true, run: run({ activeTurnId: "t1" }), definition: { ...staged, returnTo: "plan" } },
+    settle: { run: run({ state: "stopped", revision: 4, finishedAt: "t" }), continue: false },
+  });
+  await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });
+  await coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "remove" });
+  assert.deepEqual(notices, [{ sessionId: "s1", turnId: "t1", runId: "run1", action: "release", mode: "plan" }]);
+});
+
 test("remove releases the turn to agent when the return mode was deleted (#2204)", async () => {
   const { coordinator, notices } = fixture({
     settle: { run: run({ state: "stopped", revision: 4, finishedAt: "t" }), continue: false },
@@ -437,78 +413,18 @@ test("remove releases the active turn to a YAML return mode without discarding t
   assert.deepEqual(calls.at(-1).params.modeSnapshot, reviewDefinition);
 });
 
-test("a user mode whose name differs from its directory is read, saved and deleted in place (#2202)", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-modes-"));
+test("the catalog channel returns only builtins even when user files exist in ~/.pi/modes/", async () => {
+  const dir = await mkdtemp(join(await realpath(tmpdir()), "pi-modes-"));
   try {
-    const source = "---\nname: review\nlabel: Review\npermission: contract\n---\nReview only.\n";
-    await mkdir(join(dir, "my-review", "templates"), { recursive: true });
-    await writeFile(join(dir, "my-review", "mode.md"), source);
-    await writeFile(join(dir, "my-review", "templates", "notes.md"), "notes\n");
     const catalog = createModeCatalogService({ dir });
-
-    const read = await catalog.read("review");
-    assert.equal(read.source, source);
-    assert.equal(read.filePath, join(dir, "my-review", "mode.md"));
-
-    const edited = source.replace("Review only.", "Review twice.");
-    assert.equal((await catalog.validate("review", edited)).ok, true);
-    const written = await catalog.write("review", edited);
-    assert.equal(await readFile(join(dir, "my-review", "mode.md"), "utf8"), edited);
-    assert.equal(await readdir(dir).then((names) => names.join(",")), "my-review");
-    assert.deepEqual(
-      written.modes.filter((mode) => mode.id === "review").map((mode) => mode.available),
-      [true],
-    );
-
-    const removed = await catalog.remove("review");
-    assert.ok(!removed.modes.some((mode) => mode.id === "review"));
-    assert.deepEqual(await readdir(join(dir, "my-review")), ["templates"]);
-    assert.equal(await readFile(join(dir, "my-review", "templates", "notes.md"), "utf8"), "notes\n");
-    await assert.rejects(catalog.remove("review"), { errorCode: "MODE_NOT_FOUND" });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("a new mode id never overwrites another mode that lives in that directory (#2202)", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-modes-"));
-  try {
-    const other = "---\nname: other\npermission: contract\n---\nOther.\n";
-    await mkdir(join(dir, "review"), { recursive: true });
-    await writeFile(join(dir, "review", "mode.md"), other);
-    const catalog = createModeCatalogService({ dir });
-
-    const source = "---\nname: review\npermission: contract\n---\nReview.\n";
-    assert.equal((await catalog.validate("review", source)).ok, false);
-    await assert.rejects(catalog.write("review", source), { errorCode: "MODE_DEFINITION_INVALID" });
-    assert.equal(await readFile(join(dir, "review", "mode.md"), "utf8"), other);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("the catalog channel rescans the directory and announces the change (#2203)", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-modes-"));
-  try {
-    const changes = [];
-    const catalog = createModeCatalogService({ dir, onChanged: (next) => changes.push(next) });
     const handlers = new Map();
     registerModesIpc({ registrar: { handle: (channel, fn) => handlers.set(channel, fn) }, catalog, runs: {} });
     const readCatalog = () => handlers.get(IPC.invoke.modesCatalog)();
-    const write = async (name, label) => {
-      await mkdir(join(dir, name), { recursive: true });
-      await writeFile(join(dir, name, "mode.md"), `---\nname: ${name}\nlabel: ${label}\npermission: contract\n---\nx\n`);
-    };
-    await write("review", "First");
-    assert.equal((await readCatalog()).modes.find((mode) => mode.id === "review")?.label, "First");
-
-    await write("review", "Second");
-    await write("debug", "Debug");
-    const rescanned = await readCatalog();
-    assert.equal(rescanned.modes.find((mode) => mode.id === "review")?.label, "Second");
-    assert.ok(rescanned.modes.some((mode) => mode.id === "debug"));
-    assert.equal((await catalog.definition("debug"))?.label, "Debug");
-    assert.equal(changes.at(-1), rescanned);
+    await mkdir(join(dir, "review"), { recursive: true });
+    await writeFile(join(dir, "review", "mode.md"), "---\nname: review\nlabel: First\npermission: contract\n---\nx\n");
+    const result = await readCatalog();
+    assert.equal(result.modes.find((mode) => mode.id === "review"), undefined);
+    assert.deepEqual(result.modes.map((mode) => mode.id), ["agent", "ptc", "plan", "goal"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -528,9 +444,13 @@ test("a Host Goal continuation claims its snapshot after the input mode returns 
 });
 
 test("an explicit second Goal starts a new run instead of claiming the previous one", async () => {
-  const f = fixture({ open: run({ modeId: "goal" }) });
+  const f = fixture({
+    open: run({ modeId: "goal" }),
+    goal: { status: "paused", revision: 2 },
+  });
   await f.coordinator.prepareTurn({ sessionId: "s1", turnId: "new", sessionMode: "agent", content: "second goal", origin: "user", startGoal: true });
   assert.ok(f.calls.some(call => call.method === "modes.control" && call.params.action === "stop"));
+  assert.ok(f.calls.some(call => call.method === "goals.setStatus" && call.params.status === "abandoned" && call.params.expectedRevision === 2));
   assert.ok(f.calls.some(call => call.method === "modes.startGoal" && call.params.input === "second goal"));
   assert.equal(f.calls.some(call => call.method === "modes.claimTurn"), false);
 });

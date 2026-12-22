@@ -253,7 +253,7 @@ export type AppState = {
     thinkingLevel: SessionThinkingLevel;
     permissionMode?: PermissionMode;
     fastMode?: boolean;
-  }) => Promise<void>;
+  }, targetSessionId?: string | null) => Promise<void>;
   /** Returns true once accepted unless concurrent smart Stop restores it. */
   sendPrompt: (
     content: string,
@@ -292,13 +292,12 @@ export type AppState = {
   retryLastPrompt: () => Promise<void>;
   clearError: () => void;
   dismissAssistantErrorMessage: (messageId: string) => void;
-  activateMessageRevision: (rootUserId: string, revisionIndex: number) => Promise<void>;
   deleteMessage: (messageId: string) => Promise<void>;
   rollbackWorkspaceChange: (
     messageId: string,
     snapshotId: string,
   ) => Promise<ReviewRollbackResult | null>;
-  abort: () => Promise<void>;
+  abort: (scope?: "turn" | "all") => Promise<void>;
   openProject: (options?: { remoteHostKey?: string }) => Promise<void>;
   closeProjectDialog: () => void;
   createProjectFromRemote: (input: {
@@ -337,7 +336,7 @@ export type AppState = {
    */
   deleteProject: (
     path: string,
-    options?: { paths?: readonly string[]; deleteGroup?: boolean },
+    options?: { deleteGroup?: boolean },
   ) => Promise<void>;
   toggleSessionPinned: (id: string) => void;
   toggleSessionArchived: (id: string) => void;

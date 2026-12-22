@@ -38,11 +38,28 @@ export async function connectControl(dataDir) {
   await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "0" } });
   return {
     tool,
-    async waitForTurn(sessionId, timeoutMs = 60_000) {
+    async waitForTurn(sessionId, timeoutMs = 60_000, expectedTurnId, previousTurnId) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
-        const status = await tool("pi_agent_status", { sessionId });
-        if (status?.status?.isRunning === false || status?.isRunning === false) return;
+        const result = await tool("pi_agent_status", { sessionId });
+        const status = result?.status ?? result;
+        // A fresh session reports `isRunning: false` before its first turn is
+        // admitted; only treat the turn as finished once a turn identity is
+        // visible (or the caller's expected turn is the one that settled).
+        let settled = expectedTurnId
+          ? status?.currentTurnId === expectedTurnId
+          : Boolean(status?.currentTurnId);
+        // An async subagent continuation can start and finish after the
+        // expected turn and replace its turnId before the first idle poll.
+        if (
+          !settled &&
+          previousTurnId !== undefined &&
+          status?.currentTurnId &&
+          status.currentTurnId !== previousTurnId
+        ) {
+          settled = true;
+        }
+        if (status?.isRunning === false && settled) return;
         await sleep(250);
       }
       throw new Error("turn did not finish");
@@ -120,6 +137,7 @@ export async function connectRenderer(port) {
     }
   }
   return {
+    cdp: call,
     run,
     async until(fn, arg, label, timeoutMs = 15_000) {
       const deadline = Date.now() + timeoutMs;

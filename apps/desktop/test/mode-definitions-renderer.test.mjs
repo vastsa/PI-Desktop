@@ -20,7 +20,6 @@ const modesApi = await import("../src/features/modes/modes-api.ts");
 const settingsModel = await import("../src/features/modes/modes-settings-model.ts");
 const planning = await import("../src/stores/helpers/planning-projection.ts");
 const safety = await import("../src/lib/remote-session-safety.ts");
-const recentSettings = await import("../src/lib/sidebar-recent-sessions-settings.ts");
 const retiredSettings = await import("../src/lib/retired-settings.ts");
 const transcriptDisplayMode = await import("../src/lib/transcript-display-mode.ts");
 const archiveSettings = await import("../src/lib/session-auto-archive.ts");
@@ -95,12 +94,15 @@ test("the picker lists available and unavailable user modes after the builtins, 
 
 test("cycling covers the builtins and the available user modes only", () => {
   const cycle = picker.pickerModeCycle(CATALOG);
-  assert.deepEqual(cycle, ["agent", "plan", "goal", "review", "drafting"]);
+  assert.deepEqual(cycle, ["agent", "ptc", "plan", "goal", "review", "drafting"]);
+  assert.equal(picker.nextPickerMode("agent", cycle), "ptc");
+  assert.equal(picker.nextPickerMode("ptc", cycle), "plan");
+  assert.equal(picker.modeDisplayLabel(t, "ptc", null), "t:settings.modePtc");
   assert.equal(picker.nextPickerMode("goal", cycle), "review");
   assert.equal(picker.nextPickerMode("drafting", cycle), "agent");
   // A mode that left the catalog starts the cycle over.
   assert.equal(picker.nextPickerMode("broken", cycle), "agent");
-  assert.deepEqual(picker.pickerModeCycle(null), ["agent", "plan", "goal"]);
+  assert.deepEqual(picker.pickerModeCycle(null), ["agent", "ptc", "plan", "goal"]);
 });
 
 test("labels are localized for builtins and written as-is for custom ids", () => {
@@ -252,6 +254,8 @@ test("Goal and user modes are never shown as Plan-style planning and keep their 
   // Plan keeps the ADR 0053 behavior.
   assert.equal(planning.visiblePlanningState("plan", "planning", false), "planning");
   assert.equal(planning.modeAfterPlanningUpdate("agent", "planning", plan), "plan");
+  assert.equal(planning.modeAfterPlanningUpdate("ptc", "planning", plan), "plan");
+  assert.equal(planning.modeAfterPlanningUpdate("ptc", "inactive", agent), "ptc");
   assert.equal(planning.modeAfterPlanningUpdate("plan", "inactive", agent), "agent");
   // host-core answers `planning` for any non-Agent session.
   for (const mode of ["goal", "review"]) {
@@ -295,6 +299,10 @@ test("Settings → Modes starts documents with valid ids and an exact name", () 
     "---\nname: copy\nlabel: X\n---\nbody",
   );
   assert.equal(settingsModel.duplicateModeSource("just a prompt", "copy"), "---\nname: copy\n---\njust a prompt");
+  assert.equal(
+    settingsModel.duplicateModeSource("---\nname: ptc\nbuiltinOverride: ptc\n---\nbuiltinOverride: ptc", "copy"),
+    "---\nname: copy\n---\nbuiltinOverride: ptc",
+  );
 
   assert.deepEqual(
     settingsModel.settingsModeEntries(CATALOG).map((item) => `${item.source}:${item.id}`),
@@ -319,7 +327,6 @@ function loadApi(bridge) {
     "./composer-suggestion-message": suggestionMessage,
     "./remote-session-safety": safety,
     "./remote-ipc-safety": { guardRemoteInvocation() {} },
-    "./sidebar-recent-sessions-settings.ts": recentSettings,
     "./retired-settings.ts": retiredSettings,
     "./transcript-display-mode.ts": transcriptDisplayMode,
     "./session-auto-archive.ts": archiveSettings,

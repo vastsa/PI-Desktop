@@ -146,6 +146,38 @@ app.whenReady().then(async () => {
   const compactPins = await inspect();
   assert.ok(compactPins.pinned < roomyPins.pinned, JSON.stringify(compactPins));
   assert.ok(compactPins.project, JSON.stringify(compactPins));
+
+  // Dragging the Recent handle resizes the list, and the height and the fold
+  // survive a reload.
+  wc.setZoomFactor(1);
+  await inspect();
+  const handle = await evaluate(${JSON.stringify(`(() => {
+    const el = document.querySelector('[data-action="resize-recent-sessions"]');
+    el.scrollIntoView({ block: "center" });
+    const box = el.getBoundingClientRect();
+    return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+  })()`)});
+  const beforeDrag = (await inspect()).recent;
+  const press = { x: handle.x, y: handle.y, button: "left", clickCount: 1 };
+  wc.sendInputEvent({ type: "mouseDown", ...press });
+  for (const dy of [-20, -40, -58]) {
+    wc.sendInputEvent({ type: "mouseMove", x: handle.x, y: handle.y + dy, button: "left", modifiers: ["leftButtonDown"] });
+  }
+  wc.sendInputEvent({ type: "mouseUp", ...press, y: handle.y - 58 });
+  const dragged = await inspect();
+  assert.ok(Math.abs(beforeDrag - 58 - dragged.recent) <= 2, JSON.stringify({ beforeDrag, after: dragged.recent }));
+  const stored = await evaluate("JSON.parse(localStorage.getItem('pi.desktop.sidebarRecentSessions'))");
+  assert.ok(Math.abs(stored.height - dragged.recent) <= 2, JSON.stringify(stored));
+  await win.reload();
+  await new Promise((resolve) => wc.once("did-finish-load", resolve));
+  await evaluate("window.sidebarProbe.then(() => true)");
+  assert.equal((await inspect()).recent, dragged.recent);
+  await evaluate(${JSON.stringify('document.querySelector(\'[data-action="toggle-recent-sessions-collapse"]\').click()')});
+  await win.reload();
+  await new Promise((resolve) => wc.once("did-finish-load", resolve));
+  await evaluate("window.sidebarProbe.then(() => true)");
+  assert.equal(await evaluate(${JSON.stringify('document.querySelector(\'[data-action="toggle-recent-sessions-collapse"]\').getAttribute("aria-expanded")')}), "false");
+  console.log(JSON.stringify({ recentBeforeDrag: beforeDrag, recentAfterDrag: dragged.recent }));
 }).then(() => app.exit(0), (error) => { console.error(error); app.exit(1); });
 `);
     const env = { ...process.env };

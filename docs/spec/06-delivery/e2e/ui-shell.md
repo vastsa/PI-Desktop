@@ -7,18 +7,36 @@
 
 - Enter an empty local conversation: no entry or popup, even with Git metadata.
   Enter one with historical groups: entry only. Add a new file snapshot or an
-  explicitly refreshed plugin item: reveal once without stealing focus. Repeat
-  while editing or after manual collapse: indicate new content without showing
-  the overlay or replaying it later. Measure the nav gap and unchanged
-  transcript/composer geometry at both widths.
+  explicitly refreshed plugin item: reveal once without stealing focus (idle
+  post-submit focus in an empty composer does not suppress reveal). Repeat while
+  editing a non-empty composer draft, when a modal is open, when the Work panel
+  already shows Review, when the Work panel narrows the main pane below 860px,
+  or after manual collapse: indicate new content without showing the overlay or
+  replaying it later. Measure the nav gap (including shifting clear of an active
+  `UpdateBanner`) and unchanged transcript/composer geometry at both widths.
 - Toggle groups independently; More / All must not double as disclosure. The
   branch is a text label. No native commit history appears with extensions
-  disabled. With a compatible File Manager in a supported local repository,
-  verify its contribution lists recent commits; **All** opens Source Control →
-  History without a host dialog, and a row opens that commit in File Manager.
+  disabled. With a compatible File Manager in a supported local primary
+  repository, verify its contribution lists recent commits; **All** opens
+  Source Control → History without a host dialog, and a row opens that commit
+  in File Manager with an explicit open-request receipt. Verify `pi.file-manager`
+  `history` is suppressed for isolated worktrees and mid-flight cross-project
+  transitions (including case-distinct paths on case-sensitive Linux).
+- Verify leading-edge pointer drag and keyboard resizing clamps width to
+  260–520px, persists globally across sessions, and resets to automatic sizing
+  on double-click. Verify bare clicks on the resize handle do not persist width.
+- Verify symmetric GPU-composited entrance and exit transitions (instant under
+  `prefers-reduced-motion`). Verify bounded per-session SWR display caching
+  keeps plugin action grants disabled (`grantsCurrent: false`) until a fresh
+  host read confirms them.
 - Seed more than 64 changed files. The preview reports the full count and its
   action opens the session's right-side Review tab without a modal. The card
-  remains open. A file opens its latest recorded snapshots.
+  remains open on wide panes and auto-folds when opening a Work panel view
+  narrows the main pane below 860px; transient Work panel maximize/restore
+  preserves an explicitly opened card. Opening the Work panel from the toolbar,
+  menu, or shortcut applies the same narrow-pane fold; switching sessions or
+  leaving chat while maximized never restores the old session's card. A file
+  opens its latest recorded snapshots.
 - Seed seven subagents with running, failed and completed outcomes. Verify
   distinct avatars and a running ring that stops animating with reduced motion.
   Each row shows its model and recorded elapsed time, total tokens and output
@@ -31,7 +49,8 @@
   opens the host list with source, count, rows and available details and status.
   A failing source/action leaves its peers usable. Closing a modal returns to
   its original control. Opening Review or a delegate does not dismiss the card.
-- Test the card's Collapse chevron and toolbar toggle. Escape, outside pointer
+- Test the card's Collapse chevron, toolbar toggle, and configurable
+  `toggleSessionContext` shortcut (default `Mod+Alt+B`). Escape, outside pointer
   and outside focus must not close it. Switch during reads/actions, change
   scope, leave chat or select a remote/imported session: no stale data.
 - In Recent and Projects, assert nine other roots plus one creator and all of
@@ -50,6 +69,15 @@
   two opens, retained draft, unload cleanup, cold load).
 - Plugin history routing: File Manager's `tests/electron/verify-history-location.cjs`.
 - Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
+
+Status: Automated (unit / component / Electron E2E):
+`apps/desktop/test/session-context-default.test.mjs`,
+`apps/desktop/test/session-context-improvements.test.mjs`,
+`apps/desktop/test/session-context-rows.test.mjs`,
+`apps/desktop/test/session-context-user-path.test.mjs`,
+`apps/desktop/test/plugin-context-cards.test.mjs`,
+`apps/desktop/test/file-manager-position-location-user-path.e2e.mjs`,
+`crates/host-core/src/rpc/review_rpc_tests.rs`.
 
 ## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#2607)
 
@@ -1309,8 +1337,9 @@
 ## US-UI-04 Composer without workspace context
 - With a git workspace open, composer does not show project, Local, or branch
   labels above the prompt surface.
-- Operating-mode selector switches between Agent, Plan, and Goal; both contract
-  modes keep the permission-mode chip and explain their Bash tradeoff.
+- Switch between Agent, PTC, Plan and Goal. Agent, PTC and Plan offer the
+  permission menu; Plan explains the Bash tradeoff. Goal shows a disabled
+  Auto label and uses the run's stage and session policy.
 
 ## US-UI-05 Locale chrome
 - On a zh-CN system locale, sidebar labels render in Chinese (项目 / 临时会话),
@@ -1318,8 +1347,8 @@
   plus the version chip.
 - Empty-thread hero and supporting line are localized Chinese copy; project
   name remains a dotted-underline action when a workspace is open.
-- Composer omits the 本地 workspace label and shows Agent/Plan/Goal plus the
-  active model ID; both locales expose the Plan and Goal approval copy.
+- Composer omits the 本地 workspace label and shows Agent/PTC/Plan/Goal plus the
+  active model ID; both locales expose Plan and legacy Goal approval copy.
 
 ## US-UI-06 Session title plugin
 - Create a new task and send a first prompt such as "同步代码".
@@ -1406,7 +1435,7 @@
 - On chat home and a docked thread, inspect every composer control.
 - Expect no file, photo, or appshot controls while those payloads are
   unsupported by the pi runtime. Exact reasoning-capable models expose the
-  current Thinking level immediately to the right of Agent / Plan / Goal; unsupported
+  current Thinking level immediately to the right of Agent / PTC / Plan / Goal; unsupported
   models show no trigger. Unknown compatible models can explicitly enable
   thinking from the model menu, and changes update the durable session.
 - Expect no project, Local, or branch context labels in the composer.
@@ -2093,7 +2122,7 @@
 ## US-UI-71 Composer runtime chip descenders (D150)
 - Open empty home and a docked thread with a model ID that contains descenders
   (for example `gpt`, `gemini`, or any id with `g`/`y`/`p`/`q`/`j`).
-- Inspect Agent/Plan/Goal, Thinking (when present), permission mode, and the
+- Inspect Agent/PTC/Plan/Goal, Thinking (when present), permission mode, and the
   model chip in light and dark.
 - Expect every chip label to show full glyph ink — bottoms of `g`/`y`/`p` are not
   clipped by the 28px capsule — while long model IDs still ellipsize horizontally.
@@ -2125,8 +2154,10 @@
 
 ## US-UI-73 Composer mode selector has stable width
 - Open the empty home and a docked thread in both English and zh-CN.
-- Open the Composer mode chip and switch between Agent/Plan/Goal several times.
-- Expect the chip to list the three modes as checked menu items, to name only
+- At 80%, 85%, 100%, 115%, 125% and 150% interface size, confirm the Agent
+  label and caret fit, including zh-CN at the two smallest sizes.
+- Open the Composer mode chip and switch between Agent/PTC/Plan/Goal several times.
+- Expect the chip to list the four builtins as checked menu items, to name only
   the committed mode, and to keep one fixed width sized for the longest built-in
   label (English "Agent" / zh-CN "智能体") plus its caret; the adjacent Thinking
   and permission controls, send button, and composer shell do not move or
@@ -2318,16 +2349,18 @@
 - **Milestone**: M5+
 - **Status**: Documented
 
-## E2E-193: Appearance card sets a global type scale
+## E2E-193: Appearance card sets the interface type scale
 
 - **Preconditions**: App running with a clean `~/.pi-desktop` profile and an
   open conversation that shows transcript text, the composer, and the sidebar.
 - **Steps**:
-  1) Open Settings → Appearance and confirm the Interface card shows a Font
-     size row below Font, with Grande selected and the slider at 100%.
-  2) Choose Venti. Confirm chat transcript, composer, settings labels,
-     sidebar session titles, and Lucide chrome icons all enlarge without a
-     reload, keeping their relative steps, and that the control shows 115%.
+  1) Open Settings → Appearance and confirm the Interface card shows an
+     Interface text size row below the font pickers, with Grande selected and
+     the slider at 100%.
+  2) Choose Venti. Confirm the composer, settings labels, sidebar session
+     titles, and Lucide chrome icons all enlarge without a reload, keeping
+     their relative steps, that the control shows 115%, and that the reply
+     body and the code inside it keep the size the reply axis owns.
   3) Drag the slider to 125%. Confirm Trenta becomes selected and
      every `--text-*` surface and icon grows further. Confirm the UI never
      shows a px field.
@@ -2344,8 +2377,10 @@
   Venti / Trenta
   plus a percentage slider 80%–150% in 2.5% steps. Selection persists as
   `AppSettings.fontScale` (absent means 1) and sets `--font-scale`, multiplying
-  every `--text-*` token and shared Lucide icon. Window Zoom In/Out/Reset remains
-  independent.
+  every interface `--text-*` token and shared Lucide icon. The reply surface
+  carries its own copy of the ramp, so the transcript is governed by the reply
+  axis alone (E2E-SETTINGS-three-typography-axes). Window Zoom In/Out/Reset
+  remains independent.
   Docked plugin work-panel views (the bundled Browser and Files pages) repeat
   that multiplier — times the window zoom — as their own page zoom instead of
   importing the app tokens, so they stay in proportion at every setting, and a
@@ -2359,8 +2394,61 @@
 - **Status**: Unit-covered (`packages/shared/src/font-size.test.ts`,
   `apps/desktop/test/settings-font-size.test.mjs`,
   `apps/desktop/test/plugin-view-scale.test.mjs`,
-  `apps/desktop/test/browser-guest-hole-scale.test.mjs`); full UI journey Draft
-  (run only in a capable environment when this surface changes)
+  `apps/desktop/test/browser-guest-hole-scale.test.mjs`); the separation from
+  the reply and code axes is measured in the production Desktop by
+  `node scripts/e2e-typography-axes.mjs`; the remaining steps (plugin pages,
+  window zoom) stay Draft (run only in a capable environment when this surface
+  changes)
+
+## E2E-SETTINGS-three-typography-axes: interface, reply, and code fonts are
+independent
+
+- **Preconditions**: Built Desktop (`pnpm build:js`) and a Host binary; an
+  isolated profile whose Appearance settings are at their defaults (system
+  stacks, 100%).
+- **Steps**:
+  1) Open a conversation whose AI reply contains a paragraph and a fenced code
+     block, then open Settings → Appearance.
+  2) Choose Trenta in Interface text size. Confirm interface labels grow to
+     125% while the reply paragraph, the code block inside it, and the prompt
+     bubble keep the 100% they started at — the reply scale has never been
+     set on this profile.
+  3) Choose Venti in Reply text size. Confirm the reply paragraph, the code
+     block inside it, and the prompt bubble grow to 115%, while interface
+     labels keep 125%.
+  4) Choose Grande in Reply text size. Confirm the reply surface returns to
+     100% while the interface keeps 125%.
+  5) Pick an installed family in Font, another in Reply font, and a third in
+     Code font. Confirm the interface labels use the first, the reply
+     paragraph and the prompt bubble the second, and the fenced code the
+     third, each pick leaving the other two surfaces unchanged.
+  6) Quit and relaunch on the same profile: Interface text size is still
+     Trenta, and the reply paragraph, the code block inside it, and the prompt
+     bubble still render at 100% — the stored interface scale does not drag the
+     reply with it on the next launch.
+  7) On a second profile whose Host data was seeded with only the pre-split
+     `fontScale` (125%) and no `typographyAxesVersion`, open the conversation:
+     the reply surface renders at 125% (the legacy pin). Choose Venti in
+     Interface text size: interface labels shrink to 115% while the reply keeps
+     its 125% pin; choose Grande in Reply text size: the reply returns to 100%.
+- **Expected**: Three independent axes. `AppSettings.fontFamily`,
+  `replyFontFamily`, and `codeFontFamily` drive `--font-sans`, `--font-reply`,
+  and `--font-mono`; `fontScale` drives the interface ramp and `fontScaleReply`
+  the reply ramp, which the reply scope re-declares in `styles/tokens.css`
+  because a custom property substitutes its `var()` references on the element
+  that declares it. Code inside a reply follows the reply size, an absent
+  `fontScaleReply` means 1 so the interface scale never moves the transcript;
+  every write from this build records `typographyAxesVersion` (2) and an
+  explicit reply scale, so only a document without that marker is legacy and
+  reads with its reply scale pinned to its stored interface scale once. No
+  reload, no protocol or schema change.
+- **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/07-ui-design-system.md`,
+  ADR 0180, D343
+- **Acceptance**: A (core shell), B (settings), H (localization)
+- **Milestone**: M5+
+- **Status**: E2E-covered in the production Desktop by
+  `node scripts/e2e-typography-axes.mjs` (`test:e2e:typography-axes`); the
+  source contracts live in `apps/desktop/test/settings-font-size.test.mjs`.
 
 ## E2E-128: Revealed work panel with no resource offers available views
 
@@ -2989,9 +3077,12 @@ PowerShell-launched fixture; activation must not restore the native outline.
   changes commit immediately and expose localized width semantics. The saved
   width survives relaunch and is restored after sidebar collapse; collapse does
   not convert the preferred width into the icon-rail width. MainChat never
-  falls below 450px, and the composer toolbar keeps its left and right groups
-  on one row without squeezed buttons. Mode/permission labels remain
-  single-line and ellipsized; no toolbar text is vertically split or overlapped.
+  falls below 450px. Core composer controls stay on one row. At 402, 450,
+  451, 500, 560, 561 and 641px stack widths, check EN and zh-CN with enlarged
+  text, voice, a long model name, Fast, a transform and a plan revision.
+  Labels remain single-line; the Fast mark fits inside the model button.
+  Additional plugin controls can reflow. Hit-test every action and check
+  that no two buttons intersect. Folder-drop actions remain whole buttons.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/07-ui-design-system.md`,
   `04-ux/08-component-spec.md`, `04-ux/09-interaction-patterns.md`,
   ADR 0141, ADR 0238, ADR 0290, D280, D408, D459

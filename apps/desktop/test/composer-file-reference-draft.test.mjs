@@ -4,6 +4,7 @@ import vm from "node:vm";
 import test from "node:test";
 import ts from "typescript";
 import { composerMentionText, fileLineLabel, isRenderableAttachment } from "@pi-desktop/shared";
+import { localFileLabel } from "../src/lib/chat-node-kind.ts";
 import { snapshotComposerDraft } from "../src/lib/composer-draft-cache.ts";
 
 function loadFunction(path, name, globals = {}) {
@@ -68,6 +69,7 @@ test("file card shows size, remains removable, and does not expand or preview co
     chipSvg: () => "",
     isPluginMark: () => false,
     fileLineLabel,
+    localFileLabel,
     composerMentionText,
   };
   globals.isEditableTextReference = loadFunction("../src/features/chat/composer/editor.ts", "isEditableTextReference", globals);

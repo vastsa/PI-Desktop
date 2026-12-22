@@ -6,8 +6,11 @@ pub(crate) use serde::Serialize;
 pub(crate) use serde_json::Value;
 pub(crate) use std::path::{Path, PathBuf};
 
+// v43 shipped as a stable release while Epoch 2 entered at v41 on the
+// development branch, so v44 upgrades existing v43 databases to Epoch 2 and
+// v45 records that shared project roots may exist (ADR 0249).
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 39;
+pub const SCHEMA_VERSION: i64 = 45;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
 pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
@@ -15,8 +18,10 @@ pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
 /// Durable notification rows kept globally.
 pub const NOTIFICATION_KEEP: i64 = 200;
 
+mod backup;
 mod completion_report_migration;
 mod context_strategy_migration;
+mod epoch_migration;
 mod legacy_goal_migration;
 mod migrations;
 mod mode_run_elapsed_migration;
@@ -25,34 +30,42 @@ mod model;
 mod model_discovery_migration;
 mod plugin_providers_migration;
 mod project_groups;
+mod project_ownership;
 mod project_path_migration;
+mod ptc_migration;
 mod repositories;
 mod schema;
 mod schema_rebuild;
+mod session_artifacts_migration;
 mod session_collaboration_migration;
 mod session_fast_mode_migration;
 mod session_goal_migration;
 mod session_mode_migration;
 mod session_title_source_migration;
+mod shared_root_migration;
 mod tool_image_storage_migration;
 mod turn_permission_ceiling_migration;
+mod turn_steering_migration;
 mod worktree_migration;
+pub(crate) use backup::{create_migration_backup, migration_backup_path};
 pub(crate) use migrations::{
-    archive_legacy_db, create_migration_backup, migrate_and_validate_top_level_mode,
-    migrate_app_settings, migrate_v10_to_v15, migrate_v11_to_v15, migrate_v12_to_v15,
-    migrate_v13_to_v15, migrate_v14_to_v15, migrate_v17_to_v18, migrate_v18_to_v19,
-    migrate_v19_to_v20, migrate_v20_to_v21, migrate_v7_to_v8, migrate_v8_to_v15, migrate_v9_to_v15,
-    migration_backup_path, validate_session_modes,
+    archive_legacy_db, migrate_and_validate_top_level_mode, migrate_app_settings,
+    migrate_v10_to_v15, migrate_v11_to_v15, migrate_v12_to_v15, migrate_v13_to_v15,
+    migrate_v14_to_v15, migrate_v17_to_v18, migrate_v18_to_v19, migrate_v19_to_v20,
+    migrate_v20_to_v21, migrate_v7_to_v8, migrate_v8_to_v15, migrate_v9_to_v15,
+    validate_session_modes,
 };
 pub(crate) use mode_runs_migration::MODE_RUNS_SCHEMA;
 pub(crate) use model::PlanWorkRow;
 pub use model::{Database, ProjectMemoryEntryRecord, ProjectMemoryRecord, ProjectRecord};
+pub(crate) use project_groups::ProjectPrimaryConflict;
 pub use project_groups::{
     ProjectGroupContextRecord, ProjectGroupRecord, ProjectGroupRoot, RemoteWorkspace,
     REMOTE_PROJECT_PREFIX,
 };
+pub(crate) use project_ownership::ProjectFolderOwnerConflict;
 pub(crate) use repositories::{
-    canonical_project_path, normalize_project_path, project_display_name,
+    canonical_project_path, normalize_project_path, project_display_name, project_path_key,
     strip_obsolete_plan_approval_permission_mode, upsert_project_row, MAX_PROJECT_MEMORY_BYTES,
     OBSOLETE_PLAN_APPROVAL_PERMISSION_MODE,
 };

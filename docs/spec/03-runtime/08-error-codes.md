@@ -108,6 +108,7 @@ and transient 5xx envelopes retain their existing classifications.
 | `AGENT_NOT_FOUND` | no | session missing |
 | `TURN_NOT_FOUND` | no | turn id invalid |
 | `TURN_ABORTED` | no | turn aborted by user/system |
+| `BACKGROUND_STOP_FAILED` | yes | transcript rewrite could not confirm that running subagents and pending background continuations stopped; the rewrite was aborted and may be retried after background work settles |
 | `AGENT_SIDECAR_CRASHED` | no | the Node agent sidecar process died mid-turn; the owning turn settles as aborted with this code instead of an unrelated plan-approval code (issue #1077) |
 | `AGENT_SIDECAR_OOM` | no | the sidecar died after its JavaScript heap hit the configured cap, diagnosed from the V8 fatal-error banner in its stderr tail; the same turn fails the same way until the input shrinks (issue #1077) |
 | `MODEL_NOT_CONFIGURED` | no | no usable model selected, or provider rejects the selected model as unknown |
@@ -147,6 +148,7 @@ and transient 5xx envelopes retain their existing classifications.
 | `TOOL_FAILED` | maybe | tool executed but failed |
 | `FILE_NOT_FOUND` | no | Read/Write/Edit target path does not exist (distinct from `TOOL_DENIED`) |
 | `TOOL_ABORTED` | no | the tool was cancelled by a user stop or a turn abort before it finished |
+| `TOOL_TURN_CANCELLED` | no | the owning turn can no longer dispatch the call; a late plugin or script-bound MCP request must not run |
 | `MUTATION_RETRY_BUDGET_EXHAUSTED` | yes | the repeat guard ended the turn after same-path `Edit` or shell patch failures; carries `details.kind` (`edit` or `patch-command`), the last tool error code, and a class-specific `details.recovery` hint |
 | `PROCESS_RESOURCE_EXHAUSTED` | yes | shell process could not start because the OS temporarily exhausted process resources |
 | `SHELL_NOT_FOUND` | no | no effective platform shell is available after catalog fallback; message carries guidance |
@@ -195,6 +197,11 @@ and transient 5xx envelopes retain their existing classifications.
 | `PLAN_EXECUTION_CONFLICT` | no | the execution row changed underneath a version-guarded update |
 | `PLAN_EXECUTION_FAILED` | maybe | the approved execution ended in an error |
 | `PLAN_INTERNAL` | maybe | a Plan/Goal host failure with no finer classification |
+| `PLAN_FILE_MODIFIED` | no | a Plan draft file changed on disk between review and approval; re-read before confirming |
+| `PLAN_EXITED_KEEP_FILE` | no | user exited Plan mode via `task.exitPlan` while keeping the `.pi/plan/*.md` file on disk; pending approvals and queued/running executions were closed |
+| `EPOCH_MIGRATED` | no | legacy pre-Epoch-2 pending Plan approval or execution archived by the Schema v40 → v41 migration |
+| `MODES_RETIRED` | no | legacy custom `~/.pi/modes/` write/management IPC channel was invoked; custom modes are retired in favor of Session Experts |
+| `TASK_SLOT_OCCUPIED` | no | the session's exclusive active task slot (`plan` or `goal`) is already held; complete or terminate it before starting another |
 | `WRITE_DISABLED_IN_CHAT` | no | historical (pre-D188 Chat profile); registered for stored transcripts, no longer emitted |
 | `BASH_DISABLED_IN_CHAT` | no | historical (pre-D188 Chat profile); registered for stored transcripts, no longer emitted |
 
@@ -398,6 +405,24 @@ means the host will retry, and it never widens a scope.
 | `COMPUTER_PLATFORM_UNSUPPORTED` | no | this platform or session type offers no supported inspection, synthesis, or capture path |
 | `COMPUTER_CAPTURE_UNAVAILABLE` | no | an `a11y-only` grant or an unavailable capture backend forbids pixels |
 | `COMPUTER_TIMEOUT` | yes | a bounded inspection, wait, synthesis, or capture stage timed out |
+
+### 3.11 Session Experts (ADR session-experts-and-task-slots)
+
+Session Expert admission, base-mode policy, pre-finish check, and confirmation
+errors emitted by Electron Main, the agent sidecar, and Rust host-core.
+
+| code | retriable | meaning |
+|---|---|---|
+| `EXPERT_UNAVAILABLE` | no | the plugin or expert version bound to this session is uninstalled, disabled, or no longer resolvable; sending is blocked until restored or a new session is opened |
+| `EXPERT_LOCKED` | no | the session's expert binding is immutable after the first message has been sent |
+| `EXPERT_UNSUPPORTED_SURFACE` | no | Session Experts are local-only in the current release and cannot run on remote or unsupported surfaces |
+| `EXPERT_BASE_MODE_RESTRICTED` | no | the bound expert requires a restricted base-mode subset (e.g. `agent`-only) that excludes the requested mode |
+| `EXPERT_BASE_MODE_NOT_ALLOWED` | no | switching to or launching with the requested base mode is forbidden by the bound expert's manifest policy |
+| `EXPERT_CHECK_BLOCKED` | no | an expert `beforeTurnFinish` check explicitly blocked final turn commitment (or the 256-revision loop guard halted the turn) |
+| `EXPERT_CHECK_FAILED` | no | an expert `beforeTurnFinish` check returned a malformed decision or failed strict schema validation (missing/empty fields, oversized text, invalid/duplicate actions, or unsafe `previewFilePath`) |
+| `EXPERT_REVISION_REQUIRED` | yes | an expert `beforeTurnFinish` check rejected the candidate and requested an in-turn revision before committing |
+| `EXPERT_CONFIRMATION_PENDING` | no | the session has an unresolved expert confirmation card; steering and conflicting actions wait until the user responds |
+| `EXPERT_CONFIRMATION_STALE` | no | the confirmation response no longer matches the active session, turn, or confirmation revision |
 
 ## 4. Mapping rules
 

@@ -10,8 +10,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: pi-review-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: false
+  group: >-
+    ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.id != null
+      && format('pi-review-{0}-{1}', github.event.workflow_run.head_repository.id, github.event.workflow_run.head_branch)
+      || format('pi-review-noop-{0}', github.run_id) }}
+  cancel-in-progress: true
 
 jobs:
   gate:
@@ -31,20 +34,33 @@ jobs:
       ci: ${{ steps.gate.outputs.ci }}
       stages: ${{ steps.gate.outputs.stages }}
       size: ${{ steps.gate.outputs.size }}
+      mode: ${{ steps.gate.outputs.mode }}
+      round: ${{ steps.gate.outputs.round }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - id: gate
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: await require('./scripts/pi-pr-review.cjs').prepare({ github, context, core })
       - uses: actions/upload-artifact@v7
         if: steps.gate.outputs.number != ''
         with:
           name: pi-review-input
-          path: ${{ runner.temp }}/pi-review.txt
+          path: |
+            ${{ runner.temp }}/pi-review.txt
+            ${{ runner.temp }}/pi-review-*.txt
+            ${{ runner.temp }}/pi-review-plan.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@v7
+        if: steps.gate.outputs.number != ''
+        with:
+          name: pi-review-plan
+          path: ${{ runner.temp }}/pi-review-plan.json
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -82,12 +98,14 @@ jobs:
           name: pi-review-input
           path: ${{ runner.temp }}
       - id: model
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: await require('./scripts/pi-review-report.cjs').prepareStage(core, process.env.STAGE, process.env.RUNNER_TEMP)
       - uses: Tioit-Wang/pi-agent-action/base-action@v1
         id: pi
         timeout-minutes: 50
+        env:
+          REVIEW_SIZE: ${{ steps.model.outputs.review_size }}
         with:
           max_turns: ${{ steps.model.outputs.max_turns }}
           provider: ${{ steps.model.outputs.provider }}
@@ -102,7 +120,7 @@ jobs:
           prompt_file: ${{ runner.temp }}/task.txt
       - name: Record findings and measured usage even on failure
         if: ${{ !cancelled() }}
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         env:
           STARTED_AT: ${{ steps.model.outputs.started_at }}
           CONCLUSION: ${{ steps.pi.outputs.conclusion }}
@@ -138,11 +156,15 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
+          name: pi-review-plan
+          path: ${{ runner.temp }}/reports
+      - uses: actions/download-artifact@v8
+        with:
           pattern: pi-result-*
           merge-multiple: true
           path: ${{ runner.temp }}/reports
       - id: model
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const path = require('node:path').join(process.env.RUNNER_TEMP, 'reports')
@@ -164,7 +186,7 @@ jobs:
           prompt_file: ${{ runner.temp }}/reports/summary.txt
       - name: Recheck the head and publish the advisory review
         if: ${{ !cancelled() && steps.model.outcome == 'success' }}
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         env:
           PR_NUMBER: ${{ needs.gate.outputs.number }}
           BASE_SHA: ${{ needs.gate.outputs.base }}

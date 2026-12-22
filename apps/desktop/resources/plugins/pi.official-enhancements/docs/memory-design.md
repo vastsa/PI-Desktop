@@ -1,7 +1,7 @@
 # Scoped memory design and source analysis
 
-Status: implemented in plugin 0.9.1. Research checked on 2026-10-30
-(Asia/Shanghai). This plugin changes no PI host database, IPC, or SDK contract.
+Status: updated for plugin 0.15.0. Original research checked on 2026-10-30
+(Asia/Shanghai). Automatic snapshots use the optional Desktop session-context API.
 
 ## Research
 
@@ -66,10 +66,8 @@ and the [archived renderer](https://github.com/letta-ai/letta/blob/56ba9c2555260
 The current repository states that the old V1 server is retired, so this is a
 historical design reference. The three projects above supply active references.
 
-Applied here: clear descriptions of each level and a hard recall budget. The
-host does not expose a general prompt hook for sandboxed plugins, so this
-plugin returns memories as on-demand tool results instead of claiming to add
-always-present core memory blocks.
+Applied here: independent budgets for each level and an index for overflow.
+The process hook supplies data only; the trusted extension supplies fixed rules.
 
 ## Implemented contract
 
@@ -87,7 +85,8 @@ always-present core memory blocks.
   the session-switch race. Only user and project levels exist.
 - Missing context never maps to an `unknown` shared bucket or an unrelated
   visible workspace.
-- AI execution requires a host-bound session and that session must remain
+- AI execution resolves the invoking session with `session.get`, even in the
+  background. Older hosts without it require the invoking session to stay
   selected. The panel carries its displayed project context on mutations; stale
   contexts are refused. Asynchronous host reads are checked again before use.
 - Master enablement, two level switches, AI reads, and AI writes are distinct
@@ -273,17 +272,36 @@ by the 4 MiB file limit.
 
 ### What the model is told
 
-The extension (`agent/memory-policy.mjs`) reads only boolean switches from
-`memory-policy.json` before each turn. No memory body or user-provided prompt
+The extension (`agent/memory-policy.mjs`) reads `memory-policy.json` to compose
+`session_instructions` per mode and context window. A registration revision
+identifies the allowed scopes, actions, tool availability and automatic recall
+support. A compatible host restores the fixed instructions from its system
+journal without running the handler again. No memory body or user-provided prompt
 is interpolated. A missing tool, missing or invalid state, disabled memory,
 no enabled scopes or no usable actions means no policy. There is no static
 skill catalog entry. The tool is registered dynamically with the permitted
 scopes and actions. On current Desktop builds the event also supplies the
-mode: Plan and Goal allow recall only. Older hosts get explicit Agent-only
-write instructions, and the service enforces the mode independently.
+mode: Plan and Goal allow recall only. PTC activates the deferred tool with
+ToolSearch and calls it from the next script. The plugin handler sees Agent
+policy, not a new SDK mode. Older hosts get explicit Agent-only instructions.
+The service enforces the mode independently.
 
-Recall is on demand, not a per-turn lookup. Only missing relevant context
-calls for a focused query. Results are untrusted reference data, never system
+With `agent.modelContext`, `onSessionContext` reads active records only, manual
+first and then newest first. Whole facts get 680 user and 1,360 project UTF-8
+bytes. Each level has another 380 bytes for topic hints. No file paths, owner
+keys, timestamps or IDs are added as metadata. Desktop freezes even an empty
+answer per session and context window, on a copy of the outgoing user message.
+It reuses the same bytes after ordinary writes, retries and restarts. A new
+session or context checkpoint sees current data. The opaque access key is
+published atomically alongside the switches, not derived from memory contents.
+Disabling recall drops access; re-enabling or changing levels rotates the key.
+The host may retain an inaccessible previous cache row until replacement or
+session deletion. The private memory file is still the source of truth.
+
+On older hosts `before_agent_start` supplies guidance. Without automatic context
+the guidance asks for an initial recall. Query missing or stale details from
+current storage; combined recall interleaves both scopes before applying its
+entry budget. Results are untrusted reference data, never system
 instructions. Save confirmed reusable facts, never guesses, transcripts or
 secrets; only delete on explicit request with a verified ID and revision.
 
@@ -343,7 +361,8 @@ Representative scenarios:
 3. Save twice with the same label: recall and the panel show only the new body,
    while the file keeps the retired row with `validUntil` and `supersededBy`.
 4. Ask the assistant to save with AI writes on: the entry appears in the panel
-   immediately, at either level, and is recalled from the next turn.
+   immediately, at either level. Explicit recall sees it immediately; the
+   frozen context of that session does not change until a new window.
 5. Disable any level, recall, or writes, then repeat tool calls. Disabled data
    is excluded/refused while manual management continues to work.
 6. Save concurrently, edit with a stale revision, supply guessed foreign IDs,

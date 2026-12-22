@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearTrustedExtensionCache, TrustedExtensionRunner } from "./runner.js";
+import { hasOpaqueCachePrefixHooks, SessionInstructions } from "./session-instructions.js";
 import type {
   TrustedExtensionBridge,
   TrustedExtensionCommand,
@@ -139,6 +140,119 @@ export default function (pi) { pi.setSessionName(String(newSessionApi)); }
       }),
     );
     await runner.dispose();
+  });
+
+  it("freezes bounded session instructions per mode without an opaque prompt hook", async () => {
+    const extension = spec("rules", `export default function (pi) {
+      let calls = 0;
+      pi.on("session_instructions", ({ mode }) => ({ text: mode + ++calls }));
+      pi.on("session_instructions", () => ({ text: "测".repeat(1400) }));
+      pi.on("session_instructions", () => ({ text: "second" }));
+    }`);
+    const { bridge } = fakeBridge();
+    const runner = new TrustedExtensionRunner({ specs: [extension], bridge });
+    await runner.load();
+    try {
+      const rules = new SessionInstructions();
+      const load = (mode: string, cancelled = false) => rules.load(runner, { mode, sessionId: "s1", window: "" }, [], () => cancelled);
+      expect(hasOpaqueCachePrefixHooks(runner)).toBe(false);
+      expect(await load("plan", true)).toBe(false);
+      expect(rules.get("plan")).toBeUndefined();
+      expect(await load("agent")).toBe(true);
+      expect(await load("agent")).toBe(false);
+      expect(Object.values(rules.get("agent")!)).toEqual(["agent2\n\nsecond"]);
+      await load("plan");
+      expect(Object.values(rules.get("plan")!)).toEqual(["plan3\n\nsecond"]);
+    } finally {
+      await runner.dispose();
+    }
+  });
+
+  it("replays independent plugin sections only in their authorized mode, window and policy", async () => {
+    const make = (id: string, revision: string, text: string) => ({
+      ...spec(id, `export default function(pi) {
+        pi.on('session_instructions', () => ({ text: '${text}' }), { revision: '${revision}' });
+      }`), pluginId: id, pluginRuntimeId: text || "empty",
+    });
+    const scope = { sessionId: "one", projectPath: "/project", mode: "agent", window: "" };
+    const initial = new SessionInstructions();
+    const first = new TrustedExtensionRunner({ specs: [make("z", "v1", "Z"), make("a", "v1", "A"), make("b", "v1", "")], bridge: fakeBridge().bridge });
+    await first.load();
+    await initial.load(first, scope, [], () => false);
+    await first.dispose();
+    const sections = initial.get("agent")!;
+    expect(Object.values(sections)).toEqual(["A", "", "Z"]);
+    const history = [{ role: "system" as const, content: "", sections, timestamp: 1 }];
+    clearTrustedExtensionCache();
+    const next = new TrustedExtensionRunner({ specs: [make("a", "v1", "newA"), make("b", "v1", "newB"), make("z", "v2", "newZ")], bridge: fakeBridge().bridge });
+    await next.load();
+    try {
+      const restored = new SessionInstructions();
+      await restored.load(next, scope, history, () => false);
+      expect(Object.values(restored.get("agent")!)).toEqual(["A", "", "newZ"]);
+      expect(restored.project(history)).toEqual([{ ...history[0], sections: {
+        "plugin-instructions:a:agent": "A", "plugin-instructions:b:agent": "",
+      } }]);
+      expect(Object.values(sections)).toEqual(["A", "", "Z"]);
+      const removed = Object.keys(sections)[0]!;
+      const deleted = [...history, { role: "system" as const, content: "", sections: { [removed]: null }, timestamp: 2 }];
+      const reloaded = new SessionInstructions();
+      await reloaded.load(next, scope, deleted, () => false);
+      expect(Object.values(reloaded.get("agent")!)).toEqual(["newA", "", "newZ"]);
+      const resumed = [...deleted, { ...history[0]!, sections: reloaded.get("agent")!, timestamp: 3 }];
+      const projected = reloaded.project(resumed);
+      expect(projected).toEqual([{ ...history[0], sections: {} }, { ...deleted[1], sections: {} }, { ...resumed[2], sections: {
+        "plugin-instructions:a:agent": "newA", "plugin-instructions:b:agent": "", "plugin-instructions:z:agent": "newZ",
+      } }]);
+      expect(Object.values(sections)).toEqual(["A", "", "Z"]);
+      for (const change of [{ mode: "plan" }, { sessionId: "other" }, { projectPath: "/elsewhere" }, { window: "after" }]) {
+        const current = { ...scope, ...change };
+        const fresh = new SessionInstructions();
+        await fresh.load(next, current, history, () => false);
+        expect(Object.values(fresh.get(current.mode)!)).toEqual(["newA", "newB", "newZ"]);
+      }
+    } finally { await next.dispose(); }
+  });
+
+  it("switches both projection and live authorization when revisiting a cached mode", async () => {
+    const entry = spec("mode", `export default function(pi) {
+      pi.on("session_instructions", ({ mode }) => mode === "agent" ? { text: "agent-only" } : undefined);
+    }`);
+    const runner = new TrustedExtensionRunner({ bridge: fakeBridge().bridge,
+      specs: [{ ...entry, pluginId: "rules", pluginRuntimeId: "first" }] });
+    await runner.load();
+    try {
+      const rules = new SessionInstructions();
+      const scope = { sessionId: "one", window: "", mode: "agent" };
+      await rules.load(runner, scope, [], () => false);
+      const history = [{ role: "system" as const, content: "", sections: rules.get("agent")!, timestamp: 1 }];
+      await rules.load(runner, { ...scope, mode: "plan" }, history, () => false);
+      expect(rules.owners).toEqual([]);
+      expect(JSON.stringify(rules.project(history))).not.toContain("agent-only");
+      await rules.load(runner, scope, history, () => false);
+      expect(rules.owners).toEqual([{ pluginId: "rules", runtimeId: "first" }]);
+      expect(JSON.stringify(rules.project(history))).toContain("agent-only");
+    } finally { await runner.dispose(); }
+  });
+
+  it("rejects invalid revisions and applies the UTF-8 budget across plugin boundaries", async () => {
+    const first = spec("first", `export default function(pi) {
+      pi.on('session_instructions', () => ({ text: 'invalid' }), { revision: 'private/path' });
+      pi.on('session_instructions', () => ({ text: 'a'.repeat(4091) }));
+    }`);
+    const second = spec("second", `export default function(pi) {
+      pi.on('session_instructions', () => ({ text: '测x' }));
+      pi.on('session_instructions', () => ({ text: '测' }));
+    }`);
+    const runner = new TrustedExtensionRunner({ bridge: fakeBridge().bridge,
+      specs: [{ ...second, pluginId: "b" }, { ...first, pluginId: "a" }] });
+    await runner.load();
+    try {
+      const rules = new SessionInstructions();
+      await rules.load(runner, { sessionId: "s", mode: "agent", window: "" }, [], () => false);
+      expect(Object.values(rules.get("agent")!)).toEqual(["a".repeat(4091), "测"]);
+      expect(runner.getDiagnostics()).toContainEqual(expect.objectContaining({ member: "on:session_instructions" }));
+    } finally { await runner.dispose(); }
   });
 
   it("chains prompt returns in supplied extension order and handler registration order", async () => {

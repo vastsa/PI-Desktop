@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { summarizeModelCalls, type MessageUsage } from "@pi-desktop/shared";
 import { IconChevronRight, IconZap } from "../../../components/icons";
@@ -31,10 +31,7 @@ function ModelCallDetails({ usage }: { usage: MessageUsage }) {
   const { t, i18n } = useTranslation();
   const calls = useMemo(() => summarizeModelCalls(usage), [usage]);
   const [expanded, setExpanded] = useState(false);
-  const timer = useRef<number>(undefined);
   const id = useId();
-  const cancel = () => window.clearTimeout(timer.current);
-  useEffect(() => cancel, []);
   if (!calls) return null;
   const { latency, reasons, rates, average } = calls;
   const count = (amount: number) => t("chat.usageCallCount", { amount: amount.toLocaleString(i18n.language) });
@@ -48,11 +45,7 @@ function ModelCallDetails({ usage }: { usage: MessageUsage }) {
     <>
       <Button type="button" variant="ghost" className="usage-call-toggle"
         aria-expanded={expanded} aria-controls={id}
-        onPointerEnter={(event) => {
-          if (event.pointerType !== "touch" && !expanded) timer.current = window.setTimeout(() => setExpanded(true), 130);
-        }}
-        onPointerLeave={cancel}
-        onClick={() => { cancel(); setExpanded(!expanded); }}
+        onClick={() => setExpanded(!expanded)}
       >
         <span>{t(calls.complete ? "chat.usageCalls" : "chat.usageMeasuredCalls")}</span>
         <span>{count(calls.count)}{!expanded && ` · ${seconds(calls.durationMs)}`}<IconChevronRight size={13} /></span>

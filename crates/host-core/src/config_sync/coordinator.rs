@@ -89,6 +89,12 @@ pub(super) async fn sync_once(
                 return Ok(());
             }
             merge::snapshot_with_tombstones(base.as_ref(), &mut local, &selection(&config));
+            if config.mode == SyncMode::Backup {
+                local
+                    .manifest
+                    .entities
+                    .retain(|entity| !entity.retired_root_key());
+            }
             config.last_run_at = Some(Utc::now().to_rfc3339());
             save_config(&st, &config)?;
             (config, key, base, local, local_before, local_digest)

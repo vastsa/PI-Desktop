@@ -50,7 +50,9 @@ jobs:
 
       - name: Check architecture budgets
         env:
-          ARCHITECTURE_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+          # PR payloads can retain an old base SHA after main advances. Checkout
+          # tests the merge ref; its first parent is the base actually integrated.
+          ARCHITECTURE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before || 'HEAD^' }}
         run: node scripts/check-architecture.mjs
 
       - name: Unit-test the architecture checks
@@ -127,6 +129,9 @@ jobs:
       - name: Build Host RPC helper dependency
         run: pnpm --filter @pi-desktop/shared build
 
+      - name: Test native Windows OpenSSH askpass
+        run: node --test apps/desktop/test/remote-host-windows-askpass.test.mjs
+
       - name: Test GenUI document file boundaries on Windows
         run: node --test apps/desktop/test/gen-ui-file-safety.test.mjs
 
@@ -188,6 +193,9 @@ jobs:
           node scripts/e2e-goal-run-repairs.mjs
           node scripts/e2e-goal-completion.mjs
 
+      - name: Run Send now queue/process E2E
+        run: pnpm test:e2e:send-now-subagents
+
       - name: Run background completion Host/process E2E
         run: pnpm test:e2e:background-continuation
 
@@ -233,6 +241,10 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          # The shallow checkout keeps only the merge ref and its parents, so the
+          # PR base is missing when the branch merged main. Fetch it before the
+          # diff and baseline archive need it.
+          git fetch --no-tags --no-recurse-submodules --depth=1 origin "$BASE"
           changed=$(git diff --name-only "$BASE" HEAD -- apps/desktop/src/plugins/renderer-{slots,host} \
             packages/plugin-sdk/src/{renderer,renderer-composer,ui-slots}.ts examples/plugins/code-review \
             scripts/e2e-plugin-slot-history.mjs 'scripts/e2e/slot-history*' scripts/e2e/transcript-long-history.tsx)
@@ -265,6 +277,106 @@ jobs:
       - name: Run File Manager directory location E2E
         run: xvfb-run --auto-servernum pnpm test:e2e:file-manager-directory
 
+  session-experts-mcp-e2e:
+    name: Session Experts MCP Host/Sidecar E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace packages and sidecar bundle
+        run: |
+          pnpm build:js
+          pnpm --filter @pi-desktop/agent-runtime bundle
+
+      - name: Build host-core
+        run: cargo build -p host-core --locked
+
+      - name: Run Session Experts private MCP E2E
+        run: pnpm test:e2e:session-experts:mcp
+
+  session-experts-electron-e2e:
+    name: Session Experts Electron E2E · ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core, ux-lifecycle]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes openbox xauth x11-utils xvfb
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Electron binary
+        run: pnpm --filter @pi-desktop/desktop exec install-electron
+
+      - name: Configure Chromium SUID sandbox
+        run: |
+          sandbox=apps/desktop/node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
+
+      - name: Build workspace packages and Desktop bundle
+        run: |
+          pnpm build:js
+          pnpm --filter @pi-desktop/agent-runtime bundle
+          pnpm --filter @pi-desktop/desktop build
+
+      - name: Build host-core
+        run: cargo build -p host-core --locked
+
+      - name: Run Session Experts core Electron E2E shard
+        if: matrix.shard == 'core'
+        run: |
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:tasks-guards
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:subagents
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:loop-defense
+
+      - name: Run Session Experts UX & lifecycle Electron E2E shard
+        if: matrix.shard == 'ux-lifecycle'
+        run: |
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:lifecycle
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:plan-goal
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:migration-sending
+          xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:session-experts:composer-ux
+
   ui-paths:
     if: github.event_name == 'pull_request'
     permissions:
@@ -281,7 +393,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts
       - id: changes
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const { planUI } = require('./scripts/pi-ui-paths.cjs')

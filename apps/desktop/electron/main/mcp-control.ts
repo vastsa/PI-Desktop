@@ -142,8 +142,6 @@ const SESSION_MUTATION_IDS = new Set([
   "session/configure",
   "session/moveProject",
   "session/replaceMessages",
-  "session/saveRevision",
-  "session/activateRevision",
   "session/importRun",
 ]);
 
@@ -214,7 +212,6 @@ const CONTROL_OPERATION_SPECS: OperationSpec[] = [
   spec("sessionRename", "session/rename", "Rename a session.", "write", ["id", "title"]),
   spec("sessionConfigure", "session/configure", "Configure a session for its next turn, including permission mode.", "dangerous", ["id", "config"]),
   spec("sessionMoveProject", "session/moveProject", "Move an idle session to another project.", "write", ["input"]),
-  spec("sessionListRevisions", "session/listRevisions", "List transcript revisions.", "read", ["input"]),
   spec("sessionGetScratchPath", "session/getScratchPath", "Return a session scratch path.", "read", ["input"]),
   spec("sessionImportScan", "session/importScan", "Scan supported external session sources.", "read", []),
   spec("modelConfigImportScan", "modelConfig/importScan", "Scan supported model configuration sources.", "read", []),
@@ -304,7 +301,7 @@ const CORE_TOOL_SPECS = [
     objectSchema({
       title: stringSchema(),
       projectPath: stringSchema(),
-      mode: { type: "string", enum: ["agent", "plan", "goal"] },
+      mode: { type: "string", enum: ["agent", "ptc", "plan", "goal"] },
       providerId: stringSchema(),
       modelId: stringSchema(),
       thinkingLevel: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
@@ -350,7 +347,7 @@ const CORE_TOOL_SPECS = [
     "Configure a session for its next turn, including permission mode. Set confirm=true; this can enable Auto tool approval.",
     objectSchema({
       id: stringSchema("Session id."),
-      mode: { type: "string", enum: ["agent", "plan", "goal"] },
+      mode: { type: "string", enum: ["agent", "ptc", "plan", "goal"] },
       providerId: stringSchema(),
       modelId: stringSchema(),
       thinkingLevel: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },

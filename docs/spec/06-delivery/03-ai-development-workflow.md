@@ -676,8 +676,9 @@ The checkout that supplies the model configuration is always trusted.
 | Stage | Default model | Thinking |
 |---|---|---|
 | Issue triage and duplicate detection, requirement refinement | HY4 Flash | high |
-| Analysis, implementation, correctness, security, data safety and summary | DeepSeek V4.1 Flash | max |
-| Documentation | HY4 Flash | max |
+| Implementation, correctness, security and data safety | DeepSeek V4.1 Flash | max |
+| Analysis, shard, verify, delta and summary | DeepSeek V4.1 Flash | high |
+| Documentation | DeepSeek V4.1 Flash | low |
 
 - `pi.yml` accepts `@pi <request>` from a human with repository write access.
   Questions and reviews receive a tracking comment. Mentions in a new issue
@@ -748,8 +749,21 @@ The checkout that supplies the model configuration is always trusted.
   The review uses trusted policy and spec excerpts. It treats PR text, patches
   and up to three explicitly linked local issues as untrusted data. It checks
   [#2137](https://github.com/vastsa/PI-Desktop/issues/2137) for requirement
-  context and UI evidence. Separate jobs review functional correctness,
-  security, data safety and documentation in parallel. Each has just one
+  context and UI evidence. On PRs with up to 30 changed code files, full
+  reviews run functional correctness, security, data safety and documentation in
+  parallel; on larger full reviews, `scripts/pi-review-shards.cjs` partitions
+  changed code into up to six subsystem shards plus documentation so each shard
+  gets a dedicated prompt and budget. Once a full baseline completes,
+  `scripts/pi-review-state.cjs` reads the latest bot-authored Review Ledger
+  comment, compares Git blob SHAs to isolate newly changed files across rebases
+  and `main` merges, and runs targeted `verify` and `delta` (or `docs`) follow-up
+  stages instead of re-sampling the whole PR. Follow-up runs enforce convergence:
+  only `high` and `medium` issues become tracked findings (`F-xx`), unchanged
+  already-read files escalate only on `high`-severity findings, and maintainers
+  with write access can override via `@pi full-review` or `@pi dismiss F-xx`.
+  PR-branch concurrency cancels superseded runs when newer commits arrive.
+  See [stateful sharded PR review](../../adr/stateful-sharded-pr-review.md). Each
+  stage has just one
   [read-only repository tool](../../adr/ci-review-git-objects.md): inspect
   the pinned head and base as Git objects, check changes against surrounding
   implementations, unchanged callers, tests and specs. A report without a
@@ -758,14 +772,15 @@ The checkout that supplies the model configuration is always trusted.
   Scoped searches and numbered read windows support targeted verification;
   an inspector should stop as soon as the main risks have been checked.
   The gate classifies up to 10 files and 500 changed lines as small, up to
-  60 files and 4,000 changed lines as medium, and larger changes as large.
-  Allow 16/32/64 exploration turns respectively, half for documentation.
-  At a turn boundary reaching that limit, three times as many tool calls,
-  or 40 minutes, remove the tools and request a final report with gaps.
+  60 files and 4,000 changed lines as medium, and larger changes as large, sizing
+  each shard or follow-up stage from its own file scope. Allow 16/32/64
+  exploration turns respectively, half for documentation and at most 32 for
+  `verify`. At a turn boundary reaching that limit, three times as many tool
+  calls, or 40 minutes, remove the tools and request a final report with gaps.
   The action has two extra turns as a backstop and a 50-minute step limit
   inside a 60-minute job. These are ceilings, not response length targets.
-  A tool-free fifth call uses only the available reports to produce one advisory
-  review per PR head. Each text report
+  A tool-free synthesis call uses only `pi-review-plan.json` and the available
+  stage reports to produce one advisory review per PR head. Each text report
   follows the same language rule so the summary can retain the second
   language without receiving raw PR text. If synthesis fails, the available
   reports appear together. Skip synthesis if no inspection produced evidence.
@@ -792,8 +807,8 @@ The checkout that supplies the model configuration is always trusted.
   An unpriced stage shows no amount and the total includes priced stages only.
   The folded usage section credits
   [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action/) and states
-  no separate price disclaimer. Checkpoint only aggregate turns, calls, budget status and
-  measured usage, never intermediate prose or raw events. Prefer the action's
+  no separate price disclaimer. Checkpoint only aggregate turns, calls, budget status,
+  literal read paths and measured usage, never intermediate prose, file contents or raw events. Prefer the action's
   final usage over the checkpoint; a recovered subtotal is marked incomplete.
   Separate mentions and triage have their own run accounting.
 - `scripts/pi-ui-paths.cjs` selects candidate controls from changed patch
@@ -831,9 +846,11 @@ scripts/pi-reply-language.cjs     public reply language and static locale select
 scripts/pi-mention-evidence.cjs   bounded Node test log observations
 .github/workflows/pi-pr-review.yml   automatic review of green PRs
 scripts/pi-pr-review.cjs          PR resolution, CI gate, prompt and comment
+scripts/pi-review-state.cjs       bot-owned review ledger, blob-SHA delta and reconciliation
+scripts/pi-review-shards.cjs      subsystem sharding and follow-up stage planner
 scripts/pi-review-repository.mjs  restricted head/base Git object queries
 scripts/pi-review-budget.mjs      inspection limits and safe turn checkpoints
-scripts/pi-review-report.cjs      per-dimension evidence and Markdown output
+scripts/pi-review-report.cjs      per-stage evidence, ledger blocks and Markdown output
 .github/workflows/pi-triage.yml   configuration validation and live triage
 scripts/pi-triage.cjs             manual write authorization and target check
 ```

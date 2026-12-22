@@ -662,6 +662,15 @@
   transform: rotate(-90deg);
 }
 
+.update-card-recent-disclosure svg:not(.is-collapsed) {
+  opacity: 0;
+}
+
+.update-card-recent-toolbar:hover .update-card-recent-disclosure svg,
+.update-card-recent-disclosure:focus-visible svg {
+  opacity: 1;
+}
+
 .update-card-recent-label {
   color: var(--ds-text-muted);
   font-size: var(--text-sm);
@@ -681,7 +690,7 @@
 
 .update-card-recent-list {
   display: flex;
-  /* Ten 28px rows, their nine gaps and the 2px inset, then it scrolls. */
+  /* The dragged height arrives inline; rows past it scroll. */
   max-height: 291px;
   min-height: 0;
   flex-direction: column;
@@ -755,32 +764,63 @@
   white-space: nowrap;
 }
 
-.update-card-recent-more {
-  padding: 4px 6px 4px 20px;
-  color: var(--ds-text-muted);
-  font-size: var(--text-xs-plus);
+/* Mirrors the sidebar handle: hairline, grip pill on hover and focus. */
+.update-card-recent-resizer {
+  position: relative;
+  flex: 0 0 auto;
+  height: 9px;
+  margin: 0 6px;
+  cursor: row-resize;
+  touch-action: none;
+  outline: none;
 }
 
-/* The two settings that own this list, on the same card. */
+.update-card-recent-resizer::before,
+.update-card-recent-resizer::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  border-radius: var(--radius-full);
+  transform: translateX(-50%);
+  transition: background var(--motion-duration-fast) var(--motion-ease-out),
+    opacity var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.update-card-recent-resizer::before {
+  top: 4px;
+  width: 100%;
+  height: 1px;
+  background: var(--ds-border-subtle);
+  opacity: 0;
+}
+
+.update-card-recent-resizer:hover::before,
+.update-card-recent-resizer:focus-visible::before,
+.update-card-recent-resizer:active::before {
+  opacity: 1;
+}
+
+.update-card-recent-resizer::after {
+  top: 3px;
+  width: 32px;
+  height: 3px;
+  background: var(--ds-accent);
+  opacity: 0;
+}
+
+.update-card-recent-resizer:hover::after,
+.update-card-recent-resizer:focus-visible::after,
+.update-card-recent-resizer:active::after {
+  opacity: 1;
+}
+
+/* The hint beside the list. */
 .update-card-recent-settings {
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 12px;
   padding: 40px 14px 14px;
-}
-
-.update-card-recent-setting {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.update-card-recent-setting + .update-card-recent-setting {
-  padding-top: 10px;
-  border-top: 1px solid var(--ds-border-subtle);
 }
 
 .update-card-recent-note {

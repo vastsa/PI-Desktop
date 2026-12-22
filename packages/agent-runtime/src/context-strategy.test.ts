@@ -5,12 +5,14 @@ import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ContextCompactionRecord, TrustedExtensionSpec, UiMessage } from "@pi-desktop/shared";
 import type { ContextStrategy, ContextStrategyContext } from "@pi-desktop/plugin-sdk";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { IdleCacheWarming } from "./idle-cache-warming.js";
+import { contextBudgetLimitsFor } from "./context-budget.js";
 import { ContextCoordinator } from "./context-coordinator.js";
 import { applyContextPlan, contextUnits, validateReplacement } from "./context-plan.js";
 import { clearTrustedExtensionCache } from "./extensions/runner.js";
 import { HandlerLifecycle } from "./extensions/handler-lifecycle.js";
+import { LocalRequestError } from "@earendil-works/pi-ai";
 import { DesktopAgentRuntime, type AgentRuntimeOptions } from "./runtime.js";
 
 const history: UiMessage[] = ["first request", "first reply", "second request", "second reply"].map((content, index) => ({
@@ -25,8 +27,8 @@ afterEach(async () => {
 
 async function fixture(options: {
   source?: string; tool?: boolean | "new_context"; failStorage?: boolean; retry?: boolean; onSystemWrite?: () => void;
-  failCheckpoint?: boolean; revoke?: boolean;
-  history?: UiMessage[];
+  failCheckpoint?: boolean; revoke?: boolean; onFirstRequest?: () => void;
+  history?: UiMessage[]; encryptedReasoning?: string; inputTokens?: (body: string) => number;
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "pi-strategy-"));
   const entry = join(root, "strategy.ts");
@@ -39,9 +41,29 @@ async function fixture(options: {
     let body = "";
     for await (const chunk of request) body += chunk;
     requests.push(body);
+    if (requests.length === 1) options.onFirstRequest?.();
     if (options.retry && requests.length === 1) {
       response.writeHead(503, { "content-type": "application/json", "retry-after": "0" });
       response.end(JSON.stringify({ error: { message: "temporarily unavailable" } }));
+      return;
+    }
+    if (options.encryptedReasoning) {
+      const inputTokens = options.inputTokens?.(body) ?? 100;
+      const reasoning = { id: `rs-${requests.length}`, type: "reasoning", summary: [], encrypted_content: options.encryptedReasoning };
+      const reply = { id: `m-${requests.length}`, type: "message", role: "assistant", status: "completed",
+        content: [{ type: "output_text", text: "Reply.", annotations: [] }] };
+      const frames = [
+        { type: "response.created", response: { id: "fixture" } },
+        { type: "response.output_item.added", output_index: 0, item: { id: reasoning.id, type: "reasoning", summary: [] } },
+        { type: "response.output_item.done", output_index: 0, item: reasoning },
+        { type: "response.output_item.added", output_index: 1, item: { ...reply, content: [], status: "in_progress" } },
+        { type: "response.output_text.delta", output_index: 1, content_index: 0, delta: "Reply." },
+        { type: "response.output_item.done", output_index: 1, item: reply },
+        { type: "response.completed", response: { id: "fixture", status: "completed", output: [reasoning, reply],
+          usage: { input_tokens: inputTokens, output_tokens: 10, total_tokens: inputTokens + 10 } } },
+      ];
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(frames.map((frame) => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join(""));
       return;
     }
     const tool = options.tool && requests.length === 1;
@@ -121,6 +143,50 @@ it.each([undefined, "codex"])("restores the %s checkpoint shape without changing
     expect(wire.indexOf("first request")).toBeLessThan(wire.indexOf("second request"));
     expect(wire.indexOf("second request")).toBeLessThan(wire.indexOf("Checkpoint fixture."));
   } else expect(wire).not.toContain("first request");
+});
+
+it("restores trusted guidance without rerunning its handler or appending prompt churn", async () => {
+  const run = await fixture({ source: `
+    pi.on('session_instructions', async (_event, ctx) => {
+      const { readFileSync } = await import('node:fs');
+      return { text: readFileSync(ctx.cwd + '/rules.txt', 'utf8') };
+    });
+  ` });
+  const file = join(run.base.projectPath!, "rules.txt");
+  writeFileSync(file, "frozen-guidance-original");
+  const first = await run.start();
+  await first.prompt("start");
+  await first.dispose();
+  expect(run.requests[0]).toContain("frozen-guidance-original");
+  writeFileSync(file, "frozen-guidance-changed");
+  const systemRows = () => run.writes.flatMap(item => {
+    const { method, params } = item as { method: string; params: { message?: UiMessage } };
+    return method === "session.appendMessage" && params.message?.modelSystem ? [params.message] : [];
+  });
+  const rows = systemRows();
+  run.base.history = [...history, ...rows];
+  const restored = await run.start();
+  await restored.prompt("continue");
+  expect(run.requests[1]!.match(/frozen-guidance-\w+/g)).toEqual(["frozen-guidance-original"]);
+  expect(systemRows()).toEqual(rows);
+  await restored.dispose();
+  run.base.trustedExtensions = [];
+  const revoked = await run.start();
+  await revoked.prompt("without the plugin");
+  expect(run.requests[2]).not.toContain("frozen-guidance-");
+});
+
+it("refreshes a trusted section at a successful checkpoint, not at each turn", async () => {
+  const run = await fixture({ source: `let calls = 0;
+    pi.on('session_instructions', () => ({ text: 'rule-generation-' + ++calls }));` });
+  const runtime = await run.start();
+  await runtime.prompt("before checkpoint");
+  await runtime.prompt("same window");
+  expect(run.requests.at(-1)).toContain("rule-generation-1");
+  await runtime.compactManually();
+  expect(run.checkpoint).toBeDefined();
+  await runtime.prompt("after checkpoint");
+  expect(run.requests.at(-1)!.match(/rule-generation-\d+/g)).toEqual(["rule-generation-2"]);
 });
 
 const selected = "plugin:demo/notes";
@@ -266,6 +332,31 @@ it("projects once per logical request, preserving the current tool transaction a
     expect(request).not.toContain("first request");
   }
   expect(JSON.stringify(run.writes)).not.toContain("NOTES-");
+  expect(run.checkpoint).toBeUndefined();
+});
+
+it("projects the tool continuation with the newly selected model budget", async () => {
+  let select: () => void;
+  const run = await fixture({ tool: true, onFirstRequest: () => select(), source: `
+    pi.registerContextStrategy({ id: "notes", project(request) {
+      const ids = request.entries.filter(entry => entry.removable).map(entry => entry.id);
+      return { operations: [{ kind: "summarize", ids, text: "WINDOW-" + request.budget.hardLimit }] };
+    }});` });
+  const runtime = await run.start(selected);
+  const limits = { contextWindow: 64_000, maxTokens: 1_024 };
+  select = () => runtime.queueModelSelection({
+    turnId: "switch-turn", version: 1, thinkingLevel: "off", fastMode: false,
+    provider: { ...run.base.provider, modelId: "next", modelConfig: {
+      source: "generic", name: "next", baseUrl: run.base.provider.baseUrl!, ...limits,
+      reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    } },
+  });
+  await runtime.prompt("Continue with the selected model", "switch-user", "switch-turn");
+  expect(run.requests.map(body => JSON.parse(body).model)).toEqual(["fixture", "next"]);
+  const marker = `WINDOW-${contextBudgetLimitsFor(limits).hardLimit}`;
+  expect(run.requests[0]).not.toContain(marker);
+  expect(run.requests[1]).toContain(marker);
+  expect(run.requests[1]).toContain('"tool_call_id":"transaction"');
   expect(run.checkpoint).toBeUndefined();
 });
 
@@ -508,4 +599,166 @@ it("counts repeated references, rejects cycles and cannot split a tool transacti
   expect(() => applyContextPlan(incomplete, { operations: [
     { kind: "summarize", ids: [incomplete[1]!.view.id], text: "missing result" },
   ] }, true)).toThrow();
+});
+
+function useReasoningResponses(base: AgentRuntimeOptions) {
+  Object.assign(base, { thinkingLevel: "high" });
+  Object.assign(base.provider, {
+    apiStyle: "responses", supportsReasoning: true, supportedThinkingLevels: ["off", "high"],
+  });
+}
+
+const DROP_REASONING = 'payload.input.filter((item) => item.type !== "reasoning")';
+it.each([
+  ["keeps", "return { ...payload };", 2],
+  ["shrinks", "return { ...payload, input: payload.input.slice(-1) };", 2],
+  ["grows", 'return replayed ? { ...payload, padding: "x".repeat(2_000_000) } : { ...payload };', 1],
+  ["trades ciphertext for text",
+    'return replayed ? { ...payload, input: [{ role: "user", content: "x".repeat(1_100_000) }] } : { ...payload };', 1],
+  ["trades ciphertext for text across handlers", `return { ...payload, input: ${DROP_REASONING} }; });
+    pi.on("before_provider_request", ({ payload }) => {
+      return payload.input.length > 2 ? { ...payload, padding: "word ".repeat(220_000) } : { ...payload };`, 1],
+])("charges a returned payload only for what the extension adds: %s", async (label, handler, dispatched) => {
+  // Replayed ciphertext exceeds the limit when counted as text, but the
+  // provider reports a small request: the unchanged payload must be sent.
+  const encryptedReasoning = "A".repeat(1_200_000);
+  const run = await fixture({
+    encryptedReasoning, history: [],
+    source: `pi.on("before_provider_request", ({ payload }) => {
+      const replayed = payload.input.some((item) => item.type === "reasoning");
+      ${handler}
+    });`,
+  });
+  useReasoningResponses(run.base);
+  const runtime = await run.start();
+  for (const text of ["First", "Second"]) {
+    await runtime.prompt(text).catch((error: unknown) => expect(error).toBeInstanceOf(Error));
+  }
+  expect(run.requests).toHaveLength(dispatched);
+  if (label === "keeps") expect(run.requests[1]!.includes(encryptedReasoning)).toBe(true);
+  expect(JSON.stringify(run.events).includes("context-validation")).toBe(dispatched === 1);
+});
+
+it("does not charge an addition repeated every turn twice", async () => {
+  // Provider usage already contains the previous turn's addition.
+  const run = await fixture({
+    encryptedReasoning: "A".repeat(64), history: [],
+    inputTokens: (body) => Math.ceil(body.length / 4),
+    source: 'pi.on("before_provider_request", ({ payload }) => ({ ...payload, padding: "word ".repeat(48_000) }));',
+  });
+  useReasoningResponses(run.base);
+  const runtime = await run.start();
+  for (const text of ["First", "Second", "Third"]) await runtime.prompt(text);
+  expect(run.requests).toHaveLength(3);
+  expect(JSON.stringify(run.events)).not.toContain("context-validation");
+});
+
+it("dispatches a small edit to long text without spaces", async () => {
+  // Unbroken text looks like base64, but it is charged as text on both sides.
+  const run = await fixture({
+    encryptedReasoning: "A".repeat(64), history: [],
+    source: `pi.on("before_provider_request", ({ payload }) => ({ ...payload, input: payload.input.map((item) =>
+      item.role !== "user" ? item : { ...item, content: item.content.map((part) =>
+        ({ ...part, text: part.text.slice(0, -1) + " " })) }) }));`,
+  });
+  useReasoningResponses(run.base);
+  Object.assign(run.base.provider, { modelConfig: {
+    source: "generic", name: "Fixture", baseUrl: run.base.provider.baseUrl, reasoning: true, input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100_000, maxTokens: 8_192,
+  } });
+  const runtime = await run.start();
+  await runtime.prompt("x".repeat(200_000));
+  expect(run.requests).toHaveLength(1);
+  expect(run.requests[0]).toContain(`${"x".repeat(1_000)} "`);
+  expect(JSON.stringify(run.events)).not.toContain("context-validation");
+});
+
+describe("validateReplacement against the dispatched request", () => {
+  const cipher = "gAAAAB".repeat(1_000);
+  const image = `data:image/png;base64,${"iVBORw0KGgo".repeat(600)}`;
+  const notes = "plain words ".repeat(300);
+  const sent = {
+    tokens: 1_500,
+    payload: { input: [
+      { type: "reasoning", encrypted_content: cipher },
+      { role: "user", content: [{ type: "input_image", image_url: image }, { type: "input_text", text: notes }] },
+    ] },
+  };
+  const [reasoning, user] = sent.payload.input;
+  const check = (input: unknown[]) => () => validateReplacement({ input }, 2_000, sent);
+  const text = (value: string) => ({ role: "user", content: [{ type: "input_text", text: value }] });
+
+  it.each([
+    ["an unchanged request", [reasoning, user]],
+    ["a request without its ciphertext or image", [text(notes)]],
+    ["an in-place edit of replayed text", [reasoning, { ...user, content: [
+      { type: "input_image", image_url: image }, { type: "input_text", text: notes.replaceAll("plain", "clean") }] }]],
+    ["text replaced by shorter text", [reasoning, text("short words ".repeat(100))]],
+    ["a small addition", [reasoning, user, text("more words ".repeat(20))]],
+  ])("accepts %s", (_label, input) => {
+    expect(check(input)).not.toThrow();
+  });
+
+  it.each([
+    ["ciphertext traded for the same amount of text", [text("x".repeat(cipher.length)), user]],
+    ["an image traded for the same amount of text", [reasoning, text(notes), text("word ".repeat(image.length / 5))]],
+    ["ciphertext moved into a text field", [text(cipher), user]],
+    ["ciphertext repeated", [reasoning, reasoning, user]],
+    ["a large addition", [reasoning, user, text("word ".repeat(500))]],
+  ])("rejects %s", (_label, input) => {
+    expect(check(input)).toThrow(LocalRequestError);
+  });
+
+  it("gives no credit for removed message framing", () => {
+    // The request estimate never charged roles, ids or JSON punctuation.
+    const items = Array.from({ length: 200 }, (_, index) => ({ type: "function_call_output", call_id: `call_${index}`, output: "ok" }));
+    expect(() => validateReplacement({ input: [text("word ".repeat(500))] }, 2_000,
+      { tokens: 1_500, payload: { input: items } })).toThrow(LocalRequestError);
+  });
+
+  const dataUrl = (bytes: string) => `data:image/png;base64,${bytes}`;
+  it.each<[string, (bytes: string) => unknown]>([
+    ["Responses reasoning", (bytes) => ({ type: "reasoning", encrypted_content: bytes })],
+    ["Responses image", (bytes) => ({ type: "input_image", image_url: dataUrl(bytes) })],
+    ["Completions image", (bytes) => ({ type: "image_url", image_url: { url: dataUrl(bytes) } })],
+    ["Completions encrypted reasoning", (bytes) => ({ type: "reasoning.encrypted", data: bytes })],
+    ["Completions signed reasoning", (bytes) => ({ type: "reasoning.text", text: "", signature: bytes })],
+    ["Copilot reasoning", (bytes) => ({ role: "assistant", content: "ok", reasoning_opaque: bytes })],
+    ["Anthropic image", (bytes) => ({ type: "image", source: { type: "base64", media_type: "image/png", data: bytes } })],
+    ["Anthropic signature", (bytes) => ({ type: "thinking", thinking: "ok", signature: bytes })],
+    ["Anthropic redacted thinking", (bytes) => ({ type: "redacted_thinking", data: bytes })],
+    ["Google image", (bytes) => ({ inlineData: { mimeType: "image/png", data: bytes } })],
+    ["Google signature", (bytes) => ({ text: "ok", thoughtSignature: bytes })],
+    ["Interactions image", (bytes) => ({ type: "image", mime_type: "image/png", data: bytes })],
+    ["Interactions signature", (bytes) => ({ type: "thought", signature: bytes })],
+    ["Mistral image", (bytes) => ({ type: "image_url", imageUrl: dataUrl(bytes) })],
+    ["Bedrock signature", (bytes) => ({ reasoningContent: { reasoningText: { text: "ok", signature: bytes } } })],
+    ["pi-messages thinking signature", (bytes) => ({ type: "thinking", thinking: "ok", thinkingSignature: bytes })],
+    ["pi-messages text signature", (bytes) => ({ type: "text", text: "ok", textSignature: bytes })],
+  ])("keeps %s free in place but never as payment for text", (_label, block) => {
+    const replayed = { tokens: 1_500, payload: { input: [block(cipher)] } };
+    const returned = (input: unknown[]) => () => validateReplacement({ input }, 2_000, replayed);
+    expect(returned([block(cipher)])).not.toThrow();
+    expect(returned([])).not.toThrow();
+    expect(returned([text("x".repeat(cipher.length))])).toThrow(LocalRequestError);
+    expect(returned([text(cipher)])).toThrow(LocalRequestError);
+    expect(returned([block(cipher.replaceAll("g", "h"))])).toThrow(LocalRequestError);
+  });
+
+  it.each<[string, (value: string) => unknown]>([
+    ["message text", (value) => text(value)],
+    ["a plain string message", (value) => ({ role: "user", content: value })],
+    ["tool arguments", (value) => ({ type: "function_call", arguments: value })],
+    ["tool output", (value) => ({ type: "function_call_output", output: value })],
+    ["a link", (value) => ({ type: "image_url", image_url: { url: `https://example.invalid/${value}` } })],
+    ["a tool argument named data", (value) => ({ type: "tool_use", input: { data: value } })],
+    // The request estimate charges hosted search results as text.
+    ["a hosted search result", (value) => ({ type: "web_search_result", encrypted_content: value })],
+  ])("credits unbroken %s as the text it was charged as", (_label, block) => {
+    const replayed = { tokens: 1_500, payload: { input: [block(cipher)] } };
+    const returned = (input: unknown[]) => () => validateReplacement({ input }, 2_000, replayed);
+    expect(returned([block(`${cipher.slice(0, -1)} `)])).not.toThrow();
+    expect(returned([text("word ".repeat(cipher.length / 5))])).not.toThrow();
+    expect(returned([block(cipher), text("word ".repeat(500))])).toThrow(LocalRequestError);
+  });
 });

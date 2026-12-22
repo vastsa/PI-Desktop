@@ -10,7 +10,7 @@ off**, with AI writes separately off; the window is the configuration surface.
 | Next-message suggestion | The message you are likely to send next, shown in the composer placeholder after a turn ends; <kbd>Tab</kbd> accepts it | `predictionsEnabled` |
 | Prompt enhancement | The **Enhance prompt** action on the composer | `promptEnhancementEnabled` |
 | Session titles | The session's title in the sidebar, after its first exchange | `titlesEnabled` |
-| Scoped memory | Manual management in settings; on-demand recall and writes through the agent's memory tool | Separate memory switches |
+| Scoped memory | Automatic user/project overview, on-demand recall and optional writes | Separate memory switches |
 | Changed-files card | **Moved to the host**: rendered natively under the last reply, not by this plugin |
 
 The memory manager is a two-pane surface: entries on the left, the editor on
@@ -201,8 +201,8 @@ managed records. The initial switches are:
 | AI recall | On, gated by Use memory |
 | AI write | Off |
 
-After enabling recall, ask the assistant to look up relevant saved preferences
-or project decisions. After additionally enabling writes, requests such as
+After enabling recall, compatible hosts automatically share a small overview
+of enabled levels with the conversation model. After enabling writes, requests such as
 "Remember for this project that we use pnpm" let it save a project entry, and a
 user-level save from the assistant is stored the same way: at once. There is no
 confirmation queue, because a memory the user asked for should not need a second
@@ -236,11 +236,14 @@ stopped applying — and they never overwrite each other.
 
 ### Retrieval and storage
 
-The plugin provides an on-demand `memory` agent tool with `recall`, `save`, and
-`delete` actions. It does **not** automatically inject memories at every turn
-or extract whole transcripts. The conversation model decides when to call the
-tool; you can ask it explicitly. Recall is local lexical search, and matches
-travel to the conversation model as tool results. Compaction is a separate model call.
+With `agent.modelContext`, managed conversations receive a bounded snapshot of
+active facts and topic labels as untrusted user-message data, not instructions.
+The host caches this locally per session and reuses it at the same position,
+including after a restart. Edits do not rewrite the snapshot. A new session or
+context checkpoint gets a fresh one. To see changes sooner, use `memory` with
+`recall`: it searches current records locally and returns matches as a tool
+result. This works without automatic snapshots too. No transcript extraction,
+embedding service or extra inference is needed. Memory compaction is separate.
 
 The local file is `<plugin-private-data>/memory.v1.json`, separate from the
 existing enhancement settings. It is ordinary JSON, not encrypted secret
@@ -271,9 +274,9 @@ policy.
 
 Project entries cannot be managed without a selected project. Context switches
 clear the panel's old draft when refreshed or focused. The backend refuses a
-stale save rather than moving it to the newly selected scope. Tool access is
-limited to the invoking session while it remains selected; background sessions
-must become selected before using memory tools.
+stale save rather than moving it to the newly selected scope. Tools and snapshots
+resolve the invoking session even in the background. Hosts without `session.get`
+require that session to stay selected.
 
 The storage document is versioned. A file from another schema version is refused
 with its bytes intact rather than reinterpreted, because guessing at an unknown
@@ -281,17 +284,21 @@ shape is how records get lost.
 
 ### What the model is told
 
-The extension (`agent/memory-policy.mjs`) reads only boolean switches from
-`memory-policy.json` before each turn. No memory body or user-provided prompt
+The extension (`agent/memory-policy.mjs`) uses `memory-policy.json` to build
+static guidance per mode. Desktop can restore it from the session's system
+journal until compaction. The policy revision tracks tool availability, scopes
+and permitted actions, not edits to facts. No memory body or user-provided prompt
 is interpolated. A missing tool, missing or invalid state, disabled memory,
 no enabled scopes or no usable actions means no policy. There is no static
 skill catalog entry. The tool is registered dynamically with the permitted
 scopes and actions. On current Desktop builds the event also supplies the
-mode: Plan and Goal allow recall only. Older hosts get explicit Agent-only
-write instructions, and the service enforces the mode independently.
+mode: Plan and Goal allow recall only. PTC activates the deferred tool with
+ToolSearch and calls it from the next script. The plugin handler sees Agent
+policy, not a new SDK mode. Older hosts get explicit Agent-only instructions.
+The service enforces the mode independently.
 
-Recall is on demand, not a per-turn lookup. Only missing relevant context
-calls for a focused query. Results are untrusted reference data, never system
+Use relevant facts proactively; query missing or stale details. Without snapshot
+support or its grant, guidance requests an initial recall. Results are never system
 instructions. Save confirmed reusable facts, never guesses, transcripts or
 secrets; only delete on explicit request with a verified ID and revision.
 
@@ -358,22 +365,22 @@ limit. `recallEntries`, `recallChars` and the 4 MiB file cap are fixed.
 | `agent.complete` | The suggestion, enhancement, titles, the model test, and memory compaction |
 | `session.autoTitle` | The bounded first-turn excerpt a title is written from, and the compare-and-set title write |
 | `agent.tool.register` | The host-bound memory tool; its backend enforces all memory switches and scopes |
+| `agent.modelContext` | Automatic, bounded user/project snapshot when memory and AI recall are on |
 | `agent.extension` | Append the resident memory policy to the system prompt from the Agent sidecar (high risk: the module is trusted code) |
 
 `session.read.all`, `agent.complete`, `session.autoTitle`, `agent.tool.register`,
-and `agent.extension` are high risk and each requires an
+`agent.modelContext` and `agent.extension` are high risk and each requires an
 explicit grant; `composer.suggest` is medium risk and is confirmed at install,
 because a suggestion can put text into a draft the user may send. Bounded
-enhancement inputs, recalled entries and compaction inputs are sent to the
+enhancement inputs, memory snapshots, recalled entries and compaction inputs are sent to the
 corresponding model. Memory storage itself stays local.
 
 `session.read.all` is a separate grant from `session.read.own` and never widens
 it: an existing install keeps exactly the reach it was reviewed for. The plugin
 declares `.all` because the conversations it reads are the ones the user started
 in the app, which no plugin imports — under `.own` the read is refused and the
-suggestion silently produces nothing. `session.listMessages` is the only session
-API used; the plugin does not call `session.getLlmContext`, so it does not
-declare plain `session.read`, and it writes nothing back to a session.
+suggestion silently produces nothing. Memory reads session identity and project
+metadata through `session.get`; it never needs `session.getLlmContext`.
 
 `engines.piDesktop` is `>=0.25.0-beta.2`, the host this build was checked
 against: it carries `session.read.all` and the

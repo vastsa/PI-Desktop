@@ -25,6 +25,7 @@ import { usePluginBrowseState } from "../plugins/browse-state";
 import { subscribeRemoteInteractions } from "../../lib/remote-interactions";
 import { startModesSync } from "../modes/modes-sync";
 import { startGoalsSync } from "../goals/goals-sync";
+import { startExpertsSync } from "../experts/experts-sync";
 import { playNotificationChime } from "../../lib/notification-sound";
 import {
   clampSidebarWidth,
@@ -45,6 +46,8 @@ import {
   browserPluginTabForReveal,
   pluginWorkPanelTab,
 } from "../../lib/work-panel-tabs";
+import { newPluginViewOpenIntent } from "../../lib/plugin-view-open-request";
+import { requestToggleSessionContext, setContextWorkPanelMaximized } from "../chat/context/context-pane";
 import { useAppStore } from "../../stores/app-store";
 import { subscribeLanCatalogSync } from "../lan-webui/lan-catalog-sync";
 import { useSidebarTransition } from "./useSidebarTransition";
@@ -97,6 +100,11 @@ export function useAppShellRuntime() {
       ? (s.sessions.find((session) => session.id === s.activeSessionId)?.projectPath ?? null)
       : null,
   );
+  const activeSessionIsolatedWorktree = useAppStore((s) => {
+    if (!s.activeSessionId) return false;
+    const session = s.sessions.find((item) => item.id === s.activeSessionId);
+    return Boolean(session?.worktree && session.worktree.status !== "merged");
+  });
   const workPanelVisible = workPanelOpen;
 
   useEffect(() => {
@@ -248,6 +256,9 @@ export function useAppShellRuntime() {
   const [workPanelMaximized, setWorkPanelMaximized] = useState(false);
   const [workPanelExiting, setWorkPanelExiting] = useState(false);
   workPanelMaximizedRef.current = workPanelMaximized;
+  useLayoutEffect(() => {
+    setContextWorkPanelMaximized(workPanelMaximized);
+  }, [workPanelMaximized]);
   const workPanelReservationRequest = useRef(0);
   const workPanelExitGeneration = useRef(0);
   const workPanelExitClosing = useRef(false);
@@ -508,17 +519,18 @@ export function useAppShellRuntime() {
    * a slower invoke must never land after a newer one and restore a session the
    * user already left.
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeSessionSeq.current += 1;
     void api
       .setPluginActiveSession({
         sessionId: activeSessionId ?? null,
         projectPath: activeSessionProjectPath,
+        isolatedWorktree: activeSessionIsolatedWorktree,
         seq: activeSessionSeq.current,
         bootId: sessionPushBootId.current,
       })
       .catch(() => undefined);
-  }, [activeSessionId, activeSessionProjectPath]);
+  }, [activeSessionId, activeSessionProjectPath, activeSessionIsolatedWorktree]);
 
   useEffect(() => {
     const acknowledgeFocusedSession = () => {
@@ -654,14 +666,15 @@ export function useAppShellRuntime() {
     );
   }, [settings?.fontScale, settings?.fontSize]);
 
-  // Reply type scale: `.prose-chat` and `.message-bubble` re-scope
-  // `--font-scale` to this value, so body copy moves without moving chrome.
+  // Reply type scale: the reply token scope re-declares the `--text-*` ramp
+  // against this value (styles/tokens.css), so body copy moves without moving
+  // chrome, and the interface scale never moves the transcript.
   useEffect(() => {
     document.documentElement.style.setProperty(
       "--font-scale-reply",
       String(resolveFontScaleReply(settings ?? {})),
     );
-  }, [settings?.fontScaleReply, settings?.fontScale, settings?.fontSize]);
+  }, [settings?.fontScaleReply]);
 
   useEffect(() => {
     if (bootstrapStartedRef.current) return;
@@ -682,20 +695,16 @@ export function useAppShellRuntime() {
     void api.menuRendererReady().catch(() => undefined);
   }, [ready]);
 
-  // Mode catalog (Electron main) and run pushes (host-core) for the picker,
-  // the run status bar and Settings → Modes (ADR mode-definitions).
   useEffect(() => startModesSync(), []);
-
-  // The session's durable goal (issue #1995) is pushed by host-core; the
-  // composer's goal bar follows it for whichever session is on screen.
   useEffect(() => startGoalsSync(), []);
+  useEffect(() => startExpertsSync(), []);
 
   // The Host owns the prompt queue (D375); mirror it whenever the visible
   // session changes so a reload or a switch shows the durable entries.
   useEffect(() => {
     if (!activeSessionId) return;
     void useAppStore.getState().refreshQueuedPrompts(activeSessionId);
-  }, [activeSessionId]);
+  }, [activeSessionId, page]);
 
   useEffect(() => {
     const offEvent = api.onAgentEvent(handleAgentEvent);
@@ -762,7 +771,7 @@ export function useAppShellRuntime() {
     const offPluginViewReveal = api.onPluginViewReveal((event) => {
       useAppStore.getState().openWorkPanelTabForSession(event.sessionId, {
         ...pluginWorkPanelTab(event.pluginId, event.viewId),
-        ...(event.location ? { location: event.location } : {}),
+        ...(event.location ? { location: event.location, openRequest: newPluginViewOpenIntent() } : {}),
       });
     });
     // The renderer owns the composer; only it can answer a target probe or offer.
@@ -972,6 +981,11 @@ export function useAppShellRuntime() {
             }
             break;
           }
+          case "toggleSessionContext":
+            if (useAppStore.getState().page === "chat") {
+              requestToggleSessionContext();
+            }
+            break;
           case "abort":
             void abort().catch((error) => {
               showToast(error instanceof Error ? error.message : String(error), { variant: "error" });

@@ -227,11 +227,13 @@ providers?: PluginProviderContrib[]; // Host-owned provider rows; needs `provide
  windowAppearance?: PluginWindowAppearanceContrib; // native window background and Windows corner request; needs `ui.window.appearance`
  composerTransforms?: PluginComposerTransformContrib[]; // explicit Composer text actions; needs `composer.transform`
  modelContext?: true; // process-only onModelContext hook; needs `agent.modelContext`
+ sessionContext?: true;
  mcpServers?: PluginMcpServerContrib[];
   services?: PluginServiceContrib[];
   bus?: PluginBusContrib;
   views?: PluginViewContrib[];
   contextCards?: PluginContextCardContrib[]; // up to 8 groups; nonempty requires ui.contextCards
+  experts?: PluginExpertContrib[]; // up to 16 multi-version Session Experts; requires `agent.expert` (spec 19)
   sessionSources?: PluginSessionSourceContrib[];
   sessionCollaborationSidebar?: true; // host-rendered worker hierarchy while loaded and active in the row's project; no plugin callbacks or data access
   globalShortcuts?: PluginGlobalShortcutContrib[]; // needs `keyboard.globalShortcut`
@@ -315,6 +317,21 @@ type PluginLauncherTriggerContrib = {
  flags?: string; // no repeats, only `i` / `s` / `m` / `u`
  title?: string | { en: string; "zh-CN": string }; // non-empty, at most 120 characters
 };
+
+/** Multi-version Session Expert declaration (full schema in spec 19). */
+type PluginExpertContrib = {
+  id: string; // ^[a-z][a-z0-9._-]{0,63}$, unique within the plugin
+  label: string; // non-empty display label
+  description?: string;
+  avatar?: string; // plugin-relative image (.png/.jpg/.jpeg/.webp/.gif/.svg, <= 256 KiB)
+  latest: string; // must be an own key of `versions`
+  versions: Record<string, PluginExpertVersionContrib>; // 1..16 version specs
+};
+
+`contributes.experts` declares session-scoped multi-version Session Experts
+requiring `"agent.expert"`; see [19-session-experts.md](19-session-experts.md)
+for the complete version, private tool/MCP, role grant, avatar, and check
+contract.
 
 `launcherTriggers` claims input in the plugin launcher window (`Alt+Space` /
 `⌥+Space`; [18-plugin-launcher.md](18-plugin-launcher.md)). A pattern is matched
@@ -497,6 +514,8 @@ type PluginPermission =
  | "ui.microphone"
  | "project.create"
  | "session.read"
+ | "session.artifacts.read"
+ | "session.artifacts.preview"
  | "session.observe"
  | "session.import"
  | "session.read.own"
@@ -739,7 +758,7 @@ the oldest host you claim. Export `onLoad` / `onUnload` from `main`; there is no
    is missing: `themes` → `ui.theme`, `views` → `ui.view`, `providers` →
    `provider.register`, OAuth providers → `provider.oauth`, `composerTransforms` →
    `composer.transform`, `agentExtensions` → `agent.extension`,
-   `modelContext: true` → `agent.modelContext`,
+   `modelContext: true` or `sessionContext: true` → `agent.modelContext`,
    `windowAppearance` → `ui.window.appearance`, stdio servers →
    `mcp.server.local`, remote servers → `mcp.server.remote`, `services` →
    `background.service`, `bus.publish` → `bus.publish`, `bus.subscribe` →

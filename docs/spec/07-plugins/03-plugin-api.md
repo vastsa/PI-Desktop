@@ -660,6 +660,14 @@ Under the `workspace` root, paths are relative to the project of the tool sessio
 that invoked the call, falling back to the visible workspace for a panel call,
 which has no tool session (ADR 0266).
 
+`glob` walks the current root without blocking the main process on directory
+and file metadata reads. It returns at most 500 matches. If the plugin
+unloads or its workspace changes during the scan, the host rejects the
+request rather than returning a partial or stale result.
+Its `fs.glob` audit entry also records `durationMs`, `directories`, `entries`,
+`skippedDirs`, and `truncated` alongside the pattern and match count, never
+matched file names.
+
 `list` returns one directory's entries, name-sorted, so a plugin can walk a tree
 lazily instead of pulling a whole-repo `glob` and reassembling it. It applies the
 same guards as `glob`, because a listing is a read: files outside the declared
@@ -696,6 +704,7 @@ sandbox (ADR 0211).
 type ToolExecContext = {
  sessionId: string
  turnId?: string
+ mode?: "agent" | "plan" | "goal"
  /** Executor model for this session, `providerId/modelId`. Configuration, not transcript. */
  modelKey?: string
  thinkingLevel?: ThinkingLevel
@@ -706,6 +715,13 @@ type ToolExecContext = {
 
 `turnId` is populated for host-driven turns and matches the `turnId` of the
 corresponding `session:turnEnded` event (§5).
+
+`PluginToolExecContext.mode` is the Host-resolved plugin policy, not the
+Composer selection. Agent and built-in PTC both deliver `agent`; PTC changes
+how the call is made, not the plugin's privileges. A contract call gets `plan`
+or `goal`, including `plan` for a custom contract. A plugin cannot infer that
+a call was direct from `mode === "agent"`. Host approval, project scope and
+the plugin's own authorization checks still apply to every call.
 
 ### models (requires `models.list`)
 ```ts
@@ -843,6 +859,50 @@ session (D333 / D336). Calling this outside a tool execution fails with
 `INVALID_ARGUMENT`. Subagent rows are omitted. An in-flight call of the
 plugin's own tool is stripped from the tail. A compaction summary replaces
 pre-checkpoint history. Combined content is capped at 200k characters.
+
+### Session artifacts (local, selected session only)
+
+`pi.session.artifacts` is optional on older hosts. A process or docked view
+reads `session.getActive()` first. Every artifact operation requires
+`expectedSessionId`, an assertion about the selection, never a lookup key.
+Unknown fields, including `sessionId`, paths and destinations, are invalid.
+The host checks the plugin instance, current grants, project, host generation
+and selection revision across asynchronous boundaries, including A → B → A.
+After a selection change, discard the list, version IDs and preview together.
+
+- `list({expectedSessionId, recentTurns?, limit?, beforeRevision?})` requires
+  `session.artifacts.read`. See the [Host page and version fields](../03-runtime/06-host-rpc-protocol.md#session-artifacts-local-host-only).
+  Native and declared paths are absolute; command outputs are relative to
+  their execution directory. Paths are display data, not read capabilities.
+- `reveal({expectedSessionId, versionId})` uses the same grant. The host
+  resolves the original and reveals it without opening or returning its path.
+- `preview({expectedSessionId, versionId})` additionally requires
+  `session.artifacts.preview`. Returns `{base64}` or `{unavailable}`. Never
+  treat an untrusted snapshot as executable HTML or as current disk contents.
+- `saveAs({expectedSessionId, versionId})` requires both grants. The system
+  dialog proposes the stored basename. A cancelled dialog returns `{saved:false}`;
+  otherwise the host creates a new copy from verified bytes, never replacing
+  an existing file. An unavailable snapshot, `exists` or `saveFailed` is explicit.
+- `session:artifactsChanged` carries only `{sessionId, revision}` after commit,
+  including background settlement. It requires the read grant, the current
+  session and project scope. It reaches processes and docked views, not detached
+  panels. Requery on activation or turn completion too: empty rounds matter.
+
+### Active session directory (workspace `fs.read`)
+
+`await pi.session.getActiveDirectory?.()` returns `{ sessionId, projectPath,
+path }` for the selected local Desktop session. `path` is its absolute scratch
+directory, created on demand only while the session still exists with the
+same project binding. `projectPath` remains null for temporary chats.
+This process API takes no target id. Older hosts omit the method. Refresh on
+`session:activated`; compare the returned identity before using cached state.
+No selection, a native or remote session, stale selection, missing metadata or
+an unsafe directory yields null. A missing workspace read grant or inactive
+plugin is refused. Unexpected I/O or RPC errors reject the call.
+
+Discovery is metadata only: neither `workspace.get()` nor project roots,
+`pi.fs` containment, permissions, or session cleanup change. Do not persist the
+directory as a project or infer another session's path from it.
 
 ### session follow (no extra permission)
 
@@ -1113,6 +1173,10 @@ Semantics:
   as `null`.
 - A missing or malformed `usage_json` yields zero cache/reasoning counters —
   never a partial row.
+- `providerId`/`modelId` name the model the turn was admitted with. Token
+  counters cover the whole turn, so a turn whose model was switched at a
+  request boundary (or that ran subagents on other models) still reports its
+  admission model; per-model shares are therefore approximate for such turns.
 
 ### session collaboration (requires `desktop.control`)
 
@@ -1346,6 +1410,40 @@ pages use to close their own tab therefore does not see the host (#2599). A plug
 sends `Runtime.enable` through `cdp` opts its page into that observable state.
 `BrowserPreview` remains confined to its session's workspace/scratch roots and
 loads independently of renderer mounting.
+
+Element picking (#2393) is a host-owned affordance of the bundled Browser
+chrome, not a `pi.browser` API. Main answers the panel channels
+`browser.pickElement` and `browser.cancelElementPick` only for the
+visible bundled `pi.browser` chrome with `ui.view`, `browser.cdp`, and an
+active grant in the selected project; other plugins' calls
+fall through to the normal panel bridge. A pick runs Chromium inspect mode on
+the visible page only, one at a time. Out-of-process (cross-origin) iframes,
+including nested ones, are auto-attached for the duration of the pick and
+inspected in their own CDP sessions; other auto-attached targets are detached
+at once, and every frame session is detached when the pick ends. The chrome
+waits for `browser:pickReady` for its request before prompting for a click.
+Agent clicks and raw CDP input are mutually exclusive with a pick on the
+same page, including setup and teardown. A pick ends on a click, Escape (page or
+chrome), main-frame navigation, a tab/session switch, hiding or closing the
+page, renderer reload, or a newer pick. A pseudo-element or text node under
+the pointer stands for the element it belongs to. The picked element and its
+descendants are read in the clicked document's isolated world, without
+cloning or serializing the entire subtree first. Stop after 12,000 nodes
+and attributes, depth 128, or 100,000 markup characters and mark truncation.
+Omit scripts, styles, event handlers, custom data attributes, templates and
+embedded documents; redact password, hidden and credential-autocomplete
+controls. Strip credentials, queries and fragments from URL metadata.
+The comment header includes page and optional frame context, selector and
+bounded role/label hints from the selected subtree, not computed names from
+other controls. A restrictive content security policy precedes the markup.
+
+Main saves the reference as `<date>_<time>_<label>.html` in the session's
+paste scratch only for an accepting Composer with local scratch access.
+The Composer inserts its file card at the current caret, preserving other
+references. Main focuses the window and reports `{ status: "added" }` only
+on acknowledgement; `{ status: "cancelled" }` restores the address bar
+without adding a card. A refused add stays in the pick bar until closed.
+Picking never submits a prompt or changes the clipboard.
 
 Full-page `screenshot` captures are proportionally scaled to no more than
 1280×2048 output pixels. Viewport screenshots and raw `Page.captureScreenshot`
@@ -1828,6 +1926,29 @@ user message only. The system instructions, durable transcript, renderer, and
 subagents are unchanged. The hook does not run for `pi.agent.complete`, native
 Pi sessions, standalone requests, or compaction summaries.
 
+### Frozen session context (`agent.modelContext`)
+
+With `contributes.sessionContext: true` and the grant, a process plugin can
+call `await pi.agent.setSessionContext?.(accessKey)` to register its read
+policy. Use 1–128 ASCII letters, digits, dots, underscores or hyphens. Keep the
+key stable across restarts and ordinary content edits. Pass `null` to stop
+sharing and rotate the key when changing scope or restoring access. Never
+put a credential or memory text in this key. No registration means no reads.
+
+`onSessionContext(input, { signal })` receives the session and turn IDs and
+`reason: "initial" | "after_compaction"`. It returns `{ text }` or no value.
+The same process isolation, 250 ms timeout, eight-provider limit and 4,096
+UTF-8 byte limit apply independently of `onModelContext`. An empty string
+freezes an empty window. Missing, late or failed results are not persisted.
+
+The first accepted snapshot and its user ordinal are saved locally for the
+session, plugin, project, read policy and checkpoint. Subsequent requests,
+including cold restores, replay it as untrusted reference data on the same
+outgoing user message. A new window refreshes the snapshot. The host checks
+eligibility on replay and skips optional data that would exceed model limits.
+It never edits history or sends this hook's result to standalone completions.
+Data already sent to a provider cannot be withdrawn.
+
 ## 6. Panel bridge API
 
 The Panel UI does not get the full `pi` directly; instead:
@@ -1980,6 +2101,8 @@ which handles these built-in channels before falling back to `onPanelInvoke`:
 | `net.fetch` | `net.fetch` |
 | `net.getCapabilities` | None |
 | `session.getActive` | None |
+| `session.artifacts.list`, `session.artifacts.reveal` | `session.artifacts.read` |
+| `session.artifacts.preview`, `session.artifacts.saveAs` | `session.artifacts.read` and `session.artifacts.preview` |
 | `ui.revealView` | `ui.view` |
 
 `plugin.setSettings`, `fs.remove`, and arbitrary Electron IPC are not exposed. A

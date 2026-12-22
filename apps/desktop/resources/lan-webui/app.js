@@ -24,6 +24,7 @@
 
   const state = {
     me: null,
+    passwordLogin: false,
     route: { view: "home", archived: false },
     online: true,
     drafts: new Map(),
@@ -135,6 +136,21 @@
     for (const button of app.querySelectorAll("[data-mutation]")) button.disabled = lost || approving.has(button.dataset.approval);
     state.syncComposer?.();
   }
+  // Safari's keyboard does not resize any layout viewport: the layout viewport
+  // keeps the whole page while the visual viewport shrinks and the page scrolls.
+  // A plain dvh or sticky bottom would therefore leave a blank strip below the
+  // composer and the New conversation capsule, so the visible height drives the
+  // page's min-height, the dock and the fixed bottom layers instead.
+  function syncViewportInsets() {
+    const viewport = window.visualViewport;
+    const visible = viewport?.height ?? window.innerHeight;
+    const root = document.documentElement.style;
+    root.setProperty("--viewport-h", `${Math.round(visible)}px`);
+    root.setProperty("--keyboard-inset", `${Math.max(0, Math.round(window.innerHeight - visible))}px`);
+  }
+  window.addEventListener("resize", syncViewportInsets);
+  window.visualViewport?.addEventListener("resize", syncViewportInsets);
+  syncViewportInsets();
   const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, "");
 
   async function copyWithFeedback(text, button) {
@@ -185,6 +201,7 @@
   }
 
   async function api(method, path, body, key) {
+    const deviceId = state.me?.access.deviceId;
     const headers = { Accept: "application/json" };
     const multipart = body instanceof FormData;
     if (method === "POST") {
@@ -198,6 +215,9 @@
     } catch {
       throw new ApiError(0, "NETWORK");
     }
+    if (path === "/v1/me" && (response.ok || response.status === 401)) {
+      state.passwordLogin = response.headers.get("X-PI-WebUI-Auth") === "password";
+    }
     let data = null;
     try {
       data = await response.json();
@@ -206,11 +226,7 @@
     }
     if (!response.ok) {
       const code = data?.code || "FAILED";
-      if (response.status === 401 && path.startsWith("/v1/") && state.me) {
-        state.me = null;
-        closeEvents();
-        showPair();
-      }
+      if (response.status === 401 && path.startsWith("/v1/") && state.me && state.me.access.deviceId === deviceId) showPair();
       throw new ApiError(response.status, code);
     }
     return data;
@@ -226,6 +242,13 @@
     load: (sessionId) => api("GET", `/v1/sessions/${enc(sessionId)}/models`),
     save: (sessionId, choice) => api("POST", `/v1/sessions/${enc(sessionId)}/model`, choice, newKey()),
     refresh: (sessionId) => state.route.view === "chat" && state.route.sessionId === sessionId ? render({ refresh: true }) : undefined,
+    onSavingChange: () => state.syncComposer?.(),
+  });
+  const thinkingPicker = window.createLanThinkingPicker({
+    t, fail,
+    save: (sessionId, choice) => api("POST", `/v1/sessions/${enc(sessionId)}/thinking`, choice, newKey()),
+    refresh: (sessionId) => state.route.view === "chat" && state.route.sessionId === sessionId ? render({ refresh: true }) : undefined,
+    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
     onSavingChange: () => state.syncComposer?.(),
   });
   const { createDrafts, summary: attachmentSummary, chips: attachmentChips, body: attachmentBody } = window.LanAttachments;
@@ -244,7 +267,7 @@
     menu: (kind, item, title, opener) => openSheet(title, organizeActions(kind, item), opener),
     device: () => state.me?.label ?? "",
   });
-  /** What a conversation opened from the new-conversation page does first: send its draft or choose a model. */
+  /** What a conversation opened from the new-conversation page does first: send its draft, choose a model or a reasoning level. */
   let handoff = null;
   let composerSubmit = null;
   const compose = window.createLanCompose({
@@ -266,6 +289,7 @@
     attachmentDraft,
     limits: window.LanAttachments.limits,
   });
+  const contextCard = window.createLanContextCard({ t, el, icon, api, enc });
 
   async function loadAll(path) {
     const items = [];
@@ -306,6 +330,7 @@
     modelPicker.dismiss();
     rail.close(false);
     if (!sheet.hidden) closeSheet(false);
+    contextCard.close(false);
     const prefill = takePairingCode();
     if (prefill && !state.me) {
       showPair("", prefill);
@@ -337,7 +362,14 @@
         if (state.events === source) fail(error);
       }
     });
-    source.addEventListener("error", () => setOffline(true));
+    source.addEventListener("revoked", () => {
+      if (state.events === source && state.passwordLogin) showPair();
+    });
+    source.addEventListener("error", () => {
+      if (state.events !== source) return;
+      setOffline(true);
+      if (state.passwordLogin && source.readyState === EventSource.CLOSED) void api("GET", "/v1/me").catch(fail);
+    });
     source.addEventListener("change", (event) => {
       let data = {};
       try {
@@ -382,6 +414,7 @@
       ...actions.map((action) => el("button", {
         type: "button",
         class: action.danger ? "danger" : "",
+        "aria-current": action.current ? "true" : null,
         onclick: () => { closeSheet(false); action.run(); },
       }, [icon(action.icon), el("span", { class: "sheet-label", text: action.label })])),
       el("button", { type: "button", class: "cancel", text: t("cancel"), onclick: () => closeSheet() }),
@@ -902,7 +935,7 @@
     if (session.archived) {
       notices.push(notice({ icon: "archive", text: t("archivedSession"), action: { label: t("restore"), run: () => void organize("sessions", session, { archived: false }) } }));
     }
-    if (session.readOnly) notices.push(notice({ icon: "laptop", text: t("readOnlySession") }));
+    if (session.readOnly) notices.push(notice({ icon: "laptop", text: t(session.readOnlyReason === "ptc" ? "readOnlyPtc" : "readOnlySession") }));
 
     const queue = conversation.queue.length
       ? el("div", { class: "queue" }, conversation.queue.map((entry) => el("div", { class: "queue-item" }, [
@@ -933,7 +966,7 @@
         !conversation.canSelectModel && conversation.modelLabel ? { text: conversation.modelLabel, class: "model" } : null,
         sessionStatus(conversation.waiting ? "waiting" : running ? "running" : session.status),
       ].filter(Boolean),
-      actions: [moreButton(title, organizeActions("sessions", session))],
+      actions: [contextCard.button(sessionId), moreButton(title, organizeActions("sessions", session))],
     });
     const jump = el("button", {
       id: "jump-latest",
@@ -947,13 +980,18 @@
     const changed = show(`chat:${sessionId}`, head, messages, dock);
     if (atBottom) scroller.scrollTop = scroller.scrollHeight;
     syncJump();
+    contextCard.chatRendered(sessionId);
     // A conversation started from the new-conversation page sends its draft or
     // opens the model chooser once, through the same controls a tap would use.
     if (handoff?.sessionId === sessionId) {
       const { action } = handoff;
       handoff = null;
       if (action === "send") void composerSubmit?.();
-      else document.getElementById("model-trigger")?.click();
+      else if (action === "thinking") {
+        const trigger = document.getElementById("thinking-trigger");
+        if (trigger) trigger.click();
+        else if (conversation.canSelectModel) notify(t("thinkingFixed"));
+      } else document.getElementById("model-trigger")?.click();
     }
     return changed;
   }
@@ -961,6 +999,8 @@
   function buildComposer(sessionId, conversation) {
     const running = Boolean(conversation.activeTurnId);
     const modelTrigger = conversation.canSelectModel ? modelPicker.trigger(sessionId, conversation.modelLabel) : null;
+    const thinkingTrigger = conversation.canSelectModel ? thinkingPicker.trigger(sessionId, conversation.thinking) : null;
+    const saving = () => modelPicker.isSaving(sessionId) || thinkingPicker.isSaving(sessionId);
     const route = state.route;
     const deviceId = state.me?.access.deviceId;
     const sameDevice = () => state.me?.access.deviceId === deviceId;
@@ -992,7 +1032,7 @@
       const haveFiles = attachmentDraft.list(sessionId).length > 0;
       const hasDraft = Boolean(input.value.trim()) || haveFiles;
       send.hidden = running && !hasDraft;
-      const savingModel = modelPicker.isSaving(sessionId);
+      const savingModel = saving();
       send.disabled = state.sending || savingModel || !hasDraft || !state.online || (haveFiles && !limits);
       files.sync(!state.online || state.sending, state.sending);
       uploadStatus.hidden = state.uploadingSession !== sessionId;
@@ -1000,6 +1040,7 @@
         const busy = running || conversation.waiting || conversation.queue.length || state.sending;
         const restriction = !state.online ? "NETWORK" : busy ? "MODEL_BUSY" : null;
         modelTrigger.disabled = Boolean(restriction) || savingModel;
+        if (thinkingTrigger) thinkingTrigger.disabled = modelTrigger.disabled;
         modelPicker.sync(sessionId, restriction);
       }
     };
@@ -1017,7 +1058,7 @@
     const submit = async () => {
       const text = input.value.trim();
       const selected = attachmentDraft.list(sessionId);
-      if (!sameChat() || (!text && !selected.length) || state.sending || modelPicker.isSaving(sessionId) || !state.online || (selected.length && !limits)) return;
+      if (!sameChat() || (!text && !selected.length) || state.sending || saving() || !state.online || (selected.length && !limits)) return;
       const attempt = selected.length ? attachmentDraft.attempt(sessionId, text, selected, running) : null;
       state.sending = true;
       state.uploadingSession = attempt ? sessionId : null;
@@ -1069,7 +1110,8 @@
     sync();
     const withFileControls = Boolean(limits || attachmentDraft.list(sessionId).length);
     return el("div", { class: modelTrigger || withFileControls ? "composer has-model-picker" : "composer" }, [
-      withFileControls ? files.tray : null, input, uploadStatus, modelTrigger,
+      withFileControls ? files.tray : null, input, uploadStatus,
+      modelTrigger ? el("div", { class: "composer-pickers" }, [modelTrigger, thinkingTrigger]) : null,
       el("div", { class: "actions" }, [files.add, stop, send]),
     ]);
   }
@@ -1146,40 +1188,65 @@
   }
 
   function showPair(message, prefill = "") {
+    state.me = null;
+    state.renderToken++;
+    if (state.passwordLogin) {
+      state.drafts.clear();
+      state.pending.clear();
+      state.projects.clear();
+      state.catalog = null;
+      state.composeProject = null;
+      state.query = { home: "", sessions: "", project: null };
+      handoff = null;
+      closeSheet(false);
+      document.getElementById("sheet-actions").replaceChildren();
+      document.getElementById("sheet-title").textContent = "";
+    }
     rail.disable();
     attachmentDraft.clear();
     modelPicker.dismiss();
+    contextCard.close(false);
     closeEvents();
     setOffline(false);
-    const code = el("input", {
+    const password = state.passwordLogin;
+    if (password && location.protocol !== "https:") {
+      show("pair", el("p", { class: "pair", role: "alert", text: t("httpsRequired") }));
+      return;
+    }
+    const credential = el("input", password ? {
+      id: "web-password", type: "password", autocomplete: "current-password", required: true,
+      maxlength: "256", "aria-describedby": "pair-status",
+    } : {
       id: "pair-code", class: "code", inputmode: "numeric", autocomplete: "one-time-code",
       maxlength: "32", required: true, value: prefill, placeholder: "000000", "aria-describedby": "pair-status",
     });
     const label = el("input", { id: "pair-label", maxlength: "60", autocomplete: "off", value: /iPhone|iPad|Android/.exec(navigator.userAgent)?.[0] || "Browser" });
     const status = el("p", { id: "pair-status", class: "pair-status", role: "status", text: message || "" });
-    const submit = el("button", { type: "submit", class: "primary", text: t("pairSubmit") });
+    const submit = el("button", { type: "submit", class: "primary", text: t(password ? "signIn" : "pairSubmit") });
     const form = el("form", { class: "pair" }, [
       icon("pair", "lg"),
-      el("h1", { text: t("pairTitle") }),
-      el("p", { class: "pair-hint", text: t("pairHint") }),
-      el("label", { for: "pair-code", text: t("codeLabel") }), code,
+      el("h1", { text: t(password ? "loginTitle" : "pairTitle") }),
+      el("p", { class: "pair-hint", text: t(password ? "loginHint" : "pairHint") }),
+      el("label", { for: credential.id, text: t(password ? "passwordLabel" : "codeLabel") }), credential,
       el("label", { for: "pair-label", text: t("deviceLabel") }), label,
       submit, status,
     ]);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (submit.disabled) return;
-      const value = code.value.normalize("NFKC").replace(/[\s-]+/g, "");
-      if (!/^[0-9]{6}$/.test(value)) {
+      const value = password ? credential.value : credential.value.normalize("NFKC").replace(/[\s-]+/g, "");
+      if (!password && !/^[0-9]{6}$/.test(value)) {
         status.textContent = t("pairFormat");
-        code.focus();
+        credential.focus();
         return;
       }
-      code.value = value;
+      credential.value = password ? "" : value;
       submit.disabled = true;
       status.textContent = t("pairConnecting");
       try {
-        const result = await api("POST", "/pair", { code: value, label: label.value.trim() });
+        const result = await api("POST", password ? "/login" : "/pair", {
+          [password ? "password" : "code"]: value, label: label.value.trim(),
+        });
         if (result?.state !== "paired") {
           status.textContent = t("pairRestart");
           submit.disabled = false;
@@ -1193,8 +1260,8 @@
       }
     });
     show("pair", form);
-    if (prefill) submit.focus();
-    else code.focus();
+    if (prefill && !password) submit.focus();
+    else credential.focus();
   }
 
   async function signOut() {
@@ -1217,7 +1284,7 @@
       state.me = await api("GET", "/v1/me");
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "FAILED";
-      const message = code === "UNAUTHORIZED" ? justPaired ? t("pairCookieBlocked") : "" : errorText(code);
+      const message = code === "UNAUTHORIZED" ? justPaired ? t(state.passwordLogin ? "loginCookieBlocked" : "pairCookieBlocked") : "" : errorText(code);
       showPair(message, prefill);
       return;
     }

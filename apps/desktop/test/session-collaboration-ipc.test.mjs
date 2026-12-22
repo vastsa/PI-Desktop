@@ -37,6 +37,7 @@ const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
   "../services/session-collaboration": collaboration,
   "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },
   "../services/session-search": { searchSessionsAcrossSources: async () => ({ hits: [], nextOffset: null }) },
+  "../experts/expert-launch": { prepareExpertForTurnLaunch: async () => ({ ok: true }), validateSessionBaseModeSwitch: async () => undefined },
 });
 const summary = {
   sessionId: "worker-session-id",
@@ -83,6 +84,10 @@ function rendererApi(invoke) {
   let bridge;
   const rendererHealth = load("../electron/shared/renderer-health.ts", {});
   load("../electron/preload/index.ts", {
+    "./browser-element": load("../electron/preload/browser-element.ts", {
+      "@pi-desktop/shared/protocol": shared,
+      electron: { ipcRenderer: { on: channel => assert.equal(channel, IPC.event.composerBrowserElement) } },
+    }),
     "../shared/renderer-health": rendererHealth,
     electron: {
       contextBridge: { exposeInMainWorld: (name, value) => {
@@ -113,11 +118,6 @@ function rendererApi(invoke) {
     "./session-auto-archive.ts": load("../src/lib/session-auto-archive.ts", {}),
     "./retired-settings.ts": load("../src/lib/retired-settings.ts", {}),
     "./transcript-display-mode.ts": load("../src/lib/transcript-display-mode.ts", {}),
-    // Pure resolver for the recent-session preferences: no IPC surface.
-    "./sidebar-recent-sessions-settings.ts": load(
-      "../src/lib/sidebar-recent-sessions-settings.ts",
-      {},
-    ),
   }, {
     window: { piDesktop: bridge },
   });

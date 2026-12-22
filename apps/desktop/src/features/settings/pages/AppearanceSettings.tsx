@@ -12,15 +12,10 @@ import { FontFamilyRow } from "../../../components/settings/FontFamilyRow";
 import { FontSizeRow } from "../../../components/settings/FontSizeRow";
 import { LanguageRow } from "../../../components/settings/LanguageRow";
 import { MacosWindowTranslucencyRow } from "../../../components/settings/MacosWindowTranslucencyRow";
-import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
 import { SidebarModulesSettings } from "../../../components/settings/SidebarModulesSettings";
 import { StartupAnimationRows } from "../../../components/settings/StartupAnimationRows";
 import { ThemeRow } from "../../../components/settings/ThemeRow";
 import { SettingsToggle } from "../../../components/ui";
-import {
-  RECENT_SESSIONS_PAGE_SIZE_CHOICES,
-  resolveRecentSessionsPageSize,
-} from "../../../lib/sidebar-recent-sessions-settings.ts";
 import { SettingsCard, SettingsRow } from "../primitives";
 
 export function AppearanceSettings({
@@ -33,9 +28,6 @@ export function AppearanceSettings({
   platform: ShortcutPlatform;
 }) {
   const { t } = useTranslation();
-  // The list reads the resolved value, so this picker shows the page size the
-  // sidebar will actually use rather than an unusable persisted number.
-  const recentPageSize = resolveRecentSessionsPageSize(settings.recentSessionsPageSize);
   return (
     <div className="settings-stack">
       <SettingsCard title={t("settings.interface")}>
@@ -100,24 +92,6 @@ export function AppearanceSettings({
             onChange={() => void saveSettings({
               sidebarSessionTime: settings.sidebarSessionTime !== true,
             })}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title={t("settings.sidebarRecentSessionsPageSize")}
-          description={t("settings.sidebarRecentSessionsPageSizeDesc")}
-        >
-          <SettingsMenuSelect
-            label={t("settings.sidebarRecentSessionsPageSize")}
-            value={String(recentPageSize)}
-            options={RECENT_SESSIONS_PAGE_SIZE_CHOICES.map((size) => ({
-              id: String(size),
-              label: String(size),
-            }))}
-            onChange={(id) => {
-              const next = Number(id);
-              if (!Number.isInteger(next)) return;
-              void saveSettings({ recentSessionsPageSize: next });
-            }}
           />
         </SettingsRow>
       </SettingsCard>

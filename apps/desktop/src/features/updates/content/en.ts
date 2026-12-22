@@ -79,10 +79,10 @@ const copy: UpdateCardLocaleCopy = {
     {
       id: "recent-sessions-shape",
       tag: "Improved · Sidebar",
-      title: "Recent sessions follow your sidebar",
+      title: "Drag Recent sessions to the height you want",
       paragraphs: [
-        "Five to fifty rows per page, and the list scrolls once it passes ten; Load more steps by the same amount.",
-        "Allow folding Recent sessions keeps the fold control in the heading. Turn it off and the section stays expanded with no chevron — every session stays in its project group.",
+        "Drag the divider under the list to resize it; double-click to restore the default. The height and the fold survive restarts.",
+        "Scrolling to the end loads more on its own, so the page-size setting is gone.",
       ],
       credit: {
         author: "@Tioit-Wang",
@@ -90,10 +90,6 @@ const copy: UpdateCardLocaleCopy = {
         label: "Issue #2714",
         url: "https://github.com/vastsa/PI-Desktop/issues/2714",
         note: "with #2706",
-      },
-      action: {
-        label: "Open settings",
-        target: { kind: "settings", tab: "appearance", anchor: "settings.sidebarRecentSessionsPageSize" },
       },
       preview: "recent",
       roomy: true,
@@ -200,10 +196,9 @@ const copy: UpdateCardLocaleCopy = {
       codeLine: "const goal = await resumeGoal(sessionId)",
     },
     recent: {
-      listed: "Showing {{listed}} · {{more}} more",
-      all: "Showing all {{total}}",
+      height: "{{rows}} rows tall · drag the bottom edge",
       folded: "Folded · {{total}} sessions stay in their project groups",
-      note: "Folding is the heading's own control: turn the permission off and the section stays expanded, with every session still listed.",
+      note: "Try dragging the divider under the list; double-click restores the default height.",
       sessions: [
         { title: "Write the beta.3 update cards", source: "Pi", time: "Now", active: true },
         { title: "Check how updates are found", project: "PI-Desktop", time: "12 min" },

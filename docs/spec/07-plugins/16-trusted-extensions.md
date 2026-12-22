@@ -263,8 +263,9 @@ never in Electron main, the renderer, or a plugin host process.
   extension author sees when pi runs several sessions in one process. This
   is documented, not worked around, in v1.
 - Enabling, disabling, or rescanning invalidates every Runner; affected
-  sessions reload extensions at the next turn boundary. A running turn is
-  never interrupted by a reload.
+  sessions reload extensions at the next turn boundary. A reload does not
+  interrupt a stream already sent. A later dispatch or retry carrying fixed
+  instructions from a retired owner fails closed rather than replaying them.
 
 ### 4.4 Load failures
 
@@ -408,6 +409,7 @@ are honored where the event type defines a result.
 | `project_trust` | v1 note: not emitted; enablement per project is the trust decision | No |
 | `resources_discover` | v1 note: not emitted; skills and prompt discovery stay in Electron main | n/a |
 | `before_agent_start` | Before the first provider request of a turn | Yes, returned system prompt replacements chain in handler order |
+| `session_instructions` | Before budget checks on a session/mode/window cache miss | Yes, fixed `{ text }` sections only |
 | `context` | `transformContext`, before every provider request of a run, including the first | Yes, replacement message list for that request only; the run context and transcript keep the original messages |
 | `before_provider_request`, `before_provider_headers`, `after_provider_response` | Provider call wrapper | Yes, returned request payloads chain in handler order; headers mutate the payload in place |
 | `agent_start`, `agent_end`, `agent_settled` | Agent loop boundaries | No |
@@ -422,9 +424,43 @@ are honored where the event type defines a result.
 | `input` | v1 note: not emitted; Host queue admission is not wired yet | n/a |
 | `user_bash`, `session_before_switch`, `session_before_tree`, `session_tree`, `ui_prompt_start`, `ui_prompt_end` | Not emitted in v1 | n/a |
 
+`session_instructions` receives `{ type, mode }`, not user text. It and
+`before_agent_start` see `plan` while authoring a Plan, even over a PTC base.
+After approval, execution uses the restored base mode's instruction scope.
+Any trusted `agent.extension` plugin can opt in. For example:
+
+```js
+pi.on("session_instructions", ({ mode }) => ({
+  text: mode === "plan" ? "Describe checks without running them." : "Run relevant checks.",
+}), { revision: "checks-v1" });
+```
+
+The optional registration `revision` is 1–128 ASCII letters, digits, dots,
+underscores or hyphens. Change it when authorization or policy changes, not
+when underlying data changes. Omission selects a stable default. Invalid
+revisions reject registration. The runner orders plugins by ID and preserves
+entry and handler order within each plugin. It trims text, joins it with blank
+lines and skips additions exceeding the combined 4,096 UTF-8 byte budget.
+Explicit empty strings can freeze an empty section; missing results do not
+create durable sections.
+
+The host journals each accepted plugin section independently. A matching
+session, project, mode, context checkpoint, plugin and entry/revision list
+restores it without calling its handlers. A new window refreshes the sections.
+Main checks live plugin identity, `agent.extension` and project eligibility
+at launch, on provider attempts and on warming. For session context providers,
+changing the read key or a registered tool declaration invalidates the live
+identity and pending warming. A tool-only change does not rotate the read
+key. Re-registering identical declarations does not change the identity.
+Disabled, deleted and superseded sections are not replayed on a new runtime.
+Prior journal records are not edited. Dynamic
+hooks keep their own semantics and warming restrictions. Never put secrets,
+user content or live data in a journaled policy; use a process context hook
+or tool result for changing data.
+
 For `before_agent_start`, each handler receives its own payload copy containing
 the last successfully returned string `systemPrompt` and the current turn's
-`mode` (`agent`, `plan`, or `goal` on Desktop; optional on older hosts).
+`mode` (`agent`, `ptc`, `plan`, `goal`, or a custom id on Desktop; optional on older hosts).
 Mode is guidance, not authorization. The desktop supplies
 extensions sorted by extension ID; handlers within an extension run in
 registration order. Returning `event.systemPrompt + suffix` preserves earlier
@@ -436,6 +472,16 @@ Cancelled dispatches return no result; late completions cannot change it.
 `before_provider_request` chains the same way: each handler receives its own
 copy of the payload last returned by an earlier handler, so several extensions
 can each add to the provider request. Unreturned input mutations are dropped.
+A returned payload is checked against the context limit as the estimate of the
+request the handlers received plus what they added. That estimate excludes
+earlier turns' additions, so repeating one every turn is charged once. Replayed
+encrypted reasoning and image bytes are free only while they stay unchanged in
+their original field. They are recognized by the provider field that carries
+them, never by how the string looks, so long text without spaces is still text.
+Removing them, or removing message framing, gives no credit for new text;
+removing text does. Returning the payload unchanged is never rejected for size;
+an addition that crosses the limit fails locally with `context-validation`
+before dispatch.
 The user-run payload also carries `messageType: "user"` and `prompt`, matching
 the Pi 1.3 discriminator. This is additive to the legacy shim surface; it does
 not enable `sendMessage` or custom-message runs. Native Pi sessions continue
@@ -512,7 +558,12 @@ the UI broker's own prompt timeout does not extend that budget.
    tool is rejected with a diagnostic; the earlier registration wins.
 2. Extension tools are non-core: they follow the same mode gating and
    ToolSearch deferral as plugin tools. They are available in Agent mode and
-   follow the existing per-mode allowlist elsewhere.
+   via the next script after activation in PTC. Other modes retain their allowlist.
+   The official memory extension uses `session_instructions.mode` (legacy
+   `before_agent_start.mode`) to offer
+   enabled save guidance in Agent and PTC, and recall only in Plan and Goal.
+   PTC guidance must not request a direct plugin call. The registered memory
+   handler continues to receive Agent policy, not a new plugin SDK mode.
 3. Execution happens in the sidecar with the `ExtensionAPI` `execute` signature.
    No host permission prompt is raised; the trust decision was made at
    enablement. `onUpdate` streams map to tool execution update events.

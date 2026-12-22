@@ -1038,11 +1038,16 @@ of their own targets.
   the queue and composer draft unchanged.
 - Send now promotes its row in click order and asks the Host to deliver it as
   steering input into the active turn. Local foreground shell and read calls
-  receive cancellation; an active `TaskWait` returns without stopping delegates.
-  The turn waits for tool settlement before delivering the input.
-  An idle Send now dispatches immediately. Refused input or an input admitted
+  receive cancellation; background delegates keep running. The input joins at
+  the next model-request boundary after the current tool batch settles.
+  An idle Send now dispatches immediately. If promotion races the Host's first
+  active-turn event or steering is temporarily refused, the Host retries at the
+  next top-level message/tool boundary. Input still unavailable or admitted
   under a different permission mode stays queued for the next turn. Promoted
-  rows retain Remove until delivery and show Waiting to send. Removal
+  rows retain Remove until persistence confirms delivery and show Waiting to send.
+  A restored promoted row without a matching transcript id stays held and shows
+  Check before resending.
+  Removal
   waits for Host acknowledgement; if delivery wins the race, report that the
   message has already started and direct the user to Stop. With the composer
   empty, the steering shortcut in §3.5 promotes the first waiting row the same
@@ -1124,14 +1129,21 @@ of their own targets.
 - The context usage inspector keeps one muted line for the newest checkpoint,
   shown while its panel is open — the count and summary cost sit below the
   compact model/tool usage summaries without adding explanatory copy.
-- The open context usage inspector shows elapsed session wall time plus three
+- The open context usage inspector shows elapsed session wall time plus four
   cumulative timing rows: request-to-first-response wait, streamed model
-  response time (thinking and answer), and top-level tool execution time.
-  Each row shows its share of the elapsed session span. Nested delegate timing
-  is excluded, and overlapping top-level tool calls count once. Long transcripts
-  load earlier timing metadata in bounded pages only while the inspector is open.
-  Older messages use their existing response duration for the model row; their
-  request-wait time is unavailable.
+  response time (thinking and answer), top-level tool execution time, and the
+  remaining "other" session time (waiting for input, idle, or untimed work).
+  The rows partition the elapsed session span: their shares are apportioned by
+  largest remainder so they add up to 100%, and the session-total row shows
+  `100%` beside its duration once earlier history has finished loading and the
+  rows close the split. The other-time row is rendered only for that closed
+  split; while history is loading, or when the span has no timing signal at
+  all (zero elapsed time, or no timed wait, response, or tool row), it is
+  omitted and the total keeps no `100%`.
+  Nested delegate timing is excluded, and overlapping top-level tool calls
+  count once. Long transcripts load earlier timing metadata in bounded pages
+  only while the inspector is open. Older messages use their existing response
+  duration for the model row; their request-wait time is unavailable.
 
 ## 4. Long content collapse / expand
 
@@ -1248,9 +1260,13 @@ Agent calls a permission-gated tool (including Plan/Goal Bash under Ask or Accep
 
 ## 5A. Plan and Goal workflow
 
-1. The user selects Plan or Goal while the session is idle, or the same Agent
-   calls `EnterPlanMode` / `EnterGoalMode`; the host persists/validates the
-   matching contract mode and the renderer projects `planning`.
+Selecting Goal and sending an objective starts a staged run. Input returns to
+Agent while the Host retains the Goal claim, stage policy and evidence gates.
+The UI shows run controls, not a proposal card. Stored legacy Goal approvals
+remain distinguishable from new runs. The following workflow is for Plan:
+
+1. The user selects Plan while idle, or the same agent calls `EnterPlanMode`
+   from Agent or PTC. The Host validates the transition to `planning`.
 2. The Agent investigates with the selected contract tool set. Read/Glob/Grep and
    BrowserPreview are allowed; Bash follows the visible permission mode. A
    contract-mode Bash command may mutate under Auto, so the mode chip remains visible.
@@ -1258,22 +1274,22 @@ Agent calls a permission-gated tool (including Plan/Goal Bash under Ask or Accep
    Planning row occupies the same reserved tail slot as Working until completion
    or pending user interaction. A known runtime phase takes precedence; tool
    and answer output do not hide the running status.
-3. The Agent calls `SubmitPlan` or `SubmitGoal` alone in its tool batch.
+3. The Agent calls `SubmitPlan` alone in its tool batch.
    Host-core preserves the exact Markdown bytes in a new immutable
-   `.pi/plan/*.md` or `.pi/goal/*.md` artifact, records its path/hash/size and structured
+   `.pi/plan/*.md` artifact, records its path/hash/size and structured
    title/question, and the renderer displays the shared contract approval card with
    only the title and artifact opener; the question remains host-side contract data.
    The opener hands that path to the bundled file view when it is launchable and to
    the host file tab otherwise, so the artifact opens beside the conversation in the
    same view the user's other project files use (D452).
-4. Approve requires Ask / Accept edits / Auto selection. The renderer remembers
-   the last selected mode on this device and uses it as the next approval's
-   default. Host-core commits the approval, `mode = agent`, permission mode,
+4. Approve requires Ask / Accept edits / Auto selection. The default follows
+   the [owning session's effective permission](../../adr/plan-approval-session-permission.md).
+   Host-core commits the approval, `mode = agent`, permission mode,
    and `queued` state atomically; the same Agent continues on a fresh turn with
    Agent tools.
 5. Reject stops the pending run and keeps the durable session in its contract
    mode. The live state returns to editable planning; revisions are new-turn
-   `SubmitPlan`/`SubmitGoal` calls with a new complete Markdown snapshot and new artifact. Earlier snapshots
+   `SubmitPlan` calls with a new complete Markdown snapshot and new artifact. Earlier snapshots
    remain immutable; there is no request-changes action.
 6. Expiry, abort, persistence failure, renderer/host/sidecar crash, or stale
    response renders a failed-closed state. A host restart interrupts pending,
@@ -1298,7 +1314,7 @@ queued, and running outcomes may remain visible across session switches. A
 renderer reload rehydrates only a pending row; terminal cards are dropped and
 are not restored. Host restart interrupts prior work without replay or stale
 action, and the UI is not required to present the interrupted terminal
-snapshot. The Composer-left Agent/Plan/Goal chip is the only active-session mode
+snapshot. The Composer-left Agent/PTC/Plan/Goal chip is the only active-session mode
 control.
 
 During project or session initialization, the home composer can render before
@@ -1563,8 +1579,12 @@ Project drag/drop follows these patterns:
   remains the row tooltip and accessible name. Accepting a file (Enter/Tab/click)
   replaces the `@` token with an inline sentinel-backed leaf-name chip at the
   caret, backed by the full `entry.path`; that confirmation does not send.
-  Accepting a directory keeps the full literal path in the draft so deeper
-  completion can continue.
+  Enter or clicking a local directory replaces the trigger with a removable
+  folder card, closes the menu and does not send. Only an exact directory in
+  the indexed workspace is accepted. A failed lookup preserves the draft.
+  Tab or the browse button continues with the quoted path as needed. For
+  `@dir/`, list children first and keep the indexed directory selectable at
+  the end without another browse action. Remote folders remain browse-only.
 
 ### 8a.2 Reference chips and clipboard files
 
@@ -1687,7 +1707,8 @@ Project drag/drop follows these patterns:
 ### 8a.3 Keyboard while open
 
 - ↑/↓ move the highlight with wraparound; Home/End are left to the textarea.
-- Enter / Tab accept the highlighted item; Alt+Enter uses active-turn steering
+- Enter / Tab accept the highlighted item (Tab browses expandable folders);
+  Alt+Enter uses active-turn steering
   instead of accepting a suggestion. Enter and Cmd/Ctrl+Enter never send
   while the menu has a highlighted item (this precedes the Enter-to-send setting).
   otherwise keeps its behavior).
@@ -1733,12 +1754,25 @@ Project drag/drop follows these patterns:
   session-data reclamation.
 - Assistant prose may release its Markdown renderer outside a five-screen
   retention buffer and restore it inside a three-screen entry buffer, keeping
-  measured-height message/prose shells. Measurements must match the current
-  width; unknown geometry is rendered, not estimated. Streaming, focus,
+  measured-height message/prose shells. Buffers apply to the prose itself,
+  bounded by its transcript row, and come from intersection and resize
+  observation, so scrolling, typing, and selection changes read no prose
+  geometry. Prose inside one long turn is released individually. Prose whose
+  row content is skipped by `content-visibility` keeps its state until that
+  content is laid out again or its row leaves the buffer; prose that was never
+  laid out is measured once in idle time before it can be released. A hidden
+  pane neither releases nor restores prose, even when focus, selection, or size
+  changes reach it, schedules no decision frame while hidden, and decides it
+  again once shown. Mounted prose stays rendered while its measured width does
+  not match the current width. Released prose keeps its last placeholder and
+  renders again only when it enters the entry buffer; unknown or incomplete
+  geometry is rendered, not estimated. Streaming, focus,
   selection, and search targets protect mounted content. Fenced blocks and
   tables also stay mounted because they can own diagram/plugin state or a
-  portalled table preview. Collapsed disclosure scopes still release their prose
-  without losing explicit disclosure choices.
+  portalled table preview. A folded process, activity group or tool activity
+  disclosure mounts no child rows at all while keeping its header and explicit
+  disclosure choices, and the prose release rule above applies inside open
+  scopes.
   This bounds expensive offscreen prose, not retained data, row shells, or the
   size of a single intersecting answer; it never initiates a history request.
 - A real upward scroll gesture starts ahead-loading within a base lead of
@@ -1955,9 +1989,11 @@ Project drag/drop follows these patterns:
 
 ### 9.2 Sidebar scrolling
 
-- When Projects is shown, Recent sessions is capped at one page of compact rows
-  (ten by default, configurable in Appearance → Sidebar). The section header
-  folds that list away; a folded section renders no rows.
+- When Projects is shown, Recent sessions is capped at the height the user
+  dragged its bottom handle to (five compact rows by default), remembered per
+  device. Reaching the end of the list loads ten more rows. The section header
+  folds that list away; a folded section renders no rows and the fold is
+  remembered.
   Recent and Pinned sessions scroll internally as the sidebar gets shorter,
   keeping room for a project header and conversation row.
 - Retained project groups scroll in their own region. If the minimum heights
@@ -2044,8 +2080,8 @@ This does not prevent state changes — it makes them instant.
 2. Enter sends when Enter-to-send is on; when it is off, Cmd/Ctrl+Enter sends and Enter/Shift+Enter insert a newline
 3. Abort immediately cancels running turn and pending permissions without confirmation dialog
 3a. Send stays enabled while running and queues prompts per session. Send now
-    delivers promoted input into the current turn and wakes `TaskWait` without
-    canceling delegates; refused input stays queued.
+    delivers promoted input into the current turn while background delegates
+    keep running; refused input stays queued.
 4. Long content (>50 lines for messages, >10 for args, >20 for results) is collapsed by default with expand link
 5. Tool results that were cut short show a truncation marker or chip per D306; a filled Read window of a longer file does not
 6. Permission interrupt inserts an inline card, disables the composer, and

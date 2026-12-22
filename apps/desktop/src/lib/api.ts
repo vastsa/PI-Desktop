@@ -10,7 +10,6 @@ import { guardRemoteInvocation } from "./remote-ipc-safety";
 import { isRemoteSession, safeSessionSummary } from "./remote-session-safety";
 import { rejectRetiredSettings, withoutRetiredSettings } from "./retired-settings.ts";
 import { isTranscriptDisplayMode } from "./transcript-display-mode.ts";
-import { normalizeRecentSessionsPreferences } from "./sidebar-recent-sessions-settings.ts";
 import { resolveSessionAutoArchiveDays } from "./session-auto-archive.ts";
 import type {
   ConfigSyncTestInput,
@@ -25,7 +24,6 @@ import type {
   AgentPromptRequest,
   AgentSteerRequest,
   UiMessage,
-  MessageRevisionSummary,
   AgentPromptResponse,
   SpeechStatus,
   SpeechSynthesizeRequest,
@@ -188,6 +186,8 @@ import {
   normalizeNetworkProxy,
   normalizeNetworkPolicy,
   normalizeSidebarModulePreferences,
+  DEFAULT_FONT_SCALE,
+  TYPOGRAPHY_AXES_VERSION,
   sidebarModulesWriteError,
   resolveFontScale,
   resolveFontScaleReply,
@@ -351,13 +351,13 @@ export interface ExternalMcpImportRunResult {
   skipped: Array<{ item: ExternalMcpImportItem; reason: string }>;
   failed: Array<{ item: ExternalMcpImportItem; error: string }>;
 }
-
 declare global {
   interface Window {
     piDesktop?: {
       invoke: <T = unknown>(channel: string, ...args: unknown[]) => Promise<Result<T>>;
       on: (channel: string, listener: (...args: unknown[]) => void) => () => void;
       onLiveVoicePort?: () => () => void;
+      onBrowserElement?: (listener: (attachment: unknown, save: (name: string) => Promise<ComposerPastedFile | null>) => Promise<boolean>) => () => void;
       channels: typeof IPC;
       platform: NodeJS.Platform;
       /** Authoritative OS locale passed from the main process at window creation. */
@@ -397,6 +397,7 @@ export type BackgroundTaskSummary = {
   sessionId: string;
   command: string;
   commandShellId: string;
+  kind?: "yielded" | "daemon";
   state: "running" | "exited" | "failed" | "stopped";
   elapsedMs: number;
   exitCode?: number;
@@ -410,10 +411,16 @@ export type BackgroundTasksListResult = {
 
 export type BackgroundTaskOutput = {
   id: string;
+  kind?: "yielded" | "daemon";
   state: "running" | "exited" | "failed" | "stopped";
   exitCode?: number;
   stdout: string;
   stderr: string;
+  stdoutOffset?: number;
+  stderrOffset?: number;
+  stdoutReset?: boolean;
+  stderrReset?: boolean;
+  reset?: boolean;
   truncated: boolean;
 };
 
@@ -453,6 +460,21 @@ export type SessionHistoryReadOptions = {
 };
 
 /**
+ * Settings payload this build writes. Every write records the typography axes
+ * version and, when absent, an explicit reply scale. Together they keep the
+ * one-time legacy pin in `normalizeSettings` from mistaking a document written
+ * by this build — including a partial Host write or a restored backup — for a
+ * pre-split installation.
+ */
+export function settingsWritePayload(settings: AppSettings): AppSettings {
+  return {
+    ...settings,
+    fontScaleReply: settings.fontScaleReply ?? DEFAULT_FONT_SCALE,
+    typographyAxesVersion: TYPOGRAPHY_AXES_VERSION,
+  };
+}
+
+/**
  * A font stack is stored as free text. Only a string can be applied, so any
  * other type reads as the built-in stack rather than failing the settings read.
  */
@@ -471,7 +493,6 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       : "fully-folded",
     autoCollapseThinking: settings.autoCollapseThinking !== false,
     sessionContextDefaultOpen: settings.sessionContextDefaultOpen !== false,
-    ...normalizeRecentSessionsPreferences(settings),
     sessionAutoArchiveDays: resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays),
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
@@ -489,13 +510,18 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       (settings as { largePasteThreshold?: unknown }).largePasteThreshold,
     ),
     fontScale: resolveFontScale(settings),
-    // Only an explicit body scale is written back: absent means "inherit the
-    // interface scale", and materializing the inherited number here would cut
-    // that link the next time the interface scale changes.
+    // Reply scale: explicit wins; absent keeps the default so interface and
+    // reply stay independent. A document written before the split (no
+    // `typographyAxesVersion`) rendered its transcript at the interface scale
+    // it stored, so pin that same number once here. Documents that carry the
+    // marker never pin, so a restore or partial write cannot re-couple them.
     fontScaleReply:
-      settings.fontScaleReply === undefined
-        ? undefined
-        : resolveFontScaleReply(settings),
+      settings.fontScaleReply !== undefined
+        ? resolveFontScaleReply(settings)
+        : settings.typographyAxesVersion === undefined &&
+            (settings.fontScale !== undefined || settings.fontSize !== undefined)
+          ? resolveFontScale(settings)
+          : undefined,
     // A font stack is free text; an unknown type (a hand-edited or older
     // settings file) reads as the built-in stack instead of failing the read.
     codeFontFamily: normalizeFontStack(settings.codeFontFamily),
@@ -620,9 +646,19 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
   if (
     Object.prototype.hasOwnProperty.call(value, "fontScaleReply") &&
     value.fontScaleReply !== undefined &&
-    resolveFontScaleReply({ fontScale: value.fontScaleReply }) !== value.fontScaleReply
+    resolveFontScaleReply({ fontScaleReply: value.fontScaleReply }) !==
+      value.fontScaleReply
   ) {
     throw Object.assign(new Error("fontScaleReply is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "typographyAxesVersion") &&
+    value.typographyAxesVersion !== undefined &&
+    typeof value.typographyAxesVersion !== "number"
+  ) {
+    throw Object.assign(new Error("typographyAxesVersion is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
@@ -838,6 +874,7 @@ export const api = {
   setPluginActiveSession: (input: {
     sessionId: string | null;
     projectPath?: string | null;
+    isolatedWorktree?: boolean;
     /** Renderer-side counter: a slower push must never undo a newer one. */
     seq?: number;
     /** Identifies the renderer load: a reload restarts the counter, and the
@@ -919,6 +956,10 @@ export const api = {
       sessionId,
       projectPath,
     }).then((result) => ({ ...result, session: normalizeSession(result.session) })),
+  configureSessionModel: (id: string, config: import("@pi-desktop/shared").SessionModelConfiguration) =>
+    invoke<{ session: SessionSummary; modelSwitch?: import("@pi-desktop/shared").ModelSwitchStatus }>(
+      IPC.invoke.sessionConfigureModel, id, config,
+    ).then(result => ({ ...result, session: normalizeSession(result.session) })),
   configureSession: (
     id: string,
     config: Pick<SessionSummary, "mode" | "providerId" | "modelId"> &
@@ -958,7 +999,10 @@ export const api = {
   removeStorageBackup: (input: { language: string }) =>
     invoke<void>(IPC.invoke.storageRemoveBackup, input),
   setSettings: (settings: AppSettings) =>
-    invoke(IPC.invoke.settingsSet, validateSettingsWrite(settings)),
+    invoke(
+      IPC.invoke.settingsSet,
+      validateSettingsWrite(settingsWritePayload(settings)),
+    ),
   /** Store the Jev key in Host secure storage; it is never returned to renderer state. */
   setJevApiKey: (value: string) =>
     invoke<void>(IPC.invoke.secretsSet, { secretRef: JEV_API_KEY_SECRET_REF, value }),
@@ -973,12 +1017,50 @@ export const api = {
     invoke<JevKeyCheckResult>(IPC.invoke.jevTest, value),
   backgroundTasksList: () =>
     invoke<BackgroundTasksListResult>(IPC.invoke.backgroundTasksList),
-  backgroundTasksOutput: (id: string) =>
-    invoke<BackgroundTaskOutput>(IPC.invoke.backgroundTasksOutput, { id }),
+  backgroundTasksOutput: (
+    id: string,
+    options?: { stdoutOffset?: number; stderrOffset?: number },
+  ) =>
+    invoke<BackgroundTaskOutput>(IPC.invoke.backgroundTasksOutput, {
+      id,
+      ...(options?.stdoutOffset !== undefined ? { stdoutOffset: options.stdoutOffset } : {}),
+      ...(options?.stderrOffset !== undefined ? { stderrOffset: options.stderrOffset } : {}),
+    }),
   backgroundTasksCancelContinuation: (id: string) =>
     invoke<{ ok: boolean }>(IPC.invoke.backgroundTasksCancelContinuation, { id }),
-  backgroundTasksStop: (id: string) =>
-    invoke<{ ok: boolean; found: boolean }>(IPC.invoke.backgroundTasksStop, { id }),
+  backgroundTasksStop: (id: string, suppressDelivery?: boolean) =>
+    invoke<{ ok: boolean; found: boolean }>(IPC.invoke.backgroundTasksStop, {
+      id,
+      ...(suppressDelivery !== undefined ? { suppressDelivery } : {}),
+    }),
+  backgroundTasksStopSession: (sessionId: string, suppressDelivery = true) =>
+    invoke<{ ok: boolean; stopped: number }>(IPC.invoke.backgroundTasksStopSession, {
+      sessionId,
+      suppressDelivery,
+    }),
+  subagentsList: (sessionId: string) =>
+    invoke<{ subagents: import("@pi-desktop/shared").SubagentLiveSummary[]; pendingDeliveryCount: number }>(
+      IPC.invoke.subagentsList,
+      { sessionId },
+    ),
+  onSubagentsChanged: (
+    listener: (payload: {
+      sessionId: string;
+      subagents: import("@pi-desktop/shared").SubagentLiveSummary[];
+    }) => void,
+  ) => {
+    if (!window.piDesktop?.on) return () => undefined;
+    return window.piDesktop.on(IPC.event.subagentsChanged, (payload) => {
+      if (payload && typeof payload === "object") {
+        listener(
+          payload as {
+            sessionId: string;
+            subagents: import("@pi-desktop/shared").SubagentLiveSummary[];
+          },
+        );
+      }
+    });
+  },
   onBackgroundTasksChanged: (listener: (payload: { version?: number }) => void) => {
     if (!window.piDesktop?.on) return () => undefined;
     return window.piDesktop.on(IPC.event.backgroundTasksChanged, (payload) =>
@@ -1202,17 +1284,12 @@ export const api = {
     invoke<{ token: string | null; canceled?: boolean }>(IPC.invoke.composerPickPhotos),
   dropPluginFile: (sessionId: string, token: string) =>
     invoke<ComposerPastedFile | null>(IPC.invoke.composerDropPluginFile, { sessionId, token }),
-  importFiles: (sessionId: string, token: string, reference = false) =>
-    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, {
-      sessionId,
-      token,
-      reference,
-    }),
-  pasteFiles: (sessionId: string, files: ComposerPasteFile[]) =>
-    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerPasteFiles, {
-      sessionId,
-      files,
-    }),
+  importFiles: (sessionId: string, token: string, reference = false, retain?: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, { sessionId, token, reference, retain }),
+  pasteFiles: (sessionId: string, files: ComposerPasteFile[], retain?: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerPasteFiles, { sessionId, files, retain }),
+  adoptDraftFiles: (sessionId: string, adopt: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, { sessionId, adopt }),
   recordClipboardPaste: (text: string) =>
     invoke<{ ok: boolean }>(IPC.invoke.clipboardRecordPaste, { text }),
   clearProject: () => invoke(IPC.invoke.projectClear),
@@ -1234,13 +1311,19 @@ export const api = {
     workspacePath?: string;
     permissionMode?: ScheduledTask["permissionMode"];
     thinkingLevel?: ScheduledTask["thinkingLevel"] | null;
+    sessionMode?: ScheduledTask["sessionMode"];
+    targetSessionId?: string | null;
     providerId?: string | null;
     modelId?: string | null;
   }) => invoke<{ task: ScheduledTask }>(IPC.invoke.scheduledCreate, input),
   updateScheduled: (
-    input: Omit<Partial<ScheduledTask>, "providerId" | "modelId" | "thinkingLevel"> & {
+    input: Omit<
+      Partial<ScheduledTask>,
+      "providerId" | "modelId" | "thinkingLevel" | "targetSessionId"
+    > & {
       id: string;
       thinkingLevel?: ScheduledTask["thinkingLevel"] | null;
+      targetSessionId?: string | null;
       providerId?: string | null;
       modelId?: string | null;
     },
@@ -1271,26 +1354,6 @@ export const api = {
     invoke<{ ok: true; retracted: boolean; removedCount: number; reason?: string }>(
       IPC.invoke.sessionRetractPendingPrompt, input,
     ),
-  saveSessionRevision: (input: {
-    sessionId: string;
-    rootUserId: string;
-    messages: UiMessage[];
-    makeActive?: boolean;
-  }) =>
-    invoke<{ revision: MessageRevisionSummary }>(IPC.invoke.sessionSaveRevision, input),
-  listSessionRevisions: (sessionId: string, rootUserId: string) =>
-    invoke<{ revisions: MessageRevisionSummary[] }>(IPC.invoke.sessionListRevisions, {
-      sessionId,
-      rootUserId,
-    }),
-  activateSessionRevision: (input: {
-    sessionId: string;
-    rootUserId: string;
-    revisionIndex: number;
-    prefix?: UiMessage[];
-    requireCanonicalPrefix?: boolean;
-  }) =>
-    invoke<{ messages: UiMessage[] }>(IPC.invoke.sessionActivateRevision, input),
   steer: (req: AgentSteerRequest) =>
     invoke<AgentPromptResponse>(IPC.invoke.agentSteer, req),
   prompt: (req: AgentPromptRequest) =>
@@ -1302,16 +1365,20 @@ export const api = {
     invoke<SpeechSynthesizeResult>(IPC.invoke.speechSynthesize, req),
   compact: (req: AgentCompactRequest) =>
     invoke<AgentCompactResponse>(IPC.invoke.agentCompact, req),
-  abort: (sessionId: string) =>
-    invoke(IPC.invoke.agentAbort, { sessionId }),
+  abort: (sessionId: string, options?: { scope?: "turn" | "all"; turnId?: string }) =>
+    invoke(IPC.invoke.agentAbort, {
+      sessionId,
+      ...(options?.scope ? { scope: options.scope } : {}),
+      ...(options?.turnId ? { turnId: options.turnId } : {}),
+    }),
   stopSubagents: (req: AgentStopSubagentsRequest) =>
     invoke<AgentStopSubagentsResponse>(IPC.invoke.agentStopSubagents, req),
   stop: (sessionId: string, turnId?: string) =>
     invoke<AgentStopResponse>(IPC.invoke.agentStop, { sessionId, ...(turnId ? { turnId } : {}) }),
   queuePrompt: (req: AgentQueuePushRequest) =>
     invoke<QueuedTurnSummary>(IPC.invoke.agentQueuePush, req),
-  listQueuedPrompts: (sessionId: string) =>
-    invoke<{ entries: QueuedTurnSummary[] }>(IPC.invoke.agentQueueList, { sessionId }),
+  listQueuedPrompts: (sessionId: string, attach = false) =>
+    invoke<{ entries: QueuedTurnSummary[] }>(IPC.invoke.agentQueueList, { sessionId, attach }),
   removeQueuedPrompt: (turnId: string) =>
     invoke(IPC.invoke.agentQueueRemove, { turnId }),
   prioritizeQueuedPrompt: (turnId: string) =>
@@ -1824,10 +1891,10 @@ export const api = {
    * The merged `/` source. `mode` asks for that mode's private skills too, so a
    * mode switch in the composer shows the skills the new mode actually offers.
    */
-  composerCommands: (query?: { mode?: string }) =>
+  composerCommands: (query?: { mode?: string; sessionId?: string }) =>
     invoke<{ commands: ComposerCommand[] }>(
       IPC.invoke.composerCommands,
-      query?.mode ? { mode: query.mode } : undefined,
+      query,
     ),
   setWorkPanelReservation: (width: number) =>
     invoke<{ requested: number; reserved: number }>(

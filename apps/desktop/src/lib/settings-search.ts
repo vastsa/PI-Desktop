@@ -22,7 +22,6 @@ export type SettingsTabId =
   | "skills"
   | "mcp"
   | "subagents"
-  | "modes"
   | "projects"
   | "system"
   | "sync"
@@ -49,6 +48,7 @@ export const DEFAULT_SETTINGS_TAB: SettingsTabId = "appearance";
 const RETIRED_SETTINGS_TABS: Record<string, SettingsTabId> = {
   general: "appearance",
   ai: "behavior",
+  modes: "behavior",
 };
 
 export type SettingsNavEntry = {
@@ -103,8 +103,6 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.sidebarRunningIndicatorsDesc",
       "settings.sidebarRunningBadge",
       "settings.sidebarSessionTime",
-      "settings.sidebarRecentSessionsPageSize",
-      "settings.sidebarRecentSessionsPageSizeDesc",
       "settings.sidebarModules",
       "settings.sidebarModule.newTask",
       "settings.sidebarModule.scheduled",
@@ -203,6 +201,8 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.foregroundCacheWarmingDesc",
       "settings.mode",
       "settings.modeDesc",
+      "settings.modePtc",
+      "settings.modePtcDesc",
       "settings.permissions",
       "settings.permissionMode",
       "settings.permissionModeDesc",
@@ -315,23 +315,6 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "extensions.subagents.presetFixerName",
       "extensions.subagents.presetUiDesignerName",
       "extensions.subagents.tools",
-    ],
-  },
-  {
-    id: "modes",
-    labelKey: "settings.nav.modes",
-    titleKey: "modes.settings.title",
-    subtitleKey: "modes.settings.subtitle",
-    group: "agent",
-    keywordKeys: [
-      "modes.settings.listTitle",
-      "modes.settings.directory",
-      "modes.settings.newMode",
-      "modes.settings.duplicate",
-      "modes.settings.source",
-      "modes.settings.builtin",
-      "modes.settings.user",
-      "modes.settings.staged",
     ],
   },
   {
