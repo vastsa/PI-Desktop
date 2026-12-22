@@ -189,41 +189,37 @@ test("only an unsent New Task slot is carried across a project switch", () => {
   );
 });
 
-test("switching projects keeps the one unsent New Task session and its draft", async (t) => {
+test("switching projects via newSession retargets the pure in-memory Draft without creating DB rows (D8)", async (t) => {
   const f = fixture(t);
-  const draftKey = draftKeyForSession(f.get().activeSessionId);
-  captureComposerDraft(draftKey, DRAFT_TEXT, [], "/synthetic/project");
+  const homeDraftKey = draftKeyForSession(undefined);
+  captureComposerDraft(homeDraftKey, DRAFT_TEXT, [], "/synthetic/project");
 
   await f.get().newSession({ projectPath: "/synthetic/other" });
-  assert.equal(f.createRequests.length, 0, "no second New Task slot is created");
-  assert.deepEqual(f.moveRequests, [{ sessionId: "draft", projectPath: "/synthetic/other" }]);
-  assert.equal(f.get().activeSessionId, "draft", "the visible session does not switch");
-  assert.equal(f.get().sessions.find((item) => item.id === "draft").projectPath, "/synthetic/other");
+  assert.equal(f.createRequests.length, 0, "no DB session is created before first send");
+  assert.equal(f.moveRequests.length, 0, "no DB move is needed for an in-memory draft");
+  assert.equal(f.get().activeSessionId, undefined, "activeSessionId stays undefined in Draft");
   assert.equal(f.get().workspace?.path, "/synthetic/other");
   assert.equal(f.get().activeProjectPath, "/synthetic/other");
-  assert.deepEqual(f.get().retainedSessionIds, ["draft"], "the visible pane stays mounted");
   assert.equal(f.resets(), 1, "the work panel still follows the opened project");
   assert.equal(
     draftKeyForSession(f.get().activeSessionId),
-    draftKey,
-    "the composer reads the same draft slot",
+    homeDraftKey,
+    "the composer keeps reading the single in-memory home draft slot",
   );
-  assert.equal(readComposerDraft(draftKey).text, DRAFT_TEXT);
+  assert.equal(readComposerDraft(homeDraftKey).text, DRAFT_TEXT);
 
-  // The Temporary scope is another project switch, not another conversation.
+  // Switching to Temporary keeps the same in-memory draft text and clears workspace.
   await f.get().newSession({ projectPath: null });
-  assert.deepEqual(f.moveRequests.at(-1), { sessionId: "draft", projectPath: null });
-  assert.equal(f.get().activeSessionId, "draft");
-  assert.equal(f.get().sessions.find((item) => item.id === "draft").projectPath, undefined);
+  assert.equal(f.createRequests.length, 0);
+  assert.equal(f.get().activeSessionId, undefined);
   assert.equal(f.get().workspace, null);
-  assert.equal(readComposerDraft(draftKey).text, DRAFT_TEXT);
+  assert.equal(readComposerDraft(homeDraftKey).text, DRAFT_TEXT);
 
-  // And back into a project: still the same single session.
+  // And back into a project: still zero DB rows and text intact.
   await f.get().newSession({ projectPath: "/synthetic/project" });
   assert.equal(f.createRequests.length, 0);
-  assert.deepEqual(f.moveRequests.at(-1), { sessionId: "draft", projectPath: "/synthetic/project" });
-  assert.equal(f.get().activeSessionId, "draft");
-  assert.equal(readComposerDraft(draftKey).text, DRAFT_TEXT);
+  assert.equal(f.get().activeSessionId, undefined);
+  assert.equal(readComposerDraft(homeDraftKey).text, DRAFT_TEXT);
 });
 
 test("a sidebar project switch also carries the unsent draft session", async (t) => {
@@ -247,16 +243,17 @@ test("a sidebar project switch also carries the unsent draft session", async (t)
   assert.equal(readComposerDraft(draftKeyForSession(f.get().activeSessionId)).text, DRAFT_TEXT);
 });
 
-test("once the first prompt is sent, a project switch no longer carries the session", async (t) => {
+test("once the first prompt is sent, clicking New Task in another project opens a fresh Draft without touching the sent session", async (t) => {
   const f = fixture(t);
   const draftKey = draftKeyForSession(f.get().activeSessionId);
   captureComposerDraft(draftKey, DRAFT_TEXT, [], "/synthetic/project");
   f.set({ messages: [{ id: "m1", role: "user", content: DRAFT_TEXT }] });
 
   await f.get().newSession({ projectPath: "/synthetic/other" });
-  assert.equal(f.createRequests.length, 1, "a fresh session is created in the opened project");
+  assert.equal(f.createRequests.length, 0, "newSession enters pure in-memory Draft before send");
   assert.equal(f.moveRequests.length, 0, "the conversation stays in the project it was written in");
-  assert.equal(f.get().activeSessionId, "created-1");
+  assert.equal(f.get().activeSessionId, undefined);
+  assert.equal(f.get().workspace?.path, "/synthetic/other");
   assert.equal(f.get().sessions.find((item) => item.id === "draft").projectPath, "/synthetic/project");
   assert.equal(
     readComposerDraft(draftKeyForSession("draft")).text,

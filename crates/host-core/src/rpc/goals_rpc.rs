@@ -24,6 +24,16 @@ fn parse<T: DeserializeOwned>(value: Value) -> Result<T, JsonRpcError> {
 pub(super) fn error(error: anyhow::Error) -> JsonRpcError {
     let message = error.to_string();
     let code = message.split(':').next().unwrap_or_default().trim();
+    if code == crate::task_slot::TASK_SLOT_OCCUPIED_CODE {
+        return rpc_err(
+            crate::task_slot::TASK_SLOT_OCCUPIED_RPC_CODE,
+            message,
+            crate::task_slot::TASK_SLOT_OCCUPIED_CODE,
+        );
+    }
+    if code == "SESSION_NOT_FOUND" {
+        return rpc_err(1007, message, "GOAL_SESSION_NOT_FOUND");
+    }
     let known = code.starts_with("GOAL_") || code.starts_with("MODE_");
     if known && code.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_') {
         let rpc_code = if code.ends_with("_NOT_FOUND") {
@@ -72,6 +82,7 @@ pub(super) async fn handle(
     let mut guard = state.lock().await;
     let st = &mut *guard;
     let mut changed_run = None;
+    let mut changed_task: Option<crate::session_experts::SessionTaskSlot> = None;
     let (response, announce) = match method {
         "goals.get" => {
             let p: session_goals::SessionParams = parse(params)?;
@@ -80,7 +91,7 @@ pub(super) async fn handle(
         }
         "goals.start" => {
             let p: session_goals::StartParams = parse(params)?;
-            let goal = session_goals::start_goal(
+            let (slot, goal) = crate::task_slot::start_goal_with_budget(
                 &st.db,
                 &p.session_id,
                 &p.objective,
@@ -88,6 +99,7 @@ pub(super) async fn handle(
                 p.budget.unwrap_or_default(),
             )
             .map_err(error)?;
+            changed_task = Some(slot);
             let announce = Announce {
                 session_id: goal.session_id.clone(),
                 goal: Some(goal.clone()),
@@ -123,6 +135,7 @@ pub(super) async fn handle(
             )
             .map_err(error)?;
             changed_run = change.changed_run;
+            changed_task = crate::task_slot::read_slot(st.db.conn(), &change.goal.session_id).ok();
             let announce = Announce {
                 session_id: change.goal.session_id.clone(),
                 goal: Some(change.goal.clone()),
@@ -137,6 +150,7 @@ pub(super) async fn handle(
             let (_, run) =
                 session_goals::clear_goal_and_run(&st.db, &p.session_id).map_err(error)?;
             changed_run = run;
+            changed_task = crate::task_slot::read_slot(st.db.conn(), &p.session_id).ok();
             let announce = Announce {
                 session_id: p.session_id,
                 goal: None,
@@ -146,6 +160,8 @@ pub(super) async fn handle(
         "goals.checkpoint" => {
             let p: session_goals::CheckpointParams = parse(params)?;
             let checkpoint = session_goals::checkpoint_goal(&st.db, p).map_err(error)?;
+            changed_task =
+                crate::task_slot::read_slot(st.db.conn(), &checkpoint.goal.session_id).ok();
             let announce = Announce {
                 session_id: checkpoint.goal.session_id.clone(),
                 goal: Some(checkpoint.goal.clone()),
@@ -184,6 +200,14 @@ pub(super) async fn handle(
     drop(guard);
     if let Some(run) = changed_run.as_ref() {
         crate::rpc::modes_rpc::notify(tx, run).await;
+    }
+    if let Some(task) = changed_task.as_ref() {
+        emit_notification(
+            tx,
+            "task.changed",
+            json!({ "sessionId": announce.session_id, "task": task }),
+        )
+        .await;
     }
     notify(tx, &announce.session_id, announce.goal.as_ref()).await;
     Ok(response)

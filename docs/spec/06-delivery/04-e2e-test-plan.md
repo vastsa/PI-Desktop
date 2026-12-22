@@ -171,7 +171,7 @@ The minimum selection is:
   installed-layout artifact with an isolated profile.
 - Session-list refresh or model capability lookup: `pnpm test:e2e` and
   `pnpm test:e2e:boot`, including the synthetic large-list responsiveness check.
-- WebUI LAN pairing, public HTTPS proxy login, navigation, chat, or model selection: `pnpm test:e2e:lan-webui`
+- WebUI LAN pairing, public HTTPS proxy login, navigation, chat, or model or reasoning selection: `pnpm test:e2e:lan-webui`
   on a runner with Electron and a display (Xvfb on Linux).
 - Settings/composer/plugin search theme surfaces: `pnpm build:js` followed by
   `pnpm test:e2e:theme-surfaces`.
@@ -181,6 +181,20 @@ The minimum selection is:
 - Transcript render boundaries and cross-part delegation display: `pnpm test:e2e:transcript`.
 - Plan host/runtime behavior: `pnpm test:e2e` and `pnpm test:e2e:plan`.
 - Plan UI behavior: `pnpm test:e2e:plan` and `pnpm test:e2e:plan-ui`.
+- Session Experts: CI runs all 9 Session Experts suites documented in
+  `docs/spec/06-delivery/e2e/plugins-and-extensions.md`:
+  `pnpm test:e2e:session-experts:mcp` (MCP Host/Sidecar),
+  `pnpm test:e2e:session-experts`,
+  `pnpm test:e2e:session-experts:tasks-guards`,
+  `pnpm test:e2e:session-experts:subagents`,
+  `pnpm test:e2e:session-experts:loop-defense`,
+  `pnpm test:e2e:session-experts:lifecycle`,
+  `pnpm test:e2e:session-experts:plan-goal` (PTC execution after approval and
+  Exit while writing after rejection or restart),
+  `pnpm test:e2e:session-experts:migration-sending`, and
+  `pnpm test:e2e:session-experts:composer-ux` (unsent attachments, Expert
+  selection, first send, and PTC Goal tool exposure). Exercise stale LAN pages
+  against occupied Agent task slots in `lan-webui-user-path.test.mjs`.
 - Host supervision, crash recovery, or restart behavior: `pnpm test:e2e` and
   `pnpm test:e2e:supervision`.
 - Subagent lifecycle: `pnpm test:e2e` and `pnpm test:e2e:subagents`.

@@ -156,7 +156,7 @@ test("a paused Goal run offers Resume instead of Pause in the same bar", async (
 });
 
 test("an achieved or abandoned goal shows only its status and Clear", async () => {
-  await withGoalBar(async ({ renderSession, seed }) => {
+  await withGoalBar(async ({ renderSession, renderPanel, seed }) => {
     for (const [status, label] of [["achieved", "Achieved"], ["abandoned", "Abandoned"]]) {
       seed(fixture({ status }));
       const html = renderSession("session-goal");
@@ -166,6 +166,13 @@ test("an achieved or abandoned goal shows only its status and Clear", async () =
       assert.ok(!html.includes("Resume goal"), `${status} offers no resume`);
       assert.ok(!html.includes("Edit goal"), `${status} offers no edit`);
       assert.ok(!html.includes("Show goal details"), `${status} offers no details`);
+      // A leftover open run from before the close must not expose run controls.
+      const withRun = renderPanel(fixture({ status }), false, goalRun({ state: "paused" }));
+      assert.ok(withRun.includes(label), `${status} with run: ${withRun}`);
+      assert.match(withRun, /aria-label="Clear goal"/, status);
+      assert.ok(!withRun.includes("Pause goal"), `${status} with run offers no pause`);
+      assert.ok(!withRun.includes("Resume goal"), `${status} with run offers no resume`);
+      assert.ok(!withRun.includes("Stop run"), `${status} with run offers no stop`);
     }
   });
 });

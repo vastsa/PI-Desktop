@@ -3,6 +3,7 @@ import { TRUSTED_LAN_WEBUI_TURN, type AgentHost, type Principal } from "@pi-desk
 import {
   LAN_ATTACHMENT_LIMITS,
   LAN_TEMPORARY_PROJECT,
+  isTaskSlotOccupied,
   modelWireIdsEqual,
   trustedExtensionAgentKeyFromProviderId,
   type AgentEventEnvelope,
@@ -13,13 +14,16 @@ import {
   type LanPage,
   type LanProject,
   type LanSession,
+  type SessionTaskSlot,
   type ProjectGroupRecord,
   type PendingInteractiveRequests,
   type ToolPermissionRequest,
 } from "@pi-desktop/shared";
 import { PERMISSION_CEILING_UNAVAILABLE } from "@pi-desktop/host-runtime";
+import { readLanSessionContext } from "./context";
 import { projectLanAttachments, saveLanAttachmentBatch, type LanAttachmentBatch } from "./attachments";
 import { readLanModelOptions, type ReadCachedModels } from "./models";
+import { lanThinkingView, parseLanThinkingChoice, type ReadThinkingTarget } from "./thinking";
 import { UPLOAD_MESSAGE_ID } from "./multipart";
 import type { LanMeta, LanOrganization } from "./organization";
 import { normalizeProjectKey } from "./organization";
@@ -44,6 +48,7 @@ export type LanWorkspaceDeps = {
   channels: { sessionCreate: string; sessionConfigure: string; sessionRename: string; projectGroupRename: string; agentAbort: string; toolResolvePermission: string };
   acquireSessionOperation(sessionId: string): Promise<() => void>;
   readCachedModels: ReadCachedModels;
+  readThinkingTarget: ReadThinkingTarget;
   activeTurns: ReadonlyMap<string, string>;
   isTurnDispatchable(sessionId: string, turnId: string): boolean;
   organization: Pick<LanOrganization, "read" | "patch">;
@@ -59,8 +64,11 @@ type HostSession = {
   source?: string;
   providerId?: string | null;
   modelId?: string | null;
+  thinkingLevel?: string;
   scheduledRun?: boolean;
   remoteWorkspace?: unknown;
+  expert?: unknown;
+  task?: SessionTaskSlot;
   updatedAt?: string;
 };
 type HostMessage = { id: string; role: string; content?: unknown; toolName?: string; parentToolCallId?: string; attachments?: unknown };
@@ -205,6 +213,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     const pinned = own.pinned === true;
     const archived = own.archived === true;
     const running = deps.activeTurns.has(session.id);
+    const hasExpert = Boolean(session.expert);
     return {
       id: session.id,
       projectId,
@@ -212,8 +221,13 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       pinned,
       archived,
       revision: revision(title, pinned, archived),
-      readOnly: (session.mode ?? "agent") !== "agent" || (session.source !== undefined && session.source !== "desktop"),
-      ...(session.mode === "ptc" ? { readOnlyReason: "ptc" as const } : {}),
+      readOnly: hasExpert || isTaskSlotOccupied(session.task) ||
+        (session.mode ?? "agent") !== "agent" || (session.source !== undefined && session.source !== "desktop"),
+      ...(hasExpert
+        ? { readOnlyReason: "expert" as const }
+        : session.mode === "ptc"
+          ? { readOnlyReason: "ptc" as const }
+          : {}),
       status: running ? "running" : "idle",
       updatedAt: session.updatedAt ?? "",
       projectLabel,
@@ -368,10 +382,10 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       queue,
       modelLabel: session.modelId ?? null,
       canSelectModel: !writableAgentRestriction(local),
+      ...(writableAgentRestriction(local) ? {} : { thinking: (await thinkingFor(local))?.view ?? null }),
       ...(writableAgentRestriction(local) ? {} : { attachmentLimits: LAN_ATTACHMENT_LIMITS }),
     };
   }
-
   type LocalSession = Awaited<ReturnType<typeof requireLocalSession>>;
 
   /** The session or its parent project is archived in the current record. */
@@ -455,6 +469,20 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     return { items, selected: selected ? { providerId: selected.providerId, modelId: selected.modelId } : null, revision: local.modelRevision };
   }
 
+  /** Configuration waits for the running, waiting and queued work to finish. */
+  function assertIdle(runtime: LanBridge, pending: PendingInteractiveRequests, sessionId: string, busy: string) {
+    if (pending.asks.length || pending.permissions.length || deps.activeTurns.has(sessionId) ||
+      runtime.queue.list(sessionId).length) throw new LanError(409, busy);
+  }
+
+  /** Host refusals of a guarded `session.configure`, in browser terms. */
+  function configureError(error: unknown, busy: string): unknown {
+    const code = (error as { errorCode?: unknown })?.errorCode;
+    if (code === "CONFLICT") return new LanError(409, "CONFLICT");
+    if (code === "NOT_FOUND") return new LanError(404, "NOT_FOUND");
+    return code === "PLAN_CONFIGURATION_BLOCKED" ? new LanError(409, busy) : error;
+  }
+
   async function setSessionModel(sessionId: string, body: Record<string, unknown>) {
     const { providerId, modelId, revision: expectedRevision } = body;
     if (Object.keys(body).length !== 3 || typeof providerId !== "string" || !providerId ||
@@ -471,8 +499,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       const pending = await runtime.pendingInteractiveRequests(sessionId);
       const local = await requireModelSession(sessionId);
       if (expectedRevision !== local.modelRevision) throw new LanError(409, "CONFLICT");
-      if (pending.asks.length || pending.permissions.length || deps.activeTurns.has(sessionId) ||
-        runtime.queue.list(sessionId).length) throw new LanError(409, "MODEL_BUSY");
+      assertIdle(runtime, pending, sessionId, "MODEL_BUSY");
       // The Host repeats the scope/model comparison under its write lock.
       await deps.invoke(deps.channels.sessionConfigure, [sessionId, {
         mode: "agent", providerId, modelId, expectedAgentModel: modelPrecondition(local),
@@ -481,11 +508,52 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       emit({ sessionId });
       return { ok: true };
     } catch (error) {
-      const code = (error as { errorCode?: unknown })?.errorCode;
-      if (code === "CONFLICT") throw new LanError(409, "CONFLICT");
-      if (code === "NOT_FOUND") throw new LanError(404, "NOT_FOUND");
-      if (code === "PLAN_CONFIGURATION_BLOCKED") throw new LanError(409, "MODEL_BUSY");
-      throw error;
+      throw configureError(error, "MODEL_BUSY");
+    } finally {
+      release();
+    }
+  }
+
+  /** The next turn's model and reasoning choice; a catalog failure hides the control, not the conversation. */
+  async function thinkingFor(local: LocalSession) {
+    const target = await deps.readThinkingTarget(local.session).catch((error: unknown) => {
+      deps.log("warn", `lan webui reasoning lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    });
+    return target && { target, view: lanThinkingView(local.session, target,
+      revision("thinking", local.session.id, local.view.projectId, modelPrecondition(local), target.providerId, target.modelId)) };
+  }
+
+  async function requireThinkingSession(sessionId: string) {
+    const local = await requireModelSession(sessionId);
+    const thinking = await thinkingFor(local);
+    if (!thinking) throw new LanError(409, "THINKING_UNAVAILABLE");
+    return { ...local, thinking };
+  }
+
+  async function setSessionThinking(sessionId: string, body: Record<string, unknown>) {
+    const { level, revision: expectedRevision } = parseLanThinkingChoice(body);
+    const release = await deps.acquireSessionOperation(sessionId);
+    try {
+      const before = await requireThinkingSession(sessionId);
+      if (expectedRevision !== before.thinking.view.revision) throw new LanError(409, "CONFLICT");
+      if (!before.thinking.view.levels.includes(level)) throw new LanError(409, "THINKING_UNAVAILABLE");
+      const runtime = bridge();
+      const pending = await runtime.pendingInteractiveRequests(sessionId);
+      const local = await requireThinkingSession(sessionId);
+      if (expectedRevision !== local.thinking.view.revision) throw new LanError(409, "CONFLICT");
+      assertIdle(runtime, pending, sessionId, "THINKING_BUSY");
+      // Pin the resolved model with the level, as Desktop's Composer does; the
+      // Host refuses the write if the project or model moved meanwhile.
+      const { providerId, modelId } = local.thinking.target;
+      await deps.invoke(deps.channels.sessionConfigure, [sessionId, {
+        mode: "agent", providerId, modelId, thinkingLevel: level, expectedAgentModel: modelPrecondition(local),
+      }]);
+      deps.notifyDesktop();
+      emit({ sessionId });
+      return { ok: true };
+    } catch (error) {
+      throw configureError(error, "THINKING_BUSY");
     } finally {
       release();
     }
@@ -648,6 +716,10 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
         if (resource === "sessions" && !id) return listSessions(query);
         if (resource === "sessions" && id && !sub) return conversation(request, id);
         if (resource === "sessions" && id && sub === "models" && parts.length === 4) return listSessionModels(id);
+        if (resource === "sessions" && id && sub === "context" && parts.length === 4) {
+          await requireLocalSession(id);
+          return readLanSessionContext(host(), id);
+        }
         if (resource === "sessions" && id && sub === "history") {
           await requireLocalSession(id);
           return history(id, query.get("cursor"));
@@ -658,6 +730,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
         if (resource === "sessions" && id && sub === "organize") return organizeSession(id, body);
         if (resource === "sessions" && id && sub === "turns") return sendTurn(request, id, key);
         if (resource === "sessions" && id && sub === "model" && parts.length === 4) return setSessionModel(id, body);
+        if (resource === "sessions" && id && sub === "thinking" && parts.length === 4) return setSessionThinking(id, body);
         if (resource === "sessions" && id && sub === "tool-approvals" && target && parts.length === 5) return resolveToolApproval(request, id, target);
         if (resource === "turns" && id?.endsWith(":interrupt")) return interrupt(id.slice(0, -10), body);
         if (resource === "turns" && id?.endsWith(":cancel")) return cancel(id.slice(0, -7), body);

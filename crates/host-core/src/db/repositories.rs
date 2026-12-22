@@ -171,6 +171,10 @@ impl Database {
                 super::session_collaboration_migration::initialize_batches(&tx)?;
                 tx.execute_batch(super::SESSION_GOAL_SCHEMA)?;
                 tx.execute_batch(super::context_strategy_migration::SCHEMA)?;
+                // Epoch 2 adds the session columns and the expert/confirmation
+                // tables; session artifacts add messages.user_round and the
+                // retained-output ledger. Both initialize idempotently.
+                super::epoch_migration::initialize(&tx)?;
                 super::session_artifacts_migration::initialize(&tx)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
@@ -351,8 +355,11 @@ impl Database {
         if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 39 {
             super::ptc_migration::migrate(&conn, path)?;
         }
+        // Turn steering columns and Epoch 2 both entered at v41 on their
+        // respective branches; the combined migration backs up v40 once and
+        // commits both halves atomically before the later steps run.
         if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 40 {
-            super::turn_steering_migration::migrate(&conn, path)?;
+            super::epoch_migration::migrate(&conn, path)?;
         }
         if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 41 {
             super::session_artifacts_migration::migrate(&conn, path)?;

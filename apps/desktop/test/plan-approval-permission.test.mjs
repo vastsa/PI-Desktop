@@ -11,7 +11,7 @@ const compile = text => ts.transpileModule(text, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
 
-function harness(permissionMode, defaultPermissionMode = "ask", remembered = "ask") {
+function harness(permissionMode, defaultPermissionMode = "ask", remembered = "ask", options = {}) {
   const preferences = { exports: {} };
   vm.runInNewContext(compile(source("lib/plan-approval-preferences.ts")), {
     exports: preferences.exports,
@@ -25,6 +25,7 @@ function harness(permissionMode, defaultPermissionMode = "ask", remembered = "as
     settings: { defaultPermissionMode },
     resolvePlan: async resolution => {
       resolutions.push(resolution);
+      if (options.onResolvePlan) return options.onResolvePlan(resolution);
       if (resolution.action === "approve") {
         session.mode = "agent";
         session.permissionMode = resolution.targetPermissionMode;
@@ -46,6 +47,11 @@ function harness(permissionMode, defaultPermissionMode = "ask", remembered = "as
           if (!(index in hooks)) hooks[index] = typeof initial === "function" ? initial() : initial;
           return [hooks[index], value => { hooks[index] = value; }];
         },
+        useRef: initial => {
+          const index = cursor++;
+          if (!(index in hooks)) hooks[index] = { current: initial };
+          return hooks[index];
+        },
         useEffect: effect => effects.push(effect),
       };
       if (id === "react-i18next") return { useTranslation: () => ({ t: key => key }) };
@@ -56,11 +62,16 @@ function harness(permissionMode, defaultPermissionMode = "ask", remembered = "as
       return {};
     },
   });
-  const proposal = { id: "proposal", sessionId: session.id, turnId: "turn", toolCallId: "call", version: 1, kind: "plan", title: "Synthetic plan", status: "pending" };
-  const render = () => { cursor = 0; return component.exports.PlanApprovalBar({ proposal }); };
+  let currentProposal = { id: "proposal", sessionId: session.id, turnId: "turn", toolCallId: "call", version: 1, kind: "plan", title: "Synthetic plan", status: "pending" };
+  const render = (nextProposal = currentProposal) => {
+    currentProposal = nextProposal;
+    cursor = 0;
+    return component.exports.PlanApprovalBar({ proposal: currentProposal });
+  };
+  const flushEffects = () => { effects.splice(0).forEach(effect => effect()); };
   return {
-    session, resolutions, proposal,
-    mount: () => { session.mode = "plan"; render(); effects.splice(0).forEach(effect => effect()); return render(); },
+    session, resolutions, proposal: currentProposal, render, flushEffects,
+    mount: () => { session.mode = "plan"; render(); flushEffects(); return render(); },
   };
 }
 
@@ -119,4 +130,68 @@ test("reject does not send or change the session permission", async () => {
   assert.equal("targetPermissionMode" in h.resolutions[0], false);
   assert.equal(h.session.permissionMode, "auto");
   assert.equal(h.session.mode, "plan");
+});
+
+test("fileModified confirmation state is bound to proposal identity and drops on proposal switch or stale async response", async () => {
+  let resolveSecond;
+  let callIndex = 0;
+  const h = harness("ask", "ask", "ask", {
+    onResolvePlan: () => {
+      callIndex += 1;
+      if (callIndex === 1) {
+        return {
+          ok: false,
+          fileModified: {
+            relativePath: ".pi/plan/one.md",
+            expectedSha256: "old-sha",
+            currentSha256: "modified-sha-1",
+          },
+        };
+      }
+      if (callIndex === 2) {
+        return new Promise(resolve => { resolveSecond = resolve; });
+      }
+      return { ok: true };
+    },
+  });
+
+  const flushMicrotasks = () => new Promise(resolve => setImmediate(resolve));
+
+  // 1. Trigger fileModified on proposal-1 -> banner renders with proposal-1's hash.
+  let tree = h.mount();
+  find(tree, node => node.props?.className === "plan-approval-approve-main").props.onClick();
+  await flushMicrotasks();
+  tree = h.render();
+  assert.ok(find(tree, node => node.props?.["data-testid"] === "plan-file-modified-banner"));
+
+  // 2. Switch to proposal-2 BEFORE effects even flush -> banner disappears immediately!
+  const proposal2 = { ...h.proposal, id: "proposal-2", version: 2, title: "Second plan" };
+  tree = h.render(proposal2);
+  assert.equal(find(tree, node => node.props?.["data-testid"] === "plan-file-modified-banner"), undefined);
+  h.flushEffects();
+
+  // 3. Start an async approval on proposal-2, switch to proposal-3 while in-flight,
+  //    then let proposal-2 return fileModified -> proposal-3 must NOT show proposal-2's banner.
+  find(tree, node => node.props?.className === "plan-approval-approve-main").props.onClick();
+  const proposal3 = { ...h.proposal, id: "proposal-3", version: 3, title: "Third plan" };
+  tree = h.render(proposal3);
+  h.flushEffects();
+  resolveSecond({
+    ok: false,
+    fileModified: {
+      relativePath: ".pi/plan/two.md",
+      expectedSha256: "sha-2",
+      currentSha256: "stale-sha-2",
+    },
+  });
+  await flushMicrotasks();
+  tree = h.render(proposal3);
+  assert.equal(find(tree, node => node.props?.["data-testid"] === "plan-file-modified-banner"), undefined);
+
+  // 4. Approving proposal-3 sends no stale acknowledgeModifiedSha256.
+  find(tree, node => node.props?.className === "plan-approval-approve-main").props.onClick();
+  await flushMicrotasks();
+  const lastResolution = h.resolutions.at(-1);
+  assert.equal(lastResolution.proposalId, "proposal-3");
+  assert.equal("acknowledgeModifiedSha256" in lastResolution, false);
 });

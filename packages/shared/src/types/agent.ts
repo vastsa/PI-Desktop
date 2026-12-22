@@ -6,12 +6,19 @@ import type { AgentStatus } from "./sessions.js";
 import type { MessageUsage, ToolTokenUsage, UiMessage, VoiceOrigin } from "./messages.js";
 import type { PermissionDecision, Risk } from "./permissions.js";
 import type { RacpPermissionMode } from "../racp.js";
+import type {
+  ExpertConfirmationRequest,
+  ExpertConfirmationStatus,
+  SessionTaskSlot,
+} from "../session-experts.js";
 
 export type AgentPromptRequest = {
   sessionId: string;
   content: string;
   /** Explicit user request to start a fresh builtin Goal, never inferred from text. */
   startGoal?: boolean;
+  /** Explicit user request to start a Plan task on first send from a draft. */
+  startPlan?: boolean;
   /** Host-owned collaboration delivery; its durable record supplies the input. */
   sessionMessageId?: string;
   /** Attachments are resolved by Electron main and never trusted by the sidecar. */
@@ -56,6 +63,13 @@ export type AgentPromptRequest = {
    * the Host cannot record refuses the prompt.
    */
   permissionMode?: RacpPermissionMode;
+  /**
+   * Main-process scheduled dispatch only: binds the run claimed by the
+   * scheduled runner to the durable turn as soon as `session.beginTurn`
+   * admits it. Electron ignores it unless that runner already claimed the
+   * id in this process, so a renderer or plugin cannot register run ids.
+   */
+  scheduledRunId?: string;
 };
 
 export type AgentPromptAttachment = {
@@ -252,6 +266,7 @@ export type AskToolRequest = {
 export type PendingInteractiveRequests = {
   asks: AskToolRequest[];
   permissions: ToolPermissionRequest[];
+  confirmations?: ExpertConfirmationRequest[];
 };
 
 /** `null` means the user skipped that question or declined the whole prompt. */
@@ -310,6 +325,15 @@ export type AgentEvent =
   | ({ type: "planning_state" } & Omit<PlanningStateEvent, "sessionId">)
   | { type: "tool_permission_request"; request: ToolPermissionRequest }
   | { type: "asktool_request"; request: AskToolRequest }
+  | { type: "expert_confirmation_request"; request: ExpertConfirmationRequest }
+  | {
+      type: "expert_confirmation_resolved";
+      confirmationId: string;
+      status: ExpertConfirmationStatus;
+      actionId?: string;
+      note?: string;
+    }
+  | { type: "session_task_changed"; task: SessionTaskSlot }
   | {
       type: "compaction_start";
       reason: ContextCompactionReason;

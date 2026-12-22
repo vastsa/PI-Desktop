@@ -225,6 +225,7 @@ pub(super) async fn handle(
     // database transaction has committed.
     for id in &deleted_session_ids {
         crate::transcripts::remove_session_files(st.db.data_dir(), id);
+        crate::session_experts::remove_session_state(st.db.data_dir(), id);
         drop_session_side_data(&mut st, id);
     }
 

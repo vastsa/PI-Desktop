@@ -11,7 +11,8 @@
 > 堆栈：Electron + **Rust 主机核心** + pi Agent 线束 + 用户可安装的插件
 
 基线是一个冻结的决策工件，而不是每个的完整列表
-当前应用程序中的功能。当前的实现添加了 PTC 和分阶段运行的 Goal，
+当前应用程序中的功能。当前的实现添加了正交基础模式（Agent | PTC）、
+独占任务槽位（Plan | Goal）、多版本会话专家（Session Experts）、
 独立 MCP/Skills/Subagents、插件市场和启动器流程、会话
 导入、计划任务和下一轮输入框配置。主机线材
 协议为 v11；存储架构为 [v44](/spec/03-runtime/04-data-storage)。
@@ -38,6 +39,11 @@
 | [06-delivery/03-ai-development-workflow.md](/spec/06-delivery/03-ai-development-workflow) | AI开发工作流程规则 |
 | [06-delivery/04-e2e-test-plan.md](/spec/06-delivery/04-e2e-test-plan) | E2E 测试计划和场景 |
 | [06-delivery/05-change-checklist.md](/spec/06-delivery/05-change-checklist) | 更改清单 |
+| [../guide/session-experts.md](/guide/session-experts) | 基础模式、独占任务槽位与会话专家 |
+| [07-plugins/19-session-experts.md](/spec/07-plugins/19-session-experts) | 会话专家插件契约 |
+| [../adr/session-experts-and-task-slots.md](/adr/session-experts-and-task-slots) | Epoch 2 运行模型决策 |
+| [../adr/session-artifacts.md](/adr/session-artifacts) | 会话文件版本与托管命令输出 |
+| [../adr/remove-answer-revisions.md](/adr/remove-answer-revisions) | 移除回答版本与破坏性重发确认 |
 
 ## 目录映射
 
@@ -87,15 +93,17 @@ docs/spec/
 4. Node sidecar 中的 pi 代理引擎
 5. 主机 RPC = stdio JSON-RPC NDJSON
 6. SQLite 仅由 Rust 拥有
-7. 默认模式为 Agent；内置模式为 Agent | PTC | Plan | Goal。
+7. 正交三维度模型：基础模式（默认 `Agent`，可选 `Agent | PTC`）、独占任务槽位（`Plan | Goal`，通过 `+`、命令面板或 `/plan` `/goal` 启动）与带版本会话专家（`Session Experts`，首次发消息时锁定到会话）。
    Agent 和 [PTC](/adr/ptc-mode) 共用 Agent 工具权限策略，PTC 通过脚本执行普通任务。
-   Plan 使用合约策略，提交计划后等待审批。用户选择 Goal 后启动分阶段任务，权限由当前阶段决定。
-8. SubmitPlan 将精确的 Markdown 字节写入新的主机拥有的
-   `.pi/plan/*.md`神器； title/question 保持结构化
-   `plan_approvals`，批准打开工件，仅限 approve/reject，并且
-   `PLAN_APPROVAL_TIMEOUT` 在 30 绝对分钟后过期
-9. 协议 v11 和存储架构 v44 对 Plan/Goal 检查点、
-   `plan_approvals` 执行字段、启动中断和外壳身份具有权威性。
+   Plan 使用合约策略，提交计划后等待审批；Goal 启动分阶段任务，权限由当前阶段决定。
+8. SubmitPlan 将精确的 Markdown 字节写入主机拥有的
+   `.pi/plan/*.md` 文件；title/question 保持结构化于
+   `plan_approvals`，批准时核对磁盘上的 SHA-256（`PLAN_FILE_MODIFIED`），支持保留文件退出
+   （`task.exitPlan`、`PLAN_EXITED_KEEP_FILE`），仅限 approve/reject，并且
+   `PLAN_APPROVAL_TIMEOUT` 在 30 绝对分钟后过期。
+9. 协议 v11 和存储架构 v44（含 Epoch 2 升级）对正交基础模式、任务槽位、会话专家绑定/状态/确认卡片、
+   Plan/Goal 检查点、`plan_approvals` 执行字段、启动中断、外壳身份、主机拥有的会话协作、
+   轮次队列 Steering 与会话文件版本历史具有权威性。
    v11 撤回 v10 添加的 A2A 方法域。
 10、本地权限确认无自动截止时间；Bash 超时默认 60 秒
 11.本地用户可安装的插件（稍后上市）

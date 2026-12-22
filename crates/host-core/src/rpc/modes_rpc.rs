@@ -94,6 +94,18 @@ pub(super) async fn handle(
             let p: mode_runs::StartParams = parse(params.clone())?;
             let workspace = local_workspace(st, &p.session_id)?;
             let result = if method == "modes.startGoal" {
+                if !p.bind_existing_goal
+                    && !matches!(
+                        crate::task_slot::read_slot(st.db.conn(), &p.session_id).map_err(error)?,
+                        crate::session_experts::SessionTaskSlot::None
+                    )
+                {
+                    return Err(rpc_err(
+                        crate::task_slot::TASK_SLOT_OCCUPIED_RPC_CODE,
+                        "Task slot is occupied",
+                        crate::task_slot::TASK_SLOT_OCCUPIED_CODE,
+                    ));
+                }
                 let value = params
                     .get("modeSnapshot")
                     .ok_or_else(|| error(crate::mode_runs::mode_error("MODE_SNAPSHOT_REQUIRED")))?;

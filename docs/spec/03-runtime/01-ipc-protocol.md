@@ -2940,3 +2940,63 @@ window, and the owner's own failure code arrives through the main window, which
 is the frame that ran the action. A widget action never changes call state by
 itself: it is forwarded to the owner frame, and the resulting state reaches the
 widget through the same authoritative view the owner receives.
+
+## 17. Session Experts & Exclusive Host Task Slot API
+
+IPC channels defined in `packages/shared/src/protocol.ts` for orthogonal Base
+Modes (`agent` | `ptc`), multi-version Session Experts, and the exclusive Host
+Task Slot (`none` | `plan` | `goal`). See
+[19-session-experts.md](../07-plugins/19-session-experts.md).
+
+| IPC channel | Direction | Contract |
+| --- | --- | --- |
+| `pi-desktop/experts/list` | Renderer → Main | `{ projectPath?: string \| null }` → `{ experts: ExpertCatalogEntry[] }` (enabled plugins' `latest` versions only; empty on remote workspaces) |
+| `pi-desktop/experts/resolve` | Renderer → Main | `{ sessionId?: string, binding?: SessionExpertBinding }` → `{ resolution: ExpertResolutionStatus \| null }` |
+| `pi-desktop/experts/confirmResolve` | Renderer → Main | `ExpertConfirmationResolution` → `{ confirmation: ExpertConfirmationRequest }` |
+| `pi-desktop/experts/pendingConfirmations` | Renderer → Main | `sessionId: string` → `{ confirmations: ExpertConfirmationRequest[] }` |
+| `pi-desktop/task/enterPlan` | Renderer → Main | `{ sessionId, filePath? }` → `{ ok: true, task: SessionTaskSlot }` |
+| `pi-desktop/task/exitPlan` | Renderer → Main | `{ sessionId }` → `{ ok: true, task: SessionTaskSlot }` |
+| `pi-desktop/task/startGoal` | Renderer → Main | `{ sessionId, objective, acceptance?, maxTurns? }` → `{ ok: true, task: SessionTaskSlot, goal }` |
+| `pi-desktop/experts/event/changed` | Main → Renderer | emitted when plugins/Experts change or a session lazily upgrades `boundVersion` |
+| `pi-desktop/task/event/changed` | Main → Renderer | emitted when a session's exclusive Host Task Slot changes |
+
+### New `AgentEvent` variants (`packages/shared/src/types/agent.ts`)
+
+```ts
+| { type: "expert_confirmation_request"; request: ExpertConfirmationRequest }
+| {
+    type: "expert_confirmation_resolved";
+    confirmationId: string;
+    status: ExpertConfirmationStatus;
+    actionId?: string;
+    note?: string;
+  }
+| { type: "session_task_changed"; task: SessionTaskSlot }
+```
+
+### New `AgentActivity` variants (`packages/shared/src/types/sessions.ts`)
+
+```ts
+| {
+    phase: "expert-checking";
+    since: number;
+    expertLabel?: string;
+    revisionCount?: number;
+  }
+| {
+    phase: "expert-revising";
+    since: number;
+    expertLabel?: string;
+    revisionCount: number;
+    reason?: string;
+  }
+```
+
+### New `SessionSummary` fields (`packages/shared/src/types/sessions.ts`)
+
+```ts
+epoch?: number;                        // CURRENT_SESSION_EPOCH = 2
+baseMode?: BaseMode;                   // "agent" | "ptc"
+expert?: SessionExpertBinding | null;  // permanently locked after first send
+task?: SessionTaskSlot;                // { kind: "none" } | plan | goal
+```

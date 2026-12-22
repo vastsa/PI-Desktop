@@ -54,7 +54,7 @@ export function userMessageMenuItems({
   editable: boolean;
   running: boolean;
   actions: MenuItemActions;
-  onEdit: () => void;
+  onEdit?: () => void;
   onDelete: () => void;
 }): ContextMenuItem[] {
   const items: ContextMenuItem[] = [];
@@ -72,7 +72,7 @@ export function userMessageMenuItems({
       onSelect: () => actions.selectText(selectTarget),
     });
   }
-  if (editable) {
+  if (editable && onEdit) {
     items.push({
       id: "edit",
       label: t("chat.editMessage"),
@@ -118,7 +118,7 @@ export function assistantTurnMenuItems({
   /** Idle, error-free, and backed by an answer message. */
   complete: boolean;
   actions: MenuItemActions;
-  onRegenerate: () => void;
+  onRegenerate?: () => void;
   onBranch: () => void;
 }): ContextMenuItem[] {
   const items: ContextMenuItem[] = [];
@@ -137,7 +137,7 @@ export function assistantTurnMenuItems({
     });
   }
   if (complete) {
-    items.push({
+    if (onRegenerate) items.push({
       id: "regenerate",
       label: t("chat.retry"),
       icon: regenerateIcon(),

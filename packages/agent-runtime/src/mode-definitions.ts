@@ -133,7 +133,7 @@ artifacts:
     path: ".pi/goals/{{run.id}}.md"
     requiredHeadings: [Objective, Acceptance criteria, Evidence]
 budget:
-  maxTurns: 20
+  maxTurns: 256
 stages:
   work:
     permission: agent
