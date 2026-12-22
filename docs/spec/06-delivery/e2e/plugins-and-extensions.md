@@ -2682,6 +2682,40 @@ window; opening a normal panel afterward must still work.
   `apps/desktop/test/plugin-desktop-control.test.mjs`; the native dialog
   journey is documented and deferred by the no-local-E2E policy
 
+## E2E-PLUGIN-session-open-activates-window: A user click on a plugin's session bar reveals the main window and opens that session once
+
+- **Preconditions**: A plugin granted `desktop.control` with a panel/widget or
+  renderer slot that calls
+  `pi.desktop.invoke({ operation: "session/open", args: [sessionId] })` from
+  its click handler. Two durable sessions exist. The main window is first
+  focused on another page, then occluded, minimized, and tray-hidden in turn.
+- **Steps**: 1) Click the plugin session entry for session A from each main
+  window state. 2) Click it while the target session is already open. 3) Open
+  session B in the background, both from a standalone timer and from a timer,
+  interval, I/O callback, or promise continuation scheduled by a click handler
+  that is still pending. Cover both the plugin panel and renderer slot paths.
+  4) Invoke `session/open` through local MCP and through a plugin agent tool.
+  5) Invoke with a missing session id, without `desktop.control`, and with a
+  failing host call. 6) Run unrelated operations (`session/create`,
+  `agent/prompt`) from the same click handler.
+- **Expected**: Every step-1 click brings the main window forward and selects
+  session A exactly once, including from another page; a hidden window is
+  recreated and its renderer awaited. Step 2 selects A once without a second
+  event. Steps 3-6 never bring the main window forward; step 5 rejects with its
+  coded error (`NOT_FOUND`, `PERMISSION_DENIED`, ...), and non-gesture
+  navigation keeps its existing background selection behavior.
+  `pi.app.getCapabilities().sessionOpenActivatesWindow` is true, and the
+  resolved `pi.desktop.invoke` promise is the UI receipt.
+- **Specs linked**: `07-plugins/03-plugin-api.md` (desktop control),
+  `03-runtime/01-ipc-protocol.md` (`session/open`)
+- **Acceptance**: D (plugins), Quality
+- **Milestone**: M6+
+- **Status**: Runtime-covered by
+  `apps/desktop/test/session-open-activation.test.mjs`,
+  `apps/desktop/test/plugin-desktop-control.test.mjs`, and
+  `apps/desktop/test/mcp-control.test.mjs`; real OS foreground acceptance on
+  Windows/macOS/Linux remains release qualification.
+
 ## E2E-PLUGIN-session-orchestrator-real-workers: Session Orchestrator creates and coordinates durable sessions
 
 - **Preconditions**: The marketplace `pi.session-orchestrator` plugin is installed and enabled;
