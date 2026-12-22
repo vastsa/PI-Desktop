@@ -19,6 +19,7 @@ export type ChatNodeKind =
   | "plugin"
   | "agent"
   | "skill"
+  | "task"
   | "fold";
 
 /** What either surface knows about a referenced node. */
@@ -56,7 +57,7 @@ function namedKind(kind: string, plugin: ChatNodeInput["plugin"]): ChatNodeKind 
   if (plugin?.kind === "mark") return "plugin";
   if (plugin?.kind === "fold") return "fold";
   if (kind === "session") return "session";
-  if (kind === "agent" || kind === "skill") return kind;
+  if (kind === "agent" || kind === "skill" || kind === "task") return kind;
   if (kind === "directory") return "dir";
   return null;
 }

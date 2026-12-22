@@ -18,7 +18,7 @@ import { parseProbe, probed, propsProbe, slotMounts, slotSsr } from "./helpers/s
 // is not a permanent host slot in this disabled-by-default fixture.
 // Every label-driven trigger states its control and its current value.
 const HOST_LEFT = [
-  "chat.addFiles",
+  "experts.plusMenuLabel",
   "settings.mode: settings.modeAgent",
   "chat.permissionMode",
 ];

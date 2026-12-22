@@ -4,6 +4,7 @@ mod browser_keychain_rpc;
 mod computer_rpc;
 mod config_sync_rpc;
 mod context_strategy;
+mod experts_rpc;
 mod file_batches;
 mod gen_ui;
 mod goals_rpc;
@@ -1403,9 +1404,11 @@ fn shell_changed_result(
 
 fn plan_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
-    let error_code = message
-        .split_whitespace()
-        .next()
+    let token = message.split_whitespace().next();
+    if token == Some(crate::task_slot::TASK_SLOT_OCCUPIED_CODE) {
+        return experts_rpc::task_slot_occupied_err(message);
+    }
+    let error_code = token
         .filter(|code| code.starts_with("PLAN_"))
         .unwrap_or("PLAN_INTERNAL")
         .to_string();
@@ -1707,22 +1710,8 @@ async fn execute_plugin_tool(
         let mut st = state.lock().await;
         st.plugin_execs.insert(execution_id.clone(), otx);
     }
-    emit_notification(
-        tx,
-        "plugins.execute",
-        json!({
-            "executionId": execution_id,
-            "sessionId": p.session_id,
-            "turnId": p.turn_id,
-            "toolCallId": p.tool_call_id,
-            "toolName": p.tool_name,
-            "ptcBinding": p.ptc_binding,
-            "args": p.args,
-            "mode": session_mode,
-            "planSafeActions": p.plan_safe_actions,
-        }),
-    )
-    .await;
+    let payload = experts_rpc::build_plugin_execute_payload(&execution_id, p, session_mode);
+    emit_notification(tx, "plugins.execute", payload).await;
 
     let outcome = tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), orx).await;
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -1998,6 +1987,10 @@ pub(crate) async fn handle_request(
 
     if method.starts_with("modes.") {
         return modes_rpc::handle(state, &tx, method, params).await;
+    }
+
+    if method.starts_with("experts.") || method.starts_with("task.") {
+        return experts_rpc::handle(state, &tx, method, params).await;
     }
 
     match method {
@@ -2758,7 +2751,11 @@ pub(crate) async fn handle_request(
             } else {
                 None
             };
-            let session = sessions::create_session_with_mode_snapshot(
+            let project_path_str = params.get("projectPath").and_then(|v| v.as_str());
+            let expert_binding =
+                crate::session_experts::parse_expert_binding_param(&params, project_path_str)
+                    .map_err(experts_rpc::map_err)?;
+            let mut session = sessions::create_session_with_mode_snapshot(
                 &st.db,
                 sessions::SessionCreateOptions {
                     title: params
@@ -2777,10 +2774,7 @@ pub(crate) async fn handle_request(
                         .get("modelId")
                         .and_then(|v| v.as_str())
                         .map(str::to_string),
-                    project_path: params
-                        .get("projectPath")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string),
+                    project_path: project_path_str.map(str::to_string),
                     thinking_level,
                     permission_mode,
                     fast_mode,
@@ -2788,6 +2782,12 @@ pub(crate) async fn handle_request(
                 params.get("modeSnapshot"),
             )
             .map_err(modes_rpc::error)?;
+            crate::session_experts::bind_created_session(
+                &st.db,
+                &mut session,
+                expert_binding.as_ref(),
+            )
+            .map_err(experts_rpc::map_err)?;
             let Some(project) = isolated_project else {
                 let session = remote_tools::decorate_session(
                     &st.db,
@@ -2852,6 +2852,8 @@ pub(crate) async fn handle_request(
                 ),
             };
             let st = state.lock().await;
+            crate::session_experts::ensure_move_project_allowed(&st.db, session_id, project_path)
+                .map_err(experts_rpc::map_err)?;
             // An isolated session's worktree belongs to its project's repository.
             let isolated = crate::session_worktrees::registry::for_owner(&st.db, session_id, None)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
@@ -3712,6 +3714,9 @@ pub(crate) async fn handle_request(
             let action = params.get("action").and_then(|v| v.as_str()).unwrap_or("");
             let version = params.get("version").and_then(|v| v.as_i64());
             let target = params.get("targetPermissionMode").and_then(|v| v.as_str());
+            let ack_sha = params
+                .get("acknowledgeModifiedSha256")
+                .and_then(|v| v.as_str());
             let resolution = {
                 let guard = state.lock().await;
                 let st = &*guard;
@@ -3721,7 +3726,7 @@ pub(crate) async fn handle_request(
                     None
                 };
                 st.plans
-                    .resolve(
+                    .resolve_with_ack(
                         &st.db,
                         crate::plans::PlanResolveParams {
                             workspace_root: workspace.as_deref(),
@@ -3733,9 +3738,13 @@ pub(crate) async fn handle_request(
                             action,
                             target_permission_mode: target,
                         },
+                        ack_sha,
                     )
                     .map_err(plan_rpc_err)?
             };
+            if let Some(resp) = experts_rpc::plan_file_modified_response(&resolution) {
+                return Ok(resp);
+            }
             let state_name = if resolution.status == plans::STATUS_APPROVED {
                 "inactive"
             } else {
@@ -4186,21 +4195,10 @@ pub(crate) async fn handle_request(
                             command_shell_id.clone(),
                         )
                     } else {
-                        let reason = if external_path_permission {
-                            "Accesses a path outside the session workspace"
-                        } else {
-                            match p.tool_name.as_str() {
-                                "Write" | "Edit" => "Modifies files in your workspace",
-                                "Bash" => "Runs a shell command in your workspace",
-                                name if name.starts_with("mcp_") => {
-                                    "MCP server tool requires approval"
-                                }
-                                name if name.starts_with("plugin_") => {
-                                    "Plugin-provided tool requires approval"
-                                }
-                                _ => "High-risk tool requires approval",
-                            }
-                        };
+                        let reason = PermissionManager::approval_reason(
+                            &p.tool_name,
+                            external_path_permission,
+                        );
                         let (req, rx) = st.permissions.create_request_with_risk_and_shell(
                             crate::permissions::PermissionRequestParams {
                                 session_id: &p.session_id,
@@ -4311,12 +4309,7 @@ pub(crate) async fn handle_request(
                     } else if sessions::is_contract_mode(authorization.permission_mode())
                         && !PermissionManager::plan_mode_allows(&p.tool_name)
                     {
-                        match p.tool_name.as_str() {
-                            "Write" => "WRITE_DISABLED_IN_PLAN",
-                            "Edit" => "EDIT_DISABLED_IN_PLAN",
-                            name if name.starts_with("plugin_") => "PLUGIN_DISABLED_IN_PLAN",
-                            _ => "TOOL_DISABLED_IN_PLAN",
-                        }
+                        PermissionManager::contract_denial_code(&p.tool_name)
                     } else {
                         "TOOL_DENIED"
                     };

@@ -21,9 +21,9 @@ export interface LanSession {
   pinned: boolean;
   archived: boolean;
   revision: string;
-  /** Visible, but not writable from the browser (e.g. Plan/Goal sessions). */
+  /** Visible, but not writable from the browser (e.g. Plan/Goal/PTC/Expert sessions). */
   readOnly: boolean;
-  readOnlyReason?: "ptc";
+  readOnlyReason?: "ptc" | "expert";
   status: LanSessionStatus;
   updatedAt: string;
   /**

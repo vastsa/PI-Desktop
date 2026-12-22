@@ -7,7 +7,7 @@ import {
 import { stopBackgroundWorkOrThrow } from "../runtime/background-stop";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, type RemoteWorkspace, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
-import { modePermissionFor, isBuiltinMode } from "@pi-desktop/shared";
+import { isAgentLikeMode, isBuiltinMode, modePermissionFor } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
 import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
 import { toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
@@ -28,6 +28,7 @@ import type { IpcRegistrar } from "./types";
 import { isAutomationRequest } from "../runtime/user-message-provenance";
 import { bindScheduledRun, soleLegacyRunIdForSession, type ScheduledRunsBySession } from "../runtime/scheduled-runner";
 import type { PluginSessionUserMessagePersisted } from "@pi-desktop/plugin-sdk";
+import type { ExpertServices } from "../experts";
 
 export type AgentIpcDependencies = {
   registrar: IpcRegistrar;
@@ -67,8 +68,8 @@ export type AgentIpcDependencies = {
   composerCommandService: Pick<ComposerCommandService, "buildComposerCommands">;
   turnSkillSources: TurnSkillSources;
   loadComposerTemplatesCached: (root: string | null) => Promise<ComposerTemplate[]>;
-  /** Staged mode runs: claim before the sidecar starts a turn (ADR mode-definitions). */
   modeRuns: Pick<ModeRunCoordinator, "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput">;
+  expertServices?: ExpertServices;
   continuationCircuitBreaker?: ContinuationCircuitBreaker;
   onBackgroundWorkDrained?: (sessionId: string) => void;
 };
@@ -134,13 +135,11 @@ export function registerAgentIpc({
   turnSkillSources,
   loadComposerTemplatesCached,
   modeRuns,
+  expertServices,
   continuationCircuitBreaker,
   onBackgroundWorkDrained,
 }: AgentIpcDependencies): void {
-  // Sessions with a manual compaction request in flight. The session
-  // operation is released before the sidecar call so Stop stays live; this
-  // mark is what keeps a queued prompt from starting against a compacting
-  // runtime (issue #2289).
+  // Sessions with a manual compaction request in flight (issue #2289).
   const compactingSessions = new Set<string>();
   let host: HostProcess | null = null;
   let sidecar: AgentSidecar | null = null;
@@ -169,11 +168,14 @@ export function registerAgentIpc({
     const trustedDeliveryId = typeof deliveryId === "string" ? deliveryId : undefined;
     const bridge = getAgentHostBridge();
     const voiceOrigin = parseVoiceOrigin(req.voiceOrigin);
-    // A steering input belongs to the turn it names: it is refused once that
-    // turn was cancelled, has started finalizing, or no longer owns the session.
     if (!isTurnDispatchable(req.sessionId, req.expectedTurnId)) {
       throw Object.assign(new Error("The target turn has ended"), {
         errorCode: ErrorCodes.TURN_NOT_FOUND,
+      });
+    }
+    if (expertServices?.confirmations.hasPendingConfirmation(req.sessionId)) {
+      throw Object.assign(new Error("Resolve the pending Expert confirmation before steering"), {
+        errorCode: ErrorCodes.EXPERT_CONFIRMATION_PENDING,
       });
     }
     if (trustedDeliveryId !== undefined && !UUID_PATTERN.test(trustedDeliveryId)) {
@@ -303,6 +305,7 @@ export function registerAgentIpc({
         throw error;
       }
       if (!result.accepted) releaseMessageId?.();
+      else expertServices?.instances.cancelChecks(req.sessionId);
       return result;
     } catch (error) {
       // After an uncertain steer RPC the runtime may still persist this id.
@@ -419,6 +422,9 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
+    if (startGoal && session.task && session.task.kind !== "none") {
+      throw Object.assign(new Error("Session task slot is occupied"), { errorCode: ErrorCodes.TASK_SLOT_OCCUPIED });
+    }
     if (!background && !modeOrigin) {
       continuationCircuitBreaker?.recordUserPrompt(req.sessionId);
     }
@@ -445,6 +451,7 @@ export function registerAgentIpc({
       req.truncateBefore >= 0
         ? Math.floor(req.truncateBefore)
         : undefined;
+    const launch = await resolveAgentRuntimeLaunch(req.sessionId, session, settings);
     if (truncateFromMessageId || truncateBefore !== undefined) {
       cancelSessionTools(req.sessionId, "Session turn was replaced");
       // Fail closed: never truncate while background work may still append.
@@ -497,11 +504,6 @@ export function registerAgentIpc({
       session = refreshed.session ?? session;
     }
 
-    const launch = await resolveAgentRuntimeLaunch(
-      req.sessionId,
-      session,
-      settings,
-    );
     sidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
 
     // beginTurn atomically claims the stable queue key and freezes its surviving receipts.
@@ -517,6 +519,7 @@ export function registerAgentIpc({
       throw new Error("session.beginTurn returned no turn");
     }
     activeTurns.set(req.sessionId, durableTurnId);
+    expertServices?.instances.markTurnStarted(req.sessionId, durableTurnId);
     // A scheduled runner claims its run before sending this prompt. Bind that
     // claim to the host-created turn now, so a turn ending before the prompt
     // reply settles the right run even when several claims are pending on one
@@ -559,6 +562,7 @@ export function registerAgentIpc({
         content: sessionMessage?.content ?? req.content,
         origin: modeOrigin ?? "user",
         startGoal: req.startGoal,
+        activeGoalTask: session.task?.kind === "goal" && session.task.phase === "running",
       });
       modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
       if (background) {
@@ -567,7 +571,7 @@ export function registerAgentIpc({
         // the mode is removed; simple modes use their current definition.
         const sessionMode = typeof session.mode === "string" && session.mode ? session.mode : "agent";
         const allowsContinuation = isBuiltinMode(sessionMode)
-          ? sessionMode === "agent"
+          ? isAgentLikeMode(sessionMode)
           : modeDefinition !== undefined &&
             modePermissionFor(modeDefinition, preparedMode?.modeTurn?.stageId) === "agent";
         if (background.kind === "subagent") {
@@ -878,6 +882,7 @@ export function registerAgentIpc({
         {
           ...launch.sidecarParams,
           mode: preparedMode?.modeTurn ? preparedMode.definition.id : promptMode,
+          baseMode: launch.sidecarParams.baseMode ?? (launch.sidecarParams.mode === "ptc" ? "ptc" : "agent"),
           ...(modeDefinition ? { modeDefinition: toSidecarModeDefinition(modeDefinition) } : {}),
           ...(preparedMode?.modeTurn ? { modeTurn: preparedMode.modeTurn } : {}),
           // The host-created durable turn is the approval identity used by
@@ -1057,9 +1062,10 @@ export function registerAgentIpc({
     let result: unknown = { ok: true };
     let abortError: unknown;
     try {
-      // An open extension prompt resolves with its abort value (spec 16 §9).
       agentExtensions.cancelPrompts(req.sessionId);
       cancelSessionTools(req.sessionId, "Session turn was aborted");
+      expertServices?.instances.cancelInFlight(req.sessionId);
+      await expertServices?.confirmations.cancelForSession(req.sessionId).catch(() => undefined);
       if (sidecar) {
         try {
           result = await sidecar.call("agent.abort", {
@@ -1087,8 +1093,6 @@ export function registerAgentIpc({
       }
       if (abortError) throw abortError;
     } finally {
-      // A turn that already stopped owning the session is refused inside the
-      // finalizer, so the identity captured above is the only one used here.
       if (abortedTurnId) {
         await finishTurn(req.sessionId, "aborted", "TURN_ABORTED", {
           turnId: abortedTurnId,
@@ -1297,26 +1301,27 @@ export function registerAgentIpc({
       resolution.version > 0
         ? resolution.version
         : undefined;
+    const ackSha =
+      resolution?.action === "approve" &&
+      typeof resolution.acknowledgeModifiedSha256 === "string" &&
+      resolution.acknowledgeModifiedSha256.trim()
+        ? resolution.acknowledgeModifiedSha256.trim()
+        : undefined;
     const result = await host.call<PlanResolutionResult>("plans.resolve", {
-      proposalId,
-      sessionId,
-      turnId,
-      toolCallId,
-      action,
+      proposalId, sessionId, turnId, toolCallId, action,
       ...(version !== undefined ? { version } : {}),
       ...(targetPermissionMode ? { targetPermissionMode } : {}),
+      ...(ackSha ? { acknowledgeModifiedSha256: ackSha } : {}),
     });
+    if (result.ok === false) return result;
     agentHostBridge?.settleApproval(proposalId, {
       decision: action,
       ...(targetPermissionMode ? { permissionMode: targetPermissionMode } : {}),
     });
     if (action === "approve") {
       const execution = executionFromResponse(result);
-      if (execution) {
-        void dispatchApprovedPlan(execution);
-      } else {
-        void dispatchExecutionForProposal(proposalId);
-      }
+      if (execution) void dispatchApprovedPlan(execution);
+      else void dispatchExecutionForProposal(proposalId);
     }
     return result;
   });

@@ -106,6 +106,38 @@ test("a list refresh does not project pending choices onto a restricted or idle 
   assert.equal(get().sessions[0].thinkingLevel, "off");
 });
 
+test("rejected Goal admission can retry the same chip without claiming a separate slot", async context => {
+  const { get, gate, created } = fixture(context);
+  gate.resolve();
+  const draft = { text: "ship it", fileReferences: [{ kind: "task", path: "goal", name: "Goal" }] };
+  api.prompt.mock.mockImplementationOnce(async () => { throw new Error("provider unavailable"); });
+  assert.equal(await get().sendPrompt("ship it", draft), false);
+  assert.equal(await get().sendPrompt("ship it", draft), true);
+  assert.equal(created(), 1);
+  assert.deepEqual(api.prompt.mock.calls.map(call => call.arguments[0].startGoal), [true, true]);
+});
+
+test("a rejected first send retries with saved paths without consuming a draft key twice", async context => {
+  const { get, gate, created } = fixture(context);
+  const file = { kind: "file", name: "note.txt", path: "pi-draft:note", token: "\uE001" };
+  const draft = { text: `check ${file.token}`, fileReferences: [file] };
+  const savedPath = "/scratch/created-1/pasted/note.txt";
+  context.mock.method(api, "adoptDraftFiles", async (session, keys) => {
+    assert.equal(session, "created-1");
+    assert.deepEqual(keys, [file.path]);
+    return { files: [{ path: savedPath, name: file.name, kind: "file" }] };
+  });
+  gate.resolve();
+  api.prompt.mock.mockImplementationOnce(async () => { throw new Error("provider unavailable"); });
+  assert.equal(await get().sendPrompt("check @pi-draft:note", draft), false);
+  assert.equal(draft.fileReferences[0].path, savedPath);
+  const first = api.prompt.mock.calls[0].arguments[0].content;
+  assert.ok(first.includes(savedPath) && !first.includes("pi-draft:"));
+  assert.equal(await get().sendPrompt(first, draft), true);
+  assert.equal(created(), 1);
+  assert.equal(api.adoptDraftFiles.mock.callCount(), 1);
+});
+
 test("first prompt during New Task creation uses the same durable row", async t => {
   const f = fixture(t);
   const creation = f.get().newSession({ projectPath: "/synthetic/project" });

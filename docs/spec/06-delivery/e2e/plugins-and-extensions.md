@@ -4431,3 +4431,62 @@ Coverage: `plugin-view-open-request.test.mjs`, actual IPC handler coverage in
 The shipped File Manager's own source verification covers legacy path callers
 and identity replay; the Desktop journey asserts visible content and draft
 preservation against the bundled asset, not only a stored tab path.
+
+## E2E-EXPERT-session-experts-and-task-slots
+
+Multi-version Session Experts, orthogonal Base Modes (`Agent` | `PTC`),
+exclusive Host Task Slots (`Plan` | `Goal`), pure in-memory New Task Drafts,
+bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
+`/` Task + Builtin Commands menu.
+
+- **Preconditions**: Built native `host-core`, built Electron Desktop bundles,
+  bundled Expert plugins (`pi.expert-rust-auditor`, `pi.expert-release-guard`,
+  `pi.expert-cn-studio`) plus multi-plugin / multi-version test fixtures, and
+  an isolated local stub LLM server.
+- **Steps**:
+  1. Verify legacy v40 database migration (`pi.sqlite.v40.bak` backup, Epoch 2
+     stamp, open legacy tasks archived, transcript history preserved, sending
+     matrix across historical, newly created, and upgraded Expert versions).
+  2. Verify pure in-memory New Task Drafts (zero SQLite rows before first send,
+     preserved draft text / leading `[Plan]` or `[Goal]` chip / summoned Expert
+     across scope switches and history visits).
+  3. Verify `+` drop-up menu (`Summon Expert`, `Add files`, `Plan` / `Goal`
+     selection — never Agent/PTC), Expert image avatar (`<img>` data URI) vs
+     monogram fallback, bottom-left chip (avatar + ≤ 5-char name, hover `×`,
+     small-window `<= 560px` avatar-only mode), and portaled Hover Expert Card
+     on both Draft and locked persisted sessions.
+  4. Verify `/plan` and `/goal` fixed row-1 col-1 leading chip (inline space
+     trigger and `/` autocomplete with zero caret shift, Backspace removal) and
+     redesigned `/` menu (**Tasks** `/plan`, `/goal` first; **Commands** `/new`,
+     `/compact`, `/fast` next; zero mode-switching slash commands).
+  5. Verify multi-version coexistence (breaking v1 + v2 side by side, smooth
+     lazy auto-upgrade on next send, disable/uninstall blocking, fork full
+     Session State copy, hard-delete cleanup, per-role subagent isolation, PTC
+     sandbox projection, `beforeTurnFinish` in-place revisions, 256-revision
+     loop defense confirmation, and durable `requestConfirmation` restart
+     recovery).
+  6. Let sibling delegates outlive their parent turn. Stop one while it is
+     connecting to MCP. Only its running sibling may still dispatch. Verify a
+     stale foreground call and a marker without a live delegation both return
+     `TOOL_TURN_CANCELLED` without executing a tool. Controlled checks:
+     `apps/desktop/test/plugin-execute-notification.test.mjs` and
+     `packages/agent-runtime/src/subagent-scheduler.test.ts`.
+  7. Draft a Plan in PTC with trusted instruction hooks enabled. Check that
+     both fixed and per-turn guidance use Plan mode, not the underlying PTC
+     mode. After approval verify PTC execution and Expert tools remain scoped.
+- **Expected**: Every invariant holds end-to-end across Renderer, Electron
+  Main, Rust `host-core`, SQLite, and Agent Runtime sidecar.
+- **Specs linked**: `docs/spec/07-plugins/19-session-experts.md`,
+  `docs/adr/session-experts-and-task-slots.md`,
+  `docs/spec/04-ux/04-builtin-commands.md`,
+  `docs/spec/03-runtime/04-data-storage.md`.
+- **Coverage**: `scripts/e2e-session-experts.mjs` (`test:e2e:session-experts`, 24 checks),
+  `scripts/e2e-session-experts-subagents.mjs` (`test:e2e:session-experts:subagents`, 19 checks),
+  `scripts/e2e-session-experts-tasks-guards.mjs` (`test:e2e:session-experts:tasks-guards`, 19 checks),
+  `scripts/e2e-session-experts-lifecycle-gates.mjs` (`test:e2e:session-experts:lifecycle`, 32 checks),
+  `scripts/e2e-session-experts-migration-sending.mjs` (`test:e2e:session-experts:migration-sending`, 37 checks),
+  `scripts/e2e-session-experts-loop-defense.mjs` (`test:e2e:session-experts:loop-defense`, 21 checks),
+  `scripts/e2e-session-experts-plan-goal-states.mjs` (`test:e2e:session-experts:plan-goal`, 29 checks),
+  `scripts/e2e-session-experts-composer-ux.mjs` (`test:e2e:session-experts:composer-ux`, 31 checks),
+  `scripts/e2e-session-experts-mcp.mjs` (`test:e2e:session-experts:mcp`, 18 checks covering real stdio bare/relative commands, real loopback Streamable HTTP, remote HTTPS `netGrant` egress denial and cross-origin `302` redirect rejection, Host Core `ask`/`auto`/`plan` permissions, PTC QuickJS projection, subagent role isolation, and child PID cleanup).
+- **Status**: Automated & Passed (all 9 scripts present and passing).

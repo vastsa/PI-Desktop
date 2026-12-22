@@ -3,13 +3,15 @@ mod composer_transforms;
 mod context_cards;
 mod context_strategies;
 mod contribution_ids;
+mod experts;
 mod global_shortcuts;
 mod launcher_triggers;
 mod model_context;
 mod provider_catalog;
 mod ui_slots;
 
-use contribution_ids::is_contrib_id;
+pub(super) use super::safe_join;
+pub(super) use contribution_ids::is_contrib_id;
 
 pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> Result<()> {
     let Some(contributes) = manifest.contributes.as_ref() else {
@@ -633,7 +635,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
             }
         }
     }
-
+    experts::validate(root, manifest, map)?;
     Ok(())
 }
 
@@ -875,7 +877,7 @@ fn is_bus_topic(value: &str, allow_wildcards: bool) -> bool {
     })
 }
 
-fn validate_mcp_url(id: &str, url: &str) -> Result<()> {
+pub(super) fn validate_mcp_url(id: &str, url: &str) -> Result<()> {
     let lower = url.trim().to_ascii_lowercase();
     let rest = if let Some(rest) = lower.strip_prefix("https://") {
         rest

@@ -36,6 +36,7 @@ export const HIGH_RISK_PERMISSIONS = [
   "agent.modelContext",
   "agent.tool.register",
   "agent.extension",
+  "agent.expert",
   "agent.complete",
   "renderer.extension",
   "provider.register",
