@@ -65,7 +65,7 @@ jobs:
 
       - name: Check the issue and select the triage model
         id: model
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             await require('./scripts/pi-triage.cjs').checkTarget({ github, context })
