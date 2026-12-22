@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    date: "2026-12-22",
+    highlights: [
+      "Etkin eklentilerden sürümlü Session Experts çağırın: avatarları ve uzman ayrıntıları izin seçicisinin yanında görünür ve ilk ileti gönderildiğinde seçim kilitlenir.",
+      "Agent ve PTC temel modlardır; Plan ve Goal birbirini dışlayan tek görev yuvasını paylaşır. /plan veya /goal yazın ya da + menüsünü kullanarak gönderilene kadar yalnızca bellekte kalan taslağın başına bir görev işareti sabitleyin.",
+    ],
+  },
+  {
     version: "0.25.1",
     date: "2026-12-21",
     highlights: [

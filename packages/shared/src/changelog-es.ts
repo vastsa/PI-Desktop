@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    date: "2026-12-22",
+    highlights: [
+      "Invoca Session Experts versionados desde los plugins activados: su avatar y sus detalles aparecen junto al selector de permisos y la elección queda fijada al enviar el primer mensaje.",
+      "Agent y PTC son los modos base, mientras que Plan y Goal comparten un único espacio de tarea exclusivo; escribe /plan o /goal, o usa el menú +, para fijar una ficha de tarea al inicio de un borrador que permanece en memoria hasta enviarlo.",
+    ],
+  },
+  {
     version: "0.25.1",
     date: "2026-12-21",
     highlights: [
