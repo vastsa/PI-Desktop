@@ -26,6 +26,7 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
+| compaction-summary-convergence | [Bounded, converging compaction summaries](compaction-summary-convergence.md) | Accepted (amends 0282) |
 | remove-answer-revisions | [Remove answer versions and confirm destructive resends](remove-answer-revisions.md) | Accepted (supersedes 0060, 0216) |
 | frozen-plugin-session-context | [Freeze scoped plugin data outside system instructions](frozen-plugin-session-context.md) | Accepted |
 | session-artifacts | [Session-owned file versions and managed command outputs](session-artifacts.md) | Accepted |

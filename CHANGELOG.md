@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Long tasks no longer get stuck compacting. Each context checkpoint is now
+  rewritten as a short handoff instead of growing from the previous one, so
+  compaction stays fast and comes no more often than the work needs. A summary
+  cut off at the output limit is asked for once more instead of being saved,
+  and a checkpoint is only kept when it actually makes the context smaller.
+  When the context refills right after every compaction, or compaction keeps
+  failing, automatic compaction pauses with a message; run `/compact` to retry
+  (#3099).
 - Long-running chats now keep pending background results when automatic
   continuation reaches its limit. Continue from the composer without sending
   a new message, or change the limit under Settings → Behavior (#3074).

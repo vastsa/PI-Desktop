@@ -235,11 +235,17 @@ export function collectMessageFileOperations(
   }
 }
 
+/**
+ * The checkpoint's file lists: everything `messages` touched, plus the lists
+ * the previous checkpoint carried. `recent` receives only what `messages`
+ * touched, so a bounded appendix can list the current range first.
+ */
 function collectFileOperations(
   messages: AgentMessage[],
   entries: Entry[],
   previousCompactionIndex: number,
   executedCallIds: ReadonlySet<string> = executedToolCallIds(messages),
+  recent: FileOperations = createFileOperations(),
 ): FileOperations {
   const fileOps = createFileOperations();
   if (previousCompactionIndex >= 0) {
@@ -255,7 +261,10 @@ function collectFileOperations(
       }
     }
   }
-  for (const message of messages) collectMessageFileOperations(message, fileOps, executedCallIds);
+  for (const message of messages) {
+    collectMessageFileOperations(message, fileOps, executedCallIds);
+    collectMessageFileOperations(message, recent, executedCallIds);
+  }
   return fileOps;
 }
 
@@ -323,15 +332,18 @@ export function prepareCompaction(
     // `messagesToSummarize` boundary. A per-slice set would drop those
     // successes.
     const executedCallIds = executedToolCallIdsInEntries(compactableEntries);
+    const recentFileOps = createFileOperations();
     const fileOps = collectFileOperations(
       messagesToSummarize,
       pathEntries,
       previousCompactionIndex,
       executedCallIds,
+      recentFileOps,
     );
     if (cutPoint.isSplitTurn) {
       for (const message of turnPrefixMessages) {
         collectMessageFileOperations(message, fileOps, executedCallIds);
+        collectMessageFileOperations(message, recentFileOps, executedCallIds);
       }
     }
     const contextMessages = buildContextEntries(pathEntries).flatMap((entry) =>
@@ -347,6 +359,7 @@ export function prepareCompaction(
         tokensBefore: estimateContextTokens(contextMessages).tokens,
         ...(previousSummary !== undefined ? { previousSummary } : {}),
         fileOps,
+        recentFileOps,
         settings,
       },
     };

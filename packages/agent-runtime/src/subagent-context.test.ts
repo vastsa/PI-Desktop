@@ -256,6 +256,43 @@ describe("prepareDelegateTurnContext", () => {
     expect(prompts).toHaveLength(1);
   });
 
+  it("bounds delegate summaries and asks once more for one cut off at the output limit (#3099)", async () => {
+    const taskBrief = "Read the permission flow.";
+    const messages: AgentMessage[] = [
+      userMessage(taskBrief),
+      assistantToolCall("soft-trigger"),
+      toolResult("x".repeat(7_000), "soft-trigger"),
+    ];
+    const requests: Array<{ maxTokens?: number; prompt: string }> = [];
+    const replies = [
+      { ...summarySuccess("## Goal\nHalf"), stopReason: "length" as const },
+      summarySuccess("## Goal\nComplete delegate summary."),
+    ];
+    const factory = () => ({
+      completeSimple: async (
+        _model: unknown,
+        context: { messages: Array<{ content: Array<{ text: string }> }> },
+        options: { maxTokens?: number },
+      ) => {
+        requests.push({ maxTokens: options.maxTokens, prompt: context.messages[0]!.content[0]!.text });
+        return replies.shift()!;
+      },
+    }) as unknown as Models;
+    const outcome = await prepareDelegateTurnContext({
+      messages, model: smallModel(), taskBrief, retentionMode: "active_turn",
+      summaryModels: factory, signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe("compacted");
+    expect(requests).toHaveLength(2);
+    // 32K window: 5% of the safe budget is below the floor, so the cap is 2 048.
+    for (const request of requests) expect(request.maxTokens).toBeLessThanOrEqual(2_048);
+    expect(requests[1]!.prompt).toContain("cut off at the output limit");
+    if (outcome.kind !== "compacted") return;
+    expect(JSON.stringify(outcome.messages)).toContain("Complete delegate summary.");
+    expect(JSON.stringify(outcome.messages)).not.toContain("## Goal\\nHalf\"");
+  });
+
   it("threads the prior in-run summary past the system row at a second boundary", async () => {
     // The delegate's state keeps its system row at the head. Detecting the
     // prior summary at index 0 read that row instead, so the second (and

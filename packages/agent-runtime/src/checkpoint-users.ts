@@ -42,12 +42,7 @@ export function selectRetainedUserMessages(
   let remaining = Math.max(0, maxTokens);
   for (let index = candidates.length - 1; index >= 0 && remaining > 0; index -= 1) {
     const message = candidates[index];
-    const tokens = Math.max(
-      estimateTokens(message),
-      estimateOutputCapInputTokens({
-        messages: [{ role: "user", content: message.content }],
-      }),
-    );
+    const tokens = retainedUserMessageTokens(message);
     if (tokens <= remaining) {
       selected.push(message);
       remaining -= tokens;
@@ -57,4 +52,31 @@ export function selectRetainedUserMessages(
     break;
   }
   return selected.reverse();
+}
+
+function retainedUserMessageTokens(message: UserMessage): number {
+  return Math.max(
+    estimateTokens(message),
+    estimateOutputCapInputTokens({ messages: [{ role: "user", content: message.content }] }),
+  );
+}
+
+/** Tokens a retained user-message tail costs, measured as selection does. */
+export function retainedUserTailTokens(tail: UserMessage[]): number {
+  return tail.reduce((total, message) => total + retainedUserMessageTokens(message), 0);
+}
+
+/**
+ * A retained tail cut to `maxTokens` without touching its newest message, the
+ * request being worked on (issue #3099). Older messages fill what remains,
+ * newest first, the last one truncated to fit.
+ */
+export function shrinkRetainedUserTail(tail: UserMessage[], maxTokens: number): UserMessage[] {
+  const newest = tail.at(-1);
+  if (!newest) return [];
+  const older = selectRetainedUserMessages(
+    tail.slice(0, -1),
+    Math.max(0, maxTokens - retainedUserMessageTokens(newest)),
+  );
+  return [...older, newest];
 }

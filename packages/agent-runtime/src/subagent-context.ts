@@ -44,7 +44,6 @@ import {
   COMPACTION_SUMMARY_RETRY_POLICY,
   addSummaryUsage,
   compactionSummaryInputLimit,
-  compactionSummaryOutputBudget,
   compactionSummaryReserveTokens,
   estimateSummaryPromptTokens,
   planSummaryChunks,
@@ -53,6 +52,7 @@ import {
 } from "./compaction-summary-input.js";
 import { prepareCompaction } from "./pi-runtime-compaction-plan.js";
 import { generateSummaryWithUsage } from "./pi-runtime-compaction-summary.js";
+import { createSummaryRequestBudget } from "./compaction-summary-budget.js";
 import { createCompactionSummaryMessage, type CompactionSummaryMessage } from "./pi-runtime-messages.js";
 import type { CompactionSettings, Entry, MessageEntry } from "./pi-runtime-types.js";
 import type { UsageObserver } from "./request-usage.js";
@@ -318,6 +318,13 @@ async function compactDelegateContext(
   // prompt — a CJK-bearing range the chars/3.5 baseline under-counts (issue
   // #2364) — the shared chunk planner splits it into requests that each fit,
   // the same machinery the session compaction uses (issue #827).
+  // One summary budget for every request of this compaction, the same
+  // bounded limits and single content correction the session uses (#3099).
+  const summaryBudget = createSummaryRequestBudget({
+    hardLimit: budget.hardLimit,
+    requestHeadroom: budget.requestHeadroom,
+    modelMaxTokens: input.model.maxTokens,
+  });
   let chunkedRequests: AgentMessage[][] | undefined;
   if (delegateSummaryInputExceedsBudget(summaryInput, input.model, budget)) {
     const reduced = reduceSummaryInput(summaryInput);
@@ -335,10 +342,7 @@ async function compactDelegateContext(
         }),
         reserveTokens: compactionSummaryReserveTokens({
           previousSummary: summaryInput.previousSummary,
-          outputBudget: compactionSummaryOutputBudget({
-            requestHeadroom: budget.requestHeadroom,
-            modelMaxTokens: input.model.maxTokens,
-          }),
+          outputBudget: summaryBudget.limits.summaryCap,
         }),
       });
       if (!chunks) return undefined;
@@ -353,7 +357,7 @@ async function compactDelegateContext(
       chunk,
       input.summaryModels(),
       input.model,
-      budget.requestHeadroom,
+      summaryBudget,
       undefined,
       runningSummary,
       input.thinkingLevel,

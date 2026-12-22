@@ -14018,68 +14018,8 @@ describe("DesktopAgentRuntime compaction summary retry and sizing (#543, ADR 028
     }
   });
 
-  it("sizes the budget guard on the serialized prompt, not the raw tool output", async () => {
-    const runtime = createRuntime();
-    // 128k window: the raw estimate of one 600k-character tool result is
-    // 150k tokens and used to fail the guard outright; pi caps the result at
-    // 2 000 characters when it serializes the prompt, so the request fits.
-    const budget = { hardLimit: 111_616, requestHeadroom: 16_384 };
-    const input = preparation([
-      { role: "user", content: "read the log", timestamp: 1 },
-      toolResultOf("x".repeat(600_000), 0),
-    ]);
-
-    expect((runtime as any).compactionSummaryWouldExceedBudget(input, budget)).toBe(
-      false,
-    );
-    expect((runtime as any).fitSummaryInputToBudget(input, budget)).toBe(input);
-    await runtime.dispose();
-  });
-
-  it("reduces an oversized prompt once before giving up on the summary", async () => {
-    const runtime = createRuntime();
-    // 8k window leaves ~4-6k tokens for the prompt; 15 capped tool results
-    // serialize to ~30k characters and overshoot, the reduced prefixes fit.
-    const budget = { hardLimit: 6_000, requestHeadroom: 2_000 };
-    const input = preparation(
-      Array.from({ length: 15 }, (_, index) => toolResultOf("y".repeat(5_000), index)),
-    );
-
-    expect((runtime as any).compactionSummaryWouldExceedBudget(input, budget)).toBe(true);
-    const fitted = (runtime as any).fitSummaryInputToBudget(input, budget);
-    expect(fitted).toBeDefined();
-    expect(fitted).not.toBe(input);
-    expect(fitted.messagesToSummarize).toHaveLength(15);
-    for (const message of fitted.messagesToSummarize) {
-      expect(message.content[0].text.length).toBeLessThan(600);
-    }
-    // The original preparation is untouched: the checkpoint still files the
-    // complete messages behind its boundary.
-    expect((input.messagesToSummarize[0] as any).content[0].text).toHaveLength(5_000);
-    await runtime.dispose();
-  });
-
-  it("falls back only when even the reduced prompt cannot fit", async () => {
-    const runtime = createRuntime();
-    const budget = { hardLimit: 6_000, requestHeadroom: 2_000 };
-    const userText = preparation(
-      Array.from({ length: 15 }, (_, index) => ({
-        role: "user",
-        content: "u".repeat(5_000),
-        timestamp: index + 1,
-      })),
-    );
-    // User text is never reduced, so there is no second attempt to make.
-    expect((runtime as any).fitSummaryInputToBudget(userText, budget)).toBeUndefined();
-
-    const tooManyResults = preparation(
-      Array.from({ length: 120 }, (_, index) => toolResultOf("z".repeat(5_000), index)),
-    );
-    expect(
-      (runtime as any).fitSummaryInputToBudget(tooManyResults, budget),
-    ).toBeUndefined();
-    await runtime.dispose();
-  });
+  // Prompt sizing, the single reduction, and chunk planning are covered
+  // against the extracted planner in compaction-summary-plan.test.ts.
 
   it("sends the reduced prompt to the model instead of skipping the summary", async () => {
     const constrainedProvider: RuntimeProviderConfig = {
