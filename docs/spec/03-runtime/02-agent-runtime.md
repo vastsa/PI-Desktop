@@ -2353,11 +2353,18 @@ Bash results enter the transcript as `BashOutput` tool results; subagent reports
 enter as structured JSON `TaskReport` tool results (never synthetic user
 instructions). Output remains untrusted tool data and grants no new authority.
 On `anthropic-messages` providers with thinking enabled, the model projection
-of these host-synthesized rows is a user message carrying the same untrusted-data
+of these host-synthesized rows is a user message carrying the fixed untrusted-data
 framing instead of a fabricated `tool_use`/`tool_result` carrier pair (#3102):
 that protocol has no signature sentinel for unsigned calls, and strict endpoints
 reject the synthesized carrier; history rebuild also leaves the previous signed
-assistant row unmutated. Other providers keep the tool pair projection.
+assistant row unmutated. Only rows whose tool name, call-id prefix, and matching
+result marker all identify a Host-produced completion take this path; the
+framing header is rebuilt from shared constants at the projection boundary, and
+plugin or MCP tool results that copy a marker stay ordinary tool results. Other
+providers keep the tool pair projection. The projection is decided when the
+history is restored and when a continuation turn is projected; a mid-session
+model or thinking-level switch does not rebuild rows already in the live
+context until the session is restored again.
 
 `agent.abort({ scope: "turn" })` (default) stops only the main turn while
 preserving running subagents, background Bash, and subagent permission prompts.

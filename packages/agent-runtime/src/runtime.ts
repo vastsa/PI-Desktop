@@ -93,6 +93,7 @@ import { Type } from "typebox";
 import {
   DEFAULT_COMMAND_TIMEOUT_MS,
   OAUTH_AUTH_KIND,
+  type AutomaticCompletionKind,
   type TrustedExtensionCommand,
   type TrustedExtensionDiagnostic,
   type TrustedExtensionSpec,
@@ -137,6 +138,11 @@ import type {
 } from "@pi-desktop/shared";
 import {
   addUsage,
+  AUTOMATIC_BACKGROUND_COMPLETION_ID_PREFIX,
+  AUTOMATIC_BACKGROUND_COMPLETION_TOOL_NAME,
+  AUTOMATIC_SUBAGENT_COMPLETION_ID_PREFIX,
+  AUTOMATIC_SUBAGENT_COMPLETION_TOOL_NAME,
+  automaticCompletionHeader,
   checkpointGeneration,
   contextCompactionMark,
   cumulativeDelta,
@@ -1498,23 +1504,57 @@ function withoutInlineBinary(value: unknown): unknown {
   return next;
 }
 
-/** Host-synthesized automatic background/subagent completion rows (#3102).
- * They have no issuing assistant call: the carrier is fabricated at replay. */
-function isAutomaticCompletionRow(m: UiMessage): boolean {
-  const details = isRecord(m.toolResult) ? m.toolResult.details : undefined;
-  if (!isRecord(details)) return false;
-  return (
-    details.automaticBackgroundCompletion === true ||
-    details.automaticSubagentCompletion === true
-  );
+/** Validated Host-synthesized automatic completion row (#3102). */
+type AutomaticCompletionRow = { kind: AutomaticCompletionKind; count: number };
+
+/** Host-synthesized automatic background/subagent completion row identity (#3102).
+ * Provenance is the producer's tool name, call-id prefix, matching result flag,
+ * and result payload key together: a plugin/MCP result that copies a marker
+ * into its own details never matches and keeps ordinary tool-result replay.
+ * The payload key is a shape check only; it never grants framing authority. */
+function automaticCompletionRow(m: UiMessage): AutomaticCompletionRow | undefined {
+  if (!isRecord(m.toolResult) || !isRecord(m.toolResult.details)) return undefined;
+  const details = m.toolResult.details;
+  const callId = m.toolCallId ?? "";
+  const hasCallIdSuffix = (prefix: string) =>
+    callId.startsWith(prefix) && callId.length > prefix.length;
+  if (
+    m.toolName === AUTOMATIC_BACKGROUND_COMPLETION_TOOL_NAME &&
+    hasCallIdSuffix(AUTOMATIC_BACKGROUND_COMPLETION_ID_PREFIX) &&
+    details.automaticBackgroundCompletion === true &&
+    (Array.isArray(details.jobs) || isRecord(details.job))
+  ) {
+    const count = Array.isArray(details.jobs) ? details.jobs.length : 0;
+    return { kind: "background", count: Math.max(1, count) };
+  }
+  if (
+    m.toolName === AUTOMATIC_SUBAGENT_COMPLETION_TOOL_NAME &&
+    hasCallIdSuffix(AUTOMATIC_SUBAGENT_COMPLETION_ID_PREFIX) &&
+    details.automaticSubagentCompletion === true &&
+    Array.isArray(details.delegations)
+  ) {
+    return { kind: "subagent", count: Math.max(1, details.delegations.length) };
+  }
+  return undefined;
 }
 
-/** User-role projection of a host-synthesized automatic completion row.
- * Reuses toolResultFromUi so interrupted/missing-result placeholder rules
- * stay identical; the result text already carries the untrusted-data frame. */
-function automaticCompletionUserMessage(m: UiMessage, timestamp: number): UserMessage {
+/** User-role projection of a host-synthesized automatic completion row. The
+ * untrusted-data header is rebuilt from shared constants instead of trusting
+ * row-provided text; reuses toolResultFromUi for content and placeholder rules. */
+function automaticCompletionUserMessage(
+  m: UiMessage,
+  row: AutomaticCompletionRow,
+  timestamp: number,
+): UserMessage {
   const result = toolResultFromUi(m, timestamp);
-  return { role: "user", content: result.content, timestamp };
+  const header = automaticCompletionHeader(row.kind, row.count);
+  const content = result.content.map((block, index) => {
+    if (index !== 0 || block.type !== "text") return block;
+    const prefix = `${header}\n`;
+    const payload = block.text.startsWith(prefix) ? block.text.slice(prefix.length) : block.text;
+    return { ...block, text: `${prefix}${payload}` };
+  });
+  return { role: "user", content, timestamp };
 }
 
 /** Rebuild a pi-ai tool result from a persisted tool row. Rows that never
@@ -3336,7 +3376,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // automatic completions as a tool_use/tool_result pair. There is no
     // Google-style signature sentinel on this protocol and no way to sign the
     // fabricated call, so strict endpoints reject the turn; those rows are
-    // delivered as already-framed untrusted tool data in a user message.
+    // delivered as fixed-header untrusted tool data in a user message.
     const automaticCompletionsAsUserText =
       api === "anthropic-messages" && agentThinkingLevel(this.thinkingLevel) !== "off";
     const entries: MessageEntry[] = [];
@@ -3472,13 +3512,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         carrierToolSignatures = providerReplayToolCallSignatures(m.providerReplay);
       } else if (m.role === "tool") {
         if (!m.toolCallId || !m.toolName) continue;
-        if (automaticCompletionsAsUserText && isAutomaticCompletionRow(m)) {
+        const completionRow = automaticCompletionsAsUserText ? automaticCompletionRow(m) : undefined;
+        if (completionRow) {
           // Fresh continuation and history rebuild both land here: no carrier
           // is fabricated and the previous signed assistant row stays as it
           // ended instead of gaining an unsigned toolCall (#3102).
           toolCarrier = undefined;
           compactedCarrier = undefined;
-          append(m.id, automaticCompletionUserMessage(m, timestamp));
+          append(m.id, automaticCompletionUserMessage(m, completionRow, timestamp));
           continue;
         }
         if (!toolCarrier) {

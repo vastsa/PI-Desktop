@@ -385,12 +385,17 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
   turns carry signed thinking blocks. Rebuild the runtime from a persisted
   history that ends with a signed assistant row followed by a host-synthesized
   automatic completion row, then run a manual follow-up turn. Also run a
-  continuation with thinking off.
+  continuation with thinking off, a plugin/MCP tool result whose details copy the
+  completion marker, and a completion-shaped row whose stored text lacks the
+  framing header.
 - **Expected:** With thinking on, the completion reaches the model as the final
-  `user` message carrying the untrusted tool-data framing; no fabricated
+  `user` message carrying the untrusted tool-data framing rebuilt at the
+  projection boundary; no fabricated
   `tool_use`/`tool_result` pair for the synthetic call is sent, no `:carrier`
   entry enters the live model context, the previous signed assistant row is
-  replayed unmutated, and its thinking signatures are preserved verbatim. With
+  replayed unmutated, and its thinking signatures are preserved verbatim. A
+  plugin/MCP tool result with a copied `details` marker stays an ordinary
+  `tool_result`. With
   thinking off, the tool pair carrier projection is kept. Other providers keep
   the Gemini 3+ sentinel behavior unchanged.
 - **Coverage:** `packages/agent-runtime/src/anthropic-synthetic-completion.test.ts`.
