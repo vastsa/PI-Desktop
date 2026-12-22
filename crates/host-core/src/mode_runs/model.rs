@@ -242,6 +242,8 @@ impl ModeRun {
 #[serde(rename_all = "camelCase")]
 pub struct SessionParams {
     pub session_id: String,
+    #[serde(default)]
+    pub include_ptc_snapshot: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -276,6 +278,8 @@ pub struct CompleteStageParams {
     /// user edited the objective during the turn (`MODE_INPUT_CHANGED`).
     #[serde(default)]
     pub input: Option<String>,
+    #[serde(default)]
+    pub goal_acceptance_revision: Option<i64>,
     /// Kept raw until independent Host validation, including explicit null.
     #[serde(
         default,
@@ -376,6 +380,8 @@ pub struct ClaimResult {
     pub entered_stage: bool,
     pub definition: Option<Value>,
     pub changed: bool,
+    pub goal_acceptance: Option<String>,
+    pub goal_acceptance_revision: Option<i64>,
 }
 
 impl ClaimResult {
@@ -387,6 +393,12 @@ impl ClaimResult {
         });
         if let Some(definition) = &self.definition {
             out["definition"] = definition.clone();
+        }
+        if let Some(criteria) = &self.goal_acceptance {
+            out["goalAcceptance"] = json!(criteria);
+        }
+        if let Some(revision) = self.goal_acceptance_revision {
+            out["goalAcceptanceRevision"] = json!(revision);
         }
         out
     }

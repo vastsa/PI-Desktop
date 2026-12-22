@@ -45,7 +45,10 @@ journeys cover successful reads, saves and directory browsing.
   It drives real parent/delegate pi loops through the real Host: independent
   read dispatch, ordered results, prompt isolation, mixed Read/Write dispatch,
   a successful real-tag Edit, differently named hard-link Read/Write in both
-  source orders, individual review rollback and simultaneous ask-mode approvals.
+  source orders, individual review rollback, an all-Read batch whose provider
+  tool-call ids are 458-byte Responses-style composites (registered and
+  executed, not rejected by the Host id budget) and simultaneous ask-mode
+  approvals.
   File symbolic links run where the OS grants creation; otherwise record an
   explicit skip and retain hard-link coverage. This is dispatch/content evidence,
   not a production throughput or Electron UI measurement.
@@ -709,6 +712,9 @@ journeys cover successful reads, saves and directory browsing.
 ## E2E-059: Embedded browser preview isolation and overlays
 
 - **Preconditions**: A local dev server is running; a URL or BrowserPreview artifact exists; HTML fixtures exist both inside and outside the workspace.
+- **Cold preview**: Close the Browser, open a small local HTML artifact via
+  BrowserPreview and let the page finish loading before the toolbar attaches.
+  Verify that the first open shows the HTML and filename without a retry.
 - **Steps**: 1) Activate the artifact, enter `localhost:<port>` and
   `localhost:<port>/index.html` without a scheme, and submit each. Enter a
   dotted host with a port (for example, `example.com:8080`), then verify an
@@ -755,26 +761,35 @@ journeys cover successful reads, saves and directory browsing.
 
 ## E2E-BROWSER-capture-resize: Capture preserves live placement and restores the latest viewport
 
-- **Preconditions**: Isolated Electron profile and a local responsive page
-  taller than the visible browser viewport. No provider account is needed.
-- **Steps**: Start a full-page screenshot for pages taller than 2048px and
-  verify proportional scaling to at most 1280×2048 output pixels. Keep one
-  capture pending while resizing the browser hole twice. Repeat with raw
-  `Page.captureScreenshot`, which retains caller-supplied capture settings.
+- **Preconditions**: Isolated Electron profile and a local responsive page taller
+  than the visible browser viewport. No provider account is needed.
+- **Steps**: Start a full-page screenshot for pages taller than 2048px and verify
+  proportional scaling to at most 1280×2048 output pixels. On a real Electron
+  guest at device scale factor 2, test viewport and full-page capture at 80% and
+  125% page zoom, including a scrolled viewport over a distinct colored region.
+  Shadow the page's `window.devicePixelRatio` with a false value and verify that
+  the final encoded image still meets both dimension bounds. Decode the returned
+  image to assert its actual pixel size and verify the viewport screenshot
+  depicts the visible scrolled region rather than a coordinate-shifted clip.
+  Keep one capture pending while resizing the browser hole twice. Repeat with
+  raw `Page.captureScreenshot`, which retains caller-supplied capture settings.
   While a capture is pending, maximize, restore, enter fullscreen, and leave
   fullscreen so the panel moves or changes size. Also queue overlapping
   captures, switch resource tabs, hide and restore a captured page, fail a
   capture, close a tab with a queued capture, and recreate a destroyed guest.
-- **Expected**: Full-page Browser captures are proportionally bounded to
-  1280×2048; viewport captures are unchanged. During capture, the native guest
-  follows the panel's current position and remains clipped within its bounds;
-  it never covers the conversation. Its capture-time viewport stays stable
-  until completion, then `innerWidth`/`innerHeight` match the latest requested
-  bounds. Captures on one page serialize without blocking a sibling page.
-  Failed capture releases resize handling. Hiding or closing a page cannot
-  expose it or redirect its queued capture to another page. A destroyed guest
-  leaves no orphan native view when it is recreated or disposed. No screenshot
-  is repeated to repair layout.
+- **Expected**: Full-page and viewport Browser captures are proportionally
+  bounded to 1280×2048 actual encoded pixels independent of the page-reported
+  device pixel ratio or page zoom; a viewport capture that already fits keeps
+  its native size and is not clipped. Zoomed, scrolled captures retain the
+  visible page region. During capture, the native guest follows the panel's
+  current position and remains clipped within its bounds; it never covers the
+  conversation. Its capture-time viewport stays stable until completion, then
+  `innerWidth`/`innerHeight` match the latest requested bounds. Captures on one
+  page serialize without blocking a sibling page. Failed capture releases
+  resize handling. Hiding or closing a page cannot expose it or redirect its
+  queued capture to another page. A destroyed guest leaves no orphan native
+  view when it is recreated or disposed. No screenshot is repeated to repair
+  layout.
 - **Image failure recovery**: If a full-page image cannot be normalized, the tool
   result keeps its screenshot path/text and replaces the image with an omission
   message; the failed image is absent from later model requests.
@@ -863,12 +878,18 @@ journeys cover successful reads, saves and directory browsing.
   before UI mounting. Close C and try unknown/closed targets. Exercise every
   Browser API through real concurrent plugin invocations with spoofed argument
   identities. Restore missing renderer tabs while the panel is collapsed.
+  Open a guarded page that closes itself when console timing reveals an enabled
+  `Runtime` domain; snapshot, fill, click, evaluate and read its console, then
+  enable `Runtime` through raw CDP.
 - **Expected**: A's actions, pixels and screenshot path belong to A; B is
   unchanged and remains the only visible guest. No background action reveals
   a page. Renderer reload retains native identity and inputs. C executes before
   mounting. Unknown/closed targets fail without fallback. Restored tabs are
   scoped, duplicate-free and do not reopen or replace a user's selected resource.
   Hidden backing hosts remain invisible and release with the last parked page.
+  The guarded page stays open through every host operation and closes only
+  after the explicit `Runtime.enable`; later operations on it fail with
+  `UNAVAILABLE`.
 - **Automation**: `node scripts/e2e-browser-background.mjs`,
   `browser-background-session.test.mjs`, `browser-tab-restore.test.mjs`,
   `browser-capture-resize.test.mjs`, and `plugin-tool-invocations.test.mjs`.
@@ -877,6 +898,99 @@ journeys cover successful reads, saves and directory browsing.
 - **Specs**: `04-ux/08-component-spec.md`, `07-plugins/03-plugin-api.md`,
   `05-security/01-security.md`, [background lifecycle ADR](../../../adr/browser-background-lifecycle.md).
 - **Status**: Automated native Chromium/service paths; isolated Desktop trial passed.
+
+## E2E-BROWSER-idle-page-release: Hidden pages nobody uses give their memory back
+
+- **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
+  profile, an injected clock, and localhost A/B pages on different sites; A
+  holds 64 MB. No real account or paid provider requests.
+- **Steps**: Open and mute A, then select B so A is hidden. Mark A's
+  conversation busy and advance past 30 minutes, then clear it and advance to
+  just under 30 minutes, and sweep each time. Advance one more minute and sweep.
+  Snapshot A as the agent, sweep A again after 30 minutes, and select A. Hide B
+  for 90 minutes and sweep.
+- **Expected**: A stays loaded while its turn runs and until 30 minutes after.
+  The next sweep closes A's guest and renderer process; B stays the only
+  visible guest and A's tab keeps its URL. The agent's snapshot reopens A
+  hidden with its mute choice and returns A's page. Selecting A reopens it in
+  view. The selected page is never released, and B is released once hidden.
+- **Automation**: `node scripts/e2e-browser-idle-pages.mjs` and
+  `browser-idle-pages.test.mjs` (agent calls in flight, loading and audible
+  pages, concurrent reopen, navigation actions, the sweep timer).
+- **Specs**: `07-plugins/03-plugin-api.md`,
+  [idle page release ADR](../../../adr/browser-idle-page-release.md).
+- **Status**: Automated native Chromium path.
+
+## E2E-BROWSER-element-pick-adds-reference-to-composer: Pick a page element into the chat
+
+- **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
+  profile, a built Desktop preload, and a localhost page owned by a conversation, with a list, a link
+  covered by a `::before` overlay, a cross-site (out-of-process) iframe with
+  an inline click handler, and a form
+  containing a script, inline handlers, password and one-time-code inputs. No
+  real account or provider requests.
+- **Steps**: Load the shipped Browser chrome page with the real BrowserHost and
+  guest page. Click the picker button before Mute tab and Open externally and click the
+  form's padding once inspection is ready. Verify the draft and submit it to
+  a local capture callback. Pick the list the same
+  way, then a button inside the iframe, then the link through its overlay.
+  Repeat inside a same-process cross-origin frame, on a button labelled by
+  a one-time code, a sensitive option and a 50,000-node subtree. Cancel a
+  blocked file write and verify cleanup. Start three more picks and end them
+  with Escape in the page, Escape in the chrome, and a page navigation.
+- **Expected**: The picker is enabled only for a started page. While picking,
+  the address field becomes the pick bar with the "click an element" prompt.
+  The click selects the form (not the page's own click handling) and alone
+  relays one message for the conversation that owns the page, with only the
+  session and one text: a comment header with URL, title, and selector, then
+  a restrictive content security policy and the bounded subtree, with no script, no `on*` attribute, and
+  redacted password/one-time-code values. The iframe button is picked as
+  itself (not the iframe), its header adds the frame's URL, and its own click
+  handler does not run. A click on the overlay adds the link it decorates
+  (header with its selector and `link` role) and does not follow it. The
+  address bar returns at once
+  with no confirmation to dismiss, and the clipboard is untouched. The
+  Composer of that conversation stores the text as `<date>_<time>_<label>.html`
+  in the session scratch, inserts its file card at the caret, takes focus for
+  the user's request, and keeps existing cards and draft text. Another
+  conversation rejects the message. Submission includes the scratch path
+  in place, never raw markup. Refusal is not reported as success. If the
+  user switches conversations while the file is stored,
+  nothing is inserted. A pick from a page that moved to another conversation
+  is refused, and the bar shows the failure until closed. Each cancellation
+  closes the bar, turns Chromium inspect mode off, and adds nothing.
+- **Automation**: `node scripts/e2e-browser-element-pick.mjs`
+  (`pnpm test:e2e:browser-element-pick`; real inspect clicks, preload,
+  scratch persistence, React Composer and prompt serialization),
+  `composer-browser-element.test.mjs` (Composer insert),
+  `browser-element-picker.test.mjs` (serialization and relay checks),
+  `browser-host-element-pick.test.mjs` (pick lifecycle), and
+  `browser-element-pick-chrome.test.mjs` (chrome states). The E2E replaces
+  only the plugin panel bridge with a minimal preload and captures the relay
+  instead of a Composer.
+- **Specs**: `07-plugins/03-plugin-api.md` (browser element picking),
+  [ADR](../../../adr/browser-element-pick-to-composer.md), issue #2393.
+- **Status**: Automated native Chromium/service paths and Composer unit path.
+
+## E2E-BROWSER-audio-mute: A user mutes one Browser tab from the toolbar
+
+- **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
+  profile and localhost pages that play a quiet Web Audio tone.
+- **Steps**: Open two tabs in one session and wait until both report audible.
+  Mute the first tab through the toolbar action, then unmute it. Mute the
+  second tab, close it, and open a new page with the same tab id. In an empty
+  tab, open a missing local file and then navigate to a valid page.
+- **Expected**: Only the chosen guest is muted in Chromium and its published
+  state reports `audioMuted` while still reporting `audible`; the sibling tab is
+  unaffected. Unmute restores the tab. Closing a tab discards its mute choice.
+  The toolbar follows the selected tab's own mute state and ignores an action
+  addressed to a tab that is no longer selected. A load error without a guest
+  leaves the button disabled and the next page starts unmuted.
+- **Automation**: `node scripts/e2e-browser-audio-mute.mjs`,
+  `browser-pane-navigation.test.mjs`, `browser-mute-toolbar.test.mjs`, and
+  `plugin-tool-invocations.test.mjs` (the public plugin API rejects mute actions).
+- **Specs**: `04-ux/08-component-spec.md`, `07-plugins/03-plugin-api.md`.
+- **Status**: Automated native Chromium path.
 
 ## E2E-060: Files tab browsing stays inside the workspace
 
@@ -1076,10 +1190,13 @@ journeys cover successful reads, saves and directory browsing.
   is outside the project root, or targets the root itself, keeps the root chain
   rather than clearing the project instructions; instruction files are still
   read only from inside the root. A fixture-backed sidecar run verifies that a
-  nested read applies nested rules and a following attachment read restores the
-  root rules without loading an outside `AGENTS.md`. If path-specific resolution exceeds its
+  nested read delivers the nested rules with its result, the system prompt keeps
+  the root rules, and a following attachment read adds nothing and never loads
+  an outside `AGENTS.md`. Within one turn, reads in different directories and a
+  root `AGENTS.md` edited mid-turn leave the provider-bound system messages
+  unchanged; each new or edited entry arrives once in a tool result (#2795). If path-specific resolution exceeds its
   two-second deadline or the host is unavailable, the
-  file tool continues with the base chain and does not retain a sibling
+  file tool continues with the base chain and delivers no sibling
   directory's rules. Repeated file tools in the same directory during one
   prompt reuse one path-resolution claim; the next prompt resolves again so
   changed instruction files are observed. The resolver uses the session-bound
@@ -1127,7 +1244,8 @@ journeys cover successful reads, saves and directory browsing.
     — or a third failed shell patch command — returns a terminating tool result
     plus a visible `MUTATION_RETRY_BUDGET_EXHAUSTED` row, stops the mutation
     workflow, and does not repeatedly modify an old patch artifact or its hunk
-    headers.
+    headers. Calls issued in one assistant batch count as one attempt, and the
+    batch's remaining results terminate with it.
   - The final file contains exactly the intended change, and diff/review data
     contains no partial or interleaved mutation.
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md`,
@@ -1279,6 +1397,9 @@ journeys cover successful reads, saves and directory browsing.
   hidden takes its row with it — and the tab badge falls with
   the running count, so finished commands do not accumulate above the
   composer (#2632, #2634).
+  Running and pinned rows preserve newest-first start order, so a newly started
+  background task appears above older rows; Subagents keeps its own existing
+  newest-first order.
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md` (§5),
   `03-runtime/06-host-rpc-protocol.md` (§4)
 - **Acceptance criterion**: C, E, F
@@ -1541,8 +1662,9 @@ journeys cover successful reads, saves and directory browsing.
   Inspect the visible rows, then hover for full-path tooltips and inspect their
   accessible names. 3) Accept a file with Enter and confirm a leaf-name chip
   remains in the draft at the caret while the `@` token and full path stay
-  hidden. Accept a second file with Tab or click. Accept a directory result
-  and continue to a child file. 4) Send the completed references and inspect
+  hidden. Accept a second file with Tab or click. Select a local folder with
+  Enter, remove it and select it again by clicking. Browse a folder with Tab
+  or the arrow and continue to a child file. 4) Send the references and inspect
   the persisted user message.
 - **Expected**:
   - Each result persistently renders its leaf name followed by the entry's
@@ -1558,8 +1680,10 @@ journeys cover successful reads, saves and directory browsing.
     existing file, without replacement characters in its path.
   - Enter/Tab/click on a file replaces the `@` token with an inline chip that
     stays in the draft; that key does not send. File acceptance retains the
-    original complete `entry.path` behind the chip; directory acceptance
-    retains literal path continuation. At dispatch the sent and persisted
+    original complete `entry.path` behind the chip. Local folder selection
+    closes the menu and shows one removable card per folder. Browsing keeps
+    the path editable and the current folder selectable after its children.
+    The sent message retains the folder card. The sent and persisted
     prompt contains each complete path with existing whitespace quoting, and
     the agent can read both selected files normally.
 - **Specs linked**: `04-ux/08-component-spec.md` §11.8,
@@ -1632,6 +1756,8 @@ journeys cover successful reads, saves and directory browsing.
      is no longer dispatched.
   6. Delete the owning session and confirm its temporary paste files are
      removed.
+  7. Open a local-agent session on a remote (SSH) workspace and, separately, a
+     home draft on that workspace. Paste text above the threshold in each.
 - **Expected**:
   - The threshold is persisted as an AI default, defaults to 600 on older
     settings, and accepts only integer values from 1 through 1,000,000.
@@ -1648,6 +1774,9 @@ journeys cover successful reads, saves and directory browsing.
     Removing the chip removes that mapping.
   - Session switching, project switching, unanswered Stop restoration, and
     session deletion respect the existing session ownership and cleanup rules.
+  - In a remote-workspace session or home draft the oversized text is inserted
+    as plain editor text, no `pasted-text-*.txt` chip or local scratch file is
+    created, and the sent prompt contains no local scratch path.
 - **Specs linked**: `04-ux/06-settings-ia.md`,
   `04-ux/07-ui-design-system.md` §8.1, `04-ux/08-component-spec.md` §11.7–11.8,
   `04-ux/09-interaction-patterns.md` §8a,
@@ -1658,7 +1787,8 @@ journeys cover successful reads, saves and directory browsing.
   F (persistence), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`composer-trigger.test.ts`,
-  `apps/desktop/test/composer-paste-files.test.mjs`); full UI journey Draft
+  `apps/desktop/test/composer-paste-files.test.mjs`,
+  `apps/desktop/test/composer-directory-paste.test.mjs`); full UI journey Draft
   (run only in a capable environment when this surface changes)
 
 ## E2E-153: The vendored file manager replaces the built-in Files tool
@@ -1705,6 +1835,9 @@ journeys cover successful reads, saves and directory browsing.
      `file:` tab.
   7. Click a conversation reference to `src/example.ts:42`. Confirm the host
      `file:` tab opens at line 42 even though the File Manager plugin is enabled.
+     Repeat with `sample.txt:2` containing a long sentence and an unbroken token
+     on line 2. Narrow the Work panel. Verify the preview lands on source line 2,
+     wraps both kinds of text without horizontal scrolling, and preserves indentation.
   8. Disable the File Manager plugin. Confirm the view disappears from the menu
      and the panel. Click a project file path in the conversation; the host
      should enable the bundled plugin and open that file in its view.
@@ -1812,7 +1945,7 @@ journeys cover successful reads, saves and directory browsing.
 
 ## E2E-123: asktool renders rich options, reminds the user, and returns answers
 
-- **Preconditions**: Agent, Plan, or Goal mode; a configured provider; a
+- **Preconditions**: Agent, PTC, Plan, or Goal mode; a configured provider; a
   session with an active transcript.
 - **Steps**: 1) Ask the agent to call `asktool` with a single-select question,
   a multi-select question, and question/option text with Markdown emphasis,
@@ -1922,15 +2055,33 @@ journeys cover successful reads, saves and directory browsing.
   1. Use Read to display the file content and record the whole-file `tag`.
   2. Issue an Edit with that `tag` and a `PUT N.=N:` whose body uses LF-only
      endings (as the model always produces from Read output).
-  3. Inspect the file on disk after the edit.
+  3. Repeat with a UTF-8 BOM, replacing the first line with `+---`, `+ ---`
+     and `+  indented` in separate calls. Inspect the bytes on disk.
 - **Expected**: The Edit succeeds and returns a new `tag`. The written file
   preserves CRLF line endings throughout — both in modified and unmodified
-  lines. No `MUTATION_RETRY_BUDGET_EXHAUSTED` error occurs.
+  lines. The BOM is preserved and the three rows start with zero, one and
+  two spaces respectively. No `MUTATION_RETRY_BUDGET_EXHAUSTED` error occurs.
 - **Specs linked**: `03-runtime/18-line-anchored-edit-contract.md` §3.1,
   `03-runtime/03-tools-and-permissions.md`
 - **Acceptance**: E (tools & permissions)
 - **Milestone**: M5
 - **Status**: Documented
+
+## E2E-Task-scoped-scratch: Delegate a report without touching the project
+
+- **Preconditions**: A local Agent project, a write-capable role, an empty
+  session scratch path and the offline model fixture.
+- **Steps**: Start `Task` with only the absolute scratch `report.md` in
+  `scope.write`. Have the worker `Write` the report, `Edit` its frontmatter,
+  and try to write an unlisted sibling. `TaskWait`, then `Read` the report as
+  the parent.
+- **Expected**: Bash is withheld. Both authorized writes report `scratch`,
+  the sibling returns `WRITE_SCOPE_VIOLATION`, and the parent sees the exact
+  indentation. No permission card, sibling file or project file appears.
+  Other sessions, visualization paths, redirected roots, `.git` and cross-root
+  moves remain refused. Denials never initialize a missing scratch tree.
+- **Coverage**: `pnpm test:e2e:subagent-scratch` with built shared,
+  agent-runtime and host-core; `cargo test -p host-core --locked write_scope_`.
 
 ## E2E-142: Background delegation converges through TaskWait and honors permission scopes
 
@@ -2104,19 +2255,60 @@ are withdrawn with ADR 0165.
 ## E2E-180: Sent file references stay chips and open on click
 
 - **Preconditions**: An Agent session in a workspace that contains a nested
-  source file, an HTML file, and a file whose name contains whitespace, and a
-  project group whose second folder holds a source file of its own. The
-  composer can also paste an OS file into session scratch. The bundled File
-  Manager plugin is loaded.
+  source file, an HTML file, a Markdown file, a spreadsheet, a folder, and a
+  file whose name contains whitespace, and a project group whose second folder
+  holds a source file of its own. The composer can also paste an OS file into
+  session scratch, and a plugin can insert a positioned (line-range) reference
+  into the open draft. The bundled File Manager plugin is loaded.
 - **Steps**: 1) Attach a workspace source file, a workspace HTML file, a
-  whitespace-named file, and a pasted scratch file via composer chips, then
-  send. 2) Inspect the user bubble. 3) Click the HTML chip, then the workspace
-  source chip, then the scratch chip. 4) Attach the file that lives in the
-  project's second folder and click its chip.
+  whitespace-named file, an image, an audio or video file, and a pasted scratch
+  file via composer chips; also attach the folder, the spreadsheet, the
+  Markdown file and the positioned reference, add a session link, type an
+  `@agent` mention and a skill command, and — with a plugin that writes marks
+  enabled — add a plugin mark, so the draft mixes every node kind. 2) Inspect
+  the draft nodes in both themes: hover a chip, Tab to a chip and to its remove
+  button, click an interactive chip with the pointer, and repeat with reduced
+  motion enabled. 3) Send. 4) Inspect the user bubble. 5) Click the HTML chip,
+  then the workspace source chip, then the scratch chip. 6) Attach the file
+  that lives in the project's second folder and click its chip.
 - **Expected**:
-  - Each sent reference renders as a compact leaf-name chip (icon + name),
-    not as a full `@path`. The tooltip and accessible name keep the
-    canonical path. Quoted and scratch-absolute paths are included.
+  - Every draft and sent node is the outline tag (D693, #2978): `data-kind`
+    names the node's family, and the draft box paints a 5% fill with an inset
+    1px ring at 42% of that family's `--ds-chip-hue-*` colour. A file node
+    wears its extension monogram (`TS`, `MD`, `XLS`, `ZIP`: the first three
+    letters of a one-to-four-letter extension) in place of the family glyph,
+    in the same hue; identity, folder, image, audio/video and plugin nodes
+    keep their glyph. A folder reference keeps its two-line card above the
+    draft and the message text (`data-kind="dir"`) and wears the same 5% fill,
+    42% ring, hover, keyboard-focus and remove states in the folder hue, with
+    its folder icon in that hue. Hover raises the ring to 74% and the label to primary
+    ink; keyboard focus — not a pointer click — and a keyboard-focused remove
+    button draw a 2px ring at 55%; the draft badge is hidden from assistive
+    technology because the chip's aria-label already names it;
+    `prefers-reduced-motion: reduce` drops the transitions, and both palettes
+    paint their own hue values.
+  - The same reference keeps the same family, hue and monogram in the draft
+    and in the sent message for every name its extension can classify: an
+    `.html` file reads as the code family on both sides, a `.webm` file as the
+    video family, and an image such as `.png` or `.jpg` as the media family
+    even when only its name reaches the sent chip; an `.svg` reached by name
+    stays a file node.
+    A reference that travels as an attachment also keeps the classification
+    its `kind` and `mimeType` give it. A bare `@path` reference in the sent
+    message carries no MIME type: a name whose extension says nothing is
+    classified from its MIME type in the draft (and when an attachment carries
+    one), and falls back to the document family — with its extension monogram —
+    once only the `@path` text is rendered after send. Saved ranges keep their
+    quiet mono `(start:end)` suffix and live local files keep their size label.
+    Compare the draft and user bubble: same 21px height, 4px side margins,
+    label size, badge and hue; only the draft has removal controls.
+  - Drag across text and chips in either direction, then repeat with Ctrl/Cmd+A.
+    Copy and paste over the selection and again at the caret. Verify order,
+    independent removal and correct send targets. Plain-text paste outside
+    the draft contains labels without badges, private tokens or hidden paths.
+  - Each sent reference renders as a compact leaf-name chip, not as a full
+    `@path`. The tooltip and accessible name keep the canonical path. Quoted
+    and scratch-absolute paths are included.
   - A chip plus a short prompt keeps the user plate content-sized; it does
     not stretch to the `min(82%, 600px)` ceiling.
   - Clicking an unpositioned project or scratch HTML chip opens the work-panel
@@ -2133,13 +2325,17 @@ are withdrawn with ADR 0165.
     (ADR 0263).
   - The persisted user message still contains the canonical `@path` text for
     the agent.
-- **Specs linked**: `04-ux/08-component-spec.md` §8.3 / §11.8,
-  `04-ux/09-interaction-patterns.md` §8a.2, `03-runtime/01-ipc-protocol.md`,
-  ADR 0163, ADR 0241, ADR 0262, ADR 0263, `08-meta/decisions-log.md` (D320)
+- **Specs linked**: `04-ux/07-ui-design-system.md` §5.2 / §6.4 / §8.1,
+  `04-ux/08-component-spec.md` §8.3 / §11.8, `04-ux/09-interaction-patterns.md`
+  §8a.2, `03-runtime/01-ipc-protocol.md`, ADR 0163, ADR 0241, ADR 0262,
+  ADR 0263, `08-meta/decisions-log.md` (D320, D693)
 - **Acceptance**: C (conversation & stream), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`chat-links.test.mjs`, `transcript-file-chips.test.mjs`,
-  `fs-panel-guard.test.mjs`, `transcript-style.test.mjs`); full UI journey Draft (run only in a capable environment when this surface changes)
+  `fs-panel-guard.test.mjs`, `transcript-style.test.mjs`,
+  `composer-chip-node-kinds.test.mjs`); full UI journey Draft (run only in a
+  capable environment when this surface changes), including the themed hue
+  values, hover/focus rings and the reduced-motion path
 
 ## E2E-182: Relative file paths in chat and markdown preview open
 
@@ -2335,6 +2531,17 @@ are withdrawn with ADR 0165.
   `apps/desktop/test/git-clone.test.mjs`); full UI scenario Draft (run only in a
   capable environment when this surface changes)
 
+## Project root spelling and LAN admission
+
+- Open a group whose primary is `//?/UNC/NAS/Repo` and whose registered roots
+  use ordinary UNC and extended drive spellings. Inspect the plugin workspace,
+  edit the primary, and open an archived session from a paired browser.
+- Expect one primary, original paths in order, and a denied send until restore.
+  An ambiguous drive-letter case variant must not select another group.
+- Run `node --test apps/desktop/test/{workspace-roots,sidebar-session-groups,lan-webui-archive-admission,lan-webui-organization}.test.mjs`,
+  `pnpm test:e2e:project-edit` and `pnpm test:e2e:lan-webui`. Repeat on a Windows
+  host with a real UNC share, a disconnected drive, and case-sensitive siblings.
+
 ## E2E-261: Creating from a closed project folder reopens its group
 
 - **Preconditions**: A durable project group exists for a local folder and is
@@ -2433,24 +2640,59 @@ are withdrawn with ADR 0165.
   through successful recovery. Terminal failure and Stop retain their existing
   closure behavior. Covered by the parameterized runtime overflow user-path test.
 
-## E2E-262: Transcript positioned file references open and scroll the host file viewer
+## E2E-SIDECAR-idle-runtime-release-keeps-cache-prefix: Idle runtimes are released and rebuild without a cache reset (#2798)
 
-- **Preconditions:** Isolated Electron/Chromium, an active workspace and session,
-  the bundled file-manager view available, and deterministic filesystem IPC
-  fixtures.
-- **Steps:** Render a real transcript `path:line-range` reference followed by
-  sentence punctuation; click its verified file chip and wait for the host file
-  viewer to load. Unit coverage also exercises `path:line:column` and GitHub
-  `path#Lline[-Lend]` references.
-- **Expected:** Despite the bundled file-manager view being available, the
-  positioned reference opens in the host's read-only file tab. The file request
-  retains the range's starting line, and the viewer scrolls that line into the
-  visible center area. The path and file contents remain the same as the
-  reference target.
-- **Specs:** `04-ux/08` §11.8; ADR 0262.
-- **Status:** `node scripts/e2e-file-ref-line-scroll.mjs` mounts production
-  `LinkifiedText` and `FilesTab` in isolated Electron with filesystem IPC
-  fixtures; no real project files or provider are used.
+- Fixture: production AgentSidecar and isolated Host, official Pi Flash binding
+  with thinking, and a child-process fetch boundary redirected to local HTTP/SSE.
+  The harness persists assistant and tool rows by Electron main's rules.
+- Run a two-turn session whose first turn reads a workspace file, so its history
+  holds thinking, a tool call, and a tool result; its runtime is kept.
+- Run the same first turn in a second session. While the first session has a
+  turn in flight, release idle runtimes: only the second session is released,
+  stderr records the release, and the sidecar reports one live runtime.
+- Send the second session its next prompt. The sidecar rebuilds its runtime from
+  the transcript, and the first request of the new turn extends the last request
+  of the earlier turn byte for byte with the same tool declarations, as the kept
+  session's does.
+- In a separate session register a trusted instruction source, dispose the
+  runtime, change its backing text and recreate the owner. The next request
+  extends the original prefix without extra instruction deltas. A new session
+  gets the edit; removing the plugin omits both versions on continuation.
+- Automated: `pnpm test:e2e:sidecar-idle-release` with built
+  shared/host-runtime/agent-runtime and the candidate Host binary;
+  `idle-runtimes.test.ts` covers the TTL, in-flight requests, pins, and release
+  races; `pi-anthropic-message-threads.test.ts` covers the message thread a
+  rebuilt runtime continues. The release RPC used by the fixture exists only
+  under `PI_DESKTOP_PLAN_UI_PROBE=1`.
+
+## E2E-262: Conversation files open and locate source in File Manager
+
+- **Preconditions:** Isolated Electron/Chromium, deterministic filesystem
+  fixtures, and the shipped File Manager with the positioned-location protocol.
+- **Steps:** Click a production conversation `ProductCatalogService.java:311`
+  reference and a Markdown link labelled `FilesTab.tsx` whose target ends in
+  `:125:8`. Repeat the same click after scrolling away, open another position,
+  retain a dirty document while switching files, and try a scratch/worktree file
+  and an extensionless MIME-labelled attachment. Exercise cold and warm views,
+  Markdown source navigation, empty documents, out-of-range positions, and rapid
+  successive requests. Repeat with an older plugin and unavailable grants.
+- **Expected:** Supported local files use File Manager and show the target
+  line/column beside its existing gutter. Tabs and drafts are reused without
+  writes or page reloads. Latest valid requests win; obsolete session/workspace
+  results are ignored. True resolved paths and attachment MIME survive.
+  Malformed protocol requests and plugin read refusals show errors. Older or
+  unavailable views retain the host read/line-scroll fallback with a notice.
+  Unpositioned HTML browser routing and remote read-only behavior are preserved.
+- **Specs:** `04-ux/08` §7.4 and §11.8; `04-ux/09` §8a.2;
+  [positioned file decision](../../../adr/positioned-chat-files-in-file-manager.md).
+- **Acceptance:** Correct source destination, source navigation and draft safety.
+- **Milestone:** Post-MVP maintenance.
+- **Automation:** `node scripts/e2e-file-ref-line-scroll.mjs` mounts production
+  conversation components with filesystem IPC fixtures. Run
+  `node --test apps/desktop/test/file-manager-position-location-user-path.e2e.mjs`
+  against the shipped plugin main/view, plus `file-manager-location.test.mjs`
+  and the directory/theme journeys. No real project or provider is used.
+- **Status:** Automated; record the tested candidate and environment in delivery.
 
 ## E2E-263: Collapsing a project resets its loaded session history
 
@@ -2539,33 +2781,16 @@ are withdrawn with ADR 0165.
      remote host's project.
   4. Open Settings → Appearance → Sidebar and turn off **Show running activity
      on projects**, then re-check the sidebar.
-  5. Turn the master switch back on and turn on **Activity rail**.
-  6. Turn off **Count badge** only and re-check; turn it back on.
-  7. Turn off **Activity rail** only and re-check; turn it back on.
-  8. Enable the OS "reduce motion" setting and re-check the rail.
-- **Expected**: A project with live work marks its header — the collapsed
-  header shows only the count badge by default; the activity rail is off.
-  Running and permission-waiting counts are separate figures and never merge
-  into one number. The remote host group shows the same default. Turning on the
-  activity rail displays it alongside the badge, while the counts stay in the
-  badge alone; with the badge switched off the rail takes them over, so no
-  group ever shows the same figure twice. The master switch removes
-  both affordances at once and leaves the two sub-switches disabled while
-  retaining their stored value, so
-  re-enabling the master restores the previous choice. Each sub-switch hides
-  only its own affordance. Under reduced motion both affordances stay visible
-  with their animation removed. Settings persist across a renderer reload.
-- **Specs linked**: `04-ux/01-ui-ia.md` §3.2, `04-ux/06-settings-ia.md`
-  (General → Sidebar card).
-- **Acceptance**: The "is anything running under here?" answer is available
-  from a collapsed project group, and each affordance can be switched off
-  independently through a persisted setting.
-- **Status**: Draft. Existing unit coverage in
-  `apps/desktop/test/sidebar-project-runs.test.mjs` covers count
-  classification, master/sub-switch gating, both render call sites, and
-  theme-token and reduced-motion guarantees. It does not exercise settings
-  API default normalization or the full interaction; those remain manual
-  validation in a capable environment.
+  5. Turn the master back on. Switch **Count badge** off, reload, and restore it.
+  6. Enable the OS reduced-motion setting and inspect the counts.
+- **Expected**: Local and remote headers show separate running and waiting
+  counts exactly once, as badges by default or compact counts when badges are
+  off. No moving track appears. Turning off the master hides both forms and
+  disables the nested switch without resetting its choice. Reduced motion
+  keeps the counts visible and static.
+- **Specs linked**: `04-ux/01-ui-ia.md` §3.2, `04-ux/06-settings-ia.md`.
+- **Coverage**: `apps/desktop/test/sidebar-project-runs.test.mjs` and
+  `apps/desktop/test/sidebar-modules-visibility.test.mjs`.
 
 ## Computer use (ADR 0342, ADR 0344)
 
@@ -2578,6 +2803,18 @@ their windows). The Electron half — the automatic mint through the tool, the
 indicator, Stop aborting the turn, the drawn cursor, and the loop against a real
 model — is still `NOT RUN`, and so is anything needing Screen Recording. The
 permission-request UI below has isolated fixture automation.
+
+## E2E-COMPUTER-USE-composer-grant-layout
+
+- With an active grant for the current session, a running turn and a follow-up
+  draft, set the composer to 402px, 450px and 500px at 150% font size. Check
+  English and Simplified Chinese, then repeat at 768px and 100%.
+- Verify that the target, capture mode and remaining steps sit above the
+  toolbar. Hit-test the grant's Stop and the draft's Send independently.
+- Press the grant's Stop. Verify that the grant is revoked, the current turn
+  stops and the status row disappears without leaving a gap.
+- **Automation**: `node --test apps/desktop/test/computer-use-composer.test.mjs`
+  mounts the production controls in Electron with synthetic grant and voice IPC.
 
 ## E2E-COMPUTER-USE-request-accessibility-from-settings
 
@@ -2621,16 +2858,30 @@ permission-request UI below has isolated fixture automation.
   bound, OS permissions granted on the platform under test, two fixture target
   applications, one PI-Desktop window in front, no provider account needed.
 - **Steps**: Ask the agent to operate an application with no grant in existence.
-  Watch the indicator, run `inspect` and one `act`. Press Stop mid-task and have
+  Watch the indicator during two successful inputs separated by a window
+  switch. Exercise a click, secondary click, double click, delayed click and
+  explicit long press on a scaled Windows display. Use a disposable control
+  that records button events. Repeat with a refused hold, pointer displacement
+  and Stop during the hold. Have
   the agent immediately call `Computer` again. Wait out the cooldown and call
   again. Ask from a second session while the first grant is active. Let a grant
   idle past its expiry, and exhaust an action budget. Restart the app.
 - **Expected**: No picker appears and the user is never asked which window: the
   first call mints a desktop grant bound to the frontmost window that is not
   PI-Desktop's, with no OS prompt and no capture under `a11y-only`. The
-  indicator names that window, shows budget and capture mode, follows every
-  rebind, and stays visible while the app is backgrounded. Stop revokes the
-  grant, aborts the owning turn, and the immediate re-call fails
+  indicator shows the target and capture mode and stays visible while the app
+  is backgrounded. With defaults the remaining
+  actions go 40 → 39 → 39 → 38 during the call, never resetting on a rebind
+  or stale initial read. The final debit returns `budget-exhausted`, not
+  `revoked`. The cursor draws no preview, opaque block or label and never takes
+  focus. The arrow tip points to the intended target; primary, secondary and
+  double clicks show one ring, a shaded right half and two rings respectively.
+  A slow primary click never shows a hold. Only `long_press` shows an amber
+  progress ring. One left down and up about 650 ms apart cost one input and
+  report `physical-input`. A pre-dispatch refusal costs nothing. Interruption
+  releases early, without replay or a success pulse; no further action can
+  start before release. Stop revokes the grant, aborts the owning turn, and the
+  immediate re-call fails
   `COMPUTER_STOPPED_BY_USER` without touching the screen; after the cooldown a
   new grant is minted normally. The second session is refused
   `COMPUTER_GRANT_IN_USE`. Idle expiry and budget exhaustion close the grant
@@ -2644,15 +2895,25 @@ permission-request UI below has isolated fixture automation.
   `another_session_cannot_use_the_active_grant`,
   `an_idle_grant_expires_and_stays_expired`, and
   `the_budget_closes_the_grant_and_refuses_the_next_action` in host-core;
+  `computer::long_press::tests` covers release, cancellation and blocking new
+  input after failed cleanup until the left button is up. The ignored
+  Windows test `the_target_receives_a_timed_left_press_and_release` requires
+  explicit device approval and measures real events in its own WinForms window.
   `apps/desktop/test/computer-use-service.test.mjs` covers the automatic mint,
-  the Stop refusal, and the wrong-session refusal the agent would hit. Device:
+  Stop and ownership refusals, the live budget and termination paths.
+  `apps/desktop/test/computer-use-permission-user-path.test.mjs`
+  covers live updates and Stop. `apps/desktop/test/computer-cursor-overlay.test.mjs`
+  simulates 150% Windows scaling and a secondary monitor. After building Desktop,
+  `node scripts/e2e-computer-cursor.mjs` checks the real cursor document, preload,
+  production script and connection restrictions, IPC, transparent pixels and
+  teardown without operating a target application. Device:
   `scripts/e2e-computer-use-device.mjs`.
 - **Status**: PARTIAL — the device probe confirmed the automatic desktop grant
   binding the frontmost usable window (with our own window refused in front of
   it), the settings defaults reaching the grant, the real tree, and the Stop
-  cooldown on macOS 15 with Stage Manager active. The indicator, Stop aborting
-  the owning turn, budget and idle closure in a running app, and the restart
-  case are NOT RUN.
+  cooldown on macOS 15 with Stage Manager active. The isolated Electron grant
+  and cursor probes passed on macOS. Native Windows cursor placement, Stop and
+  budget/idle closure in a live task, and restart are NOT RUN.
 
 ## E2E-COMPUTER-USE-window-switching-stays-inside-the-refusals
 
@@ -2859,19 +3120,171 @@ session data is used.
 - Preconditions: deterministic localhost Responses fixture and a fake Host; no
   external model account. The packaged probe runs from a temporary directory
   with no reachable node_modules.
-- Steps: with the setting off, confirm `codemode` is not declared. Turn it on;
-  run a script that reads a file, calls a never-activated on-demand tool, lists
-  models and requests a sub-model completion. Activate a plugin tool with
+- Steps: in Agent with the legacy value absent, confirm `codemode` is not declared. Seed the value as true;
+  run a script that uses `api()` to inspect a callable file tool and an
+  unavailable control tool, then reads a file. Run a script that calls a
+  never-activated on-demand tool, lists models and requests a sub-model
+  completion. Activate a plugin tool with
   ToolSearch and call it from a script while Host denies Bash. Stop a script
-  whose nested Bash call is held by Host. Replay a transcript that contains a
-  nested row. Toggle the Settings switch.
+  whose nested Bash call is held by Host. In both Agent and PTC, copy a file
+  with Host file batches enabled. In a separate script, await Bash
+  and read its output file in the same script. Then issue a final direct Bash
+  call in Agent. Replay a transcript that contains a
+  nested row. Select PTC in Session defaults and return to Agent.
 - Expected: nested Host calls carry `<callId>/<n>` and `nestedParentToolCallId`
-  only; the inactive tool is absent from the sandbox; Host denial rejects inside
-  the script; Stop sends `tools.abort` for the nested call; only the script
+  only. Each batched Read and Write carries its own Host admission ticket.
+  `api()` shows the callable tool's signature and excludes the
+  unavailable tool. The inactive tool is absent from the sandbox. Host denial rejects inside
+  the script; Stop sends `tools.abort` for the nested call; only the direct
+  Agent Bash call requests `yieldAfterInitialWait` from Host; only the script
   result reaches the next request; model metadata carries no credential or
   header; each physical request emits distinct identified usage; nested rows
   are not replayed; the packaged worker and WASM run outside node_modules and a
-  missing asset fails the script; the switch is off by default and persists
-  `codemodeEnabled`, and Electron main forwards it only in Agent mode.
+  missing asset fails the script. The old switch is absent. Selecting PTC
+  enables scripts independently of `codemodeEnabled` and does not rewrite it.
+  With an existing `true` flag, disable Agent scripts once under Execution:
+  the action disappears, the default stays unchanged and only PTC keeps scripts.
 - Specs: `03-runtime/03-tools-and-permissions.md` §2.2, `04-ux/06-settings-ia.md`.
 - Acceptance: C / E / Security / Quality. Milestone: M6+. Status: automated.
+
+## E2E-1178: PTC routing, approval and partial execution
+
+- **Preconditions**: Build Host and JS, set `PI_SCRATCH_DIR` to an isolated
+  directory and use a display for Electron. No user profile or paid provider.
+- **Steps** (independent commands from the repository root):
+  1. Run `pnpm test:e2e:ptc` with the Host, Main's scheduled dispatcher and
+     sidecar. Make an hourly PTC task due and dispatch it automatically. Use
+     its saved session without reconfiguration. Activate local MCP and plugin
+     tools in an interactive session, run a six-call script, restart, approve once, deny after a
+     write and stop at a second write. Switch to Agent, back to PTC, and spawn
+     a collaboration worker. In PTC and in Agent with legacy scripts enabled,
+     replace a saved MCP record during approval and retry with a fresh catalog.
+  2. Run `node --test apps/desktop/test/codemode-settings-user-path.test.mjs`
+     separately. Change defaults, disable legacy Agent scripts, inspect pending
+     calls, expand the script while waiting, approve, deny and stop in separate
+     states, then focus the disclosure and expand it with Enter.
+  3. Run `node --test apps/desktop/test/plugin-execute-notification.test.mjs apps/desktop/test/plugin-tool-invocations.test.mjs`
+     with a replaced registration, a different project, and plugin and MCP
+     notifications arriving after turn ownership changed. Stop while each
+     bound call is pending, then deliver a success or a cancellation error.
+  4. Set `PI_DESKTOP_LEGACY_HOST_BIN` to an unmodified v38 Host and run
+     `node scripts/e2e-legacy-goal-migration.mjs` for upgrade and downgrade.
+     Repeat with a v39 Host and check preservation of a context cache row.
+     Include a damaged return snapshot alongside a healthy workflow. Restart
+     and repeat the upgrade from an isolated copy of the v39 database backup.
+     Send two prompts to a saved custom `ptc` session after restart. Select
+     Agent, then explicitly select PTC, sending a prompt after each switch.
+     Resume both a staged `ptc` and a workflow returning to `ptc` through
+     Main, the new Host and a real offline sidecar after restart. Exercise
+     both legacy script preference values, discover and directly invoke a
+     plugin in the old Agent-level stage, approve it once and inspect the
+     `plugins.execute` notification. Import `scheduled-tasks.json`.
+  5. Run `node --test apps/desktop/test/mode-runs-main.test.mjs apps/desktop/test/jev-session-launch.test.mjs`
+     to inspect a reserved folder, edit and reset a new override, claim a
+     legacy stage, and compare launch credentials across the four builtins.
+  6. Run `pnpm --filter @pi-desktop/agent-runtime exec vitest run src/codemode/runtime-codemode.test.ts src/extensions/runtime-lifecycle.test.ts`
+     to change modes while a script awaits the Host, inspect `api("Bash")` with
+     continuation enabled across Agent → PTC → Agent, try a fallback Write
+     after a plugin call loses its turn, and start an extension session from
+     a saved legacy definition.
+  7. Run `node --test apps/desktop/test/background-continuations.test.mjs` to
+     attempt delivery of an Agent job after the session switches to PTC.
+  8. Run `cargo test -p host-core --locked scheduled_rpc::` to exercise Run now,
+     due work, reuse, mode changes, legacy snapshots and deleted conversations.
+  9. Run `cargo test -p host-core --locked turn_permission_tests` with the
+     continuation setting enabled and a PTC session claiming Agent in the call.
+     Run `pnpm --filter @pi-desktop/plugin-sdk typecheck` to verify the plugin
+     policy type against the dispatch checks in step 3.
+  10. Run `node --test apps/desktop/test/assistant-turns.test.mjs` with the
+      out-of-order, duplicate parent ID, missing parent and cross-turn cases.
+- **Expected**: The due task starts in PTC with Ask, exposes `codemode` but not
+  direct `Read`, and reads the fixture through a nested call. Run now honors
+  explicit PTC too. Only the last run's matching built-in session is reused;
+  a mismatch starts a new conversation without changing history. Deleting
+  that session clears the last run's reference. Never skip that run to
+  resume an older conversation, even if the older mode matches again.
+  Six child calls share a script result. Declarations stay stable,
+  bindings stay off the provider wire and restart requires fresh approval. A
+  denied action leaves prior writes intact. A direct Host mode switch during
+  approval is refused; Stop aborts the script and records its pending Write as
+  cancelled without creating the file. In both Agent scripts and PTC, deny
+  counts as a denial and Stop requires outcome verification even if the child
+  has no final event. Neither increments the failure count. Unlike Agent, PTC never offers direct
+  Read. Both modes support `runInBackground` without legacy `notifyOnExit` on
+  the model `Bash` schema. Automatic background continuation defaults to `true`
+  for eligible local parent Agent sessions (explicit `false` disables it);
+  yielded finite commands auto-deliver terminal outcomes while explicit daemons
+  auto-deliver only on abnormal failure (`failed`).
+  Main refuses a pending automatic turn in PTC without appending a tool result.
+  Host also denies automatic continuation registration in PTC regardless of the
+  caller's mode hint.
+  Bound Agent and PTC calls both deliver `agent` policy to the plugin, not the
+  script binding or a fourth plugin policy.
+  The worker starts in Agent. The renderer hides raw arguments, shows the last
+  three previews, pending state,
+  file and denial counts, and reveals code, output and child rows on expansion.
+  Out-of-order children join a unique parent within the turn. Unmatched and
+  ambiguous rows stay visible rather than hiding or misattributing operations.
+  Enter exposes the code and sets `aria-expanded` on the focused button.
+  Disabling legacy scripts leaves the default unchanged. Stop reaches the
+  plugin child's abort signal without stopping a sibling session. Bound plugin and MCP calls already in
+  flight settle once with `TOOL_TURN_CANCELLED` if Stop wins the race.
+  Stop or move the session to another project during MCP authentication:
+  the server receives no tool execution after authentication resumes.
+  Stale approvals cannot invoke replacements in either script path. In both
+  modes the stale call never reaches the MCP server; the fresh retry reaches it once.
+  A late bound call resolves once with `TOOL_TURN_CANCELLED`, not
+  `TOOL_NOT_FOUND`. A catch block cannot run the fallback Write or start a
+  model follow-up after cancellation. The next user turn still works.
+  Upgrading protects unresolved `ptc` sessions with Plan,
+  preserves matched policies and preferences, and keeps new PTC sessions across
+  restart. Previously unsupported `ptc` defaults and schedules stay Agent,
+  including JSON tasks imported after migration. The original JSON file is
+  backed up unchanged. New PTC selections stay PTC. An old custom `ptc` keeps
+  its direct tools without acquiring `codemode` from either preference value.
+  Upgrade an unmarked YAML `ptc` with a private reader and skill. After
+  restart, only the saved session offers that reader and can load the skill
+  from `/`; a fresh PTC session in the same workspace cannot reuse the menu.
+  Check that launch never reads Jev or enables Computer for the saved mode.
+  Disable the skill, move the folder or replace it with an explicit override:
+  reject stale lookups and never substitute global roles for the lost bundle.
+  Both prompts retain the saved mode. After switching away, only an explicit
+  PTC selection enables the script-only surface with Agent scripts disabled.
+  The direct plugin call retains its registration binding and turn identity
+  through approval. The model receives the result but not the binding.
+  A reserved file cannot be overwritten or reset. Old
+  staged turns claim their snapshot; ambiguous returns and new sessions from a
+  legacy extension context use Plan. The old script cannot make another model
+  request or write after a runtime mode change, even after switching back.
+  Only opted-in Agent and PTC launches receive Jev and
+  Computer. Each older Host refuses a v41 copy without changing records.
+  The v40 and v39 backups and, when starting from v38, the v38 backup remain readable.
+  The damaged run stops with `MODE_SNAPSHOT_INVALID` and its session opens in
+  Plan. Its original snapshot remains intact. The healthy workflow survives
+  both upgrades and the restore probe leaves the backup byte-for-byte intact.
+- **Specs linked**: [Tools and permissions, §2.3 PTC routing](../../03-runtime/03-tools-and-permissions.md),
+  [Component spec, §8.3a Tool scripts](../../04-ux/08-component-spec.md),
+  [Permission UX, §2 Mode matrix](../../04-ux/03-permission-ux.md),
+  [runtime](../../03-runtime/02-agent-runtime.md),
+  [storage](../../03-runtime/04-data-storage.md), [settings](../../04-ux/06-settings-ia.md).
+- **Acceptance criterion**: C / E / F / G / Security.
+- **Milestone**: M6+.
+- **Status**: Automated by the commands in Steps. Performance is separate:
+  [paired local baseline](../../../project/ptc-baseline.md).
+
+## Displayed-line provenance survives workspace resets and restarts
+
+- Read a 40-line file in full, then simulate a workspace switch (in-memory
+  hashline snapshots dropped) and a host restart (new store over the same data
+  directory). Read a 5-line window, then `Edit` a line that was only displayed
+  by the first full Read.
+- Expected: the `Edit` succeeds instead of failing with `EDIT_LINES_UNSEEN`.
+  Changing the file content does not inherit the old text's displayed lines.
+  Deleting the session removes its provenance file, and the startup sweep
+  removes files for sessions that no longer exist.
+- Automated coverage: `hashline_provenance_survives_workspace_reset`,
+  `hashline_provenance_survives_process_restart`, and the
+  `tools::hashline::store::tests` persistence, digest isolation, bounds,
+  corrupt-file, drop, and sweep cases. Run `node scripts/e2e-hashline-provenance.mjs`
+  against a built host for the real RPC reset, restart, changed-text rejection,
+  and session deletion path.

@@ -189,17 +189,20 @@ password for a host the user paired that way, under these rules:
 - The password is supplied by the user in Settings, is passed to the system
   `ssh` client through OpenSSH's askpass helper, and is never an `ssh`
   argument, an environment variable value, or part of a URL.
-- Credential material exists on disk only inside a `0700` directory as a `0600`
-  file, only while an `ssh` child can still prompt for it, and is removed on
-  every path including a failed forward and `dispose`.
+- POSIX temporary password material exists only inside a `0700` directory as
+  a `0600` file. Windows uses the bundled native helper and a local named pipe
+  authenticated with a separate random capability, never a plaintext file
+  ([Windows native SSH askpass](../../adr/windows-ssh-askpass.md)). Release
+  material and pending clients as soon as no child can still prompt, including
+  a failed forward and `dispose`.
 - It is persisted at rest only through the same OS-keychain encryption the
   device token uses, and a password that cannot be decrypted costs the secret
   rather than the paired host.
 - The renderer never receives it: `RemoteHostSummary` and
   `RemoteHostSshMetadata` carry no secret field.
 - A password containing a line break cannot survive the askpass round trip and
-  is rejected before any remote command runs. Windows OpenSSH cannot execute
-  the helper and is refused with a remedy instead.
+  is rejected before any remote command runs. The Windows helper must not
+  answer confirmation or notification prompts or initialize the normal Host.
 - Password mode is exclusive: `PubkeyAuthentication=no` and
   `NumberOfPasswordPrompts=1`. Default identities are not tried, because an
   encrypted local key would consume the single askpass answer as a passphrase.
@@ -253,6 +256,19 @@ and a symlink escaping the root is skipped. Desktop validates the response and
 merges it after local global defaults; remote HOME defaults and nested directory
 traversal are excluded. Instruction text is untrusted repository data, not a grant
 of tool, filesystem or credential authority.
+
+Project Skill access uses owner-only `workspace/files`. The Host accepts the
+selected canonical root inside the browse root or as a registered project root.
+If the selected path now resolves elsewhere, reject both listing and reading
+even when the new target is also a browsable project.
+Only `.agents/skills/*.md` and `.agents/skills/<directory>/SKILL.md` qualify.
+The caller supplies no document path, glob, HOME override or write operation.
+Reject escaping links and non-regular files. Bound enumeration to 1,024
+directory entries, 256 records, 128 KiB per document and 768 KiB of list
+metadata; an oversized or non-UTF-8 document is skipped, an exceeded catalog
+limit fails. Validate replies before use. Skill text grants no new permissions;
+a missing, moved, disabled or disconnected remote source cannot redirect a call
+to a local document.
 
 Loss of a Write/Edit/Bash transport reply yields the Desktop-side
 `REMOTE_MUTATION_OUTCOME_UNKNOWN` error with `retriable: false`, not an automatic
@@ -315,7 +331,7 @@ turns RACP into a credential relay.
 
 ### 4.3 Remote permission ceiling
 
-A turn started by a remote principal runs under the lower of the Session's
+A RACP turn bound by the remote ceiling runs under the lower of the Session's
 durable permission mode and the Host's configured `remoteMaxPermissionMode`,
 ordered `ask` < `accept-edits` < `auto`. The default ceiling is `ask`. The
 Host operator may raise it; a principal may exceed it only when the principal
@@ -346,6 +362,13 @@ withhold nothing. Its turns report the session's own mode as
 `effectivePermissionMode`. The Host policy `applyCeilingToPairedDevices`
 (default off) re-applies the ceiling to paired devices for an operator who
 wants every remote turn to start at `ask`.
+
+For the [direct LAN WebUI](../01-product/03-lan-webui-mvp.md#6-access-and-privacy-w06),
+the authenticated Desktop edge uses the maximum `auto` ceiling for new,
+eligible local Agent turns. Host-core applies the live Desktop policy,
+including the inherited default, and records the ceiling so the turn remains
+bound by the queue, delegation, and continuation safeguards. Only Desktop can
+select the session permission mode. RACP clients stay under their Host policy.
 
 `allow-session` is offered to a remote approver only when Host policy allows
 remote session grants; otherwise the request's `allowedDecisions` omit it. A
@@ -459,15 +482,13 @@ restarts the turn. The first valid decision wins across local and remote
 clients; later valid responses receive the stored result.
 
 The [LAN WebUI](../01-product/03-lan-webui-mvp.md#6-access-and-privacy-w06) is a
-separate, direct-to-Desktop profile, not a RACP approver role. Pairing alone
-never grants approval. Desktop can opt one paired device into `allow-once`
-and `deny` on its own active local Agent turns for `Bash`, `Write`, and `Edit`.
-The LAN edge rechecks device expiry and revocation, session scope, current
-turn ownership and the Host's originating request identity before dispatch.
-The browser does not receive tool arguments or a session grant; host-core
-settles the same local request at most once under the unchanged `ask` ceiling.
-The local request lifetime remains unchanged. There is no change to RACP
-roles, the remote approval lifetime, or the SSH exception.
+direct-to-Desktop profile. Pairing enables `allow-once` and `deny` by default
+for `Bash`, `Write`, and `Edit` on the device's own active local Agent turns.
+Desktop can turn off this capability per device. The LAN edge rechecks the
+device preference, expiry, revocation, session scope, current turn ownership
+and the Host's originating request identity before dispatch. The browser sees
+a bounded operation label and can decide only that request. Host-core applies
+the existing local request lifetime and settles the request at most once.
 
 A remote session's catalog contains the remote Host's tools plus the tools
 the paired desktop advertised for relay: its user-configured MCP servers and

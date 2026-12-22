@@ -5,7 +5,68 @@ use anyhow::{anyhow, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 
+use super::MessageUsage;
 use crate::db::Database;
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponseMetrics {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_duration_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_wait_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_stream_duration_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_output_tokens: Option<i64>,
+}
+
+impl ResponseMetrics {
+    pub(super) fn from_meta(meta: &Value) -> Self {
+        Self {
+            response_duration_ms: meta.get("responseDurationMs").and_then(Value::as_i64),
+            provider_wait_ms: meta.get("providerWaitMs").and_then(Value::as_i64),
+            model_stream_duration_ms: meta.get("modelStreamDurationMs").and_then(Value::as_i64),
+            response_output_tokens: meta.get("responseOutputTokens").and_then(Value::as_i64),
+        }
+    }
+
+    pub(super) fn write_meta(&self, meta: &mut Map<String, Value>) {
+        for (key, value) in [
+            ("responseDurationMs", self.response_duration_ms),
+            ("providerWaitMs", self.provider_wait_ms),
+            ("modelStreamDurationMs", self.model_stream_duration_ms),
+            ("responseOutputTokens", self.response_output_tokens),
+        ] {
+            if let Some(value) = value {
+                meta.insert(key.into(), json!(value));
+            }
+        }
+    }
+}
+
+pub(super) fn decode_message_usage(value: &Value) -> Option<MessageUsage> {
+    let input_tokens = value.get("inputTokens").and_then(|v| v.as_i64())?;
+    let output_tokens = value.get("outputTokens").and_then(|v| v.as_i64())?;
+    let total_tokens = value
+        .get("totalTokens")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(input_tokens + output_tokens);
+    Some(MessageUsage {
+        input_tokens,
+        output_tokens,
+        cache_read_tokens: value.get("cacheReadTokens").and_then(|v| v.as_i64()),
+        cache_write_tokens: value.get("cacheWriteTokens").and_then(|v| v.as_i64()),
+        reasoning_tokens: value.get("reasoningTokens").and_then(|v| v.as_i64()),
+        total_tokens,
+        accounting: value
+            .as_object()?
+            .iter()
+            .filter(|(key, _)| !TOKENS.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    })
+}
 
 const TOKENS: [&str; 6] = [
     "inputTokens",
@@ -55,6 +116,30 @@ fn sum_counts(records: &[Value], key: &str) -> i64 {
         total.saturating_add(count(record, key))
     })
 }
+fn merge_operation(previous: &mut Value, candidate: &Value) {
+    let next_total = count(candidate, "totalTokens");
+    let previous_total = count(previous, "totalTokens");
+    if next_total != previous_total {
+        if next_total > previous_total {
+            *previous = candidate.clone();
+        }
+        return;
+    }
+
+    // Equal-total snapshots may report cost and cache counts independently.
+    let mut newer = candidate.clone();
+    if known_cost(candidate) && (!known_cost(previous) || candidate["costStatus"] == "reported") {
+        std::mem::swap(previous, &mut newer);
+    }
+    for key in ["cacheReadTokens", "cacheWriteTokens", "reasoningTokens"] {
+        if previous.get(key).is_none() {
+            if let Some(value) = newer.get(key) {
+                previous[key] = value.clone();
+            }
+        }
+    }
+}
+
 fn validate(usage: &Value) -> Result<()> {
     let records = operations(usage);
     if records.is_empty() {
@@ -107,18 +192,7 @@ pub(super) fn merge_usage(existing: Option<&Value>, incoming: &Value) -> Value {
             .iter()
             .position(|v| v.get("operationId").and_then(Value::as_str) == Some(id))
         {
-            let previous = &records[index];
-            let incoming_count = count(record, "totalTokens");
-            let previous_count = count(previous, "totalTokens");
-            if incoming_count > previous_count
-                || (incoming_count == previous_count
-                    && (!known_cost(previous)
-                        || (known_cost(record)
-                            && record.get("costStatus").and_then(Value::as_str)
-                                == Some("reported"))))
-            {
-                records[index] = record.clone();
-            }
+            merge_operation(&mut records[index], record);
         } else {
             records.push(record.clone());
         }
@@ -328,6 +402,26 @@ mod tests {
         assert_eq!(total["operations"][0]["cost"]["total"], 0.15);
         assert_eq!(merge_usage(Some(&total), &child), total);
         assert_eq!(merge_usage(Some(&total), &total), total);
+    }
+
+    #[test]
+    fn equal_token_replay_preserves_cache_counts() {
+        let mut cached = operation("request", false);
+        cached["cacheReadTokens"] = json!(8);
+        cached["cacheWriteTokens"] = json!(0);
+        let partial = operation("request", false);
+        let priced = operation("request", true);
+
+        for replay in [&partial, &priced] {
+            for (left, right) in [(&cached, replay), (replay, &cached)] {
+                let total = merge_usage(Some(left), right);
+                assert_eq!(total["operations"].as_array().unwrap().len(), 1);
+                assert_eq!(total["cacheReadTokens"], 8);
+                assert_eq!(total["cacheWriteTokens"], 0);
+                assert_eq!(total["operations"][0]["cacheReadTokens"], 8);
+                assert_eq!(total["costStatus"], replay["costStatus"]);
+            }
+        }
     }
 
     #[test]

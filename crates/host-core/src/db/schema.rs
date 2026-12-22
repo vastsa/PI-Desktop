@@ -101,7 +101,7 @@ CREATE TABLE sessions (
   permission_mode TEXT NOT NULL DEFAULT 'inherit'
                 CHECK (permission_mode IN ('inherit', 'ask', 'accept-edits', 'auto')),
   fast_mode   INTEGER NOT NULL DEFAULT 0 CHECK (fast_mode IN (0, 1)),
-  -- Tier the speed switch asks for (schema v37): `fast` sends the priority
+  -- Tier the speed switch asks for (schema v42): `fast` sends the priority
   -- service tier, `ultrafast` the ultrafast one.
   fast_mode_tier TEXT NOT NULL DEFAULT 'fast'
                 CHECK (fast_mode_tier IN ('fast', 'ultrafast')),
@@ -169,6 +169,8 @@ CREATE TABLE turn_queue (
   permission_mode  TEXT NOT NULL,
   position         INTEGER NOT NULL,
   priority         INTEGER,
+  steer_attempted  INTEGER,
+  steering_message_id TEXT,
   voice_origin_json TEXT,
   created_at       INTEGER NOT NULL
 );

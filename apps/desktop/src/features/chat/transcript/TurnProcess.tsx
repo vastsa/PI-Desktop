@@ -23,6 +23,7 @@ import {
   type DisclosureScopeValue,
 } from "./disclosure";
 import { ScopeContext } from "./disclosure-scope";
+import { FoldedScriptEffects } from "./ScriptActivityRow";
 
 /**
  * Live stages that rate their own wording.
@@ -82,9 +83,8 @@ export function TurnProcess({
   const search = useContext(TranscriptSearchContext);
   const revealRequest = useMemo(() => search && processContainsMessage(processParts, search.messageId)
     ? search.requestId : undefined, [processParts, search]);
-  const summary = useMemo(() => cachedActivitySummary(
-    processParts.flatMap((part) => part.kind === "activity" ? part.items : []),
-  ), [processParts]);
+  const items = useMemo(() => processParts.flatMap((part) => part.kind === "activity" ? part.items : []), [processParts]);
+  const summary = useMemo(() => cachedActivitySummary(items), [items]);
   const thinkingNow = useMemo(() => isTurnThinking(turnParts, isActive), [turnParts, isActive]);
   // Active processes start open and untouched completed ones close by default;
   // an explicit user choice stays authoritative. This does not depend on the
@@ -104,14 +104,13 @@ export function TurnProcess({
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [isActive]);
+  // Keep the existing row nodes when the preference hides the entire process.
+  const hidden = visibleSteps === 0;
+  const open = disclosure.open && !hidden;
   const scope = useMemo<DisclosureScopeValue>(
-    () => ({ claim: disclosure.claim, reveal: disclosure.reveal, visible: disclosure.open }),
-    [disclosure.claim, disclosure.open, disclosure.reveal],
+    () => ({ claim: disclosure.claim, reveal: disclosure.reveal, visible: open }),
+    [disclosure.claim, disclosure.reveal, open],
   );
-  // With nothing to reveal there is no disclosure - but the rows still have to
-  // render. Hidden reasoning superseded by a separate answer is exactly this
-  // case: the reader gets the answer, and the process does not exist.
-  if (visibleSteps === 0) return <>{children}</>;
   const seconds = startedAt === undefined ? 0 : Math.max(
     0, Math.floor(((isActive ? now : (endedAt ?? startedAt)) - startedAt) / 1000),
   );
@@ -142,12 +141,12 @@ export function TurnProcess({
   // included, so the header must not add them again.
   const toolCount = summary.tools;
   return (
-  <section className={`turn-process${disclosure.open ? " open" : ""}${isActive ? " active" : ""}`}>
+    <section className={`turn-process${open ? " open" : ""}${isActive ? " active" : ""}`} hidden={hidden}>
       <button
         type="button"
         ref={disclosure.titleRef}
         className="tool-activity-header"
-        aria-expanded={disclosure.open}
+        aria-expanded={open}
         aria-controls={detailsId}
         onClick={disclosure.toggle}
       >
@@ -170,20 +169,21 @@ export function TurnProcess({
             <span className="tool-activity-count">{t("chat.processTools", { count: toolCount })}</span>
           </>
         ) : null}
+        {!open && <FoldedScriptEffects items={items} />}
         <span className="tool-activity-caret" aria-hidden><IconChevronRight size={12} /></span>
       </button>
       <div
         ref={disclosure.bodyRef}
         id={detailsId}
         className="turn-process-body"
-        hidden={!disclosure.open}
-        inert={!disclosure.open}
-        aria-hidden={!disclosure.open}
+        hidden={!open}
+        inert={!open}
+        aria-hidden={!open}
         {...disclosure.bodyEvents}
       >
         <DisclosureCollapseRail label={t("chat.collapseTurnProcess")} onCollapse={disclosure.collapse} />
         <ScopeContext.Provider value={scope}>{children}</ScopeContext.Provider>
       </div>
-    </section>
+      </section>
   );
 }

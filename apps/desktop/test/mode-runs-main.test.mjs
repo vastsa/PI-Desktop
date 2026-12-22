@@ -14,7 +14,8 @@ const { createModeRunCoordinator, modeContinuationOrigin, modeContinuationReques
 const { createModeCatalogService } = await import("../electron/main/runtime/mode-catalog.ts");
 const { registerModesIpc } = await import("../electron/main/ipc/modes-ipc.ts");
 const { IPC } = await import("@pi-desktop/shared");
-const { parseModeTurnNotice } = await import("../../../packages/agent-runtime/src/modes/mode-params.ts");
+const { parseModeTurnNotice, parseModeLaunchParams } = await import("../../../packages/agent-runtime/src/modes/mode-params.ts");
+const { toSidecarModeDefinition } = await import("../electron/main/runtime/mode-sidecar-definition.ts");
 
 const staged = {
   version: 1,
@@ -51,7 +52,7 @@ function run(overrides = {}) {
   };
 }
 
-function fixture({ open = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition } = {}) {
+function fixture({ open = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition, ptcSnapshot } = {}) {
   const calls = [];
   const continuations = [];
   const aborts = [];
@@ -59,9 +60,11 @@ function fixture({ open = null, claim, settle = { run: null, continue: false }, 
   const host = {
     async call(method, params) {
       calls.push({ method, params });
-      if (method === "modes.get") return { run: open };
+      if (method === "modes.get") return { run: open, ...(params.includePtcSnapshot && ptcSnapshot ? { ptcSnapshot } : {}) };
+
       if (method === "modes.start" || method === "modes.claimTurn") {
-        return claim ?? { claimed: true, run: run({ activeTurnId: params.turnId }), enteredStage: method === "modes.start", definition: staged };
+        const answer = claim ?? { claimed: true, run: run({ activeTurnId: params.turnId }), enteredStage: method === "modes.start", definition: { ...staged, returnTo: featureReturnTo } };
+        return answer.run?.modeId === "goal" ? { ...answer, goalAcceptance: "Tests pass", goalAcceptanceRevision: 2 } : answer;
       }
       if (method === "modes.startGoal") return { claimed: true, run: run({ modeId: "goal", activeTurnId: params.turnId }), enteredStage: true, definition: params.modeSnapshot };
       if (method === "modes.resetGoalInput") return { ok: true };
@@ -178,6 +181,30 @@ test("an open run keeps its snapshot when its catalog definition is removed or m
   }
 });
 
+test("a saved ptc session uses its original policy and claims any existing stage before a user turn", async () => {
+  const input = { sessionId: "s1", turnId: "t2", sessionMode: "ptc", content: "more", origin: "user" };
+  const snapshot = { ...staged, id: "ptc" };
+  const open = run({ modeId: "ptc" });
+  const claim = { claimed: true, run: open, enteredStage: false, definition: snapshot };
+  const resumed = fixture({ open, claim, ptcSnapshot: snapshot });
+  const prepared = await resumed.coordinator.prepareTurn(input);
+  assert.equal(prepared?.modeTurn?.runId, open.id);
+  assert.deepEqual(prepared.definition, { ...snapshot, legacyPtc: true });
+  const simple = { ...snapshot, permission: "contract", stages: [] };
+  const saved = fixture({ ptcSnapshot: simple });
+  assert.deepEqual(await saved.coordinator.prepareTurn(input), { definition: { ...simple, legacyPtc: true } });
+  const starting = fixture({ ptcSnapshot: snapshot, claim });
+  assert.equal((await starting.coordinator.prepareTurn(input)).definition.legacyPtc, true);
+  assert.equal(starting.calls[1].method, "modes.start");
+  const invalid = fixture({ ptcSnapshot: { ...simple, id: "agent" } });
+  await assert.rejects(invalid.coordinator.prepareTurn(input), { errorCode: "MODE_SNAPSHOT_INVALID" });
+  const fresh = fixture();
+  assert.equal(await fresh.coordinator.prepareTurn(input), undefined);
+  assert.equal(fresh.coordinator.claimedTurns().size, 0);
+  const refused = fixture({ open, ptcSnapshot: snapshot, claim: { claimed: false, run: open } });
+  await assert.rejects(refused.coordinator.prepareTurn(input), { errorCode: "MODE_CLAIM_REJECTED" });
+});
+
 test("a rejected claim runs a user turn plainly but refuses a continuation", async () => {
   const rejected = { claimed: false, run: null, enteredStage: false };
   const { coordinator } = fixture({ open: run({ activeTurnId: "other" }), claim: rejected });
@@ -224,6 +251,14 @@ test("an unclaimed turn settles nothing", async () => {
   const { coordinator, calls } = fixture({ settle: { run: null, continue: true } });
   await coordinator.settleTurn("s1", "unknown", { reason: "completed" });
   assert.equal(calls.some(call => call.method === "modes.settleTurn"), false);
+});
+
+test("a goal run the Host resumed is continued from the host", async () => {
+  const { coordinator, calls, continuations } = fixture();
+  coordinator.continueResumedGoal("s1");
+  await tick();
+  assert.deepEqual(continuations, [{ sessionId: "s1", origin: "host", content: MODE_CONTINUATION_CONTENT }]);
+  assert.equal(calls.length, 0, "the Host already resumed the run; nothing is asked of it");
 });
 
 test("stop aborts the claimed turn; approval continues with the approval origin", async () => {
@@ -282,13 +317,83 @@ test("continuation authority survives only on the registered object", () => {
   assert.equal(modeContinuationOrigin(JSON.parse(JSON.stringify(request))), undefined);
 });
 
+test("a saved Agent prompt override reaches sidecar validation and restore removes it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-agent-prompt-override-"));
+  try {
+    const catalog = createModeCatalogService({ dir });
+    const original = await catalog.read("agent");
+    const promptLine = "Please keep answers concise.";
+    const edited = `${original.source}\n${promptLine}\n`;
+    assert.equal((await catalog.validate("agent", edited)).ok, true);
+    await catalog.write("agent", edited);
+
+    const coordinator = createModeRunCoordinator({
+      catalog, getHost: () => null, startContinuation: async () => {}, abortTurn: async () => {},
+      notifyTurn: async () => {}, logger: { app() {} }, isQuitting: () => false,
+    });
+    const selected = await coordinator.definitionForPrompt("agent");
+    assert.equal(selected.source, "user");
+    assert.ok(selected.prompt.includes(promptLine));
+    const sidecarDefinition = toSidecarModeDefinition(selected);
+    const launch = parseModeLaunchParams({ mode: "agent", modeDefinition: sidecarDefinition });
+    assert.equal(launch.modeDefinition.prompt, selected.prompt);
+
+    await catalog.remove("agent");
+    assert.equal(await coordinator.definitionForPrompt("agent"), undefined);
+    assert.equal(parseModeLaunchParams({ mode: "agent" }).modeDefinition, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("PTC never edits or resets a pre-upgrade mode, including a bundle shadowing mode.md", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-ptc-mode-upgrade-"));
+  try {
+    const catalog = createModeCatalogService({ dir });
+    const shipped = await catalog.read("ptc");
+    const folder = join(dir, "ptc");
+    await mkdir(folder);
+    const legacy = "---\nname: ptc\npermission: agent\n---\nLegacy instructions.";
+    const manifest = "name: ptc\npromptFile: prompt.md\n";
+    const bundle = { source: `builtinOverride: ptc\n${manifest}`, prompt: "New instructions.", agents: {} };
+    await writeFile(join(folder, "mode.md"), legacy);
+    for (const file of ["mode.md", "mode.yaml"]) {
+      if (file === "mode.yaml") {
+        await writeFile(join(folder, file), manifest);
+        await writeFile(join(folder, "prompt.md"), "Old instructions.");
+      }
+      const state = await catalog.refresh();
+      assert.equal(state.modes.find(mode => mode.reserved)?.filePath, join(folder, file));
+      assert.equal((await catalog.definition("ptc")).source, "builtin");
+      await assert.rejects(catalog.read("ptc"), /rename/i);
+      await assert.rejects(catalog.write("ptc", shipped.source), /rename/i);
+      await assert.rejects(catalog.writeBundle("ptc", bundle), /rename/i);
+      await assert.rejects(catalog.remove("ptc"), /rename/i);
+      assert.equal(await readFile(join(folder, "mode.md"), "utf8"), legacy);
+    }
+    assert.equal(await readFile(join(folder, "mode.yaml"), "utf8"), manifest);
+    assert.equal(await readFile(join(folder, "prompt.md"), "utf8"), "Old instructions.");
+    await rm(folder, { recursive: true });
+    await catalog.write("ptc", `${shipped.source}\nAdded instructions.`);
+    assert.match((await catalog.definition("ptc")).prompt, /Added instructions/);
+    await catalog.remove("ptc");
+    await assert.rejects(catalog.writeBundle("ptc", { ...bundle, source: manifest }), /builtinOverride/);
+    await catalog.writeBundle("ptc", bundle);
+    assert.equal((await catalog.definition("ptc")).prompt, bundle.prompt);
+    await catalog.remove("ptc");
+    assert.deepEqual(await catalog.read("ptc"), shipped);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("the catalog reads, validates, writes and deletes user modes in its own directory", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-modes-"));
   try {
     const changes = [];
     const catalog = createModeCatalogService({ dir, onChanged: (next) => changes.push(next) });
     const initial = await catalog.catalog();
-    assert.deepEqual(initial.modes.slice(0, 3).map((mode) => mode.id), ["agent", "plan", "goal"]);
+    assert.deepEqual(initial.modes.slice(0, 4).map((mode) => mode.id), ["agent", "ptc", "plan", "goal"]);
     assert.equal(initial.directory, dir);
 
     const source = "---\nname: review\nlabel: Review\npermission: contract\n---\nReview only.\n";
@@ -367,6 +472,17 @@ test("an open run or a settled session asks the Host nothing more (#2204)", asyn
   const settled = fixture();
   assert.equal(await settled.coordinator.settleReturn("s1", run({ state: "finished" })), false);
   assert.equal(settled.calls.length, 1);
+});
+
+test("remove uses the claimed return target even when the source file now points at builtin PTC", async () => {
+  const { coordinator, notices } = fixture({
+    open: run(), featureReturnTo: "ptc",
+    claim: { claimed: true, run: run({ activeTurnId: "t1" }), definition: { ...staged, returnTo: "plan" } },
+    settle: { run: run({ state: "stopped", revision: 4, finishedAt: "t" }), continue: false },
+  });
+  await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });
+  await coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "remove" });
+  assert.deepEqual(notices, [{ sessionId: "s1", turnId: "t1", runId: "run1", action: "release", mode: "plan" }]);
 });
 
 test("remove releases the turn to agent when the return mode was deleted (#2204)", async () => {
@@ -476,11 +592,15 @@ test("the catalog channel rescans the directory and announces the change (#2203)
 
 test("a Host Goal continuation claims its snapshot after the input mode returns to Agent", async () => {
   const goal = run({ modeId: "goal" });
-  const f = fixture({ open: goal, claim: { claimed: true, run: goal, enteredStage: false, definition: { ...staged, id: "goal" } } });
+  const f = fixture({ open: goal, claim: { claimed: true, run: goal, enteredStage: false, definition: { ...staged, id: "goal" }, goalAcceptance: "Tests pass", goalAcceptanceRevision: 2 } });
   const prepared = await f.coordinator.prepareTurn({ sessionId: "s1", turnId: "t2", sessionMode: "agent", content: "continue", origin: "host" });
   assert.equal(prepared.definition.id, "goal");
+  assert.equal(prepared.modeTurn.goalAcceptance, "Tests pass");
+  assert.equal(prepared.modeTurn.goalAcceptanceRevision, 2);
   assert.equal(prepared.modeTurn.runId, "run1");
+  assert.ok(f.calls.some(call => call.method === "modes.claimTurn"));
   assert.equal(f.calls.at(-1).method, "modes.claimTurn");
+  assert.equal(f.calls.some(call => call.method === "goals.get"), false);
 });
 
 test("an explicit second Goal starts a new run instead of claiming the previous one", async () => {

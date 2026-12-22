@@ -9,6 +9,8 @@ import {
 } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { PI_VENDOR_ALIASES, relayFamilyPublisher, settingsOperationMetadata } from "./pi-model-metadata.ts";
+import { retiredRelayModel } from "./models-dev-retired-relay-models.ts";
+import { withCodexDeploymentLimits } from "./models-dev-deployment-limits.ts";
 import {
   MODEL_VENDOR_PREFIXES,
   NAMED_ENDPOINT_PRESETS,
@@ -1511,9 +1513,7 @@ export class ModelsDevCatalog {
     if (input.providerId && this.removedAccounts.has(input.providerId)) return undefined;
     const requested = normalizedModelId(input.modelId);
     if (!requested) return undefined;
-    // Resolve through the index of the current catalog generation. The candidate
-    // set is bounded by the catalog's model count, never by the number of
-    // distinct lookups a single read performs, so no eviction policy can force
+    // Scope candidates to the current catalog generation.
     if (!this.lookupIndex) this.lookupIndex = new ModelsDevLookupIndex(this.providers);
     // Memoize the exact lookup so repeated reads of the same binding never re-touch
     // the matched model. The memo is bounded and cleared wholesale on pressure;
@@ -1571,12 +1571,11 @@ export class ModelsDevCatalog {
     const borrowed = ownerRecord === null
       ? undefined
       : ownerRecord ?? result ?? deploymentFallback ??
-        (preferredProvider ? this.borrowedAcrossProviders(input) : undefined);
-    // Cache the result (a miss included) so a repeated miss is also O(1) and
-    // cannot grow the candidate index with query-dependent keys.
-    this.lookupMemo.set(memoKey, borrowed);
+        (preferredProvider ? this.borrowedAcrossProviders(input) : retiredRelayModel(input, requested));
+    const configured = withCodexDeploymentLimits(input, borrowed);
+    this.lookupMemo.set(memoKey, configured);
     if (this.lookupMemo.size > LOOKUP_MEMO_LIMIT) this.lookupMemo.clear();
-    return borrowed;
+    return configured;
   }
 
   /** Resolve only a whitelisted deployment marker, preserving the served ID. */

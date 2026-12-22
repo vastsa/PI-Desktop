@@ -276,7 +276,7 @@ const journey = String.raw`(async () => {
   return JSON.stringify(result);
 })()`;
 
-async function runPhone(t, script, { scan = false, blockCookie = false, prepare, enableToolApprovals = false, width = 390, height = 844 } = {}) {
+async function runPhone(t, script, { scan = false, blockCookie = false, prepare, width = 390, height = 844 } = {}) {
   const { electronBinary } = resolveElectronBinary();
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-ui-"));
   const fake = desktop({ dataDir: temp });
@@ -284,10 +284,6 @@ async function runPhone(t, script, { scan = false, blockCookie = false, prepare,
   const server = createLanServer({
     handler: fake.workspace,
     assets: await assets(),
-    onChange: () => {
-      if (!enableToolApprovals) return;
-      for (const device of server.devices()) if (!device.toolApprovals) server.setToolApprovals(device.id, true);
-    },
   });
   const { port } = await server.start("127.0.0.1", 0);
   server.issueCode();
@@ -582,6 +578,33 @@ test("the shipped Markdown renderer keeps GFM structure and defuses unsafe input
   assert.equal(result.softBreak, "<p>one\ntwo<br>three</p>");
 });
 
+test("a phone shows PTC history and directs actions to Desktop", { timeout: 30_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const wait = async (check) => {
+      const deadline = performance.now() + 5000;
+      while (!check()) {
+        if (performance.now() > deadline) throw new Error("PTC phone journey timed out at " + location.hash);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    await wait(() => document.getElementById("pair-code")?.value === window.__code);
+    document.querySelector('.pair button[type="submit"]').click();
+    await wait(() => document.getElementById("app").dataset.view === "compose");
+    location.hash = "#/s/s-a1";
+    await wait(() => document.querySelector(".msg.user") && document.querySelector(".notice-text"));
+    return JSON.stringify({
+      notice: document.querySelector(".notice-text").textContent,
+      canAct: Boolean(document.querySelector("#composer-input, #model-trigger")),
+    });
+  })()`;
+  const { result } = await runPhone(t, script, {
+    scan: true,
+    prepare: ({ sessions }) => { sessions.find(({ id }) => id === "s-a1").mode = "ptc"; },
+  });
+  assert.match(result.notice, /PTC.*(read-only|只读).*(computer|电脑)/);
+  assert.equal(result.canAct, false);
+});
+
 const archivedProjectJourney = String.raw`(async () => {
   const wait = async (check, label) => {
     const deadline = performance.now() + 5000;
@@ -680,7 +703,6 @@ test("a phone approves one tool and rejects the next without losing its draft", 
   })()`;
   const { result, fake } = await runPhone(t, script, {
     scan: true,
-    enableToolApprovals: true,
     prepare(fixture) {
       const { agentHost } = fixture.workspaceDeps.getBridge();
       const startTurn = agentHost.startTurn.bind(agentHost);

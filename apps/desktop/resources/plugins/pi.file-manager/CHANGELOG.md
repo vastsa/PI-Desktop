@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.14.0-pi.4
+
+- Re-vendor upstream commit `ffabf503ebcde305da8c89a5dee89d15edceddeb`
+  (includes host interface type-scale support, context-card workspace sync and
+  history caching, left/right sidebar docking with compact bottom activity bar,
+  and upstream `react-markdown` + `remark-gfm` Markdown previews).
+- Replay Desktop runtime and position-location patches; drop the separate
+  Markdown GFM patch now that it is upstreamed.
+
+## 0.14.0-pi.3
+
+- Render Markdown with CommonMark and GitHub Flavored Markdown, including
+  clickable bare URLs and reference links.
+
+## 0.14.0-pi.2
+
+- Open Desktop file locations at their source line and column, clamping to the
+  loaded document and preserving cached drafts and Markdown preferences.
+- Share strict parsing and request identity between cold and warm delivery; show
+  malformed locations and discard superseded or cross-workspace results.
+- Preview extensionless external attachments with bounded, allowlisted MIME
+  classification, retaining credential exclusions and remote read-only behavior.
+- Preserve drafts created during MIME reads, show external files without a
+  project, and prevent obsolete root-switch responses from resetting newer tabs.
+
+## 0.14.0-pi.1
+
+- Reactivate the cached document for each fresh Host open request, including when
+  its tab is inactive, and deduplicate cold-URL and live-event deliveries by
+  their optional request ID while keeping consecutive-path deduplication for
+  older hosts and preserving unsaved drafts.
+- Keep PI-Desktop's directory locations, trailing-dot filename rejection and
+  immediate Git timeout handling.
+
 ## 0.13.0
 
 - Show lightweight skeletons shaped for the directory tree, document, diff, page or table being loaded. Keep existing content during background refresh. Respect reduced motion and distinguish loading from empty and error states.
@@ -13,13 +47,48 @@
 - Keep Files and Git in the bottom bar. Offer repository initialization or installation guidance when needed.
 - Browse changes and history above a docked branch/sync toolbar and commit editor. Add batch index actions and explicit remote synchronization.
 
-## Unreleased
+## 0.14.0
 
+- Render CommonMark block structure: ATX headings and fenced code blocks accept
+  up to three spaces of indentation, and the fence info string may contain
+  spaces (`js title`, `ts twoslash`). A closing fence must reuse the opening
+  marker, be at least as long, and carry no info string, so a ```` ```js ````
+  line inside a code block no longer ends it early. Four or more leading spaces
+  remain unsupported (indented code block semantics). Fixes #7.
+- Open `http(s)` / `mailto` links in the Markdown preview through the Host's
+  `shell.openExternal` gate after declaring the permission. The view still never
+  navigates; unsafe schemes stay blocked in the plugin, and a refused or
+  unavailable host API falls back to showing the address. Fixes #2.
+- Stop refusing `.env` and `.env.*`. They are ordinary project configuration and
+  now list, read, write, watch and show up in Git surfaces like any other file.
+  Credential material — private keys, `.ssh` / `.aws` / `.gnupg`, `.npmrc` /
+  `.netrc` / `.git-credentials`, `.git` internals — stays denied. Fixes #14.
+- Show the branch's recent commits in PI-Desktop's session context card. All
+  opens Source Control → History, and a commit row opens that commit.
+- Drag a regular local file from the tree into a supporting Host's Composer
+  to add a draft reference. Dragging within the tree still moves the entry.
 - Streamline context menus, label the toolbar and add recursive expand/collapse.
   Move files and folders by dragging them within the local tree. Visible folders
   track external additions and removals without a manual refresh.
 - Manage local Git changes in the panel: inspect diffs, stage or unstage a file,
   and commit staged changes without running a terminal command.
+- Follow the Host's Appearance font scale in the preview area. Preview text now
+  comes from a `--fm-type-*` ramp instead of hard-coded sizes, and the ramp picks
+  one of four discrete tiers from `fontScale` (Markdown body 13 / 14 / 15px).
+  The Host already zooms the docked page by `fontScale × windowZoom`, so the
+  plugin never multiplies `fontScale` again; a Host without the field keeps the
+  current sizes. Fixes #2014.
+- Render Markdown previews with `react-markdown` and GitHub Flavored Markdown.
+  Bare `http(s)://` and `www.` URLs, bare emails, angle-bracket autolinks,
+  reference links and link targets with balanced parentheses open through the
+  existing Host link gate; four-space indented code blocks now render as code.
+  URLs in code stay literal, raw HTML stays text, unsafe schemes stay blocked,
+  and images still use the scoped project reader. Toggling the palette no
+  longer re-reads preview images or re-highlights code blocks.
+- Dock the sidebar on the left or right (persisted as `sidebarPosition`,
+  default left) and move the activity rail into a compact bottom bar aligned
+  with the sidebar side, returning 46px of width to the content. Pointer and
+  arrow-key resizing follow the docked side.
 
 - The editor's find / replace panel and the "Go to line" dialog (Ctrl/Cmd+Alt+G)
   follow the plugin palette: fields, placeholders, carets and buttons stay

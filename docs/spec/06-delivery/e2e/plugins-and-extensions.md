@@ -1,11 +1,92 @@
 # E2E Scenarios: Plugins and Extensions
 
+## E2E-plugin-active-directory
+
+In an isolated profile install a plugin with workspace `fs.read`. Select a
+local project chat and a temporary chat, each with its own scratch file. Ask
+the plugin process for `session.getActiveDirectory()` on activation. Verify
+the returned directory follows the selected session, the temporary chat has
+no project, and the project group and `pi.fs` roots do not change. Switch
+away and back while a lookup is pending: the stale result must be null.
+Check home, remote, missing grants, inactive scope and a symlink in place of
+scratch. Delete the session and retry discovery with the previous binding;
+no directory may be recreated. Automated coverage: `rpc::write_scope_tests`,
+`plugin-session-directory.test.mjs` and
+`plugin-session-follow.test.mjs`; installed consumer: File Manager's
+`tests/electron/verify-session-directories.mjs`.
+
 ## E2E-plugin-view-refresh-order
 
 Hold the first project's plugin view request, switch projects and complete the second request, then resolve or reject the first. Verify the production WorkPanel launcher retains only the current project's views. Also switch projects without another request and reject stale writes. Coverage: `plugin-view-refresh-order.test.mjs`, view contracts and `scripts/e2e-plugin-view-refresh-order.mjs` with production WorkPanel/useAppStore in Electron. Host view results are controlled.
 
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Plugins, MCP, trusted extensions, subagents, hooks, skills, and generated UI.
 > Scenario template, gates, and traceability live in the plan.
+
+## E2E-PLUGIN-ui-slots-demand
+
+Run `pnpm test:e2e:plugin-ui-slots` against the built desktop and host-core
+with the isolated profile and stub provider. Exercise the legacy UI Slots Lab
+first: all seven slots, folding, size limits, draft protections, crash fallback,
+permission-layer suspension and reload. Enable `examples/plugins/code-review`.
+Click **Review help** and verify the toast with no renderer stylesheet. Type
+`/review` and verify the first query shows **Review code**. Click the lazy
+button on a matching reply and verify the draft, switch sessions, return,
+then disable and check that the controls, stylesheet and components are gone.
+Supplement with registry, loader, composer and command-owner tests for stale
+callbacks, key collisions, batching, permission failures and cancellation.
+
+### Million-token histories and screenshot evidence
+
+After `pnpm build:js`, run `pnpm test:e2e:plugin-slot-history --base origin/main`.
+Use a trusted local Git ref for `--base`, or omit it for candidate-only checks.
+The benchmark extracts that revision's renderer, Plugin SDK, shared contracts
+and translations into scratch space so the baseline never imports removed
+exports from the candidate. Both sides use the same production React build
+mode, desktop CSS, external dependencies, fixture, viewport and subscription
+counters in fresh Electron windows. It compares renderer work, not two packaged apps.
+
+| Running session | Loaded messages | Body tokens (`o200k_base`) | Replies |
+| --- | ---: | ---: | --- |
+| Prose | 10,240 | 1,095,276 | No fences; activation must not load the button |
+| Parser | 12,288 | 1,337,335 | JavaScript fences |
+| Formatter | 16,384 | 1,785,327 | Python fences |
+
+The synthetic histories are loaded into the production store concurrently;
+the foreground mounts the real transcript and Composer. Host reads are local
+fixtures. Counts sum each initial message body's tokens, excluding roles,
+wrappers and later deltas. This does not test inference, compaction or a
+provider context window. CI verifies the exact JSON body arrays by SHA-256.
+To recount after a fixture change, from the repository root with Python
+`tiktoken` and the `o200k_base` vocabulary available (measured with 0.13.0):
+
+```sh
+node --input-type=module -e 'import { histories, body } from "./scripts/e2e/slot-history-data.mjs";
+for (const item of histories) console.log(JSON.stringify(Array.from({length:item.count}, (_, index) => body(item, index))))' |
+python3 -c 'import hashlib, json, sys, tiktoken
+encoding = tiktoken.get_encoding("o200k_base")
+for line in sys.stdin.buffer:
+    rows = json.loads(line)
+    print(len(rows), sum(len(encoding.encode_ordinary(row)) for row in rows), hashlib.sha256(line.rstrip()).hexdigest())'
+```
+
+- **Empty slots, both revisions:** measure live registry and demand listeners,
+  notification callbacks per unrelated tool-card registration and disposal,
+  and the median synchronous time for 100 such pairs (20 warm-up pairs, 15
+  samples, React flush included). The candidate permits at most ten listeners
+  and two notifications per pair. Mounted rows stay below 150. The timer is
+  diagnostic, not a frame-rate claim or a CI threshold.
+- **Code Review, candidate only:** load the actual example modules through the
+  renderer loader with a local module transport. Check first-query activation,
+  no component load for prose, one shared lazy load, background deltas, eight
+  foreground switches, native wheel scrolling away and jumping back, draft insertion, and
+  disable/re-enable. Check zero unchanged body reads on warmed deltas, bounded
+  mounts and scopes, balanced scope disposal, and zero listeners after unmount.
+  Switch timing includes settling and the first lazy load.
+- **Evidence:** `.cache/plugin-slot-history/` (override with `--out`) contains
+  `comparison.png`, `example.png` and `results.json` with revisions, fixture
+  hashes, environment and raw samples. On relevant PRs the trusted extensions
+  job compares the merge candidate with its base and uploads `plugin-slot-history-<sha>`
+  for 30 days. Attach evidence to the PR, not the source tree.
 
 ## E2E-PLUGIN-local-session-context-cards
 
@@ -17,6 +98,9 @@ frames, forged or stale actions, revoked scopes, native and remote identities.
 Hold hooks across selection, startup, reload and unload, including an action
 that opens a new session. A malformed or stalled provider must not erase a
 healthy sibling. Production process round-trip: `apps/desktop/test/plugin-context-cards.test.mjs`.
+Register an inline card from an unrelated plugin with a declared preset and a
+6.5-row limit. Verify all admitted records are reachable in place, the last row
+dispatches its current grant, and arbitrary row IDs never read native status.
 
 ## E2E-BROWSER-CAPTURE-window-manager-readiness
 
@@ -994,14 +1078,17 @@ window; opening a normal panel afterward must still work.
 
 ## E2E-102k: `@agent` mention delegates to a named subagent
 
-- **Preconditions**: An Agent session in a project with the builtin
+- **Preconditions**: Agent and PTC sessions in a project with the builtin
   `explorer` subagent enabled and no workspace-root entry named `explorer`.
 - **Steps**: Type `look @expl`, accept the `@explorer` row from the **Agents**
-  group, finish the sentence and send. Repeat in Plan mode. Add a root file
-  named `explorer` and type `@` again.
+  group, finish the sentence and send in both Agent and PTC. Repeat in Plan
+  mode. Add a root file named `explorer` and type `@` again in both modes.
 - **Expected**: The chip is atomic; the user row shows the typed text with
   `@explorer` chipped; the model is instructed to call `Task` with
-  `explorer` and a Task card appears. Plan mode lists no Agents group and sends
+  `explorer` and a Task card appears. The PTC parent can call `Task` directly
+  but not `Read`. The explorer gets its own direct `Read`, `Glob`, `Grep` and
+  `Bash` tools. Neither it nor an opt-in `inherit` worker receives `codemode`.
+  Plan mode lists no Agents group and sends
   the text literally. A same-named root file hides the agent row. Stop before
   any reply restores the typed text, not the model instruction.
 - **Spec**: `04-ux/08-component-spec.md` §11.8, ADR 0346
@@ -1013,7 +1100,8 @@ window; opening a normal panel afterward must still work.
   precedence and Skill composition in `composer-agent-mention.test.mjs`;
   transcript chips in `session-message-presentation.test.mjs`; persistence in
   `host-core` `agent_mentions_round_trip_through_record_meta`; Stop restoration
-  in `composer-smart-stop.test.mjs`. The live Task card against a real
+  in `composer-smart-stop.test.mjs`. `node scripts/e2e-subagent-models.mjs`
+  checks parent and child declarations against a local provider. The live Task card against a real
   provider is Draft (requires a configured model).
 
 ## E2E-CAPABILITY-move-across-levels: MCP servers and skills move between the global and project `.agents` levels
@@ -1117,9 +1205,10 @@ window; opening a normal panel afterward must still work.
      the launcher and confirm the two plugins appear in reverse opening order.
      Restart the application and confirm the same most-recently-used order
      survives the restart.
-  4. Start an Agent answer. While it streams, type the next draft and change
-     Thinking, permission mode, and Agent/Plan/Goal. Confirm every selection is
-     editable, Stop remains present, and Send cannot dispatch.
+  4. Start an Agent answer. While it streams, type the next draft, change
+     Thinking and permission mode, and stage Goal, Agent, then Plan. Try PTC from
+     the command palette. Confirm Plan remains staged, the draft is intact,
+     Stop remains present, and Send cannot start a concurrent turn.
   5. Stop after partial output. Confirm the partial answer remains, the queued
      configuration becomes durable only after termination, and the next turn
      uses the final selection rather than any intermediate selection.
@@ -1135,7 +1224,9 @@ window; opening a normal panel afterward must still work.
     relevance first. Escape and focus loss hide it without closing the main
     application.
   - No running turn observes the staged mode/model/thinking/permission change,
-    and a second prompt cannot be sent concurrently.
+    and a second prompt cannot be sent concurrently. Switching into or out of
+    PTC requires an idle session. The rejected command neither writes PTC to
+    the session nor replaces the staged choice (E2E-088).
   - Changing Thinking during a stream keeps the selected model's enabled levels
     visible. The submenu never collapses to Off-only, including for unpinned
     sessions that inherit the app default model.
@@ -1247,6 +1338,8 @@ window; opening a normal panel afterward must still work.
      Manager).
   9. Re-enable, reopen, then edit the plugin's HTML on disk to trigger a
      development reload. Confirm the view reloads rather than going blank.
+  10. With the plugin view open, quit the app and check the main-process log.
+      Confirm shutdown produces no `PluginViewHost.destroy` exception.
 - **Expected**: A plugin view is reachable, isolated, correctly positioned, and
   bounded by the plugin's lifecycle and activation scope. The panel remains an
   in-flow internal column; its renderer-owned divider resizes the panel and
@@ -1261,7 +1354,22 @@ window; opening a normal panel afterward must still work.
   `apps/desktop/test/plugin-work-panel-views.test.mjs` (addressing, launcher
   grouping, isolation parity, scope filtering, lifecycle teardown),
   `packages/plugin-sdk` and host-core manifest validation; the desktop journey
-  is Draft (run only in a capable environment when this surface changes)
+  is Draft (run only in a capable environment when this surface changes).
+  Native page destruction ordering is covered by
+  `apps/desktop/test/plugin-view-destroyed-cleanup.test.mjs`.
+
+## E2E-PLUGIN-file-manager-ssh-agent
+
+- Launch a packaged desktop with an SSH agent containing a disposable key.
+  Add an already-trusted SSH Git remote whose test account accepts only that
+  agent identity. Use a clean local clone with an upstream and a pending
+  fast-forward.
+- Use the bundled File Manager to Fetch and Pull. Verify the tracking ref and
+  local branch move to the expected commits without an authentication prompt.
+- Relaunch without the agent and repeat against the same remote. Verify the
+  remote error is reported and does not change the local branch.
+- Start a development or installed replacement with the same plugin ID.
+  Verify the host does not pass its agent socket to that process.
 
 ## E2E-PLUGIN-file-view-collapse-persists
 
@@ -2282,6 +2390,26 @@ window; opening a normal panel afterward must still work.
 - **Milestone**: M6+
 - **Status**: Unit/source-contract-covered; full UI journey Draft (run only in a capable environment when this surface changes)
 
+## E2E-SUBAGENT-task-thinking-override
+
+- **Preconditions**: A configured reasoning model is available for delegation,
+  a subagent definition pins one thinking level, and the parent session uses
+  another.
+- **Steps**: 1) Start a `Task` with `thinkingLevel: "high"` while the definition
+  pins `medium` and the parent session is `low`. 2) Inspect the immediate Task
+  result and its lifecycle snapshot. 3) Repeat with `max` on a model whose
+  highest advertised level is `high`. 4) Repeat with `omit`, then resume the
+  settled delegation with a `thinkingLevel` argument.
+- **Expected**: The per-run value wins over the definition and parent levels;
+  unsupported levels clamp to the nearest supported level; `omit` sends no
+  provider override; a resume refuses any thinking-level change; every result
+  exposes the effective level.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`, ADR 0202
+- **Acceptance**: B (model configuration) + C (chat/stream) + Quality
+- **Milestone**: M6+
+- **Status**: Unit-covered (`runtime.test.ts`, `subagent.test.ts`); full UI
+  journey Draft (run only in a capable environment when this surface changes)
+
 ## E2E-214: Plugin session import and ownership boundary
 
 - **Preconditions**: A test plugin declares two `contributes.sessionSources`
@@ -2539,7 +2667,10 @@ window; opening a normal panel afterward must still work.
   and autonomous callback loops fail closed. A `spawn` naming a model the user
   has not enabled for AI delegation is refused with `PERMISSION_DENIED` before
   a worker exists, while omitting `modelKey` — or naming the default model's
-  own key — still inherits. Unrelated sessions and the
+  own key — still inherits. An explicit supported `thinkingLevel` is persisted
+  before the worker's first task and appears in its spawn receipt and status;
+  an unsupported level is rejected without creating a worker, while omission
+  keeps the parent's existing inherited level. Unrelated sessions and the
   existing Task family are unchanged, and no localhost MCP call or token
   access occurs. Bursts of worker notifications serialize and coalesce
   session-list refreshes while preserving the final worker list and the
@@ -3411,6 +3542,12 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   lack the `onProviderOAuth` module export. 10) Load manifests whose model uses a
   non-array `thinkingLevels`, a non-string entry, or a non-string
   `defaultThinkingLevel`.
+- **Reasoning-effort variant**: Use a DeepSeek model at a local Chat Completions
+  fixture, declare `supportsReasoningEffort: true`, and select `high`. The stored
+  binding retains the flag and the request includes `reasoning_effort: "high"`.
+  Reload with `false`: the request omits `reasoning_effort`. With the field
+  omitted, the host compatibility default applies. A string value is rejected
+  by manifest validation.
 - **Expected**: Step 1 shows one row in the native provider list with
   `ownerPluginId` set to the plugin and the row id
   `plugin:<pluginId>:<declaredId>`. Its model binding contains the normalized
@@ -3573,12 +3710,31 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 ## E2E-PLUGIN-cancel-during-download-installs-nothing: Cancelling during the download stops the install, leaves nothing installed, and closes the dialog without an error
 
 - **Preconditions**: An official-channel install of a package large enough or a mirror slow enough that the download phase lasts, a way to answer `market.cancelInstall`, and a view of the plugin directory, the install cache, and the Installed list.
-- **Steps**: 1) Start the install and wait for the download phase. 2) Press the cancel action in the dialog. 3) Watch the dialog and capture the RPC answer. 4) Inspect the plugin directory, the install cache, and the Installed list after the install ends. 5) Send `market.cancelInstall` again for the same id, for an install that is not running, and once after the download has finished.
-- **Expected**: The cancel call answers `{ cancelled: true, id }` for the running install, and the install fails with `PLUGIN_CANCELLED` (JSON-RPC code 1019); the dialog closes without reporting an error; nothing is installed — no plugin directory, no installed row, no enabled plugin — and no partial package survives in the cache; the second call for the same id, the call for an install that is not running, and a call after the download finished answer `{ cancelled: false, id }` and change nothing, so a cancel can never interrupt the write of the plugin directory.
+- **Steps**: 1) Start the install and hold the mirror response at zero bytes after entering the download phase. 2) Send `market.cancelInstall` for a different plugin, then press Cancel in the dialog without releasing the mirror response. 3) Watch the dialog and capture the RPC answer. 4) Inspect the plugin directory, the install cache, and the Installed list after the install ends. 5) Send `market.cancelInstall` again for the same id, for an install that is not running, and once after a separate install enters the `install` phase.
+- **Expected**: The wrong id returns `{ cancelled: false, id }` and leaves the active download alone. The matching call promptly answers `{ cancelled: true, id }` while the mirror is still stalled, and the install fails with `PLUGIN_CANCELLED` (JSON-RPC code 1019). The dialog closes quietly; no installed row, plugin directory, or partial package is left behind. A duplicate, inactive, or late call returns `{ cancelled: false, id }` and changes nothing.
+- **Before first progress**, hold the install at Host admission and send
+  Cancel before releasing admission. The matching cancellation succeeds with
+  the download worker still paused. Repeat with a different plugin id or Host
+  and verify the cancellation is refused.
+- **During resolution**, release a publication refusal after a matching Cancel
+  has been accepted. The install returns `PLUGIN_CANCELLED`, and the dialog
+  closes quietly. On the raw HTTP fallback, Cancel also disconnects a stalled
+  response before it receives its first byte.
+- **At the deadline**, hold the worker until the Host replies with
+  `HOST_RPC_TIMEOUT`, then release it. Verify no installed row or directory
+  is created. If writing started before the deadline, wait for its actual
+  outcome.
 - **Specs linked**: `07-plugins/07-plugin-marketplace.md` §2, ADR 0276 §7
 - **Acceptance**: G (remote marketplace source) + Security
 - **Milestone**: M6+
-- **Status**: Draft
+- **Status**: Partially automated by `cargo test -p host-core marketplace_rpc_tests`.
+  The HTTP fixture sends only headers; the host test checks that a wrong id
+  leaves the socket open, a matching id disconnects it, and no plugin row or
+  directory is created. A second host test queues the install and cancel before
+  the first progress event and holds the download worker. Only cancellation for
+  the same Host and plugin id succeeds, and the install exits with
+  `PLUGIN_CANCELLED` once the worker is released. The desktop dialog remains
+  a manual check.
 
 ## E2E-PLUGIN-failed-install-lists-tried-mirrors: A failed install keeps the dialog open and lists the mirrors it tried with a copy action
 
@@ -3661,6 +3817,39 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Status**: Covered by the existing HTTP client integration fixture and a
   focused component-render validation; no live IDA process required.
 
+## E2E-MCP-HTTP-session-expiry — An expired HTTP session recovers without Test connection
+
+- **Preconditions**: An isolated real host-core registry and a loopback Streamable
+  HTTP server with an explicitly controlled session registry. No provider or IDE
+  credentials are needed; the user's home and running Desktop are not used.
+- **Steps**:
+  1. Save the HTTP server through `mcp.upsert`, read `mcp.active`, assemble its
+     tools with the real user MCP runtime, and call the discovered tool.
+  2. Delete the server-side session while keeping its endpoint available; call
+     the tool, observe its failure and automatic session repair, then make a
+     separate explicit call without searching or testing the connection.
+  3. Reject another call, verify bounded repair without tool replay, restore the
+     server and call again. Also execute an echo but replace its HTTP response
+     with a generic `404`; verify one execution and a preserved failure. Disable
+     the server through the real registry and try once more.
+  4. In focused integration coverage, hold old replies and recovery initialization
+     to exercise concurrency, cancellation, close, configuration/scope changes,
+     both orderings of an expired settings probe and pending call, completed
+     background recovery after caller cancellation/timeout, removed tools, and
+     the original call deadline.
+- **Expected**: One fresh initialization without the stale id, refreshed tool
+  catalog and ready status. The failed call remains failed and is never resent,
+  whether the `404` was genuine session expiry or a generic post-execution
+  failure. Separate explicit calls reuse the new session; concurrent failures
+  share recovery. No retry loop, stale connection resurrection, dispatch after
+  disablement, or replay of an accepted execution.
+- **Specs**: 07-plugins/01-plugin-system §12.2; ADR 0038; ADR 0056.
+- **Acceptance**: E — Tools and permissions; G — Plugin lifecycle; Quality.
+- **Milestone**: Maintenance.
+- **Status**: Automated by `pnpm test:e2e:mcp-session-expiry` using real registry
+  RPC, the production user MCP runtime/client, and loopback HTTP. Boundary
+  coverage: `mcp-http-session-expiry.test.mjs` and `user-mcp.test.mjs`.
+
 ## E2E-MCP-HTTP-SSE-held-open — A streamable HTTP reply lands before the server ends the stream (issue #1188)
 
 - **Preconditions**: A local mock Streamable HTTP server writes its JSON-RPC
@@ -3708,6 +3897,27 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Steps**: Edit a user message; type a draft; dispatch composing Escape and Cmd/Ctrl+Enter. Open global search and dispatch composing Escape from its input. Repeat with legacy keyCode 229, then ordinary Escape and retry shortcuts.
 - **Expected**: Composition events neither discard the edit nor close search nor submit a retry. Ordinary Escape still cancels/closes, including search focus outside its input; ordinary Cmd/Ctrl+Enter still retries.
 - **Coverage**: `node scripts/e2e-ime-escape.mjs` exercises production components with bubbling DOM keyboard events and host-boundary fixtures. This does not verify an operating system IME candidate window.
+
+## E2E-HOOKS-context-strategy
+
+- **Preconditions**: Isolated desktop profile, local provider fixture, and an
+  enabled trusted plugin with a declared v1 strategy. Start with pi-desktop.
+- **Steps**: Send an initial task. Select the plugin in Settings → Conversation.
+  Create a new session and send two prompts there. Send two more prompts in
+  the original session, then select Codex style and send another. Switch back
+  to pi-desktop. Inspect the fixture's requests and lifecycle log.
+- **Expected**: An unselected strategy is inactive. The plugin reads bounded
+  history from the first prompt, reuses state independently in each session,
+  replaces the first task only on the wire and
+  preserves each current prompt. Switching retires its scope and restores the
+  original history without leaking any plugin projection. The choice is global.
+  Missing strategies, invalid plans and failed writes cause zero dispatches.
+- **Specs linked**: `07-plugins/16-trusted-extensions.md` §5.1,
+  `03-runtime/02-agent-runtime.md` §5.1 and `04-ux/06-settings-ia.md`.
+- **Status**: Switching and projection automated by `pnpm test:e2e:trusted-extensions`;
+  failure and cancellation covered by `packages/agent-runtime/src/context-strategy.test.ts`;
+  restart, rollback, read-only checkpoints and upgrade covered by
+  `crates/host-core/src/rpc/context_strategy.rs`.
 
 ## E2E-HOOKS-cancel-and-dispose
 
@@ -3858,6 +4068,57 @@ registry-only installation and credential isolation.
 - **Milestone**: M6+.
 - **Status**: Plugin-process coverage in
   `apps/desktop/test/bundled-official-enhancements.test.mjs`.
+
+## E2E-PLUGIN-bundled-enhancements-memory-and-suggestions
+
+- **Preconditions**: Isolated profile and a loopback completion provider. Enable
+  memory and AI recall, seed a synthetic preference, and enable three follow-ups
+  with both controls. Keep AI writes off for the recall path.
+- **Steps**: Ask about the preference. Inspect the provider request and tool
+  response. Select the second suggestion in the left `composerControl` slot,
+  switch sessions and return, refresh, then accept.
+- **Expected**: Recall guidance, not memory bodies or save instructions, reaches
+  the system prompt. The first outbound user message and tool follow-ups carry
+  the same bounded, untrusted snapshot. The stored user message contains no
+  injected data. A real tool invocation returns the matching fact. One
+  completion yields three lines. The other session shows none of them; return
+  restores the selected line at no cost. Refresh replaces the group once.
+  Accept fills only the draft and creates no user message.
+- **Additional checks**: With memory off there is no memory tool or policy.
+  Seed distinct facts in two projects and a shared user preference. Keep the
+  first session selected and prompt the second through the renderer bridge.
+  Both its outgoing snapshots and the real recall tool result must contain
+  the second project's fact and the shared preference, never the selected
+  project's fact. The foreground selection must not change.
+  Enable writes in Agent, save and delete a fact, and verify Plan and Goal
+  cannot write. Repeat with `--enhancements --ptc`: the provider gets write
+  guidance but not the memory tool declaration. ToolSearch activates the tool
+  and the next script saves exactly one user fact through the plugin. A later
+  turn preserves the original prefix; a new session sees the saved fact.
+  With `--memory-off` no snapshot, policy or tool is present. Also verify cold
+  restore, new checkpoint, empty snapshots, scope changes, canceled reads and
+  lease revocation with the host and runtime integration suites. Test multiple
+  trusted instruction owners, independent revision changes, mode isolation,
+  checkpoint refresh, denial before dispatch without an owner verifier,
+  and denial of stale owners on retry and warming. A settled turn permits
+  only read-only lease verification, never new snapshot reads or writes.
+  `node scripts/e2e-sidecar-idle-release.mjs` checks cold instruction replay
+  with a non-memory plugin and the real system journal. Change its policy,
+  disable it and re-enable it with new guidance: no removed section may
+  resurface on the wire. Verify that changed tool permissions invalidate
+  warming without rotating the read key, and that repeated identical settings
+  leave it eligible. Reject stale, replayed and cross-turn writes in Host tests.
+  Reach the capacity threshold, compact and reload: the reduced
+  level and pending write survive together. A rejected summary must leave
+  the original file unchanged. Prompt enhancement preserves the user's goal,
+  scope, negations and approval boundaries; a custom template still wins.
+- **Coverage**: `node scripts/e2e-plugin-ui-slots.mjs --enhancements` (Electron
+  recall and slot journey, repeat with `--memory-off` to verify exclusion),
+  `node scripts/e2e-plugin-ui-slots.mjs --enhancements --ptc` (deferred save),
+  `apps/desktop/test/bundled-official-enhancements.test.mjs`
+  (process lifecycle and compaction), and upstream plugin contract tests.
+- **Specs linked**: `07-plugins/03-plugin-api.md`, `07-plugins/16-trusted-extensions.md`,
+  [frozen plugin session context](../../../adr/frozen-plugin-session-context.md).
 
 ## E2E-1175: A plugin suggestion rides in the Composer placeholder and is taken with Tab
 
@@ -4104,3 +4365,16 @@ for the production page in isolated Electron (load failure and retry,
 overlay detach / reattach, vanished view); `plugin-session-follow.test.mjs`
 for `revealView` ignoring sidebar pages; SDK and host-core validation tests
 for placement, scope and the sidebar transcript-selection rule.
+
+## E2E-PLUGIN-open-request-identity
+
+Distinct request ids deliver the same path to a loaded page without navigation;
+duplicate ids execute once. Cold URLs preserve Chinese names, spaces and
+reserved characters. Consumed tab restoration must leave a shared page alone,
+including A-to-B-to-A; recreation initializes a fresh page from retained state.
+Coverage: `plugin-view-open-request.test.mjs`, actual IPC handler coverage in
+`plugin-provider-catalog-ipc.test.mjs`, real sandbox lifecycle in
+`plugin-standby-user-path.test.mjs`, and `pnpm test:e2e:plan-artifact-reopen`.
+The shipped File Manager's own source verification covers legacy path callers
+and identity replay; the Desktop journey asserts visible content and draft
+preservation against the bundled asset, not only a stored tab path.

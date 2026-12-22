@@ -747,6 +747,52 @@
   text-transform: uppercase;
 }
 
+/* A section label that is also its own fold control. It keeps the label's
+   typography and gains the disclosure chevron the project groups use, so the
+   Recent sessions header folds with the same gesture as a project row. */
+.sidebar-list-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 4px 2px 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  user-select: none;
+}
+
+.sidebar-list-disclosure:hover .sidebar-list-label,
+.sidebar-list-disclosure:focus-visible .sidebar-list-label {
+  color: var(--ds-text-primary);
+}
+
+.sidebar-list-disclosure:focus-visible {
+  outline: 1px solid var(--ds-accent);
+  outline-offset: 1px;
+}
+
+.sidebar-list-disclosure svg {
+  flex: 0 0 auto;
+  color: var(--ds-text-muted);
+}
+
+/* The label leads so every section caption shares one left edge; the chevron
+   trails it and shows on hover, on focus, or while the section is folded. */
+.sidebar-list-disclosure .sidebar-disclosure-icon {
+  opacity: 0;
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-out),
+    transform var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.sidebar-list-toolbar:hover .sidebar-list-disclosure .sidebar-disclosure-icon,
+.sidebar-list-disclosure:focus-visible .sidebar-disclosure-icon,
+.sidebar-list-disclosure .sidebar-disclosure-icon.collapsed {
+  opacity: 1;
+}
+
 /* CJK has no case and wide tracking splits glyphs unnaturally. */
 :lang(zh-CN) .sidebar-list-label,
 :lang(zh-CN) .dest-section-label,
@@ -966,6 +1012,9 @@
   list-style: none;
   margin: 0;
   padding: 0;
+  max-height: 11rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .sidebar-session-hover-card-session-link {

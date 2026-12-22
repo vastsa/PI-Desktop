@@ -53,8 +53,9 @@ pub const CAPTURE_MAX_BYTES: usize = SPILL_MAX_BYTES;
 pub const CAPTURE_MAX_LINES: usize = 200_000;
 pub const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 pub const MIN_BASH_TIMEOUT_MS: u64 = 1_000;
-pub const MAX_BASH_TIMEOUT_MS: u64 = 21_600_000;
+pub const MAX_BASH_TIMEOUT_MS: u64 = 86_400_000;
 pub const DEFAULT_BASH_TIMEOUT_MS: u64 = 60_000;
+pub const YIELDED_BASH_DEFAULT_TIMEOUT_MS: u64 = 1_800_000;
 const BASH_INITIAL_WAIT_MS: u64 = 10_000;
 pub const INTERNAL_TOOL_RUNNER_FLAG: &str = "--internal-tool-runner";
 // Windows inherits the parent process' Job Object unless the child is created
@@ -254,6 +255,47 @@ impl ProcessOwnership {
 
     #[cfg(not(windows))]
     fn close_now(&mut self) {}
+
+    /// Releases a normally-completed runner's job without terminating the
+    /// remaining members. The runner has exited cleanly, so only descendants
+    /// the command intentionally left behind (detached daemons, orphaned
+    /// grandchildren) are still in the job; clearing KILL_ON_JOB_CLOSE before
+    /// closing the handle turns the job into a passive container so they
+    /// survive a normal exit. Timeout, cancellation, stop, and lifecycle-error
+    /// paths keep the full kill semantics via terminate_fail_closed/close_now.
+    #[cfg(windows)]
+    pub(crate) fn release(&mut self) -> Result<(), String> {
+        if let Some(job) = self.job.take() {
+            // An all-zero limit set clears JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            // the only flag this code ever sets. A failed call must be
+            // diagnosable (#2738 review): the containment state is unknown, so
+            // the supervisor marks the lifecycle failed instead of assuming
+            // the release succeeded.
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            let cleared = unsafe {
+                SetInformationJobObject(
+                    job,
+                    JobObjectExtendedLimitInformation,
+                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                ) != 0
+            };
+            unsafe {
+                CloseHandle(job);
+            }
+            if !cleared {
+                return Err(
+                    "SetInformationJobObject failed while releasing the shell runner job".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn release(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 
     /// On macOS distinguish a delivered stop from an already absent group.
     pub(crate) fn request_background_stop(&mut self, pid: u32) -> Result<bool, String> {
@@ -678,8 +720,8 @@ pub struct ToolsExecuteParams {
     pub file_batch_ticket: Option<String>,
     #[serde(rename = "mode")]
     pub _mode: String,
-    #[serde(default)]
     pub declared_risk: Option<String>,
+    pub ptc_binding: Option<String>,
     /// Permission scope of a subagent's tool call (ADR 0089): when present,
     /// the call resolves under this mode instead of the session's effective
     /// permission mode. `inherit` and absent behave identically.
@@ -959,7 +1001,7 @@ pub fn validate_timeout_ms(timeout_ms: Option<u64>) -> Result<(), (String, Strin
     Ok(())
 }
 
-fn validate_bash_timeout_ms(timeout_ms: u64) -> Result<(), (String, String)> {
+pub(crate) fn validate_bash_timeout_ms(timeout_ms: u64) -> Result<(), (String, String)> {
     validate_timeout_ms(Some(timeout_ms))?;
     if !(MIN_BASH_TIMEOUT_MS..=MAX_BASH_TIMEOUT_MS).contains(&timeout_ms) {
         return Err((
@@ -1762,34 +1804,10 @@ fn resolve_mutation_path(
     scope: Option<&write_scope::BoundWriteScope>,
 ) -> Result<(PathBuf, ToolRoot), hashline::ToolError> {
     if let Some(scope) = scope {
-        scope.validate_target(input)?;
+        return scope.resolve(root, roots, input);
     }
-    let (resolved, kind) =
-        resolve_tool_path_with_external(root, roots, input, allow_external_paths).map_err(
-            |error| match scope {
-                Some(_) => write_scope::denied(input),
-                None => hashline::ToolError::new(error.clone(), error),
-            },
-        )?;
-    if let Some(scope) = scope {
-        scope.check(root, input, &resolved, kind)?;
-    }
-    Ok((resolved, kind))
-}
-
-/// Review capture can initialize managed directories. Skip it for denied
-/// scoped paths; the blocking mutation body still authorizes them again.
-pub(crate) fn can_review_scoped_write(
-    workspace: Option<&Path>,
-    roots: &ContainedRoots,
-    args: &Value,
-    scope: &write_scope::BoundWriteScope,
-) -> bool {
-    workspace
-        .zip(args.get("path").and_then(Value::as_str))
-        .is_some_and(|(root, path)| {
-            resolve_mutation_path(root, roots, path, false, Some(scope)).is_ok()
-        })
+    resolve_tool_path_with_external(root, roots, input, allow_external_paths)
+        .map_err(|error| hashline::ToolError::new(error.clone(), error))
 }
 
 fn tool_write(
@@ -2039,6 +2057,9 @@ fn tool_edit(
     if let Some(dest) = &success.moved_to {
         let (dest_resolved, dest_root) =
             resolve_mutation_path(root, roots, dest, allow_external_paths, scope)?;
+        if scope.is_some() && dest_root != root_kind {
+            return Err(write_scope::denied(dest));
+        }
         if ignore_rules::is_sensitive_path(&dest_resolved) {
             let (code, message) = ignore_rules::denied_error(dest);
             return Err(hashline::ToolError::new(code, message));
@@ -3110,6 +3131,7 @@ async fn drain_output(
     pid: u32,
     ownership: &mut ProcessOwnership,
     control: &mut Option<ChildStdin>,
+    terminate_on_stall: bool,
 ) -> Result<(), String> {
     let drain = async {
         while let Some(chunk) = output_rx.recv().await {
@@ -3122,7 +3144,15 @@ async fn drain_output(
         .is_err()
     {
         control.take();
-        let termination_error = terminate_runner_tree(pid, ownership).err();
+        // A normally-exited runner has no tree left to terminate: only
+        // descendants it intentionally detached may remain, and they must
+        // survive a normal completion even when they keep the output pipes
+        // open. Give up reading instead of killing them.
+        let termination_error = if terminate_on_stall {
+            terminate_runner_tree(pid, ownership).err()
+        } else {
+            None
+        };
         stdout_task.abort();
         stderr_task.abort();
         let _ = stdout_task.await;
@@ -3156,10 +3186,6 @@ async fn tool_bash(
         .and_then(|v| v.as_str())
         .ok_or_else(|| ("INVALID_ARGUMENT".into(), "command required".into()))?;
 
-    // Background path: register the process with the detached registry and
-    // return immediately. No timeout budget, no cancellation wiring — the
-    // task outlives the turn by design and is reported via
-    // `backgroundTasks.changed` / `backgroundTasks.*` RPC.
     if options.run_in_background {
         let Some(app_state) = options.app_state.as_ref() else {
             return Err((
@@ -3177,8 +3203,11 @@ async fn tool_bash(
             options.continuation_turn_id.as_deref(),
         )
         .await?;
+        let delivery = app_state.lock().await.background_tasks.delivery(&started);
         return Ok(serde_json::json!({
             "backgroundTaskId": started,
+            "kind": "daemon",
+            "delivery": delivery,
             "continuationRequested": options.continuation_turn_id.is_some(),
             "job": { "kind": "bash", "id": started },
             "command": command,
@@ -3255,7 +3284,7 @@ async fn run_foreground_bash(
     scratch: Option<PathBuf>,
     command: String,
     options: BashExecutionOptions,
-    timeout_ms: u64,
+    mut timeout_ms: u64,
     early: oneshot::Sender<Value>,
 ) -> Result<Value, (String, String)> {
     let SpawnedToolRunner {
@@ -3274,6 +3303,7 @@ async fn run_foreground_bash(
     let stderr_task = tokio::spawn(read_pipe(stderr, OutputStream::Stderr, chunk_tx.clone()));
     drop(chunk_tx);
 
+    let explicit_timeout = options.timeout_ms.is_some();
     let started_at = Instant::now();
     let timeout_future = tokio::time::sleep(Duration::from_millis(timeout_ms));
     tokio::pin!(timeout_future);
@@ -3302,7 +3332,7 @@ async fn run_foreground_bash(
                     Err(error) => break BashStop::LifecycleFailed(error),
                 }
             }
-            _ = wait_for_cancellation(&mut cancellation) => {
+            _ = wait_for_cancellation(&mut cancellation), if job.is_none() => {
                 match kill_and_reap(pid, &mut ownership, &mut control, &mut wait_task).await {
                     Ok(()) => break BashStop::Aborted,
                     Err(error) => break BashStop::LifecycleFailed(error),
@@ -3321,15 +3351,13 @@ async fn run_foreground_bash(
                 match crate::background_tasks::yielded::register_yielded_task(
                     state, &options.session_id, &command, &options.command_shell_id,
                     started_at, cancellation.as_ref(), [stdout.result(), stderr.result()],
+                    options.continuation_turn_id.as_deref(),
                 ).await {
-                    Ok(Some((task, stop_rx, mut result))) => {
-                        // The foreground result interpreter expects exitCode only on completion.
-                        if let Some(fields) = result.as_object_mut() {
-                            fields.remove("exitCode");
+                    Ok(Some((task, stop_rx, result))) => {
+                        if !explicit_timeout {
+                            timeout_ms = YIELDED_BASH_DEFAULT_TIMEOUT_MS;
+                            timeout_future.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(timeout_ms));
                         }
-                        result["backgroundTaskId"] = json!(task.id);
-                        result["commandShellId"] = json!(options.command_shell_id);
-                        result["message"] = json!("Bash is still running. Use TaskWait with its job reference before relying on the result.");
                         background_stop = Some(stop_rx);
                         job = Some(task);
                         notifier.finish();
@@ -3355,6 +3383,20 @@ async fn run_foreground_bash(
 
     let mut stdout_task = stdout_task;
     let mut stderr_task = stderr_task;
+    let runner_exited_normally = matches!(stop, BashStop::Exited(Ok(Ok(_))));
+    // A normal exit must not kill detached descendants the command left
+    // behind: drop the job's kill-on-close containment instead of closing a
+    // still-armed job (Drop would terminate the remaining members).
+    if runner_exited_normally {
+        // A failed release leaves the containment state unknown; the error is
+        // diagnosable but the drain must proceed (#2738 review). Logging it
+        // mirrors the background path's cleanup-error report; mapping it to
+        // `LifecycleFailed` here would reroute the drain into the kill path
+        // after the containment is already gone.
+        if let Err(error) = ownership.release() {
+            tracing::warn!(pid, %error, "bash release after a normal exit failed; kill-on-close state unknown");
+        }
+    }
     let drain_result = drain_output(
         &mut output_rx,
         &mut output_closed,
@@ -3367,6 +3409,7 @@ async fn run_foreground_bash(
         pid,
         &mut ownership,
         &mut control,
+        !runner_exited_normally,
     )
     .await;
     let stop = match drain_result {
@@ -3632,7 +3675,7 @@ pub fn builtin_tool_defs() -> Value {
             "name": "Edit",
             "description": "Replace, insert, or delete lines in an existing file. Names positions and supplies new content only — never old_string. Required args: path, tag (4 hex from the latest Read/Grep/Write/Edit), ops. \
     Ops: `PUT N.=M:` replace inclusive lines N–M (body rows required); `PUT <N:` insert before N; `PUT >N:` insert after N; `PUT >$:` append; `CUT N.=M` delete; `REM` delete the file; `MV DEST` rename after other ops. \
-    Delete with `CUT`, not an empty `PUT`. Do not paste unified-diff or Markdown wrappers into ops. Body rows are `+` plus the final line text; a bare `+` is an empty line. Every PUT with body rows must include the trailing colon, for example `PUT 48.=48:` followed by a `+replacement` row; `PUT 48.=48` followed by `+` rows is invalid. A colonless PUT is only for a register paste such as `PUT <1 @name`. No `-old` or context rows. Ranges name only the lines being changed — a pure insert uses a gap locator, not a widened PUT that restates survivors. \
+    Delete with `CUT`, not an empty `PUT`. Do not paste unified-diff or Markdown wrappers into ops. Body rows are `+TEXT` with no separator: `+---` writes `---` at column one, `+ ---` writes one leading space, and a bare `+` is an empty line. Every PUT with body rows must include the trailing colon, for example `PUT 48.=48:` followed by a `+replacement` row; `PUT 48.=48` followed by `+` rows is invalid. A colonless PUT is only for a register paste such as `PUT <1 @name`. No `-old` or context rows. Ranges name only the lines being changed — a pure insert uses a gap locator, not a widened PUT that restates survivors. \
     All line numbers refer to the tagged snapshot and are 1-indexed. Re-ground on the tag returned by every successful write. After one failed Edit, classify the error: Read the live file for a stale tag or unseen lines (or retry unchanged on a complete EDIT_LINES_UNSEEN reveal), but correct syntax or range errors directly; do not guess.",
             "risk": "high",
             "parameters": {
@@ -3946,6 +3989,33 @@ mod tests {
         assert_eq!(result.error_code.as_deref(), Some("TOOL_FAILED"));
         assert_eq!(result.content["exitCode"].as_i64(), Some(7));
         assert_eq!(result.content["stderr"].as_str(), Some("diagnostic"));
+    }
+
+    #[tokio::test]
+    async fn bash_normal_exit_returns_the_command_result() {
+        // The user-facing normal-return path the review asked to cover: a
+        // foreground Bash command that exits 0 comes back as a successful
+        // result. The release-failure handling on this path (tracing::warn,
+        // c38a1999) must not change what the user sees for a normal command.
+        let dir = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        let command = "Write-Output foreground-ok";
+        #[cfg(not(windows))]
+        let command = "echo foreground-ok";
+        let result = execute_tool(
+            Some(dir.path()),
+            None,
+            "Bash",
+            &serde_json::json!({ "command": command }),
+            15_000,
+        )
+        .await;
+
+        assert!(result.ok, "bash failed: {:?}", result.content);
+        assert_eq!(result.is_error, None);
+        assert_eq!(result.error_code, None);
+        assert_eq!(result.content["exitCode"].as_i64(), Some(0));
+        assert_eq!(result.content["stdout"].as_str(), Some("foreground-ok\n"));
     }
 
     #[tokio::test]
@@ -5205,6 +5275,9 @@ mod tests {
         let edit = by_name("Edit");
         assert!(edit["parameters"]["properties"]["tag"].is_object());
         assert!(edit["parameters"]["properties"]["ops"].is_object());
+        let description = edit["description"].as_str().unwrap();
+        assert!(description.contains("`+---` writes `---` at column one"));
+        assert!(description.contains("`+ ---` writes one leading space"));
         assert!(edit["description"]
             .as_str()
             .unwrap()
@@ -5952,40 +6025,40 @@ mod tests {
         assert_eq!(result.content["tag"].as_str().unwrap().len(), 4);
     }
 
+    async fn assert_edit_bytes(root: &Path, input: &str, ops: &str, expected: &str) {
+        let path = "agent.md";
+        std::fs::write(root.join(path), input).unwrap();
+        let read = execute_tool(Some(root), None, "Read", &json!({ "path": path }), 5_000).await;
+        assert!(read.ok, "Read failed: {:?}", read.content);
+        let args = json!({ "path": path, "tag": read.content["tag"], "ops": ops });
+        let edit = execute_tool(Some(root), None, "Edit", &args, 5_000).await;
+        assert!(edit.ok, "Edit failed for {ops:?}: {:?}", edit.content);
+        assert_eq!(edit.content["tag"].as_str().unwrap().len(), 4);
+        let written = std::fs::read(root.join(path)).unwrap();
+        assert_eq!(written, expected.as_bytes(), "{ops:?}");
+    }
+
     #[tokio::test]
     async fn edit_preserves_crlf_line_endings() {
         let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("crlf.txt");
-        std::fs::write(&target, "line one\r\nline two\r\nline three\r\n").unwrap();
+        let input = "line one\r\nline two\r\nline three\r\n";
+        let ops = "PUT 2.=2:\n+line TWO replaced\n";
+        let expected = "line one\r\nline TWO replaced\r\nline three\r\n";
+        assert_edit_bytes(dir.path(), input, ops, expected).await;
+    }
 
-        let read = execute_tool(
-            Some(dir.path()),
-            None,
-            "Read",
-            &serde_json::json!({ "path": "crlf.txt" }),
-            5_000,
-        )
-        .await;
-        assert!(read.ok, "Read failed: {:?}", read.content);
-        let tag = read.content["tag"].as_str().unwrap();
-
-        let result = execute_tool(
-            Some(dir.path()),
-            None,
-            "Edit",
-            &serde_json::json!({
-                "path": "crlf.txt",
-                "tag": tag,
-                "ops": "PUT 2.=2:\n+line TWO replaced\n"
-            }),
-            5_000,
-        )
-        .await;
-        assert!(result.ok, "Edit failed on CRLF file: {:?}", result.content);
-        assert_eq!(result.content["tag"].as_str().unwrap().len(), 4);
-
-        let written = std::fs::read_to_string(&target).unwrap();
-        assert_eq!(written, "line one\r\nline TWO replaced\r\nline three\r\n");
+    #[tokio::test]
+    async fn edit_ops_preserve_leading_whitespace() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = "\u{feff}old\r\n";
+        for (input, ops, expected) in [
+            (before, "PUT 1.=1:\n+---\n", "\u{feff}---\r\n"),
+            (before, "PUT 1.=1:\n+ ---\n", "\u{feff} ---\r\n"),
+            (before, "PUT 1.=1:\n+  indented\n", "\u{feff}  indented\r\n"),
+            ("old\n", "PUT <1:\n+---\n+ ---\n", "---\n ---\nold\n"),
+        ] {
+            assert_edit_bytes(dir.path(), input, ops, expected).await;
+        }
     }
 
     #[tokio::test]

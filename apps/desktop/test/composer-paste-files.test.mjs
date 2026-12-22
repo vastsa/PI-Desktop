@@ -8,16 +8,18 @@ import { readMainSource } from "./helpers/main-source.mjs";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
-const [composer, api, main, attachments, saver, protocol, history, picker] = await Promise.all([
-  readComposerSource(),
-  read("../src/lib/api.ts"),
-  readMainSource(),
-  read("../electron/main/prompt-attachments.ts"),
-  read("../electron/main/composer-paste.ts"),
-  read("../../../packages/shared/src/protocol.ts"),
-  read("../../../packages/agent-runtime/src/attachment-history.ts"),
-  read("../electron/main/composer-picker.ts"),
-]);
+const [composer, api, main, attachments, saver, protocol, history, picker, nodeKind] =
+  await Promise.all([
+    readComposerSource(),
+    read("../src/lib/api.ts"),
+    readMainSource(),
+    read("../electron/main/prompt-attachments.ts"),
+    read("../electron/main/composer-paste.ts"),
+    read("../../../packages/shared/src/protocol.ts"),
+    read("../../../packages/agent-runtime/src/attachment-history.ts"),
+    read("../electron/main/composer-picker.ts"),
+    read("../src/lib/chat-node-kind.ts"),
+  ]);
 
 test("composer converts oversized text paste and materializes clipboard files", () => {
   assert.match(composer, /onPaste=\{pasteClipboardFiles\}/);
@@ -349,7 +351,27 @@ test("a pasted session link becomes an inline chip with the link as its text", (
   );
   assert.match(composer, /return `\$\{t\("chat\.sessionReference"\)\} · \$\{title \|\| id\.slice\(0, 8\)\}`;/);
   // The chip opens its conversation, and its token serializes back to the link.
-  assert.match(composer, /if \(reference\.kind === "session"\) return "session";/);
+  // Classification lives in the shared node-kind module so the transcript
+  // colours the same reference identically.
+  assert.match(nodeKind, /if \(kind === "session"\) return "session";/);
+  assert.match(composer, /return chatNodeKind\(\{/);
   assert.match(composer, /chip\.dataset\.action = editableText[\s\S]*?"open-session-reference"/);
   assert.match(composer, /selectSession\(reference\.path\)/);
+});
+
+test("remote-workspace sessions keep oversized text paste inline", async () => {
+  const { usesRemoteWorkspace } = await import("../src/lib/remote-session-safety.ts");
+  const remoteWorkspace = { hostKey: "synthetic-host", path: "/srv/project" };
+  assert.equal(usesRemoteWorkspace({ remoteWorkspace }, "session", false), true);
+  assert.equal(usesRemoteWorkspace({}, "session", true), false);
+  // A home draft inherits the workspace it will materialize into.
+  assert.equal(usesRemoteWorkspace(undefined, null, true), true);
+  assert.equal(usesRemoteWorkspace(undefined, null, false), false);
+  // An unknown active session never borrows the visible workspace identity.
+  assert.equal(usesRemoteWorkspace(undefined, "session", true), false);
+  assert.match(
+    composer,
+    /largePasteAsFile: !usesRemoteWorkspace\(activeSessionSummary, activeSessionId, workspaceRemote\)/,
+  );
+  assert.match(composer, /const isLargeTextPaste = largePasteAsFile && !files\.length && textLength > largePasteThreshold/);
 });

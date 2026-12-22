@@ -94,6 +94,7 @@ export type StartupDependencies = {
    * be derived from the startup state alone.
    */
   isSessionBusy: (sessionId: string) => boolean;
+  hasPendingTranscriptMessage?: (sessionId: string, messageId: string) => Promise<boolean>;
   getHost: () => HostProcess | null;
   getMainWindow: () => BrowserWindow | null;
   sendToRenderer: (channel: string, payload: unknown) => void;
@@ -120,6 +121,11 @@ export type StartupDependencies = {
   applyPreventScreenSleep: (settings?: { preventScreenSleep?: unknown } | null) => void;
   applyKeepAwakeWhileRunning: (settings?: { keepAwakeWhileRunning?: unknown } | null) => void;
   applyForegroundCacheWarming: (settings?: { foregroundCacheWarmingEnabled?: unknown } | null) => void;
+  /**
+   * Due autonomous goals (issue #1995); the scheduled runner's tick owns it so
+   * the app keeps a single timer.
+   */
+  resumeDueGoals?: () => Promise<unknown>;
   applyPluginLauncherShortcut: (keybindings?: KeybindingOverrides) => void;
   applyToggleWindowShortcut: (keybindings?: KeybindingOverrides) => void;
   ensureWindow: () => Promise<boolean>;
@@ -287,6 +293,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       channels: IPC.invoke,
       getHost,
       isSessionBusy,
+      hasPendingTranscriptMessage: deps.hasPendingTranscriptMessage,
       onQueueChange: (event) => {
         sendToRenderer(IPC.event.agentQueueChanged, event);
         deps.onSessionQueueChange?.();
@@ -323,6 +330,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     const scheduledRunner = createScheduledRunner({
       getHost,
       execute: (id) => invokeIpc(IPC.invoke.scheduledExecute, [id, true]),
+      ...(deps.resumeDueGoals ? { resumeGoals: deps.resumeDueGoals } : {}),
       report: (error) => logger.app("runtime", "warn", "scheduled task dispatch failed", { data: String(error) }),
     });
     scheduledRunner.start();

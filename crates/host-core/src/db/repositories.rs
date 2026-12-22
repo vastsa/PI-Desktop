@@ -152,6 +152,8 @@ impl Database {
                 super::completion_report_migration::initialize(&tx)?;
                 super::turn_permission_ceiling_migration::initialize(&tx)?;
                 super::session_collaboration_migration::initialize_batches(&tx)?;
+                tx.execute_batch(super::SESSION_GOAL_SCHEMA)?;
+                tx.execute_batch(super::context_strategy_migration::SCHEMA)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
             }
@@ -221,14 +223,7 @@ impl Database {
             26 => {
                 migrate_v26_to_v27(&conn, path)?;
             }
-            27 => {}
-            28 => {}
-            29 => {}
-            30 => {}
-            31 => {}
-            32 => {}
-            33 => {}
-            34..=36 => {}
+            27..=41 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -329,8 +324,20 @@ impl Database {
             super::session_collaboration_migration::migrate_batches(&conn, path)?;
         }
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version == 36 {
-            super::migrate_v36_to_v37(&conn, path)?;
+        if (36..=37).contains(&version) {
+            super::session_goal_migration::migrate(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 38 {
+            super::context_strategy_migration::migrate(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 39 {
+            super::ptc_migration::migrate(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 40 {
+            super::turn_steering_migration::migrate(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 41 {
+            super::migrate_v41_to_v42(&conn, path)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;
@@ -491,6 +498,33 @@ impl Database {
         )?;
         let rows = stmt.query_map(params![path], |row| row.get::<_, String>(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Live (non-deleted) session ids attached to a project row. Soft-deleted
+    /// sessions are invisible in the UI and cannot be stopped by the user, so
+    /// only live sessions may block project deletion with CONFLICT.
+    pub fn active_project_session_ids(&self, path: &str) -> Result<Vec<String>> {
+        let path = self
+            .stored_project_path(path)?
+            .ok_or_else(|| anyhow!("project path must not be blank"))?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT s.id FROM sessions s
+             JOIN projects p ON p.id = s.project_id
+             WHERE p.path = ?1 AND s.deleted_at IS NULL",
+        )?;
+        let rows = stmt.query_map(params![path], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Delete only the durable session row without touching transcript files.
+    /// Callers wrapping multiple deletions in one transaction defer file removal
+    /// until after `commit()` succeeds.
+    pub fn delete_session_row(&self, id: &str) -> Result<bool> {
+        let deleted = self
+            .conn
+            .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
+            .execute(params![id])?;
+        Ok(deleted > 0)
     }
 
     /// Delete a project row by canonical path. Returns whether a row existed so

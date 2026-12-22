@@ -37,7 +37,7 @@ Local-first · Model-agnostic · Plugin-powered · macOS / Windows / Linux
 
 </div>
 
-> **Current release line: 0.24.x.**
+> **Current release line: 0.25.x.**
 
 ---
 
@@ -234,12 +234,12 @@ Or you can turn it into:
 
 ---
 
-## Three ways to work
+## Built-in modes
 
 <table>
 <tr>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
 
 ### Agent
 
@@ -251,7 +251,19 @@ Best for day-to-day development.
 
 </td>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
+
+### PTC
+
+**Batch tool calls in a script.**
+
+The agent can filter many files in a sandbox and return only the results you need. Each call keeps its permission checks.
+
+[Try `/ptc-mode`](docs/guide/ptc.md)
+
+</td>
+
+<td width="25%" valign="top">
 
 ### Plan
 
@@ -263,13 +275,13 @@ Best for refactors and high-risk changes.
 
 </td>
 
-<td width="33%" valign="top">
+<td width="25%" valign="top">
 
 ### Goal
 
 **Define the outcome. Let the agent choose the path.**
 
-Lock the objective and acceptance criteria, then let the agent drive execution.
+Send an objective. The agent works in stages and reports evidence before finishing.
 
 Best for complex and long-running tasks.
 
@@ -391,7 +403,9 @@ Leave PI-Desktop running and pick up the same work from a phone, tablet, or anot
 * Switch the model for the next turn and answer the agent's ordinary questions
 * Remove a paired device or turn the service off at any time
 
-In **Settings → System → LAN WebUI → Devices**, turn on **Tool approvals** beside a trusted device. That browser can choose **Allow once** or **Deny** for Bash, Write, and Edit requests in work it started. Plan / Goal approvals stay on Desktop. Using the WebUI never switches the project or session open on Desktop.
+[PTC sessions](docs/guide/ptc.md) are **read-only on the LAN WebUI**. Use Desktop to send messages, approve tools or switch models.
+
+For interactive Agent sessions, paired browsers follow the Desktop session's permission mode. Auto runs tools under the same policy as Desktop. When approval is required, a paired browser can choose **Allow once** or **Deny** for Bash, Write, and Edit in work it started. Turn this off per device under **Settings → System → LAN WebUI → Devices**. Plan / Goal approvals stay on Desktop. Using the WebUI keeps the current Desktop project and session open.
 
 > **LAN only.** Traffic uses plain HTTP on your local network. PI-Desktop never opens router ports or sets up a tunnel.
 
@@ -571,7 +585,7 @@ Choose a local repository
 
 **Start working**
 
-Agent / Plan / Goal
+Agent / PTC / Plan / Goal
 
 </td>
 

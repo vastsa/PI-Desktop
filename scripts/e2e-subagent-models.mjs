@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { readNdjsonLines } from "../packages/shared/dist/ndjson.js";
+import { composeMentionPrompt, findAgentMentions } from "../packages/shared/dist/composer-trigger.js";
 import { fileURLToPath } from "node:url";
 
 const requests = [];
@@ -11,7 +12,7 @@ const resolutions = [];
 const scenarios = new Map();
 const events = [];
 const pending = new Map();
-const histories = new Map();
+const archivedHistories = new Map();
 let dynamicEnabled = true;
 let sequence = 0;
 const server = createServer(async (req, res) => {
@@ -53,7 +54,9 @@ const model = (modelId) => ({
 });
 const bindings = { "fixture/private": model("private"), "fixture/allowed": model("allowed") };
 const INHERIT_DENY_TOOLS = [
+  "codemode",
   "Task",
+  "TaskSend",
   "TaskWait",
   "TaskList",
   "TaskStop",
@@ -116,8 +119,21 @@ const lines = readNdjsonLines(child.stdout, (line) => {
       send(params.key === "fixture/dynamic" && dynamicEnabled
         ? { id: message.id, result: model("dynamic") }
         : { id: message.id, error: { code: -32000, message: "model is not enabled for delegation" } });
+    } else if (method === "session.get") {
+      const rows = archivedHistories.get(params.id) ?? [];
+      const messageEnd = Math.min(params.messageBefore ?? rows.length, rows.length);
+      const messageStart = Math.max(0, messageEnd - params.messageLimit);
+      const messageRevision = `fixture-${params.id}`;
+      send({ id: message.id, result: { session: {
+        messages: rows.slice(messageStart, messageEnd),
+        messageStart, messageEnd, messageRevision, hasMoreBefore: messageStart > 0,
+      } } });
+    } else if (method === "session.restoreContext") {
+      send({ id: message.id, result: { session: {
+        messages: [], compaction: null, nextCursor: null, readBytes: 0,
+      } } });
     } else {
-      send({ id: message.id, result: method === "session.get" ? { session: { messages: histories.get(params.id) ?? [] } } : {} });
+      send({ id: message.id, result: {} });
     }
   } else if (message.id != null) {
     const entry = pending.get(message.id);
@@ -155,11 +171,14 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
     ...(inheritCatalog ? [definition("worker", undefined, { inheritTools: true, tools: [] })] : []),
   ];
   const marker = `scenario-${id}`;
-  if (options.history) histories.set(sessionId, options.history);
+  const mode = options.mode ?? "agent";
+  const prompt = mode === "ptc" ? `@${args.agent} ${marker}` : marker;
+  const mentions = findAgentMentions(prompt, new Set(subagents.map((agent) => agent.name)));
+  if (options.archivedHistory) archivedHistories.set(sessionId, options.archivedHistory);
   const before = requests.length;
   scenarios.set(id, { marker, args: { ...args, task: `Complete fixture ${id}.` } });
   await rpc("agent.prompt", {
-    sessionId, turnId: id, content: marker, mode: "agent", provider: model("parent"), thinkingLevel: "off",
+    sessionId, turnId: id, content: composeMentionPrompt(prompt, [], mentions), mode, provider: model("parent"), thinkingLevel: "off",
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
     subagents,
     pluginTools: inheritCatalog ? fixturePluginTools : undefined,
@@ -170,6 +189,11 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
   const captured = requests.slice(before);
   const parent = captured.find((p) => p.tools?.some((t) => t.function?.name === "Task"));
   assert.ok(parent, "parent provider request reached local transport");
+  if (mode === "ptc") {
+    const names = parent.tools.map((tool) => tool.function.name);
+    assert.ok(names.includes("codemode") && !names.includes("Read"));
+    assert.match(JSON.stringify(parent.messages.filter((message) => message.role === "user")), /explicitly delegated.*`Task`/);
+  }
   const system = parent.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
   assert.ok(!system.includes("`fixture/private`"), "private pin must not enter override catalog");
   assert.ok(parent.tools.find((t) => t.function?.name === "Task").function.description.includes(`Default model: fixture/${primaryModel}`));
@@ -290,7 +314,7 @@ try {
       parentToolCallId: "old-task", agentName: "explorer", providerId: "fixture", modelId: "parent" },
   ];
   await run("resume-private-collision", { agent: "explorer", resume: "old-delegation" }, "parent", [], "resume-restarted", {
-    history: restartedHistory,
+    archivedHistory: restartedHistory,
     bindings: { "fixture/private": { ...model("parent"), id: "private-account", headers: { "x-fixture-account": "private-account" } } },
   });
   await run("session-inheritance", { agent: "explorer", model: "fixture/parent" }, "parent", []);
@@ -313,6 +337,10 @@ try {
     "inherit-tools",
     { inheritCatalog: true },
   );
+  for (const agent of ["explorer", "worker"]) {
+    const id = `ptc-mention-${agent}`;
+    await run(id, { agent }, "parent", ["fixture/allowed"], id, { inheritCatalog: true, mode: "ptc" });
+  }
   for (const failedCount of [0, 1, 2, 3]) {
     const unavailable = ["unavailable-primary", "unavailable-secondary", "unavailable-third"].slice(0, failedCount);
     const expectedAttempts = [...unavailable, "fallback-private"];

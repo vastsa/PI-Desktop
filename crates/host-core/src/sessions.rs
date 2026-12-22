@@ -17,11 +17,13 @@ mod history_mutations;
 pub use history_mutations::{
     activate_message_revision_canonical, delete_message, retract_pending_prompt, running_turn,
 };
+mod model_configuration;
 mod model_system;
+pub use model_configuration::configure_model;
 mod usage;
 pub use usage::{record_usage, session_usage_cost};
 
-pub const MODES: [&str; 3] = ["plan", "goal", "agent"];
+pub const MODES: [&str; 4] = ["agent", "ptc", "plan", "goal"];
 
 /// Maximum number of Unicode scalar values accepted for a user-defined title.
 pub const MAX_SESSION_TITLE_CHARS: usize = 80;
@@ -52,12 +54,10 @@ pub fn normalize_mode(mode: Option<&str>) -> String {
     }
 }
 
-/// Builtin-only normalization for surfaces that never carry a custom mode
-/// (scheduled tasks): unknown ids read as `agent`.
 pub fn normalize_builtin_mode(mode: Option<&str>) -> String {
     match mode {
-        Some("plan") | Some("chat") => "plan".into(),
-        Some("goal") => "goal".into(),
+        Some("chat") => "plan".into(),
+        Some(id) if is_builtin_mode(id) => id.into(),
         _ => "agent".into(),
     }
 }
@@ -71,9 +71,9 @@ pub fn is_builtin_mode(mode: &str) -> bool {
     MODES.contains(&mode)
 }
 
-/// Plan and Goal negotiate a contract before executing (D198), so they share one
-/// tool allowlist and one hard deny. Agent is the only executing mode. This
-/// names the builtin modes only; authorization uses `tool_policy`.
+pub fn is_agent_like_mode(mode: &str) -> bool {
+    matches!(mode, "agent" | "ptc")
+}
 pub fn is_contract_mode(mode: &str) -> bool {
     matches!(mode, "plan" | "goal")
 }
@@ -294,12 +294,8 @@ pub struct UiMessage {
     pub response_model_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<MessageUsage>,
-    /// Elapsed model streaming time for the response throughput statistic.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub response_duration_ms: Option<i64>,
-    /// Partial output estimate used when a user stops before final usage arrives.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub response_output_tokens: Option<i64>,
+    #[serde(flatten)]
+    pub response_metrics: usage::ResponseMetrics,
     /// Structured AppError for an assistant turn that failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<Value>,
@@ -513,12 +509,7 @@ pub(crate) fn ui_to_record(message: &UiMessage) -> (MessageRecord, Option<String
     if let Some(usage) = &message.usage {
         meta_obj.insert("usage".into(), json!(usage));
     }
-    if let Some(duration) = message.response_duration_ms {
-        meta_obj.insert("responseDurationMs".into(), json!(duration));
-    }
-    if let Some(tokens) = message.response_output_tokens {
-        meta_obj.insert("responseOutputTokens".into(), json!(tokens));
-    }
+    message.response_metrics.write_meta(&mut meta_obj);
     if let Some(error) = &message.error {
         meta_obj.insert("error".into(), error.clone());
     }
@@ -674,41 +665,9 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
         .get("providerId")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    let usage = meta.get("usage").and_then(|value| {
-        let input_tokens = value.get("inputTokens").and_then(|v| v.as_i64())?;
-        let output_tokens = value.get("outputTokens").and_then(|v| v.as_i64())?;
-        let total_tokens = value
-            .get("totalTokens")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(input_tokens + output_tokens);
-        Some(MessageUsage {
-            input_tokens,
-            output_tokens,
-            cache_read_tokens: value.get("cacheReadTokens").and_then(|v| v.as_i64()),
-            cache_write_tokens: value.get("cacheWriteTokens").and_then(|v| v.as_i64()),
-            reasoning_tokens: value.get("reasoningTokens").and_then(|v| v.as_i64()),
-            total_tokens,
-            accounting: value
-                .as_object()?
-                .iter()
-                .filter(|(key, _)| {
-                    !matches!(
-                        key.as_str(),
-                        "inputTokens"
-                            | "outputTokens"
-                            | "cacheReadTokens"
-                            | "cacheWriteTokens"
-                            | "reasoningTokens"
-                            | "totalTokens"
-                    )
-                })
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-        })
-    });
+    let usage = meta.get("usage").and_then(usage::decode_message_usage);
     let error = meta.get("error").cloned();
-    let response_duration_ms = meta.get("responseDurationMs").and_then(|v| v.as_i64());
-    let response_output_tokens = meta.get("responseOutputTokens").and_then(|v| v.as_i64());
+    let response_metrics = usage::ResponseMetrics::from_meta(&meta);
     let output_truncated = meta.get("outputTruncated").and_then(Value::as_bool);
     let response_model_id = meta
         .get("responseModelId")
@@ -816,8 +775,7 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             model_id,
             provider_id,
             usage,
-            response_duration_ms,
-            response_output_tokens,
+            response_metrics,
             response_model_id: response_model_id.clone(),
             error,
             revision_root_id,
@@ -874,8 +832,7 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             model_id,
             provider_id,
             usage,
-            response_duration_ms,
-            response_output_tokens,
+            response_metrics,
             response_model_id: response_model_id.clone(),
             error,
             revision_root_id,
@@ -1678,7 +1635,7 @@ pub fn session_mode(db: &Database, id: &str) -> Result<Option<String>> {
 pub(crate) fn session_layout(
     db: &Database,
     session_id: &str,
-) -> Result<transcripts::TranscriptLayout> {
+) -> Result<std::sync::Arc<transcripts::TranscriptLayout>> {
     transcripts::layout::session_layout(db.data_dir(), session_id)
 }
 
@@ -1727,8 +1684,18 @@ pub fn get_session_with_options(
     id: &str,
     options: SessionReadOptions,
 ) -> Result<Option<SessionDetail>> {
+    Ok(get_session_with_snapshot(db, id, options, false, None)?.0)
+}
+
+pub(crate) fn get_session_with_snapshot(
+    db: &Database,
+    id: &str,
+    options: SessionReadOptions,
+    snapshot: bool,
+    expected_revision: Option<&str>,
+) -> Result<(Option<SessionDetail>, Option<String>)> {
     let Some(summary) = session_summary(db, id)? else {
-        return Ok(None);
+        return Ok((None, None));
     };
 
     let bounded = if let Some(raw_limit) = options.message_limit.filter(|limit| *limit > 0) {
@@ -1737,7 +1704,17 @@ pub fn get_session_with_options(
             db.data_dir(),
             id,
             |layout| {
-                let total = layout.message_count();
+                let window = snapshot
+                    .then(|| layout.window_revision(expected_revision))
+                    .transpose()?;
+                let total = window.as_ref().map_or_else(
+                    || layout.message_count(),
+                    |(_, end)| {
+                        layout
+                            .message_offsets
+                            .partition_point(|offset| offset < end)
+                    },
+                );
                 let before = if let Some(message_id) = options.message_around.as_deref() {
                     let Some(position) =
                         transcripts::find_message_position(db.data_dir(), id, layout, message_id)?
@@ -1752,12 +1729,13 @@ pub fn get_session_with_options(
                     }
                 };
                 let start = before.saturating_sub(limit);
-                let read = transcripts::read_transcript_window_with_layout(
+                let read = transcripts::read_transcript_snapshot_window(
                     db.data_dir(),
                     id,
                     layout,
                     start,
                     Some(before.saturating_sub(start)),
+                    window.as_ref().map(|(_, end)| *end),
                 )?;
                 Ok(Some((
                     dedupe_records(read.messages),
@@ -1766,28 +1744,37 @@ pub fn get_session_with_options(
                     Some(start > 0),
                     Some(before as i64),
                     Some(before < total),
+                    window.map(|(revision, _)| revision),
                 )))
             },
         )?)
     } else {
         None
     };
-    let (records, compactions, message_start, has_more_before, message_end, has_more_after) =
-        match bounded {
-            Some(Some(window)) => window,
-            Some(None) => return Ok(None),
-            None => {
-                let read = transcripts::read_transcript_with_compactions(db.data_dir(), id)?;
-                (
-                    dedupe_records(read.messages),
-                    read.compactions,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            }
-        };
+    let (
+        records,
+        compactions,
+        message_start,
+        has_more_before,
+        message_end,
+        has_more_after,
+        revision,
+    ) = match bounded {
+        Some(Some(window)) => window,
+        Some(None) => return Ok((None, None)),
+        None => {
+            let read = transcripts::read_transcript_with_compactions(db.data_dir(), id)?;
+            (
+                dedupe_records(read.messages),
+                read.compactions,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+    };
     // Content comes from the transcript file; SQLite only indexes it. A
     // renderer window may additionally request a display cap so a single
     // pasted or tool-produced multi-megabyte message never crosses the UI IPC
@@ -1838,18 +1825,21 @@ pub fn get_session_with_options(
         }),
         None => None,
     };
-    Ok(Some(SessionDetail {
-        summary,
-        plan_history,
-        navigation_parent,
-        message_start,
-        message_end,
-        has_more_after,
-        has_more_before,
-        messages,
-        compaction: compactions.last().cloned(),
-        compactions,
-    }))
+    Ok((
+        Some(SessionDetail {
+            summary,
+            plan_history,
+            navigation_parent,
+            message_start,
+            message_end,
+            has_more_after,
+            has_more_before,
+            messages,
+            compaction: compactions.last().cloned(),
+            compactions,
+        }),
+        revision,
+    ))
 }
 
 /// Create an independent session from the source session's current canonical
@@ -2597,6 +2587,7 @@ fn repair_unindexed_transcript_message(
     let Some(position) = records.iter().position(|existing| existing.id == record.id) else {
         return Ok(false);
     };
+    history_mutations::invalidate_strategy_cache(db, session_id)?;
     if !transcripts::update_message(db.data_dir(), session_id, record)? {
         return Ok(false);
     }
@@ -3102,18 +3093,7 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
     let session_created = session_created_at(db, session_id)?;
     crate::session_collaboration::validate_replacement(db, session_id, messages)?;
     let (records, texts) = records_and_texts(messages);
-    let compactions: Vec<CompactionRecord> =
-        transcripts::read_compactions(db.data_dir(), session_id)?
-            .into_iter()
-            .filter(|record| compaction_valid_for_records(record, &records))
-            .collect();
-    transcripts::write_transcript_with_compactions(
-        db.data_dir(),
-        session_id,
-        &session_created,
-        &records,
-        &compactions,
-    )?;
+    history_mutations::replace_canonical_history(db, session_id, &session_created, &records)?;
     let conn = db.conn();
     // A rewrite reseats every index row, so the turn each surviving message was
     // produced in has to be carried across it. Dropping it here cost the whole
@@ -3998,13 +3978,6 @@ fn activate_message_revision_with_prefix(
     }
 
     let (records, texts) = records_and_texts(&combined);
-    // A checkpoint whose anchors survive the switch stays valid; the rest is
-    // dropped with the branch it summarised, exactly as on truncation.
-    let compactions: Vec<CompactionRecord> =
-        transcripts::read_compactions(db.data_dir(), session_id)?
-            .into_iter()
-            .filter(|record| compaction_valid_for_records(record, &records))
-            .collect();
     // The switch drops everything the restored variant does not contain. Any
     // other family whose root is in that prefix was referenced rather than
     // copied while it was live, so it has to be stored in full before the
@@ -4016,13 +3989,7 @@ fn activate_message_revision_with_prefix(
         &combined,
         &[root_user_id.to_string()],
     )?;
-    transcripts::write_transcript_with_compactions(
-        db.data_dir(),
-        session_id,
-        &session_created,
-        &records,
-        &compactions,
-    )?;
+    history_mutations::replace_canonical_history(db, session_id, &session_created, &records)?;
     // Reseating the index rows must carry each surviving message's owning turn
     // across, or the whole session loses its turn/token attribution on switch.
     let mut owning_turns: HashMap<String, String> = HashMap::new();
@@ -4757,8 +4724,7 @@ mod tests {
             model_id: None,
             provider_id: None,
             usage: None,
-            response_duration_ms: None,
-            response_output_tokens: None,
+            response_metrics: Default::default(),
             response_model_id: None,
             error: None,
             revision_root_id: None,
@@ -5815,8 +5781,7 @@ mod tests {
             model_id: None,
             provider_id: None,
             usage: None,
-            response_duration_ms: None,
-            response_output_tokens: None,
+            response_metrics: Default::default(),
             response_model_id: None,
             error: None,
             revision_root_id: None,
@@ -6698,10 +6663,17 @@ mod tests {
                 cache_write_tokens: None,
                 reasoning_tokens: Some(5),
                 total_tokens: 48,
-                accounting: serde_json::Map::new(),
+                accounting: serde_json::Map::from_iter([(
+                    "modelCall".into(),
+                    json!({"durationMs": 2000, "firstTokenMs": 123, "stopReason": "stop"}),
+                )]),
             }),
-            response_duration_ms: Some(2_000),
-            response_output_tokens: Some(34),
+            response_metrics: usage::ResponseMetrics {
+                response_duration_ms: Some(2_000),
+                provider_wait_ms: Some(100),
+                model_stream_duration_ms: Some(1_900),
+                response_output_tokens: Some(34),
+            },
             response_model_id: Some("vendor/concrete-model".into()),
             error: None,
             revision_root_id: None,
@@ -6760,8 +6732,12 @@ mod tests {
         assert_eq!(usage.cache_read_tokens, Some(2));
         assert_eq!(usage.reasoning_tokens, Some(5));
         assert_eq!(usage.total_tokens, 48);
-        assert_eq!(detail.messages[0].response_duration_ms, Some(2_000));
-        assert_eq!(detail.messages[0].response_output_tokens, Some(34));
+        let metrics = &detail.messages[0].response_metrics;
+        assert_eq!(metrics.response_duration_ms, Some(2_000));
+        assert_eq!(metrics.provider_wait_ms, Some(100));
+        assert_eq!(metrics.model_stream_duration_ms, Some(1_900));
+        assert_eq!(usage.accounting["modelCall"]["firstTokenMs"], 123);
+        assert_eq!(metrics.response_output_tokens, Some(34));
         assert_eq!(
             detail.messages[0].response_model_id.as_deref(),
             Some("vendor/concrete-model")
@@ -6847,8 +6823,7 @@ mod tests {
             model_id: Some("model-1".into()),
             provider_id: Some("provider-1".into()),
             usage: None,
-            response_duration_ms: None,
-            response_output_tokens: None,
+            response_metrics: Default::default(),
             response_model_id: None,
             error: None,
             revision_root_id: None,

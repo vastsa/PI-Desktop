@@ -54,6 +54,7 @@ impl Authorization {
     /// names keep their own spelling, custom contract modes read as `plan`.
     pub fn plugin_mode(&self) -> &str {
         match self.policy {
+            ToolPolicy::Agent if self.mode == "ptc" => "ptc",
             ToolPolicy::Agent => "agent",
             ToolPolicy::Contract if matches!(self.mode.as_str(), "plan" | "goal") => &self.mode,
             ToolPolicy::Contract => "plan",
@@ -103,11 +104,44 @@ fn resolve(
                 return Ok(ToolPolicy::from_permission(snapshot.definition.permission));
             }
         }
+        if mode == "ptc" {
+            return Ok(ToolPolicy::Contract);
+        }
     }
-    Ok(if mode == "agent" {
+    Ok(if crate::sessions::is_agent_like_mode(mode) {
         ToolPolicy::Agent
     } else {
         ToolPolicy::Contract
+    })
+}
+
+pub fn ptc_session_snapshot(db: &Database, session_id: &str) -> Result<Option<serde_json::Value>> {
+    let Some((mode, hash)) = session_row(db.conn(), session_id)? else {
+        return Err(super::mode_error("MODE_SESSION_NOT_FOUND"));
+    };
+    if mode != "ptc" {
+        return Err(super::mode_error("MODE_SESSION_CHANGED"));
+    }
+    let Some(hash) = hash else {
+        return Ok(None);
+    };
+    let saved = snapshot::require(db.conn(), &hash)?;
+    if saved.definition.id != mode {
+        return Err(super::mode_error("MODE_SNAPSHOT_INVALID"));
+    }
+    Ok(Some(saved.value))
+}
+
+pub fn allows_builtin_agent_tools(db: &Database, session_id: &str) -> Result<bool> {
+    let Some((mode, hash)) = repository::session_mode_row(db.conn(), session_id)? else {
+        return Ok(false);
+    };
+    Ok(match mode.as_str() {
+        "agent" => true,
+        "ptc" if hash.is_none() => {
+            repository::open_run(db.conn(), session_id)?.is_none_or(|run| run.mode_id != "ptc")
+        }
+        _ => false,
     })
 }
 

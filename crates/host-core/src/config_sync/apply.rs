@@ -37,21 +37,22 @@ fn mapped_project_paths(config: &StoredConfig, payload: &Value) -> Result<Option
     Ok(Some(paths))
 }
 
-fn mapped_project_path(config: &StoredConfig, payload: &Value) -> Result<Option<String>> {
-    let Some(paths) = mapped_project_paths(config, payload)? else {
-        return Ok(None);
-    };
-    let position = payload
-        .get("projectRootPosition")
-        .and_then(Value::as_u64)
-        .map(|value| value as usize);
-    if let Some(position) = position {
-        if let Some(path) = paths.get(position) {
+fn mapped_project_path(config: &StoredConfig, entity: &PortableEntity) -> Result<Option<String>> {
+    if let Some(root_id) = entity.root_mapping_key() {
+        if let Some(path) = config.project_mappings.get(&root_id) {
+            if !Path::new(path).is_dir() {
+                bail!("CONFIG_SYNC_MAPPING_REQUIRED: mapped project folder is unavailable");
+            }
             return Ok(Some(path.clone()));
         }
-        bail!("CONFIG_SYNC_MAPPING_REQUIRED: project root mapping is incomplete");
+        bail!("CONFIG_SYNC_MAPPING_REQUIRED: project root is not mapped");
     }
-    Ok(paths.into_iter().next())
+    if entity.payload.get("projectGroupLogicalId").is_some()
+        || entity.payload.get("projectRootPosition").is_some()
+    {
+        bail!("CONFIG_SYNC_MAPPING_REQUIRED: missing root identity");
+    }
+    Ok(None)
 }
 
 fn required_resource(bundle: &PendingBundle, entity: &PortableEntity) -> Result<String> {
@@ -118,19 +119,7 @@ fn apply_entity(
         if let (Some(current), Some(incoming)) =
             (current.as_object_mut(), entity.payload.as_object())
         {
-            for field in domains::PORTABLE_APPLICATION_FIELDS {
-                if !incoming.contains_key(*field) {
-                    current.remove(*field);
-                }
-            }
-            current.extend(
-                incoming
-                    .iter()
-                    .filter(|(name, _)| {
-                        domains::PORTABLE_APPLICATION_FIELDS.contains(&name.as_str())
-                    })
-                    .map(|(name, value)| (name.clone(), value.clone())),
-            );
+            crate::config_sync::application::apply(current, incoming);
         }
         return st.db.set_setting("app", &current);
     }
@@ -203,7 +192,7 @@ fn apply_entity(
                 object.remove("headers");
             }
         }
-        if let Some(path) = mapped_project_path(config, &payload)? {
+        if let Some(path) = mapped_project_path(config, entity)? {
             if let Some(object) = payload.as_object_mut() {
                 object.remove("projectLogicalId");
                 object.insert("projectPath".into(), Value::String(path));
@@ -234,7 +223,7 @@ fn apply_entity(
     if entity.domain == domains::DOMAIN_SKILLS {
         let mut input: crate::user_skills::UserSkillInput =
             serde_json::from_value(entity.payload.clone())?;
-        if let Some(path) = mapped_project_path(config, &entity.payload)? {
+        if let Some(path) = mapped_project_path(config, entity)? {
             input.project_path = Some(path);
             input.level = Some("project".into());
         }
@@ -324,16 +313,17 @@ fn apply_entity(
         return Ok(());
     }
     if entity.domain == domains::DOMAIN_MEMORY {
-        let Some(paths) = mapped_project_paths(config, &entity.payload)? else {
-            bail!("CONFIG_SYNC_MAPPING_REQUIRED: project memory needs a local folder");
-        };
         let group_logical_id = entity
             .payload
             .get("projectGroupLogicalId")
             .and_then(Value::as_str);
-        let is_group_memory =
-            group_logical_id.is_some() && entity.payload.get("projectRootPosition").is_none();
+        let is_group_memory = group_logical_id.is_some()
+            && entity.payload.get("projectLogicalId").is_none()
+            && entity.payload.get("projectRootPosition").is_none();
         if is_group_memory {
+            let Some(paths) = mapped_project_paths(config, &entity.payload)? else {
+                bail!("CONFIG_SYNC_MAPPING_REQUIRED: project memory needs a local folder");
+            };
             let group = st.db.stored_project_group_for_path(&paths[0])?;
             let group_id = if let Some(group) = group {
                 group.id
@@ -371,7 +361,7 @@ fn apply_entity(
             }
             return Ok(());
         }
-        let Some(path) = mapped_project_path(config, &entity.payload)? else {
+        let Some(path) = mapped_project_path(config, entity)? else {
             bail!("CONFIG_SYNC_MAPPING_REQUIRED: project memory needs a local folder");
         };
         if entity.deleted {
@@ -393,7 +383,8 @@ fn apply_entity(
     }
     if entity.domain == domains::DOMAIN_AUTOMATION {
         let mut payload = entity.payload.clone();
-        if let Some(path) = mapped_project_path(config, &payload)? {
+        crate::config_sync::portable_mode::decode_task(&mut payload);
+        if let Some(path) = mapped_project_path(config, entity)? {
             if let Some(object) = payload.as_object_mut() {
                 object.remove("workspaceProjectLogicalId");
                 object.insert("workspacePath".into(), Value::String(path));
@@ -438,7 +429,7 @@ fn apply_entity(
                 return Ok(());
             }
             if scope == "project" {
-                let Some(path) = mapped_project_path(config, &entity.payload)? else {
+                let Some(path) = mapped_project_path(config, entity)? else {
                     bail!("CONFIG_SYNC_MAPPING_REQUIRED: project instructions need a local folder");
                 };
                 let instruction_path = Path::new(&path).join("AGENTS.md");
@@ -608,6 +599,93 @@ fn acknowledged_manifest(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static APPLY_CAPTURE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// One-shot hook run inside `capture_for_apply`, letting a test change
+    /// on-disk state between the batch capture and per-entity processing.
+    static APPLY_AFTER_CAPTURE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn capture_for_apply(
+    st: &mut AppState,
+    config: &StoredConfig,
+    key: &VaultKey,
+) -> Result<LocalSnapshot> {
+    #[cfg(test)]
+    APPLY_CAPTURE_CALLS.with(|calls| calls.set(calls.get() + 1));
+    let snapshot = domains::capture(
+        st,
+        key,
+        &selection(config),
+        config.include_secrets,
+        &config.plugin_intents,
+        &identity_overrides(config),
+    )?;
+    #[cfg(test)]
+    APPLY_AFTER_CAPTURE_HOOK.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
+    Ok(snapshot)
+}
+
+/// Revalidate the single on-disk target of a file-backed instruction entity
+/// (global or single-project scope) against the batch snapshot.
+///
+/// The batch capture in `apply_bundle_locked` cannot see edits made to that
+/// file after the capture: an editor or another tool does not take the
+/// AppState lock, and `write_instruction_file` / `remove_instruction_file`
+/// only check for symlinks. Re-reading just this one file right before it is
+/// written or removed restores the per-entity freshness the pre-optimization
+/// loop had, without rescanning unrelated domains. Returns `false` when the
+/// file changed since the snapshot, in which case the caller skips the
+/// entity and preserves the local edit. Non-file-backed entities (including
+/// project-group instructions, which live in SQLite) return `true`.
+fn instruction_target_unchanged(
+    config: &StoredConfig,
+    entity: &PortableEntity,
+    local_map: &BTreeMap<(String, String), PortableEntity>,
+    current_map: &BTreeMap<(String, String), PortableEntity>,
+    logical_key: &(String, String),
+) -> bool {
+    if entity.domain != domains::DOMAIN_INSTRUCTIONS {
+        return true;
+    }
+    let Some(scope) = entity.payload.get("scope").and_then(Value::as_str) else {
+        return true;
+    };
+    let path = match scope {
+        "global" => match domains::global_instruction_path_for_sync() {
+            Ok(path) => path,
+            Err(_) => return true,
+        },
+        "project" => match mapped_project_path(config, entity) {
+            // Mapping failures stay with `apply_entity`, which defers them.
+            Ok(Some(project)) => Path::new(&project).join("AGENTS.md"),
+            _ => return true,
+        },
+        _ => return true,
+    };
+    // The on-disk content the batch snapshot observed for this entity: the
+    // live capture if it is still present there, otherwise the snapshot the
+    // caller started from (a tombstone there means the file was absent).
+    let expected = current_map
+        .get(logical_key)
+        .or_else(|| local_map.get(logical_key))
+        .filter(|snapshot| !snapshot.deleted)
+        .and_then(|snapshot| snapshot.payload.get("content"))
+        .and_then(Value::as_str);
+    match domains::read_instruction_file(&path) {
+        Ok(on_disk) => on_disk.as_deref() == expected,
+        // An unreadable target (for example non-UTF-8 content written
+        // mid-batch) must not be overwritten blindly.
+        Err(_) => false,
+    }
+}
+
 fn apply_bundle_locked(
     st: &mut AppState,
     config: &mut StoredConfig,
@@ -621,6 +699,22 @@ fn apply_bundle_locked(
     // snapshot capture cannot be overwritten merely because the candidate
     // ID is new.
     let local_map = logical_manifest_map(Some(local_before));
+    let legacy_base = base
+        .into_iter()
+        .flat_map(|manifest| &manifest.entities)
+        .filter(|entity| entity.retired_root_key())
+        .map(|entity| (entity_key(entity), entity))
+        .collect::<BTreeMap<_, _>>();
+    // Capture the live local state once under the exclusive AppState lock
+    // instead of re-capturing inside the per-entity loop: `domains::capture`
+    // scans and hashes every selected domain on disk and in SQLite, so calling
+    // it per entity is O(N^2) and starves the global AppState lock for tens of
+    // minutes on large snapshots. No other RPC can mutate AppState while this
+    // function holds `&mut AppState`; only refresh if a later ready candidate
+    // targets a logical entity already mutated earlier in this loop.
+    let mut current = capture_for_apply(st, config, key)?;
+    let mut current_map = logical_manifest_map(Some(&current.manifest));
+    let mut mutated_logical_keys = BTreeSet::new();
     let mut applied = BTreeSet::new();
     let mut staged = bundle.clone();
     let mut entities = bundle.manifest.entities.iter().collect::<Vec<_>>();
@@ -636,16 +730,29 @@ fn apply_bundle_locked(
             continue;
         }
         let key_id = entity_key(entity);
-        let logical_key = logical_entity_key(entity);
-        let current = domains::capture(
-            st,
-            key,
-            &selection(config),
-            config.include_secrets,
-            &config.plugin_intents,
-            &identity_overrides(config),
-        )?;
-        let current_map = logical_manifest_map(Some(&current.manifest));
+        if legacy_base
+            .get(&key_id)
+            .is_some_and(|previous| merge::same_version(previous, entity))
+            && !staged
+                .approvals
+                .iter()
+                .any(|approval| approval.approved && entity_key(&approval.entity) == key_id)
+        {
+            applied.insert(key_id);
+            continue;
+        }
+        let mut logical_key = logical_entity_key(entity);
+        if entity.retired_root_key() && entity.domain == domains::DOMAIN_INSTRUCTIONS {
+            if let Ok(Some(path)) = mapped_project_path(config, entity) {
+                let project_id = domains::project_scope(st, &path, &identity_overrides(config))?;
+                logical_key.1 = format!("instructions:project:{project_id}");
+            }
+        }
+        if mutated_logical_keys.contains(&logical_key) {
+            current = capture_for_apply(st, config, key)?;
+            current_map = logical_manifest_map(Some(&current.manifest));
+            mutated_logical_keys.clear();
+        }
         if let Some(before) = local_map.get(&logical_key) {
             if entity.deleted && before.deleted && !current_map.contains_key(&logical_key) {
                 // The local snapshot already represented this tombstone and
@@ -675,9 +782,22 @@ fn apply_bundle_locked(
         } else if current_map.contains_key(&logical_key) {
             continue;
         }
+        if !instruction_target_unchanged(config, entity, &local_map, &current_map, &logical_key) {
+            // The target file was edited after the batch capture. Skip this
+            // entity so the local edit survives; it is not acknowledged, so
+            // the next sync re-evaluates it against the edited state.
+            continue;
+        }
         match apply_entity(st, config, &staged, entity) {
             Ok(()) => {
+                if let Some(mapping) = entity
+                    .root_mapping_key()
+                    .filter(|key| key.starts_with("project-root:review:"))
+                {
+                    config.project_mappings.remove(&mapping);
+                }
                 applied.insert(key_id);
+                mutated_logical_keys.insert(logical_key);
             }
             Err(error) => {
                 if let Some(reason) = deferred_apply_reason(&error) {
@@ -696,14 +816,11 @@ fn apply_bundle_locked(
         .filter(|item| !item.approved)
         .cloned()
         .collect();
-    let after = domains::capture(
-        st,
-        key,
-        &selection(config),
-        config.include_secrets,
-        &config.plugin_intents,
-        &identity_overrides(config),
-    )?;
+    let after = if mutated_logical_keys.is_empty() {
+        current
+    } else {
+        capture_for_apply(st, config, key)?
+    };
     let previous = baseline::load(st, key)?;
     let applied_logical = bundle
         .manifest
@@ -773,3 +890,7 @@ pub(crate) fn recover_import_journal(
         .unwrap_or_else(empty_manifest);
     apply_bundle_locked(st, config, key, base.as_ref(), &local_before, bundle)
 }
+
+#[cfg(test)]
+#[path = "apply_tests.rs"]
+mod tests;

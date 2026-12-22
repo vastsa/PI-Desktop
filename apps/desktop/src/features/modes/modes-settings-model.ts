@@ -91,11 +91,12 @@ export function duplicateModeSource(source: string, id: string): string {
   if (lines[0]?.trimEnd() !== "---") return ["---", `name: ${id}`, "---", text].join("\n");
   const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
   if (end === -1) return ["---", `name: ${id}`, "---", text].join("\n");
+  const marker = lines.findIndex((line, index) => index > 0 && index < end && /^builtinOverride\s*:/.test(line));
   const nameLine = lines.findIndex((line, index) => index > 0 && index < end && /^name\s*:/.test(line));
+  if (nameLine !== -1) lines[nameLine] = `name: ${id}`;
+  if (marker !== -1) lines.splice(marker, 1);
   if (nameLine === -1) {
     lines.splice(1, 0, `name: ${id}`);
-  } else {
-    lines[nameLine] = `name: ${id}`;
   }
   return lines.join("\n");
 }

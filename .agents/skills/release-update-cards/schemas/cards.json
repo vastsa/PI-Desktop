@@ -1,0 +1,302 @@
+{
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "locales": {
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "object",
+          "properties": {
+            "cards": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "tag": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "preview": {
+                    "enum": [
+                      "composer",
+                      "thinking",
+                      "goal",
+                      "recent",
+                      "browser",
+                      "files",
+                      "memoryNew",
+                      "memoryBuiltin",
+                      "none"
+                    ]
+                  },
+                  "paragraphs": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "roomy": {
+                    "type": "boolean"
+                  },
+                  "action": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "target": {
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "label",
+                      "target"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "credit": {
+                    "type": "object",
+                    "properties": {
+                      "author": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "authorUrl": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "url": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "note": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "author",
+                      "authorUrl",
+                      "label",
+                      "url"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "tag",
+                  "preview",
+                  "paragraphs"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "preview": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "cards"
+          ],
+          "additionalProperties": false
+        },
+        "zh-CN": {
+          "type": "object",
+          "properties": {
+            "cards": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "tag": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "preview": {
+                    "enum": [
+                      "composer",
+                      "thinking",
+                      "goal",
+                      "recent",
+                      "browser",
+                      "files",
+                      "memoryNew",
+                      "memoryBuiltin",
+                      "none"
+                    ]
+                  },
+                  "paragraphs": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "roomy": {
+                    "type": "boolean"
+                  },
+                  "action": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "target": {
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "label",
+                      "target"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "credit": {
+                    "type": "object",
+                    "properties": {
+                      "author": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "authorUrl": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "url": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "note": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "author",
+                      "authorUrl",
+                      "label",
+                      "url"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "tag",
+                  "preview",
+                  "paragraphs"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "preview": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "cards"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "en",
+        "zh-CN"
+      ],
+      "additionalProperties": false
+    },
+    "demoPreviewRelease": {
+      "type": "string",
+      "minLength": 1
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "cards": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "scene": {
+                "$ref": "scene.v1.json"
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "demoStage": {
+                "type": "boolean"
+              },
+              "stageKey": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [],
+            "additionalProperties": true
+          }
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "version",
+    "locales"
+  ],
+  "additionalProperties": false
+}

@@ -10,6 +10,7 @@ import { cachedActivitySummary } from "../../../lib/transcript-activity-summary"
 import { IconChevronRight, IconSparkles } from "../../../components/icons";
 import { DisclosureCollapseRail } from "./shared";
 import { DisclosureScope, type useAutomaticDisclosure } from "./disclosure";
+import { FoldedScriptEffects } from "./ScriptActivityRow";
 
 /** Keep the body identity stable when a singleton grows into a group. */
 export function ProcessActivityGroup({
@@ -25,12 +26,13 @@ export function ProcessActivityGroup({
 }) {
   const { t } = useTranslation();
   const detailsId = useId();
+  const hidden = items.length === 0;
   const grouped = items.length > 1;
   // A group below a collapsed whole-turn process is not expanded even when the
   // user left it open: `disclosure.open` already folds in that gate, and the
   // choice itself survives so reopening the process restores it.
   const parentVisible = disclosure.parentVisible;
-  const open = (!grouped || disclosure.open) && parentVisible;
+  const open = !hidden && (!grouped || disclosure.open) && parentVisible;
   // A folded group is one line, so the line has to state what the group did and
   // how much of it: the composition phrase and the operation count are separate
   // values so the count can never be the part that gets ellipsized away.
@@ -43,9 +45,8 @@ export function ProcessActivityGroup({
       ops: activityOpsText(summary.tools, summary.thinking, t),
     };
   }, [items, t]);
-  if (items.length === 0) return null;
   return (
-    <div className={`process-activity-group${grouped ? " grouped" : " singleton"}${open ? " open" : ""}`}>
+    <div className={`process-activity-group${grouped ? " grouped" : " singleton"}${open ? " open" : ""}`} hidden={hidden}>
       {grouped ? (
         <button
           type="button"
@@ -67,6 +68,7 @@ export function ProcessActivityGroup({
             </>
           ) : null}
           {active ? <span className="tool-activity-count">{t("chat.running")}</span> : null}
+          {!open && <FoldedScriptEffects items={items} />}
           <span className="tool-activity-caret" aria-hidden><IconChevronRight size={12} /></span>
         </button>
       ) : null}

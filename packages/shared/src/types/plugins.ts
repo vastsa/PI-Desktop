@@ -153,7 +153,10 @@ export type ContextCardGroup = {
   id: string;
   title: string;
   previewCount: number;
-  items: { id: string; title: string; detail?: string; status?: string; onSelect?: string }[];
+  layout?: "inlineList";
+  maxVisibleRows?: number;
+  rowStyle?: "compact" | "collaboration" | "fileChange" | "activity" | "checklist" | "keyValue";
+  items: { id: string; title: string; detail?: string; status?: string; onSelect?: string; additions?: number; deletions?: number; value?: string }[];
   onAction?: string;
   generation: string;
 };
@@ -262,6 +265,7 @@ export type PluginCapability =
  * it from the next plugin list.
  */
 export type PluginRendererDescriptor = {
+  activateOn?: { slot: "toolCard" | "blockRenderer" | "composerTrigger"; key: string }[];
   /** Renderer module path relative to the plugin root. */
   entry: string;
   /**
@@ -348,7 +352,19 @@ export type PluginServiceStatus = {
   updatedAt: number;
 };
 
+export type HostUiSlot = {
+  id: string;
+  slot: "userAction" | "assistantAction" | "composerControl";
+  position: "left" | "right";
+  title: string | PluginLocalizedString;
+  order?: number;
+  command?: string;
+  items?: { title: string | PluginLocalizedString; command: string }[];
+  tone?: "neutral" | "success" | "warning" | "error";
+};
+
 export type PluginSummary = {
+  uiSlots?: HostUiSlot[];
   id: string;
   name: string;
   version: string;
@@ -398,6 +414,7 @@ export type PluginSummary = {
   /** Live state of the plugin's `contributes.agentExtensions` modules, from
    * the most recent session that loaded them (spec 07-plugins/16 §11). */
   agentExtension?: PluginAgentExtensionStatus;
+  contextStrategies?: import("../trusted-extensions.js").ContextStrategyDescriptor[];
 };
 
 /** What the agent process reported for one plugin's ExtensionAPI modules. */

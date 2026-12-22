@@ -14,13 +14,14 @@ const coreIds = [
   "builtin.session.new",
   "builtin.agent.compact",
   "builtin.mode.agent",
+  "builtin.mode.ptc",
   "builtin.mode.plan",
   "builtin.mode.goal",
   "builtin.session.fast",
   "builtin.session.ultrafast",
 ];
 
-const coreAliases = ["new", "compact", "agent-mode", "plan-mode", "goal-mode", "fast", "ultrafast"];
+const coreAliases = ["new", "compact", "agent-mode", "ptc-mode", "plan-mode", "goal-mode", "fast", "ultrafast"];
 
 const removedIds = [
   "builtin.session.delete",

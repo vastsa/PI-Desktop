@@ -54,7 +54,7 @@ type UseComposerModelMenuOptions = {
   controlsBlocked: boolean;
   configureActiveSession: (configuration: {
     mode: Mode; providerId?: string; modelId?: string; thinkingLevel: SessionThinkingLevel;
-  }) => Promise<void>;
+  }, targetSessionId?: string | null) => Promise<void>;
 };
 
 export function useComposerModelMenu({
@@ -89,6 +89,7 @@ export function useComposerModelMenu({
   const modelListRef = useRef<HTMLDivElement>(null);
   const thinkingConfigRef = useRef({
     mode,
+    activeSessionId,
     providerId: provider?.id,
     modelId,
     configureActiveSession,
@@ -96,6 +97,7 @@ export function useComposerModelMenu({
   });
   thinkingConfigRef.current = {
     mode,
+    activeSessionId,
     providerId: provider?.id,
     modelId,
     configureActiveSession,
@@ -113,7 +115,7 @@ export function useComposerModelMenu({
           providerId: current.providerId,
           modelId: current.modelId,
           thinkingLevel: level,
-        });
+        }, current.activeSessionId);
       },
       onError: (error) => {
         const current = thinkingConfigRef.current;
@@ -284,6 +286,7 @@ export function useComposerModelMenu({
   }, [modelHighlight, open]);
 
   const selectModel = async (candidate: ProviderPublic, nextModelId: string) => {
+    const clickedSessionId = activeSessionId;
     thinkingQueueRef.current?.invalidate();
     await thinkingQueueRef.current?.idle();
     // A pure image-generation endpoint cannot be selected for chat; a
@@ -329,7 +332,7 @@ export function useComposerModelMenu({
         providerId: candidate.id,
         modelId: nextModelId,
         thinkingLevel: nextThinkingLevel,
-      });
+      }, clickedSessionId);
       setQuery("");
       setModelHighlight(-1);
     } catch (error) {

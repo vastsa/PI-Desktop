@@ -4,6 +4,10 @@
 - Date: 2026-11-29
 - Related: [LAN WebUI](../spec/01-product/03-lan-webui-mvp.md), [LAN pairing](lan-webui-code-pairing.md), [Turn permission ceiling](turn-permission-ceiling.md)
 
+> The [Desktop permission parity decision](lan-webui-permission-parity.md)
+> updates the default device preference and LAN ceiling described here. The
+> same device and turn binding governs each approval.
+
 ## Context
 
 A person who started a task in the paired WebUI had to return to the computer

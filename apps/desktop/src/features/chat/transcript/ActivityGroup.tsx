@@ -1,4 +1,6 @@
 import { SubagentStopButton } from "./SubagentStopButton";
+import { FoldedScriptEffects } from "./ScriptActivityRow";
+import { sameScriptCalls } from "../../../lib/script-activity";
 import { activityGroupStartsOpen } from "../../../lib/activity-group-folding";
 import { activityTimingInputs, cachedVisibleActivityItems } from "../../../lib/transcript-activity-summary";
 import { reuseReferences } from "../../../lib/transcript-summary";
@@ -54,10 +56,8 @@ import { TranscriptSearchContext } from "../../../lib/transcript-search-context"
 import { useAppStore } from "../../../stores/app-store";
 import { resolveShowThinking } from "../../../lib/thinking-visibility";
 import {
-  resolveAutoCollapseSettledGroups,
   resolveAutoCollapseThinking,
 } from "../../../lib/transcript-folding";
-import { resolveTranscriptDisplayMode } from "../../../lib/transcript-display-mode";
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -159,7 +159,7 @@ export function activityItemsEqual(
     return false;
   }
   if (previous.kind === "tool" && next.kind === "tool") {
-    return subagentRunsEqual(previous.delegate, next.delegate);
+    return sameScriptCalls(previous.nested, next.nested) && subagentRunsEqual(previous.delegate, next.delegate);
   }
   if (previous.kind === "hostedSearch" && next.kind === "hostedSearch") {
     return previous.round === next.round;
@@ -210,8 +210,6 @@ export const ActivityGroup = memo(function ActivityGroup({
 }: ActivityGroupProps) {
   const showThinking = useAppStore((state) => resolveShowThinking(state.settings));
   const hideThinking = !showThinking;
-  const displayMode = useAppStore((state) => resolveTranscriptDisplayMode(state.settings));
-  const collapseSettledGroups = useAppStore((state) => resolveAutoCollapseSettledGroups(state.settings));
   const collapseThinking = useAppStore((state) => resolveAutoCollapseThinking(state.settings));
   const { t } = useTranslation();
   const detailsId = useId();
@@ -255,22 +253,14 @@ export const ActivityGroup = memo(function ActivityGroup({
     isDelegationActivityItem(item) && subagentOutcome(item.message, delegationStatuses) === "running");
   const live = isActive || topologyLive || cardsLive;
   const searchTarget = useContext(TranscriptSearchContext);
-  const revealRequest = useMemo(() => searchTarget && items.some((item) => item.message.id === searchTarget.messageId)
+  const revealRequest = useMemo(() => searchTarget && items.some((item) => item.message.id === searchTarget.messageId
+    || (item.kind === "tool" && item.nested?.some(row => row.id === searchTarget.messageId)))
     ? searchTarget.requestId : undefined, [items, searchTarget]);
   const visibleItems = useMemo(() => cachedVisibleActivityItems(items, hideThinking, isActive), [items, hideThinking, isActive]);
   const first = items[0];
   // Groups frame their rows; each tool or search payload keeps its own
   // disclosure, so leaving a group open never reveals tool details.
-  //
-  // Live work stays visible; everything settled follows the reader's
-  // `autoCollapseSettledGroups` preference. A group no longer inherits "open"
-  // from the reasoning it contains - the group and its Thinking rows answer to
-  // their own switch, and the group's header states what it holds, so folding it
-  // hides no detail the reader needs to expand the group to discover.
-  const automaticallyOpen = activityGroupStartsOpen({
-    groupActive: live || runningOperation,
-    collapseSettled: collapseSettledGroups,
-  });
+  const automaticallyOpen = activityGroupStartsOpen({ live, runningOperation });
   const disclosure = useAutomaticDisclosure(
     automaticallyOpen,
     revealRequest,
@@ -355,10 +345,6 @@ export const ActivityGroup = memo(function ActivityGroup({
     onUserInteraction={claimDisclosure}
   />;
 
-  // Flat mode has one outer process disclosure and no nested group at all.
-  // The rows themselves still keep their own tool/thinking disclosures.
-  if (displayMode === "flat") return <>{renderedItems}</>;
-
   if (!hasSubagentTopology) {
     return (
       <ProcessActivityGroup items={visibleItems} active={isActive} disclosure={disclosure}>
@@ -410,6 +396,7 @@ export const ActivityGroup = memo(function ActivityGroup({
             {t("chat.processingSteps", { count: items.length })}
           </span>
         ) : null}
+        {!open && <FoldedScriptEffects items={items} />}
         <span className="tool-activity-caret" aria-hidden>
           <IconChevronRight size={12} />
         </span>

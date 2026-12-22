@@ -344,6 +344,11 @@ browser milestones are scheduled.
   `CURSOR_EXPIRED` and a snapshot with a new epoch; a durable gap never causes
   the client to guess or apply out-of-order state; and the SSE path behaves
   identically.
+- **Oversized payload regression**: After `pnpm --filter '@pi-desktop/racp...' build`,
+  run `node --expose-gc scripts/e2e-racp-replay-preview.mjs`. With the client
+  disconnected, the in-memory RACP harness records eight 2 MiB tool results.
+  Check that the retained heap stays below 4 MiB after GC and that a new
+  client replays all eight bounded previews in sequence from the saved cursor.
 - **Specs linked**: `03-runtime/19-remote-agent-control-protocol.md` §§5.3,
   5.4, 7.2, and 8, `02-architecture/05-remote-agent-control.md` §8
 - **Acceptance**: Recovery, Quality
@@ -483,11 +488,16 @@ browser milestones are scheduled.
 - **Steps**: Open Settings → Remote Hosts and click **New project** on the
   intended host. Confirm the shared Create project dialog has Remote selected
   and that host preselected. Browse through a separate folder dialog,
-  cancel/reopen, navigate parent/child and confirm a directory. Enter a custom
+  cancel/reopen and navigate parent/child. At the Host browse root check that
+  Parent is disabled. Enter its parent in both the picker and the project form,
+  then retry with an allowed directory. Enter a custom
   name, create, rename and reopen the project. Start a normal local chat, choose
   a local model and send a request that invokes Read and Bash remotely. Approve
   locally, cancel a command, disconnect/reconnect and retry explicitly.
-- **Expected**: Focus and drafts survive picker cancellation. Late host responses
+- **Expected**: Both out-of-root attempts show a localized access error, not a
+  connection failure or raw diagnostic. Neither creates a project. Retrying
+  within the root succeeds without reconnecting. Focus and drafts survive
+  picker cancellation. Late host responses
   cannot replace the current host selection. Project metadata and sessions are
   local and stable after reload, including name/memory/instructions and ordinary
   sidebar/archive operations. Model requests and provider secrets never appear
@@ -508,6 +518,38 @@ browser milestones are scheduled.
   and the fixture's user approval action are controlled test boundaries.
 - **Status**: Candidate implementation; real SSH release validation remains the
   separately provisioned E2E-231 scenario.
+
+## Remote project Skills (E2E-231 companion)
+
+1. Pair a matching Host, choose a directory for a Desktop-owned project and
+   create a session. Place a single-file and a directory Skill under the remote
+   `.agents/skills`, plus a different local global document with the same ID.
+2. Verify Settings shows the remote directory and read-only rows, and `/`
+   offers each active entry once. Select and send a Skill; also invoke it from
+   an ordinary model turn. Verify metadata alone is advertised, both loads
+   return the remote body, and references point to its remote location.
+3. Switch to another host with the same path and IDs. Delay the first reply;
+   neither the menu nor the active turn may receive the other host's document.
+4. Disconnect, retry, reconnect, then remove the document. Confirm no stale
+   local fallback or lost project activation. Check empty and inaccessible
+   directories separately and verify the upgrade hint against an older Host;
+   its sessions still offer and load local global Skills. An oversized document
+   is skipped while the project's other Skills stay listed.
+5. Repeat with an escaping symlink and a non-owner device; neither may read
+   the target. Replace the selected root with a link to another browsable
+   project with the same Skill ID; both list and read must refuse the redirect.
+   Recheck ordinary local project and global Skills. A failed
+   `Skill` load on a legacy remote session, whose stored project path is the
+   remote directory, lists only the locally activated global Skill IDs and
+   never a same-named local project's documents.
+6. While a turn runs, add a same-ID remote Skill that shadows a global one and
+   steer with it: the steer is refused and the turn keeps loading the global
+   body. Send a second prompt while the catalog read fails: it is refused as
+   busy and the running turn still loads its remote Skill.
+
+`test:e2e:remote-host`, `test:e2e:remote-mvp` and `test:e2e:remote-mvp-ui`
+exercise isolated parts of this path. Real SSH transport and installation
+require a separately authorized target; loopback is not that acceptance.
 
 ## E2E-231: The desktop drives a remote Host over an SSH tunnel
 
@@ -547,9 +589,10 @@ browser milestones are scheduled.
   Opening a listed remote session keeps it inside its host project group,
   because the attach snapshot reports the same `projectId` as the session list;
   that group's disclosure collapses and restores its rows exactly like a local
-  project group. Host groups appear below the local ones under their own
-  `Remote` heading, hide it when the host has no group left, and keep their
-  order when a conversation in another host project is opened.
+  project group, and its header sits on the same title rail as a local one.
+  Host groups appear below the local ones under their own `Remote` heading, hide
+  it when the host has no group left, and keep their order when a conversation
+  in another host project is opened.
   The local session is untouched throughout.
 - **Specs linked**: `02-architecture/05-remote-agent-control.md` §§5.2 and
   6.3, `03-runtime/19-remote-agent-control-protocol.md` §§6.2, 9.4, and
@@ -625,7 +668,10 @@ browser milestones are scheduled.
   reconnect. 7) Bootstrap the key-only machine with a password supplied.
   8) Inspect the desktop's process arguments and `remote-hosts.json` while a
   password-authenticated host is connected. 9) Attempt to submit a password
-  containing a newline through the IPC channel directly.
+  containing a newline through the IPC channel directly. 10) On a Windows
+  client with forced askpass support, repeat the password steps and check that
+  the native helper does not open a database or write a password file. Try a
+  wrong pipe capability, a confirmation prompt and a request after disposal.
 - **Expected**: Key mode lets the user choose a local identity file; its path
   is read-only in the form and is passed to the existing `ssh -i` flow. The app
   never reads or uploads the key contents. Cancel preserves the prior choice, the
@@ -644,7 +690,8 @@ browser milestones are scheduled.
   `ssh` argument contains the password, no askpass file or directory remains
   after the connect completes, and the on-disk record stores the password only
   as keychain ciphertext — never in cleartext. A password containing a newline
-  is refused with `INVALID_ARGUMENT` before any remote command runs.
+  is refused with `INVALID_ARGUMENT` before any remote command runs. An invalid
+  capability, confirmation or expired pipe returns no password.
 - **Specs linked**: `05-security/02-remote-control-security.md` §§3.4 and 13
   (gate 21), `02-architecture/05-remote-agent-control.md` §5.2,
   `06-delivery/07-remote-control-rollout.md` §2
@@ -654,6 +701,8 @@ browser milestones are scheduled.
   required. The chooser control is covered by
   `apps/desktop/test/settings-remote-hosts.test.mjs`; the SSH credential seam is
   covered offline by `apps/desktop/test/remote-host-ssh-password.test.mjs`.
+  `apps/desktop/test/remote-host-windows-askpass.test.mjs` exercises the pipe
+  and, on Windows CI, the native helper with OpenSSH `ssh-keygen` offline.
 
 ## E2E-REMOTE-HOST-settings-compact-inventory
 
@@ -824,10 +873,14 @@ fixtures; do not use a user's running instance.
   configured model on the phone, and send. Fail the first start of a draft
   with a file, then retry. Retry during a running or queued turn and
   after a competing Desktop model change.
+  Open a PTC session on the phone. Repeat a model choice and a pending
+  approval from a stale browser after Desktop changes the mode to PTC.
   From idle, send two different prompts simultaneously from Desktop and the
   phone, first without queuing and then with explicit queue admission.
 - **Expected:** The initial double-tap/send yields one session and one user
   message. Work runs in B, not A; the other client continues the same ID/history.
+  When the phone's turn ends, Desktop's open B shows the phone prompt; a turn
+  started on Desktop ends without reloading Desktop's open conversation.
   Concurrent sends never start two active turns in a session. A losing send is
   queued only by request; otherwise its client sees busy and keeps the draft.
   Canceled work never runs and stop preserves partial output. Paging older
@@ -839,6 +892,9 @@ fixtures; do not use a user's running instance.
   The selected model is used for the next turn and is visible on Desktop
   without changing its active conversation or default model. Draft text
   survives the switch. Running work and a newer model choice are not overwritten.
+  PTC history stays readable with a Desktop-only notice and no composer or
+  model picker. Send, model change and stale approval are rejected; the mode
+  remains PTC. See `lan-webui-tool-approvals.test.mjs` and the phone journey.
   A sent message shows immediately and is replaced, not duplicated, by the
   Host record; a failed send returns its text to the draft. Recent rows name
   their project, and running sessions stay listed. No conversation exists until
@@ -855,27 +911,31 @@ fixtures; do not use a user's running instance.
 - **Preconditions:** Desktop and two paired browsers can view an ordinary local
   Agent session. Use a deterministic fixture that prompts for Bash or Write;
   keep a Plan/Goal session for the Desktop-only case.
-- **Steps:** From the first browser, send a prompt and observe the pending tool
-  request. Enable its **Tool approvals** switch on Desktop, reload or reconnect,
-  allow one request and deny the next with a follow-up draft present. Race a
-  Desktop answer; retry the same request, reuse the key with a different decision,
-  try from a second browser, and disable the grant while a decision is in flight.
-  Repeat with a queued phone turn, a delegate and a turn that ends before the
-  response. Start a turn on Desktop and view a Plan/Goal from the browser.
-  Repeat with the session stored as `auto` (and `inherit` with an `auto`
-  default), then send the next turn from Desktop.
+- **Steps:** Pair the first browser, send a prompt under Ask, allow one request
+  and deny the next with a follow-up draft present. Race a Desktop answer,
+  retry the same request, reuse the key with a different decision, try from a
+  second browser, and disable the device's approvals during a decision. Check
+  the saved preference with a Desktop restart. Start a Desktop turn and view a
+  Plan/Goal from the browser. Repeat the phone send under Accept Edits, Auto,
+  and Inherit with Auto as the Desktop default. Check queued delivery after a
+  mode change, delegated work, and a decision after its originating turn ends.
   Where ordinary browser input is supported, answer a typed choice question
   and race a second answer from Desktop; only the first valid answer wins.
-- **Expected:** Pairing alone shows the Desktop fallback. The opted-in device
-  sees only the supported tool action, no raw arguments, and only for one of
-  its own live requests. Allow runs the fixture once, deny does not run it,
-  and the first valid decision wins; drafts and Desktop navigation do not change.
-  Revoked, cross-device, mismatched, and already-settled requests cannot run.
-  Neither Plan/Goal nor a Desktop-originated request is web-approvable. The
-  browser cannot request a remembered grant or increase the stored permission
-  mode. Phone turns retain the `ask` ceiling even when queued or delegated;
-  the next Desktop turn uses the unchanged stored mode. A Host that cannot
-  record the ceiling refuses the send and keeps the draft.
+- **Expected:** Pairing enables one-time decisions for supported requests in
+  the device's own live turns. The card shows the operation label. Allow runs
+  the fixture once, and Deny prevents it from running. The first valid
+  decision wins. Drafts and Desktop navigation stay intact. Revoked,
+  cross-device, mismatched, and settled requests cannot run. Plan/Goal,
+  Desktop-originated requests, and requests from a device with approvals off
+  stay on Desktop. The browser has no operation for remembered grants or
+  changing the permission mode. Accept Edits allows in-workspace writes and
+  prompts for Bash. Explicit or inherited Auto lets both run. Queued work
+  follows the live Desktop policy within its recorded ceiling. A Host that
+  cannot record the ceiling refuses the send and keeps the draft.
+- **Automation:** The phone-sized browser E2E pairs and decides requests through
+  the HTTP listener. LAN integration tests cover scope, opt-out, and the
+  queued send through the Desktop bridge. Host-core's turn permission RPC
+  tests cover the live mode matrix and continuation guard.
 - **Specs:** [LAN WebUI §4 and §6](../../01-product/03-lan-webui-mvp.md#4-conversation-w04).
 - **Acceptance:** C, E; W04, W06.
 

@@ -77,6 +77,20 @@ async fn backup_does_not_apply_remote_settings_and_restore_is_local_only() -> Re
         list_history(device_b.clone()).await?[0]["revisionId"],
         first_backup
     );
+    {
+        let state = device_b.lock().await;
+        let config = load_config(&state)?.unwrap();
+        let key = local_vault_key(&state, &config)?.unwrap();
+        let mut previous = baseline::load(&state, &key)?.unwrap();
+        let mut retired = previous.shared.entities[0].clone();
+        retired.domain = domains::DOMAIN_SKILLS.into();
+        retired.entity_id = "skill:before-upgrade".into();
+        retired.payload = json!({"projectLogicalId":"project-root:old-slot"});
+        retired.resource_ids = vec!["old-package".into()];
+        domains::refresh_digest(&mut retired);
+        previous.shared.entities.push(retired);
+        baseline::store(&state, &key, &previous.shared, &previous.observed)?;
+    }
     device_b
         .lock()
         .await
@@ -84,6 +98,13 @@ async fn backup_does_not_apply_remote_settings_and_restore_is_local_only() -> Re
         .set_setting("app", &json!({"theme":"system"}))?;
     let second_backup = sync_now(device_b.clone(), tx.clone()).await?["lastRevisionId"].clone();
     assert_ne!(first_backup, second_backup);
+    {
+        let state = device_b.lock().await;
+        let config = load_config(&state)?.unwrap();
+        let key = local_vault_key(&state, &config)?.unwrap();
+        let saved = load_base(&state, &key)?.unwrap();
+        assert!(!saved.entities.iter().any(PortableEntity::retired_root_key));
+    }
     restore(
         device_b.clone(),
         json!({"revisionId": first_backup}),
@@ -172,6 +193,7 @@ async fn application_show_thinking_roundtrips_and_keeps_local_only_settings() ->
             "showThinking": true,
             "thinkingDisplayMode": "detailed",
             "transcriptDisplayMode": "flat",
+            "autoCollapseSettledGroups": false,
             "keepCommandsExpanded": true,
             "defaultPermissionMode": "accept-edits",
         }),
@@ -182,7 +204,8 @@ async fn application_show_thinking_roundtrips_and_keeps_local_only_settings() ->
     let settings = app_settings(&state)?;
     assert_eq!(settings["showThinking"], true);
     assert_eq!(settings["thinkingDisplayMode"], "detailed");
-    assert_eq!(settings["transcriptDisplayMode"], "flat");
+    assert_eq!(settings["transcriptDisplayMode"], "fully-folded");
+    assert!(settings.get("autoCollapseSettledGroups").is_none());
     assert_eq!(settings["keepCommandsExpanded"], true);
     assert_eq!(settings["defaultPermissionMode"], "ask");
     Ok(())
@@ -294,6 +317,100 @@ async fn credentials_opt_out_survives_approval_and_remote_deletion_converges() -
     }
     let state = device_b.lock().await;
     assert!(providers::get_provider(&state.db, &state.secrets, &provider_id)?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn promotion_keeps_two_devices_bound_to_the_same_folders() -> Result<()> {
+    if run_in_isolated_process(
+        "config_sync::engine::s3_tests::promotion_keeps_two_devices_bound_to_the_same_folders",
+    )? {
+        return Ok(());
+    }
+    let fixture = fixture(false).await;
+    let source = tempfile::tempdir()?;
+    let target = tempfile::tempdir()?;
+    let sender = configure_test_device(source.path(), &fixture.endpoint).await?;
+    let receiver = configure_test_device(target.path(), &fixture.endpoint).await?;
+    for (device, directory) in [(&sender, &source), (&receiver, &target)] {
+        let state = device.lock().await;
+        let mut config = load_config(&state)?.unwrap();
+        config.categories = BTreeMap::from([(domains::DOMAIN_INSTRUCTIONS.into(), true)]);
+        save_config(&state, &config)?;
+        let mut paths = Vec::new();
+        for name in ["first", "second"] {
+            let path = directory.path().join(name);
+            fs::create_dir(&path)?;
+            paths.push(path.to_string_lossy().into_owned());
+        }
+        state.db.create_project_group("Pair", &paths)?;
+    }
+    let file = |root: &Path, name: &str| root.join(name).join("AGENTS.md");
+    for name in ["first", "second"] {
+        fs::write(file(source.path(), name), "same")?;
+    }
+    let (tx, _rx) = mpsc::unbounded_channel();
+    sync_now(sender.clone(), tx.clone()).await?;
+    let received = sync_now(receiver.clone(), tx.clone()).await?;
+    let approvals = received["pendingApprovals"].as_array().unwrap();
+    assert_eq!(approvals.len(), 2);
+    assert_ne!(approvals[0]["mappingKey"], approvals[1]["mappingKey"]);
+    assert!(map_project(receiver.clone(), json!({
+        "logicalId": approvals[0]["mappingKey"], "paths": [target.path().join("first"),target.path().join("second")]
+    })).await.is_err());
+    for item in approvals {
+        let name = item["label"].as_str().unwrap();
+        assert!(matches!(name, "first" | "second"));
+        map_project(
+            receiver.clone(),
+            json!({
+                "logicalId": item["mappingKey"], "paths": [target.path().join(name)]
+            }),
+        )
+        .await?;
+    }
+    approve_all(&receiver, &tx).await?;
+    let paths =
+        ["first", "second"].map(|name| source.path().join(name).to_string_lossy().into_owned());
+    {
+        let state = sender.lock().await;
+        let group = state.db.list_project_groups()?.remove(0);
+        let extra = source.path().join("extra");
+        fs::create_dir(&extra)?;
+        let extended = [
+            paths[0].clone(),
+            extra.to_string_lossy().into_owned(),
+            paths[1].clone(),
+        ];
+        state
+            .db
+            .update_project_group(&group.id, "Pair", &extended, None)?;
+    }
+    sync_now(sender.clone(), tx.clone()).await?;
+    let unchanged = sync_now(receiver.clone(), tx.clone()).await?;
+    assert!(pending_approvals(&unchanged).is_empty());
+    {
+        let state = sender.lock().await;
+        let group = state.db.project_group_for_path(&paths[0])?.unwrap();
+        state
+            .db
+            .update_project_group(&group.id, "Pair", &paths, Some(&paths[1]))?;
+    }
+    fs::write(file(source.path(), "second"), "updated")?;
+    sync_now(sender.clone(), tx.clone()).await?;
+    sync_now(receiver.clone(), tx.clone()).await?;
+    approve_all(&receiver, &tx).await?;
+    assert_eq!(fs::read_to_string(file(target.path(), "first"))?, "same");
+    assert_eq!(
+        fs::read_to_string(file(target.path(), "second"))?,
+        "updated"
+    );
+    fs::remove_file(file(source.path(), "second"))?;
+    sync_now(sender, tx.clone()).await?;
+    sync_now(receiver.clone(), tx.clone()).await?;
+    approve_all(&receiver, &tx).await?;
+    assert_eq!(fs::read_to_string(file(target.path(), "first"))?, "same");
+    assert!(!file(target.path(), "second").exists());
     Ok(())
 }
 

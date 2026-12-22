@@ -1,4 +1,6 @@
-import { IPC, type AgentEventEnvelope, type ComputerGrantView, type UiMessage } from "@pi-desktop/shared";
+import type { SessionSkillScopes } from "./session-skill-scopes";
+import { userSkillsForSkillFailure } from "./skill-failure-catalog";
+import { IPC, type AgentEventEnvelope, type ComputerGrantView, type RemoteWorkspace, type UiMessage } from "@pi-desktop/shared";
 import {
   findSubagentProviderSource,
   modelConfigWithBinding,
@@ -36,6 +38,7 @@ import { currentSystemProxyRelayUrl } from "../network-proxy";
 export type SidecarRuntimeDependencies = {
   runtimeState: RuntimeState;
   observeBackgroundResult?: (event: AgentEventEnvelope) => void;
+  onSubagentDeliveriesReady?: (sessionId: string) => void;
   steeringReplies: Set<string>;
   logger: Logger;
   sendToRenderer: (channel: string, payload: unknown) => void;
@@ -64,11 +67,13 @@ export type SidecarRuntimeDependencies = {
   browserHost: BrowserHost;
   plugins: PluginRuntime;
   sessionProjects: Map<string, string | null>;
+  skillScopes: Pick<SessionSkillScopes, "get" | "revokeAll">;
   loadUserSkillBody: (
     id: string,
     projectPath: string | null,
+    sessionId: string,
   ) => Promise<LoadedSkillDocument | null>;
-  activeUserSkills: (projectPath: string | undefined) => Promise<any[]>;
+  activeUserSkills: (projectPath: string | undefined, remote?: RemoteWorkspace) => Promise<any[]>;
   /**
    * Load a mode-private skill for the `Skill` tool. `null` means "not a mode
    * skill"; a stale selection (mode switched, skill disabled or moved) throws so
@@ -87,6 +92,7 @@ export type SidecarRuntimeDependencies = {
 export function createSidecarRuntime({
   runtimeState,
   observeBackgroundResult,
+  onSubagentDeliveriesReady,
   steeringReplies,
   logger,
   sendToRenderer,
@@ -110,6 +116,7 @@ export function createSidecarRuntime({
   browserHost,
   plugins,
   sessionProjects,
+  skillScopes,
   loadUserSkillBody,
   activeUserSkills,
   loadModeSkillBody,
@@ -218,6 +225,19 @@ export function createSidecarRuntime({
       sendToRenderer(IPC.event.agentMessage, params as AgentEventEnvelope);
       return;
     }
+    if (method === "subagent.statusChanged") {
+      if (runtimeState.sidecar !== s) return;
+      sendToRenderer(IPC.event.subagentsChanged, params);
+      return;
+    }
+    if (method === "subagent.deliveriesReady") {
+      if (runtimeState.sidecar !== s) return;
+      const sid = (params as { sessionId?: unknown } | null)?.sessionId;
+      if (typeof sid === "string" && sid.trim()) {
+        onSubagentDeliveriesReady?.(sid);
+      }
+      return;
+    }
     if (method === "agent.event") {
       if (runtimeState.sidecar !== s) return;
       const envelope = params as AgentEventEnvelope;
@@ -320,6 +340,7 @@ export function createSidecarRuntime({
     const interruptedToolCalls = [...activeToolCalls.values()];
     activeToolCalls.clear();
     runtimeState.sidecar = null;
+    skillScopes.revokeAll();
     steeringReplies.clear();
     if (intentional || isQuitting()) return;
     for (const tool of interruptedToolCalls) {
@@ -689,16 +710,20 @@ export function createSidecarRuntime({
       const skill: LoadedSkillDocument =
         modeSkill ??
         loadBuiltinSkillBody(id) ??
-        (await loadUserSkillBody(id, projectPath)) ??
+        (await loadUserSkillBody(id, projectPath, sessionId)) ??
         plugins.loadSkillBody(id);
       return {
         ok: true,
         content: formatSkillToolContent(skill),
       };
     } catch (error) {
-      const userIds = (await activeUserSkills(projectPath ?? undefined)).map(
-        (skill) => skill.id,
-      );
+      const userIds = (await userSkillsForSkillFailure({
+        sessionId,
+        projectPath,
+        skillScopes,
+        host: runtimeState.host,
+        activeUserSkills,
+      })).map((skill) => skill.id);
       const pluginIds = plugins
         .getSkills()
         .filter((skill) => pluginActiveInProject(skill.pluginId, projectPath))

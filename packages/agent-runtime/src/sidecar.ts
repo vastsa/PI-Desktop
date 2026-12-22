@@ -5,19 +5,23 @@ import { parseMcpServerIds, parseMcpToolNames } from "./mcp-tool-selection.js";
  * Host access is proxied through main (single host-core process).
  */
 import { randomUUID } from "node:crypto";
-import type { ModelAuth } from "@earendil-works/pi-ai";
+import { cleanupSessionResources, type ModelAuth } from "@earendil-works/pi-ai";
 import { ParentHostProxy } from "./parent-host-proxy.js";
 import { visionFromModelConfig } from "./model-capabilities.js";
-import { hydrateAttachmentHistory } from "./attachment-history.js";
+import { restoreSessionHistory } from "./session-history-restore.js";
+import { IDLE_RUNTIME_SWEEP_MS, IdleRuntimes } from "./idle-runtimes.js";
 import { classifyAgentError } from "./agent-errors.js";
 import { readLocalRequestErrorDetails } from "./local-request-errors.js";
 import {
   DesktopAgentRuntime,
+  type DelegationRecord,
   type PluginToolDef,
   type RuntimePrompt,
   type RuntimePromptAttachment,
   type RuntimeProviderConfig,
 } from "./runtime.js";
+import { SubagentScheduler } from "./subagent-scheduler.js";
+import { dispatchSubagentSchedulerRpc } from "./sidecar-subagent-rpc.js";
 import type { PluginSkillDef } from "./plugin-skills-prompt.js";
 import type { FastModeTier, SessionMessageOrigin, TrustedExtensionSpec } from "@pi-desktop/shared";
 import { normalizeFastModeTier } from "@pi-desktop/shared";
@@ -37,6 +41,7 @@ import {
   parseModeTurnNotice,
 } from "./modes/mode-params.js";
 import {
+  acceptsCodemodePreference,
   isCommandShellOption,
   normalizeNetworkProxy,
   OAUTH_AUTH_KIND,
@@ -46,7 +51,6 @@ import type {
   AgentEventEnvelope,
   AskToolResolution,
   SubagentDefinition,
-  ContextCompactionRecord,
   ContextCompactionSettings,
   CommandShellOption,
   ModeTurnContext,
@@ -73,9 +77,27 @@ function nativeProjectPaths(params: { projectPaths?: unknown } | undefined): str
 }
 
 const runtimes: RuntimeMap = new Map();
+const subagentScheduler = new SubagentScheduler<DelegationRecord>({
+  onStatusChanged: (sessionId, subagents) => {
+    notify("subagent.statusChanged", { sessionId, subagents });
+  },
+  onDeliveriesReady: (sessionId) => {
+    notify("subagent.deliveriesReady", { sessionId });
+  },
+});
 let cacheWarmingSessionId: string | undefined;
 let cacheWarmingEnabled = false;
 let cacheWarmingWaitAllowed = false;
+/** Runtimes that hold trusted-extension state and commands, which a rebuild would lose. */
+const extensionRuntimes = new WeakSet<DesktopAgentRuntime>();
+const idleRuntimes = new IdleRuntimes(runtimes, {
+  isPinned: (sessionId, runtime) =>
+    sessionId === cacheWarmingSessionId ||
+    extensionRuntimes.has(runtime) ||
+    subagentScheduler.hasActiveOrPending(sessionId),
+  log: (message) => console.error(message),
+});
+setInterval(() => void idleRuntimes.release(), IDLE_RUNTIME_SWEEP_MS).unref();
 const hostProxy = new ParentHostProxy();
 const testRuntimeIds = new WeakMap<DesktopAgentRuntime, string>();
 function testRuntimeIdentity(sessionId: string) {
@@ -131,9 +153,7 @@ type RuntimeParams = {
   fastModeTier?: FastModeTier;
   /** Opt-in TypeSafe classifier credential resolved by Electron main. */
   jevApiKey?: string;
-  /** Set by main only for Agent sessions with computer use switched on. */
   computerUseEnabled?: boolean;
-  /** Set by main only for Agent sessions with codemode switched on. */
   codemodeEnabled?: boolean;
   provider: RuntimeProviderConfig;
   commandShell: CommandShellOption;
@@ -159,6 +179,7 @@ type RuntimeParams = {
   projectInstructions?: ProjectInstructions;
   projectMemory?: string;
   compactionSettings?: ContextCompactionSettings;
+  contextStrategy?: string;
   attachmentsDir?: string;
   userMessageId?: string;
   sessionMessage?: SessionMessageOrigin;
@@ -256,6 +277,7 @@ async function runtimeFor(
   }
   const config = {
     mode,
+    contextStrategy: params.contextStrategy,
     provider,
     thinkingLevel,
     pluginTools,
@@ -266,7 +288,7 @@ async function runtimeFor(
     subagentModelKeys,
     jevApiKey: params.jevApiKey,
     computerUseEnabled: params.computerUseEnabled === true,
-    codemodeEnabled: params.codemodeEnabled === true,
+    codemodeEnabled: mode === "ptc" ? !modeDefinition?.legacyPtc : acceptsCodemodePreference(mode) && params.codemodeEnabled === true,
     projectInstructions: params.projectInstructions,
     customSystemPrompt: params.customSystemPrompt,
     projectMemory: params.projectMemory,
@@ -283,7 +305,7 @@ async function runtimeFor(
     console.error(
       `[runtime] rebuilding ${sessionId}: runtime config mismatch (${mismatch ?? "unknown"})`,
     );
-    await existing.dispose();
+    await existing.dispose({ keepSubagents: true });
     runtimes.delete(sessionId);
   }
   if (reusable) {
@@ -296,46 +318,21 @@ async function runtimeFor(
     return reusable;
   }
 
-  const detail = await hostProxy.call<{
-    session?: {
-      messages?: UiMessage[];
-      compaction?: ContextCompactionRecord;
-    } | null;
-  }>("session.get", { id: sessionId });
-  if (!detail?.session) {
-    throw Object.assign(new Error("session not found while restoring history"), {
-      errorCode: "SESSION_NOT_FOUND",
-    });
-  }
-  let restoredMessages = detail.session.messages ?? [];
-  if (params.backgroundCompletion) restoredMessages = restoredMessages.filter(message => message.id !== params.backgroundCompletion!.id);
-  // The current prompt is sent separately below. Exclude its persisted row
-  // before attachment hydration so it cannot consume the history byte budget.
-  if (currentPrompt !== undefined && params.userMessageId) {
-    restoredMessages = restoredMessages.filter((message) =>
-      message.role !== "user" || message.id !== params.userMessageId,
-    );
-  }
-  const supportsVision = visionFromModelConfig(params.provider.modelConfig);
-  let history = await hydrateAttachmentHistory(restoredMessages, {
-    scratchDir: params.scratchDir,
-    projectPath: params.remoteWorkspace ? undefined : params.projectPath,
-    attachmentsDir: params.attachmentsDir,
-    supportsVision,
+  const { history, compaction, checkpointAnchorIndex } = await restoreSessionHistory(hostProxy, sessionId, {
+    currentPrompt,
+    userMessageId: params.userMessageId,
+    backgroundCompletionId: params.backgroundCompletion?.id,
+    hostStartedTurn: Boolean(params.backgroundCompletion) || (modeTurn !== undefined && modeTurn.origin !== "user"),
+    attachmentContext: {
+      scratchDir: params.scratchDir,
+      projectPath: params.remoteWorkspace ? undefined : params.projectPath,
+      attachmentsDir: params.attachmentsDir,
+      supportsVision: visionFromModelConfig(params.provider.modelConfig),
+    },
   });
-  const compaction = detail.session.compaction;
-  // Older callers without a stable message id retain the previous content match.
-  // A Host-started mode turn has no user row at all (its content is a fixed
-  // continuation notice), so nothing in the history is its prompt.
-  const hostStartedTurn = Boolean(params.backgroundCompletion) || (modeTurn !== undefined && modeTurn.origin !== "user");
-  if (currentPrompt !== undefined && !params.userMessageId && !hostStartedTurn) {
-    const last = history.at(-1);
-    if (last?.role === "user" && last.content === currentPrompt) {
-      history = history.slice(0, -1);
-    }
-  }
   const runtime = new DesktopAgentRuntime({
     host: hostProxy,
+    subagentScheduler,
     ...(params.pluginModelContextEnabled === true ? {
       readPluginModelContext: (input, signal) => signal?.aborted
         ? Promise.resolve(undefined)
@@ -357,7 +354,10 @@ async function runtimeFor(
     codemodeEnabled: config.codemodeEnabled,
     history,
     compaction,
+    checkpointAnchorIndex,
+    archivedHistory: true,
     compactionSettings: params.compactionSettings,
+    contextStrategy: config.contextStrategy,
     pluginTools,
     pluginSkills,
     trustedExtensions,
@@ -379,9 +379,13 @@ async function runtimeFor(
         ? params.visualizationsDir
         : undefined,
     onEvent: (envelope: AgentEventEnvelope) => notify("agent.event", envelope),
+    onModelBindings: (providerIds, target) => {
+      if (target) notify("agent.modelBindings", { sessionId, providerIds, ...target });
+    },
     onDiagnostic: (diagnostic) => notify("agent.diagnostic", diagnostic),
   });
   runtimes.set(sessionId, runtime);
+  if (trustedExtensions.length > 0 || provider.extensionAgentKey) extensionRuntimes.add(runtime);
   runtime.setCacheWarmingForeground(sessionId === cacheWarmingSessionId);
   runtime.setCacheWarmingEnabled(cacheWarmingEnabled);
   runtime.setCacheWarmingWaitAllowed(cacheWarmingWaitAllowed);
@@ -438,6 +442,8 @@ function classifiedRuntimeError(err: unknown) {
 // permission dialog delivery).
 
 async function handle(method: string, params: any): Promise<unknown> {
+  const schedulerDispatch = await dispatchSubagentSchedulerRpc(method, params ?? {}, subagentScheduler);
+  if (schedulerDispatch.handled) return schedulerDispatch.result;
   switch (method) {
     case "sidecar.configure": {
       // Main owns host-core; sidecar only keeps config metadata.
@@ -489,6 +495,12 @@ async function handle(method: string, params: any): Promise<unknown> {
     case "agent.testRuntimeIdentity": {
       return testRuntimeIdentity(String(params.sessionId ?? ""));
     }
+    case "agent.testReleaseIdleRuntimes": {
+      if (process.env.PI_DESKTOP_PLAN_UI_PROBE !== "1") {
+        throw Object.assign(new Error("test runtime release RPC is unavailable"), { rpcCode: -32601 });
+      }
+      return { released: await idleRuntimes.release(0) };
+    }
     case "agent.setCacheWarmingSession": {
       const sessionId = typeof params?.sessionId === "string" ? params.sessionId : undefined;
       const wantsWait = params?.waitAllowed === true;
@@ -521,6 +533,15 @@ async function handle(method: string, params: any): Promise<unknown> {
       }
       return { ok: true };
     }
+    case "agent.configureModel": {
+      const runtime = runtimes.get(String(params?.sessionId ?? ""));
+      if (!runtime || !params?.provider || typeof params.turnId !== "string") {
+        throw new Error("Active Desktop runtime and model binding required");
+      }
+      return runtime.queueModelSelection({ turnId: params.turnId, version: params.version,
+        provider: withVendorAuth(runtime.sessionId, params.provider),
+        thinkingLevel: normalizeThinkingLevel(params.thinkingLevel), fastMode: params.fastMode === true });
+    }
     case "agent.prompt": {
       const sessionId = String(params.sessionId);
       const content = String(params.content ?? "");
@@ -541,7 +562,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       // Trusted run context from Electron main; a malformed one rejects the
       // prompt before any runtime is touched (ADR mode-definitions).
       const modeTurn = parseModePromptTurn(params.modeTurn, parseModeLaunchParams(params));
-      const runtime = await runtimeFor(params, content, modeTurn);
+      const runtime = await idleRuntimes.during(sessionId, () => runtimeFor(params, content, modeTurn));
       const userMessageId =
         typeof params.userMessageId === "string" && params.userMessageId
           ? params.userMessageId
@@ -559,7 +580,7 @@ async function handle(method: string, params: any): Promise<unknown> {
         ...(params.sessionMessage ? { sessionMessage: params.sessionMessage as SessionMessageOrigin } : {}),
         ...(modeTurn ? { modeTurn } : {}),
       };
-      void runtime.prompt(prompt, userMessageId, turnId).catch((err) => {
+      void idleRuntimes.during(sessionId, () => runtime.prompt(prompt, userMessageId, turnId)).catch((err) => {
         // Rejected-prompt path (pre-flight/transport failures). Streamed
         // provider errors surface via stopReason "error" and are classified
         // and emitted by the runtime itself.
@@ -591,7 +612,15 @@ async function handle(method: string, params: any): Promise<unknown> {
       };
       if (prompt.attachments?.some(attachment => attachment.lineRange !== undefined)) {
         runtime.steeringContext(expectedTurnId);
-        return runtime.steer(await runtime.resolveFileLineReferences(prompt), expectedTurnId, params.message);
+        let resolved: RuntimePrompt;
+        try {
+          resolved = await runtime.resolveFileLineReferences(prompt);
+        } catch {
+          // Prefetch runs before any steering state is queued. Report a
+          // refusal so the Host leaves the row for its turn boundary.
+          return { accepted: false, turnId: expectedTurnId };
+        }
+        return runtime.steer(resolved, expectedTurnId, params.message);
       }
       return runtime.steer(
         prompt,
@@ -608,15 +637,15 @@ async function handle(method: string, params: any): Promise<unknown> {
           errorCode: "PLAN_EXECUTION_NOT_FOUND",
         });
       }
-      const runtime = await runtimeFor({
+      const runtime = await idleRuntimes.during(sessionId, () => runtimeFor({
         ...params,
         sessionId,
         mode: "agent",
         // Approved plans always execute as the builtin Agent.
         modeDefinition: undefined,
         turnId,
-      });
-      void runtime.executeApprovedPlan(execution, turnId).catch((err) => {
+      }));
+      void idleRuntimes.during(sessionId, () => runtime.executeApprovedPlan(execution, turnId)).catch((err) => {
         notify("agent.event", {
           sessionId,
           turnId,
@@ -630,33 +659,31 @@ async function handle(method: string, params: any): Promise<unknown> {
       return { accepted: true, turnId };
     }
     case "agent.compact": {
-      const runtime = await runtimeFor(params);
-      await runtime.compactManually();
+      await idleRuntimes.during(String(params.sessionId), async () => (await runtimeFor(params)).compactManually());
       return { accepted: true };
     }
     case "agent.abort": {
       const sessionId = String(params.sessionId);
       const turnId = typeof params.turnId === "string" ? params.turnId : undefined;
+      const scope = params.scope === "all" ? "all" : "turn";
       if (sessionId.startsWith(NATIVE_PI_SESSION_PREFIX)) {
         return (await getNativePiService()).abort(sessionId, turnId);
       }
       const runtime = runtimes.get(sessionId);
+      if (scope === "all") {
+        await hostProxy.call("plans.abort", { sessionId, ...(turnId ? { turnId } : {}) }).catch(() => undefined);
+        if (runtime && runtimes.get(sessionId) === runtime) {
+          await runtime.abort();
+        }
+        await subagentScheduler.stop(sessionId, undefined, { suppressDelivery: true });
+        return { ok: true };
+      }
       if (!matchesExpectedTurnId(runtime?.getStatus().currentTurnId, turnId)) return { ok: false, aborted: false };
       await hostProxy.call("plans.abort", { sessionId, ...(turnId ? { turnId } : {}) }).catch(() => undefined);
       if (runtime && runtimes.get(sessionId) === runtime && matchesExpectedTurnId(runtime.getStatus().currentTurnId, turnId)) {
         await runtime.abort();
       }
       return { ok: true };
-    }
-    case "agent.stopSubagents": {
-      const runtime = runtimes.get(String(params.sessionId));
-      if (!runtime) throw new Error("No active runtime for this session");
-      const ids = params.delegationIds;
-      if (ids !== undefined && (!Array.isArray(ids) || ids.length === 0 || ids.length > 100 || ids.some(id => typeof id !== "string" || !id.trim()))) {
-        throw new Error("Invalid delegation IDs");
-      }
-      const result = await runtime.stopSubagents(ids as string[] | undefined);
-      return { pending: result.details.stopPending?.flatMap(record => typeof record.delegationId === "string" ? [record.delegationId] : []) ?? [] };
     }
     case "agent.stop": {
       const sessionId = String(params.sessionId);
@@ -708,6 +735,7 @@ async function handle(method: string, params: any): Promise<unknown> {
         status: runtime?.getStatus() ?? {
           sessionId,
           isRunning: false,
+          activeSubagentCount: subagentScheduler.activeCount(sessionId),
           pendingToolConfirmations: 0,
         },
       };
@@ -718,11 +746,12 @@ async function handle(method: string, params: any): Promise<unknown> {
         (await getNativePiService()).dispose(sessionId);
         return { ok: true };
       }
+      await subagentScheduler.disposeSession(sessionId);
       const runtime = runtimes.get(sessionId);
       if (runtime) {
         await runtime.dispose();
         runtimes.delete(sessionId);
-      }
+      } else cleanupSessionResources(sessionId); // An idle release kept the provider state.
       return { ok: true };
     }
     default:

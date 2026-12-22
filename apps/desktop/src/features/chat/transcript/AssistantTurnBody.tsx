@@ -14,6 +14,7 @@ import { resolveShowThinking } from "../../../lib/thinking-visibility";
 import { resolveTranscriptDisplayMode } from "../../../lib/transcript-display-mode";
 import { cachedVisibleProcessSteps } from "../../../lib/transcript-activity-summary";
 import { useAppStore } from "../../../stores/app-store";
+import { useLiveSubagentsPassive } from "../subagents/live-subagents-store";
 import { ReviewChangeCard } from "../../../components/ReviewChangeCard";
 import { GeneratedImages } from "./GeneratedImages";
 import { ToolRow } from "./ToolRow";
@@ -66,9 +67,22 @@ export const AssistantTurnBody = memo(function AssistantTurnBody({
   // Delegation status/timing depends on actual tool messages, never on thinking
   // or text and never on a Task's attached child transcript identity.
   const delegationItems = useMemo(() => tools.map((message) => ({ kind: "tool" as const, message })), [tools]);
+  const activeSessionId = useAppStore((state) => state.activeSessionId);
+  const liveSubagents = useLiveSubagentsPassive(activeSessionId);
+  const liveDelegationIds = useMemo(() => {
+    const runningIds = new Set<string>();
+    for (const item of liveSubagents) {
+      if (item.status === "running") runningIds.add(item.delegationId);
+    }
+    return runningIds.size > 0 ? runningIds : undefined;
+  }, [liveSubagents]);
   const rawDelegationStatuses = useMemo(
-    () => collectDelegationStatuses(delegationItems, { turnLive: isActive || delegationsLive === true }),
-    [delegationItems, isActive, delegationsLive],
+    () =>
+      collectDelegationStatuses(delegationItems, {
+        turnLive: isActive || delegationsLive === true,
+        liveDelegationIds,
+      }),
+    [delegationItems, isActive, delegationsLive, liveDelegationIds],
   );
   const rawDelegationTimings = useMemo(
     () => collectDelegationTimings(delegationItems),
@@ -98,20 +112,21 @@ export const AssistantTurnBody = memo(function AssistantTurnBody({
     () => segmentTurnProcess(process, displayMode),
     [process, displayMode],
   );
+  // The live tail is the turn's actual last part. A process chunk opens and
+  // reports live state only while it owns that part, so a superseded thinking
+  // chunk cannot keep a false "Thinking" header once a Bash call or a separate
+  // streamed answer takes over the turn.
+  const activePart = isActive ? entry.parts.at(-1) : undefined;
+  const processActive = activePart !== undefined && activePart === process.at(-1);
   // The one disclosure exists if it reveals anything at all. This uses the same
   // helper the activity rows use: progress text counts, completed thinking is
   // hidden under the preference, and a live reasoning indicator still counts.
   // Content facts come from the per-message cache, so a streaming delta reads
   // only its own message body rather than every earlier one.
   const visibleSteps = useMemo(
-    () => cachedVisibleProcessSteps(process, hideThinking, isActive),
-    [process, hideThinking, isActive],
+    () => cachedVisibleProcessSteps(process, hideThinking, processActive),
+    [process, hideThinking, processActive],
   );
-  // The live tail is the turn's actual last part. A process chunk opens and
-  // reports live state only while it owns that part, so a superseded thinking
-  // chunk cannot keep a false "Thinking" header once a Bash call or a separate
-  // streamed answer takes over the turn.
-  const activePart = isActive ? entry.parts.at(-1) : undefined;
   const generatedImages = useMemo(() => tools
     .filter((message) => message.toolName === "GenerateImages")
     .map((message) => <GeneratedImages key={message.id} message={message} />), [tools]);

@@ -81,13 +81,19 @@ function harness(read = async () => summary, sidecar = null) {
 
 function rendererApi(invoke) {
   let bridge;
+  const rendererHealth = load("../electron/shared/renderer-health.ts", {});
   load("../electron/preload/index.ts", {
+    "./browser-element": load("../electron/preload/browser-element.ts", {
+      "@pi-desktop/shared/protocol": shared,
+      electron: { ipcRenderer: { on: channel => assert.equal(channel, IPC.event.composerBrowserElement) } },
+    }),
+    "../shared/renderer-health": rendererHealth,
     electron: {
       contextBridge: { exposeInMainWorld: (name, value) => {
         assert.equal(name, "piDesktop");
         bridge = value;
       } },
-      ipcRenderer: { invoke },
+      ipcRenderer: { invoke, on(channel) { assert.equal(channel, rendererHealth.RENDERER_HEALTH_PORT); } },
       webUtils: {},
     },
     "@pi-desktop/shared": shared,
@@ -100,12 +106,17 @@ function rendererApi(invoke) {
   });
   const { api } = load("../src/lib/api.ts", {
     "@pi-desktop/shared": shared,
+    "./composer-suggestion-message": load("../src/lib/composer-suggestion-message.ts", {}),
     "./plan-history": load("../src/lib/plan-history.ts", {}),
+    "./plugin-view-api": load("../src/lib/plugin-view-api.ts", { "@pi-desktop/shared": shared }),
     "./remote-ipc-safety": load("../src/lib/remote-ipc-safety.ts", {
       "@pi-desktop/shared": shared,
       i18next: { default: i18n },
     }),
     "./remote-session-safety": load("../src/lib/remote-session-safety.ts", {}),
+    "./session-auto-archive.ts": load("../src/lib/session-auto-archive.ts", {}),
+    "./retired-settings.ts": load("../src/lib/retired-settings.ts", {}),
+    "./transcript-display-mode.ts": load("../src/lib/transcript-display-mode.ts", {}),
   }, {
     window: { piDesktop: bridge },
   });

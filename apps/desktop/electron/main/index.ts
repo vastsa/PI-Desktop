@@ -1,4 +1,4 @@
-import { createBackgroundContinuationCoordinator } from "./runtime/background-continuations";
+import { createAsyncContinuationServices } from "./runtime/subagent-continuations";
 import {
   app,
   BrowserWindow,
@@ -73,13 +73,13 @@ import { createComputerCursorOverlay } from "./computer-use/cursor-overlay";
 import { createEventPersistence } from "./runtime/event-persistence";
 import { createPlanRuntime } from "./runtime/plans";
 import { createModeServices } from "./runtime/mode-services";
+import { GOAL_RESUME_CONTENT, createGoalResumptions } from "./runtime/goal-resumptions";
 import { createRuntimeLifecycle } from "./runtime/lifecycle";
 import {
   createProviderCatalogRuntime,
 } from "./runtime/provider-catalog";
 import { createSessionLaunchRuntime } from "./runtime/session-launch";
-import { currentModeBundle } from "./runtime/mode-subagents";
-import { createModeSkillRuntime, enabledModeSkillsOrNone } from "./runtime/mode-skills";
+import { createModeSkillRuntime } from "./runtime/mode-skills";
 import { createSessionCoordination } from "./runtime/session-coordination";
 import { createScheduledRuntime } from "./runtime/scheduled";
 import { createDesktopServices } from "./services/desktop-services";
@@ -224,6 +224,12 @@ installMainProcessErrorHandlers({
 
 const persistenceOutbox = new PersistenceOutbox(dataDir, (level, message, data) => {
   logger.app("persistence", level, message, { data });
+}, {
+  onSteeringAppendSettled: (sessionId) => {
+    void mainState.agentHostBridge?.retryPendingQueueAttachment(sessionId).catch((error: unknown) => {
+      logger.app("runtime", "warn", "queue reconciliation after transcript append failed", { data: String(error) });
+    });
+  },
 });
 const steeringReplies = new Set<string>();
 const scheduledRuntime = createScheduledRuntime({
@@ -261,6 +267,7 @@ const updater = new AppUpdaterController({
     if (!host?.isAvailable()) throw new Error("host unavailable");
     return host.call<{
       updatePreference?: unknown;
+      updateChannel?: unknown;
       lastNotifiedUpdateVersion?: unknown;
     }>("settings.get");
   },
@@ -393,8 +400,7 @@ const {
 } = providerCatalogRuntime;
 
 const createdSessionLaunchRuntime = createSessionLaunchRuntime({
-  getModeBundle: (mode) => currentModeBundle(modeServices.catalog, mode),
-  getModeSkills: (mode) => enabledModeSkillsOrNone(modeServices.catalog, mode),
+  getModeCatalog: () => modeServices.catalog,
   runtimeState,
   logger,
   userMcp,
@@ -490,7 +496,6 @@ function setCurrentWorkspacePath(path: string | null): void {
 /** Pull the user's MCP server records from host-core into the local runtime. */
 function sendToRenderer(channel: string, payload: unknown) {
   applicationLifecycle?.traySessions.observeEvent(channel, payload);
-  applicationLifecycle?.taskbarUnreadBadge.observeEvent(channel, payload);
   if (channel === IPC.event.pluginChanged) {
     applicationLifecycle?.applyNativeThemeSource({
       theme: applicationAppearanceState.appThemePreference,
@@ -722,15 +727,25 @@ const sessionCollaboration = createSessionCollaborationService({
   log: (message, data) => logger.app("runtime", "warn", message, { data }),
 });
 
-const backgroundContinuations = createBackgroundContinuationCoordinator({
+const onBackgroundWorkDrained = (sessionId: string) => {
+  void planRuntime.reconcileScheduledRun(sessionId);
+  void modeServices.runs.resumeIfDeferred(sessionId);
+};
+const continuationServices = createAsyncContinuationServices({
   getHost,
+  getSidecar,
   start: async (sessionId, origin) => {
     if (!mainState.agentHostBridge) throw new Error("Agent Host unavailable");
     return mainState.agentHostBridge.startBackgroundContinuation(sessionId, origin);
   },
   isQuitting: () => mainState.quitting,
   log: (message, error) => logger.app("session", "warn", message, { data: String(error) }),
+  shouldNotifySession: (sessionId) => sessionCoordination.shouldCreateTaskNotification(sessionId),
+  sendToast: (message) => sendToRenderer(IPC.event.toast, { message }),
+  getLocale: () => mainState.updaterLocale,
+  onSessionDrained: onBackgroundWorkDrained,
 });
+const { circuitBreaker: continuationCircuitBreaker, hasPendingBackgroundWork, backgroundContinuations, subagentContinuations } = continuationServices;
 
 const modeServices = createModeServices({
   getHost,
@@ -739,6 +754,7 @@ const modeServices = createModeServices({
   sendToRenderer,
   logger,
   isQuitting: () => mainState.quitting,
+  hasPendingBackgroundWork,
 });
 
 /**
@@ -777,9 +793,15 @@ const planRuntime = createPlanRuntime({
   resolveAgentRuntimeLaunch,
   isQuitting: () => mainState.quitting,
   onTurnSettled: async (sessionId, turnId) => {
-    try { await sessionCollaboration.settle(sessionId, turnId); } finally { backgroundContinuations.wake(); }
+    try {
+      await sessionCollaboration.settle(sessionId, turnId);
+    } finally {
+      backgroundContinuations.wake();
+      subagentContinuations.wake();
+    }
   },
   onTurnEnded: (sessionId, turnId, end) => modeServices.runs.settleTurn(sessionId, turnId, end),
+  hasPendingBackgroundWork,
 });
 const {
   finishTurn,
@@ -830,6 +852,7 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
 
 const sidecarRuntime = createSidecarRuntime({
   observeBackgroundResult: backgroundContinuations.observe,
+  onSubagentDeliveriesReady: () => subagentContinuations.wake(),
   runtimeState,
   steeringReplies,
   logger,
@@ -854,11 +877,9 @@ const sidecarRuntime = createSidecarRuntime({
   browserHost,
   plugins,
   sessionProjects,
+  skillScopes: createdSessionLaunchRuntime.skillScopes,
   loadUserSkillBody,
   activeUserSkills,
-  // A mode-private id is resolved against the session's current mode; a stale
-  // selection (mode switched, skill disabled or moved) throws instead of
-  // falling back to a same-named global skill (issue #2544 §3).
   loadModeSkillBody: modeSkills.loadForSession,
   // Runtime consumers honor the inline-visualization switch; the Skills page
   // keeps reading the raw host state above.
@@ -994,7 +1015,6 @@ function registerIpc() {
       app.quit();
     },
     traySessions: applicationLifecycle!.traySessions,
-    taskbarUnreadBadge: applicationLifecycle!.taskbarUnreadBadge,
     ipcMain,
     getMainWindow,
     getHost,
@@ -1023,8 +1043,10 @@ function registerIpc() {
     dataDir,
     activeTurns,
     completionNoticeTurns,
+    getTurnFinalization: (id: string, turn: string) => sessionCoordination.turnFinalizations.get(sessionCoordination.planSubmissionTurnKey(id, turn)),
     isTurnDispatchable,
     sessionProjects,
+    skillScopes: createdSessionLaunchRuntime.skillScopes,
     persistenceOutbox,
     logger,
     plugins,
@@ -1074,6 +1096,8 @@ function registerIpc() {
     respondLifecycleDialog,
     executeNativeMenuAction,
     scheduledRunsBySession,
+    continuationCircuitBreaker,
+    onBackgroundWorkDrained,
     isQuitting: () => mainState.quitting,
     isDevelopmentBuild,
     browserHost,
@@ -1086,6 +1110,7 @@ function registerIpc() {
     approvedExecutionIdsBySession,
     claimedExecutionSessions,
     resolveAgentRuntimeLaunch,
+    resolveSessionModel: createdSessionLaunchRuntime.resolveSessionModel,
     finishTurn,
     lockAbortReason,
     finishApprovedExecution,
@@ -1160,6 +1185,22 @@ void app.whenReady().then(() => {
 // The widget is chrome for a call this window owns; it must never outlive the app.
 app.once("will-quit", () => liveVoiceWidget.close());
 
+/**
+ * Due autonomous goals (issue #1995). host-core decides what is due; this only
+ * starts the turn through the same admission a user turn uses, from the
+ * scheduled runner's tick so the app keeps a single timer.
+ */
+const goalResumptions = createGoalResumptions({
+  getHost,
+  startContinuation: async (sessionId) => {
+    const bridge = mainState.agentHostBridge;
+    if (!bridge) throw Object.assign(new Error("Agent Host unavailable"), { errorCode: "AGENT_UNAVAILABLE" });
+    return bridge.startModeContinuation(sessionId, "host", GOAL_RESUME_CONTENT);
+  },
+  report: (error) => logger.app("runtime", "warn", "goal resumption failed", { data: String(error) }),
+  isQuitting: () => mainState.quitting,
+});
+
 registerApplicationStartup({
   hasSingleInstanceLock,
   state: startupState,
@@ -1169,6 +1210,8 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
+  hasPendingTranscriptMessage: (sessionId, messageId) =>
+    persistenceOutbox.hasPendingAppend(sessionId, messageId),
   getHost,
   getMainWindow,
   sendToRenderer,
@@ -1181,6 +1224,7 @@ registerApplicationStartup({
   registerIpc,
   bootBackends,
   planUiProbe,
+  resumeDueGoals: goalResumptions.tick,
   applyApplicationMenuSettings,
   applyDeveloperMode,
   applyMacosWindowTranslucency,
@@ -1223,6 +1267,7 @@ registerShutdownHandlers({
   disposePowerSaveBlockers,
   liveCallService,
   disposeSystemProxyRelay,
+  disposeContinuations: () => continuationServices.dispose(),
 });
 
 registerApplicationActivation({

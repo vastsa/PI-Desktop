@@ -273,7 +273,7 @@ fn layout_recovery_rebuilds_once_and_recomputes_the_window() {
     layout_cache()
         .lock()
         .unwrap()
-        .insert(layout_key(dir.path(), "layout-regression"), stale);
+        .insert(layout_key(dir.path(), "layout-regression"), stale.into());
 
     let (total, actual) = with_layout_recovery(dir.path(), "layout-regression", |layout| {
         let total = layout.message_count();
@@ -404,8 +404,9 @@ fn unavailable_file_identity_disables_disk_cache_but_keeps_reads_available() {
     let layout = refresh_with_identity(
         dir.path(),
         "layout-regression",
-        TranscriptLayout::default(),
+        Arc::default(),
         length,
+        None,
         FileIdentity::Unavailable,
     )
     .unwrap();
@@ -424,6 +425,7 @@ fn unavailable_file_identity_disables_disk_cache_but_keeps_reads_available() {
         "layout-regression",
         layout,
         next_length,
+        None,
         FileIdentity::Unavailable,
     )
     .unwrap();
@@ -468,4 +470,56 @@ fn remove_session_files_cleans_up_layout_cache_and_tmp() {
     assert!(!layout.exists());
     assert!(!layout_tmp.exists());
     assert!(!legacy_tmp.exists());
+}
+
+#[test]
+fn physical_snapshot_retains_the_original_tail_on_append_and_rejects_same_length_edits() {
+    let dir = tempdir().unwrap();
+    let id = "layout-regression";
+    let rows: Vec<_> = (0..64)
+        .map(|i| message(&format!("m{i:02}"), "old"))
+        .collect();
+    write_transcript(dir.path(), id, CREATED_AT, &rows).unwrap();
+    let first = session_layout(dir.path(), id).unwrap();
+    let (revision, end) = first.window_revision(None).unwrap();
+    let tail = super::super::read_transcript_snapshot_window(
+        dir.path(),
+        id,
+        &first,
+        32,
+        Some(32),
+        Some(end),
+    )
+    .unwrap();
+    assert_eq!(tail.messages[0].id, "m32");
+    assert_eq!(tail.messages.last().unwrap().id, "m63");
+    append_message(dir.path(), id, CREATED_AT, &message("m64", "new")).unwrap();
+    let grown = session_layout(dir.path(), id).unwrap();
+    assert_eq!(grown.message_count(), 65);
+    assert_eq!(
+        grown.window_revision(Some(&revision)).unwrap(),
+        (revision.clone(), end)
+    );
+    let frozen_tail = super::super::read_transcript_snapshot_window(
+        dir.path(),
+        id,
+        &grown,
+        32,
+        Some(32),
+        Some(end),
+    )
+    .unwrap();
+    assert_eq!(frozen_tail.messages.last().unwrap().id, "m63");
+    let mut replacement = rows;
+    replacement.push(message("m64", "new"));
+    replacement[0] = message("m00", "new");
+    write_transcript(dir.path(), id, CREATED_AT, &replacement).unwrap();
+    let rewritten = session_layout(dir.path(), id).unwrap();
+    assert_eq!(rewritten.file_len, grown.file_len);
+    assert_eq!(rewritten.message_count(), grown.message_count());
+    assert!(rewritten
+        .window_revision(Some(&revision))
+        .unwrap_err()
+        .to_string()
+        .contains("transcript changed"));
 }

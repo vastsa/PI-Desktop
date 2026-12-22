@@ -31,7 +31,7 @@ function fixture({ active, includeRoot, evictCache = false, hostCall }) {
     activeSessionId: active ? sessionId : "other-session",
     messages: active ? messages : otherMessages,
     retainedSessionIds: [sessionId], retainedTranscripts: { [sessionId]: messages },
-    runningSessions: {}, sessionHistory: {},
+    runningSessions: {}, agentStatuses: {}, sessionHistory: {},
   };
   let runtime;
   const access = {
@@ -161,7 +161,7 @@ test("an archive acknowledgement leaves an unloaded background session available
     const sessions = createSessionSlice({ get: f.get, set: f.set, runtime: f.runtime });
     await sessions.prefetchSession(sessionId);
     assert.deepEqual(reads, [sessionId]);
-    assert.deepEqual(f.runtime.sessionTranscriptCache.get(sessionId), tail);
+    assert.deepEqual(f.runtime.sessionPreviews.take(sessionId).messages, tail);
   } finally {
     api.getSession = originalGetSession;
   }

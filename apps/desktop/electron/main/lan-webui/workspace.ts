@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { TRUSTED_LAN_WEBUI_TURN, type AgentHost, type Principal } from "@pi-desktop/agent-host";
 import {
   LAN_ATTACHMENT_LIMITS,
   LAN_TEMPORARY_PROJECT,
@@ -26,18 +27,8 @@ import { LanError, type LanChange, type LanRequest } from "./ports";
 import { findLanToolApproval, lanSubject, parseLanToolDecision } from "./tool-approvals";
 
 export type LanHost = { call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> };
-type Principal = { subject: string; roles: Array<"viewer" | "controller">; pairedDevice: boolean };
 export type LanBridge = {
-  agentHost: {
-    startTurn(principal: Principal, params: {
-      sessionId: string;
-      admission: "queue" | "reject_if_busy";
-      idempotencyKey?: string;
-      input: { text: string; attachments?: AgentPromptAttachment[]; userMessageId?: string };
-      context: { requestId: string };
-    }): Promise<{ turn: { id: string } }>;
-    activeRuntimeTurnId(sessionId: string, subject: string): string | undefined;
-  };
+  agentHost: Pick<AgentHost, "startTurn" | "activeRuntimeTurnId">;
   queue: {
     list(sessionId: string): Array<{ id: string; content: string; attachments?: AgentPromptAttachment[] }>;
     remove(turnId: string): Promise<void>;
@@ -109,8 +100,21 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
   const live = new Map<string, string>();
   /** Sends past their archive check whose turn the Agent Host has not yet admitted. */
   const admitting = new Map<string, number>();
+  /**
+   * Sessions with a turn the WebUI admitted. Desktop never held that prompt as
+   * an optimistic row, so the turn's end re-reads Desktop's open transcript.
+   * Desktop's own turns already hold their live rows; re-reading those would
+   * reload the open conversation after every turn. A session stays marked while
+   * a queued turn, possibly the WebUI's, can still end.
+   */
+  const webTurnSessions = new Set<string>();
   const listeners = new Set<(change: LanChange) => void>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const hasQueuedTurns = (sessionId: string) => {
+    const runtime = deps.getBridge();
+    return !runtime || runtime.queue.list(sessionId).length > 0;
+  };
 
   const emit = (change: LanChange) => {
     for (const listener of listeners) listener(change);
@@ -201,6 +205,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       archived,
       revision: revision(title, pinned, archived),
       readOnly: (session.mode ?? "agent") !== "agent" || (session.source !== undefined && session.source !== "desktop"),
+      ...(session.mode === "ptc" ? { readOnlyReason: "ptc" as const } : {}),
       status: running ? "running" : "idle",
       updatedAt: session.updatedAt ?? "",
       projectLabel,
@@ -543,8 +548,8 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     if (Buffer.byteLength(text) > MAX_PROMPT) throw new LanError(413, "PAYLOAD_TOO_LARGE");
     const local = await requireLocalSession(sessionId);
     if (local.view.readOnly) throw new LanError(409, "READ_ONLY");
-    const restriction = files && writableAgentRestriction(local);
-    if (restriction) throw new LanError(409, restriction);
+    const restriction = writableAgentRestriction(local);
+    if (files && restriction) throw new LanError(409, restriction);
     // Re-read the organization record in the same synchronous step that
     // counts this send as admitting: a concurrent web archive then either
     // wins (and is seen here) or finds this session busy.
@@ -564,10 +569,14 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
         if (denied) throw new LanError(409, denied);
         if (refreshed.view.projectId !== local.view.projectId || refreshed.session.projectPath !== local.session.projectPath ||
           currentHost !== deps.getHost() || runtime !== deps.getBridge()) throw new LanError(409, "CONFLICT");
-        request.requireActive();
       }
+      request.requireActive();
       dispatched = true;
+      // Marked before admission: a turn can end before its start call returns.
+      // A refused send at most re-reads once more at the session's next end.
+      webTurnSessions.add(sessionId);
       const result = await runtime.agentHost.startTurn(principal, {
+        ...(restriction ? {} : { [TRUSTED_LAN_WEBUI_TURN]: true }),
         sessionId,
         admission: body.queue === true ? "queue" : "reject_if_busy",
         ...(key ? { idempotencyKey: batch ? `lan:${deviceId}:${sessionId}:${key}` : `lan:${deviceId}:${key}` } : {}),
@@ -591,8 +600,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       if (code === "AGENT_BUSY") throw new LanError(409, "BUSY");
       if (code === "FORBIDDEN") throw new LanError(403, "FORBIDDEN");
       if (code === "AGENT_UNAVAILABLE") throw new LanError(503, "DESKTOP_UNAVAILABLE");
-      // The Host could not hold this turn to the phone's permission ceiling,
-      // so it did not run under the broader session setting either.
+      // Refuse the send if the Host could not record the turn's ceiling.
       if (code === PERMISSION_CEILING_UNAVAILABLE) throw new LanError(503, "PERMISSION_CEILING_UNAVAILABLE");
       throw new LanError(500, "FAILED");
     } finally {
@@ -697,7 +705,10 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
           break;
         case "agent_end":
           live.delete(sessionId);
-          deps.notifyDesktop(sessionId);
+          if (webTurnSessions.has(sessionId)) {
+            if (!hasQueuedTurns(sessionId)) webTurnSessions.delete(sessionId);
+            deps.notifyDesktop(sessionId);
+          }
           break;
         case "tool_start":
         case "tool_end":
@@ -718,6 +729,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       timers.clear();
       listeners.clear();
       live.clear();
+      webTurnSessions.clear();
     },
   };
 }

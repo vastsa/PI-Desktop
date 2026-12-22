@@ -80,7 +80,15 @@ pub(super) async fn handle(
         "modes.get" => {
             let p: SessionParams = parse(params)?;
             let run = mode_runs::open_run(&st.db, &p.session_id).map_err(error)?;
-            return Ok(json!({ "run": run_value(run.as_ref()) }));
+            let mut result = json!({ "run": run_value(run.as_ref()) });
+            if p.include_ptc_snapshot {
+                if let Some(snapshot) =
+                    mode_runs::ptc_session_snapshot(&st.db, &p.session_id).map_err(error)?
+                {
+                    result["ptcSnapshot"] = snapshot;
+                }
+            }
+            return Ok(result);
         }
         "modes.start" | "modes.startGoal" => {
             let p: mode_runs::StartParams = parse(params.clone())?;
@@ -147,9 +155,20 @@ pub(super) async fn handle(
             ))
         }
     };
+    let goal_session = changed
+        .as_ref()
+        .filter(|run| run.mode_id == "goal")
+        .map(|run| run.session_id.clone());
     drop(guard);
     if let Some(run) = changed {
         notify(tx, &run).await;
+    }
+    if let Some(session_id) = goal_session {
+        let goal = {
+            let guard = state.lock().await;
+            crate::session_goals::read_goal(&guard.db, &session_id).map_err(error)?
+        };
+        super::goals_rpc::notify(tx, &session_id, goal.as_ref()).await;
     }
     Ok(response)
 }

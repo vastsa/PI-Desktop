@@ -22,9 +22,10 @@ builtin command contracts.
 
 | id | title | keywords | category | risk | behavior |
 |---|---|---|---|---|---|
-| `builtin.session.new` | New Task | new, chat, task | Session | low | reuse the latest empty session in the temporary group or create a durable empty session, then focus the composer |
+| `builtin.session.new` | New Task | new, chat, task | Session | low | reuse the selected eligible empty session in the target group, else its latest empty session, or create a durable empty session, then focus the composer |
 | `builtin.agent.compact` | Compact Conversation Context | compact, context, tokens | Session | low | create a model-context checkpoint for the idle active session |
 | `builtin.mode.agent` | Switch to Agent | mode, agent | Session | low | set the idle session mode to Agent |
+| `builtin.mode.ptc` | Switch to PTC | mode, ptc, codemode | Session | low | set the idle session mode to PTC |
 | `builtin.mode.plan` | Switch to Plan | mode, plan, planning | Session | low | set the idle session mode to Plan |
 | `builtin.mode.goal` | Switch to Goal | mode, goal, objective, autonomous | Session | low | set the idle session mode to Goal |
 | `builtin.session.fast` | Toggle Fast mode | fast, speed, priority, service tier | Session | medium | toggle the session's OpenAI priority service tier (ADR 0334) |
@@ -36,20 +37,25 @@ builtin command contracts.
   palette results and are not renderer dispatch cases; plugin commands remain
   independently discoverable.
 - `New Task` starts in the temporary group, never the project the user happens
-  to be viewing (issue #2455). It selects that group's most recent empty
-  session when present; otherwise it reveals the empty home on the first frame
-  and creates the durable empty session. The action is idempotent within the
-  temporary group. Project-scoped actions — a project row's `+`, the empty-home
-  project switcher, the project index, and worktree sessions — pass their
-  target path explicitly and stay in that project. An active remote session
+  to be viewing (issue #2455). Within the target group it reuses the selected
+  eligible empty session, then that group's most recent empty session;
+  otherwise it reveals the empty home on the first frame and creates the
+  durable empty session. The selected empty slot also leads the Recent list
+  while it stays empty and composing, so a background append cannot displace
+  it (#2405). The action is idempotent within the temporary group.
+  Project-scoped actions — a project row's `+`, the empty-home project
+  switcher, the project index, and worktree sessions — pass their target path
+  explicitly and stay in that project. An active remote session
   keeps creating in its remote project.
 - `Compact Conversation Context` is available while the active session is idle;
   an active turn or checkpoint remains busy according to the existing compaction
   contract.
 - Mode commands use the same active-session configuration path as the Composer
-  Agent/Plan/Goal chip. They update an idle session immediately. With no active
-  session, they update the persisted default for the next session; a running
-  session or pending approval is not changed.
+  Agent/PTC/Plan/Goal chip. They update an idle session immediately. With no active
+  session, they update the persisted default for the next session. Commands
+  never reconfigure a running turn or pending approval. A switch into or out
+  of PTC during a turn fails locally: tell the user to stop or wait, retain
+  the entire slash draft and do not enqueue its body or the mode change.
 - `Toggle Fast mode` flips the session's persisted `fastMode` through the same
   configuration path (ADR 0334). With no active session it records the switch on
   the new-task draft, and the created session starts with it. The selected
@@ -66,8 +72,8 @@ builtin command contracts.
   the switch off; the other command keeps it on and changes the tier. The
   Composer model chip shows a bolt for Fast and, for Ultrafast, a filled bolt
   with an outline trail.
-- `SubmitPlan` and `SubmitGoal` are model tools, not palette commands. There is
-  no Chat mode or request-changes alias.
+- `SubmitPlan` is a model tool, not a palette command. `/goal-mode` selects
+  staged Goal; there is no Goal proposal tool, Chat mode or request-changes alias.
 - The former app/project/settings/plugin/log commands remain available through
   their dedicated surfaces where applicable, but are not part of the command
   palette or the composer builtin namespace.
@@ -86,7 +92,7 @@ type CommandExecutionResult =
 
 1. The builtin registry contains exactly seven unique, prefixed IDs.
 2. Palette search matches each title and keyword set.
-3. Mode switch commands update the idle session mode immediately; Plan, Goal,
+3. Mode switch commands update the idle session mode immediately; PTC, Plan, Goal,
    and Agent refer to the same pi Agent.
 4. Compact works while idle and returns `AGENT_BUSY` during an active
    turn/checkpoint.
@@ -104,6 +110,7 @@ in the same registry that feeds palette search
 | `/new` | `builtin.session.new` |
 | `/compact` | `builtin.agent.compact` |
 | `/agent-mode` | `builtin.mode.agent` |
+| `/ptc-mode` | `builtin.mode.ptc` |
 | `/plan-mode` | `builtin.mode.plan` |
 | `/goal-mode` | `builtin.mode.goal` |
 | `/fast` | `builtin.session.fast` |
@@ -112,9 +119,10 @@ in the same registry that feeds palette search
 Aliases share one namespace with template and plugin command names; builtin
 aliases win collisions, then project templates, then user templates, then
 plugin commands. Selecting an alias inserts `/alias `; sending `/new`,
-`/compact`, `/fast`, or `/ultrafast` alone executes locally without creating an empty prompt. The
-Agent/Plan/Goal aliases also support a prompt body:
-`/agent-mode <prompt>`, `/plan-mode <prompt>`, or `/goal-mode <prompt>` switches
+`/compact`, `/fast`, or `/ultrafast` alone executes locally without creating an
+empty prompt. The Agent/PTC/Plan/Goal aliases also support a prompt body:
+`/agent-mode <prompt>`, `/ptc-mode <prompt>`, `/plan-mode <prompt>`, or
+`/goal-mode <prompt>` switches
 the idle session (or the next-session default) and sends `<prompt>` through the
 normal prompt path. A mode alias sent with no body remains a local mode switch.
 The prompt body remains the visible user turn; a failed dispatch does not clear

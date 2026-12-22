@@ -10,6 +10,22 @@ function envelope(sessionId: string, turnId: string, event: AgentEventEnvelope["
 
 const context = (requestId: string, idempotencyKey?: string) => ({ requestId, ...(idempotencyKey ? { idempotencyKey } : {}) });
 
+it("requires session mutation rights to select PTC and preserves the permission mode", async () => {
+  const host = await harness();
+  const owner = await host.connect(OWNER_TOKEN);
+  const viewer = await host.connect(VIEWER_TOKEN);
+  try {
+    await expect(viewer.client.request("session/create", { mode: "ptc" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const { session } = await owner.client.request<{ session: { id: string } }>("session/create", { permissionMode: "ask" });
+    const change = { sessionId: session.id, mode: "ptc" };
+    await expect(viewer.client.request("session/configure", change)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await owner.client.request("session/configure", change)).toMatchObject({ session: { mode: "ptc", permissionMode: "ask" } });
+  } finally {
+    await owner.client.close();
+    await viewer.client.close();
+  }
+});
+
 it("routes scoped plugin reads only for owners and supported Hosts", async () => {
   const calls: unknown[] = [];
   const h = await harness({ operations: { workspacePluginFiles: { async read(input) {
@@ -418,6 +434,26 @@ describe("RACP-WS remote-host profile", () => {
 export type _Envelope = RacpEventEnvelope;
 
 describe("owner-only workspace tool boundary", () => {
+  it("restricts Skill operations to owners, exact inputs and matching response ids", async () => {
+    const list = { path: "/repo", operation: "skills.list" };
+    const read = { ...list, operation: "skills.read", id: "review" };
+    const h = await harness({ operations: { workspaceFiles: { async read(input) {
+      return input.operation === "skills.list" ? { skills: [] } : {
+        skill: { id: "other", name: "Other", path: ".agents/skills/other.md", sizeBytes: 1 }, body: "x",
+      };
+    } } } });
+    const { client } = await h.connect(OWNER_TOKEN);
+    const viewer = await h.connect(VIEWER_TOKEN);
+    for (const input of [list, read]) await expect(viewer.client.request("workspace/files", input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await client.request("workspace/files", list)).toEqual({ skills: [] });
+    await expect(client.request("workspace/files", { ...read, id: "../other" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    await expect(client.request("workspace/files", read)).rejects.toMatchObject({ code: "INTERNAL" });
+    await client.close();
+    await viewer.client.close();
+    const legacy = await (await harness()).connect(OWNER_TOKEN);
+    await expect(legacy.client.request("workspace/files", list)).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    await legacy.client.close();
+  });
   it("routes execute/shell/abort without model or session operations, and rejects viewer/extra fields", async () => {
     const calls: unknown[] = [];
     const shell = { id: "bash" as const, label: "Bash", dialect: "posix" as const, available: true, isDefault: true };

@@ -1,3 +1,4 @@
+import { ModelSwitchIndicator } from "./ModelSwitchIndicator";
 import type { Dispatch, SetStateAction } from "react";
 import type { TFunction } from "i18next";
 import type { FastModeTier } from "@pi-desktop/shared";
@@ -27,6 +28,7 @@ import { LiveVoiceControls } from "../../voice/live/LiveVoiceControls";
 import { ComputerUseIndicator } from "../../computer-use/ComputerUseIndicator";
 import { ComposerModelPicker } from "./ComposerModelPicker";
 import type { useComposerModelMenu } from "./hooks/useComposerModelMenu";
+import { useLiveSubagentsPassive, useLiveSubagentsStore } from "../subagents/live-subagents-store";
 
 type ModelMenuController = ReturnType<typeof useComposerModelMenu>;
 type ContextUsage = Parameters<typeof ContextUsageInspector>[0];
@@ -117,7 +119,7 @@ export function ComposerToolbar({
 }: ComposerToolbarProps) {
   const platform = (window.piDesktop?.platform ?? "darwin") as ShortcutPlatform;
   const steeringShortcut = keybindingDisplayParts("Alt+Enter", platform).join("+");
-  return (
+  const toolbar = (
     <div className="composer-toolbar">
       <div className="composer-left">
         <div className="composer-plus">
@@ -136,9 +138,6 @@ export function ComposerToolbar({
           </TooltipButton>
         </div>
         {localToolsAllowed ? <LiveVoiceControls t={t} workSessionId={workSessionId} /> : null}
-        {localToolsAllowed ? (
-          <ComputerUseIndicator sessionId={workSessionId ?? null} abort={abort} />
-        ) : null}
         <ComposerModePicker
           t={t}
           mode={mode}
@@ -195,6 +194,7 @@ export function ComposerToolbar({
       <div className="composer-right">
         {localToolsAllowed ? <ComposerControlSlots side="right" /> : null}
         {contextUsage ? <ContextUsageInspector {...contextUsage} /> : null}
+        <ModelSwitchIndicator sessionId={workSessionId} />
         <ComposerModelPicker
           t={t}
           controller={modelMenu}
@@ -246,6 +246,13 @@ export function ComposerToolbar({
             <IconUndo2 size={15} aria-hidden="true" />
           </TooltipButton>
         ) : null}
+        <StopAllButton
+          t={t}
+          sessionId={workSessionId}
+          stopAllowed={stopAllowed}
+          abort={abort}
+          showToast={showToast}
+        />
         {runActive && !hasDraftContent ? (
           <TooltipButton
             type="button"
@@ -253,7 +260,7 @@ export function ComposerToolbar({
             tooltip={t("chat.stopGenerating")}
             ariaLabel={t("chat.stopGenerating")}
             disabled={!stopAllowed}
-            onClick={() => void abort().catch((error) => {
+            onClick={() => void abort("turn").catch((error) => {
               showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
             })}
           >
@@ -295,5 +302,54 @@ export function ComposerToolbar({
         )}
       </div>
     </div>
+  );
+
+  return (
+    <>
+      {localToolsAllowed ? (
+        <ComputerUseIndicator sessionId={workSessionId ?? null} abort={abort} />
+      ) : null}
+      {toolbar}
+    </>
+  );
+}
+
+function StopAllButton({
+  t,
+  sessionId,
+  stopAllowed,
+  abort,
+  showToast,
+}: {
+  t: TFunction;
+  sessionId?: string;
+  stopAllowed?: boolean;
+  abort: AppState["abort"];
+  showToast: AppState["showToast"];
+}) {
+  const liveSubagents = useLiveSubagentsPassive(sessionId);
+  const runningSubagents = liveSubagents.filter((item) => item.status === "running").length;
+  const runningBash = useLiveSubagentsStore((state) =>
+    sessionId ? (state.runningBashBySession[sessionId] ?? 0) : 0,
+  );
+  const backgroundCount = runningSubagents + runningBash;
+  if (backgroundCount === 0) return null;
+
+  return (
+    <TooltipButton
+      type="button"
+      className="composer-stop-all-btn"
+      tooltip={t("chat.stopAllTooltip")}
+      ariaLabel={t("chat.stopAll")}
+      disabled={!stopAllowed}
+      onClick={() =>
+        void abort("all").catch((error) => {
+          showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+        })
+      }
+    >
+      <IconStop size={12} aria-hidden="true" />
+      <span>{t("chat.stopAll")}</span>
+    </TooltipButton>
   );
 }

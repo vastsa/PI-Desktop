@@ -25,7 +25,9 @@ contents.
 3. A known image extension always wins over a client-supplied `mimeType`, and
    extension-less blobs accept only the `IMAGE_MIME` allowlist.
 4. Chat thumbnails and local Markdown images load through that channel, and clicking
-   a resolved image opens the host files viewer.
+   a resolved image opens the host files viewer. (Later amended: a loaded
+   transcript image opens the zoom image viewer, whose Preview in the side panel
+   action opens the host files viewer; see `docs/spec/04-ux/08-component-spec.md`.)
 
 ## Consequences
 

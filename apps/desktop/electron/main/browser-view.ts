@@ -2,7 +2,7 @@ import { shell, View, WebContentsView, type BrowserWindow, type WebContents } fr
 import { realpathSync, statSync, watch, type FSWatcher } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { BrowserState } from "@pi-desktop/shared";
+import type { BrowserAction, BrowserState } from "@pi-desktop/shared";
 import { isAllowedHttpUrl, parseAllowedExternalUrl } from "./safe-open-external";
 import { BrowserBackingHost } from "./browser-backing-host";
 
@@ -20,7 +20,9 @@ import { BrowserBackingHost } from "./browser-backing-host";
  * sibling assets refresh the preview.
  */
 
-const PARTITION = "persist:work-browser";
+/** Shared with the user-triggered Chrome cookie import, which fills this jar. */
+export const WORK_BROWSER_PARTITION = "persist:work-browser";
+const PARTITION = WORK_BROWSER_PARTITION;
 const LIVE_RELOAD_DEBOUNCE_MS = 250;
 
 export function normalizeUrl(raw: string): string | null {
@@ -142,6 +144,9 @@ export class BrowserPane {
   private pendingTarget: string | null = null;
   private loadError: { url: string; message: string } | null = null;
   private cancelPending: (() => void) | null = null;
+  /** User-owned tab mute; survives guest recreation, never persisted. */
+  private audioMuted = false;
+  private audible = false;
 
   private readonly onOpenUrl?: (url: string) => void;
   private readonly backingHost: BrowserBackingHost;
@@ -181,6 +186,8 @@ export class BrowserPane {
       ...(this.loadError ? { loadError: this.loadError.message } : {}),
       canGoBack: wc.navigationHistory.canGoBack(),
       canGoForward: wc.navigationHistory.canGoForward(),
+      audioMuted: this.audioMuted,
+      audible: this.audible,
     };
   }
 
@@ -317,7 +324,7 @@ export class BrowserPane {
     });
   }
 
-  action(action: "back" | "forward" | "reload" | "stop"): void {
+  action(action: BrowserAction): void {
     const wc = this.view?.webContents;
     if (!wc || wc.isDestroyed()) return;
     if (action === "stop" && this.pendingTarget) {
@@ -343,6 +350,18 @@ export class BrowserPane {
     }
   }
 
+  setAudioMuted(muted: boolean): boolean {
+    const wc = this.getWebContents();
+    if (!wc) return false;
+    if (this.audioMuted !== muted) {
+      this.audioMuted = muted;
+      wc.setAudioMuted(muted);
+      const state = this.getState();
+      if (state) this.onState(state);
+    }
+    return true;
+  }
+
   setBounds(bounds: { x: number; y: number; width: number; height: number }): void {
     const safe = {
       x: Math.max(0, Math.round(Number(bounds.x) || 0)),
@@ -362,6 +381,10 @@ export class BrowserPane {
     if (this.view && this.visible && !this.viewportPinned && this.getWebContents()) {
       this.view.setBounds({ x: 0, y: 0, width: this.bounds.width, height: this.bounds.height });
     }
+  }
+
+  isVisible(): boolean {
+    return this.visible;
   }
 
   setVisible(visible: boolean): void {
@@ -570,6 +593,15 @@ export class BrowserPane {
         if (this.acceptNativeNavigation(validatedUrl)) push();
       },
     );
+    // A recreated guest inherits the tab's mute choice; audibility restarts.
+    this.audible = false;
+    if (this.audioMuted) wc.setAudioMuted(true);
+    wc.on("audio-state-changed", (event) => {
+      this.audible = event.audible;
+      if (!this.hasCurrentStateEventScope()) return;
+      const state = this.getState();
+      if (state) this.onState(state);
+    });
     this.view = view;
     if (this.visible) this.attach();
     else this.park();

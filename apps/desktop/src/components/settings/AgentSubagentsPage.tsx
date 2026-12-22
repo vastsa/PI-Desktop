@@ -41,7 +41,7 @@ import {
   IconPlus,
   IconTrash,
 } from "../icons";
-import { TooltipButton } from "../ui";
+import { Tooltip, TooltipButton } from "../ui";
 const GLOBAL_SUBAGENTS_PATH = "~/.agents/subagents";
 
 type SubagentEditorState = {
@@ -285,6 +285,29 @@ export function AgentSubagentsPage() {
         }
         actions={
           <>
+            {/*
+             * A builtin has no document to open, so the pencil is drawn but
+             * inert and Copy as mine is the route to an editable copy. The
+             * tooltip hangs on the wrapper: a disabled button gets no pointer
+             * events, so its own hover handlers would never fire.
+             */}
+            <Tooltip
+              label={t("extensions.subagents.builtinEditLocked")}
+              className="agent-capability-locked-action"
+            >
+              <button
+                type="button"
+                className="settings-icon-button"
+                aria-label={t("extensions.subagents.edit")}
+                aria-describedby={`builtin-subagent-locked-${handle}`}
+                disabled
+              >
+                <IconPencil size={15} />
+              </button>
+              <span id={`builtin-subagent-locked-${handle}`} className="sr-only">
+                {t("extensions.subagents.builtinEditLocked")}
+              </span>
+            </Tooltip>
             {canCopy ? (
               <TooltipButton
                 type="button"

@@ -26,10 +26,14 @@ import {
   type PluginDisposer,
   type PluginSlotPosition,
   type PluginSlotRegistration,
+  type PluginSlotOptions,
+  type PluginSlotHandle,
+  type PluginRendererSlot,
 } from "@pi-desktop/plugin-sdk";
 import { PluginRendererError } from "../renderer-error";
+import { SlotDemand } from "./demand";
 
-export type SlotEntry = {
+export type SlotEntry = PluginSlotOptions & {
   readonly id: string;
   readonly pluginId: string;
   readonly slot: PluginComponentSlot;
@@ -37,7 +41,9 @@ export type SlotEntry = {
    * The plugin's function component. Its type admits no call: outlets render
    * it through `slotElement`, as an element that owns its hooks.
    */
-  readonly component: (props: never) => unknown;
+  readonly component?: (props: never) => unknown;
+  readonly load?: () => Promise<(props: never) => unknown>;
+  readonly sequence: number;
   /** Sides a positioned slot occupies, in canonical order; empty otherwise. */
   readonly sides: readonly PluginSlotPosition[];
   /**
@@ -53,6 +59,7 @@ export type SlotEntry = {
 /** A `composerTrigger` registration: the symbol it owns and its provider. */
 export type TriggerEntry = {
   readonly id: string;
+  readonly sequence: number;
   readonly pluginId: string;
   readonly trigger: PluginComposerTrigger;
   readonly items: PluginComposerTriggerRegistration["items"];
@@ -99,40 +106,133 @@ function keyOf(
   return {};
 }
 
+const EMPTY: SlotEntry[] = [];
+const ALL = "*";
+const channel = (slot: PluginRendererSlot, key?: string) => key === undefined ? slot : `${slot}:${key}`;
+
+function deferredComponent(load: (signal: AbortSignal) => Promise<NonNullable<SlotEntry["component"]>>) {
+  const controller = new AbortController();
+  let work: ReturnType<typeof load> | undefined;
+  return {
+    cancel: () => controller.abort(),
+    resolve: () => work ??= Promise.resolve().then(() => {
+      controller.signal.throwIfAborted();
+      return load(controller.signal);
+    }).then((component) => {
+      controller.signal.throwIfAborted();
+      if (typeof component !== "function") throw new TypeError("slot loader must return a component");
+      return component;
+    }),
+  };
+}
+
 export class SlotRegistry {
-  private state: SlotRegistrySnapshot = { version: 0, entries: [], triggers: [] };
-  private readonly listeners = new Set<() => void>();
+  readonly demand = new SlotDemand();
+  private readonly components = new Map<string, SlotEntry>();
+  private readonly keyed = new Map<string, SlotEntry>();
+  private readonly triggers = new Map<PluginComposerTrigger, TriggerEntry>();
+  private readonly groups = new Map<string, Map<string, SlotEntry>>();
+  private readonly lists = new Map<string, SlotEntry[]>();
+  private readonly listeners = new Map<string, Set<() => void>>();
+  private readonly dirty = new Set<string>();
+  private depth = 0;
+  private version = 0;
+  private snapshot?: SlotRegistrySnapshot;
+  private triggerList: TriggerEntry[] = [];
   private lastId = 0;
 
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
+  subscribe = (listener: () => void) => this.listen(ALL, listener);
+  subscribeTriggers = (listener: () => void) => this.listen("composerTrigger", listener);
+  getTriggers = () => this.triggerList;
+
+  subscribeSlot(slot: PluginRendererSlot, listener: () => void, key?: string): PluginDisposer {
+    return this.listen(channel(slot, key), listener);
+  }
+
+  private listen(name: string, listener: () => void): PluginDisposer {
+    const group = this.listeners.get(name) ?? new Set();
+    this.listeners.set(name, group);
+    group.add(listener);
     return () => {
-      this.listeners.delete(listener);
+      if (group.delete(listener) && !group.size) this.listeners.delete(name);
     };
+  }
+
+  getSnapshot = (): SlotRegistrySnapshot => this.snapshot ??= {
+    version: this.version, entries: [...this.components.values()], triggers: this.triggerList,
   };
 
-  getSnapshot = (): SlotRegistrySnapshot => this.state;
+  stats() {
+    return {
+      ...this.demand.stats(),
+      registrations: this.components.size + this.triggers.size,
+      listeners: [...this.listeners.values()].reduce((count, group) => count + group.size, 0),
+      channels: this.listeners.size,
+    };
+  }
 
-  private commit(next: Partial<Omit<SlotRegistrySnapshot, "version">>): void {
-    this.state = { ...this.state, ...next, version: this.state.version + 1 };
-    for (const listener of this.listeners) listener();
+  batch<Result>(work: () => Result): Result {
+    this.depth++;
+    try {
+      return work();
+    } finally {
+      this.depth--;
+      if (!this.depth) this.flush();
+    }
+  }
+
+  private flush(): void {
+    const pending = new Set<() => void>();
+    for (const name of this.dirty) {
+      this.listeners.get(name)?.forEach((listener) => pending.add(listener));
+    }
+    this.dirty.clear();
+    for (const notify of pending) notify();
+  }
+
+  private changed(name: string): void {
+    this.version++;
+    this.snapshot = undefined;
+    this.dirty.add(ALL);
+    this.dirty.add(name);
+    if (!this.depth) this.flush();
+  }
+
+  private write(entry: SlotEntry, remove = false): void {
+    const { id, slot, sides, key } = entry;
+    if (remove) this.components.delete(id);
+    else this.components.set(id, entry);
+    if (key !== undefined) {
+      const name = channel(slot, key);
+      if (remove) this.keyed.delete(name);
+      else this.keyed.set(name, entry);
+      this.dirty.add(name);
+    }
+    for (const name of [slot, ...sides.map((side) => channel(slot, side))]) {
+      const group = this.groups.get(name) ?? new Map();
+      if (remove) group.delete(id);
+      else group.set(id, entry);
+      if (group.size) this.groups.set(name, group);
+      else this.groups.delete(name);
+      this.lists.delete(name);
+      this.dirty.add(name);
+    }
+    this.changed(slot);
+  }
+
+  private list(name: string): SlotEntry[] {
+    const cached = this.lists.get(name);
+    if (cached) return cached;
+    const group = this.groups.get(name);
+    if (!group) return EMPTY;
+    const entries = [...group.values()].sort((left, right) =>
+      (left.order ?? 0) - (right.order ?? 0) || left.sequence - right.sequence);
+    this.lists.set(name, entries);
+    return entries;
   }
 
   private duplicate(slot: string, key: string, holder: { pluginId: string }): PluginRendererError {
-    return new PluginRendererError(
-      "PLUGIN_SLOT_DUPLICATE",
-      `${slot} ${JSON.stringify(key)} is already registered by ${holder.pluginId}`,
-    );
-  }
-
-  /** A disposer that runs `remove` once. */
-  private disposer(remove: () => void): PluginDisposer {
-    let disposed = false;
-    return () => {
-      if (disposed) return;
-      disposed = true;
-      remove();
-    };
+    return new PluginRendererError("PLUGIN_SLOT_DUPLICATE", `${slot} ${JSON.stringify(key)} is already registered by ${holder.pluginId}`);
   }
 
   /**
@@ -141,72 +241,97 @@ export class SlotRegistry {
    * `contributes.agentTools[].name` list. The disposer removes exactly this
    * registration; calling it again does nothing.
    */
-  register(pluginId: string, registration: unknown, ownTools: readonly string[]): PluginDisposer {
+  register(pluginId: string, registration: unknown, ownTools: readonly string[]): PluginSlotHandle {
     const refusal = slotRegistrationRefusal(pluginId, registration, ownTools);
     if (refusal) throw new PluginRendererError(refusal.code, refusal.message);
     const accepted = registration as PluginSlotRegistration;
-    if (accepted.slot === "composerTrigger") return this.registerTrigger(pluginId, accepted);
+    const sequence = ++this.lastId;
+    const id = accepted.id ? `${pluginId}:${accepted.id}` : `slot-${sequence}`;
+    if (this.components.has(id) || this.triggerList.some((entry) => entry.id === id)) {
+      throw this.duplicate(accepted.slot, id, { pluginId });
+    }
+    if (accepted.slot === "composerTrigger") return this.registerTrigger(pluginId, accepted, id);
     const keyed = keyOf(pluginId, accepted);
     if (keyed.key !== undefined) {
-      const holder = this.state.entries.find(
-        (entry) => entry.slot === accepted.slot && entry.key === keyed.key,
-      );
+      const holder = this.entryForKey(accepted.slot, keyed.key);
       if (holder) throw this.duplicate(accepted.slot, keyed.key, holder);
     }
-    const entry: SlotEntry = {
-      id: `slot-${++this.lastId}`,
+    const lazy = "load" in accepted && accepted.load !== undefined ? deferredComponent(accepted.load) : undefined;
+    let entry: SlotEntry = {
+      id, sequence,
       pluginId,
       slot: accepted.slot,
       component: accepted.component as SlotEntry["component"],
+      load: lazy?.resolve,
+      order: accepted.order,
+      when: accepted.when && { ...accepted.when },
+      visibility: accepted.visibility,
       sides: sidesOf(accepted),
       ...keyed,
     };
-    this.commit({ entries: [...this.state.entries, entry] });
-    return this.disposer(() =>
-      this.commit({ entries: this.state.entries.filter((candidate) => candidate !== entry) }),
-    );
+    this.write(entry);
+    const dispose = () => {
+      if (this.components.get(id) !== entry) return;
+      this.write(entry, true);
+      lazy?.cancel();
+    };
+    return Object.assign(dispose, {
+      update: (options: PluginSlotOptions) => {
+        if (this.components.get(id) !== entry) throw new PluginRendererError("PLUGIN_UNLOADED", "registration ended");
+        const next = { ...entry, ...options };
+        const problem = slotRegistrationRefusal(pluginId, { ...accepted, order: next.order, when: next.when, visibility: next.visibility }, ownTools);
+        if (problem) throw new PluginRendererError(problem.code, problem.message);
+        entry = { ...entry, order: next.order, when: next.when && { ...next.when }, visibility: next.visibility };
+        this.write(entry);
+      },
+    });
   }
 
   private registerTrigger(
     pluginId: string,
     registration: PluginComposerTriggerRegistration,
-  ): PluginDisposer {
+    id: string,
+  ): PluginSlotHandle {
     // The refusal check has already accepted the symbol.
     const trigger = composerTriggerKey(registration.trigger) as PluginComposerTrigger;
     const holder = this.triggerFor(trigger);
     if (holder) throw this.duplicate(registration.slot, trigger, holder);
     const entry: TriggerEntry = {
-      id: `slot-${++this.lastId}`,
+      id,
+      sequence: this.lastId,
       pluginId,
       trigger,
       items: registration.items,
     };
-    this.commit({ triggers: [...this.state.triggers, entry] });
-    return this.disposer(() =>
-      this.commit({ triggers: this.state.triggers.filter((candidate) => candidate !== entry) }),
-    );
+    this.triggers.set(trigger, entry);
+    this.triggerList = [...this.triggers.values()];
+    this.changed("composerTrigger");
+    return Object.assign(() => {
+      if (this.triggers.get(trigger) !== entry) return;
+      this.triggers.delete(trigger);
+      this.triggerList = [...this.triggers.values()];
+      this.changed("composerTrigger");
+    }, { update: () => { throw new PluginRendererError("PLUGIN_SLOT_INVALID_KEY", "trigger options are fixed"); } });
   }
 
   /** Every registration of a slot, in registration order. */
   entriesFor(slot: PluginComponentSlot): SlotEntry[] {
-    return this.state.entries.filter((entry) => entry.slot === slot);
+    return this.list(slot);
   }
 
   /** A positioned slot's registrations on one side, in registration order. */
   entriesForSide(slot: PluginComponentSlot, side: PluginSlotPosition): SlotEntry[] {
-    return this.state.entries.filter(
-      (entry) => entry.slot === slot && entry.sides.includes(side),
-    );
+    return this.list(channel(slot, side));
   }
 
   /** The one registration holding a key: a tool's card, a language's renderer. */
   entryForKey(slot: PluginComponentSlot, key: string): SlotEntry | undefined {
-    return this.state.entries.find((entry) => entry.slot === slot && entry.key === key);
+    return this.keyed.get(channel(slot, key));
   }
 
   /** The plugin owning a composer symbol, if any. */
   triggerFor(trigger: PluginComposerTrigger): TriggerEntry | undefined {
-    return this.state.triggers.find((entry) => entry.trigger === trigger);
+    return this.triggers.get(trigger);
   }
 }
 

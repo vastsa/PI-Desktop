@@ -1,3 +1,4 @@
+import { configureSessionModel } from "../runtime/session-model-selection";
 import i18n from "i18next";
 import type {
   Mode,
@@ -32,11 +33,11 @@ import {
 import {
   sessionIsArchived,
   sessionIsPinned,
-  type SessionMeta,
 } from "../../lib/sidebar-preferences";
 import { api } from "../../lib/api";
 import { dropAskDraft } from "../../lib/pending-asks";
 import { isRemoteSession, safeSessionSummary, sessionAllows } from "../../lib/remote-session-safety";
+import { isAutomationSession } from "../../lib/session-origin";
 import { createRefreshCoordinator } from "../../lib/refresh-coordinator";
 import { openRemoteProjectSession, remoteProjectForSession } from "../../lib/remote-project-session";
 import {
@@ -57,16 +58,13 @@ import {
   type SessionRuntime,
 } from "../runtime/session-runtime";
 import { modeAfterPlanningUpdate, visiblePlanningState } from "../helpers/planning-projection";
+import { decorateSessions, reconcileSessionList } from "../helpers/store-helpers";
 import type { StoreAccess } from "./types";
 import { switchWorkPanelSession } from "./work-panel-slice";
 
 export type SessionSliceDependencies = StoreAccess & {
   runtime: SessionRuntime;
   flushPendingSessionConfiguration: (sessionId: string) => Promise<void>;
-  decorateSessions: (
-    sessions: SessionSummary[],
-    meta: Record<string, SessionMeta>,
-  ) => SessionSummary[];
   withoutRecordKey: <T>(record: Record<string, T>, key: string) => Record<string, T>;
   sessionModeForPlanningState: (
     state: AppState["planningStates"][string],
@@ -166,7 +164,6 @@ export function createSessionSlice({
   get,
   set,
   runtime,
-  decorateSessions,
   withoutRecordKey,
   sessionModeForPlanningState,
   openPlanArtifact,
@@ -193,13 +190,10 @@ export function createSessionSlice({
   const refreshSessionList = createRefreshCoordinator(async () => {
     const result = await api.listSessions();
     set((state) => {
-      const next = result.sessions.map(safeSessionSummary);
-      const active = state.sessions.find((session) => session.id === state.activeSessionId);
-      // A disconnected host may temporarily disappear from inventory; keep the
-      // active identity fail-closed until an authoritative detail/list replaces it.
-      if (active && isRemoteSession(active) && !next.some((session) => session.id === active.id)) next.push(safeSessionSummary(active));
-      return { sessions: decorateSessions(next, state.sessionMeta) };
+      const sessions = reconcileSessionList(result.sessions, state, runtime);
+      return sessions === state.sessions ? state : { sessions };
     });
+    if (get().settings?.sessionAutoArchiveDays) get().scanSessionAutoArchive({ runningSessionIds: result.runningSessionIds });
     return result;
   });
 
@@ -405,13 +399,7 @@ export function createSessionSlice({
       );
     },
 
-    prefetchSession: async (id) => {
-      if (!id || runtime.sessionTranscriptCache.has(id)) return;
-      await runtime.loadSessionDetail(id, {
-        messageLimit: 100,
-        contentLimit: 64 * 1024,
-      });
-    },
+    prefetchSession: (id) => runtime.sessionPreviews.prefetch(id),
 
     selectSession: async (id, opts) => {
       const intent = opts?.navigationIntent ?? runtime.beginNavigationIntent();
@@ -624,7 +612,7 @@ export function createSessionSlice({
           const { messages: _messages, ...summary } = detail.session;
           set((state) => ({ sessions: decorateSessions([
             safeSessionSummary(summary), ...state.sessions.filter((session) => session.id !== id),
-          ], state.sessionMeta) }));
+          ], state.sessionMeta, state.sessions) }));
           }
           if (!transcriptMovedWhileReading) {
             runtime.cacheSessionTranscript(id, selectedMessages, historyWindow);
@@ -725,9 +713,7 @@ export function createSessionSlice({
       // worktree) attaches it to a project (issue #2455). An active remote
       // project is the exception above: it has no temporary group.
       const requestedProjectPath =
-        options && "projectPath" in options
-          ? options.projectPath ?? null
-          : null;
+        options && "projectPath" in options ? options.projectPath ?? null : null;
       const isolated = options?.isolated === true;
       const scopeKey = `${runtime.newSessionScopeKey(requestedProjectPath)}${isolated ? "\u0000isolated" : ""}`;
       const pending = runtime.pendingNewSessionRequests.get(scopeKey);
@@ -747,13 +733,42 @@ export function createSessionSlice({
         ) {
           const workspace = await get().activateProject(requestedProjectPath, {
             navigationIntent: intent,
+            carryUnsentDraft: !isolated,
           });
           if (!runtime.navigationIntentIsCurrent(intent)) return null;
           if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
         }
         if (requestedProjectPath === null && get().workspace) {
-          await get().clearProject({ navigationIntent: intent });
+          await get().clearProject({ navigationIntent: intent, carryUnsentDraft: !isolated });
           if (!runtime.navigationIntentIsCurrent(intent)) return null;
+        }
+
+        // The slot the user is looking at is the reuse candidate even when a
+        // background append made another session newer (#2405): prefer the
+        // selected, in-scope, fully eligible slot over the ordinary
+        // latest-session fallback. ADR 0113 keeps other empty rows in
+        // ordinary order — ranking every zero-count row ahead of history
+        // would reopen an unrelated older row when nothing is being composed.
+        const selected = get().sessions.find(
+          (session) => session.id === get().activeSessionId,
+        );
+        if (
+          selected &&
+          !isAutomationSession(selected) &&
+          sessionMatchesProject(selected, requestedProjectPath) &&
+          !sessionIsArchived(selected.id, get().sessionMeta) &&
+          sessionIsReusableEmpty(selected, {
+            isolated,
+            running: get().runningSessions[selected.id] === true,
+            liveMessageCount: runtime.liveMessageCountForSession(selected.id, get()),
+            submitted: runtime.submittedComposerDrafts.has(selected.id),
+          })
+        ) {
+          if (get().activeSessionId === selected.id && get().page === "chat") {
+            return selected.id;
+          }
+          await get().selectSession(selected.id, { navigationIntent: intent });
+          return runtime.navigationIntentIsCurrent(intent) ? selected.id : null;
         }
 
         const latest = runtime.latestSessionInScope(
@@ -809,12 +824,13 @@ export function createSessionSlice({
         ) {
           const workspace = await get().activateProject(source.projectPath, {
             navigationIntent: intent,
+            carryUnsentDraft: false,
           });
           if (!runtime.navigationIntentIsCurrent(intent)) return;
           if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
         }
       } else if (state.workspace) {
-        await get().clearProject({ navigationIntent: intent });
+        await get().clearProject({ navigationIntent: intent, carryUnsentDraft: false });
         if (!runtime.navigationIntentIsCurrent(intent)) return;
       }
 
@@ -859,33 +875,47 @@ export function createSessionSlice({
       }
     },
 
-    configureActiveSession: async (config) => {
-      const sessionId = get().activeSessionId;
+    configureActiveSession: async (config, targetSessionId) => {
+      const sessionId = targetSessionId === undefined ? get().activeSessionId : targetSessionId;
       if (!sessionId) {
         set((state) => ({
           draftConfiguration: {
             mode: config.mode,
             thinkingLevel: config.thinkingLevel,
-            providerId:
-              config.providerId ?? state.draftConfiguration?.providerId,
+            providerId: config.providerId ?? state.draftConfiguration?.providerId,
             modelId: config.modelId ?? state.draftConfiguration?.modelId,
-            permissionMode:
-              config.permissionMode ?? state.draftConfiguration?.permissionMode,
+            permissionMode: config.permissionMode ?? state.draftConfiguration?.permissionMode,
             fastMode: config.fastMode ?? state.draftConfiguration?.fastMode,
             fastModeTier: config.fastModeTier ?? state.draftConfiguration?.fastModeTier,
           },
         }));
         return;
       }
-      if (!sessionAllows(get().sessions.find((session) => session.id === sessionId), "canConfigureModel")) return;
+      const session = get().sessions.find((candidate) => candidate.id === sessionId);
+      if (!sessionAllows(session, "canConfigureModel")) return;
+      const changingMode = config.mode !== session?.mode;
+      if (changingMode && get().runningSessions[sessionId] && (session?.mode === "ptc" || config.mode === "ptc")) {
+        throw new Error(i18n.t("chat.ptcModeBusy"));
+      }
       if (get().pendingPlans[sessionId]?.status === "pending") return;
-      if (config.mode !== get().sessions.find((session) => session.id === sessionId)?.mode) {
+      // Only a running turn (or a save still settling) needs live delivery.
+      // An idle pin keeps the generic route that never resolves credentials.
+      if (
+        (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) &&
+        !changingMode && !isRemoteSession(session) &&
+        session.source !== "pi-native" && !sessionId.startsWith("native-pi:") &&
+        config.permissionMode === undefined && config.fastMode === undefined &&
+        config.providerId && config.modelId
+      ) {
+        await configureSessionModel({ get, set, runtime, flushPendingSessionConfiguration }, sessionId, {
+          providerId: config.providerId, modelId: config.modelId, thinkingLevel: config.thinkingLevel,
+        });
+        return;
+      }
+      if (changingMode) {
         runtime.sessionModeSelections.set(sessionId, (runtime.sessionModeSelections.get(sessionId) ?? 0) + 1);
       }
-      if (
-        get().runningSessions[sessionId] ||
-        runtime.sessionConfigurationFlushes.has(sessionId)
-      ) {
+      if (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) {
         runtime.pendingSessionConfigurations.set(
           sessionId,
           runtime.mergeSessionConfiguration(

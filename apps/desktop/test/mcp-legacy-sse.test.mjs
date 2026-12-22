@@ -12,17 +12,31 @@ import { McpServerClient, describeMcpContent } from "../electron/main/plugin-mcp
  * #2528): `GET <url>` opens the event stream and announces a message endpoint;
  * `POST <url>` is not routed, so a streamable-HTTP client gets 405.
  */
-async function startLegacySseServer(t, { postStatus = 405, endpoint = "/messages?session=abc" } = {}) {
+async function startLegacySseServer(t, { postStatus = 405, endpoint = "/messages?session=abc", holdEndpoint = false } = {}) {
   const posts = [];
   const streams = new Set();
+  // Explicit server-side signals: the tests gate their phases on these
+  // instead of polling turn counts and sleeping on fixed delays, so every
+  // phase boundary stays deterministic however slow the machine is.
+  let announceEndpoint = () => {};
+  let signalStreamOpened = () => {};
+  let signalStreamClosed = () => {};
+  const streamOpened = new Promise((resolve) => { signalStreamOpened = resolve; });
+  const streamClosed = new Promise((resolve) => { signalStreamClosed = resolve; });
   const server = createServer((req, res) => {
     const path = new URL(req.url, "http://localhost").pathname;
     if (path === "/mcp" && req.method === "GET") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-      res.write(`: connected\n\nevent: endpoint\ndata: ${endpoint}\n\n`);
+      // A client that aborts mid-announce must not crash the test server.
+      res.on("error", () => {});
+      res.write(`: connected\n\n`);
+      announceEndpoint = () => res.write(`event: endpoint\ndata: ${endpoint}\n\n`);
+      if (!holdEndpoint) announceEndpoint();
       streams.add({ req, res });
+      signalStreamOpened();
       req.on("close", () => {
         for (const entry of streams) if (entry.res === res) streams.delete(entry);
+        signalStreamClosed();
       });
       return;
     }
@@ -58,10 +72,12 @@ async function startLegacySseServer(t, { postStatus = 405, endpoint = "/messages
     () =>
       new Promise((resolve) => {
         for (const entry of streams) entry.res.destroy();
+        // Keep-alive sockets would hold server.close() open for seconds.
+        server.closeAllConnections();
         server.close(resolve);
       }),
   );
-  return { url: `http://127.0.0.1:${server.address().port}/mcp`, posts, streams };
+  return { url: `http://127.0.0.1:${server.address().port}/mcp`, posts, streams, streamOpened, streamClosed, announceEndpoint };
 }
 
 function client(url, values = {}) {
@@ -102,6 +118,73 @@ test("closing a legacy SSE client ends its event stream", async (t) => {
     await new Promise((resolve) => setImmediate(resolve));
   }
   assert.equal(streams.size, 0);
+});
+
+test("closing during the fallback endpoint wait tears the legacy stream down (#2530)", async (t) => {
+  // The endpoint event is withheld until after close(), so the close lands
+  // squarely in the endpoint-wait phase; without the pending-transport
+  // shutdown the fallback would activate on the late announce, send
+  // initialize, and leave the event stream open with no owner.
+  const { url, posts, streamOpened, streamClosed, announceEndpoint } = await startLegacySseServer(t, { holdEndpoint: true });
+  const mcp = client(url);
+  const connecting = mcp.connect().then(
+    () => "resolved",
+    (error) => `rejected:${error.code ?? error.message}`,
+  );
+  await streamOpened;
+  mcp.close();
+  const outcome = await connecting;
+  assert.equal(outcome, "rejected:UNAVAILABLE");
+  await streamClosed;
+  // The announce lands after the close and teardown: no initialize may
+  // reach the server. A few turn drains make the negative observable
+  // without sleeping on a wall-clock delay.
+  announceEndpoint();
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(posts.length, 0);
+});
+
+test("a 405 whose body settles after close() starts no legacy traffic", async (t) => {
+  // Adjacent interleaving from the close path: the streamable initialize
+  // POST's body cancel is still in flight when close() lands. When it
+  // finally settles, the wrapper must not allocate or connect the fallback
+  // — the observed request sequence stays POST, never POST,GET.
+  const methods = [];
+  let releaseCancel = () => {};
+  const cancelSettled = new Promise((resolve) => { releaseCancel = resolve; });
+  const fetchImpl = async (_url, init) => {
+    methods.push(init?.method ?? "GET");
+    return {
+      ok: false,
+      status: 405,
+      body: { cancel: () => cancelSettled },
+    };
+  };
+  const mcp = new McpServerClient({
+    rootPath: mkdtempSync(join(tmpdir(), "pi-mcp-sse-")),
+    server: { id: "legacy", transport: "http", url: "http://127.0.0.1:9/mcp" },
+    values: {},
+    fetchImpl,
+    connectTimeoutMs: 5_000,
+  });
+  const connecting = mcp.connect().then(
+    () => "resolved",
+    (error) => `rejected:${error.code ?? error.message}`,
+  );
+  for (let i = 0; i < 50 && methods.length === 0; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(methods, ["POST"]);
+  mcp.close();
+  const outcome = await connecting;
+  assert.equal(outcome, "rejected:UNAVAILABLE");
+  releaseCancel();
+  for (let i = 0; i < 10; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(methods, ["POST"]);
 });
 
 test("a legacy SSE endpoint on another origin is refused", async (t) => {

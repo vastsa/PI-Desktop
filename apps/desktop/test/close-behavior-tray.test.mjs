@@ -3,6 +3,7 @@ import {
   readMainModule,
 } from "./helpers/source-contracts.mjs";
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
@@ -30,6 +31,19 @@ test("the tray icon resolves through the packaged resource path", () => {
     /join\(app\.getAppPath\(\), "build", "icon\.png"\)/,
   );
   assert.match(mainSource, /app\.isPackaged\s*\n?\s*\?\s*process\.resourcesPath/);
+});
+
+test("Windows and Linux trays use the cropped tray asset in every build", () => {
+  // icon.png keeps transparent margins for the app icon; in a 16-32px tray
+  // slot they shrink the mark below its neighbors (issue #2818).
+  const desktopRoot = new URL("../", import.meta.url);
+  const packageJson = JSON.parse(readFileSync(new URL("package.json", desktopRoot), "utf8"));
+  const trayResource = packageJson.build.extraResources.find((entry) => entry.to === "tray-icon.png");
+  assert.equal(trayResource?.from, "build/tray-icon.png");
+  assert.ok(existsSync(new URL("build/tray-icon.png", desktopRoot)));
+  const devElectron = readFileSync(new URL("../../scripts/dev-electron.mjs", desktopRoot), "utf8");
+  assert.match(devElectron, /trayIconPath: join\(DESKTOP_ROOT, "build", "tray-icon\.png"\)/);
+  assert.doesNotMatch(mainSource, /"icon\.png"/);
 });
 
 test("choosing quit never destroys the resident tray", () => {
@@ -156,6 +170,46 @@ test("macOS tray keeps the native status item instead of mouse-enter tracking", 
     /if \(process\.platform !== "darwin"\) \{[\s\S]*on\("mouse-enter"[\s\S]*on\("right-click"/,
   );
   assert.equal((body.match(/on\("mouse-enter"/g) || []).length, 1);
+});
+
+test("Windows sizes the tray icon to the primary display's physical DPI", async () => {
+  // issue #2784: a fixed 16px bitmap let the shell stretch the tray icon at
+  // high display scaling (200% reads as blur). The source must be resized to
+  // 16 * scaleFactor physical pixels on Windows; macOS/Linux keep the fixed
+  // logical sizes.
+  const lifecycle = await readMainModule("bootstrap/app-lifecycle.ts");
+  assert.match(lifecycle, /function trayIconSize\(\)/);
+  assert.match(lifecycle, /screen\.getPrimaryDisplay\(\)\.scaleFactor/);
+  assert.match(lifecycle, /Math\.max\(16, Math\.round\(16 \* factor\)\)/);
+  assert.match(lifecycle, /if \(process\.platform !== "win32"\) return \{ width: 16, height: 16 \};/);
+  const create = lifecycle.slice(lifecycle.indexOf("function createTray()"));
+  const body = create.slice(0, create.indexOf("function resetMenuRendererReady"));
+  assert.match(body, /const size = trayIconSize\(\);/);
+  assert.match(body, /source\.resize\(size\)/);
+  assert.doesNotMatch(body, /resize\(\{\s*width: process\.platform/);
+});
+
+test("Windows tray icon refreshes when the display scale changes at runtime", async () => {
+  // issue #2784 follow-up: the icon is built at startup scale, and the shell
+  // keeps stretching it after a runtime 100% → 200% change unless the bitmap
+  // is rebuilt and swapped via setImage. The size check must skip no-op
+  // topology events.
+  const lifecycle = await readMainModule("bootstrap/app-lifecycle.ts");
+  assert.match(lifecycle, /function refreshTrayIconOnDpiChange\(\)/);
+  const refresh = lifecycle.slice(
+    lifecycle.indexOf("function refreshTrayIconOnDpiChange()"),
+    lifecycle.indexOf("function createTray()"),
+  );
+  assert.match(refresh, /if \(!state\.tray \|\| size\.width === trayIconSizePx\) return;/);
+  assert.match(refresh, /state\.tray\.setImage\(source\.resize\(size\)\)/);
+  assert.match(refresh, /trayIconSizePx = size\.width;/);
+  const create = lifecycle.slice(lifecycle.indexOf("function createTray()"));
+  const body = create.slice(0, create.indexOf("function resetMenuRendererReady"));
+  assert.match(body, /trayIconSizePx = size\.width;/);
+  assert.match(
+    body,
+    /if \(process\.platform === "win32"\) \{[\s\S]*screen\.on\("display-metrics-changed", refreshTrayIconOnDpiChange\)[\s\S]*screen\.on\("display-added", refreshTrayIconOnDpiChange\)[\s\S]*screen\.on\("display-removed", refreshTrayIconOnDpiChange\)/,
+  );
 });
 
 test("lifecycle dialog responses stay bound to the ready main renderer", async () => {

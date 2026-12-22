@@ -1,3 +1,4 @@
+import { isAgentLikeMode } from "@pi-desktop/shared";
 /**
  * Electron main coordination for staged mode runs (ADR mode-definitions).
  *
@@ -23,6 +24,7 @@ import type {
 } from "@pi-desktop/shared";
 import type { ModeCatalogService } from "./mode-catalog";
 import { goalPromptMode } from "./goal-start";
+import { hasSavedPtcMode } from "./legacy-ptc";
 import { toSidecarModeDefinition, type SidecarModeDefinition } from "./mode-sidecar-definition";
 
 type HostCaller = { call<T = unknown>(method: string, params?: unknown): Promise<T> };
@@ -32,7 +34,7 @@ type ModeSettleReturnResult = { pending: string | null; applied: string | null }
 
 /** Builtins whose Host semantics need no snapshot. */
 function isPlainMode(mode: string): boolean {
-  return mode === "agent" || mode === "plan";
+  return isAgentLikeMode(mode) || mode === "plan";
 }
 
 /** Model-facing content of a Host-started turn. It is never persisted as a
@@ -81,11 +83,12 @@ export function createModeRunCoordinator(deps: {
    * (finish as an ordinary turn of the mode the session returned to).
    */
   notifyTurn: (sessionId: string, turnId: string, input: ModeTurnNotice) => Promise<void>;
+  hasPendingBackgroundWork?: (sessionId: string) => Promise<boolean>;
   logger: { app: (...args: any[]) => void };
   isQuitting: () => boolean;
 }) {
   /** Durable turn id → the run it holds a claim on. */
-  const turnRuns = new Map<string, { sessionId: string; runId: string }>();
+  const turnRuns = new Map<string, { sessionId: string; runId: string; returnTo: string }>();
   const pendingContinuations = new Set<string>();
 
   function host(): HostCaller {
@@ -117,7 +120,7 @@ export function createModeRunCoordinator(deps: {
       // Agent and Plan use the runtime's builtin instructions unless the user
       // overrides them; the Host never needs a snapshot for either.
       if (isPlainMode(modeId)) return definition?.source === "user" ? definition : undefined;
-      if (!definition && modeId !== "agent" && modeId !== "plan") {
+      if (!definition) {
         throw Object.assign(new Error("Mode is not available"), { errorCode: "MODE_NOT_FOUND" });
       }
       return definition;
@@ -126,6 +129,12 @@ export function createModeRunCoordinator(deps: {
     async canContinue(sessionId: string): Promise<boolean> {
       const { run } = await host().call<ModeRunResult>("modes.get", { sessionId });
       return Boolean(run && run.state === "running" && !run.activeTurnId);
+    },
+
+    /** Resume a Goal already transitioned by the Host status RPC. */
+    async continueGoal(sessionId: string): Promise<void> {
+      const { run } = await host().call<ModeRunResult>("modes.get", { sessionId });
+      if (run?.modeId === "goal" && run.state === "running" && !run.activeTurnId) scheduleContinuation(sessionId, "host");
     },
 
     /**
@@ -143,9 +152,16 @@ export function createModeRunCoordinator(deps: {
     }): Promise<PreparedModeTurn | undefined> {
       const sessionMode = goalPromptMode(input.sessionMode, input.startGoal);
       const newGoal = input.origin === "user" && (input.startGoal === true || (input.startGoal === undefined && sessionMode === "goal"));
-      if (isPlainMode(sessionMode) && input.origin === "user" && !newGoal) return undefined;
+      if (sessionMode !== "ptc" && isPlainMode(sessionMode) && input.origin === "user" && !newGoal) return undefined;
       const hostCaller = host();
-      const { run } = await hostCaller.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
+      const { run, ptcSnapshot } = await hostCaller.call<ModeRunResult>("modes.get", {
+        sessionId: input.sessionId, ...(sessionMode === "ptc" ? { includePtcSnapshot: true } : {}),
+      });
+      const legacyPtc = sessionMode === "ptc" && hasSavedPtcMode({ run, ptcSnapshot });
+      if (sessionMode === "ptc" && !legacyPtc && input.origin === "user") return undefined;
+      if (legacyPtc && ptcSnapshot && run?.modeId !== "ptc" && input.origin === "user" && !ptcSnapshot.stages.length) {
+        return { definition: { ...ptcSnapshot, legacyPtc: true } };
+      }
       let selected: ModeDefinition | undefined;
       let claim: ModeClaimResult;
       if (newGoal) {
@@ -157,8 +173,8 @@ export function createModeRunCoordinator(deps: {
           sessionId: input.sessionId, input: input.content, turnId: input.turnId, modeSnapshot: selected,
         });
       } else if (!run) {
-        if (isPlainMode(sessionMode)) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
-        selected = await this.definitionForPrompt(sessionMode);
+        if (isPlainMode(sessionMode) && !legacyPtc) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
+        selected = ptcSnapshot ?? await this.definitionForPrompt(sessionMode);
         if (!selected || selected.stages.length === 0) {
           if (input.origin !== "user") throw Object.assign(new Error("mode run is not staged"), { errorCode: "MODE_NOT_STAGED" });
           return selected ? { definition: selected } : undefined;
@@ -182,11 +198,11 @@ export function createModeRunCoordinator(deps: {
         });
       }
       if (!claim.claimed || !claim.run) {
-        if (input.origin !== "user") throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
+        if (legacyPtc || input.origin !== "user") throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
         return undefined;
       }
-      turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id });
       const definition = claim.definition ?? selected;
+      turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id, returnTo: definition?.returnTo ?? "plan" });
       if (!definition) {
         await this.abandonTurn(input.sessionId, input.turnId);
         throw Object.assign(new Error("Mode run snapshot is unavailable"), { errorCode: "MODE_NOT_FOUND" });
@@ -194,7 +210,7 @@ export function createModeRunCoordinator(deps: {
       return {
         // The run executes the snapshot it started with; editing the file
         // during a run never changes it.
-        definition,
+        definition: legacyPtc ? { ...definition, legacyPtc: true } : definition,
         modeTurn: {
           runId: claim.run.id,
           stageId: claim.run.stageId,
@@ -202,6 +218,8 @@ export function createModeRunCoordinator(deps: {
           enteredStage: claim.enteredStage,
           input: claim.run.input,
           artifactPaths: claim.run.artifactPaths,
+          ...(claim.goalAcceptance !== undefined ? { goalAcceptance: claim.goalAcceptance } : {}),
+          ...(claim.goalAcceptanceRevision !== undefined ? { goalAcceptanceRevision: claim.goalAcceptanceRevision } : {}),
         },
       };
     },
@@ -236,7 +254,12 @@ export function createModeRunCoordinator(deps: {
       const entry = turnRuns.get(turnId);
       if (!entry || entry.sessionId !== sessionId) {
         const { run } = await this.get(sessionId);
-        if (run?.modeId === "goal" && run.state === "running" && !run.activeTurnId) scheduleContinuation(sessionId, "host");
+        if (run && run.state === "running" && !run.activeTurnId) {
+          const stillWaiting =
+            typeof deps.hasPendingBackgroundWork === "function" &&
+            (await deps.hasPendingBackgroundWork(sessionId).catch(() => false));
+          if (!stillWaiting) scheduleContinuation(sessionId, "host");
+        }
         return;
       }
       turnRuns.delete(turnId);
@@ -248,7 +271,13 @@ export function createModeRunCoordinator(deps: {
         outcome: end.reason,
         ...(end.reason === "error" && end.errorCode ? { error: end.errorCode } : {}),
       });
-      if (result.continue) scheduleContinuation(sessionId, "host");
+      if (result.continue) {
+        const deferForBackground =
+          end.reason === "completed" &&
+          typeof deps.hasPendingBackgroundWork === "function" &&
+          (await deps.hasPendingBackgroundWork(sessionId).catch(() => false));
+        if (!deferForBackground) scheduleContinuation(sessionId, "host");
+      }
     },
 
     async get(sessionId: string): Promise<ModeRunResult> {
@@ -272,8 +301,7 @@ export function createModeRunCoordinator(deps: {
         } else if (request.action === "remove") {
           // The session already returned to its return mode in the Host.
           await (async () => {
-            const definition = result.run ? await deps.catalog.definition(result.run.modeId) : undefined;
-            const returnTo = definition?.returnTo ?? "agent";
+            const { returnTo } = active[1];
             const returnDefinition = await deps.catalog.definition(returnTo);
             // A deleted return mode falls back to Agent, as settleReturn does.
             const mode = returnDefinition || isPlainMode(returnTo) ? returnTo : "agent";
@@ -300,6 +328,25 @@ export function createModeRunCoordinator(deps: {
       const result = await host().call<ModeSettleResult>("modes.resolve", request);
       if (result.continue) scheduleContinuation(request.sessionId, "approval");
       return result;
+    },
+
+    /**
+     * The Host resumed the session's goal run and no turn holds it:
+     * `goals.setStatus` answered `continue`. That change cleared the goal's
+     * deadline, so nothing else starts its next turn.
+     */
+    continueResumedGoal(sessionId: string): void {
+      scheduleContinuation(sessionId, "host");
+    },
+
+    /** Resume a mode run whose continuation was deferred while waiting on background work. */
+    async resumeIfDeferred(sessionId: string): Promise<void> {
+      const { run } = await this.get(sessionId).catch(() => ({ run: null }));
+      if (!run || run.state !== "running" || run.activeTurnId) return;
+      const stillWaiting =
+        typeof deps.hasPendingBackgroundWork === "function" &&
+        (await deps.hasPendingBackgroundWork(sessionId).catch(() => false));
+      if (!stillWaiting) scheduleContinuation(sessionId, "host");
     },
 
     /**

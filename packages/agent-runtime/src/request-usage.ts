@@ -44,18 +44,31 @@ export function accountModelStream(
     : nativeCostStatus(options.nativeCost) ?? options.costStatus;
   const identity = { ...requestUsageIdentity(model, options.providerId),
     ...(costStatus ? { costStatus } : {}) };
+  const startedAt = performance.now();
+  const elapsed = () => Math.max(0, Math.round(performance.now() - startedAt));
   const stream = createStream();
+  let firstTokenMs: number | undefined;
   let reported = false;
-  const account = (message: AssistantMessage): AssistantMessage => accountModelResult(message, identity, (usage) => {
-    if (reported) return;
-    reported = true;
-    options.onUsage?.(usage);
-  });
+  const account = (message: AssistantMessage): AssistantMessage => {
+    if (reported) return message;
+    const modelCall = {
+      durationMs: elapsed(),
+      ...(firstTokenMs !== undefined ? { firstTokenMs } : {}),
+      ...(message.stopReason !== "pending" ? { stopReason: message.stopReason } : {}),
+    };
+    return accountModelResult(message, { ...identity, modelCall }, (usage) => {
+      reported = true;
+      options.onUsage?.(usage);
+    });
+  };
   return new Proxy(stream, {
     get(target, property, receiver) {
       if (property === "result") return async () => account(await target.result());
       if (property === Symbol.asyncIterator) return async function* () {
         for await (const event of target) {
+          if (firstTokenMs === undefined && (event.type === "text_delta" || event.type === "thinking_delta") && event.delta.length) {
+            firstTokenMs = elapsed();
+          }
           if (event.type === "done") account(event.message);
           if (event.type === "error") account(event.error);
           yield event;

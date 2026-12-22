@@ -21,6 +21,7 @@
   position: absolute;
   inset-inline: 0;
   bottom: 0;
+  z-index: 9;
   padding: 0 24px 16px;
   background: transparent;
 }
@@ -223,6 +224,71 @@
     opacity: 0.72;
   }
 }
+.composer-placeholder-rotation {
+  animation: composer-placeholder-rotate-in var(--motion-duration-normal) var(--motion-ease-out) both;
+}
+
+.composer-placeholder-rotate-out {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  animation: composer-placeholder-rotate-out var(--motion-duration-normal) var(--motion-ease-out) both;
+}
+.composer-placeholder-rotation-in {
+  display: inline-block;
+  animation: composer-placeholder-rotate-text-in var(--motion-duration-normal) var(--motion-ease-out) both;
+}
+
+@keyframes composer-placeholder-rotate-out {
+  from {
+    opacity: 0.72;
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes composer-placeholder-rotate-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 0.72;
+    transform: translateY(0);
+  }
+}
+
+@keyframes composer-placeholder-rotate-text-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-placeholder-rotate-out,
+  .composer-placeholder-rotation,
+  .composer-placeholder-rotate-out {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  animation: composer-placeholder-rotate-out var(--motion-duration-normal) var(--motion-ease-out) both;
+}
+.composer-placeholder-rotation-in {
+    animation-duration: 1ms;
+  }
+}
 
 /*
  * A plugin suggestion (`pi.composer.suggest`, ADR 0333) rides in the same
@@ -258,6 +324,26 @@
   color: var(--ds-text-secondary);
   font-size: var(--text-xs);
   white-space: nowrap;
+}
+
+.composer-suggestion-controls {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ds-text-secondary);
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--radius-md);
+  white-space: nowrap;
+}
+
+.composer-suggestion-controls .btn {
+  min-height: 22px;
+  padding: 0 6px;
+  font-size: var(--text-xs);
+}
+
+.composer-suggestion-controls button + button {
+  border-inline-start: 1px solid var(--ds-border-default);
+  border-radius: 0;
 }
 
 .composer-suggestion-navigation {
@@ -351,45 +437,135 @@
   cursor: text;
 }
 
-/* Atomic inline attachment chip inside the editable draft. */
+/* Atomic inline attachment chip inside the editable draft: an outline tag.
+   One fixed hue per node type (tokens.css) carries the 5% fill, the 42% ring,
+   the badge and the hover ink, so a draft mixing files, folders, images,
+   skills, subagents and sessions reads by type before the label is read
+   (#2978). */
 .composer-chip {
+  --chip-hue: var(--ds-chip-hue-doc);
   display: inline-flex;
   max-width: min(100%, 240px);
-  height: 20px;
+  height: 21px;
   align-items: center;
-  gap: 4px;
-  margin: 0 2px;
-  border-radius: var(--radius-md);
-  padding: 0 4px 0 6px;
-  background: var(--ds-tile-deep);
+  gap: 5px;
+  margin: 0 4px;
+  border-radius: var(--radius-2xs);
+  padding: 0 3px 0 5px;
+  background: color-mix(in oklab, var(--chip-hue) 5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 42%, transparent);
   color: var(--ds-text-secondary);
-  font-size: var(--text-xs-plus);
-  line-height: var(--leading-compact);
+  font-size: var(--text-sm);
+  line-height: var(--leading-none);
   vertical-align: middle;
   white-space: nowrap;
-  user-select: none;
-  -webkit-user-select: none;
+  -webkit-user-select: all;
+  user-select: all;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+/* The hue names the node's type, never its state. Every kind maps to one token;
+   a plain document — and any kind the editor has not learned yet — keeps the
+   neutral doc hue the rule above sets. */
+.composer-chip[data-kind="dir"] {
+  --chip-hue: var(--ds-chip-hue-dir);
+}
+
+.composer-chip[data-kind="code"] {
+  --chip-hue: var(--ds-chip-hue-code);
+}
+
+.composer-chip[data-kind="archive"] {
+  --chip-hue: var(--ds-chip-hue-archive);
+}
+
+.composer-chip[data-kind="sheet"] {
+  --chip-hue: var(--ds-chip-hue-sheet);
+}
+
+/* Stills, audio and video are one media family: three media glyphs already
+   separate them, and a fourth hue would only add noise. */
+.composer-chip[data-kind="image"],
+.composer-chip[data-kind="audio"],
+.composer-chip[data-kind="video"] {
+  --chip-hue: var(--ds-chip-hue-media);
+}
+
+.composer-chip[data-kind="skill"] {
+  --chip-hue: var(--ds-chip-hue-skill);
+}
+
+.composer-chip[data-kind="agent"] {
+  --chip-hue: var(--ds-chip-hue-agent);
+}
+
+.composer-chip[data-kind="session"] {
+  --chip-hue: var(--ds-chip-hue-session);
+}
+
+/* A plugin mark — and the plugin fold — read as authored text, not a file, so
+   they keep the neutral plugin hue the design gives them instead of accent. */
+.composer-chip[data-kind="plugin"],
+.composer-chip[data-kind="fold"] {
+  --chip-hue: var(--ds-chip-hue-plugin);
 }
 
 .composer-chip[data-action="expand-text-reference"] {
   cursor: pointer;
 }
 
-.composer-chip[data-action="expand-text-reference"]:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ds-accent) 72%, transparent);
-  outline-offset: 1px;
-}
-
-/* A plugin mark: text the plugin sends in its place, not a file. */
-.composer-chip[data-plugin-mark] {
-  background: color-mix(in oklab, var(--ds-accent) 14%, var(--ds-tile-deep));
+/* Hover raises the ring to 74% of the same hue and lets the label read at full
+   ink; the fill and the hue stay put, so hover never reads as another type. */
+.composer-chip:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 74%, transparent);
   color: var(--ds-text-primary);
 }
 
+/* Keyboard focus — and a keyboard-focused remove button — draws a 2px ring in
+   the chip's own hue instead of the neutral accent ring. A pointer click also
+   focuses a chip, so :focus-within would paint the ring for mouse users too;
+   :focus-visible and :has() keep the ring to the keyboard path. */
+.composer-chip[data-action="expand-text-reference"]:focus-visible,
+.composer-chip:focus-visible,
+.composer-chip:has(.composer-chip-remove:focus-visible) {
+  outline: 2px solid color-mix(in oklab, var(--chip-hue) 55%, transparent);
+  outline-offset: 1px;
+}
+
+/* The badge carries the hue: a family glyph at 13px, or the extension monogram
+   a file wears in its place, painted from `data-mono`. The monogram may grow
+   past the 16px box so a three-letter extension (ZIP / XLS / TSX) never drops
+   below the mono floor. */
 .composer-chip-icon {
   display: inline-flex;
+  width: 16px;
+  height: 16px;
   flex: 0 0 auto;
-  color: var(--ds-text-muted);
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-3xs);
+  color: var(--chip-hue);
+}
+
+.composer-chip-icon[data-mono] {
+  width: auto;
+  min-width: 16px;
+  padding: 0 2px;
+  font-family: var(--font-mono);
+  font-size: var(--text-4xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-none);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+}
+
+/* The monogram is painted from its attribute rather than written as a text
+   node: a text node would travel with a selection or a copy (`TSeditor.ts`). */
+.composer-chip-icon[data-mono]::before {
+  content: attr(data-mono);
 }
 
 .composer-chip-name {
@@ -397,12 +573,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: var(--font-weight-medium);
+}
+
+/* A positioned reference keeps its `(start:end)` suffix as a quieter mono run:
+   the file name stays the loudest part of the tag. */
+.composer-chip-extra {
+  margin-left: 1px;
+  color: var(--ds-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-3xs);
+  font-weight: var(--font-weight-normal);
 }
 
 .composer-chip-remove {
   display: inline-flex;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
@@ -415,8 +602,17 @@
 
 .composer-chip-remove:hover,
 .composer-chip-remove:focus-visible {
-  background: var(--ds-bg-hover);
-  color: var(--ds-text-primary);
+  background: color-mix(in oklab, var(--chip-hue) 18%, transparent);
+  color: var(--chip-hue);
+}
+
+/* These chips are chrome, not content: reduced motion keeps their state changes
+   legible without the fade. */
+@media (prefers-reduced-motion: reduce) {
+  .composer-chip,
+  .composer-chip-remove {
+    transition: none;
+  }
 }
 
 .composer-input::placeholder {
@@ -431,10 +627,20 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   flex-wrap: nowrap;
   min-width: 0;
   padding: 4px 8px 8px;
+}
+
+.composer-toolbar:has(
+  [data-pi-slot="composerControl"],
+  .composer-plugin-transform-btn ~ .icon-btn,
+  .composer-stop-all-btn,
+  .composer-right > [role="status"]
+),
+.composer-left:has([data-pi-slot="composerControl"]) {
+  flex-wrap: wrap;
 }
 
 .composer-left,
@@ -447,7 +653,16 @@
 }
 
 .composer-right {
+  flex: 1 0 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
   justify-content: flex-end;
+}
+
+.composer-plus,
+.live-voice-control,
+.composer-mode {
+  display: flex;
 }
 
 .composer-right .context-inspector-trigger {
@@ -466,7 +681,7 @@
   flex: none;
 }
 
-@container composer-stack (max-width: 640px) {
+@container composer-stack (max-width: 640px) or (max-width: 47em) {
   .btn.composer-plan-revision {
     width: 28px;
     padding: 0;
@@ -783,6 +998,7 @@
 /* A folder drop asks for an explicit choice instead of attaching contents. */
 .composer-directory-drop {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
@@ -809,6 +1025,8 @@
   color: var(--ds-text-primary);
   font-size: var(--text-sm);
   cursor: pointer;
+  /* Short verb labels: wrap looks broken, truncation is never needed. */
+  white-space: nowrap;
 }
 
 .composer-directory-drop-action:nth-of-type(1) {
@@ -1412,12 +1630,17 @@
   color: var(--ds-warning);
 }
 
-.task-command-detail,
-.task-output {
-  margin: 0;
-  padding: 8px 10px;
+.task-output-wrap {
+  position: relative;
   border-top: 1px solid var(--ds-border-subtle);
   background: var(--ds-bg-inset);
+}
+
+.task-command-detail {
+  display: block;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  color: var(--ds-text-primary);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: var(--leading-body);
@@ -1425,15 +1648,243 @@
   word-break: break-word;
 }
 
-.task-command-detail {
-  display: block;
+.task-output {
+  margin: 0;
+  padding: 10px 12px;
+  height: 184px;
+  overflow: auto;
+  background: var(--ds-bg-inset);
+  color: var(--ds-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.task-output-follow {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--radius-full);
+  background: var(--ds-bg-elevated-opaque);
+  color: var(--ds-text-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  box-shadow: var(--ds-shadow-sm);
+}
+
+.task-output-follow:hover {
+  background: var(--ds-bg-hover);
+}
+
+.dock-subagent-row {
+  position: relative;
+}
+
+.dock-subagent-row.is-selected {
+  background: var(--ds-bg-hover);
+}
+
+.dock-subagent-row.is-selected::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 2px;
+  background: var(--ds-accent);
+}
+
+.dock-subagent-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-todo-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.dock-todo-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px 12px 6px;
+}
+
+.dock-filter-btn {
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.dock-filter-btn:hover {
+  background: var(--ds-bg-hover);
   color: var(--ds-text-primary);
 }
 
-.task-output {
+/* Monochrome vertical timeline rail shared by TaskDock and SessionContextCard. */
+.todo-timeline {
+  display: flex;
+  flex-direction: column;
+}
+
+.todo-timeline-progress {
+  width: 100%;
+  height: 2px;
+  background: var(--ds-border-subtle);
+  overflow: hidden;
+}
+
+.todo-timeline-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--ds-text-primary);
+  transition: width var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.todo-timeline-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px 12px;
+}
+
+.todo-timeline.is-compact .todo-timeline-list {
   max-height: 180px;
-  overflow: auto;
+  padding: 4px 6px;
+}
+
+.todo-timeline-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+}
+
+.todo-timeline-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 0 0 14px;
+  padding-top: 4px;
+}
+
+.todo-timeline-node {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-bg-primary);
+  color: var(--ds-text-muted);
+}
+
+.todo-timeline-node-completed {
+  border-color: var(--ds-text-muted);
+  background: var(--ds-text-muted);
+  color: var(--ds-bg-primary);
+}
+
+.todo-timeline-node-in_progress {
+  border: 2px solid var(--ds-text-primary);
+  background: var(--ds-bg-primary);
+  box-shadow: inset 0 0 0 2px var(--ds-bg-primary);
+}
+
+.todo-timeline-node-cancelled {
+  border-color: var(--ds-border-subtle);
+  color: var(--ds-text-faint);
+}
+
+.todo-timeline-cancel-mark {
+  font-size: var(--text-xs);
+  line-height: var(--leading-none);
+}
+
+.todo-timeline-connector {
+  width: 1px;
+  flex: 1 1 8px;
+  min-height: 8px;
+  margin-block: 2px;
+  background: var(--ds-border-subtle);
+}
+
+.todo-timeline-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-bottom: 8px;
   color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-compact-plus);
+  word-break: break-word;
+}
+
+.todo-timeline-row.is-last .todo-timeline-content {
+  padding-bottom: 2px;
+}
+
+.todo-timeline-row-in_progress .todo-timeline-content {
+  color: var(--ds-text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.todo-timeline-row-completed .todo-timeline-content,
+.todo-timeline-row-cancelled .todo-timeline-content {
+  color: var(--ds-text-muted);
+  text-decoration: line-through;
+}
+
+.todo-timeline-empty {
+  padding: 4px 0;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+}
+
+.composer-stop-all-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.composer-stop-all-btn:hover:not(:disabled) {
+  border-color: var(--ds-warning);
+  color: var(--ds-warning);
+  background: var(--ds-bg-hover);
+}
+
+.composer-stop-all-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Narrow composer panes: the header cannot hold progress text, the current
@@ -1487,13 +1938,33 @@
   min-height: 1lh;
 }
 
+/* A folder reference keeps its two-line card (name, folder label, reveal
+   action) and wears the same outline as the other nodes, in the folder hue: a
+   5% fill, a 42% inset ring, hover at 74%, keyboard focus at 55% and the
+   remove button's 18% fill, mirroring .composer-chip (D693, #2978). */
 .directory-reference-card {
+  --chip-hue: var(--ds-chip-hue-dir);
   display: inline-flex;
   align-items: flex-start;
   max-width: min(100%, 240px);
-  border: 1px solid var(--ds-border-default);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-2xs);
+  background: color-mix(in oklab, var(--chip-hue) 5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 42%, transparent);
+  color: var(--ds-text-secondary);
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.directory-reference-card:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 74%, transparent);
   color: var(--ds-text-primary);
+}
+
+.directory-reference-card:has(:focus-visible) {
+  outline: 2px solid color-mix(in oklab, var(--chip-hue) 55%, transparent);
+  outline-offset: 1px;
 }
 
 .directory-reference-main,
@@ -1509,6 +1980,7 @@
 
 .directory-reference-main > svg {
   flex: none;
+  color: var(--chip-hue);
 }
 
 .directory-reference-details {
@@ -1537,4 +2009,16 @@
   min-height: 0;
   padding: 0;
   margin: 2px 2px 0 0;
+}
+
+.directory-reference-remove.btn:hover,
+.directory-reference-remove.btn:focus-visible {
+  background: color-mix(in oklab, var(--chip-hue) 18%, transparent);
+  color: var(--chip-hue);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .directory-reference-card {
+    transition: none;
+  }
 }

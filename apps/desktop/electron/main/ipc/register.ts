@@ -1,3 +1,4 @@
+import { registerSessionModelIpc } from "./session-model-ipc";
 import { join } from "node:path";
 import { dialog, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
 import { err, ErrorCodes, IPC, ok, type LifecycleDialogChoice, type ModelInfo, type Result } from "@pi-desktop/shared";
@@ -7,6 +8,7 @@ import type { HostProcess } from "../host-process";
 import { ROUTE_LOCAL, type BackendRouter } from "../remote/backend-router";
 import { registerAgentExtensionIpc } from "../agent-extensions-ipc";
 import { readNpmPath, writeNpmPath } from "../npm-preferences";
+import type { SessionSkillScopes } from "../runtime/session-skill-scopes";
 import { registerAgentIpc } from "./agent-ipc";
 import { registerAppIpc } from "./app-ipc";
 import { registerDiagnosticsIpc } from "./diagnostics-ipc";
@@ -23,15 +25,18 @@ import { registerComputerIpc } from "./computer-ipc";
 import { registerJevIpc } from "./jev-ipc";
 import { registerModesIpc } from "./modes-ipc";
 import type { ModeServices } from "../runtime/mode-services";
-import { enabledModeSkills } from "../runtime/mode-skills";
+import { createModeSkillRuntime } from "../runtime/mode-skills";
 import { registerProviderIpc } from "./provider-ipc";
 import { registerScheduledIpc } from "./scheduled-ipc";
+import { sessionForFiles } from "../remote/workspace-file-scope";
 import { registerSessionIpc } from "./session-ipc";
 import { registerSettingsIpc } from "./settings-ipc";
 import { registerSidebarCollaborationIpc } from "./sidebar-collaboration-ipc";
 import { registerStorageIpc } from "../storage/ipc";
+import { registerBrowserCookiesIpc } from "../browser-cookies/ipc";
 import { registerConfigSyncIpc } from "./config-sync-ipc";
 import { registerBackgroundTasksIpc } from "./background-tasks-ipc";
+import { registerGoalsIpc } from "./goals-ipc";
 import { registerSkillsIpc } from "./skills-ipc";
 import { registerAgentImportIpc } from "./agent-import-ipc";
 import { registerRemoteHostIpc } from "./remote-host-ipc";
@@ -48,7 +53,6 @@ import type { ComposerSuggestionAnswer } from "../services/composer-suggestion";
 import type { LiveVoiceWidget } from "../live-voice/widget-window";
 import type { IpcRegistrar } from "./types";
 import type { createTraySessions } from "../tray-sessions";
-import type { createTaskbarUnreadBadge } from "../taskbar-unread-badge";
 
 import { registerLanWebUiIpc } from "../lan-webui/ipc";
 
@@ -60,7 +64,6 @@ export type RegisterIpcDependencies = {
   /** Push the live computer-use grant to the renderer's indicator. */
   publishComputerGrant: (grant: import("@pi-desktop/shared").ComputerGrantView | null) => void;
   traySessions: ReturnType<typeof createTraySessions>;
-  taskbarUnreadBadge: ReturnType<typeof createTaskbarUnreadBadge>;
   getSidecar: () => AgentSidecar | null;
   getAgentHostBridge: () => AgentHostBridge | null;
   /**
@@ -87,6 +90,8 @@ export type RegisterIpcDependencies = {
   /** Host activation plus the inline-visualization switch, for runtime consumers. */
   runtimeDisabledBuiltinSkills: () => Promise<string[]>;
   completionNoticeTurns: Set<string>;
+  /** The Skill sources each admitted turn published (ADR remote-project-skills). */
+  skillScopes: SessionSkillScopes;
   /** Mode definition catalog and staged run coordination (ADR mode-definitions). */
   modeServices: ModeServices;
   liveCallService?: LiveCallService;
@@ -135,6 +140,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     completionNoticeTurns,
     isTurnDispatchable,
     sessionProjects,
+    skillScopes,
     persistenceOutbox,
     logger,
     plugins,
@@ -182,7 +188,6 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     markLifecycleDialogRendererReady,
     respondLifecycleDialog,
     traySessions,
-    taskbarUnreadBadge,
     executeNativeMenuAction,
     scheduledRunsBySession,
     isDevelopmentBuild,
@@ -225,7 +230,6 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     const handler = async (...args: any[]) => {
       const result = await fn(...args);
       traySessions.observeInvoke(channel);
-      taskbarUnreadBadge.observeInvoke(channel);
       return result;
     };
     ipcHandlers.set(channel, handler);
@@ -289,6 +293,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     updater,
   });
   registerStorageIpc({ registrar, getMainWindow, restart: dependencies.restartForStorage });
+  registerBrowserCookiesIpc({ registrar, getHost });
   registerNotificationIpc({
     registrar,
     getHost,
@@ -301,6 +306,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sendToRenderer,
   });
   registerSidebarCollaborationIpc(registrar, getHost);
+  registerSessionModelIpc({ registrar, getHost, getSidecar, activeTurns, acquireSessionOperation,
+    enrichSession, plugins, isTurnDispatchable, approvedExecutionIdsBySession,
+    getTurnFinalization: dependencies.getTurnFinalization, resolveSessionModel: dependencies.resolveSessionModel });
   registerSessionIpc({
     registrar,
     getHost,
@@ -318,7 +326,13 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     forgetTranscriptRewriteHistory,
     stripWinLongPrefix,
     modeCatalog: dependencies.modeServices.catalog,
-    onSessionDeleted: (sessionId) => pluginViews.closeContext({ sessionId }),
+    onSessionMoved: (id) => skillScopes.revoke(id),
+    onSessionDeleted: (sessionId) => {
+      pluginViews.closeContext({ sessionId });
+      getAgentHostBridge()?.agentHost.forgetSession(sessionId);
+      dependencies.continuationCircuitBreaker?.reset(sessionId);
+      skillScopes.revoke(sessionId);
+    },
   });
   registerSettingsIpc({
     registrar,
@@ -337,6 +351,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     applyKeepAwakeWhileRunning,
     applyForegroundCacheWarming,
     applyUpdatePreference: (preference) => updater.setPreference(preference),
+    applyUpdateChannel: (channel) => void updater.setChannel(channel),
     resolveEffectiveCommandShell,
     liveCallService,
   });
@@ -348,6 +363,12 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerBackgroundTasksIpc({
     registrar,
     getHost,
+  });
+  // The Host returns the authoritative continuation decision after Goal resume.
+  registerGoalsIpc({
+    registrar,
+    getHost,
+    continueRun: (sessionId) => dependencies.modeServices.runs.continueResumedGoal(sessionId),
   });
   const invalidateCacheWarming = async () => {
     await getSidecar()?.call("agent.invalidateCacheWarming", { all: true }).catch(() => undefined);
@@ -388,6 +409,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   });
   const loadComposerTemplatesCached = createComposerTemplateLoader(logger);
   const composerCommandService = registerComposerIpc({
+    getComposerSession: (id) => sessionForFiles(getHost, id, getSidecar),
     registrar,
     userMcp,
     refreshUserMcp,
@@ -396,7 +418,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     optionalWorkspaceRoot,
     activeUserSkills,
     disabledBuiltinSkills: runtimeDisabledBuiltinSkills,
-    modeSkills: (mode) => enabledModeSkills(dependencies.modeServices.catalog, mode).catch(() => []),
+    modeSkills: createModeSkillRuntime({ catalog: dependencies.modeServices.catalog, getHost }).catalog,
     pluginActiveInProject,
     loadComposerTemplatesCached,
   });
@@ -502,8 +524,14 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     setNotificationViewingSessionId,
     optionalWorkspaceRoot,
     composerCommandService,
+    turnSkillSources: {
+      published: (sessionId, turnId) => skillScopes.published(sessionId, turnId),
+      current: (projectPath, binding) => activeUserSkills(projectPath, binding),
+    },
     loadComposerTemplatesCached,
     modeRuns: dependencies.modeServices.runs,
+    continuationCircuitBreaker: dependencies.continuationCircuitBreaker,
+    onBackgroundWorkDrained: dependencies.onBackgroundWorkDrained,
   });
 
   registerPluginIpc({

@@ -1,11 +1,65 @@
 # E2E Scenarios: Providers and Models
 
+## E2E-MODEL-active-request-switch
+
+- **Preconditions**: Build Desktop with the Pi dependencies pinned in
+  `pnpm-lock.yaml` and a native Host that supports paginated context restore.
+  Use an isolated temporary home, data directory and Chromium profile, an
+  empty MCP/agent catalog, and a simulated provider on localhost. Do not use
+  the installed app or real provider credentials.
+- **Steps**: Submit through the real Composer. A returns a Bash tool call that
+  blocks at the fixture's loopback HTTP barrier. While that tool is running,
+  open the actual model menu, select the provider section and B, and observe
+  Queued. Release the tool; B must receive the original prompt, A's tool call,
+  and its real result. Wait for completion and read durable session messages.
+- **Expected**: Exactly A then B, one tool execution, one durable turn, applied
+  status before completion, actual A/B message identities and 101/11 versus
+  202/22 usage. Saved B persists; completion sends no extra request. When
+  Electron is still running at teardown, Windows terminates the owned tree
+  and verifies that all captured PIDs have exited before deleting the successful
+  profile. POSIX signals the process group and waits for Electron to exit;
+  it does not independently verify descendant exit.
+- **Specs linked**: [Session model binding](../../03-runtime/13-model-catalog-and-selection.md#4-session-model-binding),
+  [Agent runtime](../../03-runtime/02-agent-runtime.md),
+  [Composer controls](../../04-ux/08-component-spec.md), and the
+  [request-boundary switching ADR](../../../adr/desktop-request-boundary-model-switching.md).
+- **Acceptance criterion**: B (model configuration), C (sessions and streaming chat)
+- **Milestone**: M6+
+- **Status**: Automated
+- **Command:** `PI_DESKTOP_HOST_BIN=<built-host> node scripts/e2e-model-hot-switch.mjs`.
+  `PI_SCRATCH_DIR` isolates temporary state; optional
+  `PI_MODEL_SWITCH_EVIDENCE_DIR` retains the receipt and Desktop log.
+- **Boundary coverage:** Runtime integration tests cover B→C, inner/outer retry
+  binding, target credentials/no-auth/OAuth, cross-API tool history, thinking,
+  fast mode and target 401. Handler/store tests cover malformed input, exact ACK
+  tuple, lost ACK without replay, failed save, applied-before-ACK, navigation
+  and old-turn ACK after finalization/new launch. Runtime tests also cover a
+  summary on B that persists with B's attribution while C receives the next
+  request and the steering accepted during preparation. Local budget, checkpoint
+  and plugin validation failures report `failed` before dispatch; Stop does not.
+  A late queued ACK cannot overwrite failure. Reverse-auth tests verify that a
+  rejected choice restores the previous release target without revoking active
+  child or replacement-turn grants. The runtime fixtures restore an excluded
+  checkpoint anchor across pages before switching and verify that lazy archive
+  loading after compaction preserves the active child binding and chain.
+
 ## E2E-provider-refresh-remote-identity
 
 Render the normal Composer toolbar for an active remote session that denies Stop/local tools, then refresh providers while session inventory omits the Host. Verify the remote identity and capability restrictions remain, and the Stop control remains disabled. Return an authoritative summary and verify its updated capabilities replace the retained value. Coverage: `provider-refresh-remote-identity.test.mjs`, remote project regressions and `scripts/e2e-provider-refresh-remote-identity.mjs` with production ComposerToolbar/useAppStore in Electron.
 
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Provider setup, credentials, OAuth, model catalogs, wire protocols, usage, and hosted search.
 > Scenario template, gates, and traceability live in the plan.
+
+## E2E-PROVIDER-tool-argument-replay-order
+
+- Use a loopback Chat Completions provider that returns a tool call with
+  deliberately unsorted keys, including objects inside a two-element array.
+  Capture the next request while the runtime is live.
+- Restart the runtime, resume the same session, and capture the next request.
+  Compare the earlier call's `tool_calls[].function.arguments` strings byte
+  for byte. Verify both array elements stay in order and the historical tool
+  call is paired with its result without running again.
+- The focused wire regression is in `transcript-payload.test.ts`.
 
 ## E2E-PROVIDER-foreground-cache-warming
 
@@ -39,8 +93,9 @@ Render the normal Composer toolbar for an active remote session that denies Stop
   warming. Check that a short wait sends nothing and a long wait stops by the
   original 30-minute limit.
 - Select a conversation while its first response is streaming. Verify it
-  qualifies for idle warming after a local prefix check. Verify unchanged
-  nested instructions allow warming and an edit stops it. Verify SDK session
+  qualifies for idle warming after a local prefix check. Verify nested
+  instructions, unchanged or edited, allow warming because they are not part of
+  the system prompt, and a root instruction edit stops it. Verify SDK session
   deletion, an offscreen new turn, and successful project memory, group
   instruction, or MCP configuration writes discard the old request.
 - Verify Copilot sends no refresh. In an isolated worktree using Host-owned
@@ -67,7 +122,8 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 Hold the first idle configuration response, select a second model, then release
 both responses. Assert a single in-flight write and the final newest model.
 Coverage: `session-model-write-order.test.mjs`, using real slice/coordination
-with only Host API controlled. Running-turn configuration remains queued.
+with only Host API controlled. Mode/permission changes remain queued while running;
+Desktop model-only changes use E2E-MODEL-active-request-switch.
 
 ## E2E-PROVIDER-DASHSCOPE-terminal-parameter-error
 
@@ -1139,10 +1195,11 @@ with only Host API controlled. Running-turn configuration remains queued.
 
 - **Preconditions**: Provider configured with known pi-ai context/output
   limits; a fixture can produce repeated tool turns and large capped tool
-  results without finishing the agent run. Automatic protection is always on
-  and has no settings.
+  results without finishing the agent run. Automatic protection is always on.
+  Use the default global pi-desktop compression strategy for this scenario.
 - **Steps**:
-  1. Start one agent task whose tool loop grows past the hard budget.
+  1. Search Settings for `Compression strategy` and verify the global choice.
+     Start one agent task whose tool loop grows past the hard budget.
   2. Let at least three `turn_end` events occur before `agent_end`; observe the
      composer/session controls, processing rows, transcript, and toasts.
   3. Continue until a checkpoint is installed, then allow the task to finish.
@@ -1204,7 +1261,7 @@ with only Host API controlled. Running-turn configuration remains queued.
   - At the hard boundary a durable checkpoint is created before the next model
     request. The complete visible transcript is unchanged, and the continued
     task stays below the model-aware safe budget.
-  - After a checkpoint the next provider request contains no assistant or tool
+  - With the default pi-desktop strategy, the next provider request after a checkpoint contains no assistant or tool
     message from before the boundary — only the summary and, while an active
     turn continues, its latest user message, which may carry the
     checkpoint-truncation marker. A completed-turn checkpoint has an empty
@@ -1228,23 +1285,16 @@ with only Host API controlled. Running-turn configuration remains queued.
     replaced the failed assistant with a summary or retained user message, the
     retry keeps that current compacted transcript and calls `continue()`; it
     does not surface the missing-assistant guard error (issue #1768).
-  - If automatic summary generation fails, a durable retained-tail fallback
-    checkpoint is appended, the run stays active, and one warning explains
-    that older model context was reduced; the transcript row for that
-    checkpoint reads "summary generation failed · recent context retained",
-    never `summary ≈N tokens` (ADR 0282). Before that fallback, the summary
-    request retries transient provider failures up to three times with
-    2s/4s/8s backoff, Stop cancels the backoff, deterministic failures do not
-    retry, and an input whose serialized prompt exceeds the window is sent
-    once more with tool results cut to a short prefix rather than skipping the
-    model. If fallback persistence or the safe budget guard fails,
-    `CONTEXT_COMPACTION_FAILED` is emitted once.
-    The fallback's recovery notice precedes the retained window even when it
-    contains only the active request.
-  - If the newest checkpoint is already the transcript leaf when a follow-up
-    prompt crosses the hard budget, the runtime rebuilds a smaller tail from
-    the full transcript and carries the existing summary forward instead of
-    reporting that there is no new context to compact.
+  - Summary requests retry transient provider failures up to three times with
+    2s/4s/8s backoff. Stop cancels the backoff. Deterministic failures do not
+    retry. Oversized summary inputs are reduced and, if necessary, chunked.
+    If compaction still fails, the turn ends with `CONTEXT_COMPACTION_FAILED`.
+    No new checkpoint, successful recovery toast or follow-up request appears.
+  - If the latest checkpoint is already the transcript leaf and a follow-up
+    cannot fit, the turn stops rather than replacing the valid checkpoint
+    with a smaller window. Reopening a pre-upgrade retained-tail checkpoint
+    still shows the historical failed-summary label and replays its recovery
+    notice before the retained window.
   - The budget reminders appear at most once each per checkpoint window, never
     in the transcript, and never in a persisted system prompt. On a model
     without mid-conversation system messages (for example a local OpenAI
@@ -1255,8 +1305,11 @@ with only Host API controlled. Running-turn configuration remains queued.
     compaction warning, because the user asked for it. Compaction failures
     surface once through `CONTEXT_COMPACTION_FAILED` without duplicate error
     toasts.
-  - Settings contains no context-management card and Settings search returns no
-    compaction rows.
+  - Settings search finds **Conversation → Context management**. It contains
+    exactly one global **Compression strategy** selector, with pi-desktop
+    selected and Codex style available. There is no session or project override
+    and no switch to disable protection. See `E2E-HOOKS-context-strategy` for
+    switching between native and plugin strategies.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `03-runtime/02-agent-runtime.md`, `03-runtime/03-tools-and-permissions.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/06-host-rpc-protocol.md`,
@@ -1743,6 +1796,11 @@ with only Host API controlled. Running-turn configuration remains queued.
      request through the real Anthropic adapter to an intercepted HTTP boundary.
      Confirm the sibling does not supply chat limits, reasoning levels or effort
      mappings.
+  6. On an unrecognized relay, discover and look up Sonnet 4.5 by its exact
+     IDs with the owner records absent; repeat after a catalog refresh.
+  7. Sign in to the ChatGPT fixture and discover `gpt-6.3-astra` from a versioned
+     `/codex/models` response. Select Astra for OpenAI and ChatGPT, then send a
+     turn at `max` thinking through each real adapter to intercepted HTTP.
 - **Expected**: models.dev fields prefill known model bindings and remain the
   published metadata source. Provider keys are never included in the fixed
   models.dev request. Custom IDs without metadata retain generic defaults.
@@ -1750,13 +1808,23 @@ with only Host API controlled. Running-turn configuration remains queued.
   exact models.dev match supplies its chat limits and reasoning shape. The
   selected adapter keeps its wire behavior, and Copilot Bearer authentication
   remains unchanged.
+  The retired Sonnet 4.5 IDs keep their known limits and capabilities on the
+  relay without borrowing prices or routing, inventing variants, or adding IDs
+  to a named provider's model list. Current catalog matches and endpoint-reported
+  limits still take precedence.
+  GPT-6.3 Astra is offered when the account lists it. Both routes send the exact
+  model ID and `max` effort without offering `off` or `minimal`. The OpenAI API
+  shows its published 1.05M token window and the native ChatGPT deployment
+  shows its 272k default window.
 - **Specs linked**: `03-runtime/11-provider-model-system.md` §6.2 and §8a,
   `03-runtime/13-model-catalog-and-selection.md` §11.1–§12, ADR 0134
 - **Acceptance**: B (model config), C (conversation & stream), Security
 - **Milestone**: M6+
 - **Status**: OAuth-to-runtime-binding-to-adapter HTTP contract automated in
-  `apps/desktop/test/vendor-oauth-login.test.mjs`. Full provider-dialog journey
-  Draft. No live account or paid provider request is required for this fixture.
+  `apps/desktop/test/vendor-oauth-login.test.mjs`; relay discovery, lookup, and
+  refresh covered by `provider-endpoint-metadata.test.mjs` and
+  `models-dev-catalog.test.mjs`. Full provider-dialog journey Draft. No live
+  account or paid provider request is required for these fixtures.
 
 ## E2E-PROVIDER-custom-form-excludes-account-formats: Keep account APIs out of new custom services
 
@@ -2369,6 +2437,8 @@ conversation content or credentials. A skipped test remains NOT RUN, not PASS.
   downloads, multiple artifacts, text/response IDs and physical usage provenance.
 - Shared/Main/Host tests replay parent, delegate and image records, including late
   old-turn usage, and assert one ledger entry per physical operation.
+- Replay an equal-total snapshot without optional cache fields. The Host keeps
+  the existing cache counts and can still add pricing to the same operation.
 - Production sidecar hosted-search E2E covers seven scenarios with offline
   providers, delegation and persisted restore. Standalone OAuth tests execute
   actual login modules outside the repository with mocked external I/O.
@@ -2566,3 +2636,35 @@ Image-model marking explains chat/default-menu exclusion and distinguishes gener
 - **Acceptance:** Offline runtime/contract validation.
 - **Milestone:** Maintenance.
 - **Status:** Candidate validation recorded in `docs/project/pi-152-adoption.md`.
+
+## E2E-PI-180-kernel-upgrade
+
+- **Preconditions:** Exact Pi 1.8.0 release-group pins and rebased package
+  patches in a dedicated worktree, isolated fixture state, and no real provider
+  credentials.
+- **Steps:** Run the runtime, native Pi session, identity, image-generation,
+  and patch-gate suites against the installed 1.8.0 packages. Generate through
+  fixture transports with a catalogued OpenRouter `/images` model, a
+  catalogued chat-route model, and an uncatalogued OpenRouter id. Continue a
+  native Pi session whose Pi settings still carry `enableInstallTelemetry`.
+  Run the offline hosted-search scenarios against a freshly built sidecar.
+- **Expected:** `/images` models post to `{baseUrl}/images`; chat-route and
+  uncatalogued models post to `{baseUrl}/chat/completions`; no image request
+  is retried. Native sessions send pi-coding-agent's identity with Pi
+  attribution and report 1.8.0, while Desktop-owned paths keep
+  `attribution: null`. DeepSeek Flash keeps mid-conversation system updates
+  from the installed catalog. Hosted-search capture, replay, and local
+  request-error mapping from the Desktop patches remain intact. No provider
+  credentials or live services are used.
+- **Coverage:** `pi-images.test.ts`, `native-pi-session.test.ts`,
+  `pi-upstream-1.5-identity.test.ts`, `flash-transcript.test.ts`,
+  `pi-ai-provider-sync.test.ts`, `anthropic-oauth-retry.test.mjs`,
+  `vendor-oauth-login.test.mjs`, `scripts/pi-patch-hash.test.mjs`,
+  `pnpm check:pi-patches`, `pnpm check:pi-dependencies`, plus the existing
+  `test:e2e:hosted-search`, `test:e2e:images`, and
+  `test:e2e:trusted-extensions` commands.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md),
+  [image generation](../../03-runtime/21-image-generation.md).
+- **Acceptance:** Offline runtime/contract and isolated process validation.
+- **Milestone:** Maintenance.
+- **Status:** Candidate validation recorded in `docs/project/pi-180-adoption.md`.

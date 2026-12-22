@@ -104,9 +104,11 @@ export function registerPluginUiIpc({
       throw Object.assign(new Error("Plugin session context requires the main window's top frame"), { errorCode: "PERMISSION_DENIED" });
     }
   };
-  let selectedSession: { id: string; projectPath: string | null; bootId: string | null; frame: IpcMainInvokeEvent["senderFrame"]; live: () => boolean } | null = null;
+  let selectedSession: { id: string; projectPath: string | null; isolatedWorktree: boolean; bootId: string | null; frame: IpcMainInvokeEvent["senderFrame"]; live: () => boolean } | null = null;
   const cards = createPluginContextCards({ plugins, selection: () => selectedSession?.live() ? selectedSession : null,
-    currentWorkspacePath, pluginActiveInProject, locale: getUpdaterLocale });
+    currentWorkspacePath, pluginActiveInProject, locale: getUpdaterLocale,
+    sendRefresh: (sessionId, cards) => selectedSession?.frame?.send(IPC.event.pluginContextCardsChanged, { sessionId, cards }) });
+  plugins.setServices?.({ refreshContextCard: cards.refresh });
   registrar.handleWithEvent(IPC.invoke.pluginContextCardsRead, async (event, sessionId: unknown) => {
     assertShell(event);
     const frame = event.senderFrame;
@@ -132,7 +134,7 @@ export function registerPluginUiIpc({
     async (
       event,
       payload:
-        | { sessionId?: string | null; projectPath?: string | null; seq?: number | null; bootId?: string | null }
+        | { sessionId?: string | null; projectPath?: string | null; isolatedWorktree?: boolean | null; seq?: number | null; bootId?: string | null }
         | null,
     ) => {
       assertShell(event);
@@ -153,10 +155,17 @@ export function registerPluginUiIpc({
       }
       const projectPath =
         typeof payload?.projectPath === "string" ? payload.projectPath.trim() : "";
-      if (selectedSession?.id !== sessionId || selectedSession.projectPath !== (projectPath || null) || selectedSession.bootId !== bootId || !selectedSession.live()) {
+      const isolatedWorktree = payload?.isolatedWorktree === true;
+      if (
+        selectedSession?.id !== sessionId ||
+        selectedSession.projectPath !== (projectPath || null) ||
+        selectedSession.isolatedWorktree !== isolatedWorktree ||
+        selectedSession.bootId !== bootId ||
+        !selectedSession.live()
+      ) {
         const { sender, senderFrame } = event;
         const live = () => !sender.isDestroyed() && sender.mainFrame === senderFrame;
-        selectedSession = { id: sessionId, projectPath: projectPath || null, bootId, frame: senderFrame, live };
+        selectedSession = { id: sessionId, projectPath: projectPath || null, isolatedWorktree, bootId, frame: senderFrame, live };
         cards.selectionChanged();
       }
       setActivePluginSession({ sessionId, projectPath: projectPath || null });
@@ -172,7 +181,7 @@ export function registerPluginUiIpc({
     async (
       event,
       payload:
-        | { requestId?: unknown; shown?: unknown; reason?: unknown; revision?: unknown }
+        | { requestId?: unknown; shown?: unknown; reason?: unknown; revision?: unknown; action?: unknown; retained?: unknown }
         | null,
     ) => {
       registrar.assertMainWindowSender(event);
@@ -190,6 +199,8 @@ export function registerPluginUiIpc({
       settleComposerSuggestion({
         requestId,
         shown: payload?.shown === true,
+        ...(payload?.action === "regenerate" ? { action: "regenerate" } : {}),
+        ...(payload?.retained === true ? { retained: true } : {}),
         ...(reason ? { reason } : {}),
         ...(revision ? { revision } : {}),
       });
@@ -366,11 +377,20 @@ export function registerPluginUiIpc({
       location?: string;
       tabId?: string;
       selection?: string;
+      requestId?: string;
+      restoreOnly?: boolean;
     }) => {
       const pluginId = String(payload?.pluginId ?? "");
       const viewId = String(payload?.viewId ?? "");
       const sessionId = String(payload?.sessionId ?? "").trim();
       const location = String(payload?.location ?? "").trim();
+      const requestId = payload?.requestId;
+      if (requestId !== undefined && (typeof requestId !== "string" || !requestId.trim() || requestId.length > 256)) {
+        throw new Error("INVALID_ARGUMENT: invalid view open request id");
+      }
+      if (payload?.restoreOnly !== undefined && typeof payload.restoreOnly !== "boolean") {
+        throw new Error("INVALID_ARGUMENT: invalid view restore flag");
+      }
       const isBrowserView = pluginId === BROWSER_PLUGIN_ID && viewId === BROWSER_VIEW_ID;
       const loaded = plugins.getLoaded(pluginId);
       if (!loaded) throw new Error("plugin not loaded");
@@ -419,7 +439,7 @@ export function registerPluginUiIpc({
         // The browser view owns an address bar and its own history, so its
         // location keeps going through `browserHost`; every other contributed
         // view receives the opener's subject untouched (D320 follow-up).
-        ...(isBrowserView || !location ? {} : { location }),
+        ...(isBrowserView || !location ? {} : { location, requestId, restoreOnly: payload?.restoreOnly }),
         ...(selection === undefined ? {} : {
           selection: { sessionId, text: selection, isCurrentSession },
         }),
