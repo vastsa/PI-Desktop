@@ -405,3 +405,11 @@ test("tool usage aggregates repeated calls in first-seen order", () => {
     },
   ]);
 });
+
+test("live probe wins for catalog-owned bindings, manual override wins for user bindings", () => {
+  const providerModels = { infernix: [{ modelId: "muse", contextWindow: 800_000 }] };
+  const autoProvider = { id: "infernix", models: [{ id: "muse", contextWindow: 1_048_576, contextWindowSource: "catalog" }] };
+  const manualProvider = { id: "infernix", models: [{ id: "muse", contextWindow: 1_048_576, contextWindowSource: "user" }] };
+  assert.equal(resolveContextWindow("infernix", "muse", providerModels, [autoProvider]), 800_000);
+  assert.equal(resolveContextWindow("infernix", "muse", providerModels, [manualProvider]), 1_048_576);
+});

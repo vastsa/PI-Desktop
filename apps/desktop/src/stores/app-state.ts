@@ -10,6 +10,8 @@ import type {
   AppVersionInfo,
   AskToolResolution,
   Mode,
+  LiveContextWindowEntry,
+  LiveContextWindowMetadata,
   ModelInfo,
   OnboardingState,
   PermissionMode,
@@ -176,6 +178,14 @@ export type AppState = {
   rememberModel: (model: { providerId?: string; modelId?: string }) => void;
   /** Discovered model lists per provider id (composer model menu). */
   providerModels: Record<string, ModelInfo[]>;
+  liveContextWindows: Record<string, LiveContextWindowEntry>;
+  setLiveContextWindow: (
+    providerId: string,
+    modelId: string,
+    contextWindow: number,
+    metadata?: LiveContextWindowMetadata | string,
+    probeStartedAt?: number,
+  ) => void;
   workspace?: ProjectWorkspace | null;
   onboarding?: OnboardingState;
   plugins: PluginSummary[];

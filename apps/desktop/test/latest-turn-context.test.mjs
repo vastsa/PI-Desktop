@@ -288,3 +288,17 @@ test("latest turn inspector includes filtered placeholder-thinking replies in tu
   assert.equal(hiddenOnly?.turnUsage.outputTokens, 200);
   assert.equal(hiddenOnly?.responseDurationMs, 1_000);
 });
+
+test("live probed window overrides catalog binding, not a user override", () => {
+  const completed = message("a1", "assistant", "hello", {
+    createdAt: "2026-09-08T00:00:01.000Z",
+    providerId: "provider",
+    modelId: "catalog-model",
+    usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+  });
+  const messages = [message("u1", "user", "hi"), completed];
+  const autoProviders = [{ id: "provider", contextWindow: 64_000, models: [{ id: "catalog-model", contextWindow: 1_048_576, contextWindowSource: "catalog" }] }];
+  const manualProviders = [{ id: "provider", contextWindow: 64_000, models: [{ id: "catalog-model", contextWindow: 1_048_576, contextWindowSource: "user" }] }];
+  assert.equal(latestTurnContextInspector(messages, providerModels, autoProviders, undefined, undefined, { "provider:catalog-model": 800_000 }).contextWindow, 800_000);
+  assert.equal(latestTurnContextInspector(messages, providerModels, manualProviders, undefined, undefined, { "provider:catalog-model": 800_000 }).contextWindow, 1_048_576);
+});
