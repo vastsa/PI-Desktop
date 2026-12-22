@@ -125,6 +125,7 @@ let pluginModule = null;
 const pending = new Map();
 const invocations = new Map();
 const invocationContext = new AsyncLocalStorage();
+const userGestureContext = new AsyncLocalStorage();
 let nextCallId = 1;
 
 /** Proxy a host API call to the broker and await its verdict. */
@@ -133,12 +134,20 @@ function call(api, args = []) {
   if (invocation && (invocation.controller.signal.aborted || invocations.get(invocation.id) !== invocation)) {
     return Promise.reject(invocation.controller.signal.reason ?? toolAbortedError("Plugin tool invocation finished"));
   }
+  const gestureToken = invocation ? undefined : userGestureContext.getStore();
   const id = `c${nextCallId++}`;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject, invocationId: invocation?.id });
     try {
       send(
-        { t: "call", id, api, args, ...(invocation ? { invocationId: invocation.id } : {}) },
+        {
+          t: "call",
+          id,
+          api,
+          args,
+          ...(invocation ? { invocationId: invocation.id } : {}),
+          ...(typeof gestureToken === "string" && gestureToken ? { userGestureToken: gestureToken } : {}),
+        },
         // An async delivery failure means the channel to the broker is gone:
         // fail the pending call and take the same terminal break as every
         // other transport error. A null argument is a successful flush, not
@@ -1027,7 +1036,15 @@ onHostMessage((message) => {
     return;
   }
   if (message.t === "call") {
-    void invocationContext.run(undefined, () => handleParentCall(message.method, message.payload, message.invocationId, message.id))
+    const gestureToken =
+      typeof message.userGestureToken === "string" && message.userGestureToken
+        ? message.userGestureToken
+        : undefined;
+    void userGestureContext.run(gestureToken, () =>
+      invocationContext.run(undefined, () =>
+        handleParentCall(message.method, message.payload, message.invocationId, message.id),
+      ),
+    )
       .then((value) => {
         trySend({ t: "res", id: message.id, ok: true, value: value ?? null });
       })
