@@ -559,6 +559,7 @@ export const IPC = {
     agentQueueChanged: "pi-desktop/agent/event/queueChanged",
     hostStatus: "pi-desktop/app/event/hostStatus",
     toast: "pi-desktop/app/event/toast",
+    providerContextChanged: "pi-desktop/provider/event/contextChanged",
     /**
      * The first plaintext hop to an endpoint the user typed, sent once and only
      * until the shell records `networkPolicy.insecureNoticeAcknowledged`. The

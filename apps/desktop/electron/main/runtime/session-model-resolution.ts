@@ -9,7 +9,7 @@ export type SessionModelResolver = (sessionId: string, session: Pick<SessionSumm
 
 export function createSessionModelResolver({ runtimeState, modelsDevCatalog, vendorOAuth, bindingForModel, normalizeThinkingLevel,
   discoveredContextWindow }: Pick<SessionLaunchRuntimeDependencies, "runtimeState" | "modelsDevCatalog" | "vendorOAuth" | "bindingForModel" | "normalizeThinkingLevel"> & {
-    discoveredContextWindow: (provider: RuntimeProvider, modelId: string) => Promise<number | undefined>;
+    discoveredContextWindow: (provider: RuntimeProvider, modelId: string, credential?: { apiKey?: string }) => Promise<number | undefined>;
   }) {
   return async (sessionId: string, session: Pick<SessionSummary, "providerId" | "modelId" | "thinkingLevel" | "fastMode">,
     settings: AppSettings, overrides: { providerId?: string; modelId?: string; thinkingLevel?: SessionThinkingLevel } = {}) => {
@@ -117,10 +117,11 @@ export function createSessionModelResolver({ runtimeState, modelsDevCatalog, ven
     const boundModelConfig = resolvedLimits
       ? modelConfigWithBinding(resolvedLimits.catalogConfig, resolvedLimits.binding)
       : catalogModelConfig;
-    // The saved endpoint can serve a different window from the published model.
-    // Follow its discovered value for catalog-owned bindings, like the inspector.
+    // Precedence: a manual override ("user") always wins. Only a catalog-owned
+    // binding ("auto") follows the live probe, so a 1M setting does not hide
+    // an 800K engine start.
     const discoveredWindow = !isVendorAccount && storedModel?.contextWindowSource === "catalog"
-      ? await discoveredContextWindow(provider, modelId)
+      ? await discoveredContextWindow(provider, modelId, { apiKey: secret.value })
       : undefined;
     const modelConfig = discoveredWindow === undefined ? boundModelConfig : {
       ...boundModelConfig,

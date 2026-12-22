@@ -14,20 +14,24 @@ test("session launch resolves Jev credentials only for opted-in Agent and PTC mo
   const priorHome = process.env.HOME;
   process.env.HOME = temp;
   try {
-    const bundle = join(temp, "session-launch.mjs");
+    const bundleDir = join(temp, "bundle");
     await build({
       stdin: { contents: `export * from "./session-launch"; export * from "./mode-catalog";
         export * from "./mode-skills"; export { parseUserModeDocument } from "@pi-desktop/agent-runtime";`,
         resolveDir: join(root, "apps/desktop/electron/main/runtime") },
-      outfile: bundle,
+      outdir: bundleDir,
       bundle: true,
       platform: "node",
       format: "esm",
       packages: "external",
+      splitting: true,
       nodePaths: [join(root, "apps/desktop/node_modules")],
     });
+    // Split output keeps the Electron certificate-retry chunk lazy: the entry
+    // chunk never imports `electron`, so plain Node can load the production
+    // launch code without an app runtime.
     const { createSessionLaunchRuntime, createModeCatalogService, readUserModeDocuments,
-      parseUserModeDocument, createModeSkillRuntime } = await import(pathToFileURL(bundle).href);
+      parseUserModeDocument, createModeSkillRuntime } = await import(pathToFileURL(join(bundleDir, "stdin.js")).href);
     const provider = {
       id: "fixture-provider",
       name: "Fixture provider",
