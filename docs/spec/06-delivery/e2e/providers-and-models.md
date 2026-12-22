@@ -2538,7 +2538,7 @@ conversation content or credentials. A skipped test remains NOT RUN, not PASS.
   price toast instead. Step 3 clears the mark and the field. Step 4 refuses
   with the model-settings hint and stores nothing. Step 5 keeps the switch on
   the fork and across restart. Subagent and compaction requests never carry
-  the field. Remote sessions refuse `/fast`. A trusted extension that switches
+  the field. Remote sessions refuse `/fast` and `/ultrafast`. A trusted extension that switches
   the session to its own Responses model sends its next request without the
   field.
 - **Ultrafast (#2507)**: on the same allowed model, `/ultrafast` shows the

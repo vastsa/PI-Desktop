@@ -86,17 +86,21 @@ window.checkComposerGrant = async () => {
         slot: "composerControl", positions: ["left", "right"], component: () => <button>Plugin control</button>,
       });
       document.documentElement.style.setProperty("--font-scale", String(scale));
-      flushSync(() => root.render(
+      const render = tier => flushSync(() => root.render(
         <div className="composer-stack" style={{ width, transition: "none" }}>
           <ComposerStatus t={i18n.t} queuedPrompts={[]} droppedDirectories={[{ path: "/demo" }]} />
           <div className="composer-shell">
             <ComposerToolbar {...TOOLBAR_PROPS} t={i18n.t} modelLabel="Example Pro with a long name" workSessionId="demo"
-              modelFastMode thinkingLevel="high" thinkingLabel="high" composerTransforms={[transform]}
+              modelFastModeTier={tier} thinkingLevel="high" thinkingLabel="high" composerTransforms={[transform]}
               revisingPlan={revision} runActive={!revision} hasDraftContent value="follow up" submit={async () => { submitted = true; }}
               abort={async () => { aborted = true; }} />
           </div>
         </div>,
       ));
+      render("ultrafast");
+      await settle();
+      checkToolbar(document.querySelector(".composer-toolbar"), `${locale} ${width}px ${scale}x ultrafast`, slots);
+      render("fast");
       await settle();
       const status = document.querySelector(".computer-use-indicator");
       const bar = document.querySelector(".composer-toolbar");

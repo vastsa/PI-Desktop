@@ -2051,8 +2051,9 @@ limit, may exceed the targets. No cache eviction changes durable history.
   the read API also normalizes either legacy value defensively. Older binaries
   reject v43; restore the v42 backup to downgrade.
 - **Schema v44 is additive.** It adds `sessions.fast_mode_tier` (#2507),
-  defaulting to `fast` for every existing session. The migration keeps a v43
-  backup.
+  defaulting to `fast` for every existing session, after a verified
+  `pi.sqlite.v43.bak`. Older binaries reject v44; restore the v43 backup to
+  downgrade.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded

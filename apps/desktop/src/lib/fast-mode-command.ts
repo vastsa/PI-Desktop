@@ -77,6 +77,9 @@ export async function toggleSessionFastMode(tier: FastModeTier = "fast"): Promis
     return;
   }
 
+  // Turning off resets the tier: the host keeps an omitted one, and a caller
+  // that later sends only `fastMode: true` must get the default tier.
+  const nextTier: FastModeTier = enabled ? tier : "fast";
   if (activeSession) {
     await store.configureActiveSession({
       mode: activeSession.mode,
@@ -84,17 +87,17 @@ export async function toggleSessionFastMode(tier: FastModeTier = "fast"): Promis
       modelId: activeSession.modelId,
       thinkingLevel: activeSession.thinkingLevel,
       fastMode: enabled,
-      ...(enabled ? { fastModeTier: tier } : {}),
+      fastModeTier: nextTier,
     });
     // A pending plan review or a read-only session leaves the switch as is.
     const after = useAppStore.getState().sessions.find((session) => session.id === activeSession.id);
-    if ((after?.fastMode === true) !== enabled) return;
+    if ((after?.fastMode === true) !== enabled || normalizeFastModeTier(after?.fastModeTier) !== nextTier) return;
   } else {
     useAppStore.setState((state) => ({
       draftConfiguration: {
         ...state.draftConfiguration,
         fastMode: enabled,
-        ...(enabled ? { fastModeTier: tier } : {}),
+        fastModeTier: nextTier,
       },
     }));
   }

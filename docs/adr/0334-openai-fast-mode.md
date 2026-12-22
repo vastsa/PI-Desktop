@@ -55,7 +55,8 @@ to Fast. It reuses this switch instead of adding a second one:
 - `/ultrafast` (`builtin.session.ultrafast`) toggles the same
   `sessions.fast_mode` switch and stores `sessions.fast_mode_tier`
   (`fast | ultrafast`, schema v44, default `fast`). The command naming the tier
-  that is already on turns the switch off; the other one changes the tier.
+  that is already on turns the switch off and resets the tier to `fast`; the
+  other one changes the tier.
 - The tier needs the same `fastModeAllowed` opt-in and wires; there is no
   separate per-model Ultrafast setting, because a model allowed to spend more
   for speed is the same decision at either tier.

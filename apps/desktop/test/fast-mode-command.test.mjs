@@ -111,15 +111,17 @@ test("/fast points to model settings instead of toggling a stale switch on an un
   assert.deepEqual(toasts, [{ message: en.chat.fastModeNotAllowed, variant: "warning" }]);
 });
 
-test("/fast refuses remote sessions", async (t) => {
-  const { configures, toasts } = setup(t, {
-    sessions: [session(codex, "gpt-codex", { id: "remote:host:s1", source: "remote" })],
-    activeSessionId: "remote:host:s1",
+for (const command of ["fast", "ultrafast"]) {
+  test(`/${command} refuses remote sessions`, async (t) => {
+    const { configures, toasts } = setup(t, {
+      sessions: [session(codex, "gpt-codex", { id: "remote:host:s1", source: "remote" })],
+      activeSessionId: "remote:host:s1",
+    });
+    await runPaletteCommand(`builtin.session.${command}`);
+    assert.equal(configures.length, 0);
+    assert.deepEqual(toasts, [{ message: en.chat.fastModeRemote, variant: "warning" }]);
   });
-  await runPaletteCommand("builtin.session.fast");
-  assert.equal(configures.length, 0);
-  assert.equal(toasts[0].message, en.chat.fastModeRemote);
-});
+}
 
 test("/fast on the new-task draft carries the switch into the created session", async (t) => {
   const { configures, creates } = setup(t, {});
@@ -175,6 +177,37 @@ test("/ultrafast and /fast share one switch: the named tier turns on, the same t
   assert.equal(configures[3].fastMode, false);
   assert.equal(useAppStore.getState().sessions[0].fastMode, false);
   assert.equal(toasts[3].message, en.chat.ultrafastModeOff);
+});
+
+test("a tier switch the session refuses is not announced as on", async (t) => {
+  const refusals = [
+    { pendingPlans: { s1: { status: "pending" } } },
+    { capabilities: { canConfigureModel: false } },
+  ];
+  for (const { pendingPlans = {}, ...extra } of refusals) {
+    const { toasts, configures } = setup(t, {
+      sessions: [session(codex, "gpt-codex", { fastMode: true, fastModeTier: "fast", ...extra })],
+      activeSessionId: "s1",
+      pendingPlans,
+    });
+    await runPaletteCommand("builtin.session.ultrafast");
+    assert.equal(configures.length, 0);
+    assert.equal(useAppStore.getState().sessions[0].fastModeTier, "fast");
+    assert.deepEqual(toasts, []);
+  }
+});
+
+test("turning the switch off resets the tier, so a later plain Fast is not Ultrafast", async (t) => {
+  const { configures } = setup(t, {
+    sessions: [session(codex, "gpt-codex", { fastMode: true, fastModeTier: "ultrafast" })], activeSessionId: "s1",
+  });
+  await runPaletteCommand("builtin.session.ultrafast");
+  assert.equal(configures[0].fastMode, false);
+  assert.equal(configures[0].fastModeTier, "fast");
+
+  setup(t, { draftConfiguration: { fastMode: true, fastModeTier: "ultrafast" } });
+  await runPaletteCommand("builtin.session.ultrafast");
+  assert.deepEqual(useAppStore.getState().draftConfiguration, { fastMode: false, fastModeTier: "fast" });
 });
 
 test("/ultrafast needs the same Fast mode opt-in as /fast", async (t) => {

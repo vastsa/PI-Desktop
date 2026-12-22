@@ -2,7 +2,7 @@
 
 ## 1. Goal
 
-Define the five first-party command palette entries available without plugins.
+Define the six first-party command palette entries available without plugins.
 The same entries are available in the composer `/` menu.
 
 Shortcuts: **Cmd/Ctrl + Shift + P** (`openCommandPalette`, D014) and **Cmd/Ctrl + K** (`openSearch`, global search Commands section)
@@ -15,7 +15,7 @@ builtin.<domain>.<action>
 
 ## 3. Core builtin catalog
 
-The builtin registry intentionally contains exactly these five commands. Base
+The builtin registry intentionally contains exactly these six commands. Base
 Modes (`Agent` / `PTC`) are switched strictly via the composer toolbar picker,
 never via slash commands. Plan and Goal are Host Task commands (`/plan`,
 `/goal`), not modes. Plugin commands extend the searchable command list
@@ -61,8 +61,9 @@ and diagnostics are not builtin command contracts.
   same model opt-in, and the same refusals as `Toggle Fast inference`; it also
   stores `fastModeTier: "ultrafast"`, so requests send
   `service_tier: "ultrafast"` instead of `"priority"`. The command naming the
-  tier that is already on turns the switch off; the other command keeps it on
-  and changes the tier. The Composer model chip shows a bolt for Fast and, for
+  tier that is already on turns the switch off and resets the tier to `fast`;
+  the other command keeps it on and changes the tier. A change the session
+  refuses shows no confirmation. The Composer model chip shows a bolt for Fast and, for
   Ultrafast, a filled bolt with an outline trail.
 - `SubmitPlan` is a model tool, not a palette command. Base Mode (`Agent` / `PTC`)
   switching happens exclusively via the composer toolbar picker, never via `/`
@@ -83,7 +84,7 @@ type CommandExecutionResult =
 
 ## 6. Acceptance
 
-1. The builtin registry contains exactly five unique, prefixed IDs.
+1. The builtin registry contains exactly six unique, prefixed IDs.
 2. Palette search matches each title and keyword set.
 3. `/plan` and `/goal` activate Host Tasks (respecting the single-task slot
    mutual exclusion); Base Modes (`Agent` / `PTC`) have no slash commands.
