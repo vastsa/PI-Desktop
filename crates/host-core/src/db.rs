@@ -6,10 +6,10 @@ pub(crate) use serde::Serialize;
 pub(crate) use serde_json::Value;
 pub(crate) use std::path::{Path, PathBuf};
 
-// main advanced the schema to v43 (turn steering, session artifacts, artifact
-// unavailability) while Epoch 2 entered at v41; the merged chain ends at v43.
+// v43 shipped as a stable release while Epoch 2 entered at v41 on the
+// development branch, so v44 upgrades existing v43 databases to Epoch 2.
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 43;
+pub const SCHEMA_VERSION: i64 = 44;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
 pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
