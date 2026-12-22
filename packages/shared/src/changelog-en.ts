@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    date: "2026-12-22",
+    highlights: [
+      "Call versioned Session Experts from enabled plugins: their avatar and details sit beside the permission picker, and the choice locks when the first message is sent.",
+      "Agent and PTC are the base modes while Plan and Goal share one exclusive task slot; type /plan or /goal, or use the + menu, to pin a task chip at the start of a draft that stays in memory until you send it.",
+    ],
+  },
+  {
     version: "0.25.1",
     date: "2026-12-21",
     highlights: [
