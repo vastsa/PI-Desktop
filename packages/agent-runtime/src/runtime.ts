@@ -1498,6 +1498,25 @@ function withoutInlineBinary(value: unknown): unknown {
   return next;
 }
 
+/** Host-synthesized automatic background/subagent completion rows (#3102).
+ * They have no issuing assistant call: the carrier is fabricated at replay. */
+function isAutomaticCompletionRow(m: UiMessage): boolean {
+  const details = isRecord(m.toolResult) ? m.toolResult.details : undefined;
+  if (!isRecord(details)) return false;
+  return (
+    details.automaticBackgroundCompletion === true ||
+    details.automaticSubagentCompletion === true
+  );
+}
+
+/** User-role projection of a host-synthesized automatic completion row.
+ * Reuses toolResultFromUi so interrupted/missing-result placeholder rules
+ * stay identical; the result text already carries the untrusted-data frame. */
+function automaticCompletionUserMessage(m: UiMessage, timestamp: number): UserMessage {
+  const result = toolResultFromUi(m, timestamp);
+  return { role: "user", content: result.content, timestamp };
+}
+
 /** Rebuild a pi-ai tool result from a persisted tool row. Rows that never
  * finished (app quit / abort mid-tool) restore as errored results so the
  * model knows the call produced nothing. Exported for tests. */
@@ -3313,6 +3332,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           | { requiresReasoningContentOnAssistantMessages?: boolean }
           | undefined
       )?.requiresReasoningContentOnAssistantMessages === true;
+    // #3102: anthropic-messages with thinking on cannot carry host-synthesized
+    // automatic completions as a tool_use/tool_result pair. There is no
+    // Google-style signature sentinel on this protocol and no way to sign the
+    // fabricated call, so strict endpoints reject the turn; those rows are
+    // delivered as already-framed untrusted tool data in a user message.
+    const automaticCompletionsAsUserText =
+      api === "anthropic-messages" && agentThinkingLevel(this.thinkingLevel) !== "off";
     const entries: MessageEntry[] = [];
     const append = (id: string, message: AgentMessage): MessageEntry => {
       const entry: MessageEntry = {
@@ -3446,6 +3472,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         carrierToolSignatures = providerReplayToolCallSignatures(m.providerReplay);
       } else if (m.role === "tool") {
         if (!m.toolCallId || !m.toolName) continue;
+        if (automaticCompletionsAsUserText && isAutomaticCompletionRow(m)) {
+          // Fresh continuation and history rebuild both land here: no carrier
+          // is fabricated and the previous signed assistant row stays as it
+          // ended instead of gaining an unsigned toolCall (#3102).
+          toolCarrier = undefined;
+          compactedCarrier = undefined;
+          append(m.id, automaticCompletionUserMessage(m, timestamp));
+          continue;
+        }
         if (!toolCarrier) {
           // Tool row whose assistant row was lost (truncated branch):
           // synthesize a carrier so the call/result pair stays well-formed.
