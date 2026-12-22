@@ -75,7 +75,10 @@ migration. The same upgrade still runs the PTC migration from version 39 and
 keeps a `pi.sqlite.v39.bak`; upgrading from version 38 also keeps a separate
 `pi.sqlite.v38.bak` before adding the context strategy cache. Later schema v42
 and v43 upgrades each take a verified backup of the preceding database before
-migrating. These database copies are not full profile backups.
+migrating. Schema v44 upgrades a stable v43 database that predates Epoch 2 with
+a verified `pi.sqlite.v43.bak`, adding the Epoch 2 columns and tables and
+archiving legacy task state; a database that already ran the v40-to-v41 Epoch 2
+step is only stamped. These database copies are not full profile backups.
 Older builds refuse the newer database, even if you change the default back
 to Agent. To go back, quit Desktop, preserve the upgraded directory, and use
 the older app with a **separate copy of the complete pre-upgrade backup**.

@@ -1149,13 +1149,20 @@ painted, so nothing repeats and the caret does not move.
 
 With `Show thinking` off, the current reasoning row is a compact status with the
 live excerpt and no disclosure control. Other reasoning rows stay mounted and
-hidden. Tool rows remain available under their normal disclosures. A process or
-activity group with no visible rows takes no space. Turning the preference back
-on restores the hidden reasoning and its disclosure choices.
+hidden while their process or activity group is open; a folded process or
+activity group mounts no child rows. Tool rows remain available under their
+normal disclosures. A process or activity group with no visible rows takes no
+space. Turning the preference back on restores the hidden reasoning and its
+disclosure choices.
 
 Group, run row and item are independent controls. Closing an ancestor keeps
 descendant choices and reopening restores them; closing the turn's disclosure hides
-every row under it, and reopening restores the groups the user had opened. Opening
+every row under it, and reopening restores the groups the user had opened. A
+folded turn process, activity group or tool activity group keeps its header and
+an empty body container but mounts no child rows; rows mount again while the
+disclosure is open, the turn is live, or a search reveal opens it. A Write/Edit
+row's diff choice is keyed by message and snapshot, so it survives that unmount
+like any other descendant choice; the Review tab keeps its own. Opening
 a parent never expands all children. An explicit choice belongs to its own level
 alone and never pins an ancestor; reading protection is transient instead: while
 focus or a selection is inside a level, an automatic close is deferred for that
@@ -1166,7 +1173,9 @@ remounts; pane eviction, deletion or renderer restart reapplies defaults rather
 than persisting disclosure state to messages or settings.
 
 Search/navigation reveals the turn process and the activity group that own the
-named message, and applies each reveal request once. Item-level targeting is not
+named message, including levels the user had closed, and applies each reveal
+request once. The levels open in the same commit as the request, so the search
+finds its row already mounted. Item-level targeting is not
 part of this change. Reasoning hidden by the preference stays hidden until the user
 turns `Show thinking` on. Permission, question, plan/goal approval and other
 pending action cards remain reachable outside a hidden process. See
