@@ -1162,8 +1162,15 @@ Execution requires an agent-level mode or stage:
   Explicit global inclusion adds only active, project-authorized definitions;
   private names win. A role pin is not a dispatcher permission: switching away
   from a private role's primary pin requires explicit approval for that task,
-  in addition to model availability. Neither the bundle nor a task can change
-  the parent session model.
+  in addition to model availability. A `Task.model` key in the launch catalog
+  resolves to that catalog's exact provider binding, not a host lookup by
+  vendor alias, for private and global roles alike. The approval covers only
+  the exact resolved binding: for a `Task.model` override, the runtime
+  reconfirms the host's current grant for the recorded `providerId/modelId`
+  after the dialog closes, not the turn's launch snapshot, so an opt-in
+  revoked while the dialog was open starts no work. Resuming keeps the
+  recorded binding resolved from the launch catalog without asking again.
+  Neither the bundle nor a task can change the parent session model.
   `Task.thinkingLevel` accepts the canonical levels and `omit`. Resolution is
   `Task.thinkingLevel` → selected model pin level → definition level → parent
   session level, followed by clamping against the resolved model. `omit` sends
@@ -1331,9 +1338,15 @@ Resume is strictly same-session and never queues: resuming a running
 delegation is a tool error directing the parent to the automatic report,
 and a chain has at most one live record at a time. `model` and `resume`
 together are rejected, and a resumed run keeps the chain's recorded binding:
-the `providerId/modelId` key it resolved is preferred and reauthorized on demand
-when its turn grant has expired. A chain rebuilt from the transcript is matched
-by model id only among the current definition pin/fallbacks, the session binding,
+the recorded key is resolved through the current turn's launch catalog, which
+binds it by exact provider id, so several enabled accounts sharing one vendor
+key cannot make a resume fail the way an alias lookup would (#2926). A key the
+catalog does not offer is authorized on demand through the host, and an opt-in
+revoked after the run is re-checked on the next turn because the catalog is
+rebuilt every turn. The resolved binding must still equal the recorded provider
+id and model id, so a key that now names another account is refused instead of
+continuing on that account. A chain rebuilt from the transcript is matched by
+model id only among the current definition pin/fallbacks, the session binding,
 and currently authorized overrides. Other definitions' private pins are excluded.
 A known key never falls through to another account just because its model id
 matches. When nothing authorized resolves it the run
