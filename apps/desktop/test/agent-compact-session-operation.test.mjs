@@ -90,6 +90,7 @@ function buildHarness({ hostCall, sidecarCall }) {
     "../session-references": { resolveSessionReferences: async () => [] },
     "../agent-mentions": { resolvePromptAgentMentions: async () => [] },
     "../runtime/user-message-provenance": { isAutomationRequest: () => false },
+    "../runtime/scheduled-runner": { bindScheduledRun: () => undefined },
     "@pi-desktop/host-runtime": hostRuntime,
   });
   agentIpc.registerAgentIpc({
