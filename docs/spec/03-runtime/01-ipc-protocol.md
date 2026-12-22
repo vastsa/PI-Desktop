@@ -954,7 +954,8 @@ Main sends two events:
 - `pi-desktop/notification/event/changed` after `session.endTurn` returns a
   newly inserted record. Renderer merges the record into its bounded local list
   and recalculates the exact unread count. A terminal result already visible in
-  the focused current chat, repeated terminal updates, and aborted turns emit
+  the focused current chat, a `completed` turn whose session still has a running
+  background subagent, repeated terminal updates, and aborted turns emit
   nothing.
 - The durable `id` is the renderer and Electron native-delivery idempotency key.
   A repeated `notification.changed` payload for an id already present in the
