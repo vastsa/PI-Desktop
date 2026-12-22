@@ -683,6 +683,7 @@ describe("LAN WebUI v1 Expert Read-Only Gate (D9)", () => {
       },
       acquireSessionOperation: async () => () => {},
       readCachedModels: async () => [],
+      readThinkingTarget: async () => null,
       activeTurns: new Map(),
       isTurnDispatchable: () => false,
       organization: {

@@ -7,7 +7,7 @@
  *
  * 1. Genuine Schema v40 -> v41 Epoch 2 DB migration on real Electron boot:
  *    - Pre-migration backup (`pi.sqlite.v40.bak` at `user_version=40`)
- *    - Live `pi.sqlite` at `user_version=41` + `expert_confirmations` table
+ *    - Live `pi.sqlite` at the current schema version (v41 plus later steps) + `expert_confirmations` table
  *    - 6 legacy sessions normalized (`ptc` pure preserved, others -> `agent`, `epoch=2`, `task_kind='none'`)
  *    - `plan_approvals`, `mode_runs`, `session_goal_state`, `turn_queue`, `kv.app.defaultMode`
  *    - Historical transcript preservation (`session/get` + Sidebar DOM click)
@@ -25,7 +25,7 @@
  * 7. LAN WebUI real HTTP server `readOnly: true, readOnlyReason: "expert"` + HTTP `409 READ_ONLY`
  * 8. Migration idempotency across real Electron restart (Epoch 2 Goal on `legacy-ptc-pure-1` retained as `paused`)
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   copyCompanionExamplePlugins,
@@ -42,6 +42,11 @@ import {
   sqliteJson,
   startConfigurableStub,
 } from "./e2e/session-experts-fixtures.mjs";
+
+// A seeded v40 database runs the v40 -> v41 Epoch 2 step and then every later
+// migration, so assert the current Rust schema version instead of v41.
+const SCHEMA_VERSION = readFileSync(new URL("../crates/host-core/src/db.rs", import.meta.url), "utf8")
+  .match(/pub const SCHEMA_VERSION: i64 = (\d+);/)?.[1];
 
 function normalizePath(value) {
   if (typeof value !== "string") return "";
@@ -359,8 +364,8 @@ async function main() {
       "SELECT name FROM sqlite_master WHERE type='table' AND name='expert_confirmations';",
     );
     check(
-      "1b. Live pi.sqlite migrated to user_version=41 and created expert_confirmations table",
-      liveVersion === "41" && confirmationsTable.length === 1,
+      `1b. Live pi.sqlite reached user_version=${SCHEMA_VERSION} (v40 -> v41 Epoch 2 plus later steps) and created expert_confirmations table`,
+      liveVersion === SCHEMA_VERSION && confirmationsTable.length === 1,
       `user_version=${liveVersion}, tableCount=${confirmationsTable.length}`,
     );
 
@@ -1147,7 +1152,7 @@ async function main() {
 
     check(
       "8b. Real Electron restart is idempotent: legacy-ptc-pure-1 retains task.kind=goal (paused), base_mode=ptc, and v40 backup stays intact",
-      versionAfterRestart === "41" &&
+      versionAfterRestart === SCHEMA_VERSION &&
         bakVersionAfterRestart === "40" &&
         ptcDbAfterRestart?.mode === "ptc" &&
         ptcDbAfterRestart?.base_mode === "ptc" &&
@@ -1157,7 +1162,7 @@ async function main() {
         ptcGoalAfterRestart?.status === "paused" &&
         ptcSessionAfterRestart?.task?.kind === "goal" &&
         ptcSessionAfterRestart?.task?.phase === "paused",
-      `db=${JSON.stringify(ptcDbAfterRestart)}, goal=${JSON.stringify(ptcGoalAfterRestart)}, ipcTask=${JSON.stringify(ptcSessionAfterRestart?.task)}`,
+      `version=${versionAfterRestart}, backup=${bakVersionAfterRestart}, db=${JSON.stringify(ptcDbAfterRestart)}, goal=${JSON.stringify(ptcGoalAfterRestart)}, ipcTask=${JSON.stringify(ptcSessionAfterRestart?.task)}`,
     );
   } finally {
     if (lanStarted && desktop?.renderer) {

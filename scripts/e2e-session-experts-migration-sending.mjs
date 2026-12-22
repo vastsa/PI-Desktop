@@ -39,6 +39,11 @@ import {
 } from "./e2e/session-experts-fixtures.mjs";
 import { TOOLS } from "./e2e/session-experts-stub.mjs";
 
+// A seeded v40 database runs the v40 -> v41 Epoch 2 step and then every later
+// migration, so assert the current Rust schema version instead of v41.
+const SCHEMA_VERSION = readFileSync(new URL("../crates/host-core/src/db.rs", import.meta.url), "utf8")
+  .match(/pub const SCHEMA_VERSION: i64 = (\d+);/)?.[1];
+
 function normalizeExpertSkillId(id) {
   return String(id).replace(/^expert:([^/:]+)\/([^/:]+)\//, "expert:$1:$2:");
 }
@@ -971,8 +976,8 @@ return JSON.stringify({ authOk: authText.includes("tok_"), grepOk: grepText.incl
     );
 
     check(
-      "1a. Genuine v40->v41 boot created pi.sqlite.v40.bak (user_version=40), upgraded live DB to v41, and created expert_confirmations",
-      bakExists && bakVersion === "40" && liveVersion === "41" && confirmationsTable.length === 1,
+      `1a. Genuine v40->v41 boot created pi.sqlite.v40.bak (user_version=40), upgraded live DB to ${SCHEMA_VERSION}, and created expert_confirmations`,
+      bakExists && bakVersion === "40" && liveVersion === SCHEMA_VERSION && confirmationsTable.length === 1,
       `bakExists=${bakExists}, bakVersion=${bakVersion}, liveVersion=${liveVersion}, confTable=${confirmationsTable.length}`,
     );
 
