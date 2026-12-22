@@ -7,7 +7,12 @@
  * presentation and composer input, which are now the Conversation
  * destination.
  */
-import type { AppSettings, GlobalPermissionMode } from "@pi-desktop/shared";
+import {
+  BACKGROUND_CONTINUATION_LIMITS,
+  resolveBackgroundContinuationLimit,
+  type AppSettings,
+  type GlobalPermissionMode,
+} from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
 import { Button, SegmentedControl, SettingsToggle } from "../../../components/ui";
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
@@ -107,6 +112,14 @@ export function AgentBehaviorSettings({
             checked={settings.backgroundJobContinuationEnabled !== false}
             label={t("settings.backgroundJobContinuation")}
             onChange={() => void saveSettings({ backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled === false })}
+          />
+        </SettingsRow>
+        <SettingsRow title={t("settings.backgroundContinuationLimit")} description={t("settings.backgroundContinuationLimitDesc")}>
+          <SettingsMenuSelect
+            label={t("settings.backgroundContinuationLimit")}
+            value={String(resolveBackgroundContinuationLimit(settings.backgroundContinuationLimit))}
+            options={BACKGROUND_CONTINUATION_LIMITS.map((limit) => ({ id: String(limit), label: String(limit) }))}
+            onChange={(value) => void saveSettings({ backgroundContinuationLimit: Number(value) })}
           />
         </SettingsRow>
         <SettingsRow

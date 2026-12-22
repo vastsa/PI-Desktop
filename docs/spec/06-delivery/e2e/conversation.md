@@ -373,7 +373,15 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   acknowledgement routes through the dispatch layer with
   `pendingDeliveryCount === 0` and no duplicate continuation, then exercises
   Composer **Stop all** while delegates are running to confirm abort and
-  pending-delivery suppression. `pnpm test:e2e:send-now-subagents` exercises
+  pending-delivery suppression. It also releases nine sequential delegate
+  reports: the ninth remains pending at the default limit, the Composer pause
+  survives a renderer reload, Continue delivers it once without adding a user
+  message, Stop all suppresses it, and a saved limit of 16 allows delivery
+  beyond eight. The same suite runs nine real background Bash processes and
+  verifies the ninth result stays pending in Host until Continue delivers one
+  `BashOutput` and the final assistant report without a new user message.
+  CI runs this suite in the Trusted extensions Electron E2E job.
+  `pnpm test:e2e:send-now-subagents` exercises
   the production Composer queue, Main IPC, AgentHost, Rust Host and sidecar
   with a local SSE provider and a held steering transcript append. It checks
   durable queue retention until acknowledgement and automatic `TaskReport`

@@ -172,8 +172,8 @@ test("background coordinator respects tripped circuit breaker and marks jobs fai
       assert.fail(`unexpected method ${method}`);
     },
   };
-  const breaker = createContinuationCircuitBreaker({ maxConsecutive: 1 });
-  breaker.recordContinuation("s-trip");
+  const breaker = createContinuationCircuitBreaker({ maxIdenticalFailures: 1 });
+  breaker.recordContinuation("s-trip", "same failure");
   assert.equal(breaker.canContinue("s-trip"), false);
 
   const coordinator = createBackgroundContinuationCoordinator({
@@ -838,8 +838,8 @@ test("subagent coordinator retries suppression failures before notifying drained
       assert.fail(`unexpected sidecar method ${method}`);
     },
   };
-  const breaker = createContinuationCircuitBreaker({ maxConsecutive: 1 });
-  breaker.recordContinuation("s-blocked");
+  const breaker = createContinuationCircuitBreaker({ maxIdenticalFailures: 1 });
+  breaker.recordContinuation("s-blocked", "same failure");
   const host = {};
   const coordinator = createSubagentContinuationCoordinator({
     getSidecar: () => sidecar,
