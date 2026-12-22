@@ -103,8 +103,6 @@ export type AppSettings = {
   infiniteProviderRetry?: boolean;
   /** Opt-in local background result delivery; absent means disabled. */
   backgroundJobContinuationEnabled?: boolean;
-  /** Maximum automatic background continuation turns between user interventions. */
-  backgroundContinuationLimit?: number;
   /** Allow Agent mode to call TypeSafe Jev for explicit structured classifications. */
   jevEnabled?: boolean;
   /**
@@ -364,14 +362,3 @@ export type SidebarModuleId =
 
 /** `false` hides a module; absent or `true` shows it. */
 export type SidebarModulePreferences = Partial<Record<SidebarModuleId, boolean>>;
-
-export const BACKGROUND_CONTINUATION_LIMITS: readonly number[] = [8, 16, 32];
-export const DEFAULT_BACKGROUND_CONTINUATION_LIMIT = BACKGROUND_CONTINUATION_LIMITS[0];
-
-export function isBackgroundContinuationLimit(value: unknown): value is number {
-  return typeof value === "number" && BACKGROUND_CONTINUATION_LIMITS.includes(value);
-}
-
-export function resolveBackgroundContinuationLimit(value: unknown): number {
-  return isBackgroundContinuationLimit(value) ? value : DEFAULT_BACKGROUND_CONTINUATION_LIMIT;
-}
