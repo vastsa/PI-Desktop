@@ -124,13 +124,27 @@ test("focus on the title toggle does not count as reading the level", () => {
 test("a hold taken at completion is released by the next event outside the body", () => {
   const { view, render } = mountRow();
   view.hold.holdReading();
-  view.hold.holdReading();
   assert.equal(stub.__dispatches(), 1);
   assert.equal(render().reading, true);
 
   fire("pointerup");
   assert.equal(render().reading, false);
   assert.equal(stub.__dispatches(), 2);
+});
+
+test("a completion replayed after a discarded render takes the hold again", () => {
+  // Completion holds during render. React can discard that render and replay
+  // it from the committed state, so the replay must dispatch again even though
+  // the discarded pass already recorded the hold.
+  const { view, render } = mountRow();
+  view.hold.holdReading();
+  view.hold.holdReading();
+  assert.equal(stub.__dispatches(), 2);
+  assert.equal(render().reading, true);
+
+  // The hold still releases with the next event outside the body.
+  fire("pointerup");
+  assert.equal(render().reading, false);
 });
 
 test("a direct claim reads the DOM without waiting for a document event", () => {

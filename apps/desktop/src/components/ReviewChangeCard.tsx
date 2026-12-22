@@ -11,6 +11,7 @@ import type {
 import { api } from "../lib/api";
 import { numberedReviewHunks } from "../lib/review-history";
 import { useReviewFileOpen } from "../hooks/use-review-file-open";
+import { disclosureKey, useAutomaticDisclosure } from "../features/chat/transcript/disclosure";
 import { useSlotSessionId } from "../plugins/renderer-slots/use-slots";
 import { reviewChangeAbsolutePath } from "../lib/review-path";
 import { reviewChangeFromMessage } from "../lib/workspace-review";
@@ -155,10 +156,13 @@ export const ReviewChangeCard = memo(function ReviewChangeCard({
   const { t } = useTranslation();
   const change = reviewChangeFromMessage(message);
   const detailsId = useId();
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (openRequest !== undefined) setOpen(true);
-  }, [openRequest]);
+  // A folded transcript level unmounts this card, so the reader's choice lives
+  // in the pane's disclosure state. Surfaces without that provider keep it local.
+  const { open, toggle, titleRef, bodyRef } = useAutomaticDisclosure(
+    false,
+    openRequest,
+    disclosureKey("review-change", message.id, change?.snapshotId ?? ""),
+  );
 
   const localToolsAllowed = useChatSessionCapability("canUseLocalTools");
   const slotSessionId = useSlotSessionId();
@@ -215,13 +219,14 @@ export const ReviewChangeCard = memo(function ReviewChangeCard({
       data-snapshot-id={change.snapshotId}
     >
       <button
+        ref={titleRef}
         type="button"
         className="review-change-card-header"
         aria-expanded={open}
         aria-controls={detailsId}
         aria-label={accessibleLabel}
         title={accessibleLabel}
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggle}
       >
         <span className="review-change-card-caret" aria-hidden>
           <IconChevronRight size={11} />
@@ -262,7 +267,7 @@ export const ReviewChangeCard = memo(function ReviewChangeCard({
         </span>
       </button>
       {open ? (
-        <div className="review-change-card-body" id={detailsId}>
+        <div className="review-change-card-body" id={detailsId} ref={bodyRef}>
           <ReviewChangeDetails message={message} compact={compact} />
         </div>
       ) : null}
