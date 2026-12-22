@@ -5,6 +5,7 @@ import type { IpcRegistrar } from "./types";
 export type BackgroundTasksIpcDependencies = {
   registrar: IpcRegistrar;
   getHost: () => HostProcess | null;
+  continuations?: { isPaused(sessionId: string): boolean; resume(sessionId: string): boolean };
 };
 
 /** The renderer sends `{ id }`; accept a bare string too for direct callers. */
@@ -77,6 +78,7 @@ function backgroundTasksStopSessionParams(payload: unknown): {
 export function registerBackgroundTasksIpc({
   registrar,
   getHost,
+  continuations,
 }: BackgroundTasksIpcDependencies): void {
   const callHost = (method: string, params?: unknown) => {
     const host = getHost();
@@ -86,6 +88,16 @@ export function registerBackgroundTasksIpc({
     return params === undefined ? host.call(method) : host.call(method, params);
   };
 
+  registrar.handleWithEvent(IPC.invoke.backgroundContinuationStatus, async (event, payload: unknown) => {
+    registrar.assertMainWindowSender(event);
+    const { sessionId } = backgroundTasksStopSessionParams(payload);
+    return { paused: continuations?.isPaused(sessionId) ?? false };
+  });
+  registrar.handleWithEvent(IPC.invoke.backgroundContinuationResume, async (event, payload: unknown) => {
+    registrar.assertMainWindowSender(event);
+    const { sessionId } = backgroundTasksStopSessionParams(payload);
+    return { resumed: continuations?.resume(sessionId) ?? false };
+  });
   registrar.handle(IPC.invoke.backgroundTasksList, () =>
     callHost("backgroundTasks.list"),
   );

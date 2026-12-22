@@ -2336,9 +2336,19 @@ breaker is separate.
 Host retains pending Bash intents (at most 64 per Host) and supports atomic
 batched claiming via `backgroundContinuations.claimBatch` (returning terminal
 `state` and `exitCode`). Main uses trusted in-process identity through
-AgentHost admission; active turns and queued user input win, and a shared
-`ContinuationCircuitBreaker` pauses automatic loops after 8 consecutive
-auto-continuations or 3 consecutive identical failures (reset on user prompt).
+AgentHost admission; active turns and queued user input win. Bash and subagents
+share one per-session consecutive continuation budget, configurable in Settings
+→ Behavior → Execution (8 by default; 16 and 32 are also supported). At the
+limit, unclaimed results stay pending and the Composer shows a pause until the
+results can run or are withdrawn. Continue background work resets only the
+budget, without adding a user message; increasing the limit also rechecks
+pending work. Stop all withdraws pending deliveries. The separate guard still
+suppresses further deliveries after 3 consecutive identical failures. A new
+user prompt resets both counters.
+The Composer pause can be restored after a renderer reload while Main and the
+result-owning processes keep running. Unclaimed Bash intents and delegate
+reports are process-local; a full application restart does not restore them.
+Already delivered tool results retain the normal transcript persistence.
 Bash results enter the transcript as `BashOutput` tool results; subagent reports
 enter as structured JSON `TaskReport` tool results (never synthetic user
 instructions). Output remains untrusted tool data and grants no new authority.

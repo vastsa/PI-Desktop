@@ -753,8 +753,9 @@ const continuationServices = createAsyncContinuationServices({
   sendToast: (message) => sendToRenderer(IPC.event.toast, { message }),
   getLocale: () => mainState.updaterLocale,
   onSessionDrained: onBackgroundWorkDrained,
+  onPausedSessionsChanged: () => sendToRenderer(IPC.event.backgroundContinuationStatusChanged, {}),
 });
-const { circuitBreaker: continuationCircuitBreaker, hasPendingBackgroundWork, backgroundContinuations, subagentContinuations } = continuationServices;
+const { hasPendingBackgroundWork, backgroundContinuations, subagentContinuations } = continuationServices;
 
 const modeServices = createModeServices({
   getHost,
@@ -805,8 +806,7 @@ const planRuntime = createPlanRuntime({
     try {
       await sessionCollaboration.settle(sessionId, turnId);
     } finally {
-      backgroundContinuations.wake();
-      subagentContinuations.wake();
+      continuationServices.wake();
     }
   },
   onTurnEnded: (sessionId, turnId, end) => modeServices.runs.settleTurn(sessionId, turnId, end),
@@ -1113,7 +1113,7 @@ function registerIpc() {
     respondLifecycleDialog,
     executeNativeMenuAction,
     scheduledRunsBySession,
-    continuationCircuitBreaker,
+    continuationServices,
     onBackgroundWorkDrained,
     isQuitting: () => mainState.quitting,
     isDevelopmentBuild,

@@ -1,7 +1,7 @@
-// Real Desktop E2E for current async scheduling: cross-turn automatic subagent
-// delivery + acknowledgement, and Stop all suppression. Runs against the built
-// Desktop with an isolated profile, local deterministic provider, real Rust
-// Host and real agent sidecar. No user credentials or profile are used.
+// Real Desktop E2E for automatic Bash and subagent delivery, acknowledgement,
+// Stop all suppression, and recovery from the continuation budget limit.
+// Uses built Desktop, real Host and sidecar, an isolated profile and a local
+// deterministic provider. No user credentials or profile are used.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -21,6 +21,16 @@ const shotDir = process.env.PI_ASYNC_SCHEDULING_SCREENSHOT_DIR;
 await mkdir(workspace, { recursive: true });
 await mkdir(home, { recursive: true });
 if (shotDir) await mkdir(shotDir, { recursive: true });
+await writeFile(join(workspace, "budget-job.cjs"), `
+  const { existsSync } = require("node:fs");
+  const step = Number(process.argv[2]);
+  const timer = setInterval(() => {
+    if (!existsSync("release-bash-" + step)) return;
+    clearInterval(timer);
+    console.log("Fixture Bash result " + step + ".");
+    process.exitCode = step;
+  }, 50);
+`);
 
 let sequence = 0;
 const requests = [];
@@ -30,6 +40,9 @@ const abortedWorkers = new Set();
 const continuationRequests = [];
 let statusRequests = 0;
 const unexpectedRequests = [];
+const budgetReports = new Map();
+const budgetOnly = process.argv.includes("--budget-only");
+const bashResults = [];
 
 const server = createServer(async (req, res) => {
   let body;
@@ -52,6 +65,67 @@ const server = createServer(async (req, res) => {
         })}\n\n`,
       );
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+
+    const budgetWorker = lastUser.match(/Fixture budget worker (resume|stop|raised) (\d+)/);
+    if (budgetWorker) {
+      const [, scenario, step] = budgetWorker;
+      const label = `${scenario}-${step}`;
+      workers.set(label, res);
+      res.on("close", () => { if (workers.get(label) === res) workers.delete(label); });
+      delta({ role: "assistant", content: "Waiting for the fixture to release this worker." });
+      return;
+    }
+    const budgetPrompt = lastUser.match(/Fixture background budget case (resume|stop|raised)/);
+    if (budgetPrompt) {
+      const scenario = budgetPrompt[1];
+      const last = body.messages.at(-1);
+      const reports = last?.role === "tool" && last.tool_call_id?.startsWith("subagent-completion-")
+        ? [...String(last.content).matchAll(new RegExp(`Fixture budget report ${scenario}-(\\d+)`, "g"))]
+          .map((report) => Number(report[1]))
+        : [];
+      const launch = (...steps) => {
+        delta({ role: "assistant", tool_calls: steps.map((step, index) => ({ index, id: `budget_${scenario}_${step}`, type: "function", function: {
+          name: "Task", arguments: JSON.stringify({ agent: "explorer", task: `Fixture budget worker ${scenario} ${step}`, description: `Budget worker ${step}` }),
+        } })) });
+        delta({}, "tool_calls");
+      };
+      if (reports.length) {
+        budgetReports.get(scenario).push(reports);
+        const step = Math.max(...reports);
+        if (step === 8 && scenario === "resume") launch(9, 10);
+        else if (step < 9) launch(step + 1);
+        else {
+          delta({ role: "assistant", content: `Final budget report: ${scenario}.` });
+          delta({}, "stop");
+        }
+      } else if (last?.role === "user") {
+        launch(1);
+      } else {
+        delta({ role: "assistant", content: "Budget worker launched; parent turn ends." });
+        delta({}, "stop");
+      }
+      res.end("data: [DONE]\n\n");
+      return;
+    }
+    if (lastUser.includes("Fixture Bash continuation budget")) {
+      const last = body.messages.at(-1);
+      const result = last?.role === "tool" && last.tool_call_id?.startsWith("background-completion-")
+        ? String(last.content).match(/Fixture Bash result (\d+)\./)
+        : null;
+      if (result) bashResults.push(Number(result[1]));
+      const step = result ? Number(result[1]) + 1 : 1;
+      if (last?.role === "user" || (result && step <= 9)) {
+        delta({ role: "assistant", tool_calls: [{ index: 0, id: `budget_bash_${step}`, type: "function", function: {
+          name: "Bash", arguments: JSON.stringify({ command: `node budget-job.cjs ${step}`, runInBackground: true }),
+        } }] });
+        delta({}, "tool_calls");
+      } else {
+        delta({ role: "assistant", content: result ? "Final Bash budget report." : "Bash job launched; parent turn ends." });
+        delta({}, "stop");
+      }
+      res.end("data: [DONE]\n\n");
+      return;
+    }
 
     const stopLabel = lastUser.includes("Fixture stop worker A")
       ? "stop-A"
@@ -409,6 +483,7 @@ try {
   const subagentSnapshot = async () => (await invoke("subagentsList", sessionId)).data;
   const sessionDetail = async () => (await invoke("sessionGet", { id: sessionId })).data.session;
 
+  if (!budgetOnly) {
   assert.equal(
     (
       await invoke("agentPrompt", {
@@ -562,6 +637,137 @@ try {
   console.log(
     "PASS Stop all aborts delegates, suppresses pending deliveries and keeps automatic continuation off",
   );
+  }
+
+  const pause = '[data-testid="background-continuation-pause"]';
+  const pauseVisible = () => page.evaluate(`!!document.querySelector(${JSON.stringify(pause)})`);
+  const currentPause = async () => (await invoke("backgroundContinuationStatus", { sessionId })).data.paused;
+  const visiblePauseButton = (index) => page.evaluate(`(() => {
+    const button = document.querySelectorAll(${JSON.stringify(`${pause} button`)})[${index}];
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  const finalReport = (scenario) => until(async () => (await sessionDetail()).messages.some((message) =>
+    message.role === "assistant" && String(message.content).includes(`Final budget report: ${scenario}.`)),
+  `${scenario}: final report persisted`);
+
+  async function runBashBudget() {
+    if (process.platform === "win32") assert.ok((await invoke("settingsSet", { defaultCommandShell: "cmd" })).ok);
+    const jobs = async () => (await invoke("backgroundTasksList")).data.tasks.filter((task) => task.sessionId === sessionId);
+    const usersBefore = (await sessionDetail()).messages.filter((message) => message.role === "user").length;
+    assert.ok((await invoke("sessionConfigure", sessionId, { mode: "agent", permissionMode: "auto" })).ok);
+    assert.ok((await invoke("agentPrompt", { sessionId, content: "Fixture Bash continuation budget" })).ok);
+    const seen = new Set();
+    let lastJob;
+    for (let step = 1; step <= 9; step++) {
+      lastJob = await until(async () => (await status())?.isRunning === false &&
+        (await jobs()).find((task) => task.state === "running" && !seen.has(task.id)),
+      `Bash ${step}: job is running after the parent turn ends`);
+      seen.add(lastJob.id);
+      await writeFile(join(workspace, `release-bash-${step}`), "ready");
+    }
+    await until(async () => await currentPause() && await pauseVisible(), "ninth Bash result pauses in Composer");
+    assert.deepEqual(bashResults, [1, 2, 3, 4, 5, 6, 7, 8]);
+    const retained = (await jobs()).find((task) => task.id === lastJob.id);
+    assert.equal(retained?.continuation, "pending", "the ninth Bash result remains pending in Host");
+    if (shotDir) {
+      const shot = await page.call("Page.captureScreenshot", { format: "png" });
+      await writeFile(join(shotDir, "continuation-budget-after.png"), Buffer.from(shot.data, "base64"));
+    }
+    await until(() => visiblePauseButton(0), "click Continue for the paused Bash result");
+    await until(async () => (await sessionDetail()).messages.some((message) =>
+      message.role === "assistant" && String(message.content).includes("Final Bash budget report.")) &&
+      !(await currentPause()) && !(await pauseVisible()) && (await status())?.isRunning === false &&
+      !(await jobs()).some((task) => task.id === lastJob.id && task.continuation === "pending"),
+    "Bash result acknowledged and final report persisted");
+    const { messages } = await sessionDetail();
+    assert.equal(messages.filter((message) => message.role === "user").length, usersBefore + 1);
+    const outputRows = messages.filter((message) => message.role === "tool" && message.toolName === "BashOutput" &&
+      message.toolCallId === `background-completion-${lastJob.id}`);
+    assert.equal(outputRows.length, 1, "the same Bash job is persisted exactly once");
+    assert.match(JSON.stringify(outputRows[0].toolResult), /Fixture Bash result 9\./);
+    assert.deepEqual(bashResults, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    console.log("PASS continuation budget: real Bash result retained and resumed exactly once");
+  }
+
+  const runBudget = async (scenario) => {
+    budgetReports.set(scenario, []);
+    const usersBefore = (await sessionDetail()).messages.filter((message) => message.role === "user").length;
+    assert.equal((await invoke("agentPrompt", { sessionId, content: `Fixture background budget case ${scenario}` })).ok, true);
+    const finalSteps = scenario === "resume" ? [9, 10] : [9];
+    const firstBatches = Array.from({ length: 8 }, (_, index) => [index + 1]);
+    for (const steps of [...firstBatches, finalSteps]) {
+      const labels = steps.map((step) => `${scenario}-${step}`);
+      await until(async () => labels.every((label) => workers.has(label)) && (await status())?.isRunning === false,
+        `${labels.join(", ")}: parent turn ended`);
+      await Promise.all(labels.map((label) => releaseWorker(label, `Fixture budget report ${label}.`)));
+    }
+    await until(async () => await currentPause() && await pauseVisible() &&
+      (await subagentSnapshot()).pendingDeliveryCount === finalSteps.length,
+    `${scenario}: every report of the ninth batch remains pending and pauses the Composer`);
+    assert.deepEqual(budgetReports.get(scenario), firstBatches);
+    if (scenario === "resume") {
+      await page.evaluate("window.__asyncSchedulingBeforeReload = true");
+      await page.call("Page.reload", {});
+      await until(() => page.evaluate("!window.__asyncSchedulingBeforeReload && !!window.__PI_DESKTOP__"), "fresh renderer context");
+      await page.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
+      assert.equal(await currentPause(), true, "Main keeps the pause through renderer reload");
+      await until(() => page.evaluate(`(() => {
+        const row = document.querySelector('[data-sidebar-session-row="${sessionId}"]');
+        const button = row?.querySelector('button.thread-item-main');
+        if (!button) {
+          for (const toggle of document.querySelectorAll('[data-action="toggle-project-collapse"][aria-expanded="false"]')) toggle.click();
+          return false;
+        }
+        button.click();
+        return true;
+      })()`), "reopen the paused session after bootstrap");
+      await until(pauseVisible, "paused Composer restores after renderer reload");
+      await until(() => visiblePauseButton(0), "click Continue background work");
+    } else if (scenario === "stop") {
+      await until(() => visiblePauseButton(1), "click Stop all in pause bar");
+    } else {
+      await page.evaluate(`window.__PI_DESKTOP__.setSettingsTab('behavior')`);
+      await until(() => page.evaluate(`(() => {
+        const button = [...document.querySelectorAll('.settings-menu-select-trigger')]
+          .find(element => element.textContent.trim() === '8');
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`), "open the continuation limit setting");
+      await until(() => page.evaluate(`(() => {
+        const option = [...document.querySelectorAll('[role=option]')]
+          .find(element => element.textContent.trim() === '16');
+        if (!option) return false;
+        option.click();
+        return true;
+      })()`), "select limit 16 in Settings");
+      await until(async () => (await invoke("settingsGet")).data.backgroundContinuationLimit === 16, "limit 16 saved in Host settings");
+    }
+    if (scenario !== "stop") await finalReport(scenario);
+    await until(async () => !(await pauseVisible()) && !(await currentPause()) &&
+      (await status())?.isRunning === false && (await subagentSnapshot()).pendingDeliveryCount === 0,
+    `${scenario}: pause clears and sidecar drains`);
+    const { messages } = await sessionDetail();
+    assert.equal(messages.filter((message) => message.role === "user").length, usersBefore + 1,
+      "background continuation adds no user message");
+    const finalRows = messages.filter((message) => message.role === "tool" && message.toolName === "TaskReport" &&
+      finalSteps.some((step) => JSON.stringify(message.toolResult ?? {}).includes(`Fixture budget report ${scenario}-${step}.`)));
+    assert.equal(finalRows.length, scenario === "stop" ? 0 : 1);
+    if (scenario !== "stop") {
+      for (const step of finalSteps) assert.ok(JSON.stringify(finalRows[0].toolResult).includes(`Fixture budget report ${scenario}-${step}.`));
+    }
+    assert.deepEqual(budgetReports.get(scenario).map((batch) => batch.toSorted((a, b) => a - b)),
+      scenario === "stop" ? firstBatches : [...firstBatches, finalSteps]);
+    console.log(`PASS continuation budget: ${scenario}`);
+  };
+
+  await runBashBudget();
+  await runBudget("resume");
+  await runBudget("stop");
+  assert.equal((await invoke("settingsSet", { backgroundContinuationLimit: 9 })).ok, false, "reject unsupported limits");
+  await runBudget("raised");
 } catch (error) {
   const fixtureState = JSON.stringify({
     stopWorkers: [...stopWorkers.keys()],

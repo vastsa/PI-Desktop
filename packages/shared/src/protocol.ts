@@ -212,6 +212,8 @@ export const IPC = {
     lanWebUiAdmin: "pi-desktop/lan-webui/admin",
     configSyncGetState: "pi-desktop/configSync/getState",
     backgroundTasksList: "pi-desktop/backgroundTasks/list",
+    backgroundContinuationStatus: "pi-desktop/backgroundTasks/continuationStatus",
+    backgroundContinuationResume: "pi-desktop/backgroundTasks/resumeContinuation",
     backgroundTasksOutput: "pi-desktop/backgroundTasks/output",
     backgroundTasksStop: "pi-desktop/backgroundTasks/stop",
     backgroundTasksStopSession: "pi-desktop/backgroundTasks/stopSession",
@@ -545,6 +547,7 @@ export const IPC = {
     configSyncChanged: "pi-desktop/configSync/event/changed",
     /** A chat-started background task started, exited, or was stopped. */
     backgroundTasksChanged: "pi-desktop/backgroundTasks/event/changed",
+    backgroundContinuationStatusChanged: "pi-desktop/backgroundTasks/event/continuationStatusChanged",
     /** Live subagent registry state changed for a session. */
     subagentsChanged: "pi-desktop/subagents/event/changed",
     /** What a running sync is doing, while it is still running. */

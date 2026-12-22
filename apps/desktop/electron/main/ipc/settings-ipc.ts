@@ -46,6 +46,7 @@ export type SettingsIpcDependencies = {
   applyPreventScreenSleep: (settings?: { preventScreenSleep?: unknown } | null) => void;
   applyKeepAwakeWhileRunning: (settings?: { keepAwakeWhileRunning?: unknown } | null) => void;
   applyForegroundCacheWarming: (settings?: { foregroundCacheWarmingEnabled?: unknown } | null) => void;
+  onBackgroundContinuationLimitChanged?: () => void;
   applyUpdatePreference: (preference: UpdatePreference) => void;
   applyUpdateChannel: (channel: UpdateChannel) => void;
   resolveEffectiveCommandShell: () => Promise<unknown>;
@@ -69,6 +70,7 @@ export function registerSettingsIpc({
   applyPreventScreenSleep,
   applyKeepAwakeWhileRunning,
   applyForegroundCacheWarming,
+  onBackgroundContinuationLimitChanged,
   applyUpdatePreference,
   applyUpdateChannel,
   resolveEffectiveCommandShell,
@@ -107,6 +109,9 @@ export function registerSettingsIpc({
     try {
       result = await owner.call<{ ok: true }>("settings.set", validatedSettings);
       if (getHost() === owner) {
+        if (Object.hasOwn(validatedSettings ?? {}, "backgroundContinuationLimit")) {
+          onBackgroundContinuationLimitChanged?.();
+        }
         const invalidation = cacheWarmingSettingsChanged(validatedSettings, currentSettings, prospectiveSettings)
           ? getSidecar()?.call("agent.invalidateCacheWarming", { all: true }).catch(() => undefined)
           : undefined;

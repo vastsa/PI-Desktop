@@ -3,6 +3,7 @@ import {
   SESSION_THINKING_LEVELS,
   defaultCommandShellForPlatform,
   isCommandShellId,
+  isBackgroundContinuationLimit,
   normalizeSidebarModulePreferences,
   sidebarModulesWriteError,
   validateNetworkProxy,
@@ -253,6 +254,7 @@ export function createProviderCatalogRuntime({
       defaultCommandShell?: unknown;
       infiniteProviderRetry?: unknown;
       backgroundJobContinuationEnabled?: unknown;
+      backgroundContinuationLimit?: unknown;
       keepAwakeWhileRunning?: unknown;
       jevEnabled?: unknown;
       codemodeEnabled?: unknown;
@@ -278,6 +280,9 @@ export function createProviderCatalogRuntime({
     }
     if (Object.prototype.hasOwnProperty.call(value, "backgroundJobContinuationEnabled") && typeof value.backgroundJobContinuationEnabled !== "boolean") {
       throw Object.assign(new Error("backgroundJobContinuationEnabled is invalid"), { errorCode: "INVALID_ARGUMENT" });
+    }
+    if (Object.hasOwn(value, "backgroundContinuationLimit") && !isBackgroundContinuationLimit(value.backgroundContinuationLimit)) {
+      throw Object.assign(new Error("backgroundContinuationLimit is invalid"), { errorCode: ErrorCodes.INVALID_PARAMS });
     }
     if (
       Object.prototype.hasOwnProperty.call(value, "codeFontFamily") &&
