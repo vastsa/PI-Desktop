@@ -1196,10 +1196,10 @@ Minimal interface:
   `WORKTREE_*` code
 - `session/open(sessionId)` — validate and select an existing durable session
   through the reviewed desktop-control path; it does not create or mutate the
-  session. For a successful plugin call that began inside a trusted user gesture
-  in the plugin's own UI, the host restores, shows, and focuses the main window
-  before delivering the one selection event; MCP and non-gesture callers stay
-  focus-neutral.
+  session. When trusted plugin UI input starts an open synchronously in the
+  plugin callback and the open succeeds, the host restores, shows, and focuses
+  the main window before delivering one selection event. Deferred plugin calls,
+  MCP callers, and other non-gesture calls remain focus-neutral.
 - `session/fork({ sessionId, title?, throughMessageId? }) -> { session: SessionDetail }`
 - `session/get({ id, messageBefore?, messageAround?, messageLimit?, contentLimit? })` — without
   read-window options returns the complete UI projection; with them returns a

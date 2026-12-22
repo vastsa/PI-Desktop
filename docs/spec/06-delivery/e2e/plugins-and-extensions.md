@@ -2682,8 +2682,10 @@ window; opening a normal panel afterward must still work.
   its click handler. Two durable sessions exist. The main window is first
   focused on another page, then occluded, minimized, and tray-hidden in turn.
 - **Steps**: 1) Click the plugin session entry for session A from each main
-  window state. 2) Click it while the target session is already open. 3) Let a
-  panel background timer issue `session/open` for session B without a click.
+  window state. 2) Click it while the target session is already open. 3) Open
+  session B in the background, both from a standalone timer and from a timer,
+  interval, I/O callback, or promise continuation scheduled by a click handler
+  that is still pending. Cover both the plugin panel and renderer slot paths.
   4) Invoke `session/open` through local MCP and through a plugin agent tool.
   5) Invoke with a missing session id, without `desktop.control`, and with a
   failing host call. 6) Run unrelated operations (`session/create`,

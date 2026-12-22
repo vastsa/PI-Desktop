@@ -150,8 +150,9 @@ test("a background panel call running during a gesture cannot borrow it for its 
     module.exports = {
       onPanelInvoke: async (channel, payload) => {
         if (payload.mode === "click") {
+          const open = pi.desktop.invoke({ operation: "session/open", args: ["s-click"] });
           await pi.desktop.invoke({ operation: "session/list", args: [] });
-          return pi.desktop.invoke({ operation: "session/open", args: ["s-click"] });
+          return open;
         }
         return pi.desktop.invoke({ operation: "session/open", args: ["s-background"] });
       },
@@ -183,6 +184,61 @@ test("a background panel call running during a gesture cannot borrow it for its 
   assert.equal(Object.hasOwn(background, "userGesture"), false, "background work never activates");
   assert.equal(clicked.userGesture, true, "the click call keeps its own gesture");
 });
+
+for (const entry of ["panel", "renderer"]) {
+  test(`${entry} gesture does not propagate to deferred work from the same callback`, { timeout: 15_000 }, async (t) => {
+    const calls = [];
+    const runtime = createRuntime(t, calls, () => ({ sessions: [] }));
+    const id = `demo.session.deferred.${entry}`;
+    const permissions = ["renderer.extension", "desktop.control"];
+    const dir = writePlugin(id, permissions, `
+      const fs = require("node:fs");
+      const open = (id) => pi.desktop.invoke({ operation: "session/open", args: [id] });
+      const handle = async () => {
+        const direct = open("direct");
+        await Promise.all([
+          new Promise((resolve, reject) => setTimeout(() => open("timer").then(resolve, reject), 0)),
+          new Promise((resolve, reject) => {
+            const interval = setInterval(() => {
+              clearInterval(interval);
+              open("interval").then(resolve, reject);
+            }, 0);
+          }),
+          new Promise((resolve, reject) => fs.stat(__filename, (error) => {
+            if (error) reject(error);
+            else open("io").then(resolve, reject);
+          })),
+          Promise.resolve().then(() => open("microtask")),
+          pi.desktop.invoke({ operation: "session/list", args: [] }).then(() => open("after-host-call")),
+          direct,
+        ]);
+        return true;
+      };
+      module.exports = { onPanelInvoke: handle, onRendererCall: handle };
+    `, {
+      manifest: {
+        renderer: "renderer/index.js",
+        rendererActions: ["plugin.call"],
+        rendererCallMethods: ["open"],
+      },
+      renderer: "export function onLoad() {}\n",
+    });
+    await runtime.loadFromPath(dir, permissions);
+
+    if (entry === "panel") {
+      await runtime.invokePanelBridge(id, "session.status", {}, { senderId: 7, userGesture: true });
+    } else {
+      await runtime.callRenderer(id, "open", {}, true);
+    }
+
+    const bySession = new Map(calls.map((call) => [call.args[0], call]));
+    assert.equal(calls.length, 6);
+    assert.equal(bySession.get("direct").userGesture, true);
+    for (const session of ["timer", "interval", "io", "microtask", "after-host-call"]) {
+      assert.equal(Object.hasOwn(bySession.get(session), "userGesture"), false, session);
+    }
+  });
+}
 
 test("a fire-and-forget session/open from the click handler still carries the gesture", async (t) => {
   const calls = [];
