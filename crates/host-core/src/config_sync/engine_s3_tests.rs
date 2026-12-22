@@ -391,7 +391,7 @@ async fn promotion_keeps_two_devices_bound_to_the_same_folders() -> Result<()> {
     assert!(pending_approvals(&unchanged).is_empty());
     {
         let state = sender.lock().await;
-        let group = state.db.project_group_for_path(&paths[0])?.unwrap();
+        let group = state.db.primary_group_for_path(&paths[0])?.unwrap();
         state
             .db
             .update_project_group(&group.id, "Pair", &paths, Some(&paths[1]))?;
