@@ -242,7 +242,10 @@ attempts as uncertain for manual confirmation; rows that never entered steering
 keep their queue position for boundary delivery. Schema v42 adds session-owned
 artifact versions, content objects and the user-round projection. Schema v43
 normalizes legacy `quotaExceeded` and `captureLimit` unavailable values to
-`tooLarge`; stored objects and original output files are unchanged. A fresh database
+`tooLarge`; stored objects and original output files are unchanged. Schema v44
+brings stable v43 databases into Epoch 2 with a guarded backup and the same
+orthogonal base-mode, expert and task-slot columns as the v40-to-v41 path.
+A fresh database
 creates neither A2A tables nor unowned plugin-session rows. The schema version is an
 internal persistence invariant, not an additional JSON-RPC field; the
 checkpoint architecture remains host-owned.
