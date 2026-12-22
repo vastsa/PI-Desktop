@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Long-running chats now keep pending background results when automatic
+  continuation reaches its limit. Continue from the composer without sending
+  a new message, or change the limit under Settings → Behavior (#3074).
 - LAN WebUI conversations now show a session context card from the right side
   of the bar: the branch, the files the session changed and the todo
   checklist. It fits phones as a full-width drop-down and tablets and desktop
