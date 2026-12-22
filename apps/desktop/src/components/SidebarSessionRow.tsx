@@ -7,7 +7,8 @@ import type { SessionWorktreeSummary } from "@pi-desktop/shared";
 import { CreatorControl } from "../features/sessions/SidebarCollaborationList";
 import { WorktreeBadge } from "../features/worktree/WorktreeSidebarParts";
 import { formatSessionLastReplyDate } from "../lib/sidebar-session-date";
-import type { SidebarSessionStatus } from "../lib/sidebar-session-status";
+import { sidebarRowStatus, type SidebarSessionStatus } from "../lib/sidebar-session-status";
+import { useLiveSubagentsStore } from "../features/chat/subagents/live-subagents-store";
 import { IconCheck, IconCircleAlert, IconMore, IconPin } from "./icons";
 import { TooltipButton, cx } from "./ui";
 
@@ -82,8 +83,14 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({
 }: RowProps) {
   const { t, i18n } = useTranslation();
   const actions = useContext(RowActions);
+  // Per-row subscription: only this session's own live subagents can paint
+  // the running dot, so the row stays a memoized sibling of the others.
+  const hasRunningSubagent = useLiveSubagentsStore((state) =>
+    state.bySession[id]?.some((item) => item.status === "running") === true,
+  );
   if (!actions) throw new Error("Sidebar session row requires a row provider");
-  const statusLabel = status ? t(statusLabels[status]) : undefined;
+  const visibleStatus = sidebarRowStatus(status, hasRunningSubagent);
+  const statusLabel = visibleStatus ? t(statusLabels[visibleStatus]) : undefined;
   const menuLabel = t("nav.sessionActions", { defaultValue: "Session actions" });
   const lastReplyDate = updatedAt && today !== undefined
     ? formatSessionLastReplyDate(updatedAt, new Date(today), i18n.resolvedLanguage ?? i18n.language) : "";
@@ -109,10 +116,10 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({
         if (!deleting) actions.current.contextMenu(event, id);
       }}
     >
-      {status && (
-        <span className={`thread-item-status ${status}`} aria-label={statusLabel} title={statusLabel}>
-          {status === "completed" ? <IconCheck size={10} aria-hidden /> : null}
-          {status === "failed" ? <IconCircleAlert size={11} aria-hidden /> : null}
+      {visibleStatus && (
+        <span className={`thread-item-status ${visibleStatus}`} aria-label={statusLabel} title={statusLabel}>
+          {visibleStatus === "completed" ? <IconCheck size={10} aria-hidden /> : null}
+          {visibleStatus === "failed" ? <IconCircleAlert size={11} aria-hidden /> : null}
         </span>
       )}
       <button

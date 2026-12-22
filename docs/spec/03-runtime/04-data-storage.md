@@ -1687,9 +1687,11 @@ CREATE INDEX idx_notifications_unread
 
 - `session.endTurn` always updates the turn and, when `createNotification` is
   true, inserts `task.completed` for `completed` or `task.failed` for `error`
-  in the **same transaction**. Electron passes false only when the main window
-  is visible/focused and that exact session is the current chat. `aborted`
-  never inserts a row.
+  in the **same transaction**. Electron passes false when the main window
+  is visible/focused and that exact session is the current chat, and for a
+  `completed` turn whose session still has a registered running background
+  subagent (the delegated work continues across turns; the next completed turn
+  announces once that registry settles). `aborted` never inserts a row.
 - Repeating a terminal update cannot duplicate a notification because
   `turn_id` is unique. The RPC result includes the record only when this call
   inserted it; otherwise the `notification` field is omitted.

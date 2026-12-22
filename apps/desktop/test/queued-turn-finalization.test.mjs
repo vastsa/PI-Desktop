@@ -20,6 +20,11 @@ const { createSessionCoordination } = await import(
 const { createAgentHostBridge } = await import(
   "../electron/main/agent-host-bridge.ts"
 );
+const {
+  recordActiveBackgroundSubagents,
+  clearActiveBackgroundSubagents,
+  isBackgroundSubagentTurnActive,
+} = await import("../electron/main/runtime/background-subagent-registry.ts");
 const { IPC } = await import("@pi-desktop/shared");
 
 function deferred() {
@@ -68,7 +73,7 @@ function fixture({ onTurnEnded } = {}) {
       }
       if (method === "session.endTurn") {
         const write = deferred();
-        writes.push({ ...write, turnId: params.turnId });
+        writes.push({ ...write, turnId: params.turnId, createNotification: params.createNotification });
         return write.promise;
       }
       if (method === "session.appendMessage") {
@@ -222,6 +227,7 @@ function fixture({ onTurnEnded } = {}) {
     rendererEvents,
     appends,
     outboxWrites,
+    runtimeState,
     writes,
     finish,
     finishTurn: planRuntime.finishTurn,
@@ -601,4 +607,90 @@ test("an idempotent Goal retry never repeats the accepted replacement callback",
   assert.equal(retry.id, first.id);
   assert.equal(replacements, 1);
   assert.equal(f.persistedQueue.size, 1);
+});
+
+/** Finish a turn of `sessionId` and resolve its single durable endTurn write. */
+async function endTurn(f, sessionId, turnId, status, options = {}) {
+  f.activeTurns.set(sessionId, turnId);
+  const pending = f.finishTurn(sessionId, status, status === "error" ? "PROVIDER_ERROR" : undefined, {
+    turnId,
+    ...options,
+  });
+  await setImmediate();
+  const write = f.writes.at(-1);
+  assert.equal(write.turnId, turnId);
+  write.resolve({ ok: true });
+  await pending;
+  await setImmediate();
+  return write;
+}
+
+const RUNNING_TASK_SUBAGENT = [
+  { delegationId: "d1", agentName: "Task", status: "running", taskTurnId: "child-turn", stopRequested: false },
+];
+
+test("a completed main turn announces nothing while its Task subagent still runs", async () => {
+  const f = fixture();
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: SESSION, subagents: RUNNING_TASK_SUBAGENT });
+  const write = await endTurn(f, SESSION, FIRST_TURN, "completed");
+  assert.equal(write.createNotification, false);
+});
+
+test("the next completed turn announces once the Task subagent has settled", async () => {
+  const f = fixture();
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: SESSION, subagents: RUNNING_TASK_SUBAGENT });
+  assert.equal((await endTurn(f, SESSION, FIRST_TURN, "completed")).createNotification, false);
+  recordActiveBackgroundSubagents(f.runtimeState, {
+    sessionId: SESSION,
+    subagents: [{ ...RUNNING_TASK_SUBAGENT[0], status: "completed" }],
+  });
+  assert.equal((await endTurn(f, SESSION, "second", "completed")).createNotification, true);
+});
+
+test("a failed turn still announces while a Task subagent runs, and explicit overrides win", async () => {
+  const f = fixture();
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: SESSION, subagents: RUNNING_TASK_SUBAGENT });
+  assert.equal((await endTurn(f, SESSION, FIRST_TURN, "error")).createNotification, true);
+  assert.equal(
+    (await endTurn(f, SESSION, "forced", "completed", { createNotification: true })).createNotification,
+    true,
+    "explicit createNotification: true still wins",
+  );
+  assert.equal(
+    (await endTurn(f, SESSION, "silenced", "completed", { createNotification: false })).createNotification,
+    false,
+    "explicit createNotification: false still wins",
+  );
+});
+
+test("a running Task subagent in another session does not silence this completion", async () => {
+  const f = fixture();
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: "s1", subagents: RUNNING_TASK_SUBAGENT });
+  const write = await endTurn(f, "s2", "other-turn", "completed");
+  assert.equal(write.createNotification, true);
+});
+
+test("a stopping Task subagent still silences the completion without granting its tool turn", async () => {
+  const f = fixture();
+  f.runtimeState.sidecar = {};
+  const stopping = [{ ...RUNNING_TASK_SUBAGENT[0], stopRequested: true }];
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: SESSION, subagents: stopping });
+  assert.equal(
+    isBackgroundSubagentTurnActive(f.runtimeState, SESSION, "child-turn", "d1"),
+    false,
+    "a stopping delegation keeps no tool permission",
+  );
+  assert.equal((await endTurn(f, SESSION, FIRST_TURN, "completed")).createNotification, false);
+  recordActiveBackgroundSubagents(f.runtimeState, {
+    sessionId: SESSION,
+    subagents: [{ ...RUNNING_TASK_SUBAGENT[0], status: "stopped" }],
+  });
+  assert.equal((await endTurn(f, SESSION, "second", "completed")).createNotification, true);
+});
+
+test("clearing the background subagent registry releases the notification silencing", async () => {
+  const f = fixture();
+  recordActiveBackgroundSubagents(f.runtimeState, { sessionId: SESSION, subagents: RUNNING_TASK_SUBAGENT });
+  clearActiveBackgroundSubagents(f.runtimeState);
+  assert.equal((await endTurn(f, SESSION, FIRST_TURN, "completed")).createNotification, true);
 });
