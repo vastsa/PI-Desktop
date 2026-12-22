@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    date: "2026-12-22",
+    highlights: [
+      "可以从已启用的插件召唤多版本会话专家：头像与专家详情显示在权限选择器旁，发送首条消息后即锁定该选择。",
+      "基础模式精简为智能体与 PTC，规划与目标共用一个互斥任务槽位；输入 /plan、/goal 或使用左下角 + 菜单，可在草稿首行固定任务节点，草稿在发送前只保存在内存中。",
+    ],
+  },
+  {
     version: "0.25.1",
     date: "2026-12-21",
     highlights: [
