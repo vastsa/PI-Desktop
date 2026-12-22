@@ -241,6 +241,25 @@ test("reads stopped status from TaskStop, including a running snapshot", () => {
   );
 });
 
+test("unconfirmed live outcomes are neither running nor finished and cannot overwrite a terminal snapshot", () => {
+  const lost = task("lost", "success", "running");
+  const settled = task("settled", "success", "failed");
+  const report = lifecycle("TaskReport", { delegations: [{ delegationId: "found", status: "completed" }] });
+  const found = task("found", "success", "running");
+  const liveSubagents = new Map(["lost", "settled", "found"].map(delegationId => [delegationId, {
+    delegationId, status: "running", issue: "outcome_unconfirmed",
+  }]));
+  for (const turnLive of [true, false]) {
+    const statuses = collectDelegationStatuses([lost, settled, found, report], { turnLive, liveSubagents });
+    assert.equal(subagentOutcome(lost.message, statuses), "unconfirmed");
+    assert.equal(subagentOutcome(settled.message, statuses), "failed");
+    assert.equal(subagentOutcome(found.message, statuses), "completed");
+    const summary = summarizeSubagentActivity([lost], statuses);
+    assert.equal(summary.running, 0);
+    assert.equal(summary.finished, 0);
+  }
+});
+
 // Issue #161: the status says *that* a delegate failed; the error says why.
 // `Task` returns before the delegate settles (ADR 0089), so only the lifecycle
 // rows can carry the reason.
@@ -284,6 +303,19 @@ test("reads a failed delegation's error from TaskStop's `stopped` list", () => {
     code: "DELEGATION_ABORTED",
     message: "Parent turn ended.",
   });
+});
+
+test("a code-only refresh preserves a reason only for the matching run and code", () => {
+  const first = lifecycle("TaskWait", { delegations: [
+    { delegationId: "d1", status: "failed", error: { code: "PROVIDER_ERROR", message: "Original reason" } },
+  ] });
+  const refresh = (id, code) => lifecycle("TaskList", { delegations: [
+    { delegationId: id, status: "failed", errorCode: code },
+  ] });
+  const same = collectDelegationFailures([first, refresh("d1", "PROVIDER_ERROR"), refresh("d2", "PROVIDER_ERROR")]);
+  assert.equal(same.get("d2").message, "");
+  assert.equal(collectDelegationFailures([first, refresh("d1", "TIMEOUT")]).get("d1").message, "");
+  assert.equal(same.get("d1").message, "Original reason");
 });
 
 test("a later lifecycle row replaces an earlier failure for the same delegate", () => {

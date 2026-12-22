@@ -1,4 +1,4 @@
-import type { UiMessage } from "@pi-desktop/shared";
+import type { SubagentLiveSummary, UiMessage } from "@pi-desktop/shared";
 import { delegationChainMaps } from "../../../lib/assistant-turns";
 import { turnUsageBreakdown } from "../../../lib/context-usage";
 import { delegationIdForMessage, recordedDelegationId } from "../../../lib/subagent-panel";
@@ -84,13 +84,13 @@ function span(call: UiMessage, outcome: SubagentOutcome, timings: ReadonlyMap<st
 export function contextDelegates(
   messages: readonly UiMessage[],
   running: boolean,
-  liveDelegationIds?: ReadonlySet<string>,
+  liveSubagents?: ReadonlyMap<string, SubagentLiveSummary>,
 ): readonly ContextDelegate[] {
   const calls = messages.filter(message => message.role === "tool" && isDelegationStartTool(message.toolName));
   if (!calls.length) return NO_DELEGATES;
   const tools = messages.filter(message => message.role === "tool" && (isDelegationStartTool(message.toolName) || delegationLifecycleKind(message.toolName)))
     .map(message => ({ kind: "tool" as const, message }));
-  const statuses = collectDelegationStatuses(tools, { turnLive: running, liveDelegationIds });
+  const statuses = collectDelegationStatuses(tools, { turnLive: running, liveSubagents });
   const timings = collectDelegationTimings(tools);
   // `childOf` maps a call to the later call that resumed it.
   const { childOf } = delegationChainMaps(calls);

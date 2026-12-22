@@ -60,6 +60,7 @@ import type { createTraySessions } from "../tray-sessions";
 import { registerLanWebUiIpc } from "../lan-webui/ipc";
 
 export type RegisterIpcDependencies = {
+  subagentContinuations?: import("../runtime/subagent-handoff").DeliveryView;
   isQuitting: () => boolean;
   ipcMain: IpcMain;
   getMainWindow: () => BrowserWindow | null;
@@ -332,6 +333,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     modeCatalog: dependencies.modeServices.catalog,
     getExpertServices: () => dependencies.expertServices ?? null,
     onSessionMoved: (id) => skillScopes.revoke(id),
+    cancelSubagentDeliveries: dependencies.subagentContinuations?.cancel,
     onSessionDeleted: (sessionId) => {
       pluginViews.closeContext({ sessionId });
       getAgentHostBridge()?.agentHost.forgetSession(sessionId);
@@ -548,6 +550,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     modeRuns: dependencies.modeServices.runs,
     expertServices: dependencies.expertServices,
     continuationCircuitBreaker: dependencies.continuationCircuitBreaker,
+    subagentContinuations: dependencies.subagentContinuations,
     onBackgroundWorkDrained: dependencies.onBackgroundWorkDrained,
   });
 

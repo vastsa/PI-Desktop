@@ -764,6 +764,7 @@ export const ptBR = {
     subagentCreating: "Iniciando subagente…",
     subagentStatus: {
       running: "Em execução",
+      unconfirmed: "Resultado não confirmado",
       completed: "Concluído",
       timed_out: "Tempo limite esgotado",
       aborted: "Interrompido",
@@ -771,6 +772,14 @@ export const ptBR = {
       failed: "Falhou",
       denied: "Negado"
     },
+    subagentIssue: {
+      outcome_unconfirmed: "A conexão com o ambiente de execução foi perdida. Não foi possível confirmar o resultado. Verifique as alterações existentes. A tarefa não foi reiniciada automaticamente.",
+      delivery_unconfirmed: "O relatório foi salvo, mas não foi possível confirmar se o agente principal o recebeu.",
+      report_missing: "Não foi possível recuperar o texto do relatório.",
+      delivery_rejected: "A entrega do relatório ao agente principal foi recusada."
+    },
+    subagentPartialOutput: "Saída parcial",
+    subagentDiagnostic: "Diagnóstico",
     processingFor: "Processando · {{time}}",
     processedFor: "Processado durante {{time}}",
     thinkingFor: "Pensando · {{time}}",

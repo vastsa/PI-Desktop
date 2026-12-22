@@ -1,5 +1,6 @@
 // Real Desktop E2E for current async scheduling: cross-turn automatic subagent
-// delivery + acknowledgement, and Stop all suppression. Runs against the built
+// delivery + acknowledgement, Stop all suppression and 40 consecutive report
+// batches from one prompt. Runs against the built
 // Desktop with an isolated profile, local deterministic provider, real Rust
 // Host and real agent sidecar. No user credentials or profile are used.
 import assert from "node:assert/strict";
@@ -11,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
+import { createReportSeries } from "./e2e/async-scheduling-series.mjs";
+import { createRetryScenario } from "./e2e/async-scheduling-retry.mjs";
 
 const root = repositoryRoot();
 const keep = process.argv.includes("--keep");
@@ -30,14 +33,23 @@ const abortedWorkers = new Set();
 const continuationRequests = [];
 let statusRequests = 0;
 const unexpectedRequests = [];
+const series = createReportSeries();
+const retry = createRetryScenario();
+let fixtureError;
 
 const server = createServer(async (req, res) => {
+  if (req.method === "GET" && req.url === "/v1/models") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ object: "list", data: [{ id: "deepseek-flash", object: "model" }] }));
+    return;
+  }
   let body;
   try {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     body = JSON.parse(raw);
     requests.push(body);
+    if (requests.length > 4) requests.shift();
     const lastUser = JSON.stringify(
       body.messages.filter((message) => message.role === "user").at(-1)?.content ?? "",
     );
@@ -52,6 +64,12 @@ const server = createServer(async (req, res) => {
         })}\n\n`,
       );
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    const send = (reply, finish) => {
+      delta({ role: "assistant", ...reply });
+      delta({}, finish ?? (reply.tool_calls ? "tool_calls" : "stop"));
+      res.end("data: [DONE]\n\n");
+    };
+    if (retry.respond(body.messages, send) || series.respond(body.messages, send)) return;
 
     const stopLabel = lastUser.includes("Fixture stop worker A")
       ? "stop-A"
@@ -172,7 +190,9 @@ const server = createServer(async (req, res) => {
     delta({}, "stop");
     res.end("data: [DONE]\n\n");
   } catch (error) {
-    res.writeHead(500, { "content-type": "text/plain" }).end(String(error));
+    fixtureError ??= error;
+    if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
+    res.end();
   }
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -188,6 +208,7 @@ async function until(check, message, timeout = 45_000) {
   const deadline = Date.now() + timeout;
   let lastError;
   while (Date.now() < deadline) {
+    if (fixtureError) throw fixtureError;
     try {
       const value = await check();
       if (value) return value;
@@ -562,6 +583,33 @@ try {
   console.log(
     "PASS Stop all aborts delegates, suppresses pending deliveries and keeps automatic continuation off",
   );
+
+  const retrySession = await invoke("sessionCreate", {
+    title: "Retry a truncated explorer", mode: "agent", projectPath: workspace,
+    providerId: setup.providerId, modelId: setup.modelId, thinkingLevel: "medium",
+  });
+  assert.equal(retrySession.ok, true);
+  const retryId = retrySession.data.session.id;
+  await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(retryId)})`);
+  await retry.run({ invoke, page, sessionId: retryId, until });
+  console.log("PASS four partial reports, retry once via composer, decline next retry without a fifth worker");
+
+  const created = await invoke("sessionCreate", {
+    title: "Consecutive explorer batches",
+    mode: "agent",
+    projectPath: workspace,
+    providerId: setup.providerId,
+    modelId: setup.modelId,
+    thinkingLevel: "medium",
+  });
+  assert.equal(created.ok, true);
+  const seriesId = created.data.session.id;
+  await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(seriesId)})`);
+  await series.run({ invoke, sessionId: seriesId, until });
+  if (fixtureError) throw fixtureError;
+  assert.equal(unexpectedRequests.length, 0, "no unexpected requests during automatic delivery");
+  assert.equal(continuationRequests.length, 1, "no late continuation in the Stop all session");
+  console.log("PASS one prompt, 40 automatic TaskReport batches (two successes in #9), 41 unique findings in model inputs, history and final summary");
 } catch (error) {
   const fixtureState = JSON.stringify({
     stopWorkers: [...stopWorkers.keys()],

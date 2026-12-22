@@ -893,6 +893,23 @@ describe("rebuildChainsFromTranscript agent normalization (ADR 0279)", () => {
 });
 
 describe("rebuildChainsFromTranscript settled copies and replay (ADR 0279)", () => {
+  it("restores a consecutive specific failure streak in run order, not resume-tree order", () => {
+    const failed = (id: string, resume?: string, code = "PROVIDER_RATE_LIMITED", status = "failed") =>
+      restartedTaskRow(`call-${id}`, { delegationId: id, error: { code }, status }, { args: { resume } });
+    const rows = [failed("a"), failed("b", "a", "SUBAGENT_NO_REPORT"), failed("c", "a"),
+      failed("d", "b"), failed("e", "a"), failed("e", "a"), failed("independent")];
+    const [chain, other] = rebuildChainsFromTranscript(rows);
+    expect(chain.delegationIds).toEqual(["a", "b", "c", "d", "e"]);
+    expect(chain.failureStreak).toEqual({ code: "PROVIDER_RATE_LIMITED", count: 3 });
+    expect(other.failureStreak?.count).toBe(1);
+    for (const code of ["PROVIDER_ERROR", "SUBAGENT_UNKNOWN_FAILURE", "UNEXPECTED_DELEGATION_REJECTION", "arbitrary"]) {
+      expect(rebuildChainsFromTranscript([...rows, failed("f", "a", code)])[0].failureStreak).toBeUndefined();
+    }
+    expect(rebuildChainsFromTranscript([...rows, failed("f", "a", undefined, "completed")])[0].failureStreak).toBeUndefined();
+    expect(rebuildChainsFromTranscript([...rows, failed("f", "a", "SUBAGENT_TIMEOUT", "timed_out")])[0].failureStreak)
+      .toEqual({ code: "SUBAGENT_TIMEOUT", count: 1 });
+  });
+
   it("rebuilds a Task call once and lets the settled copy win", () => {
     const immediate = restartedTaskRow("call-1", {
       delegationId: "d1",

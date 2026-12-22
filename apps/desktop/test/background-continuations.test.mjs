@@ -99,6 +99,7 @@ test("subagent continuation is allowed in PTC mode and persists its TaskReport",
   assert.equal(f.messages[0].role, "tool");
   assert.equal(f.messages[0].toolName, "TaskReport");
   assert.equal(f.prompts[0].backgroundCompletion.toolName, "TaskReport");
+  assert.equal(JSON.parse(f.prompts[0].backgroundCompletion.toolResult.content[0].text.split("\n").at(-1)).reportKind, "final");
 });
 for (const option of [{ enabled: false }, { mode: "plan" }, { mode: "ptc" }, { failClaim: true }]) {
   test(`revocation prevents dispatch: ${JSON.stringify(option)}`, async () => {

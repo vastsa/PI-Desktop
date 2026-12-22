@@ -233,6 +233,28 @@ export function useLiveSubagentsPassive(sessionId: string | null | undefined): S
   );
 }
 
+// One index per immutable list, shared by all transcript turns and cards.
+const indexes = new WeakMap<SubagentLiveSummary[], ReadonlyMap<string, SubagentLiveSummary>>();
+
+function indexByRun(items: SubagentLiveSummary[]) {
+  let index = indexes.get(items);
+  if (!index) {
+    index = new Map(items.map((item) => [item.delegationId, item]));
+    indexes.set(items, index);
+  }
+  return index;
+}
+
+export function useLiveSubagentIndex(sessionId: string | null | undefined) {
+  return indexByRun(useLiveSubagentsPassive(sessionId));
+}
+
+export function useLiveSubagentRun(sessionId: string | null | undefined, delegationId: string) {
+  return useLiveSubagentsStore((state) => sessionId
+    ? indexByRun(state.bySession[sessionId] ?? EMPTY_SUBAGENTS).get(delegationId)
+    : undefined);
+}
+
 /**
  * App-root bootstrap: subscribe once, seed the background Bash count used by
  * "Stop all", and load the active session's live subagent snapshot on cache

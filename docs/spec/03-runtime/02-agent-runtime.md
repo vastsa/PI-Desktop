@@ -1241,8 +1241,8 @@ explicitly selected delegation model uses the exact provider/model binding
 saved in Settings for its effective thinking capability; Pi catalog supplies
 the baseline only. It runs under
 the same bounded provider retry policy as the parent. A delegate has no turn
-limit: it ends when it finishes, when the parent calls `TaskStop`, when the user
-Stops, or when a terminal parent error aborts it (ADR 0253). A document that
+limit: it ends when it finishes, fails, or is cancelled. A turn-scoped Stop
+does not cancel background delegates. A document that
 still declares `maxTurns` loads normally and the key is ignored like any other
 unrecognized frontmatter key. `maxTokens` is an optional per-definition
 output cap (maximum 200000); omitted, `none`, or `0` follows the model's
@@ -1272,35 +1272,46 @@ delegation views do not re-derive them from definitions or parent settings.
 truth for renderer delegation duration; the immediate `Task` tool-call
 duration only covers starting the background work.
 
+**One settlement per started delegation.** `Task` returns a running receipt or
+a synchronous tool error (text and `details.error`, optionally `errorCode`).
+Initialization failure does not schedule another report. The settled `Task`
+snapshot and `TaskReport` project the same terminal result. Only current-run
+assistant text can be a report: ignore prior resume history, commentary,
+reasoning and tool output; a tool-only message does not erase prior text.
+Recovered tool/model errors and negative test or review findings are not
+terminal failure. A normal long report stays successful after shortening.
+No usable output means `SUBAGENT_NO_REPORT`; unrecovered model truncation means
+`SUBAGENT_OUTPUT_TRUNCATED`. An interrupted fragment is at most partial.
+
+`TaskReport` carries one object or `{ reports: [...] }`. `toolStatus: success`
+describes the envelope, not the items. New items distinguish `reportKind`
+(`final`, `partial`, `diagnostic`); old messages without it remain readable.
+`failed` and `timed_out` include nonempty `report` and `error` with a code
+and safe message (at most 512 characters, never raw provider errors, stderr
+or stacks). Unclassified errors use `SUBAGENT_UNKNOWN_FAILURE`. A `resumeId`
+is a hint, not authorization. A successful result carries no terminal error.
+
 **Delegate lifetime (D328).** The runtime does not idle-timeout or
 duration-timeout a delegate. `idle-timeout` / `max-duration` frontmatter still
 parses so old documents load, but those values are not armed. A delegate runs
-until it finishes, fails, is `TaskStop`'d, or the user Stops / the runtime is
-disposed. The parent agent judges whether to cancel via `TaskStop`; a one-line
+until it finishes, fails, is `TaskStop`'d, or the user stops it or disposes
+the session. The parent agent judges whether to cancel via `TaskStop`; a one-line
 heartbeat (who, status, elapsed, turns, last tool) is what it has to go on while
 the delegate is running.
 
-When the parent stops calling tools while delegates are still running, the
-runtime swallows that `agent_end`, keeps the durable turn open, waits for the
-delegates, and prompts the parent with their reports. Every terminal result
-resolves the parent wait before best-effort transcript publication; a failed
-`SubagentRun` initialization returns a tool error and never leaves a running
-record. User Stop and runtime disposal also abort the parent wait signal, so
-they can end the parent turn even if a delegate ignores its abort. Ending the
-parent loop does not otherwise abort delegates.
+The parent can finish without waiting. A process-level scheduler keeps
+delegates alive across parent completion, parent errors, turn-scoped aborts
+and runtime rebuilds. Their reports can start a later turn. Settlement
+resolves the worker's completion before best-effort transcript publication.
+An initialization error does not leave a running record behind.
 
-Fatal provider/stream errors (including exhausted HTTP 429) and parent aborts
-retain their existing `failed` and `aborted` outcomes. If an assistant response
-ends at the provider's output-token limit (`stopReason: "length"` or
-`"max_tokens"`) after emitting report text, the delegate instead settles as
-`failed` with `SUBAGENT_OUTPUT_TRUNCATED` and `outputTruncated: true`; its
-bounded partial report remains under the failure explanation for diagnosis. A
-later delegate turn that ends normally clears the marker and can complete. A
-terminal parent error also aborts leftover delegates, skips the resume prompt,
-and returns the session to idle so Continue is not `AGENT_BUSY` (D352). The
-interrupted delegates settle as `failed` with `SUBAGENT_PARENT_FAILED` and keep
-their transcript-backed resume eligibility. This does not automatically restart
-them; user Stop, TaskStop and dispose still settle as non-resumable cancellations.
+An exhausted provider retry (including HTTP 429) is a failure of the affected
+run, not of its siblings. `SUBAGENT_PARENT_FAILED` is reserved for an actual
+parent-caused interruption, not inferred from the parent's status. Explicit
+delegate stops and session disposal remain non-resumable. An unrecovered
+output-token limit (`stopReason: "length"` or `"max_tokens"`) sets
+`outputTruncated: true` and keeps bounded partial output separate from the
+diagnosis. A later clean response can clear this marker before settlement.
 
 **Resumable delegations (ADR 0279).** `Task` accepts an optional `resume`
 parameter carrying the `delegationId` of a settled delegation in the same
@@ -1323,7 +1334,7 @@ name normalized on rebuild — so resumability survives a sidecar restart.
 Chain identity (`delegateSessionId`) stays internal; the parent only
 ever passes a `delegationId`, and the reverse map resolves it.
 
-Only `completed` and `failed` chains are resumable; `stopped` and `aborted` runs
+Only `completed`, `failed` and `timed_out` chains are resumable; `stopped` and `aborted` runs
 are terminal and revive only by starting a new delegation, and a run the app
 closed while it still worked rebuilds as `interrupted`, which is not resumable
 either. A chain whose read-only tool output exceeds `MAX_RESUMABLE_READ_LINES`
@@ -2336,12 +2347,47 @@ breaker is separate.
 Host retains pending Bash intents (at most 64 per Host) and supports atomic
 batched claiming via `backgroundContinuations.claimBatch` (returning terminal
 `state` and `exitCode`). Main uses trusted in-process identity through
-AgentHost admission; active turns and queued user input win, and a shared
-`ContinuationCircuitBreaker` pauses automatic loops after 8 consecutive
-auto-continuations or 3 consecutive identical failures (reset on user prompt).
+AgentHost admission; active turns and queued user input win. Neither coordinator
+counts normal continuations or imposes a frequency budget. Three consecutive
+identical Bash failures stop only further Bash delivery until user input.
 Bash results enter the transcript as `BashOutput` tool results; subagent reports
 enter as structured JSON `TaskReport` tool results (never synthetic user
 instructions). Output remains untrusted tool data and grants no new authority.
+
+Only explicit `Task(resume)` links runs. Fold specific terminal failure codes
+once per delegation in the session's delegate chain, also when rebuilding from
+Task snapshots. Success, an unknown cause or a missing link breaks the streak;
+a different specific failure starts at one. After three consecutive identical
+failures the next resume requires one affirmative answer for that call and
+latest chain state, followed by the normal admission checks. Refusal, expiry,
+stop or a stale answer never starts work. Confirmation does not clear the
+streak. All three reports are delivered without waiting for confirmation.
+Do not repeatedly prompt for an unchanged chain in response to the same
+instruction, even if admission fails after approval. A new user instruction,
+including steering once consumed by the parent, permits a fresh question;
+it never grants consent. Stop alone does not reopen the question.
+
+Main freezes ordered membership on first attempt. Retry the same `TaskReport`
+identity separately from newer results. A claim is a lease, not acceptance.
+After acceptance retry only outstanding item ACKs, not the prompt or the task.
+An ambiguous prompt waits for evidence from its original turn and sidecar.
+For TaskReport prompts the sidecar marks explicit pre-dispatch RPC errors
+with `data.promptAccepted: false`. Only this negative receipt (not a local
+timeout) permits retry after an ambiguous transport boundary. Stop all,
+history rewrite and disposal revoke pending restores before model dispatch.
+Recheck scheduled work on both final ACK and turn settlement, including a
+second active-turn check after querying pending work. Only settle runs still
+bound to their original turn on the same Host. A pending launch in the same
+session must remain available for its own admission.
+Neither acceptance nor ACK proves that the model understood the output.
+While Main survives, a trusted lifecycle record plus confirmed worker exit and
+a matching running Task can establish `SUBAGENT_RUNTIME_INTERRUPTED`; prefer a
+known settlement. Transport loss or a stale snapshot alone cannot. The live
+list and notifications expose `outcome_unconfirmed`, `delivery_unconfirmed`,
+`report_missing` or `delivery_rejected` separately from execution status.
+Explicit admission refusals retain the report and a known `deliveryErrorCode`,
+not the raw exception or a replacement execution error. Do not retry a refusal.
+Stopping all, removing the session or rewriting history invalidates handoffs.
 
 `agent.abort({ scope: "turn" })` (default) stops only the main turn while
 preserving running subagents, background Bash, and subagent permission prompts.

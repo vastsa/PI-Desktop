@@ -2043,6 +2043,13 @@
   white-space: nowrap;
 }
 
+.dock-subagent-issue {
+  padding: 0 12px 8px;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
 .dock-todo-panel {
   display: flex;
   flex-direction: column;

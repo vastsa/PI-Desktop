@@ -27,6 +27,7 @@ import {
   IconStop,
   IconUndo2,
 } from "../../../components/icons";
+import { isSubagentRunning } from "../../../lib/subagent-live";
 import type { ComposerTaskKind } from "./task-chip";
 import { LiveVoiceControls } from "../../voice/live/LiveVoiceControls";
 import { ComputerUseIndicator } from "../../computer-use/ComputerUseIndicator";
@@ -371,7 +372,7 @@ function StopAllButton({
   showToast: AppState["showToast"];
 }) {
   const liveSubagents = useLiveSubagentsPassive(sessionId);
-  const runningSubagents = liveSubagents.filter((item) => item.status === "running").length;
+  const runningSubagents = liveSubagents.filter(isSubagentRunning).length;
   const runningBash = useLiveSubagentsStore((state) =>
     sessionId ? (state.runningBashBySession[sessionId] ?? 0) : 0,
   );

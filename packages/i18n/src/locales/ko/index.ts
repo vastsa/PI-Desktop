@@ -772,6 +772,7 @@ export const ko = {
     subagentCreating: "하위 에이전트 생성 중…",
     subagentStatus: {
       running: "실행 중",
+      unconfirmed: "결과 미확인",
       completed: "완료",
       timed_out: "시간 초과",
       aborted: "중지됨",
@@ -779,6 +780,14 @@ export const ko = {
       failed: "실패",
       denied: "거부됨",
     },
+    subagentIssue: {
+      outcome_unconfirmed: "런타임 연결이 끊어져 최종 결과를 확인할 수 없습니다. 기존 변경 사항을 확인하세요. 작업이 자동으로 다시 실행되지는 않았습니다.",
+      delivery_unconfirmed: "보고서가 저장되었지만 주 에이전트가 받았는지는 확인할 수 없습니다.",
+      report_missing: "보고서 본문을 복구할 수 없습니다.",
+      delivery_rejected: "주 에이전트로의 보고서 전송이 거부되었습니다.",
+    },
+    subagentPartialOutput: "부분 출력",
+    subagentDiagnostic: "진단",
     processingFor: "처리 중 · {{time}}",
     processedFor: "{{time}} 동안 처리됨",
     thinkingFor: "생각 중 · {{time}}",
