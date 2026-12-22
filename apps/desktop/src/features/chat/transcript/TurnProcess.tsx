@@ -39,6 +39,8 @@ const LIVE_PHASE_KEYS: Partial<Record<AgentActivity["phase"], string>> = {
   retrying: "chat.processRunning",
   "waiting-tool-stop": "chat.waitingForToolStop",
   "waiting-subagents": "chat.processRunning",
+  "expert-checking": "chat.expertChecking",
+  "expert-revising": "chat.expertRevising",
 };
 
 /**
@@ -181,8 +183,12 @@ export function TurnProcess({
         aria-hidden={!open}
         {...disclosure.bodyEvents}
       >
-        <DisclosureCollapseRail label={t("chat.collapseTurnProcess")} onCollapse={disclosure.collapse} />
-        <ScopeContext.Provider value={scope}>{children}</ScopeContext.Provider>
+        {open ? (
+          <>
+            <DisclosureCollapseRail label={t("chat.collapseTurnProcess")} onCollapse={disclosure.collapse} />
+            <ScopeContext.Provider value={scope}>{children}</ScopeContext.Provider>
+          </>
+        ) : null}
       </div>
       </section>
   );

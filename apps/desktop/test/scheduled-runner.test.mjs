@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
-const { createScheduledRunner, executeScheduledTask, peekScheduledRun, releaseScheduledRun, scheduledRunIdsForSession } = await import(
+const { bindScheduledRun, createScheduledRunner, executeScheduledTask, peekScheduledRun, releaseScheduledRun, scheduledRunIdsForSession } = await import(
   "../electron/main/runtime/scheduled-runner.ts"
 );
 
@@ -283,13 +283,16 @@ test("a turn ending before the prompt reply settles its claimed run", async () =
   };
   await executeScheduledTask({
     host, id: "task", automatic: true, runs, isCurrent: () => true,
-    prompt: async () => {
+    prompt: async (_sessionId, _content, _permissionMode, runId) => {
       // agentPrompt reads `has(sessionId)` for both the plugin user-message
-      // observer and cache-warming eligibility; finishTurn peeks by turn id.
+      // observer and cache-warming eligibility, then binds the claim at
+      // `session.beginTurn` admission; finishTurn peeks by turn id.
       assert.equal(runs.has("session"), true);
-      const runId = peekScheduledRun(runs, "session", "turn-1");
-      assert.equal(runId, "run", "finishTurn must find the run before the reply");
-      releaseScheduledRun(runs, "session", "turn-1", runId);
+      assert.equal(runId, "run");
+      bindScheduledRun(runs, "session", runId, "turn-1");
+      const runIdForTurn = peekScheduledRun(runs, "session", "turn-1");
+      assert.equal(runIdForTurn, "run", "finishTurn must find the run before the reply");
+      releaseScheduledRun(runs, "session", "turn-1", runIdForTurn);
       return { accepted: true, turnId: "turn-1" };
     },
   });
@@ -297,27 +300,34 @@ test("a turn ending before the prompt reply settles its claimed run", async () =
   assert.equal(calls.some(([method]) => method === "scheduled.finishRun"), false);
 });
 
-test("concurrent claims on one target session settle in dispatch order", async () => {
+test("reversed admission order still settles each claim by its own turn", async () => {
   const runs = new Map();
   const byId = {
     first: { sessionId: "shared", runId: "run-1", prompt: "first" },
     second: { sessionId: "shared", runId: "run-2", prompt: "second" },
   };
   const host = { async call(_method, params) { return byId[params.id]; } };
-  const settle = [];
-  const prompt = async (_sessionId, content) => new Promise((resolve) => {
-    settle.push(() => resolve({ accepted: true, turnId: content === "first" ? "turn-1" : "turn-2" }));
+  const admit = [];
+  const prompt = async (_sessionId, content, _permissionMode, runId) => new Promise((resolve) => {
+    const turnId = content === "first" ? "turn-1" : "turn-2";
+    // agent-ipc binds the claim when session.beginTurn admits the turn; the
+    // prompt reply reaches the runner only afterwards.
+    admit.push(() => {
+      bindScheduledRun(runs, "shared", runId, turnId);
+      resolve({ accepted: true, turnId });
+    });
   });
   const first = executeScheduledTask({ host, id: "first", automatic: true, runs, isCurrent: () => true, prompt });
   const second = executeScheduledTask({ host, id: "second", automatic: true, runs, isCurrent: () => true, prompt });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(settle.length, 2);
+  assert.equal(admit.length, 2);
   assert.deepEqual(scheduledRunIdsForSession(runs, "shared").sort(), ["run-1", "run-2"]);
-  // The oldest unbound claim belongs to the turn that host-core admitted first.
-  assert.equal(peekScheduledRun(runs, "shared", "turn-1"), "run-1");
-  releaseScheduledRun(runs, "shared", "turn-1", "run-1");
-  assert.equal(peekScheduledRun(runs, "shared", "turn-2"), "run-2");
-  for (const resolve of settle) resolve();
+  // The host admits the second task's turn first, opposite to claim order.
+  admit[1]();
+  admit[0]();
   await Promise.all([first, second]);
-  assert.deepEqual(scheduledRunIdsForSession(runs, "shared"), ["run-2"]);
+  assert.equal(peekScheduledRun(runs, "shared", "turn-2"), "run-2");
+  releaseScheduledRun(runs, "shared", "turn-2", "run-2");
+  assert.equal(peekScheduledRun(runs, "shared", "turn-1"), "run-1");
+  assert.deepEqual(scheduledRunIdsForSession(runs, "shared"), ["run-1"]);
 });

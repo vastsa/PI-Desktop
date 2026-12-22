@@ -79,7 +79,7 @@ test("a reloaded plugin re-indexes its skills, so an edit needs no restart", () 
 test("main forwards the skill catalog and serves the Skill tool locally", () => {
   assert.match(mainSrc, /const pluginSkills = \[/);
   assert.match(mainSrc, /\.\.\.plugins\s*\n?\s*\.getSkills\(\)/);
-  assert.match(mainSrc, /\n\s+pluginSkills,\n/);
+  assert.match(mainSrc, /\n\s+pluginSkills(?::\s*\[.*\.\.\.pluginSkills.*\])?,\n/);
   assert.match(mainSrc, /setLocalTool\("Skill"/);
   assert.match(mainSrc, /loadSkillBody\(id\)/);
 });
@@ -174,7 +174,8 @@ test("plugin creation and packaging require agent-level tool policy", () => {
   const builderStart = agentRuntimeSrc.lastIndexOf("const tools =", builderEnd);
   assert.ok(builderStart >= 0 && builderEnd > builderStart);
   const builder = agentRuntimeSrc.slice(builderStart, builderEnd);
-  const agentBranchStart = builder.indexOf("if (agentLevel) tools.push");
+  const agentBranchMatch = builder.match(/if \((?:effective[Aa]|a)gentLevel\) tools\.push/);
+  const agentBranchStart = agentBranchMatch?.index ?? -1;
   assert.ok(agentBranchStart >= 0);
   const nonAgentBranch = builder.slice(0, agentBranchStart);
   assert.match(nonAgentBranch, /"PluginCheck"/);

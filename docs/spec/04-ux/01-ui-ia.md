@@ -585,21 +585,24 @@ shared capability contract:
 - Backend degraded → status capsule (restarting) or fatal banner with Open
   logs (D080); composer submits are rejected with readable errors while down.
   - Plan/Goal checkpoint → the originating session shows only the structured title
-  and an opener for its immutable `.pi/plan/*.md` artifact. The renderer retains the latest
-  proposal/execution snapshot per session only for the current renderer
-  lifetime, updated by live Host events; only a live `pending` row forms the
-  approval gate. Reload through `plans.pending` while the same Host remains
-  alive restores a still-pending row with its original deadline. Rejected,
-  expired, approved/completed, and interrupted terminal cards are not
+  and an opener for its `.pi/plan/*.md` artifact (while each approval history
+  card retains the immutable snapshot submitted for that revision). The renderer
+  retains the latest proposal/execution snapshot per session only for the
+  current renderer lifetime, updated by live Host events; only a live `pending`
+  row forms the approval gate. Reload through `plans.pending` while the same
+  Host remains alive restores a still-pending row with its original deadline.
+  Rejected, expired, approved/completed, and interrupted terminal cards are not
   rehydrated; a terminal card may remain visible and non-actionable only until
   renderer reload. Reject, expiry, or interruption clears the approval gate,
-  leaves the session in its contract state and editable, and requires a later turn to
-  create a new artifact. While pending, the draft remains visible but
-  read-only and only Approve or Reject actions are enabled. Host/app restart
-  interrupts prior work before RPC with no replay or stale action; pending
-  unapproved work remains Plan, while already-approved interrupted execution
-  remains Agent. The UI is not required to present that interrupted terminal
-  snapshot after restart.
+  returns the Plan task to editable `writing` state while preserving Base Mode
+  (`Agent` or `PTC`), and allows a later turn to revise and resubmit the Plan
+  (updating the same `.pi/plan/*.md` artifact in place). While pending, the
+  draft remains visible but read-only and only Approve or Reject actions are
+  enabled. Host/app restart interrupts prior work before RPC with no replay or
+  stale action; pending unapproved work returns to editable Plan `writing`,
+  while already-approved interrupted execution preserves the session's Base Mode
+  (`Agent` or `PTC`) and clears the task slot. The UI is not required to present
+  that interrupted terminal snapshot after restart.
 
 ## 8. i18n
 

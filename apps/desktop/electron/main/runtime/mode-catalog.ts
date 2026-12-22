@@ -124,8 +124,9 @@ export function createModeCatalogService(options: {
   let cache: Promise<LoadedCatalog> | null = null;
 
   async function load(): Promise<LoadedCatalog> {
-    const userDocuments = await readUserModeDocuments(dir);
-    const result = loadModeDefinitions({ userDocuments });
+    // D4: `~/.pi/modes/` user custom mode discovery and builtin overrides are retired.
+    // Built-in definitions (`agent`, `ptc`, `plan`, `goal`) remain authoritative.
+    const result = loadModeDefinitions({ userDocuments: [] });
     return {
       catalog: { modes: result.catalog, diagnostics: result.diagnostics, directory: dir },
       definitions: new Map(result.definitions.map((definition) => [definition.id, definition])),
@@ -265,16 +266,9 @@ export function createModeCatalogService(options: {
     return { ok: errors.length === 0, errors, warnings };
   }
 
-  /** Read one bundle: the `mode.yaml` text and every document it names. */
-  async function readBundle(id: string): Promise<{ source: string; prompt: string; agents: Record<string, string> }> {
-    assertWritableId(id);
-    const { modeDir } = await locate(id, true);
-    const contents = await readModeBundle(modeDir);
-    if (contents.source === null) {
-      if (contents.problem) throw modeError("MODE_BUNDLE_UNREADABLE", `Mode "${id}" ${MODE_BUNDLE_FILE}: ${contents.problem}`);
-      throw modeError("MODE_NOT_FOUND", `Mode "${id}" has no ${MODE_BUNDLE_FILE}`);
-    }
-    return { source: contents.source, prompt: contents.prompt, agents: contents.agents };
+  /** Read one bundle: retired alongside ~/.pi/modes/ (D9). */
+  async function readBundle(_id: string): Promise<{ source: string; prompt: string; agents: Record<string, string> }> {
+    throw modeError("MODES_RETIRED", "Custom modes and ~/.pi/modes/ overrides are retired. Use Session Expert plugins instead.");
   }
 
   return {
@@ -320,16 +314,8 @@ export function createModeCatalogService(options: {
      */
     async read(id: string): Promise<ModeDocumentReadResult> {
       const builtin = builtinModeSource(id);
-      if (builtin === undefined && !isModeId(id)) throw modeError("MODE_ID_INVALID", "invalid mode id");
-      const { modeDir } = await locate(id, true);
-      for (const reference of [MODE_BUNDLE_FILE, MODE_DOCUMENT_NAME]) {
-        const file = await readModeBundleFile(modeDir, reference, MODE_LIMITS.fileBytes);
-        if (file.problem) throw modeError("MODE_BUNDLE_UNREADABLE", `${reference}: ${file.problem}`);
-        if (file.text !== null) {
-          return { id, source: file.text, filePath: join(modeDir, reference), builtin: builtin !== undefined };
-        }
-      }
       if (builtin !== undefined) return { id, source: builtin, builtin: true };
+      if (!isModeId(id)) throw modeError("MODE_ID_INVALID", "invalid mode id");
       throw modeError("MODE_NOT_FOUND", `Mode "${id}" does not exist`);
     },
     validate,
@@ -341,43 +327,21 @@ export function createModeCatalogService(options: {
      * that only edits `mode.yaml` cannot accidentally erase the documents it
      * references. A Markdown source keeps the legacy behaviour exactly.
      */
-    async write(id: string, source: string): Promise<ModeCatalog> {
-      assertWritableId(id);
-      if (isModeBundleSource(source)) {
-        const current = await readBundle(id).catch(() => undefined);
-        return writeBundle(id, {
-          source,
-          prompt: current?.prompt ?? "",
-          agents: current?.agents ?? {},
-        });
-      }
-      const { modeDir, known } = await locate(id, true);
-      const validation = await validate(id, source);
-      if (!validation.ok) {
-        throw modeError("MODE_DEFINITION_INVALID", validation.errors[0] ?? "invalid mode definition", {
-          errors: validation.errors,
-          warnings: validation.warnings,
-        });
-      }
-      await writeLegacyMode(modeDir, source, known);
-      options.logger?.app("settings", "info", "mode definition saved", { data: { id } });
-      return refresh();
+    async write(_id: string, _source: string): Promise<ModeCatalog> {
+      throw modeError("MODES_RETIRED", "Custom modes and ~/.pi/modes/ overrides are retired. Use Session Expert plugins instead.");
     },
-    writeBundle,
-    copy,
+    writeBundle: async (
+      _id: string,
+      _contents: { source: string; prompt: string; agents: Record<string, string> },
+    ): Promise<ModeCatalog> => {
+      throw modeError("MODES_RETIRED", "Custom modes and ~/.pi/modes/ overrides are retired. Use Session Expert plugins instead.");
+    },
+    copy: async (_fromId: string, _toId: string): Promise<ModeCatalog> => {
+      throw modeError("MODES_RETIRED", "Custom modes and ~/.pi/modes/ overrides are retired. Use Session Expert plugins instead.");
+    },
     skillsDirectory,
-    /** For a builtin, deletes its override and restores the shipped definition. */
-    async remove(id: string): Promise<ModeCatalog> {
-      assertWritableId(id);
-      const { modeDir, known } = await locate(id, true);
-      if (!known) throw modeError("MODE_NOT_FOUND", `Mode "${id}" does not exist`);
-      const removed = await removeModeFiles(modeDir);
-      if (!removed) {
-        // Unmanaged files can keep the directory in place without keeping a mode active.
-        options.logger?.app("settings", "info", "mode files removed, directory kept", { data: { id } });
-      }
-      options.logger?.app("settings", "info", "mode definition deleted", { data: { id } });
-      return refresh();
+    async remove(_id: string): Promise<ModeCatalog> {
+      throw modeError("MODES_RETIRED", "Custom modes and ~/.pi/modes/ overrides are retired.");
     },
   };
 

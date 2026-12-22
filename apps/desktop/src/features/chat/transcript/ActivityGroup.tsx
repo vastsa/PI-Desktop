@@ -131,6 +131,15 @@ export function runActivityLabel(
       });
     case "waiting-subagents":
       return waitingSubagentsLabel(activity, t);
+    case "expert-checking":
+      return t("chat.expertChecking", {
+        expert: activity.expertLabel ?? "",
+      });
+    case "expert-revising":
+      return t("chat.expertRevising", {
+        expert: activity.expertLabel ?? "",
+        count: activity.revisionCount,
+      });
   }
 }
 
@@ -406,20 +415,23 @@ export const ActivityGroup = memo(function ActivityGroup({
       <div
         ref={disclosure.bodyRef}
         {...disclosure.bodyEvents}
+        id={detailsId}
         className="tool-activity-collapse"
         aria-hidden={!open || cardShut}
         inert={!open || cardShut}
         hidden={cardShut}
       >
-        <div className="tool-activity-collapse-inner">
-          <div className="tool-activity-body" id={detailsId}>
-            <DisclosureCollapseRail
-              label={t("chat.collapseActivityGroup")}
-              onCollapse={collapseDisclosure}
-            />
-            <DisclosureScope disclosure={disclosure}>{renderedItems}</DisclosureScope>
+        {open ? (
+          <div className="tool-activity-collapse-inner">
+            <div className="tool-activity-body">
+              <DisclosureCollapseRail
+                label={t("chat.collapseActivityGroup")}
+                onCollapse={collapseDisclosure}
+              />
+              <DisclosureScope disclosure={disclosure}>{renderedItems}</DisclosureScope>
+            </div>
           </div>
-        </div>
+        ) : null}
       </div>
     </div>
   );

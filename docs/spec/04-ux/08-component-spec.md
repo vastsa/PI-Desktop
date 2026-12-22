@@ -642,14 +642,12 @@ visually distinct from list content.
   group, while every other selected folder is retained as a group root and is
   shown in Project archive details, not as an open project tab. Group chats,
   instructions, and memory use the same group identity. If a local selection
-  contains exactly one root already owned by a durable group, Create reopens
-  that group at its primary root instead of creating a duplicate group; this
-  applies when the group was closed from the sidebar. A multi-folder selection
-  that overlaps an existing group remains subject to host duplicate-root
-  validation. A source selector
-  offers This computer and Git repository: the git source swaps the folder
-  list for a repository URL field plus a clone destination row and creates
-  the project by cloning into the chosen folder first. The dialog follows
+  contains exactly one root already used as a durable group's primary, Create
+  reopens that group even if it was closed from the sidebar. A multi-folder
+  selection can share additional roots. The host rejects a conflicting primary.
+  The source selector offers This computer and Git repository. The git source
+  swaps the folder list for a repository URL field and a clone destination row,
+  then clones into the chosen folder before creating the project. The dialog follows
   the shell's neutral gray surfaces, with a 480px maximum width,
   `--radius-lg-plus` (18px) corners, and the shared `--ds-shadow-dialog`
   elevation. Its compact type hierarchy uses `--text-lg` for the title,
@@ -661,11 +659,24 @@ visually distinct from list content.
   repeat its label as placeholder text and uses the shared field well plus the
   accent-tinted focus ring, not an outline stroke. Edit project reuses the same
   surface, loads the host-owned group, allows the name and folders to be
-  adjusted, keeps the Primary folder first and non-removable, and rejects
-  removal of a folder that still owns chats. Every other folder row carries a
-  Set as Primary action that promotes it: the row moves to the top, the Primary
-  tag moves with it, and the host stores the promoted folder as the group's
-  primary root on save. When a single-root project's folder was moved
+  adjusted, and keeps the Primary folder first and non-removable. Every other
+  folder row offers Set as Primary. Saving a valid promotion stores the selected
+  folder first. If another project already uses it as primary, saving reports
+  that project's name. A folder may be added as a secondary root even when it
+  serves as another project's primary. A folder that is still its own standalone
+  project with chats, memory, or scheduled work keeps them: its row is labeled as
+  that project's primary folder, saving it as an additional folder and promoting
+  it to this project's primary folder are both refused with a message naming it,
+  while an empty folder saves normally. The same refusal covers a folder another
+  project already uses as an additional folder: it has no primary owner of its
+  own, so it must be promoted there first, and a folder several projects use that
+  way refuses a third project the same way.
+  Edit rows show other projects that
+  register the folder. Before saving a new local secondary folder, the create
+  and edit dialogs explain that project sessions can read and write there under
+  their normal permission mode without a separate external-folder prompt.
+  Reopening the editor shows the saved folder memberships. Detaching a root
+  preserves its existing chats. When a single-root project's folder was moved
   externally and the old folder no longer exists, adding its replacement,
   promoting it, and removing the stale row in one save relocates the existing
   project instead of creating a replacement with orphaned chats. Saving the
@@ -856,7 +867,7 @@ controls.
 | Project pin | presentation priority only; no host row deletion/move |
 | Project reorder | press-and-move on the title (8px), or ArrowUp/ArrowDown on that title, writes contiguous normalized-path order to sidebar preferences; accent insertion line; no visible grip |
 | Project archive | omitted from default view; restorable from archived view |
-| Project delete | the row-menu danger action always opens a confirmation dialog naming the project and session count; X, Cancel, Escape, and backdrop dismiss without changes; explicit confirmation stops listed running sessions before removing the durable project row, owned sessions/transcripts, and project memory; the folder is never deleted; deleting a root of a stored multi-folder project group is refused until the root is detached through Edit project. Chats on a detached root remain available as a standalone project. A path the host no longer knows is still removed from the list. |
+| Project delete | the row-menu danger action always opens a confirmation dialog naming the project and session count; X, Cancel, Escape, and backdrop dismiss without changes; explicit confirmation asks the host first and stops the listed running sessions only when the refusal reports running work, then asks once more before removing the durable project row, owned sessions/transcripts, and project memory; the folder is never deleted; deleting a root of a stored multi-folder project group is refused until the root is detached through Edit project. Chats on a detached root remain available as a standalone project. A path the host no longer knows is still removed from the list. |
 | Session delete in progress | After confirmation, each sidebar instance of the session displays a localized deleting label and disables its actions menu until the request settles. The same session cannot be submitted twice from the sidebar. |
 | Project memory | row-menu editor reads and saves a compact list of titled or untitled memory cards for the exact project path; cards can be added, edited, and removed, the context is available in later chats, and it is never a higher-priority instruction |
 | Session list | exact-path matches only; no basename grouping; the latest ten unpinned sessions appear initially without time-group headings, and Load more reveals the remaining history; when Session time is enabled, each project row shows the title and a localized last-reply age through seven calendar days or a month/day date afterward; hovering or focusing the row replaces that date with session actions in the same slot; collapsing the project clears the expanded-list state so the next expansion returns to the initial ten |
@@ -1149,13 +1160,20 @@ painted, so nothing repeats and the caret does not move.
 
 With `Show thinking` off, the current reasoning row is a compact status with the
 live excerpt and no disclosure control. Other reasoning rows stay mounted and
-hidden. Tool rows remain available under their normal disclosures. A process or
-activity group with no visible rows takes no space. Turning the preference back
-on restores the hidden reasoning and its disclosure choices.
+hidden while their process or activity group is open; a folded process or
+activity group mounts no child rows. Tool rows remain available under their
+normal disclosures. A process or activity group with no visible rows takes no
+space. Turning the preference back on restores the hidden reasoning and its
+disclosure choices.
 
 Group, run row and item are independent controls. Closing an ancestor keeps
 descendant choices and reopening restores them; closing the turn's disclosure hides
-every row under it, and reopening restores the groups the user had opened. Opening
+every row under it, and reopening restores the groups the user had opened. A
+folded turn process, activity group or tool activity group keeps its header and
+an empty body container but mounts no child rows; rows mount again while the
+disclosure is open, the turn is live, or a search reveal opens it. A Write/Edit
+row's diff choice is keyed by message and snapshot, so it survives that unmount
+like any other descendant choice; the Review tab keeps its own. Opening
 a parent never expands all children. An explicit choice belongs to its own level
 alone and never pins an ancestor; reading protection is transient instead: while
 focus or a selection is inside a level, an automatic close is deferred for that
@@ -1166,7 +1184,9 @@ remounts; pane eviction, deletion or renderer restart reapplies defaults rather
 than persisting disclosure state to messages or settings.
 
 Search/navigation reveals the turn process and the activity group that own the
-named message, and applies each reveal request once. Item-level targeting is not
+named message, including levels the user had closed, and applies each reveal
+request once. The levels open in the same commit as the request, so the search
+finds its row already mounted. Item-level targeting is not
 part of this change. Reasoning hidden by the preference stays hidden until the user
 turns `Show thinking` on. Permission, question, plan/goal approval and other
 pending action cards remain reachable outside a hidden process. See

@@ -22,8 +22,10 @@ for the current patches and upstream feature coverage.
   prompt-template expansion, and session-context projection.
 - `@earendil-works/pi-ai` supplies provider transports, auth, message types,
   request retries, and token estimation. Hosted-search request and estimation
-  behavior, and forwarding `serviceTier` through `streamSimple` for Fast mode
-  (ADR 0334), remain covered by PI-Desktop's pi-ai patch and contract tests.
+  behavior, forwarding `serviceTier` through `streamSimple` for Fast mode
+  (ADR 0334), and Gemini 3+ `thoughtSignature` fallback
+  (`skip_thought_signature_validator`) for unsigned `functionCall` parts remain
+  covered by PI-Desktop's pi-ai patch and contract tests.
 - Agent Runtime and subagents pass an explicit client identity: pi-ai keeps its
   detailed versioned `User-Agent`, while `attribution: null` suppresses
   pi-agent-core's default Pi attribution headers for OpenRouter, NVIDIA, and

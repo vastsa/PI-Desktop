@@ -1294,17 +1294,12 @@ export const api = {
     invoke<{ token: string | null; canceled?: boolean }>(IPC.invoke.composerPickPhotos),
   dropPluginFile: (sessionId: string, token: string) =>
     invoke<ComposerPastedFile | null>(IPC.invoke.composerDropPluginFile, { sessionId, token }),
-  importFiles: (sessionId: string, token: string, reference = false) =>
-    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, {
-      sessionId,
-      token,
-      reference,
-    }),
-  pasteFiles: (sessionId: string, files: ComposerPasteFile[]) =>
-    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerPasteFiles, {
-      sessionId,
-      files,
-    }),
+  importFiles: (sessionId: string, token: string, reference = false, retain?: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, { sessionId, token, reference, retain }),
+  pasteFiles: (sessionId: string, files: ComposerPasteFile[], retain?: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerPasteFiles, { sessionId, files, retain }),
+  adoptDraftFiles: (sessionId: string, adopt: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, { sessionId, adopt }),
   recordClipboardPaste: (text: string) =>
     invoke<{ ok: boolean }>(IPC.invoke.clipboardRecordPaste, { text }),
   clearProject: () => invoke(IPC.invoke.projectClear),

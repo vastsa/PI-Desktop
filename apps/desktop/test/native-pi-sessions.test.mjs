@@ -246,6 +246,7 @@ function forkHarness({ host, sidecar, activeTurns = new Map() }) {
     "../services/session-collaboration": { readSessionCollaboration() {} },
     "../services/session-search": { localNativeProjectPaths, searchSessionsAcrossSources },
     "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },
+    "../experts/expert-launch": { validateSessionBaseModeSwitch: async () => undefined },
   });
   registerSessionIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },

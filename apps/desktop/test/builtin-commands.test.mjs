@@ -11,18 +11,20 @@ const [registry, dispatch, specEn] = await Promise.all([
 ]);
 
 const coreIds = [
+  "builtin.task.plan",
+  "builtin.task.goal",
   "builtin.session.new",
   "builtin.agent.compact",
+  "builtin.session.fast",
+];
+
+const coreAliases = ["plan", "goal", "new", "compact", "fast"];
+
+const removedIds = [
   "builtin.mode.agent",
   "builtin.mode.ptc",
   "builtin.mode.plan",
   "builtin.mode.goal",
-  "builtin.session.fast",
-];
-
-const coreAliases = ["new", "compact", "agent-mode", "ptc-mode", "plan-mode", "goal-mode", "fast"];
-
-const removedIds = [
   "builtin.session.delete",
   "builtin.agent.abort",
   "builtin.project.open",
@@ -39,7 +41,7 @@ const removedIds = [
   "builtin.app.toggleDevtools",
 ];
 
-test("builtin registry exposes exactly the seven core commands and aliases", () => {
+test("builtin registry exposes exactly the five core commands and aliases", () => {
   const ids = [...registry.matchAll(/\bid: "([^"]+)"/g)].map((match) => match[1]);
   const aliases = [...registry.matchAll(/slash: "([^"]+)"/g)].map((match) => match[1]);
 

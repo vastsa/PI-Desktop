@@ -4,13 +4,14 @@ import type { ScheduledTask, SessionSummary } from "@pi-desktop/shared";
 export function normalizeWorkspacePath(path?: string | null): string {
   const trimmed = path?.trim() ?? "";
   if (!trimmed) return "";
-  const slashes = trimmed.replaceAll("\\", "/");
-  const withoutTrailing = slashes.length > 1 ? slashes.replace(/\/+$/, "") : slashes;
   // Host-core matches project paths exactly on case-sensitive filesystems, so
-  // folding case everywhere would offer sessions from another workspace. Only
-  // Windows drive paths use the case-insensitive canonicalization contract.
-  return /^[A-Za-z]:\//.test(withoutTrailing)
-    ? withoutTrailing.toLocaleLowerCase()
+  // only Windows drive paths use slash/case canonicalization, with an
+  // ASCII-only fold that does not depend on the host locale.
+  const windowsPath = /^[A-Za-z]:[\\/]/.test(trimmed);
+  const slashes = windowsPath ? trimmed.replaceAll("\\", "/") : trimmed;
+  const withoutTrailing = slashes.length > 1 ? slashes.replace(/\/+$/, "") : slashes;
+  return windowsPath
+    ? withoutTrailing.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
     : withoutTrailing;
 }
 

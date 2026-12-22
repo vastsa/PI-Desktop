@@ -424,8 +424,10 @@ are honored where the event type defines a result.
 | `input` | v1 note: not emitted; Host queue admission is not wired yet | n/a |
 | `user_bash`, `session_before_switch`, `session_before_tree`, `session_tree`, `ui_prompt_start`, `ui_prompt_end` | Not emitted in v1 | n/a |
 
-`session_instructions` receives `{ type, mode }`, not user text. Any trusted
-`agent.extension` plugin can opt in. For example:
+`session_instructions` receives `{ type, mode }`, not user text. It and
+`before_agent_start` see `plan` while authoring a Plan, even over a PTC base.
+After approval, execution uses the restored base mode's instruction scope.
+Any trusted `agent.extension` plugin can opt in. For example:
 
 ```js
 pi.on("session_instructions", ({ mode }) => ({
@@ -470,6 +472,16 @@ Cancelled dispatches return no result; late completions cannot change it.
 `before_provider_request` chains the same way: each handler receives its own
 copy of the payload last returned by an earlier handler, so several extensions
 can each add to the provider request. Unreturned input mutations are dropped.
+A returned payload is checked against the context limit as the estimate of the
+request the handlers received plus what they added. That estimate excludes
+earlier turns' additions, so repeating one every turn is charged once. Replayed
+encrypted reasoning and image bytes are free only while they stay unchanged in
+their original field. They are recognized by the provider field that carries
+them, never by how the string looks, so long text without spaces is still text.
+Removing them, or removing message framing, gives no credit for new text;
+removing text does. Returning the payload unchanged is never rejected for size;
+an addition that crosses the limit fails locally with `context-validation`
+before dispatch.
 The user-run payload also carries `messageType: "user"` and `prompt`, matching
 the Pi 1.3 discriminator. This is additive to the legacy shim surface; it does
 not enable `sendMessage` or custom-message runs. Native Pi sessions continue

@@ -84,7 +84,11 @@ mod tests {
             db.conn().pragma_update(None, "user_version", 39).unwrap();
             drop(db);
             let db = Database::open(&path).unwrap();
-            if mode == "ptc" {
+            // Schema v41 (Epoch 2) normalizes all non-builtin-PTC defaultMode values to `agent`.
+            if mode != "ptc" {
+                settings["defaultMode"] = serde_json::json!("agent");
+            } else {
+                // v39->v40 moved pre-PTC defaultMode='ptc' to 'agent' before v41 ran.
                 settings["defaultMode"] = serde_json::json!("agent");
             }
             assert_eq!(db.get_setting("app").unwrap(), Some(settings));
@@ -176,8 +180,12 @@ mod tests {
             })
             .unwrap()
         };
-        assert_eq!(read_mode(recovered.conn()), "plan");
-        let backup = Connection::open(path.with_extension("sqlite.v39.bak")).unwrap();
-        assert_eq!(read_mode(&backup), "ptc");
+        // v39->v40 moved unresolved `ptc` to `plan` (preserved in v40 backup);
+        // v40->v41 Epoch 2 normalizes `plan` to base_mode `agent`.
+        assert_eq!(read_mode(recovered.conn()), "agent");
+        let backup39 = Connection::open(path.with_extension("sqlite.v39.bak")).unwrap();
+        assert_eq!(read_mode(&backup39), "ptc");
+        let backup40 = Connection::open(path.with_extension("sqlite.v40.bak")).unwrap();
+        assert_eq!(read_mode(&backup40), "plan");
     }
 }

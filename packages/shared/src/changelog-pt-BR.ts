@@ -2,8 +2,16 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    date: "2026-12-22",
+    highlights: [
+      "Chame Session Experts versionados dos plugins ativados: o avatar e os detalhes do especialista ficam ao lado do seletor de permissões, e a escolha é bloqueada ao enviar a primeira mensagem.",
+      "Agent e PTC são os modos base, enquanto Plan e Goal compartilham um único slot de tarefa exclusivo; digite /plan ou /goal, ou use o menu +, para fixar um chip de tarefa no início de um rascunho que permanece apenas na memória até o envio.",
+    ],
+  },
+  {
     version: "0.25.1",
-    date: "2026-12-20",
+    date: "2026-12-21",
     highlights: [
       "Tarefas Bash em segundo plano e subagentes continuam funcionando entre turnos sem bloquear o turno atual, e seus resultados retornam automaticamente em um novo turno.",
       "Ao reescrever uma conversa, se não for possível confirmar que o trabalho em segundo plano parou, a reescrita agora falha com um erro em vez de truncar o histórico enquanto resultados ainda podem chegar.",
@@ -24,6 +32,8 @@ export const ptBREntries: ChangelogEntry[] = [
       "Plugins com acesso de leitura ao espaço de trabalho podem descobrir o diretório scratch da sessão local ativa sem alterar as pastas registradas do projeto.",
       "Links e imagens de chat no Windows mantêm os separadores de caminho antes da pontuação, para que arquivos em diretórios de sessão .pi-desktop abram no caminho esperado.",
       "Os eixos de tipografia da resposta agora são independentes: o tamanho do texto da resposta redimensiona a resposta da IA, seus blocos de código e o balão de entrada, enquanto o tamanho do texto da interface move apenas a interface, e os seletores de fonte de resposta e código aplicam sua própria fonte em vez de herdar a pilha da interface. Uma instalação que só tinha tamanho de interface mantém o tamanho de transcrição já exibido, e backups portáteis e sincronização de configuração agora carregam o tamanho da resposta, a fonte da resposta e o marcador de eixos de tipografia.",
+      "O Gerenciador de arquivos incluído foi atualizado para 0.16.0: os artefatos de sessão agora oferecem visualizações em árvore e lista com um controle de expandir/recolher tudo, e a visualização compartilha o layout da área de trabalho, a navegação por pastas de sessão e as superfícies de visualização.",
+      "Conversas do LAN WebUI podem escolher o nível de raciocínio: toque no chip ao lado do modelo para escolher entre os níveis que o modelo atual aceita, também na página de nova conversa, e o próximo turno o usa no telefone e no Desktop.",
     ],
   },
   {

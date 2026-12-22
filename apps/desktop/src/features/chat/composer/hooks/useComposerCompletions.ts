@@ -79,6 +79,7 @@ export function useComposerCompletions({
   applyEditorDraft,
   handleInput,
   invalidateComposerTransforms,
+  onActivateTaskChip,
 }: {
   value: string;
   cursor: number;
@@ -92,6 +93,7 @@ export function useComposerCompletions({
   applyEditorDraft: (text: string, references: ComposerFileReference[], caret: number) => void;
   handleInput: (source: string, caret: number, composing?: boolean) => string;
   invalidateComposerTransforms: () => void;
+  onActivateTaskChip?: (taskKind: "plan" | "goal", override: { value: string; cursor: number }) => void;
 }) {
   const host = useComposerAutocomplete({ value, cursor, composing, enabled, agentsEnabled, agentMode });
   const { t } = useTranslation();
@@ -224,6 +226,10 @@ export function useComposerCompletions({
     if (path && pendingFolder.current?.path === path) return;
     pendingFolder.current = null;
     invalidateComposerTransforms();
+    if (result.taskChip && onActivateTaskChip) {
+      onActivateTaskChip(result.taskChip, { value: result.value, cursor: result.cursor });
+      return;
+    }
     if (path) {
       const references = fileReferencesRef.current;
       const request = { path };

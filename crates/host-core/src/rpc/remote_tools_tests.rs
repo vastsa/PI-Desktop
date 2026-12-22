@@ -279,8 +279,13 @@ async fn remote_group_binding_names_and_memory_survive_reopen() {
         json!({"name":"Other name","remote":{"hostKey":"host-a","path":"/srv/work"}}),
         tx.clone(),
     )
-    .await;
-    assert!(duplicate.is_err());
+    .await
+    .unwrap_err();
+    assert_eq!(duplicate.code, 1002);
+    assert_eq!(
+        duplicate.data.unwrap(),
+        json!({ "errorCode": "INVALID_PARAMS" })
+    );
     let other_host = handle_request(
         reloaded.clone(),
         "project.group.createRemote",

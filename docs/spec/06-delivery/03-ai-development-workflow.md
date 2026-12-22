@@ -676,8 +676,9 @@ The checkout that supplies the model configuration is always trusted.
 | Stage | Default model | Thinking |
 |---|---|---|
 | Issue triage and duplicate detection, requirement refinement | HY4 Flash | high |
-| Analysis, implementation, correctness, security, data safety, shard, verify, delta and summary | DeepSeek V4.1 Flash | max |
-| Documentation | HY4 Flash | max |
+| Implementation, correctness, security and data safety | DeepSeek V4.1 Flash | max |
+| Analysis, shard, verify, delta and summary | DeepSeek V4.1 Flash | high |
+| Documentation | DeepSeek V4.1 Flash | low |
 
 - `pi.yml` accepts `@pi <request>` from a human with repository write access.
   Questions and reviews receive a tracking comment. Mentions in a new issue
