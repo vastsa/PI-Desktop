@@ -83,8 +83,8 @@ test("the file manager search panel remains readable in both themes", () => {
 test("the vendored copy stays traceable to its pinned upstream commit and Desktop patches", () => {
   assert.match(upstream, /github\.com\/Tioit-Wang\/pi-desktop-plugin-file-manager/);
   assert.match(upstream, /Source commit \| `14bdb838647c3b5821b4d3d85e376579d4f117b4`/);
-  assert.match(upstream, /Bundled version \| `0\.16\.0-pi\.1`/);
-  assert.equal(manifest.version, "0.16.0-pi.1");
+  assert.match(upstream, /Bundled version \| `0\.16\.0-pi\.2`/);
+  assert.equal(manifest.version, "0.16.0-pi.2");
   for (const channel of ["session.artifacts.list", "session.artifacts.preview", "session:artifactsChanged"]) {
     assert.ok(viewBundle.includes(channel), channel);
   }

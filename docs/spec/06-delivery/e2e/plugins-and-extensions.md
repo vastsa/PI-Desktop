@@ -1487,17 +1487,24 @@ window; opening a normal panel afterward must still work.
      own folder.
   5. Click a chat reference that resolves in the project's second folder, then
      one that resolves in its primary folder.
-  6. With the second folder selected, search the tree for the primary folder's
+  6. Promote the second folder to primary. Reopen a conversation still on the
+     original folder. In File Manager, use the folder picker to browse the
+     original folder and then the new primary again.
+  7. With the second folder selected, search the tree for the original folder's
      own file name, and try to open a `.env` and a symlink or junction inside
-     the second folder that points outside it. 7) With the second folder
-     selected, right-click the text file only that folder holds and use **Open
-     with default app**, then **Show in folder**; switch to the primary folder
-     and do the same for a file only *it* holds. 8) Back in the second folder,
-     use the same two actions on a file whose name both folders contain.
+     the second folder that points outside it.
+  8. With the second folder selected, right-click the text file only that
+     folder holds and use **Open with default app**, then **Show in folder**;
+     switch to the original folder and do the same for a file only it holds.
+  9. Back in the second folder, use both actions on a file whose name both
+     folders contain.
 - **Expected**:
   - The control lists the project's folders in group order, primary first, and
     names the one being browsed; the tree, search, and editing all work inside
     that one folder, and a single-folder project offers just its one folder.
+  - Both folders remain browsable after promotion, even when the conversation
+    still uses the original path. Stale requests and unregistered folder
+    selections cannot change the browse root.
   - Switching folders changes only what this view browses: the app's visible
     workspace, the agent's tool roots, the session's primary path, project
     instructions, and project memory are all unchanged (ADR 0263).
@@ -1519,7 +1526,8 @@ window; opening a normal panel afterward must still work.
 - **Status**: The host-side resolution and addressing are unit-covered
   (`apps/desktop/test/chat-ref-resolve.test.mjs`,
   `apps/desktop/test/transcript-file-chips.test.mjs`); the plugin-side journey
-  is Draft (run only in a capable environment when this surface changes)
+  is manual except for the primary-promotion picker round trip covered by
+  `pnpm test:e2e:file-manager-directory` (#3091).
 
 ## E2E-PLUGIN-bundled-plugin-keeps-a-marketplace-update
 

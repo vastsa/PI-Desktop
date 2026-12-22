@@ -46,10 +46,16 @@ const path=require('node:path');
 app.setPath('userData',path.join(__dirname,'profile'));
 let group={id:'website',name:'Website',primaryPath:'/fixture/website',lastOpenedAt:1,pinned:false,
  roots:[{path:'/fixture/website',name:'website',position:0},{path:'/fixture/assets',name:'assets',position:1},{path:'/fixture/docs',name:'docs',position:2}]};
-ipcMain.handle('pi-desktop/project-group/list',()=>({ok:true,data:{groups:[group]}}));
+const owner={id:'owner',name:'Shared owner',primaryPath:'/fixture/shared',lastOpenedAt:0,pinned:false,
+ roots:[{path:'/fixture/shared',name:'shared',position:0}]};
+const borrower={id:'borrower',name:'Other borrower',primaryPath:'/fixture/other',lastOpenedAt:0,pinned:false,
+ roots:[{path:'/fixture/other',name:'other',position:0},{path:'/fixture/shared',name:'shared',position:1}]};
+ipcMain.handle('pi-desktop/project-group/list',()=>({ok:true,data:{groups:[borrower,owner,group]}}));
+ipcMain.handle('pi-desktop/project/pickFolders',()=>({ok:true,data:{canceled:false,folders:['/fixture/shared']}}));
 ipcMain.handle('pi-desktop/project-group/update',(_event,input)=>{
  // Mirrors the host: an explicit primary is promoted and stays the first root.
  const primary=input.primary??input.folders[0];
+ if(primary===owner.primaryPath) return {ok:false,error:{code:'CONFLICT',message:'primary conflict',details:{ownerName:owner.name}}};
  const ordered=[primary,...input.folders.filter(p=>p!==primary)];
  group={...group,name:input.name,primaryPath:primary,
   roots:ordered.map((p,i)=>({path:p,name:path.basename(p),position:i}))};
