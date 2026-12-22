@@ -12,6 +12,7 @@ import type { PluginViewSelection } from "@pi-desktop/plugin-sdk";
 import { getModuleDirectory } from "./module-path";
 import { parseAllowedExternalUrl } from "./safe-open-external";
 import { PanelSenders, pageGoneWithin } from "./plugin-panel-senders";
+import { trackPluginUserGesture } from "./plugin-user-gesture";
 import {
   PLUGIN_VIEW_LOCATION_EVENT,
   PLUGIN_VIEW_LOCATION_PARAM,
@@ -338,6 +339,7 @@ export class PluginViewHost {
     // registered before the document loads and released only when the page is
     // gone — never when the host merely drops the cached surface around it.
     const senderId = view.webContents.id;
+    trackPluginUserGesture(view.webContents);
     if (!standby) this.senders.register(senderId, request.pluginId);
     view.webContents.once("destroyed", () => {
       this.senders.release(senderId);

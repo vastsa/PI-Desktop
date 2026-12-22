@@ -298,13 +298,50 @@ test("plugin session follow reads the snapshot and refuses a stale reveal", asyn
     {
       pluginId: "demo.follow",
       viewId: "changes",
+      placement: "workPanel",
       sessionId: "s1",
       location: "src/App.tsx",
     },
   ]);
 });
 
-test("revealView only names work panel views, so a sidebar page cannot be raised", async (t) => {
+test("revealView opens the plugin's own sidebar page from a panel user gesture without an active session", async (t) => {
+  const revealed = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: forkPluginProcess,
+    getActiveSession: () => null,
+    isPluginActiveInProject: () => true,
+    revealView: async (request) => revealed.push(request),
+  });
+  t.after(async () => {
+    for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
+  });
+  const dir = writeViewPlugin({
+    id: "demo.sidebar-reveal",
+    permissions: ["ui.view"],
+    views: [
+      { id: "board", title: "Board", entry: "views/board.html", placement: "sidebar" },
+    ],
+    main: "module.exports = { async onLoad() {} };",
+  });
+  await runtime.loadFromPath(dir, ["ui.view"]);
+  const click = (payload, context = { userGesture: true }) =>
+    runtime.invokePanelBridge("demo.sidebar-reveal", "ui.revealView", payload, context);
+
+  // No view id: the only declared view is the sidebar page.
+  await click({});
+  await click({ viewId: "board" });
+  await assert.rejects(click({ viewId: "board", location: "a.md" }), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(click({ viewId: "board", sessionId: "s0" }), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(click({ viewId: "missing" }), { code: "NOT_FOUND" });
+  assert.deepEqual(revealed, [
+    { pluginId: "demo.sidebar-reveal", viewId: "board", placement: "sidebar", sessionId: null, location: null },
+    { pluginId: "demo.sidebar-reveal", viewId: "board", placement: "sidebar", sessionId: null, location: null },
+  ]);
+});
+
+test("a background call or a panel call without real user input cannot raise a sidebar page", async (t) => {
   const revealed = [];
   const runtime = new PluginRuntime({
     hostEntry: hostProcessEntry,
@@ -317,7 +354,7 @@ test("revealView only names work panel views, so a sidebar page cannot be raised
     for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
   });
   const dir = writeViewPlugin({
-    id: "demo.sidebar-reveal",
+    id: "demo.sidebar-gesture",
     permissions: ["ui.view"],
     views: [
       { id: "board", title: "Board", entry: "views/board.html", placement: "sidebar" },
@@ -330,10 +367,11 @@ test("revealView only names work panel views, so a sidebar page cannot be raised
             id: "exercise",
             title: "Exercise",
             run: async () => {
-              // The sidebar page does not count: the one docked view is named.
+              // A background command keeps its work panel reveal…
               await pi.ui.revealView({ location: "a.md" });
+              // …but cannot take over the main area with the sidebar page.
               try { await pi.ui.revealView({ viewId: "board" }); }
-              catch (error) { await pi.ui.showToast("board:" + error.code); }
+              catch (error) { await pi.ui.showToast("background:" + error.code); }
             }
           });
         }
@@ -342,12 +380,136 @@ test("revealView only names work panel views, so a sidebar page cannot be raised
   });
   await runtime.loadFromPath(dir, ["ui.view"]);
   await runCommand(runtime, "exercise");
-  assert.deepEqual(runtime.drainToasts(), ["board:NOT_FOUND"]);
+  assert.deepEqual(runtime.drainToasts(), ["background:PERMISSION_DENIED"]);
   assert.deepEqual(revealed, [
-    { pluginId: "demo.sidebar-reveal", viewId: "changes", sessionId: "s1", location: "a.md" },
+    { pluginId: "demo.sidebar-gesture", viewId: "changes", placement: "workPanel", sessionId: "s1", location: "a.md" },
+  ]);
+
+  // A panel script that calls the bridge without a fresh real input is refused too.
+  await assert.rejects(
+    runtime.invokePanelBridge("demo.sidebar-gesture", "ui.revealView", { viewId: "board" }),
+    { code: "PERMISSION_DENIED" },
+  );
+  assert.equal(revealed.length, 1);
+  // With the user's click on the panel recorded, the page opens.
+  await runtime.invokePanelBridge(
+    "demo.sidebar-gesture",
+    "ui.revealView",
+    { viewId: "board" },
+    { userGesture: true },
+  );
+  assert.deepEqual(revealed.at(-1), {
+    pluginId: "demo.sidebar-gesture", viewId: "board", placement: "sidebar", sessionId: null, location: null,
+  });
+});
+
+test("revealView keeps work panel naming while accepting an explicit sidebar view id", async (t) => {
+  const revealed = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: forkPluginProcess,
+    getActiveSession: () => ({ sessionId: "s1", projectPath: null, activeTurn: null }),
+    isPluginActiveInProject: () => true,
+    revealView: async (request) => revealed.push(request),
+  });
+  t.after(async () => {
+    for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
+  });
+  const dir = writeViewPlugin({
+    id: "demo.sidebar-and-panel",
+    permissions: ["ui.view"],
+    views: [
+      { id: "board", title: "Board", entry: "views/board.html", placement: "sidebar" },
+      CHANGES_VIEW,
+    ],
+    main: "module.exports = { async onLoad() {} };",
+  });
+  await runtime.loadFromPath(dir, ["ui.view"]);
+  const reveal = (payload) =>
+    runtime.invokePanelBridge("demo.sidebar-and-panel", "ui.revealView", payload, { userGesture: true });
+
+  // Omitting viewId still names the one docked view beside the page.
+  await reveal({ location: "a.md" });
+  await reveal({ viewId: "board" });
+  await reveal({ viewId: "board", sessionId: "s1" });
+  await assert.rejects(reveal({ viewId: "board", sessionId: "s0" }), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(reveal({ viewId: "missing" }), { code: "NOT_FOUND" });
+  assert.deepEqual(revealed, [
+    { pluginId: "demo.sidebar-and-panel", viewId: "changes", placement: "workPanel", sessionId: "s1", location: "a.md" },
+    { pluginId: "demo.sidebar-and-panel", viewId: "board", placement: "sidebar", sessionId: null, location: null },
+    { pluginId: "demo.sidebar-and-panel", viewId: "board", placement: "sidebar", sessionId: null, location: null },
   ]);
 });
 
+test("revealView needs a view id when the plugin declares several sidebar pages", async (t) => {
+  const revealed = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: forkPluginProcess,
+    getActiveSession: () => null,
+    isPluginActiveInProject: () => true,
+    revealView: async (request) => revealed.push(request),
+  });
+  t.after(async () => {
+    for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
+  });
+  const dir = writeViewPlugin({
+    id: "demo.two-pages",
+    permissions: ["ui.view"],
+    views: [
+      { id: "board", title: "Board", entry: "views/board.html", placement: "sidebar" },
+      { id: "notes", title: "Notes", entry: "views/notes.html", placement: "sidebar" },
+    ],
+    main: "module.exports = { async onLoad() {} };",
+  });
+  await runtime.loadFromPath(dir, ["ui.view"]);
+  const reveal = (payload) =>
+    runtime.invokePanelBridge("demo.two-pages", "ui.revealView", payload, { userGesture: true });
+  await assert.rejects(reveal({}), { code: "INVALID_ARGUMENT" });
+  await reveal({ viewId: "notes" });
+  assert.deepEqual(revealed, [
+    { pluginId: "demo.two-pages", viewId: "notes", placement: "sidebar", sessionId: null, location: null },
+  ]);
+});
+
+test("revealing a sidebar page still needs ui.view and the plugin's activation scope", async (t) => {
+  const revealed = [];
+  let active = true;
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: forkPluginProcess,
+    getActiveSession: () => null,
+    isPluginActiveInProject: () => active,
+    revealView: async (request) => revealed.push(request),
+  });
+  t.after(async () => {
+    for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
+  });
+  const views = [
+    { id: "board", title: "Board", entry: "views/board.html", placement: "sidebar" },
+  ];
+  const main = "module.exports = { async onLoad() {} };";
+  const noGrant = writeViewPlugin({ id: "demo.sidebar-no-grant", permissions: [], views, main });
+  await runtime.loadFromPath(noGrant, []);
+  await assert.rejects(
+    runtime.invokePanelBridge("demo.sidebar-no-grant", "ui.revealView", { viewId: "board" }, { userGesture: true }),
+    { code: "PERMISSION_DENIED" },
+  );
+  await runtime.unload("demo.sidebar-no-grant");
+
+  active = false;
+  const scoped = writeViewPlugin({ id: "demo.sidebar-scoped", permissions: ["ui.view"], views, main });
+  await runtime.loadFromPath(scoped, ["ui.view"]);
+  await assert.rejects(
+    runtime.invokePanelBridge("demo.sidebar-scoped", "ui.revealView", { viewId: "board" }, { userGesture: true }),
+    { code: "PERMISSION_DENIED" },
+  );
+  active = true;
+  await runtime.invokePanelBridge("demo.sidebar-scoped", "ui.revealView", { viewId: "board" }, { userGesture: true });
+  assert.deepEqual(revealed, [
+    { pluginId: "demo.sidebar-scoped", viewId: "board", placement: "sidebar", sessionId: null, location: null },
+  ]);
+});
 test("revealing a work-panel view requires the view permission", async (t) => {
   const revealed = [];
   const runtime = new PluginRuntime({

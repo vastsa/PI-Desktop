@@ -4416,8 +4416,11 @@ Coverage: `scripts/e2e-plugin-view-scope.mjs` (same run as above);
 pruning over the production interaction slice; `plugin-page-user-path.test.mjs`
 for the production page in isolated Electron (load failure and retry,
 overlay detach / reattach, vanished view); `plugin-session-follow.test.mjs`
-for `revealView` ignoring sidebar pages; SDK and host-core validation tests
-for placement, scope and the sidebar transcript-selection rule.
+for `revealView` opening the plugin's own sidebar page only from a panel user
+gesture while keeping work panel semantics; `plugin-reveal-routing.test.mjs`
+and `plugin-user-gesture.test.mjs` for the shell route and the trusted-input
+window; SDK and host-core validation tests for placement, scope and the
+sidebar transcript-selection rule.
 
 ## E2E-PLUGIN-open-request-identity
 

@@ -10,6 +10,7 @@ import { builtinWindowBackground } from "@pi-desktop/shared";
 import { suppressLinuxFramelessSystemMenu } from "./frameless-system-menu";
 import { getModuleDirectory } from "./module-path";
 import { PanelSenders, panelReadyWithin, pageGoneWithin, resolvePanelInvocation } from "./plugin-panel-senders";
+import { hasFreshPluginUserGesture, trackPluginUserGesture } from "./plugin-user-gesture";
 import { PanelOperationSerializer } from "./plugin-panel-senders";
 import {
   isPluginPanelWindowControlAction,
@@ -91,7 +92,7 @@ type BridgeHandler = (
   pluginId: string,
   channel: string,
   payload?: Record<string, unknown>,
-  context?: { droppedPath?: string; senderId?: number },
+  context?: { droppedPath?: string; senderId?: number; userGesture?: boolean },
 ) => Promise<unknown>;
 
 /** Reports an egress attempt a panel was not allowed to make. */
@@ -256,7 +257,14 @@ export class PluginPanelHost {
           channel === "fs.registerDropped"
             ? this.consumeDroppedPath(event.sender.id, payload?.path)
             : undefined;
-        return this.bridge(pluginId, channel, payload, { senderId: event.sender.id, ...(droppedPath ? { droppedPath } : {}) });
+        // Only a fresh real input on this panel or view can raise a sidebar
+        // page; a background call from the plugin process never reaches here.
+        const userGesture = hasFreshPluginUserGesture(event.sender.id);
+        return this.bridge(pluginId, channel, payload, {
+          senderId: event.sender.id,
+          ...(droppedPath ? { droppedPath } : {}),
+          ...(userGesture ? { userGesture: true } : {}),
+        });
       },
     );
 
@@ -559,8 +567,10 @@ export class PluginPanelHost {
           this.windows.delete(request.pluginId);
         }
       });
-
       this.windows.set(request.pluginId, win);
+      // Real input on this window is what lets the panel raise its own
+      // sidebar page through the bridge; observe it before the document loads.
+      trackPluginUserGesture(win.webContents);
       // The page can call the bridge from its first script, so its identity is
       // registered before the document loads and released only when the page is
       // gone (see the `closed` handler above).

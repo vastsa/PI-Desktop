@@ -108,6 +108,7 @@ import {
   type PluginSkillContrib,
   type PluginThemeVariableContrib,
   type PluginToolExecContext,
+  type PluginViewPlacement,
 } from "@pi-desktop/plugin-sdk";
 import { contextProviders } from "./runtime/context-providers";
 import {
@@ -124,6 +125,7 @@ import {
   isBrowserAction,
   type BrowserAction,
   workPanelViews,
+  sidebarViews,
 } from "@pi-desktop/shared";
 import {
   previewFile,
@@ -294,6 +296,8 @@ export type PluginPanelBridgeContext = {
   senderId?: number;
   /** Absolute path recorded by the panel preload for a real drop gesture. */
   droppedPath?: string;
+  /** True when Main observed a fresh real input on the calling panel or view. */
+  userGesture?: boolean;
 };
 
 /** Transport to one plugin host process (ADR 0008). */
@@ -558,13 +562,16 @@ export type PluginHostServices = {
    */
   isPluginActiveInProject?: (pluginId: string) => boolean;
   /**
-   * Ask the shell to show one of this plugin's views in a session's work panel.
-   * The runtime has already resolved the view, the scope and a stale session.
+   * Ask the shell to show one of this plugin's views: a work panel tab in the
+   * session's work panel, or a sidebar page in the center area. The runtime
+   * has already resolved the view, the placement, the scope and a stale
+   * session.
    */
   revealView?: (request: {
     pluginId: string;
     viewId: string;
-    sessionId: string;
+    placement: PluginViewPlacement;
+    sessionId: string | null;
     location: string | null;
   }) => Promise<void>;
   /**
@@ -2633,7 +2640,9 @@ export class PluginRuntime {
         await api.ui.closePanel();
         return { ok: true };
       case "ui.revealView":
-        await api.ui.revealView(payload as PluginRevealViewInput);
+        await api.ui.revealView(payload as PluginRevealViewInput, {
+          userGesture: context?.userGesture === true,
+        });
         return { ok: true };
       case "session.getActive":
         return this.readActiveSession(loaded);
@@ -4753,36 +4762,46 @@ export class PluginRuntime {
   }
 
   /**
-   * `ui.revealView`: open one of the plugin's own views in a session's work
-   * panel.
+   * `ui.revealView`: open one of the plugin's own views — a work panel tab in
+   * a session's work panel, or a sidebar page in the center area.
    *
    * The plugin names a view and a subject; the host decides where the view
    * appears. Every refusal here replaces a guess: `ui.view` must be held, a
    * `viewId` must resolve to exactly one declared view, a subject must stay
    * bounded, and a named session must still be the one the user is looking at.
    * A work-panel tab belongs to a session, so a stale request would open a
-   * panel nobody is watching — refusing it is the whole point of the call.
+   * panel nobody is watching — refusing it is the whole point of the call. A
+   * sidebar page is a navigation destination: it opens only from a real user
+   * gesture observed on the plugin's own panel or view page (not from a
+   * background call), needs no active session when global, and the shell
+   * derives any project or session page from the current selection.
    */
-  private async revealWorkPanelView(
+  private async revealPluginView(
     loaded: LoadedPlugin,
     input?: PluginRevealViewInput,
+    origin?: { userGesture?: boolean },
   ): Promise<void> {
     this.assertPermission(loaded, "ui.view");
-    // A sidebar page is a navigation destination the user opens; a plugin
-    // cannot raise it, and it never makes an omitted `viewId` ambiguous.
-    const views = workPanelViews(loaded.manifest.contributes?.views ?? []);
-    if (views.length === 0) {
-      throw apiError("NOT_FOUND", "plugin does not declare a work panel view");
+    const declared = loaded.manifest.contributes?.views ?? [];
+    const docked = workPanelViews(declared);
+    const pages = sidebarViews(declared);
+    if (docked.length === 0 && pages.length === 0) {
+      throw apiError("NOT_FOUND", "plugin does not declare a view");
     }
     if (!this.services.isPluginActiveInProject?.(loaded.manifest.id)) {
       throw apiError("PERMISSION_DENIED", "plugin is not active in this project");
     }
     const requested = typeof input?.viewId === "string" ? input.viewId.trim() : "";
+    // Naming `viewId` may reach either placement. Omitting it keeps the work
+    // panel rule first (one docked view wins even beside sidebar pages), then
+    // falls back to the sole sidebar page when the plugin docks nothing.
     const view = requested
-      ? views.find((candidate) => candidate?.id === requested)
-      : views.length === 1
-        ? views[0]
-        : undefined;
+      ? declared.find((candidate) => candidate?.id === requested)
+      : docked.length === 1
+        ? docked[0]
+        : docked.length === 0 && pages.length === 1
+          ? pages[0]
+          : undefined;
     if (!view) {
       throw apiError(
         requested ? "NOT_FOUND" : "INVALID_ARGUMENT",
@@ -4791,6 +4810,13 @@ export class PluginRuntime {
           : "viewId is required when the plugin declares more than one view",
       );
     }
+    const placement: PluginViewPlacement = pages.includes(view) ? "sidebar" : "workPanel";
+    // A sidebar page is a navigation destination: like a click on its sidebar
+    // entry, it opens only from a real user gesture on the plugin's own panel
+    // or view, never from a background timer, service, or tool call.
+    if (placement === "sidebar" && origin?.userGesture !== true) {
+      throw apiError("PERMISSION_DENIED", "a sidebar view opens only from a user gesture in the plugin's panel");
+    }
     const location = typeof input?.location === "string" ? input.location.trim() : "";
     if (location.length > MAX_VIEW_LOCATION_CHARS) {
       throw apiError(
@@ -4798,14 +4824,21 @@ export class PluginRuntime {
         `location must be at most ${MAX_VIEW_LOCATION_CHARS} characters`,
       );
     }
+    // A sidebar page is opened at its top, never pointed at a subject.
+    if (placement === "sidebar" && location) {
+      throw apiError("INVALID_ARGUMENT", "a sidebar view does not take a location");
+    }
     const named = typeof input?.sessionId === "string" ? input.sessionId.trim() : "";
     const active = this.services.getActiveSession?.() ?? null;
-    const sessionId = named || active?.sessionId || "";
-    if (!sessionId) {
-      throw apiError("INVALID_ARGUMENT", "no session is active");
-    }
     if (named && active?.sessionId !== named) {
       throw apiError("INVALID_ARGUMENT", "the session is no longer the active one");
+    }
+    let sessionId: string | null = null;
+    if (placement === "workPanel") {
+      sessionId = named || active?.sessionId || "";
+      if (!sessionId) {
+        throw apiError("INVALID_ARGUMENT", "no session is active");
+      }
     }
     if (!this.services.revealView) {
       throw apiError("UNSUPPORTED", "host api not available: ui.revealView");
@@ -4813,6 +4846,7 @@ export class PluginRuntime {
     await this.services.revealView({
       pluginId: loaded.manifest.id,
       viewId: view.id,
+      placement,
       sessionId,
       location: location || null,
     });
@@ -5953,9 +5987,9 @@ export class PluginRuntime {
           this.assertPermission(loaded, "notify");
           return this.services.showNativeNotification(input);
         },
-        /** Show one of this plugin's own views in a session's work panel. */
-        revealView: async (input?: PluginRevealViewInput) =>
-          this.revealWorkPanelView(loaded, input),
+        /** Show one of this plugin's own views: a work panel tab or its sidebar page. */
+        revealView: async (input?: PluginRevealViewInput, origin?: { userGesture?: boolean }) =>
+          this.revealPluginView(loaded, input, origin),
       },
       composer: {
         /**

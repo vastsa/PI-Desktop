@@ -31,8 +31,11 @@ entry carries the view ref, so back / forward return to the same plugin page;
 activating the open entry again goes back. A page whose view disappears (plugin
 disabled or uninstalled, view grant revoked, plugin not active in the project)
 returns to the conversation and is dropped from history. Sidebar pages are not
-work panel views: `pi.ui.revealView` never shows one, a sidebar view cannot
-accept transcript selection, and opening one takes no location. Host overlays
+work panel views: a sidebar view cannot accept transcript selection and opening
+one takes no location. A plugin opens its own sidebar page only from a real user
+gesture in its panel or view, never from a background call (see
+[plugin-reveal-sidebar-view-from-panel-gesture](plugin-reveal-sidebar-view-from-panel-gesture.md)).
+Host overlays
 (Settings, search, dialogs) detach the page while open, and a page that fails to
 load offers a retry.
 

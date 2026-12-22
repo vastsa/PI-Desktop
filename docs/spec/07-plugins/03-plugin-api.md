@@ -458,32 +458,47 @@ the banner without changing the durable task notification inbox. Clicking a
 delivered plugin notification restores and focuses the main window, but never
 activates a session or creates a durable task notification.
 
-`pi.ui.revealView` shows one of the plugin's own `contributes.views` in the work
-panel of a session, which is the supported replacement for reaching into the
-host's own navigation:
+`pi.ui.revealView` shows one of the plugin's own `contributes.views` — a work
+panel view in the work panel of a session, or a sidebar view as its center page
+(§6.0), which is the supported replacement for reaching into the host's own
+navigation:
 
 ```ts
 pi.ui.revealView(input?: {
-  viewId?: string   // one of contributes.views; omittable when there is one
-  location?: string // the same opaque subject a view already receives
+  viewId?: string   // one of contributes.views, either placement
+  location?: string // the same opaque subject a work panel view receives
   sessionId?: string // the session whose panel shows it; defaults to the active one
 }): Promise<void>
 ```
 
-Requires `ui.view`, like the view itself. Only work panel views
-(`placement` absent or `workPanel`) are revealable: sidebar pages are left out
-before the view is resolved, so omitting `viewId` still works for a plugin with
-one work panel view and any number of sidebar pages, and naming a sidebar page
-rejects with `NOT_FOUND`. The host refuses
-a `viewId` that does not name exactly one declared view (`NOT_FOUND` when the
-plugin declares none or the name is unknown, `INVALID_ARGUMENT` when the plugin
-declares several and the call names none). `location` is capped at 8 KiB.
-`sessionId` is compared with the session the user is looking at: a session that
-is no longer the active one rejects with `INVALID_ARGUMENT` instead of opening a
-tab nobody is watching, and a call made with no active session rejects the same
-way. The tab belongs to the shell — the plugin names the view and the subject,
-the shell opens and focuses it — so the `location` still travels through
-`piViewOpen` / `view:open` and a live view is never reloaded.
+Requires `ui.view`, like the view itself. Naming `viewId` may select either
+placement; omitting it keeps the work panel rule first — one work panel view is
+named even beside sidebar pages — and falls back to the plugin's sole sidebar
+page when it declares no work panel view. The host refuses a `viewId` that
+names no declared view (`NOT_FOUND`) and a call that names none beside several
+views (`INVALID_ARGUMENT`). `location` is capped at 8 KiB and applies to work
+panel views only: a sidebar reveal with a `location` rejects with
+`INVALID_ARGUMENT`.
+
+A work panel reveal behaves as before. `sessionId` is compared with the session
+the user is looking at: a session that is no longer the active one rejects with
+`INVALID_ARGUMENT` instead of opening a tab nobody is watching, and a work panel
+reveal made with no active session rejects the same way. The tab belongs to the
+shell — the plugin names the view and the subject, the shell opens and focuses
+it — so the `location` still travels through `piViewOpen` / `view:open` and a
+live view is never reloaded.
+
+A sidebar view is a navigation destination, so it opens only from a real user
+gesture on the plugin's own surface: the plugin's panel or view page calls
+`window.pluginBridge.invoke("ui.revealView", { viewId })` while the main process
+has observed real input on that web contents within the last five seconds (the
+same `input-event` observation the Browser popup gate uses; synthetic DOM
+events and page scripts cannot produce it). A background `pi.ui.revealView` call
+from the plugin process, or a panel call without fresh input, rejects a sidebar
+view with `PERMISSION_DENIED`. A global sidebar page needs no active session;
+the shell opens it through the same route as its sidebar entry (history, focus
+and stale-view guard), and a project- or session-scoped page follows the
+current project or conversation, never one the plugin names.
 
 `pi.ui.openPanel()` opens a separate window, `pi.browser.reveal()` activates the
 Browser, and `pi.fs.openDefault` / `pi.fs.reveal` hand a file to the operating
@@ -2009,9 +2024,11 @@ route:
 - the work panel is hidden while a plugin page is open; it reappears unchanged
   on return.
 
-A sidebar view cannot set `acceptsTranscriptSelection`, takes no `location`
-(`piViewOpen` with one rejects with `INVALID_ARGUMENT`), and is not a
-`pi.ui.revealView` target.
+A sidebar view cannot set `acceptsTranscriptSelection` and takes no `location`
+(`piViewOpen` with one rejects with `INVALID_ARGUMENT`). It is not a background
+`pi.ui.revealView` target: it opens from its sidebar entry, or from a
+`ui.revealView` call made by the plugin's own panel or view during a real user
+gesture (§ui).
 
 `views[].scope` chooses how many pages a view has. It is independent of
 placement:
@@ -2177,7 +2194,7 @@ Any of the following calls must be logged for audit:
 - models.list (returned row count)
 - session.getLlmContext (session id, message count, truncated flag — never transcript text)
 - session.getActive (the selected session's presence, never its transcript)
-- ui.revealView (view id, session id, whether a location was carried)
+- ui.revealView (view id, placement, session id for a work panel view, whether a location was carried)
 - agent.complete (model key, sizes, usage — never prompt or completion text)
 - provider.oauth (plugin id, declared provider id, operation, result/error code — never credential contents)
 

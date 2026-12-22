@@ -10,6 +10,7 @@ import {
   resolveFontScaleReply,
   resolveKeybinding,
   type ShortcutPlatform,
+  sidebarViews,
 } from "@pi-desktop/shared";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -765,11 +766,22 @@ export function useAppShellRuntime() {
         state.openWorkPanelTabForSession(state.activeSessionId, browserPluginTab(path));
       }
     });
-    // A plugin asked to show one of its own views in the work panel
-    // (`pi.ui.revealView`). The main process already refused a stale session,
-    // so this only has to open — and focus — the tab that session owns.
+    // A plugin asked to show one of its own views (`pi.ui.revealView`). The
+    // main process already checked the permission, activation scope and a stale
+    // session, so this only routes to the surface that owns the view: a sidebar
+    // page opens through the same navigation its sidebar entry uses, and a work
+    // panel view opens — and focuses — the tab that session owns.
     const offPluginViewReveal = api.onPluginViewReveal((event) => {
-      useAppStore.getState().openWorkPanelTabForSession(event.sessionId, {
+      const state = useAppStore.getState();
+      if (event.placement === "sidebar") {
+        const view = sidebarViews(state.pluginViews).find(
+          (candidate) => candidate.pluginId === event.pluginId && candidate.viewId === event.viewId,
+        );
+        if (view) state.openPluginPage(view.ref);
+        return;
+      }
+      if (!event.sessionId) return;
+      state.openWorkPanelTabForSession(event.sessionId, {
         ...pluginWorkPanelTab(event.pluginId, event.viewId),
         ...(event.location ? { location: event.location, openRequest: newPluginViewOpenIntent() } : {}),
       });

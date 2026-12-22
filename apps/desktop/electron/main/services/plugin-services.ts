@@ -737,14 +737,16 @@ export function createPluginServices({
      */
     pluginActiveInProject,
     /**
-     * `pi.ui.revealView`: the runtime validated the view and the session; the
-     * shell owns work-panel tabs, so it is the surface that opens the tab.
+     * `pi.ui.revealView`: the runtime validated the view, its placement and the
+     * session. The shell owns both the work panel and the sidebar pages, so it
+     * is the surface that opens the tab or navigates to the page.
      */
-    revealView: async ({ pluginId, viewId, sessionId, location }) => {
+    revealView: async ({ pluginId, viewId, placement, sessionId, location }) => {
       sendToRenderer(IPC.event.pluginViewReveal, {
         pluginId,
         viewId,
-        sessionId,
+        placement,
+        ...(sessionId ? { sessionId } : {}),
         ...(location ? { location } : {}),
       });
     },
