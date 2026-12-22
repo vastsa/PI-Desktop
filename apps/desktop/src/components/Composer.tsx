@@ -18,6 +18,7 @@ import {
   initialThinkingLevelForBinding,
   initialThinkingLevelForUnmatchedModel,
   isImageOnlyChatModel,
+  isLocalEngineBaseUrl,
   keybindingDisplayParts,
   normalizeLargePasteThreshold,
   resolveKeybinding,
@@ -162,7 +163,7 @@ export function Composer({
     const providerId = activeSessionSummary?.providerId;
     const provider = providers.find((candidate) => candidate.id === providerId);
     if (!providerId || !provider) return;
-    if (!/^(?:127\.0\.0\.1|localhost)(?::|\/|$)/.test(provider.baseUrl ?? "")) return;
+    if (!isLocalEngineBaseUrl(provider.baseUrl)) return;
     void loadProviderModels(providerId);
   }, [activeSessionSummary?.providerId, activeSessionSummary?.modelId, loadProviderModels, providers]);
   const configureActiveSession = useAppStore((s) => s.configureActiveSession);

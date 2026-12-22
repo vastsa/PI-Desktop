@@ -2,6 +2,7 @@ import { currentWorkPanelContext } from "./work-panel-slice";
 import { receiveFileManagerEntry } from "../../lib/project-file-manager-tab";
 import { rememberModelInList, saveRecentModels } from "../../lib/recent-models";
 import type { AppNotification } from "@pi-desktop/shared";
+import { isLocalEngineBaseUrl } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { reconcileSessionList } from "../helpers/store-helpers";
 import { latestSessionOutcomes } from "../../lib/sidebar-session-status";
@@ -81,7 +82,7 @@ export function createCatalogSlice({
     loadProviderModels: async (providerId) => {
       const { refreshedProviderModels, providerModelLoads, providerModelRetry } = catalogRuntime;
       const provider = get().providers.find((candidate) => candidate.id === providerId);
-      const isLocalEngine = /^(?:127\.0\.0\.1|localhost)(?::|\/|$)/.test(provider?.baseUrl ?? "");
+      const isLocalEngine = isLocalEngineBaseUrl(provider?.baseUrl);
       if (refreshedProviderModels.has(providerId) && !isLocalEngine) return;
       // A failed discovery waits out its backoff; this also stops callers that
       // were coalesced onto the failed load from each starting another probe.

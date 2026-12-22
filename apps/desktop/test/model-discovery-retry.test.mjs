@@ -5,11 +5,15 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { createCatalogSlice } = await import("../src/stores/slices/catalog-slice.ts");
 const { createCatalogRuntime, providerModelRetryDelayMs } = await import("../src/stores/runtime/catalog-runtime.ts");
 const { api } = await import("../src/lib/api.ts");
+const { resolveContextWindow } = await import("../src/lib/context-usage.ts");
 
 // Based on the reproduction in #2232 by yg2224.
 
-function harness(models = []) {
-  let state = { providerModels: { provider: models } };
+function harness(models = [], baseUrl = "https://api.example.com/v1") {
+  let state = {
+    providers: [{ id: "provider", baseUrl }],
+    providerModels: { provider: models },
+  };
   const catalogRuntime = createCatalogRuntime();
   const slice = createCatalogSlice({
     get: () => state,
@@ -104,4 +108,63 @@ test("the retry delay grows and is capped", () => {
   assert.equal(providerModelRetryDelayMs(2), 20_000);
   assert.ok(providerModelRetryDelayMs(3) > providerModelRetryDelayMs(2));
   assert.equal(providerModelRetryDelayMs(50), 5 * 60_000);
+});
+
+// A local engine's window is decided at start (VRAM), so successive loads must
+// re-probe instead of memoizing the first answer — for the Base URLs users
+// actually save, scheme and all, plus the bare-host control.
+for (const baseUrl of [
+  "http://127.0.0.1:8080/v1",
+  "http://localhost:1234/v1",
+  "http://[::1]:8080/v1",
+  "127.0.0.1:8196/v1",
+]) {
+  test(`a local engine at ${baseUrl} re-probes on successive loads`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+    const h = harness([{ modelId: "muse", contextWindow: 262_144 }], baseUrl);
+    let window = 262_144;
+    const listing = t.mock.method(api, "listProviderModels", async ({ source }) => {
+      if (source === "cache") return { models: [{ modelId: "muse", contextWindow: 262_144 }], source: "cache" };
+      return { models: [{ modelId: "muse", contextWindow: window }], source: "remote" };
+    });
+    await h.slice.loadProviderModels("provider");
+    assert.equal(h.state().providerModels.provider[0].contextWindow, 262_144);
+    // The engine restarts with more VRAM: the next load must see the new size.
+    window = 1_048_576;
+    await h.slice.loadProviderModels("provider");
+    assert.equal(liveCalls(listing), 2, "local discovery is not memoized");
+    assert.equal(h.state().providerModels.provider[0].contextWindow, 1_048_576);
+  });
+}
+
+test("concurrent loads for a local engine still coalesce onto one probe", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const h = harness([{ modelId: "muse" }], "http://127.0.0.1:8196/v1");
+  let finish;
+  const listing = t.mock.method(api, "listProviderModels", ({ source }) => source === "cache"
+    ? Promise.resolve({ models: [{ modelId: "muse" }], source: "cache" })
+    : new Promise(resolve => { finish = resolve; }));
+  const callers = [1, 2, 3].map(() => h.slice.loadProviderModels("provider"));
+  await new Promise(resolve => setImmediate(resolve));
+  finish({ models: [{ modelId: "muse", contextWindow: 1_048_576 }], source: "remote" });
+  await Promise.all(callers);
+  assert.equal(liveCalls(listing), 1);
+});
+
+test("a refreshed discovery moves the wheel for catalog bindings only", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const h = harness([], "http://127.0.0.1:8196/v1");
+  let window = 262_144;
+  t.mock.method(api, "listProviderModels", async ({ source }) => source === "cache"
+    ? { models: [], source: "cache" }
+    : { models: [{ modelId: "muse", contextWindow: window }], source: "remote" });
+  await h.slice.loadProviderModels("provider");
+  const catalogBinding = { id: "provider", models: [{ id: "muse", contextWindow: 1_048_576, contextWindowSource: "catalog" }] };
+  const manualBinding = { id: "provider", models: [{ id: "muse", contextWindow: 1_048_576, contextWindowSource: "user" }] };
+  assert.equal(resolveContextWindow("provider", "muse", h.state().providerModels, [catalogBinding]), 262_144);
+  assert.equal(resolveContextWindow("provider", "muse", h.state().providerModels, [manualBinding]), 1_048_576);
+  window = 1_048_576;
+  await h.slice.loadProviderModels("provider");
+  assert.equal(resolveContextWindow("provider", "muse", h.state().providerModels, [catalogBinding]), 1_048_576);
+  assert.equal(resolveContextWindow("provider", "muse", h.state().providerModels, [manualBinding]), 1_048_576);
 });

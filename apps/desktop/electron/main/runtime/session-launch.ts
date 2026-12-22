@@ -27,6 +27,7 @@ import {
   isAgentLikeMode,
   isCommandShellCatalog,
   isImageOnlyChatModel,
+  isLocalEngineBaseUrl,
   JEV_API_KEY_SECRET_REF,
   type McpServerRecord,
   type Mode,
@@ -302,7 +303,7 @@ export function createSessionLaunchRuntime({
 
   async function discoveredContextWindow(provider: RuntimeProvider, modelId: string): Promise<number | undefined> {
     const baseUrl = (provider.baseUrl ?? "").trim().replace(/\/+$/, "");
-    if (/^(?:https?:\/\/)?(?:127\.0\.0\.1|localhost)(?::|\/|$)/.test(baseUrl)) {
+    if (isLocalEngineBaseUrl(baseUrl)) {
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 1_500);
