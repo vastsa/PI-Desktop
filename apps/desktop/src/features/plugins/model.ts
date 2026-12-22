@@ -57,6 +57,8 @@ export const PERMISSION_RISK: Record<string, RiskTier> = {
   "desktop.control": "high",
   "project.create": "high",
   "session.read": "high",
+  "session.artifacts.read": "high",
+  "session.artifacts.preview": "high",
   "session.autoTitle": "high",
   "session.import": "high",
   "session.delete.own": "high",

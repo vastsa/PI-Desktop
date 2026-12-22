@@ -3,7 +3,7 @@ import type { ChangelogEntry } from "./changelog.js";
 export const deEntries: ChangelogEntry[] = [
   {
     version: "0.25.1",
-    date: "2026-12-20",
+    date: "2026-12-21",
     highlights: [
       "Hintergrund-Bash-Aufgaben und Subagenten laufen über Züge hinweg weiter, ohne den aktuellen Zug zu blockieren; ihre Ergebnisse erscheinen automatisch in einem neuen Zug.",
       "Wenn beim Neuschreiben einer Unterhaltung nicht bestätigt werden kann, dass Hintergrundarbeit beendet ist, bricht das Neuschreiben jetzt mit einem Fehler ab, statt das Transkript zu kürzen, während Ergebnisse noch eintreffen können.",
@@ -12,6 +12,20 @@ export const deEntries: ChangelogEntry[] = [
       "Der mitgelieferte Dateimanager erhält Andocken an die linke oder rechte Seitenleiste sowie Markdown-Vorschauen.",
       "Computer Use unter Windows erkennt erhöhte Fenster anhand der Integritätsstufe; Fenster gleicher Stufe funktionieren, während Fenster mit höherer Integrität und Passwortfelder geschützt bleiben.",
       "Die automatische Komprimierung berücksichtigt jetzt erwartete System- und Tool-Schema-Aktualisierungen, bevor sie komprimiert, und verhindert zu große Anfragen.",
+      "Windows kann jetzt mit einem kompatiblen OpenSSH-Client die SSH-Passwortauthentifizierung nutzen, und beim Erstellen entfernter Projekte werden verweigerte oder fehlende Verzeichnisse von Verbindungsfehlern unterschieden – auch bei manuell eingegebenen Pfaden.",
+      "Public WebUI ist jetzt separat unter Einstellungen → System verfügbar: Legen Sie ein Passwort fest und richten Sie einen HTTPS-Reverse-Proxy auf derselben Maschine auf das angezeigte Upstream aus. Eine feste Domain oder IP ist nicht erforderlich; der LAN-Port behält seine direkte Adresse und Pairing-Prüfungen und erklärt abgelehnte Proxy-Anfragen.",
+      "Wählen Sie im integrierten Browser Element auswählen und klicken Sie auf ein Element, um sein HTML an den aktuellen Entwurf anzuhängen; prüfen oder entfernen Sie die Datei vor dem Senden und drücken Sie Escape, um die Auswahl abzubrechen.",
+      "Vertrauenswürdige Plugins können ihre eigenen Systemanweisungen pro Sitzung, Modus und Kontextfenster einfrieren; beim Wiederherstellen einer Sitzung werden die autorisierten Abschnitte wiederverwendet, ohne Desktop-Regeln oder dynamische Hooks anderer Plugins einzufrieren.",
+      "Offizielle Erweiterungen können eine begrenzte Übersicht über Benutzer- und Projektgedächtnis einbeziehen, wenn die KI-Erinnerung aktiviert ist: Die Übersicht bleibt über Züge und Neustarts hinweg bis zum nächsten Kontextprüfpunkt fest, die Erinnerung liest aktuelle Fakten – auch aus Hintergrundgesprächen –, und KI-Schreibvorgänge bleiben ein separates Opt-in.",
+      "Die Ansicht Sitzungsartefakte des Dateimanagers gruppiert gespeicherte Versionen nach Datei oder Benutzerzug, unabhängig von Git: Behalten Sie Texte vergleichen, das Original anzeigen oder eine neue Kopie speichern – auch in Unterhaltungen ohne Projekt.",
+      "Lokale Bash-Befehle in einem Sitzungszug erhalten jetzt für jeden Durchlauf ein eigenes PI_OUTPUT_DIR für erzeugte Ergebnisse; der Host bewahrt begrenzte Dateiversionen getrennt von Scratch, Arbeitsbereichsänderungen und Review-Rollback auf.",
+      "Desktop-Unterhaltungen können während einer laufenden Aufgabe Modell und Denkstufe wechseln: Die gespeicherte Auswahl gilt ab der nächsten normalen Modellanfrage und erhält den aktuellen Stream samt Wiederholungen, bereits gestartete Tools und Ergebnisse sowie dieselbe Unterhaltung und denselben Zug.",
+      "Der Composer zeigt, ob ein Modellwechsel in der Warteschlange steht oder seine Zustellung fehlgeschlagen bzw. unbekannt ist; Aufgaben, die vor einer weiteren Anfrage enden, behalten die Auswahl für den nächsten Benutzerzug, bestehende Subagenten behalten ihr eigenes Modell, und natives Pi, remote Host-eigene Sitzungen sowie Headless-Runtimes behalten ihre bisherigen Fähigkeiten.",
+      "Plugins mit Lesezugriff auf den Arbeitsbereich können das Scratch-Verzeichnis der aktiven lokalen Sitzung ermitteln, ohne die registrierten Ordner des Projekts zu ändern.",
+      "Chat-Links und Bilder unter Windows behalten Pfadtrenner vor Satzzeichen, sodass Dateien in .pi-desktop-Sitzungsverzeichnissen am beabsichtigten Pfad geöffnet werden.",
+      "Die Achsen der Antworttypografie sind jetzt unabhängig: Antwort-Textgröße ändert die KI-Antwort, ihre Codeblöcke und die Eingabeblase, während die Oberflächentextgröße nur die Oberfläche bewegt und die Schriftartwähler für Antwort und Code ihren eigenen Text gestalten, statt den Oberflächen-Stack zu erben. Eine Installation, die nur eine Oberflächengröße hatte, behält die bereits angezeigte Transkriptgröße, und portable Backups sowie die Konfigurationssynchronisierung tragen jetzt Antwortgröße, Antworschrift und die Typografieachsen-Markierung.",
+      "Der mitgelieferte Dateimanager wurde auf 0.16.0 aktualisiert: Sitzungsartefakte unterstützen jetzt Baum- und Listenansichten mit „Alle erweitern/Alle reduzieren“ und nutzen das gemeinsame Arbeitsbereich-Layout, die Sitzungsordner-Navigation und die Vorschauoberflächen.",
+      "In LAN-WebUI-Unterhaltungen lässt sich die Denkstufe wählen: Tippe auf den Chip neben dem Modell und wähle eine der Stufen, die das aktuelle Modell unterstützt – auch auf der Seite für neue Unterhaltungen; der nächste Zug nutzt sie auf Telefon und Desktop.",
     ],
   },
   {

@@ -706,10 +706,6 @@ pub(super) fn validate_record(value: Value) -> serde_json::Result<()> {
     match value.get("type").and_then(Value::as_str) {
         Some("message") => serde_json::from_value::<super::MessageRecord>(value).map(|_| ()),
         Some("compaction") => serde_json::from_value::<super::CompactionRecord>(value).map(|_| ()),
-        Some("revision") => serde_json::from_value::<super::RevisionRecord>(value).map(|_| ()),
-        Some("revision_live") => {
-            serde_json::from_value::<super::LiveRevisionRecord>(value).map(|_| ())
-        }
         _ => Ok(()),
     }
 }

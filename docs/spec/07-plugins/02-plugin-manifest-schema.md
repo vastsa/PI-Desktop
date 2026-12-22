@@ -514,6 +514,8 @@ type PluginPermission =
  | "ui.microphone"
  | "project.create"
  | "session.read"
+ | "session.artifacts.read"
+ | "session.artifacts.preview"
  | "session.observe"
  | "session.import"
  | "session.read.own"

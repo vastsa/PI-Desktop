@@ -221,7 +221,7 @@ impl AppState {
             pending_permissions: HashMap::new(),
             pending_bash_aborts: HashMap::new(),
             pending_tool_aborts: HashMap::new(),
-            hashline: crate::tools::HashlineStore::new(),
+            hashline: crate::tools::HashlineStore::with_data_dir(data_dir),
             computer_grant: None,
             computer_press: Default::default(),
             computer_stopped_at: None,

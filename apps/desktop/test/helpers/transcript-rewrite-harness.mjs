@@ -60,7 +60,5 @@ export function transcriptRewriteHarness(host, dataDir) {
     replace: (input) => handlers.get(shared.IPC.invoke.sessionReplaceMessages)(input),
     deleteMessage: (input) => handlers.get(shared.IPC.invoke.sessionDeleteMessage)(input),
     retractPendingPrompt: (input) => handlers.get(shared.IPC.invoke.sessionRetractPendingPrompt)(input),
-    activateRevision: (input) => handlers.get(shared.IPC.invoke.sessionActivateRevision)(input),
-    saveRevision: (input) => handlers.get(shared.IPC.invoke.sessionSaveRevision)(input),
   };
 }

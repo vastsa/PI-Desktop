@@ -151,19 +151,14 @@ fn normalize_app_default_mode(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Schema v40 -> v41 Epoch 2 migration:
-/// - Backups DB before mutation
+/// Apply the Epoch 2 rewrite inside the caller's v40 -> v41 transaction:
 /// - Preserves all transcripts, messages, artifacts, and historical task rows
 /// - Archives legacy active Plan / Goal / ModeRun execution states (read-only)
 /// - Clears active Task Slot (`task_kind = 'none'`) and invalidates legacy
 ///   approvals, scheduled Goal resumptions (`next_due_at`), and queued `start_goal` rows
 /// - Enters Epoch 2 idempotently
-pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
-    let backup = create_migration_backup(conn, path, 40)?;
-    let now = now_ms();
-    let tx = conn.unchecked_transaction()?;
-
-    add_session_columns(&tx)?;
+fn apply(tx: &Transaction<'_>, now: i64) -> Result<()> {
+    add_session_columns(tx)?;
     tx.execute_batch(EXPERT_CONFIRMATIONS_SCHEMA)?;
     tx.execute_batch(SESSION_EXPERT_KV_SCHEMA)?;
 
@@ -245,12 +240,23 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
     tx.execute("DELETE FROM turn_queue WHERE start_goal = 1", [])?;
 
     // Normalize app defaultMode to base modes only (`agent` | `ptc`).
-    normalize_app_default_mode(&tx)?;
+    normalize_app_default_mode(tx)?;
+    Ok(())
+}
 
+/// Schema v40 -> v41: Epoch 2 and the turn steering columns both entered at
+/// v41 on their respective branches. Back up the v40 database once and apply
+/// both halves in a single transaction, so a crash cannot leave a v41 file
+/// with only one of the two schemas. Later steps then continue from v41.
+pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
+    let backup = create_migration_backup(conn, path, 40)?;
+    let tx = conn.unchecked_transaction()?;
+    super::turn_steering_migration::apply(&tx)?;
+    apply(&tx, now_ms())?;
     tx.pragma_update(None, "user_version", 41)?;
     tx.commit().with_context(|| {
         format!(
-            "commit schema v40 to v41 Epoch 2 migration; backup {} remains",
+            "commit schema v40 to v41 steering and Epoch 2 migration; backup {} remains",
             backup.display()
         )
     })
@@ -259,7 +265,7 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::Database;
+    use crate::db::{Database, SCHEMA_VERSION};
 
     #[test]
     fn v40_to_v41_archives_legacy_tasks_preserves_history_and_is_idempotent() {
@@ -293,13 +299,14 @@ mod tests {
         db.conn().pragma_update(None, "user_version", 40).unwrap();
         drop(db);
 
-        // First reopen triggers v40 -> v41 backup + migration.
+        // First reopen runs the combined v40 -> v41 migration and continues
+        // through every later step up to the current schema version.
         let db = Database::open(&path).unwrap();
         let version: i64 = db
             .conn()
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 41);
+        assert_eq!(version, SCHEMA_VERSION);
 
         let check_session = |id: &str| -> (String, String, i64, String) {
             db.conn()
@@ -383,7 +390,10 @@ mod tests {
             .output()
         {
             if output.status.success() {
-                assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "41");
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stdout).trim(),
+                    SCHEMA_VERSION.to_string()
+                );
             }
         }
         db.conn()

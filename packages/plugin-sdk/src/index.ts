@@ -1,5 +1,8 @@
 import type { PluginComposerSuggestInput, PluginComposerSuggestResult, PluginComposerClearSuggestionInput, PluginComposerSuggestCandidatesInput, PluginComposerSuggestionTargetInput } from "./composer-suggestions.js";
 export * from "./composer-suggestions.js";
+export type * from "./session-artifacts.js";
+import type { PluginActiveSession } from "./session-selection.js";
+export type * from "./session-selection.js";
 import { isValidBusTopic, isValidBusTopicPattern } from "./bus-topics.js";
 import { validateContextCardDeclarations, type PluginContextCardContrib, type PluginContextCardHooks } from "./context-cards.js";
 import type { PluginLocalizedString } from "./localized-string.js";
@@ -970,31 +973,6 @@ export type PluginLlmContext = {
   truncated: boolean;
 };
 
-/**
- * The host turn one session is running right now (spec 07-plugins/03 §session).
- *
- * `turnId` is the durable identity the host opened for that turn, so a plugin
- * can scope its own work by turn instead of guessing from the previous turn's
- * end event or from draft changes. `startedAt` is the host's clock in epoch ms.
- */
-export type PluginActiveTurn = {
-  readonly turnId: string;
-  readonly startedAt: number;
-};
-
-/**
- * The session the user is looking at, as the host shows it.
- *
- * `projectPath` is the working directory of the session's project (`null` for a
- * session without one). `activeTurn` is `null` while the session is idle. The
- * snapshot is a value, not a handle: the session can change or stop between two
- * calls, so a plugin must compare `sessionId` instead of assuming it held.
- */
-export type PluginActiveSession = {
-  readonly sessionId: string;
-  readonly projectPath: string | null;
-  readonly activeTurn: PluginActiveTurn | null;
-};
 
 export type PluginSessionDirectory = Pick<PluginActiveSession, "sessionId" | "projectPath"> & {
   readonly path: string;
@@ -1295,6 +1273,7 @@ export type PluginModelContextInput = PluginSessionTurnStarted & { projectId?: s
 export type PluginModelContextResult = { text: string };
 
 type PluginObservedSessionEvents = {
+  "session:artifactsChanged": import("./session-artifacts.js").PluginArtifactsChanged;
   "composer:suggestionRegenerate": PluginSessionTurnStarted & { requestId: string };
   "session:turnStarted": PluginSessionTurnStarted;
   "session:userMessagePersisted": PluginSessionUserMessagePersisted;
@@ -1500,6 +1479,7 @@ export type PluginHostApi = {
     getActive: () => Promise<PluginActiveSession | null>;
     /** Local scratch location only. Requires workspace fs.read; does not extend the plugin's file grants. */
     getActiveDirectory?: () => Promise<PluginSessionDirectory | null>;
+    artifacts?: import("./session-artifacts.js").PluginSessionArtifacts;
     getAutoTitleContext: (input: { sessionId: string }) => Promise<PluginAutoTitleContext | null>;
     setAutoTitle: (input: {
       sessionId: string;
@@ -1718,6 +1698,8 @@ export const PLUGIN_PERMISSIONS = [
   "models.list",
   "project.create",
   "session.read",
+  "session.artifacts.read",
+  "session.artifacts.preview",
   "session.observe",
   "session.import",
   "session.read.own",

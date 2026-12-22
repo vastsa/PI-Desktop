@@ -52,6 +52,7 @@ export type HostRuntimeDependencies = {
   isQuitting: () => boolean;
   ensureSystemProxyRelay: () => Promise<string>;
   onBackgroundTasksChanged?: () => void;
+  onArtifactsChanged?: (payload: { sessionId: string; revision: number }) => void;
 };
 
 export function createHostRuntime({
@@ -81,6 +82,7 @@ export function createHostRuntime({
   isQuitting,
   ensureSystemProxyRelay,
   onBackgroundTasksChanged,
+  onArtifactsChanged,
 }: HostRuntimeDependencies): {
   wireHost: (host: HostProcess) => void;
   startHost: () => Promise<void>;
@@ -110,6 +112,10 @@ export function createHostRuntime({
     // here decides anything: the request's own answer is still the outcome.
     if (method === "plugin.installProgress") {
       sendToRenderer(IPC.event.pluginInstallProgress, params);
+      return;
+    }
+    if (method === "sessionArtifacts.changed") {
+      onArtifactsChanged?.(params as { sessionId: string; revision: number });
       return;
     }
     if (method === "backgroundTasks.changed") {

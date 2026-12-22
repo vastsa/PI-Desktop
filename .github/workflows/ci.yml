@@ -129,6 +129,9 @@ jobs:
       - name: Build Host RPC helper dependency
         run: pnpm --filter @pi-desktop/shared build
 
+      - name: Test native Windows OpenSSH askpass
+        run: node --test apps/desktop/test/remote-host-windows-askpass.test.mjs
+
       - name: Test GenUI document file boundaries on Windows
         run: node --test apps/desktop/test/gen-ui-file-safety.test.mjs
 
@@ -189,6 +192,9 @@ jobs:
           node scripts/e2e-mode-definitions.mjs
           node scripts/e2e-goal-run-repairs.mjs
           node scripts/e2e-goal-completion.mjs
+
+      - name: Run Send now queue/process E2E
+        run: pnpm test:e2e:send-now-subagents
 
       - name: Run background completion Host/process E2E
         run: pnpm test:e2e:background-continuation
@@ -387,7 +393,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts
       - id: changes
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const { planUI } = require('./scripts/pi-ui-paths.cjs')

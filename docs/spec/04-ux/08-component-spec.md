@@ -1438,6 +1438,17 @@ entirely inside the plugin's isolated page:
   recovery is promised. Address-bar and
   ordinary in-page navigation stay in the current tab. Website new-window links
   follow Link open destination: another work-panel tab, or the system browser.
+  A `window.open` request that specifies window features and targets an HTTP(S)
+  URL opens a restricted child window in the same browser session, so a
+  page-managed login popup receives a window handle it can observe and close;
+  the child is sandboxed and context-isolated, allows HTTP(S) navigation only,
+  and cannot open further in-app windows. Only a presented browser pane admits
+  such a window, at most one at a time; the window is parented to the pane's
+  app window and created hidden, then shown only after the opener confirms a
+  fresh trusted user activation. It hides while the browser pane is hidden and
+  closes when the opener navigates, the tab closes, or the pane is disposed.
+  Plain `window.open` calls without window features keep the Link open
+  destination routing.
 
 - BrowserPreview creates and loads its host-owned page before requesting its
   side-panel resource tab; it never rewrites the prior tab. Background navigation
@@ -2233,7 +2244,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   project (ADR 0263): the resolved file in the bundled
   `pi.file-manager` view (the host `file:` tab without it), a `.html`/`.htm`
   page of the primary folder in the side browser, and nothing plus a report when
-  the reference matches no file. Local markdown images render
+  the reference matches no file. Windows absolute paths in Markdown links,
+  definitions, local images and bare text retain separators before punctuation
+  (e.g. `C:\Users\Alice\.pi-desktop\scratch\demo\report.md`). The visible
+  path, click and file menu must agree even when two paths would otherwise
+  decode to the same text. Ordinary prose escapes and image access rules are
+  unchanged. Local markdown images render
   inline via the same contained data-URL channel, with a chip fallback.
   Right-clicking a loaded inline image offers Copy image (PNG bytes on the
   system clipboard, reported by toast) and Download image (saved under the
@@ -2289,17 +2305,13 @@ Single message render — either user (plaintext) or assistant (markdown streami
   for user turns, left-aligned for
   assistant turns; visible on hover/focus-within. Regenerate truncates the
   durable transcript to the nearest preceding user prompt and re-runs that turn
-  in place instead of appending a duplicate branch. When more than one
-  variant exists, a ChatGPT-style `current / total` pager on the root user
-  turn switches archived branches without losing history (D109). After
-  Retry/Regenerate starts, the root user turn remains in the live transcript
-  and owns the pager whenever `revisionCount > 1`; replacing the assistant/tool
-  tail must not move or detach that pager from the user bubble. The pager is
-  part of the message action toolbar: hidden by default and revealed together
-  with Copy on row hover or keyboard focus. Right-clicking a user message or
+  in place; the discarded answer, following messages, and retained artifacts
+  are removed and cannot be restored. Before the action runs, a confirmation
+  dialog names that permanent loss and offers Cancel and Remove and continue.
+  Right-clicking a user message or
   an assistant turn opens the same action vocabulary as a body-level
   pointer-anchored menu (Copy, Select text, and the row's own Edit / Delete /
-  Regenerate / Branch / revision items). Right-clicking empty transcript
+  Regenerate / Branch items). Right-clicking empty transcript
   space, a system row, or a permission/outcome card opens a conversation
   menu: Copy conversation, Select conversation text, Scroll to top, Jump to
   latest. Quote, Annotate, and Open side chat stay retired (ADR 0268). A
@@ -2336,10 +2348,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
   IME composition, preserving the draft; slash turns seed the typed
   `command` form so retrying re-expands the template). Opening it widens the
   user column to the assistant reading width and hides the action toolbar.
-  Retry runs the Regenerate path with the current text in the same session,
-  even when the text is unchanged, so the replaced prompt and its whole
-  answer tail are archived as a D109 revision and the pager walks back to
-  the original exchange (D274).
+  Retry opens the same destructive-resend confirmation, then runs the
+  Regenerate path with the current text in the same session, even when the
+  text is unchanged; the replaced prompt and its whole answer tail are
+  discarded permanently (D274).
 - Tool-mediated assistant output uses one visual turn from the preceding user
   message to the next user message. Intermediate provider message boundaries
   remain visible as ordered markdown fragments around activity disclosures but
@@ -2539,7 +2551,7 @@ message its checkpoint covers.
   `chat.conversationMenu`). Focus returns to whatever the right-click
   interrupted. While editing a user message, Copy uses the selected draft text
   (or the whole draft if the caret is collapsed), and Select message text selects
-  the draft. Saved-message Edit, Delete, and revision actions are not offered
+  the draft. Saved-message Edit and Delete actions are not offered
   until editing ends.
 
 ### 8.6 MVP constraints
@@ -3456,9 +3468,10 @@ reasoning-level control.
 - Padding: px-4 py-3 inner textarea
 - Font: text-sm for Agent, PTC, Plan, and Goal; mode changes semantics and tool
   controls, not the typography
-- The Agent/PTC/Plan/Goal mode chip reserves one fixed 96px width, sized from the
-  longest built-in label in English and zh-CN ("Agent" / "智能体") plus its
-  menu caret. Its label stays single-line and ellipsizes if a future locale
+- The Agent/PTC/Plan/Goal mode chip reserves the same width across modes (96px
+  at default scale outside compact layout). Only the icons and label scale;
+  padding and gaps stay fixed within each layout. The width fits "Agent" and
+  "智能体" plus the caret. Its label stays single-line and ellipsizes if a locale
   exceeds that budget, so switching modes never reflows the adjacent Composer
   controls. The chip names the committed mode and opens one menu listing the
   four builtins, each a checked menu item; choosing one closes the menu and
@@ -3530,17 +3543,19 @@ reasoning-level control.
   title and shows a spinner while its callback runs. The callback receives only
   the draft and optional model key; the host strips and restores inline file
   reference tokens, including pasted image chips, around the transform.
-- MainPane and the chat surface keep a 450px hard minimum. The composer toolbar
-  remains a single, non-wrapping row as its container narrows: the mode and
-  permission labels stay on one line and ellipsize within their chips, while
-  the combined model × reasoning trigger progressively gives up detail. At
-  560px it hides the reasoning level label, at 480px it tightens the model label
-  cap, and at the 450px floor it becomes a 32px icon-only trigger. The trigger's
-  menu and accessible name retain the complete model/reasoning selection. The
-  context inspector hides its percentage at the floor and plugin action
-  loading states remain icon-only, preserving the action hit targets without
-  clipping or overlapping toolbar content. Home and thread-docked composers
-  use the same responsive rules.
+- An active computer-use grant appears above the composer toolbar.
+  The target, capture mode and remaining steps can flow as whole items while
+  Stop keeps its own space at the end of the row. Inactive grants take no space.
+- MainPane keeps its 450px minimum; a docked composer can be only 402px wide
+  after gutters. Home and docked composers keep core actions on one row and
+  ellipsize chip labels. Extra plugin actions, model-switch status and Stop All
+  can reflow instead of overlapping. Folder-drop actions wrap as whole buttons.
+- Composer stack width and interface font size both govern compaction. At
+  640px or 47em the plan revision action uses its icon. At 560px or 36em the
+  context ring drops its percentage and the model chip drops reasoning text.
+  At 480px the model label cap tightens; at 450px or 28em the 32px trigger
+  keeps the model glyph and any active Fast mark. The menu and accessible name
+  retain the full selection. Each threshold applies when either limit is met.
 - The combined chip opens one anchored menu above itself. The menu starts with
   only Model and Reasoning level entries, each showing its current value and a
   chevron. Selecting an entry replaces the menu contents in place with a back
@@ -3706,9 +3721,10 @@ reasoning-level control.
   a toast and nothing changes. Remove drops the row after Host acknowledgement.
 - Send now: promotes the row to the end of the session's priority block, so a
   second Send now leaves behind the first instead of replacing it at the head.
-  The Host delivers promoted input into the current turn through steering;
-  it does not request `agent/stop`. `TaskWait` yields without canceling delegates.
-  Refused input or an input with a different effective permission mode retains
+  The Host delivers promoted input into the current turn through steering
+  while background delegates keep running; it does not request `agent/stop`.
+  The input joins at the next model-request boundary after the current tool
+  batch settles. Refused input or an input with a different effective permission mode retains
   its durable queue entry until the next turn. When idle it starts immediately.
   With the composer empty, the steering shortcut promotes the first waiting row
   the same way, skipping rows that are still saving or already promoted.
@@ -3723,6 +3739,11 @@ reasoning-level control.
   already started, show a conflict message directing the user to Stop.
   The row carries a distinct
   promoted surface so it is not mistaken for another waiting row.
+- If delivery is uncertain, the row stays queued, Send now is disabled and
+  reads Check before resending, and Remove remains available. The Host holds
+  that session's queue until the row is removed. On attach, a matching
+  server-minted steering message ID removes the promoted row; pre-v41 rows
+  without one stay uncertain for manual confirmation.
 - Stop: the single submit slot is shown only while a turn is running and the
   draft is empty. It stops the running turn and cancels pending permission.
   Before any
@@ -5098,8 +5119,10 @@ Conversation overflow                    Composer draft (unsent)
 - The draft shows a pasted link as that chip, and the submitted text still
   carries the link: prose is never rewritten on the wire, and the attached
   excerpt is additive.
-- Boundary: only conversations of the same project are read, the current
-  conversation is dropped before any read, and a link to another project, an
+- Boundary: both chats must have a nonempty project path. Different local roots must
+  be registered in the same current Host project group (ADR 0249); directory
+  ancestry alone is insufficient. The current conversation is dropped before
+  any read, and a link to another project, an
   unknown id, or a `remote:` identifier stays plaintext rather than becoming a
   reference. A paste cannot make the app read a transcript its reader could not
   open.

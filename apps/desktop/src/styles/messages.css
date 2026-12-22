@@ -1814,17 +1814,6 @@
   }
 }
 
-.message-revision-pager {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-right: 4px;
-  color: var(--ds-text-muted);
-  font-size: var(--text-xs);
-  line-height: var(--leading-compact);
-  font-variant-numeric: tabular-nums;
-}
-
 /* Compact in-flow editor. Outer composer shadow clips: the row uses
    content-visibility (paint containment) and has no horizontal padding, and
    the transcript scroller clips overflow. Separate from the pane with the
@@ -1915,17 +1904,6 @@
   font-weight: var(--font-weight-medium);
   line-height: var(--leading-compact);
   white-space: nowrap;
-}
-
-.message-revision-label {
-  min-width: 34px;
-  text-align: center;
-  color: var(--ds-text-secondary);
-}
-
-.copy-btn.revision-nav {
-  min-width: 24px;
-  padding-inline: 4px;
 }
 
 .message-bubble {

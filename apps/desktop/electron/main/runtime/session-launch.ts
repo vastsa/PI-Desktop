@@ -24,7 +24,6 @@ import {
   GEN_UI_DIRECTORY_NAME,
   acceptsCodemodePreference,
   imageGenerationBindings,
-  isActiveInProject,
   isAgentLikeMode,
   isCommandShellCatalog,
   isImageOnlyChatModel,
@@ -39,7 +38,6 @@ import {
   type SessionThinkingLevel,
   ErrorCodes as SharedErrorCodes,
   trustedExtensionAgentKeyFromProviderId,
-  type UserSkillRecord,
   type UserSubagentRecord,
 } from "@pi-desktop/shared";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
@@ -52,7 +50,8 @@ import {
 import { OAUTH_AUTH_KIND, type VendorOAuth } from "../oauth";
 import type { PluginRuntime } from "../plugin-runtime";
 import { loadRemoteWorkspaceInstructions } from "../remote/remote-workspace-instructions.js";
-import type { LoadedSkillDocument } from "../skill-document";
+import { createUserSkillResolver } from "./user-skill-resolver";
+import { createSessionSkillScopes } from "./session-skill-scopes";
 import type { UserMcpRuntime } from "../user-mcp";
 import type { RuntimeState } from "./context";
 import type { RuntimeProvider } from "./provider-catalog";
@@ -137,23 +136,10 @@ export function createSessionLaunchRuntime({
     }
   }
 
-  /** The user's own skills, filtered to the ones a session on this project sees. */
-  async function activeUserSkills(
-    projectPath: string | undefined,
-  ): Promise<UserSkillRecord[]> {
-    if (!runtimeState.host?.isAvailable()) return [];
-    try {
-      const result = await runtimeState.host!.call<{ skills: UserSkillRecord[] }>("skills.active", {
-        projectPath: projectPath ?? null,
-      });
-      return result.skills ?? [];
-    } catch (error) {
-      if (!isHostUnavailable(error)) {
-        logger.app("plugin", "warn", "skills list failed", { data: String(error) });
-      }
-      return [];
-    }
-  }
+  // This runtime prepares and publishes each turn's Skill sources, so it owns
+  // their registry; Main hands it to the sidecar and IPC revocation paths.
+  const skillScopes = createSessionSkillScopes();
+  const { activeUserSkills, prepareLaunch, loadUserSkillBody } = createUserSkillResolver(runtimeState, sessionProjects, logger, skillScopes);
 
   /** User subagent definitions filtered by project scope (D202). */
   async function activeUserSubagentDocuments(
@@ -237,31 +223,6 @@ export function createSessionLaunchRuntime({
     return effectiveDisabledBuiltinSkills(disabled, visualizations);
   }
 
-  /**
-   * Load one of the user's own skill documents by id, or `null` if there is no
-   * such skill — so the caller can fall through to the plugin catalog.
-   *
-   * The scope check is repeated here rather than trusted from the catalog: a
-   * session can outlive the prompt that listed the skill, and re-scoping a skill
-   * mid-session should take effect immediately.
-   */
-  async function loadUserSkillBody(
-    id: string,
-    projectPath: string | null,
-  ): Promise<LoadedSkillDocument | null> {
-    if (!runtimeState.host || id.includes("/")) return null;
-    const result = await runtimeState.host!.call<{
-      skill: UserSkillRecord | null;
-      body: string | null;
-    }>("skills.read", { id, projectPath });
-    const skill = result.skill;
-    if (!skill || typeof result.body !== "string") return null;
-    if (!isActiveInProject(skill, projectPath)) {
-      throw new Error(`skill "${id}" is not enabled for this project`);
-    }
-    return { id: skill.id, name: skill.name, body: result.body, location: skill.path };
-  }
-
   async function resolveEffectiveCommandShell(): Promise<CommandShellCatalog> {
     if (!runtimeState.host) throw new Error("host unavailable");
     const catalog = await runtimeState.host!.call<CommandShellCatalog>("commandShells.list");
@@ -333,11 +294,20 @@ export function createSessionLaunchRuntime({
       providerId?: string;
       modelId?: string;
       thinkingLevel?: SessionThinkingLevel;
+      /**
+       * `false` for a one-shot request that borrows the session's identity
+       * but never runs a turn in it (the voice classifier): it must not
+       * re-register the project a running turn of that session resolves
+       * Skills, plugins and tools against.
+       */
+      registerSession?: boolean;
     } = {},
   ) {
     if (!runtimeState.host) throw new Error("host unavailable");
-    await modelsDevCatalog.ensureLoaded();
+    const registerSession = overrides.registerSession !== false;
     const remoteWorkspace = session.remoteWorkspace as { hostKey: string; path: string } | undefined;
+    const skillSources = prepareLaunch(sessionId, remoteWorkspace);
+    await modelsDevCatalog.ensureLoaded();
     const remoteBoot = remoteWorkspace ? getActiveRemoteHostsBoot() : null;
     if (remoteWorkspace && !remoteBoot) throw new Error("remote host unavailable");
     const commandShell = remoteWorkspace
@@ -424,12 +394,12 @@ export function createSessionLaunchRuntime({
         }
       }
     }
-    sessionProjects.set(sessionId, projectPath ?? null);
+    if (!remoteWorkspace && registerSession) sessionProjects.set(sessionId, projectPath ?? null);
     // Everything below is filtered by activation scope: a plugin, MCP server or
     // skill limited to certain projects must be invisible to a session on any
     // other one — not merely refused when called, since a tool the model can see
     // is a tool it will try.
-    const userSkills = await activeUserSkills(projectPath);
+    const userSkills = await activeUserSkills(projectPath, remoteWorkspace);
     await refreshUserMcp(projectPath);
     const userMcpTools = await userMcp.toolsForProject(projectPath ?? null);
     // Skill catalog (D174): only id/name/description cross to the sidecar; the
@@ -452,7 +422,7 @@ export function createSessionLaunchRuntime({
     const modeSkillEntries = await enabledModeSkillsOrNone(legacy ? legacy.skills : catalog, mode);
     const pluginSkills = [
       ...builtinSkills({
-        workspacePath: projectPath,
+        workspacePath: localInstructionRoot,
         pluginPaths: plugins.listLoaded().map((loaded) => loaded.path),
         disabledIds: disabledSkillIds,
         remote: Boolean(remoteWorkspace),
@@ -684,7 +654,10 @@ export function createSessionLaunchRuntime({
         ]
       : subagentCatalog.definitions;
     const planTaskActive = session.task?.kind === "plan" && session.task?.phase !== "executing";
+    // Published by the caller once the Host admits this launch's turn.
+    const publishSkillSources = registerSession ? skillSources(projectPath, userSkills) : undefined;
     return {
+      publishSkillSources,
       providerId: provider.id,
       modelId,
       projectPath,
@@ -791,6 +764,7 @@ export function createSessionLaunchRuntime({
     loadUserSkillBody,
     resolveEffectiveCommandShell,
     resolveAgentRuntimeLaunch,
+    skillScopes,
     resolveSessionModel,
   };
 }

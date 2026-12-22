@@ -255,7 +255,10 @@ mod tests {
             tools::shell::default_shell_id(),
             dir,
             None,
-            Some(turn),
+            background_tasks::Launch {
+                source_turn: Some(turn),
+                capture: None,
+            },
         )
         .await
     }

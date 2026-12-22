@@ -1,12 +1,13 @@
 import { IPC } from "@pi-desktop/shared";
 import type { HostProcess } from "../host-process";
 import type { IpcRegistrar } from "./types";
-import { executeScheduledTask } from "../runtime/scheduled-runner";
+import { claimLegacyScheduledRun, executeScheduledTask, type ScheduledRunsBySession } from "../runtime/scheduled-runner";
+import { markAutomationRequest } from "../runtime/user-message-provenance";
 
 export type ScheduledIpcDependencies = {
   registrar: IpcRegistrar;
   getHost: () => HostProcess | null;
-  scheduledRunsBySession: Map<string, string>;
+  scheduledRunsBySession: ScheduledRunsBySession;
   invoke: (channel: string, args: readonly unknown[]) => Promise<unknown>;
   isQuitting: () => boolean;
 };
@@ -46,7 +47,15 @@ export function registerScheduledIpc({
     return executeScheduledTask({
       host, id, automatic, runs: scheduledRunsBySession,
       isCurrent: () => !isQuitting() && getHost() === host,
-      prompt: (sessionId, content) => invoke(IPC.invoke.agentPrompt, [{ sessionId, content }]),
+      prompt: (sessionId, content, permissionMode, runId) => {
+        const request = {
+          sessionId, content, scheduledRunId: runId,
+          ...(permissionMode === "ask" || permissionMode === "accept-edits" || permissionMode === "auto" ? { permissionMode } : {}),
+        };
+        // Main-trusted, like the control gateway's automation prompt.
+        markAutomationRequest(request);
+        return invoke(IPC.invoke.agentPrompt, [request]);
+      },
     });
   });
   const handle = (channel: string, fn: (...args: any[]) => Promise<any>) => {
@@ -79,7 +88,7 @@ export function registerScheduledIpc({
       task: unknown;
       runId: string;
     }>("scheduled.run", { id });
-    scheduledRunsBySession.set(result.sessionId, result.runId);
+    claimLegacyScheduledRun(scheduledRunsBySession, result.sessionId, result.runId);
     return result;
   });
 }

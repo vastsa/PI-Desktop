@@ -20,8 +20,6 @@ import { Markdown } from "../../../components/Markdown";
 import {
   IconBookOpen,
   IconBot,
-  IconChevronLeft,
-  IconChevronRight,
   IconPencil,
   IconTrash,
 } from "../../../components/icons";
@@ -46,6 +44,7 @@ import { directionAttr } from "../../../lib/text-direction";
 import { cachedSkillTitle } from "../../../lib/composer-command-source";
 import { CollapsibleUserText } from "./CollapsibleUserText";
 import { TranscriptImageGallery } from "./transcript-image-gallery";
+import { ResendConfirmDialog } from "./ResendConfirmDialog";
 
 /**
  * The typed form of a Skill or `@agent` invocation (ADR 0346): each validated
@@ -109,7 +108,6 @@ export const MessageRow = memo(function MessageRow({
   const { copyText, selectText } = useChatTextActions();
   const prepareUserMessageEdit = useAppStore((s) => s.prepareUserMessageEdit);
   const editUserMessage = useAppStore((s) => s.editUserMessage);
-  const activateMessageRevision = useAppStore((s) => s.activateMessageRevision);
   const deleteMessage = useAppStore((s) => s.deleteMessage);
   const paneSessionId = useSlotSessionId();
   const unavailable = useExpertsStore((state) => state.resolutions[paneSessionId]?.status === "unavailable");
@@ -134,6 +132,7 @@ export const MessageRow = memo(function MessageRow({
   useEffect(() => () => editRequest.current?.abort(), []);
   const [editValue, setEditValue] = useState(editSeed);
   const [retryingEdit, setRetryingEdit] = useState(false);
+  const [confirmingEdit, setConfirmingEdit] = useState(false);
   const copyLabel = t("chat.copy");
   const editLabel = t("chat.editMessage");
   const deleteLabel = t("chat.deleteMessage");
@@ -147,9 +146,6 @@ export const MessageRow = memo(function MessageRow({
   const folderSessionId = sessionAllows(session ?? { id: paneSessionId }, "canUseLocalTools")
     ? paneSessionId : undefined;
   const hasAnswer = Boolean((message.content || "").trim());
-  const revisionCount = message.revisionCount ?? 0;
-  const activeRevision = message.activeRevision ?? revisionCount;
-  const showRevisionPager = editableUserMessage && revisionCount > 1;
   const invocation = editableUserMessage && (message.skillMentions?.length || message.agentMentions?.length)
     ? message.command : undefined;
   const body = invocation || directories.text;
@@ -293,9 +289,18 @@ export const MessageRow = memo(function MessageRow({
     setEditValue(editSeed);
     setEditing(false);
   };
-  const retryEdit = async () => {
+  const requestRetryEdit = () => {
     const next = editValue.trim();
     if (!editableUserMessage || unavailable || retryingEdit || (!next && !message.attachments?.length)) return;
+    setConfirmingEdit(true);
+  };
+  const confirmRetryEdit = async () => {
+    const next = editValue.trim();
+    if (!editableUserMessage || unavailable || retryingEdit || (!next && !message.attachments?.length)) {
+      setConfirmingEdit(false);
+      return;
+    }
+    setConfirmingEdit(false);
     setRetryingEdit(true);
     const saved = await editUserMessage(message.id, next, message.attachments);
     setRetryingEdit(false);
@@ -319,19 +324,15 @@ export const MessageRow = memo(function MessageRow({
         ),
         editable: editableUserMessage && !editing && !loadingEdit,
         running: isRunning,
-        revision: !editing && showRevisionPager
-          ? { count: revisionCount, active: activeRevision }
-          : null,
         actions: { copyText, selectText },
         onEdit: unavailable ? undefined : () => void beginEdit(),
         onDelete: () => void deleteMessage(message.id),
-        onActivateRevision: (index) =>
-          void activateMessageRevision(message.id, index),
       }),
     });
   };
   return (
-    <div
+    <>
+      <div
       className={`message-row ${isSessionMessage ? "session-message" : isUser ? "user" : message.role}`}
       data-minimap-id={message.id}
       data-message-id={message.id}
@@ -350,7 +351,7 @@ export const MessageRow = memo(function MessageRow({
                 aria-busy={retryingEdit || undefined}
                 onSubmit={(event) => {
                   event.preventDefault();
-                  void retryEdit();
+                  requestRetryEdit();
                 }}
               >
                 <textarea
@@ -370,7 +371,7 @@ export const MessageRow = memo(function MessageRow({
                       cancelEdit();
                     } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                       event.preventDefault();
-                      void retryEdit();
+                      requestRetryEdit();
                     }
                   }}
                 />
@@ -437,45 +438,10 @@ export const MessageRow = memo(function MessageRow({
             )}
           </div>
         ) : null}
-        {!editing && (hasAnswer || showRevisionPager) ? (
+        {!editing && hasAnswer ? (
           <div className="message-actions">
             <MessageTimestamp createdAt={message.createdAt} />
             {slotUser && <ActionSlotSide slot="userAction" side="left" message={slotUser} hasAttachments={Boolean(message.attachments?.length)} />}
-            {showRevisionPager ? (
-              <div className="message-revision-pager" role="group" aria-label={t("chat.revisions")}>
-                <TooltipButton
-                  className="copy-btn icon revision-nav"
-                  tooltip={t("chat.revisionPrev")}
-                  ariaLabel={t("chat.revisionPrev")}
-                  disabled={isRunning || activeRevision <= 1}
-                  onClick={() =>
-                    void activateMessageRevision(message.id, Math.max(1, activeRevision - 1))
-                  }
-                >
-                  <IconChevronLeft size={13} />
-                </TooltipButton>
-                <span className="message-revision-label">
-                  {t("chat.revisionPager", {
-                    current: activeRevision,
-                    total: revisionCount,
-                  })}
-                </span>
-                <TooltipButton
-                  className="copy-btn icon revision-nav"
-                  tooltip={t("chat.revisionNext")}
-                  ariaLabel={t("chat.revisionNext")}
-                  disabled={isRunning || activeRevision >= revisionCount}
-                  onClick={() =>
-                    void activateMessageRevision(
-                      message.id,
-                      Math.min(revisionCount, activeRevision + 1),
-                    )
-                  }
-                >
-                  <IconChevronRight size={13} />
-                </TooltipButton>
-              </div>
-            ) : null}
             {hasAnswer ? <CopyButton text={message.content} label={copyLabel} /> : null}
             {editableUserMessage && !unavailable ? (
               <TooltipButton
@@ -504,5 +470,12 @@ export const MessageRow = memo(function MessageRow({
         ) : null}
       </div>
     </div>
+      <ResendConfirmDialog
+        open={confirmingEdit}
+        busy={retryingEdit}
+        onConfirm={() => void confirmRetryEdit()}
+        onCancel={() => setConfirmingEdit(false)}
+      />
+    </>
   );
 });

@@ -235,7 +235,7 @@ test("new sessions default to the selected model binding's thinking level", () =
 
 test("main resolves reasoning from each session's exact selected model", () => {
   assert.match(providerCatalogSource, /const enrichSession/);
-  assert.match(providerCatalogSource, /const resolveSessionCapabilityTarget/);
+  assert.match(providerCatalogSource, /export function resolveSessionCapabilityTarget/);
   assert.match(providerCatalogSource, /defaults\?\.defaultProviderId/);
   assert.match(sessionIpcSource, /result\.sessions\.map\(\(session\) =>/);
   assert.match(sessionIpcSource, /enrichSession\(session, providers, defaults\)/);

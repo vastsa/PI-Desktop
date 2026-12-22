@@ -1,4 +1,4 @@
-import { shell, View, WebContentsView, type BrowserWindow, type WebContents } from "electron";
+import { shell, View, WebContentsView, type BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from "electron";
 import { realpathSync, statSync, watch, type FSWatcher } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -24,6 +24,17 @@ import { BrowserBackingHost } from "./browser-backing-host";
 export const WORK_BROWSER_PARTITION = "persist:work-browser";
 const PARTITION = WORK_BROWSER_PARTITION;
 const LIVE_RELOAD_DEBOUNCE_MS = 250;
+const MAX_OPEN_POPUPS = 1;
+/** Chromium's transient user activation lifespan. */
+const POPUP_ACTIVATION_MS = 5_000;
+// Browser input events that count as page user activation. The main process
+// observes them on the WebContents input pipeline before the page handles
+// them; page scripts cannot emit them, synthetic DOM clicks do not reach them,
+// and input inside child frames counts too. Press and release types are both
+// listed as a deliberate over-approximation within the activation window.
+const POPUP_ACTIVATION_INPUTS = new Set([
+  "mouseDown", "mouseUp", "keyDown", "rawKeyDown", "touchStart", "touchEnd", "pointerDown", "pointerUp",
+]);
 
 export function normalizeUrl(raw: string): string | null {
   const trimmed = raw.trim();
@@ -147,6 +158,10 @@ export class BrowserPane {
   /** User-owned tab mute; survives guest recreation, never persisted. */
   private audioMuted = false;
   private audible = false;
+  /** Login popups owned by this pane. */
+  private readonly popups = new Set<BrowserWindow>();
+  /** Main-process time of the last trusted page input that can activate user gestures. */
+  private trustedInputAt = 0;
 
   private readonly onOpenUrl?: (url: string) => void;
   private readonly backingHost: BrowserBackingHost;
@@ -163,6 +178,7 @@ export class BrowserPane {
 
   setWindow(window: BrowserWindow | null): void {
     if (this.window === window) return;
+    this.closePopups();
     this.detach();
     this.window = window;
   }
@@ -383,8 +399,14 @@ export class BrowserPane {
     }
   }
 
+  isVisible(): boolean {
+    return this.visible;
+  }
+
   setVisible(visible: boolean): void {
     this.visible = visible;
+    if (visible) this.showPopups();
+    else this.hidePopups();
     if (!this.view) return;
     if (visible) this.attach();
     else this.park();
@@ -410,6 +432,7 @@ export class BrowserPane {
   dispose(): void {
     this.invalidateNavigation();
     this.clearLiveReload();
+    this.closePopups();
     this.detach();
     if (this.view) {
       const wc = this.getWebContents();
@@ -432,6 +455,7 @@ export class BrowserPane {
     this.attachedWindow = this.window;
     this.surface.setVisible(true);
     this.view?.setVisible(true);
+    this.showPopups();
     this.applyBounds();
   }
 
@@ -521,14 +545,38 @@ export class BrowserPane {
     surface.setBounds(this.bounds);
     this.surface = surface;
     const wc = view.webContents;
-    wc.setWindowOpenHandler(({ url }) => {
+    const routeWindowOpen = (url: string) => {
       const allowed = parseAllowedExternalUrl(url);
       if (allowed) {
         if (this.onOpenUrl) this.onOpenUrl(allowed);
         else void shell.openExternal(allowed);
       }
-      return { action: "deny" };
+      return { action: "deny" as const };
+    };
+    wc.setWindowOpenHandler(({ url, disposition, features }) => {
+      // A page-managed popup (for example an SSO window opened with window
+      // features) needs a real child window so window.open() returns a handle
+      // the page can observe and close. Links and plain window.open() calls
+      // keep opening in a work-panel tab or the system browser. Window
+      // features only shape the popup; admission requires the presented pane
+      // and a fresh trusted user activation before the window is shown.
+      if (
+        disposition === "new-window" && features.trim() && isAllowedHttpUrl(url) &&
+        this.presented() && this.popups.size < MAX_OPEN_POPUPS && this.hasFreshTrustedInput()
+      ) {
+        return { action: "allow", overrideBrowserWindowOptions: this.popupWindowOptions() };
+      }
+      return routeWindowOpen(url);
     });
+    wc.on("input-event", (_event, inputEvent) => {
+      if (POPUP_ACTIVATION_INPUTS.has(inputEvent.type)) this.trustedInputAt = Date.now();
+    });
+    wc.on("did-create-window", (popup) => this.adoptPopupWindow(popup, wc, routeWindowOpen));
+    wc.on("did-navigate", () => {
+      this.trustedInputAt = 0;
+      this.closePopups();
+    });
+    wc.once("destroyed", () => this.closePopups());
     wc.session.setPermissionRequestHandler((_wc, _permission, callback) => {
       callback(false);
     });
@@ -604,9 +652,85 @@ export class BrowserPane {
     return view;
   }
 
+  /**
+   * A window.open child keeps the pane's http(s)-only navigation policy and
+   * cannot create further in-app windows. It is admitted only with a fresh
+   * trusted input in the presented pane, follows the pane's visibility, and is
+   * closed with the pane or when the opener navigates away.
+   */
+  private adoptPopupWindow(
+    popup: BrowserWindow,
+    opener: WebContents,
+    routeWindowOpen: (url: string) => { action: "deny" },
+  ): void {
+    if (
+      !this.presented() || this.view?.webContents !== opener ||
+      this.popups.size >= MAX_OPEN_POPUPS || !this.hasFreshTrustedInput()
+    ) {
+      popup.destroy();
+      return;
+    }
+    const popupWc = popup.webContents;
+    const blockUnsafeNavigation = (event: { preventDefault: () => void }, url: string) => {
+      if (!isAllowedHttpUrl(url)) event.preventDefault();
+    };
+    popupWc.on("will-navigate", blockUnsafeNavigation);
+    popupWc.on("will-redirect", blockUnsafeNavigation);
+    popupWc.setWindowOpenHandler(({ url }) => routeWindowOpen(url));
+    this.popups.add(popup);
+    this.trustedInputAt = 0;
+    popup.once("closed", () => this.popups.delete(popup));
+    if (this.presented()) popup.show();
+  }
+
+  private hasFreshTrustedInput(): boolean {
+    return this.trustedInputAt > 0 && Date.now() - this.trustedInputAt <= POPUP_ACTIVATION_MS;
+  }
+
+  private popupWindowOptions(): BrowserWindowConstructorOptions {
+    const owner = this.window && !this.window.isDestroyed() ? this.window : null;
+    return {
+      show: false,
+      autoHideMenuBar: true,
+      ...(owner ? { parent: owner } : {}),
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webviewTag: false,
+        partition: PARTITION,
+      },
+    };
+  }
+
+  private presented(): boolean {
+    return this.visible && this.window !== null && !this.window.isDestroyed();
+  }
+
+  private showPopups(): void {
+    if (!this.presented()) return;
+    for (const popup of this.popups) {
+      if (!popup.isDestroyed()) popup.show();
+    }
+  }
+
+  private hidePopups(): void {
+    for (const popup of this.popups) {
+      if (!popup.isDestroyed()) popup.hide();
+    }
+  }
+
+  private closePopups(): void {
+    for (const popup of this.popups) {
+      if (!popup.isDestroyed()) popup.destroy();
+    }
+    this.popups.clear();
+  }
+
   private beginManagedNavigation(): number {
     this.cancelPending?.();
     this.cancelPending = null;
+    this.closePopups();
     this.pendingTarget = null;
     this.loadError = null;
     const epoch = ++this.navigationEpoch;

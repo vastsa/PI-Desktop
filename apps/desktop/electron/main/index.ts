@@ -225,6 +225,12 @@ installMainProcessErrorHandlers({
 
 const persistenceOutbox = new PersistenceOutbox(dataDir, (level, message, data) => {
   logger.app("persistence", level, message, { data });
+}, {
+  onSteeringAppendSettled: (sessionId) => {
+    void mainState.agentHostBridge?.retryPendingQueueAttachment(sessionId).catch((error: unknown) => {
+      logger.app("runtime", "warn", "queue reconciliation after transcript append failed", { data: String(error) });
+    });
+  },
 });
 const steeringReplies = new Set<string>();
 const scheduledRuntime = createScheduledRuntime({
@@ -638,8 +644,8 @@ const pendingExecutionFinishes = new Map<
   { status: PlanExecutionFinishStatus; errorCode?: string }
 >();
 const inFlightExecutionFinishes = new Set<string>();
-/** sessionId → scheduled task_run id awaiting completion. */
-const scheduledRunsBySession = new Map<string, string>();
+/** sessionId → turnId → scheduled task_run id awaiting completion. */
+const scheduledRunsBySession = new Map<string, Map<string, string>>();
 /** Preserve tool metadata until the result is persisted at tool_end. Subagent
  * calls also carry their attribution, which is what lets a permission request
  * name the delegate that asked (ADR 0062). */
@@ -875,6 +881,7 @@ const sidecarRuntime = createSidecarRuntime({
   browserHost,
   plugins,
   sessionProjects,
+  skillScopes: createdSessionLaunchRuntime.skillScopes,
   loadUserSkillBody,
   activeUserSkills,
   loadModeSkillBody: modeSkills.loadForSession,
@@ -892,8 +899,8 @@ expertServices = createExpertServices({
 });
 pluginServices.setExpertHooks({ handleStateCall: expertServices.handleStateBrokerCall, onPluginUnload: (pluginId) => { void expertServices?.instances.evictPlugin(pluginId); } });
 const { startSidecar } = sidecarRuntime;
-
 const { startHost } = createHostRuntime({
+  onArtifactsChanged: pluginServices.announceArtifactsChanged,
   onBackgroundTasksChanged: backgroundContinuations.wake,
   runtimeState,
   dataDir,
@@ -1048,6 +1055,7 @@ function registerIpc() {
     getTurnFinalization: (id: string, turn: string) => sessionCoordination.turnFinalizations.get(sessionCoordination.planSubmissionTurnKey(id, turn)),
     isTurnDispatchable,
     sessionProjects,
+    skillScopes: createdSessionLaunchRuntime.skillScopes,
     persistenceOutbox,
     logger,
     plugins,
@@ -1206,6 +1214,8 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
+  hasPendingTranscriptMessage: (sessionId, messageId) =>
+    persistenceOutbox.hasPendingAppend(sessionId, messageId),
   getHost,
   getMainWindow,
   sendToRenderer,

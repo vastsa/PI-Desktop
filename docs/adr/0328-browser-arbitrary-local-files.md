@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-13
-- Related: [ADR 0170](0170-work-panel-browser-as-bundled-plugin.md) · [ADR 0028](0028-session-scoped-work-panel-contexts.md) · issue #1627
+- Related: [ADR 0170](0170-work-panel-browser-as-bundled-plugin.md) · [ADR 0028](0028-session-scoped-work-panel-contexts.md) · issue #1627 · issue #3046
 
 ## Context
 
@@ -18,8 +18,13 @@ The embedded Browser accepts an absolute path or `file:` URL for any existing
 regular local file, while relative address-bar paths stay rooted in the session
 workspace. A local-file page may navigate to other existing local files, whereas
 HTTP(S) pages keep the in-workspace file-link allowance. File URLs with a remote
-authority, missing paths, directories, and unsupported schemes remain blocked, and
-popups still open externally only for `http:`, `https:`, and `mailto:`. The public
+authority, missing paths, directories, and unsupported schemes remain blocked.
+An HTTP(S) `window.open` request with window features may open a sandboxed,
+context-isolated child window in the same browser session when the pane is
+presented and a fresh trusted user activation was observed in the main process;
+the child is parented to the pane window, limited to one open popup per pane,
+follows pane visibility, and closes with the opener or pane. All other popups
+open externally only for `http:`, `https:`, and `mailto:`. The public
 `pi.browser.navigate` API gets the same behavior under the high-risk `browser.cdp`
 permission, while `BrowserPreview` and the sidecar keep using `resolveLocalFile()`
 with workspace scope.

@@ -244,6 +244,7 @@ export function Composer({
     settings?.largePasteThreshold,
   );
   const attachments = useComposerAttachments({
+    invalidateComposerTransforms,
     inputBlocked: approvalBlocksInput || nativeSession,
     attachmentsAllowed: attachmentsAllowed && !approvalPending,
     activeSessionId,

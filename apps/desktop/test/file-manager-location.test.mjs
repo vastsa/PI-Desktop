@@ -24,10 +24,13 @@ test("locations retain path spelling, source coordinates, MIME and request ident
 });
 
 test("only versions with the positioned-location contract receive new requests", () => {
-  for (const version of ["0.14.0-pi.2", "0.14.0-pi.3", "0.14.0-pi.10", "0.14.0-pi.2+desktop"]) {
+  for (const version of ["0.14.0-pi.2", "0.14.0-pi.3", "0.14.0-pi.10", "0.14.0-pi.2+desktop",
+    "0.16.0-pi.1", "0.16.0-pi.2", "0.16.0-pi.10", "0.16.0-pi.1+desktop"]) {
     assert.equal(supportsFileManagerPosition(version), true, version);
   }
-  for (const version of ["", "0.13.0", "0.13.1-pi.2", "0.14.0-pi.1", "0.14.0", "0.14.1", "0.15.0-pi.1", "1.0.0", "0.14.0-beta.1", "v0.14.0-pi.2", "00.14.0-pi.2", "garbage"]) {
+  for (const version of ["", "0.13.0", "0.13.1-pi.2", "0.14.0-pi.1", "0.14.0", "0.14.1",
+    "0.15.0-pi.1", "0.15.0-pi.2", "0.16.0-pi.0", "0.16.0", "0.16.1-pi.1", "1.0.0",
+    "0.14.0-beta.1", "v0.14.0-pi.2", "00.14.0-pi.2", "garbage"]) {
     assert.equal(supportsFileManagerPosition(version), false, version);
   }
 });

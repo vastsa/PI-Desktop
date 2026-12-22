@@ -7,6 +7,8 @@ import type {
   TurnEndedPayload,
   TurnEndReason,
 } from "./session-coordination";
+import type { ScheduledRunsBySession } from "./scheduled-runner";
+import { peekScheduledRun, releaseScheduledRun, scheduledRunIdsForSession } from "./scheduled-runner";
 
 /**
  * Identity and per-call switches of one turn finalization. `turnId` is
@@ -47,7 +49,7 @@ export type PlanRuntimeDependencies = {
    * from here, so this module never keeps a second copy of that state.
    */
   coordination: SessionCoordination;
-  scheduledRunsBySession: Map<string, string>;
+  scheduledRunsBySession: ScheduledRunsBySession;
   activeToolCalls: Map<string, any>;
   planSubmissionTurnIds: Set<string>;
   approvedExecutionIdsBySession: Map<string, string>;
@@ -213,7 +215,9 @@ function finishTurn(
   const reason = peekAbortReason(id, turnId) ?? status;
   const turnUsage = activeTurnUsages.get(id);
   activeTurnUsages.delete(id);
-  const runId = scheduledRunsBySession.get(id);
+  // Keyed by this turn, not just the session: a second task may already have
+  // dispatched into the same session, and its run must survive this finish.
+  const runId = peekScheduledRun(scheduledRunsBySession, id, turnId);
   const wasPlanSubmission = planSubmissionTurnIds.has(finalizationKey);
   const createNotification =
     options.createNotification ??
@@ -302,7 +306,7 @@ function finishTurn(
           typeof hasPendingBackgroundWork === "function" &&
           (await hasPendingBackgroundWork(id).catch(() => false));
         if (!keepRunOpen) {
-          if (scheduledRunsBySession.get(id) === runId) scheduledRunsBySession.delete(id);
+          releaseScheduledRun(scheduledRunsBySession, id, turnId, runId);
           await runtimeState.host
             .call("scheduled.finishRun", { runId, status: reason, errorCode })
             .catch((e) =>
@@ -533,6 +537,9 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
     turnId = String(turn.turnId || "").trim();
     if (!turnId) throw new Error("execution turn was not created");
     activeTurns.set(execution.sessionId, turnId);
+    // Publish before observers hear of the turn: it registers the session's
+    // project, which session-scoped plugin events require.
+    launch.publishSkillSources?.(turnId);
     coordination.recordTurnStart(execution.sessionId, turnId);
     onTurnStarted?.(execution.sessionId, turnId);
     activeTurnUsages.delete(execution.sessionId);
@@ -619,22 +626,26 @@ async function dispatchExecutionForProposal(proposalId: string): Promise<void> {
   }
 }
   async function reconcileScheduledRun(sessionId: string): Promise<void> {
-    const runId = scheduledRunsBySession.get(sessionId);
-    if (!runId || !runtimeState.host || activeTurns.has(sessionId)) return;
+    const runIds = scheduledRunIdsForSession(scheduledRunsBySession, sessionId);
+    if (!runIds.length || !runtimeState.host || activeTurns.has(sessionId)) return;
     const stillPending =
       typeof hasPendingBackgroundWork === "function" &&
       (await hasPendingBackgroundWork(sessionId).catch(() => false));
     if (stillPending) return;
-    if (scheduledRunsBySession.get(sessionId) !== runId) return;
-    scheduledRunsBySession.delete(sessionId);
-    await runtimeState.host
-      .call("scheduled.finishRun", { runId, status: "completed" })
-      .catch((e) =>
-        logger.app("persistence", "warn", "finishRun failed during background drain", {
-          sessionId,
-          data: String(e),
-        }),
-      );
+    for (const runId of runIds) {
+      // A turn may have started while the background check ran; its own
+      // finishTurn owns the run then, so only release runs still recorded.
+      if (!scheduledRunIdsForSession(scheduledRunsBySession, sessionId).includes(runId)) continue;
+      releaseScheduledRun(scheduledRunsBySession, sessionId, "", runId);
+      await runtimeState.host
+        .call("scheduled.finishRun", { runId, status: "completed" })
+        .catch((e) =>
+          logger.app("persistence", "warn", "finishRun failed during background drain", {
+            sessionId,
+            data: String(e),
+          }),
+        );
+    }
   }
 
   return {

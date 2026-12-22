@@ -107,7 +107,7 @@ pub fn search(db: &Database, query: &str, offset: i64, limit: i64) -> Result<Sea
                 p.name, COALESCE(matched.count, 0),
                 (pi_search_contains(s.title, ?1) OR pi_search_contains(p.name, ?1)
                  OR pi_search_contains(p.path, ?1)) AS metadata_match,
-                EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id) AS scheduled_run,
+                EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id AND COALESCE(r.owns_session, 1) = 1) AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id AND COALESCE(r.owns_session, 1) = 0) AS scheduled_run,
                 s.fast_mode, s.epoch, s.base_mode, s.expert_plugin_id, s.expert_id,
                 s.expert_bound_version, s.task_kind, s.task_phase, s.plan_file_path,
                 pa.request_id AS pending_plan_id

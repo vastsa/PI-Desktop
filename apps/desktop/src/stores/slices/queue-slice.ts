@@ -126,6 +126,7 @@ export function createQueueSlice({
         }),
       },
       createdAt: Date.parse(entry.createdAt) || Date.now(),
+      ...(entry.deliveryUncertain ? { deliveryUncertain: true } : {}),
       // The Host owns ordering and priority: entries arrive in delivery order.
       ...(entry.priority === undefined ? {} : { priority: entry.priority }),
     };
@@ -349,10 +350,12 @@ export function createQueueSlice({
     },
 
     refreshQueuedPrompts: async (sessionId) => {
+      const activeSession = get();
+      const attach = activeSession.page === "chat" && sessionId === activeSession.activeSessionId;
       const request = {};
       queueRefreshes.set(sessionId, request);
       try {
-        const { entries } = await api.listQueuedPrompts(sessionId);
+        const { entries } = await api.listQueuedPrompts(sessionId, attach);
         if (queueRefreshes.get(sessionId) !== request) return;
         applyQueueEntries(sessionId, entries);
       } catch {
@@ -403,6 +406,8 @@ export function createQueueSlice({
             ? i18n.t("chat.steeringUnavailable")
             : code === "EXPERT_CONFIRMATION_PENDING"
               ? i18n.t("errors.EXPERT_CONFIRMATION_PENDING")
+              : failure.code === "SKILL_SOURCE_CHANGED"
+                ? i18n.t("chat.steeringSkillChanged")
               : failure.message,
           { variant: "error" },
         );

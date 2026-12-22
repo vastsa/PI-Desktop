@@ -44,6 +44,8 @@ export const HIGH_RISK_PERMISSIONS = [
   "desktop.control",
   "project.create",
   "session.read",
+  "session.artifacts.read",
+  "session.artifacts.preview",
   "session.autoTitle",
   "session.import",
   "session.delete.own",

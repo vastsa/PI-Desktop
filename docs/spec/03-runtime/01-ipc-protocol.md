@@ -138,9 +138,13 @@ root first. The primary path is the default builtin-tool workspace. The runtime
 advertises all registered roots; an absolute path under an additional root is
 canonicalized and executed against that root, while arbitrary external paths
 still require the ordinary permission flow.
-roots; an absolute path under an additional root is canonicalized and executed
-against that root, while arbitrary external paths still require the ordinary
-permission flow.
+
+Desktop compares registered roots after normalizing separators, trailing
+slashes and Windows extended drive and UNC prefixes. Preserve drive roots,
+case, and opaque remote IDs. For workspace display or an editor target without
+a group ID, prefer exact spelling; only a unique Windows drive or UNC match
+may fall back to case-insensitive comparison. Never probe an offline share
+or use this fallback to authorize access or merge persistent records.
 
 ## 4. Common Response Envelope
 
@@ -270,15 +274,10 @@ renders the image at that position. An attachment without it keeps the trailing
 position.
 Invalid attachment paths fail with `PATH_OUTSIDE_WORKSPACE`.
 
-Regenerate history (D109) also uses session channels:
-
-- `pi-desktop/session/saveRevision`
-- `pi-desktop/session/listRevisions`
-- `pi-desktop/session/activateRevision`
-
-Root user turns may include `revisionRootId`, `revisionCount`, and
-`activeRevision`. Activating a revision replaces the live tail with
-`prefix + archived branch` and disposes the session agent.
+Regenerate, retry, and edit-resend rewrite the transcript through the host-owned
+`session.truncateFrom` call: the discarded answer tail is removed and is not
+archived or restorable. There is no answer-version pager, no revision metadata
+on user messages, and no revision save/list/activate channel.
 The sidecar receives only the prepared attachment subset needed for the current
 turn. On a vision runtime, persisted refs are hydrated from session-bound
 attachment/scratch/project roots. The current prompt row is excluded by message
@@ -656,7 +655,9 @@ non-promoted neighbour and reports `moved: false` for a promoted entry, a
 missing entry, or a block/queue edge; a promoted entry is never a neighbour.
 `remove` cancels an entry that has not started. A restored queue stays held
 until the desktop attaches as the owner, so a reboot never starts work
-unattended.
+unattended. The local Desktop attaches the active session when it refreshes its
+queue; a pending transcript append leaves the restored row held until the
+append settles.
 
 The promoted block is delivered as adjacent messages rather than as separate
 turns: promoted entries join the active turn through the steering channel
@@ -665,8 +666,36 @@ the turn and every later promoted entry is injected into that same turn
 (`pi-desktop/agent/steer` with the running turn's id), so the transcript shows
 the user rows in click order within one turn. An injected entry
 leaves the queue and its own turn is canceled because it never runs on its own.
-An entry the runtime refuses to accept stays queued and leaves at the next
-boundary as its own turn.
+If promotion races the first runtime event, delivery is retried when the Host
+observes the active turn. Refused steering is retried at later top-level
+message/tool boundaries; an input still unavailable at turn end stays queued
+for the next turn. Promotion mints a server-side steering message id
+(`turn_queue.steering_message_id`) that is independent of both the queue row id
+and the client-chosen message id. A client id can be claimed by another write
+after queue admission, so it does not identify the promoted delivery. Before
+sending, Main verifies that the steering message id is a UUID and is absent from
+the transcript and persistence outbox, and reserves it through the Host's
+transcript-message reservation. The Host then emits `user_message_persisted`
+and consumes the row after its append succeeds or recognizes an idempotent
+duplicate. A lost steering RPC response or sidecar exit can then never start
+that input as a second turn before its transcript row is durable. The Host
+records when a promoted row actually enters steering; rows that only wait for a
+turn boundary (collaboration receipts, Goal starts, or a Send now that was never
+attempted) restore as ordinary promoted entries. On controller attach, a
+pending Desktop append keeps the restored row held until the outbox resolves;
+reconciliation checks the delivery message id through the exact message lookup.
+A pre-v41 promoted row without an attempt marker has no server-minted identity;
+its stored client message id cannot prove that a matching transcript row belongs
+to the steering append, so restore keeps it held as uncertain for manual
+confirmation. A restored row whose steering attempt has no matching id stays
+held, shows "Check before resending", and remains removable. A refused
+steering attempt clears the attempt marker, so the row runs at the next
+boundary. If transcript persistence
+fails after steering is accepted, the row stays held for manual recovery. Queue
+moves also reconcile before releasing a restored queue, so Send now and
+reordering cannot bypass a pending append. Removing the last uncertain row
+reconciles again before resuming, so another pending append still holds the
+queue.
 
 The queue's delivery contract is frozen by ADR 0265. A turn's own settlement is
 authoritative for the queue: the terminal event can be dropped (a terminal event
@@ -1219,6 +1248,9 @@ Large-session transport and restoration:
   aggregate byte budget. Restored chains preserve live runs and current grants.
   RACP `session.historyPage` orders IDs by first position and uses the latest
   payload of each ID.
+- Host `session.containsMessage({ id, messageId }) -> { contains }` checks an
+  exact transcript ID through the indexed message identities, independent of
+  history page boundaries.
 - Explicit full `session.get` and fork replies keep their complete projections.
   There is no fixed transcript-size policy. Pages allow reading a transcript
   larger than one frame. `session.getMetadata` returns decorated session summary
@@ -1309,7 +1341,7 @@ fallback title is reserved for non-UI callers.
 The host assigns a new session id, message ids, and tool-call ids; it copies
 the durable project/provider/model/mode/thinking/permission configuration but
 does not copy turns, notifications, artifacts, scratch data, permission
-grants, or regenerate revisions. The source session remains unchanged.
+grants. The source session remains unchanged.
 Message-scoped assistant Fork/Edit uses this option so the child receives a
 new session id and therefore cannot reuse or mutate the source pi runtime or
 its provider cache.
@@ -2762,7 +2794,7 @@ compatibility. `session/get`, `session/open`, `session/fork`, `agent/prompt`,
 `agent/stop`, and `agent/abort` route opaque `native-pi:` ids to the Node
 sidecar. Native file paths never enter renderer payloads.
 
-Native rename/delete/move/revision/configuration/scratch/Plan/Goal/queue/
+Native rename/delete/move/configuration/scratch/Plan/Goal/queue/
 collaboration operations return an explicit unsupported/invalid-argument error.
 `session/fork` for a native id returns `{ session: SessionDetail }` for one new
 child JSONL and never mutates the parent; an anchor id that is not a message on

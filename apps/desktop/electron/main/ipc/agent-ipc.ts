@@ -6,7 +6,7 @@ import {
 } from "../runtime/background-continuations";
 import { stopBackgroundWorkOrThrow } from "../runtime/background-stop";
 import { expandMcpInvocation } from "../composer-mcp";
-import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
+import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, type RemoteWorkspace, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
 import { isAgentLikeMode, modePermissionFor } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
 import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
@@ -18,14 +18,15 @@ import { resolveSessionReferences } from "../session-references";
 import { resolvePromptAgentMentions } from "../agent-mentions";
 import { PERMISSION_CEILING_UNAVAILABLE, assertTurnCeilingRecorded, executionFromResponse, isPermissionCeiling, resolveSessionMessageInput, sessionMessageIdForPrompt, turnCeilingParams, type TurnClaim } from "@pi-desktop/host-runtime";
 import type { AgentExtensionBridge } from "../agent-extensions";
-import type { AgentHostBridge } from "../agent-host-bridge";
+import { STEERING_OUTCOME_UNKNOWN, TRUSTED_AGENT_HOST_MESSAGE_ID, TRUSTED_STEERING_DELIVERY, type AgentHostBridge } from "../agent-host-bridge";
 import type { AgentSidecar } from "../agent-sidecar";
 import type { HostProcess } from "../host-process";
 import type { Logger } from "../logger";
 import type { PersistenceOutbox } from "../persistence-outbox";
-import type { ComposerCommandService } from "./composer-ipc";
+import { commandMentions, composerProject, expandSteeringSkills, turnSkillCatalog, type ComposerCommandService, type TurnSkillSources } from "./composer-ipc";
 import type { IpcRegistrar } from "./types";
 import { isAutomationRequest } from "../runtime/user-message-provenance";
+import { bindScheduledRun, soleLegacyRunIdForSession, type ScheduledRunsBySession } from "../runtime/scheduled-runner";
 import type { PluginSessionUserMessagePersisted } from "@pi-desktop/plugin-sdk";
 import type { ExpertServices } from "../experts";
 
@@ -43,7 +44,7 @@ export type AgentIpcDependencies = {
   completionNoticeTurns: Set<string>;
   recordTurnStart: (sessionId: string, turnId: string) => void;
   observePersistedUserMessage?: (input: PluginSessionUserMessagePersisted) => void;
-  scheduledRunsBySession?: ReadonlyMap<string, string>;
+  scheduledRunsBySession?: ScheduledRunsBySession;
   /** Whether the named turn can still start or steer host work. */
   isTurnDispatchable: (sessionId: string, turnId: string | null | undefined) => boolean;
   activeTurnUsages: Map<string, MessageUsage>;
@@ -65,6 +66,7 @@ export type AgentIpcDependencies = {
   setNotificationViewingSessionId: (sessionId: string | null) => void;
   optionalWorkspaceRoot: () => Promise<string | null>;
   composerCommandService: Pick<ComposerCommandService, "buildComposerCommands">;
+  turnSkillSources: TurnSkillSources;
   loadComposerTemplatesCached: (root: string | null) => Promise<ComposerTemplate[]>;
   modeRuns: Pick<ModeRunCoordinator, "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput">;
   expertServices?: ExpertServices;
@@ -77,6 +79,8 @@ function rejectNativeAgentOperation(sessionId: string): void {
     throw Object.assign(new Error("Operation is unsupported for native Pi sessions"), { errorCode: "NATIVE_PI_UNSUPPORTED" });
   }
 }
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function parseVoiceOrigin(value: unknown): VoiceOrigin | undefined {
   if (value === undefined) return undefined;
@@ -128,6 +132,7 @@ export function registerAgentIpc({
   setNotificationViewingSessionId,
   optionalWorkspaceRoot,
   composerCommandService,
+  turnSkillSources,
   loadComposerTemplatesCached,
   modeRuns,
   expertServices,
@@ -157,6 +162,11 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.INVALID_ARGUMENT,
       });
     }
+    const deliveryId = (req as AgentSteerRequest & { [TRUSTED_STEERING_DELIVERY]?: unknown })[
+      TRUSTED_STEERING_DELIVERY
+    ];
+    const trustedDeliveryId = typeof deliveryId === "string" ? deliveryId : undefined;
+    const bridge = getAgentHostBridge();
     const voiceOrigin = parseVoiceOrigin(req.voiceOrigin);
     if (!isTurnDispatchable(req.sessionId, req.expectedTurnId)) {
       throw Object.assign(new Error("The target turn has ended"), {
@@ -168,55 +178,143 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.EXPERT_CONFIRMATION_PENDING,
       });
     }
-    const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: unknown; supportsVision: boolean }>(
-      "agent.steeringContext", { sessionId: req.sessionId, expectedTurnId: req.expectedTurnId },
+    if (trustedDeliveryId !== undefined && !UUID_PATTERN.test(trustedDeliveryId)) {
+      throw Object.assign(new Error("The steering delivery message ID must be a UUID"), {
+        errorCode: ErrorCodes.INVALID_ARGUMENT,
+      });
+    }
+    const candidateMessageId = trustedDeliveryId ??
+      (typeof req.messageId === "string" ? req.messageId : crypto.randomUUID());
+    let releaseMessageId = bridge?.reserveTranscriptMessageId(
+      req.sessionId,
+      candidateMessageId,
+      req.expectedTurnId,
+      trustedDeliveryId !== undefined ? { steeringDelivery: true } : undefined,
     );
-    const localProjectPath = context.remoteWorkspace ? undefined : context.projectPath;
-    const mcpExpansion = /^\/mcp:\S/.test(req.content)
-      ? expandMcpInvocation(
-          req.content,
-          await composerCommandService.buildComposerCommands(localProjectPath ?? null, {
-            remote: Boolean(context.remoteWorkspace),
+    if (bridge && trustedDeliveryId !== undefined && !releaseMessageId) {
+      throw Object.assign(new Error("Could not reserve the steering transcript message ID"), {
+        errorCode: ErrorCodes.CONFLICT,
+      });
+    }
+    try {
+      if (trustedDeliveryId !== undefined) {
+        // A promoted delivery's identity was minted server-side, but another
+        // write could have claimed it before steering started. Refuse instead
+        // of reusing a transcript id or silently re-keying the delivery.
+        const [present, pending] = await Promise.all([
+          host.call<{ contains?: boolean }>("session.containsMessage", {
+            id: req.sessionId, messageId: trustedDeliveryId,
           }),
-          Boolean(req.attachments?.length),
-        )
-      : null;
-    // The inline text the user's draft carried decides both what the message
-    // shows and where each image block sits in the prompt.
-    const steerContent = mcpExpansion?.expanded ?? req.content;
-    const prepared = await preparePromptAttachments(
-      dataDir, req.sessionId, localProjectPath, req.attachments ?? [],
-      context.supportsVision, steerContent,
-    );
-    const session = await host.call<{ session?: { messages?: UiMessage[] } }>("session.get", {
-      id: req.sessionId, messageLimit: 1, contentLimit: 1,
-    });
-    const message: UiMessage = {
-      id: durableUserMessageId(req.messageId, session.session?.messages ?? []),
-      role: "user",
-      content: steerContent,
-      ...(mcpExpansion ? { command: mcpExpansion.command } : {}),
-      status: "complete",
-      createdAt: new Date().toISOString(),
-      steering: true,
-      ...(prepared.length ? { attachments: prepared.map((attachment) => attachment.message) } : {}),
-      ...(voiceOrigin ? { voiceOrigin } : {}),
-    };
-    // Revalidate inside the runtime after all file/host IO. A stale target must
-    // never turn into a normal prompt or alter the next turn's configuration.
-    const steerRes = await sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
-      sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
-      content: appendPromptFallbackPaths(steerContent, prepared),
-      ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
-      attachments: prepared.filter((attachment) => attachment.inlineData || attachment.message.lineRange).map((attachment) => ({
-        path: attachment.message.ref, name: attachment.message.name, kind: attachment.message.kind,
-        mimeType: attachment.message.mimeType, size: attachment.message.size, data: attachment.inlineData,
-        ...(attachment.message.lineRange ? { lineRange: attachment.message.lineRange } : {}),
-        ...(attachment.message.inlinePath ? { inlinePath: attachment.message.inlinePath } : {}),
-      })),
-    });
-    if (steerRes.accepted) expertServices?.instances.cancelChecks(req.sessionId);
-    return steerRes;
+          persistenceOutbox.hasPendingMessage(req.sessionId, trustedDeliveryId),
+        ]);
+        if (present?.contains || pending) {
+          throw Object.assign(new Error("The steering transcript message ID is already in use"), {
+            errorCode: ErrorCodes.CONFLICT,
+          });
+        }
+      }
+      const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: RemoteWorkspace; supportsVision: boolean }>(
+        "agent.steeringContext", { sessionId: req.sessionId, expectedTurnId: req.expectedTurnId },
+      );
+      const localProjectPath = context.remoteWorkspace || context.projectPath?.startsWith("remote-project:")
+        ? undefined : context.projectPath;
+      const mcpExpansion = /^\/mcp:\S/.test(req.content)
+        ? expandMcpInvocation(
+            req.content,
+            await composerCommandService.buildComposerCommands(localProjectPath ?? null, {
+              remote: Boolean(context.remoteWorkspace),
+            }),
+            Boolean(req.attachments?.length),
+          )
+        : null;
+      const { session } = await host.call<{ session?: { messages?: UiMessage[]; projectPath?: string; remoteWorkspace?: RemoteWorkspace; mode?: string } }>(
+        "session.get", { id: req.sessionId, messageLimit: 1, contentLimit: 1 },
+      );
+      const turn = { sessionId: req.sessionId, turnId: req.expectedTurnId };
+      const skill = mcpExpansion ? null : await expandSteeringSkills(req.content, composerCommandService, session, context.remoteWorkspace, turnSkillSources, turn);
+      const steerContent = mcpExpansion?.expanded ?? skill?.expanded ?? req.content;
+      const prepared = await preparePromptAttachments(
+        dataDir, req.sessionId, localProjectPath, req.attachments ?? [],
+        context.supportsVision, steerContent,
+      );
+      const queuedMessageIds = agentHostBridge?.queue.list(req.sessionId).flatMap(({ userMessageId }) =>
+        userMessageId ? [{ id: userMessageId }] : [],
+      ) ?? [];
+      const reservedMessageId = releaseMessageId ? candidateMessageId : undefined;
+      const requestedMessageId = bridge ? reservedMessageId : req.messageId;
+      const pendingOutboxId = trustedDeliveryId === undefined && typeof requestedMessageId === "string" &&
+        await persistenceOutbox.hasPendingMessage(req.sessionId, requestedMessageId);
+      // A promoted delivery carries its server-minted steering message id; the
+      // client message id may have been claimed by another write since
+      // admission and is kept only as queue metadata.
+      let messageId = trustedDeliveryId ?? durableUserMessageId(requestedMessageId, [
+        ...(session?.messages ?? []),
+        ...queuedMessageIds,
+        ...(pendingOutboxId ? [{ id: requestedMessageId }] : []),
+      ]);
+      if (bridge && trustedDeliveryId === undefined && messageId !== reservedMessageId) {
+        releaseMessageId?.();
+        releaseMessageId = bridge.reserveTranscriptMessageId(req.sessionId, messageId, req.expectedTurnId);
+        if (!releaseMessageId) {
+          messageId = crypto.randomUUID();
+          releaseMessageId = bridge.reserveTranscriptMessageId(req.sessionId, messageId, req.expectedTurnId);
+        }
+      }
+      if (bridge && trustedDeliveryId === undefined && !releaseMessageId) {
+        throw Object.assign(new Error("Could not reserve a transcript message ID"), { errorCode: ErrorCodes.CONFLICT });
+      }
+      const message: UiMessage = {
+        id: messageId,
+        role: "user",
+        content: steerContent,
+        ...(skill ? { command: skill.command, skillMentions: skill.skillMentions } : {}),
+        ...(mcpExpansion ? { command: mcpExpansion.command } : {}),
+        status: "complete",
+        createdAt: new Date().toISOString(),
+        steering: true,
+        ...(prepared.length ? { attachments: prepared.map((attachment) => attachment.message) } : {}),
+        ...(voiceOrigin ? { voiceOrigin } : {}),
+      };
+      // Revalidate inside the runtime after all file/host IO. A stale target must
+      // never turn into a normal prompt or alter the next turn's configuration.
+      let result: { accepted: boolean; turnId: string };
+      try {
+        result = await sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
+          sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
+          content: appendPromptFallbackPaths(steerContent, prepared),
+          ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
+          attachments: prepared.filter((attachment) => attachment.inlineData || attachment.message.lineRange).map((attachment) => ({
+            path: attachment.message.ref, name: attachment.message.name, kind: attachment.message.kind,
+            mimeType: attachment.message.mimeType, size: attachment.message.size, data: attachment.inlineData,
+            ...(attachment.message.lineRange ? { lineRange: attachment.message.lineRange } : {}),
+            ...(attachment.message.inlinePath ? { inlinePath: attachment.message.inlinePath } : {}),
+          })),
+        });
+      } catch (error) {
+        const code = error && typeof error === "object"
+          ? (error as { errorCode?: unknown; data?: { errorCode?: unknown } }).errorCode ??
+            (error as { data?: { errorCode?: unknown } }).data?.errorCode
+          : undefined;
+        // A response lost after a non-refusal failure may belong to a steer
+        // the runtime already accepted. TURN_NOT_FOUND/AGENT_BUSY are raised
+        // before steering starts and remain ordinary refusals.
+        if (code !== ErrorCodes.TURN_NOT_FOUND && code !== ErrorCodes.AGENT_BUSY &&
+            error && typeof error === "object") {
+          Object.defineProperty(error, STEERING_OUTCOME_UNKNOWN, { value: true, configurable: true });
+        }
+        throw error;
+      }
+      if (!result.accepted) releaseMessageId?.();
+      else expertServices?.instances.cancelChecks(req.sessionId);
+      return result;
+    } catch (error) {
+      // After an uncertain steer RPC the runtime may still persist this id.
+      // Keep the reservation until message_start or turn close releases it.
+      const unknownOutcome = Boolean(error && typeof error === "object" &&
+        (error as Record<PropertyKey, unknown>)[STEERING_OUTCOME_UNKNOWN] === true);
+      if (!unknownOutcome) releaseMessageId?.();
+      throw error;
+    }
   });
 
   async function queueGoal(request: AgentQueuePushRequest) {
@@ -233,6 +331,13 @@ export function registerAgentIpc({
     // Host-started mode run turn; a renderer or plugin request never has it.
     const modeOrigin = modeContinuationOrigin(req);
     const background = backgroundContinuationOrigin(req);
+    const trustedMessageId = (req as AgentPromptRequest & { [TRUSTED_AGENT_HOST_MESSAGE_ID]?: unknown })[
+      TRUSTED_AGENT_HOST_MESSAGE_ID
+    ];
+    const agentHostMessageId =
+      typeof trustedMessageId === "string" && trustedMessageId === req.messageId
+        ? trustedMessageId
+        : undefined;
     const sessionMessageId = sessionMessageIdForPrompt(req);
     const startGoal = goalStartRequested(req);
     if (!sidecar) throw new Error("sidecar unavailable");
@@ -338,8 +443,8 @@ export function registerAgentIpc({
       ? expandMcpInvocation(
           req.content,
           await composerCommandService.buildComposerCommands(
-            !session.remoteWorkspace && typeof session.projectPath === "string" ? session.projectPath.trim() || null : null,
-            { remote: Boolean(session.remoteWorkspace) },
+            composerProject(session),
+            { remoteWorkspace: session.remoteWorkspace },
           ),
           Boolean(req.attachments?.length),
         )
@@ -356,7 +461,6 @@ export function registerAgentIpc({
         ? Math.floor(req.truncateBefore)
         : undefined;
     const launch = await resolveAgentRuntimeLaunch(req.sessionId, session, settings);
-    let revisionMeta: { rootUserId: string; revisionCount: number; activeRevision: number } | undefined;
     if (truncateFromMessageId || truncateBefore !== undefined) {
       cancelSessionTools(req.sessionId, "Session turn was replaced");
       // Fail closed: never truncate while background work may still append.
@@ -383,29 +487,11 @@ export function registerAgentIpc({
 
       try {
         await persistenceOutbox.flush(() => host);
-        const truncated = await host.call<{
-          revision?: {
-            rootUserId?: string;
-            revisionCount?: number;
-            activeRevision?: number;
-          } | null;
-        }>("session.truncateFrom", {
+        await host.call("session.truncateFrom", {
           sessionId: req.sessionId,
           ...(truncateFromMessageId ? { fromMessageId: truncateFromMessageId } : {}),
           ...(truncateBefore !== undefined ? { truncateBefore } : {}),
         });
-        const revision = truncated.revision;
-        if (
-          revision?.rootUserId &&
-          typeof revision.revisionCount === "number" &&
-          typeof revision.activeRevision === "number"
-        ) {
-          revisionMeta = {
-            rootUserId: revision.rootUserId,
-            revisionCount: revision.revisionCount,
-            activeRevision: revision.activeRevision,
-          };
-        }
       } catch (error) {
         logger.app("persistence", "warn", "truncate regenerate transcript failed", {
           sessionId: req.sessionId,
@@ -442,11 +528,29 @@ export function registerAgentIpc({
       throw new Error("session.beginTurn returned no turn");
     }
     activeTurns.set(req.sessionId, durableTurnId);
-    recordTurnStart(req.sessionId, durableTurnId);
     expertServices?.instances.markTurnStarted(req.sessionId, durableTurnId);
+    // A scheduled runner claims its run before sending this prompt. Bind that
+    // claim to the host-created turn now, so a turn ending before the prompt
+    // reply settles the right run even when several claims are pending on one
+    // target session. Only a main-trusted id may name a runner claim; the
+    // legacy `scheduled.run` path instead binds its sole legacy claim, which
+    // the renderer cannot forge. Unknown ids are ignored (only an existing
+    // claim moves), so renderer-supplied ids cannot register a run.
+    if (scheduledRunsBySession) {
+      const trustedRunId = isAutomationRequest(req) && typeof req.scheduledRunId === "string"
+        ? req.scheduledRunId
+        : "";
+      const runId = trustedRunId || soleLegacyRunIdForSession(scheduledRunsBySession, req.sessionId);
+      if (runId) bindScheduledRun(scheduledRunsBySession, req.sessionId, runId, durableTurnId);
+    }
     activeTurnUsages.delete(req.sessionId);
     let sessionMessage: TurnClaim["sessionMessage"];
     try {
+      // Only the admitted turn replaces the Skill sources a running turn reads.
+      // Publish before observers hear of the turn: it registers the session's
+      // project, which session-scoped plugin events require.
+      launch.publishSkillSources?.(durableTurnId);
+      recordTurnStart(req.sessionId, durableTurnId);
       assertTurnCeilingRecorded(permissionCeiling, turn, sessionMessageId !== undefined);
       sessionMessage = resolveSessionMessageInput(req.sessionId, sessionMessageId, turn);
     } catch (error) {
@@ -511,34 +615,23 @@ export function registerAgentIpc({
             agentMentions = foundAgents;
           }
         } else {
-          const root = await optionalWorkspaceRoot();
-          const commandEnd = req.content.search(/\s/);
-          const commandName = req.content.startsWith("/")
-            ? req.content.slice(1, commandEnd === -1 ? undefined : commandEnd)
-            : "";
+          const remote = Boolean(session.remoteWorkspace || session.projectPath?.startsWith("remote-project:"));
+          const root = remote ? null : await optionalWorkspaceRoot();
           const commands = await composerCommandService.buildComposerCommands(
-            session.remoteWorkspace ? null : launch.projectPath ?? root,
+            remote ? composerProject(session) : launch.projectPath ?? root,
             // The run's own definition wins over the session mode: a staged run
             // keeps offering the skills of the mode it is executing.
-            { remote: Boolean(session.remoteWorkspace), mode: modeDefinition?.id ?? promptMode },
+            { remoteWorkspace: session.remoteWorkspace, mode: modeDefinition?.id ?? promptMode,
+              ...turnSkillCatalog(session, turnSkillSources, { sessionId: req.sessionId, turnId: durableTurnId }) },
           );
-          const command = commands.find((item) => item.name === commandName);
-          const activeSkills = new Map(
-            commands.flatMap((item) => item.kind === "skill" && item.skillId
-              ? [[item.name, item.skillId] as const]
-              : []),
-          );
-          const mentions = findSkillMentions(req.content, activeSkills);
-          // A leading template keeps its expansion; agent mentions ride along
-          // only on a draft whose first token is no app or template command.
-          const mentionable = !command || command.kind === "skill";
-          if (mentionable && (mentions.length > 0 || foundAgents.length > 0)) {
+          const mentions = commandMentions(req.content, commands);
+          if (mentions && (mentions.length > 0 || foundAgents.length > 0)) {
             promptContent = composeMentionPrompt(req.content, mentions, foundAgents);
             slashCommand = req.content;
             if (mentions.length > 0) skillMentions = mentions;
             if (foundAgents.length > 0) agentMentions = foundAgents;
           } else if (req.content.startsWith("/")) {
-            const templates = await loadComposerTemplatesCached(root);
+            const templates = await loadComposerTemplatesCached(root?.startsWith("remote-project:") ? null : root);
             const expansion = expandSlashInvocation(req.content, templates);
             if (expansion) {
               promptContent = expansion.expanded;
@@ -594,13 +687,58 @@ export function registerAgentIpc({
     });
     const modelContent = sessionMessage?.content ?? appendPromptFallbackPaths(promptContent, preparedAttachments);
 
+    let userMessageId = durableUserMessageId(
+      req.messageId,
+      Array.isArray(session.messages) ? session.messages : [],
+    );
+    let releaseUserMessageId = !modeOrigin && !background
+      ? agentHostBridge?.reserveTranscriptMessageId(
+          req.sessionId,
+          userMessageId,
+          durableTurnId,
+          agentHostMessageId && userMessageId === agentHostMessageId ? { reuseAdmission: true } : undefined,
+        )
+      : undefined;
+    if (!modeOrigin && !background && agentHostBridge && !releaseUserMessageId) {
+      userMessageId = crypto.randomUUID();
+      releaseUserMessageId = agentHostBridge.reserveTranscriptMessageId(req.sessionId, userMessageId, durableTurnId);
+      if (!releaseUserMessageId) {
+        throw Object.assign(new Error("Could not reserve a transcript message ID"), { errorCode: ErrorCodes.CONFLICT });
+      }
+    }
+    if (agentHostMessageId && userMessageId === agentHostMessageId && !modeOrigin && !background) {
+      // An immediate admission holds its own reservation across runtime.prompt.
+      // For boundary queue rows no admission remains, so the full transcript
+      // and pending outbox must confirm the one-message window above.
+      let present: { contains?: boolean } | undefined;
+      let pending = false;
+      try {
+        [present, pending] = await Promise.all([
+          host.call<{ contains?: boolean }>("session.containsMessage", {
+            id: req.sessionId, messageId: userMessageId,
+          }),
+          persistenceOutbox.hasPendingMessage?.(req.sessionId, userMessageId) ?? false,
+        ]);
+      } catch (error) {
+        releaseUserMessageId?.();
+        throw error;
+      }
+      if (present?.contains || pending) {
+        releaseUserMessageId?.();
+        userMessageId = crypto.randomUUID();
+        releaseUserMessageId = agentHostBridge?.reserveTranscriptMessageId(
+          req.sessionId, userMessageId, durableTurnId,
+        );
+        if (agentHostBridge && !releaseUserMessageId) {
+          throw Object.assign(new Error("Could not reserve a transcript message ID"), { errorCode: ErrorCodes.CONFLICT });
+        }
+      }
+    }
+
     // The renderer already shows this row under its own id (D288); persisting
     // and echoing under the same id lets the echo replace it in place.
     const userMessage = {
-      id: durableUserMessageId(
-        req.messageId,
-        Array.isArray(session.messages) ? session.messages : [],
-      ),
+      id: userMessageId,
 
       role: "user" as const,
       turnId: durableTurnId,
@@ -620,13 +758,6 @@ export function registerAgentIpc({
       ...(slashCommand ? { command: slashCommand } : {}),
       ...(skillMentions ? { skillMentions } : {}),
       ...(agentMentions ? { agentMentions } : {}),
-      ...(revisionMeta?.revisionCount
-        ? {
-            revisionRootId: revisionMeta.rootUserId,
-            revisionCount: revisionMeta.revisionCount,
-            activeRevision: revisionMeta.activeRevision,
-          }
-        : {}),
     };
     // A Host-started continuation is not user input and is never recorded as one.
     let insertedUserMessageId: string | null | undefined;
@@ -638,6 +769,7 @@ export function registerAgentIpc({
       });
       insertedUserMessageId = persisted?.insertedUserMessageId;
     } catch (error) {
+      releaseUserMessageId?.();
       if (preparedMode?.modeTurn) await modeRuns.abandonTurn(req.sessionId, durableTurnId).catch(() => undefined);
       await finishTurn(
         req.sessionId,
@@ -662,16 +794,20 @@ export function registerAgentIpc({
       }
     }
     if (!modeOrigin && !background) {
-      emitAgentEvent({
-        sessionId: req.sessionId,
-        ts: Date.now(),
-        event: { type: "message_start", message: userMessage },
-      } satisfies AgentEventEnvelope);
-      emitAgentEvent({
-        sessionId: req.sessionId,
-        ts: Date.now(),
-        event: { type: "message_end", message: userMessage },
-      } satisfies AgentEventEnvelope);
+      try {
+        emitAgentEvent({
+          sessionId: req.sessionId,
+          ts: Date.now(),
+          event: { type: "message_start", message: userMessage },
+        } satisfies AgentEventEnvelope);
+        emitAgentEvent({
+          sessionId: req.sessionId,
+          ts: Date.now(),
+          event: { type: "message_end", message: userMessage },
+        } satisfies AgentEventEnvelope);
+      } finally {
+        releaseUserMessageId?.();
+      }
     }
 
     let result: { accepted: boolean; turnId: string };
@@ -1022,9 +1158,21 @@ export function registerAgentIpc({
     if (goalStartRequested(req)) return queueGoal(req);
     return agentHostBridge.queue.push(sessionMessageId ? { ...req, sessionMessageId } : req);
   });
-  handle(IPC.invoke.agentQueueList, async (req: { sessionId: string }) => {
+  handle(IPC.invoke.agentQueueList, async (req: { sessionId: string; attach?: boolean }) => {
     rejectNativeAgentOperation(req.sessionId);
     if (!agentHostBridge) throw new Error("agent host unavailable");
+    if (req.attach) {
+      try {
+        await agentHostBridge.attach(req.sessionId);
+      } catch (error) {
+        if (!(error instanceof Error && "errorCode" in error && error.errorCode === "AGENT_UNAVAILABLE")) {
+          throw error;
+        }
+        logger.app("runtime", "warn", "local turn queue attach paused", {
+          data: { sessionId: req.sessionId, error: String(error) },
+        });
+      }
+    }
     return { entries: agentHostBridge.queue.list(req.sessionId) };
   });
   handle(IPC.invoke.agentQueueRemove, async (req: { turnId: string }) => {

@@ -57,6 +57,18 @@ impl Database {
                 .conn
                 .execute_batch("ALTER TABLE messages ADD COLUMN streaming INTEGER");
         }
+        // NULL means a row written before targeted existing sessions existed
+        // (treated as scheduler-owned = 1); 0 marks a run targeting a user-owned
+        // session so sidebar and search keep showing that conversation.
+        let has_owns_session: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('task_runs') WHERE name = 'owns_session')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_owns_session {
+            self.conn
+                .execute_batch("ALTER TABLE task_runs ADD COLUMN owns_session INTEGER")?;
+        }
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
             "UPDATE turns

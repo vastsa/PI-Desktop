@@ -617,7 +617,15 @@ async function handle(method: string, params: any): Promise<unknown> {
       };
       if (prompt.attachments?.some(attachment => attachment.lineRange !== undefined)) {
         runtime.steeringContext(expectedTurnId);
-        return runtime.steer(await runtime.resolveFileLineReferences(prompt), expectedTurnId, params.message);
+        let resolved: RuntimePrompt;
+        try {
+          resolved = await runtime.resolveFileLineReferences(prompt);
+        } catch {
+          // Prefetch runs before any steering state is queued. Report a
+          // refusal so the Host leaves the row for its turn boundary.
+          return { accepted: false, turnId: expectedTurnId };
+        }
+        return runtime.steer(resolved, expectedTurnId, params.message);
       }
       return runtime.steer(
         prompt,

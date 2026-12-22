@@ -120,6 +120,7 @@ export type SessionIpcDependencies = {
   getExpertServices?: () => ExpertServices | null;
   /** Release what other surfaces keep for a deleted session (plugin view pages). */
   onSessionDeleted?: (sessionId: string) => void;
+  onSessionMoved?: (sessionId: string) => void;
 };
 
 export function registerSessionIpc({
@@ -141,6 +142,7 @@ export function registerSessionIpc({
   modeCatalog,
   getExpertServices,
   onSessionDeleted,
+  onSessionMoved,
 }: SessionIpcDependencies): void {
   let host: HostProcess | null = null;
   let sidecar: AgentSidecar | null = null;
@@ -153,8 +155,8 @@ export function registerSessionIpc({
   };
 
   /**
-   * The shared gate for transcript-rewrite entrances — replacement, bounded
-   * mutations and revision activation all rewrite the host-side transcript.
+   * The shared gate for transcript-rewrite entrances — replacement and
+   * bounded mutations all rewrite the host-side transcript.
    * Each entrance uses this boundary rather than remembering its own
    * (#1612, #1613): refuse while a turn is running (consistent with fork and
    * move), serialize overlapping operations per session, and drain the
@@ -450,8 +452,7 @@ export function registerSessionIpc({
       const res = await host.call("session.delete", { id });
       await persistenceOutbox.dropSession(id);
       forgetTranscriptRewriteHistory(id);
-      // Drop the session's pi-agent so a later session with the same id (or a
-      // stale runtime) can't answer with this session's context.
+      // Retire the runtime before releasing this session identity.
       if (sidecar) {
         sidecar.clearProjectInstructionRoot(id);
         sidecar.clearVendorAuthBindings(id);
@@ -527,10 +528,9 @@ export function registerSessionIpc({
       }
       if (!result.session) return result;
       const movedProjectPath = result.session.projectPath?.trim() || null;
+      onSessionMoved?.(sessionId);
       sessionProjects.set(sessionId, movedProjectPath);
-      // The live pi-agent caches the project instruction root and vendor auth
-      // bindings. Drop it after a successful move so the next turn is rebuilt
-      // from the moved session's own project instead of the previous one.
+      // Drop cached instruction roots and vendor bindings when the project changes.
       if (sidecar) {
         sidecar.clearProjectInstructionRoot(sessionId);
         sidecar.clearVendorAuthBindings(sessionId);
@@ -610,65 +610,6 @@ export function registerSessionIpc({
           ...(input?.turnId === undefined ? {} : { turnId: input.turnId }),
         }),
         { strictDrain: true, didRewrite: (result) => result.retracted },
-      );
-    },
-  );
-  handle(
-    IPC.invoke.sessionSaveRevision,
-    async (input: {
-      sessionId: string;
-      rootUserId: string;
-      messages: unknown[];
-      makeActive?: boolean;
-    }) => {
-      if (!host) throw new Error("host unavailable");
-      rejectNativeMutation(input?.sessionId, "revision save");
-      return host.call("session.saveRevision", {
-        sessionId: String(input?.sessionId || ""),
-        rootUserId: String(input?.rootUserId || ""),
-        messages: input?.messages ?? [],
-        makeActive: input?.makeActive === true,
-      });
-    },
-  );
-  handle(
-    IPC.invoke.sessionListRevisions,
-    async (input: { sessionId: string; rootUserId: string }) => {
-      if (!host) throw new Error("host unavailable");
-      rejectNativeMutation(input?.sessionId, "revision listing");
-      return host.call("session.listRevisions", {
-        sessionId: String(input?.sessionId || ""),
-        rootUserId: String(input?.rootUserId || ""),
-      });
-    },
-  );
-  handle(
-    IPC.invoke.sessionActivateRevision,
-    async (input: {
-      sessionId: string;
-      rootUserId: string;
-      revisionIndex: number;
-      prefix?: unknown[];
-      requireCanonicalPrefix?: boolean;
-    }) => {
-      if (!host) throw new Error("host unavailable");
-      const sessionId = String(input?.sessionId || "");
-      if (!sessionId) throw new Error("sessionId required");
-      const currentHost = host;
-      return runTranscriptRewrite(
-        sessionId,
-        "revision activation",
-        currentHost,
-        () =>
-          currentHost.call("session.activateRevision", {
-            sessionId,
-            rootUserId: String(input?.rootUserId || ""),
-            revisionIndex: Number(input?.revisionIndex || 0),
-            ...(input?.requireCanonicalPrefix === true
-              ? { requireCanonicalPrefix: true }
-              : { prefix: input?.prefix ?? [] }),
-          }),
-        { strictDrain: input?.requireCanonicalPrefix === true },
       );
     },
   );

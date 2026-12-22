@@ -6,8 +6,10 @@ pub(crate) use serde::Serialize;
 pub(crate) use serde_json::Value;
 pub(crate) use std::path::{Path, PathBuf};
 
+// main advanced the schema to v43 (turn steering, session artifacts, artifact
+// unavailability) while Epoch 2 entered at v41; the merged chain ends at v43.
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 41;
+pub const SCHEMA_VERSION: i64 = 43;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
 pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
@@ -32,6 +34,7 @@ mod ptc_migration;
 mod repositories;
 mod schema;
 mod schema_rebuild;
+mod session_artifacts_migration;
 mod session_collaboration_migration;
 mod session_fast_mode_migration;
 mod session_goal_migration;
@@ -39,6 +42,7 @@ mod session_mode_migration;
 mod session_title_source_migration;
 mod tool_image_storage_migration;
 mod turn_permission_ceiling_migration;
+mod turn_steering_migration;
 mod worktree_migration;
 pub(crate) use backup::{create_migration_backup, migration_backup_path};
 pub(crate) use migrations::{

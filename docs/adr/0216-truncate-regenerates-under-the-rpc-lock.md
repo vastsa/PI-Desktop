@@ -1,6 +1,6 @@
 # ADR 0216: Truncate Regenerates Under the RPC Lock
 
-- Status: Accepted
+- Status: Superseded by [Remove Answer Versions and Confirm Destructive Resends](remove-answer-revisions.md)
 - Date: 2026-09-10
 - Related: ADR 0060, ADR 0127, ADR 0217, D199, D258, D307, issue #211
 

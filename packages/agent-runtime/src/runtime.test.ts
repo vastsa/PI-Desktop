@@ -3780,6 +3780,7 @@ describe("DesktopAgentRuntime configuration matching", () => {
 
     expect(systemPrompt).toContain("Windows PowerShell");
     expect(systemPrompt).toContain("$env:PI_SCRATCH_DIR");
+    expect(systemPrompt).toContain("$env:PI_OUTPUT_DIR");
     expect(systemPrompt).not.toContain("Git Bash (POSIX bash on Windows)");
     expect(bash.description).toContain("Windows PowerShell");
     expect((bash.parameters as any).properties.timeout).toMatchObject({

@@ -36,7 +36,7 @@ jobs:
 
       - name: Prepare mention from the default branch
         id: model
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         env:
           BASE_SHA: ${{ steps.base.outputs.commit }}
         with:

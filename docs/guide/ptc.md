@@ -69,13 +69,15 @@ To migrate a legacy custom mode, package its instructions, skills, and tools
 as a Session Expert plugin following
 [Plugin Development § 6.19](/plugin-development#_6-19-session-experts).
 
-The upgrade to database version 40 created a verified `pi.sqlite.v39.bak`
-before migrating version 39 (and version 38 upgrades also kept
-`pi.sqlite.v38.bak`). Subsequent Epoch 2 upgrades advance storage to schema v41
-with a verified backup before migrating. These database copies are not full
-profile backups. Older builds refuse the newer database, even if you change the
-default back to Agent. To go back, quit Desktop, preserve the upgraded
-directory, and use the older app with a **separate copy of the complete
-pre-upgrade backup**. Later changes remain in the upgraded directory and
-require the newer app. Do not edit SQLite, lower its version or overwrite the
-upgraded profile.
+The upgrade to database version 41 creates a verified `pi.sqlite.v40.bak`
+before migrating version 40; this step also carries the Epoch 2 runtime
+migration. The same upgrade still runs the PTC migration from version 39 and
+keeps a `pi.sqlite.v39.bak`; upgrading from version 38 also keeps a separate
+`pi.sqlite.v38.bak` before adding the context strategy cache. Later schema v42
+and v43 upgrades each take a verified backup of the preceding database before
+migrating. These database copies are not full profile backups.
+Older builds refuse the newer database, even if you change the default back
+to Agent. To go back, quit Desktop, preserve the upgraded directory, and use
+the older app with a **separate copy of the complete pre-upgrade backup**.
+Later changes remain in the upgraded directory and require the newer app.
+Do not edit SQLite, lower its version or overwrite the upgraded profile.

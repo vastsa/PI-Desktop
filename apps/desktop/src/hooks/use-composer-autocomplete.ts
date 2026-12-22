@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyCompletion,
@@ -15,6 +16,7 @@ import {
   type FsIndexEntry,
   type FuzzyMatch,
 } from "@pi-desktop/shared";
+import { isRemoteSession } from "../lib/remote-session-safety";
 import { api } from "../lib/api";
 import {
   commandsForSession,
@@ -197,18 +199,15 @@ export type ComposerCommandResolution =
   | { status: "unknown" }
   | { status: "unavailable"; error: Error };
 
-/**
- * Resolve a typed "/name" against the merged command and skill list at send
- * time (builtin/plugin dispatch and skill validation); templates, non-command
- * names, and unknown names stay on the prompt path. Reuses the menu's TTL cache
- * when warm, so a warm cache keeps resolving through a source blip.
- */
-/**
- * Whether the active session runs against a remote host workspace. The menu
- * and the send-time resolver share this so they offer the same commands.
- */
-function activeSessionHasRemoteWorkspace(state: ReturnType<typeof useAppStore.getState>): boolean {
-  return Boolean(state.sessions.find((session) => session.id === state.activeSessionId)?.remoteWorkspace);
+/** The binding identifies renderer reads only; Main resolves the actual root. */
+function commandContext(state: ReturnType<typeof useAppStore.getState>) {
+  const session = state.sessions.find(row => row.id === state.activeSessionId);
+  const binding = session ? session.remoteWorkspace : state.workspace?.remote;
+  const path = session ? session.projectPath : state.workspace?.path;
+  const remote = Boolean(binding || path?.startsWith("remote-project:"));
+  const sessionId = isRemoteSession(session) ? undefined : state.activeSessionId || undefined;
+  const key = JSON.stringify([state.workspace?.path, state.activeSessionId, path, binding?.hostKey, binding?.path]);
+  return { key, sessionId, remote };
 }
 
 /**
@@ -229,26 +228,19 @@ export async function resolveComposerCommand(
   name: string,
 ): Promise<ComposerCommandResolution> {
   const state = useAppStore.getState();
-  const key = state.workspace?.path ?? "";
+  const target = commandContext(state);
   const mode = activeSessionMode(state);
-  const sessionId = state.activeSessionId ?? undefined;
-  let commands = readComposerCommandsCache(key, Date.now(), mode, sessionId);
-  if (!commands) {
-    try {
-      commands = await fetchComposerCommands(key, mode, sessionId);
-    } catch (error) {
-      // Deliberately leaves the cache cold: the next attempt re-reads the
-      // source, which is what makes the refusal retriable.
-      return {
-        status: "unavailable",
-        error: error instanceof Error ? error : new Error(String(error)),
-      };
+  let commands: ComposerCommand[];
+  try {
+    commands = await fetchComposerCommands(target.key, mode, target);
+    const current = useAppStore.getState();
+    if (commandContext(current).key !== target.key || activeSessionMode(current) !== mode) {
+      throw new Error("Composer target changed");
     }
+  } catch (error) {
+    return { status: "unavailable", error: error instanceof Error ? error : new Error(String(error)) };
   }
-  const available = commandsForSession(commands, {
-    remote: activeSessionHasRemoteWorkspace(useAppStore.getState()),
-  });
-  const command = available.find((c) => c.name === name);
+  const command = commandsForSession(commands, target).find((c) => c.name === name);
   return command ? { status: "resolved", command } : { status: "unknown" };
 }
 
@@ -269,14 +261,15 @@ export function useComposerAutocomplete({
   agentMode?: string;
 }) {
   const sessionId = useAppStore((s) => s.activeSessionId);
-  const remoteSession = useAppStore(activeSessionHasRemoteWorkspace);
+  const target = useAppStore(useShallow(commandContext));
+  const { key: commandKey, remote: remoteSession } = target;
+  const settingsOpen = useAppStore(s => s.settingsOpen);
   const workspaceKey = useAppStore((s) => s.workspace?.path ?? "");
   const hasWorkspace = workspaceKey !== "";
   const ready = useAppStore((s) => s.ready);
-  const commandSession = agentMode === "ptc" ? sessionId ?? undefined : undefined;
-  const commandScope = JSON.stringify([workspaceKey, agentMode, commandSession]);
-  const [commandRows, setCommandRows] = useState<{ scope: string; rows: ComposerCommand[] } | null>(null);
-  const commands = commandRows?.scope === commandScope ? commandRows.rows : null;
+  const sourceKey = JSON.stringify([commandKey, agentMode]);
+  const [commandRows, setCommandRows] = useState<{ key: string; rows: ComposerCommand[] } | null>(null);
+  const commands = commandRows?.key === sourceKey ? commandRows.rows : null;
   const fileScope = JSON.stringify([workspaceKey, sessionId, remoteSession]);
   const [index, setFiles] = useState<{
     scope: string;
@@ -318,17 +311,20 @@ export function useComposerAutocomplete({
   // Lazy source fetch with a short TTL, keyed by workspace and mode: a mode
   // switch must show that mode's own skills, never the previous list.
   useEffect(() => {
-    if (!trigger || dismissed) return;
+    if (!trigger || dismissed || (remoteSession && settingsOpen)) {
+      if (remoteSession) setCommandRows(null);
+      return;
+    }
     const now = Date.now();
     if (trigger.mode === "slash") {
-      const setCommands = (rows: ComposerCommand[]) => setCommandRows({ scope: commandScope, rows });
-      const cached = readComposerCommandsCache(workspaceKey, Date.now(), agentMode, commandSession);
+      const setCommands = (rows: ComposerCommand[]) => setCommandRows({ key: sourceKey, rows });
+      const cached = remoteSession ? null : readComposerCommandsCache(commandKey, now, agentMode, target.sessionId);
       if (cached) {
         setCommands(cached);
         return;
       }
       let cancelled = false;
-      void fetchComposerCommands(workspaceKey, agentMode, commandSession)
+      void fetchComposerCommands(commandKey, agentMode, target)
         .then((commands) => {
           if (!cancelled) setCommands(commands);
         })
@@ -369,7 +365,7 @@ export function useComposerAutocomplete({
     return () => {
       cancelled = true;
     };
-  }, [trigger?.mode, dismissed, workspaceKey, hasWorkspace, sessionId, agentMode, fileScope, commandScope, commandSession]);
+  }, [trigger?.mode, dismissed, workspaceKey, hasWorkspace, sessionId, agentMode, commandKey, sourceKey, target, remoteSession, settingsOpen, fileScope]);
 
   // The Agents group reads the same catalog `Task` is built from. A failed
   // read leaves the group empty; the file rows still answer.
@@ -431,9 +427,9 @@ export function useComposerAutocomplete({
   // the pre-warm off the pre-hydration empty workspace key, which would spend a
   // full host assembly and then be discarded.
   useEffect(() => {
-    if (!enabled || !ready) return;
-    return prewarmComposerCommands(workspaceKey, agentMode, commandSession);
-  }, [enabled, ready, workspaceKey, agentMode, commandSession]);
+    if (!enabled || !ready || settingsOpen) return;
+    return prewarmComposerCommands(commandKey, agentMode, target);
+  }, [enabled, ready, settingsOpen, commandKey, agentMode, target]);
 
   const items = useMemo<AutocompleteItem[]>(() => {
     if (!trigger || dismissed) return [];

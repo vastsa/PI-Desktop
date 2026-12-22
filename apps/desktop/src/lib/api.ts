@@ -24,7 +24,6 @@ import type {
   AgentPromptRequest,
   AgentSteerRequest,
   UiMessage,
-  MessageRevisionSummary,
   AgentPromptResponse,
   SpeechStatus,
   SpeechSynthesizeRequest,
@@ -352,13 +351,13 @@ export interface ExternalMcpImportRunResult {
   skipped: Array<{ item: ExternalMcpImportItem; reason: string }>;
   failed: Array<{ item: ExternalMcpImportItem; error: string }>;
 }
-
 declare global {
   interface Window {
     piDesktop?: {
       invoke: <T = unknown>(channel: string, ...args: unknown[]) => Promise<Result<T>>;
       on: (channel: string, listener: (...args: unknown[]) => void) => () => void;
       onLiveVoicePort?: () => () => void;
+      onBrowserElement?: (listener: (attachment: unknown, save: (name: string) => Promise<ComposerPastedFile | null>) => Promise<boolean>) => () => void;
       channels: typeof IPC;
       platform: NodeJS.Platform;
       /** Authoritative OS locale passed from the main process at window creation. */
@@ -1312,13 +1311,19 @@ export const api = {
     workspacePath?: string;
     permissionMode?: ScheduledTask["permissionMode"];
     thinkingLevel?: ScheduledTask["thinkingLevel"] | null;
+    sessionMode?: ScheduledTask["sessionMode"];
+    targetSessionId?: string | null;
     providerId?: string | null;
     modelId?: string | null;
   }) => invoke<{ task: ScheduledTask }>(IPC.invoke.scheduledCreate, input),
   updateScheduled: (
-    input: Omit<Partial<ScheduledTask>, "providerId" | "modelId" | "thinkingLevel"> & {
+    input: Omit<
+      Partial<ScheduledTask>,
+      "providerId" | "modelId" | "thinkingLevel" | "targetSessionId"
+    > & {
       id: string;
       thinkingLevel?: ScheduledTask["thinkingLevel"] | null;
+      targetSessionId?: string | null;
       providerId?: string | null;
       modelId?: string | null;
     },
@@ -1349,26 +1354,6 @@ export const api = {
     invoke<{ ok: true; retracted: boolean; removedCount: number; reason?: string }>(
       IPC.invoke.sessionRetractPendingPrompt, input,
     ),
-  saveSessionRevision: (input: {
-    sessionId: string;
-    rootUserId: string;
-    messages: UiMessage[];
-    makeActive?: boolean;
-  }) =>
-    invoke<{ revision: MessageRevisionSummary }>(IPC.invoke.sessionSaveRevision, input),
-  listSessionRevisions: (sessionId: string, rootUserId: string) =>
-    invoke<{ revisions: MessageRevisionSummary[] }>(IPC.invoke.sessionListRevisions, {
-      sessionId,
-      rootUserId,
-    }),
-  activateSessionRevision: (input: {
-    sessionId: string;
-    rootUserId: string;
-    revisionIndex: number;
-    prefix?: UiMessage[];
-    requireCanonicalPrefix?: boolean;
-  }) =>
-    invoke<{ messages: UiMessage[] }>(IPC.invoke.sessionActivateRevision, input),
   steer: (req: AgentSteerRequest) =>
     invoke<AgentPromptResponse>(IPC.invoke.agentSteer, req),
   prompt: (req: AgentPromptRequest) =>
@@ -1392,8 +1377,8 @@ export const api = {
     invoke<AgentStopResponse>(IPC.invoke.agentStop, { sessionId, ...(turnId ? { turnId } : {}) }),
   queuePrompt: (req: AgentQueuePushRequest) =>
     invoke<QueuedTurnSummary>(IPC.invoke.agentQueuePush, req),
-  listQueuedPrompts: (sessionId: string) =>
-    invoke<{ entries: QueuedTurnSummary[] }>(IPC.invoke.agentQueueList, { sessionId }),
+  listQueuedPrompts: (sessionId: string, attach = false) =>
+    invoke<{ entries: QueuedTurnSummary[] }>(IPC.invoke.agentQueueList, { sessionId, attach }),
   removeQueuedPrompt: (turnId: string) =>
     invoke(IPC.invoke.agentQueueRemove, { turnId }),
   prioritizeQueuedPrompt: (turnId: string) =>
@@ -1909,7 +1894,7 @@ export const api = {
   composerCommands: (query?: { mode?: string; sessionId?: string }) =>
     invoke<{ commands: ComposerCommand[] }>(
       IPC.invoke.composerCommands,
-      query?.mode ? { mode: query.mode, ...(query.sessionId ? { sessionId: query.sessionId } : {}) } : undefined,
+      query,
     ),
   setWorkPanelReservation: (width: number) =>
     invoke<{ requested: number; reserved: number }>(

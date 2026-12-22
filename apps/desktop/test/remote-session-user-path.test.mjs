@@ -3,6 +3,7 @@ import test from "node:test";
 import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { IPC } = await import("@pi-desktop/shared");
+const { RacpError } = await import("@pi-desktop/agent-host");
 const { createBackendRouter, makeRemoteApprovalRequestId } = await import("../electron/main/remote/backend-router.ts");
 const { createRemoteBackend } = await import("../electron/main/remote/remote-backend.ts");
 const { createRemoteSessionCatalog } = await import("../electron/main/remote/remote-session-catalog.ts");
@@ -134,6 +135,24 @@ test("remote entry IPC validates fields and strips unrelated model settings", as
   }
 });
 
+
+test("remote folder errors survive the IPC errorCode boundary without Host diagnostics", async () => {
+  const { client, catalog } = fixture();
+  const handlers = new Map();
+  registerRemoteSessionIpc({ handle: (channel, fn) => handlers.set(channel, fn) }, () => catalog);
+  const browse = handlers.get(IPC.invoke.remoteHostBrowseProjects);
+  const home = await browse({ hostKey: "h1" });
+  assert.equal(home.parent, undefined);
+  for (const code of ["REMOTE_PATH_FORBIDDEN", "REMOTE_PATH_NOT_FOUND"]) {
+    client.request = async () => { throw new RacpError(code, "private diagnostic", { details: "private" }); };
+    await assert.rejects(browse({ hostKey: "h1", path: "/home" }), (error) => {
+      assert.equal(error.errorCode, code);
+      assert.doesNotMatch(error.message, /private/);
+      assert.equal(error.data, undefined);
+      return true;
+    });
+  }
+});
 
 test("remote folder selection crosses IPC, registers on the Host, and creates a remote session", async () => {
   const f = fixture();

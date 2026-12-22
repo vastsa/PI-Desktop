@@ -248,6 +248,72 @@ test("pending queue actions stay locked until admission succeeds", async (t) => 
   }
 });
 
+test("promoted rows lock move, edit and Send now with the uncertain label", async () => {
+  const server = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false },
+    esbuild: { jsx: "automatic" },
+    appType: "custom",
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  try {
+    const { ComposerStatus } = await server.ssrLoadModule("/src/features/chat/composer/ComposerStatus.tsx");
+    const noop = () => {};
+    const base = {
+      id: "row-1",
+      sessionId: "session-a",
+      content: "Check this",
+      draft: { text: "Check this", fileReferences: [] },
+      createdAt: 1,
+    };
+    const markupFor = (item) => renderToStaticMarkup(createElement(ComposerStatus, {
+      t: (key) => key,
+      queuedPrompts: [item],
+      removeQueuedPrompt: noop,
+      moveQueuedPrompt: async () => {},
+      editQueuedPrompt: noop,
+      sendQueuedNow: async () => {},
+      approvalPending: false,
+      droppedDirectories: [],
+      openDroppedFolderAsProject: async () => {},
+      insertDroppedDirectoryPaths: noop,
+      dismissDroppedDirectories: noop,
+    }));
+    const buttonsOf = (markup) => markup.match(/<button\b[^>]*>/g) ?? [];
+    const actionState = (markup, action) => {
+      const button = buttonsOf(markup).find((tag) => tag.includes(`composer-queued-prompt-${action}`));
+      assert.ok(button, `missing ${action} action`);
+      return { disabled: / disabled=""/.test(button), tag: button };
+    };
+
+    const uncertain = markupFor({ ...base, priority: 1, deliveryUncertain: true });
+    for (const action of ["move-up", "move-down", "send-now", "edit"]) {
+      assert.equal(actionState(uncertain, action).disabled, true, `uncertain row must lock ${action}`);
+    }
+    assert.equal(actionState(uncertain, "remove").disabled, false, "uncertain row keeps Remove available");
+    assert.match(uncertain, /aria-label="chat\.sendNow · chat\.sendNowUncertain"/);
+    assert.match(uncertain, /class="composer-queued-prompt-send-now"[^>]*>chat\.sendNowUncertain<\/button>/);
+    assert.doesNotMatch(uncertain, /chat\.sendNowPending/);
+
+    const promoted = markupFor({ ...base, priority: 1 });
+    for (const action of ["move-up", "move-down", "send-now", "edit"]) {
+      assert.equal(actionState(promoted, action).disabled, true, `promoted row must lock ${action}`);
+    }
+    assert.equal(actionState(promoted, "remove").disabled, false, "promoted row keeps Remove available");
+    assert.match(promoted, /aria-label="chat\.sendNow · chat\.sendNowPending"/);
+    assert.match(promoted, /class="composer-queued-prompt-send-now"[^>]*>chat\.sendNowPending<\/button>/);
+
+    const waiting = markupFor(base);
+    for (const action of ["move-up", "move-down", "send-now", "edit", "remove"]) {
+      assert.equal(actionState(waiting, action).disabled, false, `waiting row keeps ${action} available`);
+    }
+    assert.match(waiting, /class="composer-queued-prompt-send-now"[^>]*>chat\.sendNow<\/button>/);
+  } finally {
+    await server.close();
+  }
+});
+
 test("editing a restored queue preserves attachments when resubmitted", async (t) => {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
@@ -304,6 +370,54 @@ test("editing a restored queue preserves attachments when resubmitted", async (t
         assert.deepEqual(submitted.attachments ?? [], attachments ?? [], "resubmitting must keep the same attachments");
       });
     }
+  } finally {
+    globalThis.window = previousWindow;
+    await server.close();
+  }
+});
+
+test("a steer refused because its Skill source changed shows a localized reason and keeps the draft", async () => {
+  const server = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom",
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  const previousWindow = globalThis.window;
+  try {
+    const { createQueueSlice } = await server.ssrLoadModule("/src/stores/slices/queue-slice.ts");
+    const { default: i18n } = await server.ssrLoadModule("i18next");
+    const raw = "Skill \"review\" changed after this turn started. Send it again once the turn ends.";
+    globalThis.window = { piDesktop: { invoke: async (channel) => {
+      assert.equal(channel, IPC.invoke.agentSteer);
+      return { ok: false, error: { code: "SKILL_SOURCE_CHANGED", message: raw } };
+    } } };
+    const toasts = [];
+    const retracted = [];
+    const state = {
+      activeSessionId: "session-a",
+      sessions: [{ id: "session-a", title: "Task", source: "desktop" }],
+      agentStatuses: { "session-a": { currentTurnId: "turn-1" } },
+      runningSessions: { "session-a": true },
+      pendingPlans: {},
+      showToast: (message, options) => toasts.push([message, options?.variant]),
+    };
+    const slice = createQueueSlice({
+      get: () => state,
+      set() {},
+      runtime: {
+        insertOptimisticUserMessage() {},
+        retractOptimisticUserMessage: (_, message) => retracted.push(message.id),
+      },
+      promptAttachmentsFromDraft: () => [],
+      withoutRecordKey: (record) => record,
+      viewingSessionIdForPrompt: () => "session-a",
+      messageErrorFromUnknown: (error) => ({ code: error.code, message: error.message }),
+      assistantErrorMessage: () => ({ role: "assistant", content: "failed" }),
+      materializeDraftSession: async () => null,
+    });
+    assert.equal(await slice.steerPrompt("/skill:review inspect"), false);
+    assert.equal(retracted.length, 1, "the optimistic steering message is withdrawn");
+    assert.deepEqual(toasts, [[i18n.t("chat.steeringSkillChanged"), "error"]]);
   } finally {
     globalThis.window = previousWindow;
     await server.close();

@@ -117,7 +117,7 @@ test("a dead host transport degrades quietly instead of warning", () => {
   // genuinely cannot be read.
   for (const fn of [
     "refreshUserMcp",
-    "activeUserSkills",
+    // User skills have behavioral transport coverage in remote-workspace-skills.test.mjs.
     "activeUserSubagentDocuments",
     "disabledBuiltinSubagents",
   ]) {
