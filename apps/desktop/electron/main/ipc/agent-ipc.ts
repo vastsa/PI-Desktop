@@ -26,6 +26,7 @@ import type { PersistenceOutbox } from "../persistence-outbox";
 import { commandMentions, composerProject, expandSteeringSkills, turnSkillCatalog, type ComposerCommandService, type TurnSkillSources } from "./composer-ipc";
 import type { IpcRegistrar } from "./types";
 import { isAutomationRequest } from "../runtime/user-message-provenance";
+import { bindScheduledRun, soleLegacyRunIdForSession, type ScheduledRunsBySession } from "../runtime/scheduled-runner";
 import type { PluginSessionUserMessagePersisted } from "@pi-desktop/plugin-sdk";
 
 export type AgentIpcDependencies = {
@@ -42,7 +43,7 @@ export type AgentIpcDependencies = {
   completionNoticeTurns: Set<string>;
   recordTurnStart: (sessionId: string, turnId: string) => void;
   observePersistedUserMessage?: (input: PluginSessionUserMessagePersisted) => void;
-  scheduledRunsBySession?: ReadonlyMap<string, string>;
+  scheduledRunsBySession?: ScheduledRunsBySession;
   /** Whether the named turn can still start or steer host work. */
   isTurnDispatchable: (sessionId: string, turnId: string | null | undefined) => boolean;
   activeTurnUsages: Map<string, MessageUsage>;
@@ -525,6 +526,20 @@ export function registerAgentIpc({
       throw new Error("session.beginTurn returned no turn");
     }
     activeTurns.set(req.sessionId, durableTurnId);
+    // A scheduled runner claims its run before sending this prompt. Bind that
+    // claim to the host-created turn now, so a turn ending before the prompt
+    // reply settles the right run even when several claims are pending on one
+    // target session. Only a main-trusted id may name a runner claim; the
+    // legacy `scheduled.run` path instead binds its sole legacy claim, which
+    // the renderer cannot forge. Unknown ids are ignored (only an existing
+    // claim moves), so renderer-supplied ids cannot register a run.
+    if (scheduledRunsBySession) {
+      const trustedRunId = isAutomationRequest(req) && typeof req.scheduledRunId === "string"
+        ? req.scheduledRunId
+        : "";
+      const runId = trustedRunId || soleLegacyRunIdForSession(scheduledRunsBySession, req.sessionId);
+      if (runId) bindScheduledRun(scheduledRunsBySession, req.sessionId, runId, durableTurnId);
+    }
     activeTurnUsages.delete(req.sessionId);
     let sessionMessage: TurnClaim["sessionMessage"];
     try {

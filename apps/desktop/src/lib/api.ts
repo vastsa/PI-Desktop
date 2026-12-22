@@ -1316,13 +1316,19 @@ export const api = {
     workspacePath?: string;
     permissionMode?: ScheduledTask["permissionMode"];
     thinkingLevel?: ScheduledTask["thinkingLevel"] | null;
+    sessionMode?: ScheduledTask["sessionMode"];
+    targetSessionId?: string | null;
     providerId?: string | null;
     modelId?: string | null;
   }) => invoke<{ task: ScheduledTask }>(IPC.invoke.scheduledCreate, input),
   updateScheduled: (
-    input: Omit<Partial<ScheduledTask>, "providerId" | "modelId" | "thinkingLevel"> & {
+    input: Omit<
+      Partial<ScheduledTask>,
+      "providerId" | "modelId" | "thinkingLevel" | "targetSessionId"
+    > & {
       id: string;
       thinkingLevel?: ScheduledTask["thinkingLevel"] | null;
+      targetSessionId?: string | null;
       providerId?: string | null;
       modelId?: string | null;
     },

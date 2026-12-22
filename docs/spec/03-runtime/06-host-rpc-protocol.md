@@ -738,6 +738,22 @@ and submission reject `kind: "goal"` with `PLAN_GOAL_ACTIVATION_DISABLED`.
   a separate portable representation.
 - `scheduled.run` / `scheduled.finishRun` / `scheduled.listRuns`
 
+`config_json.sessionMode` is `perRun` or `reuse`; only `reuse` uses the
+optional `targetSessionId` accepted by `scheduled.create` / `scheduled.update`
+and projected by `scheduled.list` onto `ScheduledTask`. Passing `null` clears
+the pin; `perRun` ignores it. Create/update validate the target against the
+task's workspace, and a workspace-scoped caller (`allow_workspace_override ==
+false`, e.g. mobile/LAN/tools) cannot pin a session outside its own workspace.
+`scheduled.run` revalidates at dispatch: a deleted, cross-project or
+mode-incompatible target falls back to Auto in the task's workspace. Clearing
+the pin likewise resumes Auto reuse of the newest scheduler-owned run
+(`COALESCE(owns_session, 1) = 1`) instead of continuing to write into the
+previously targeted chat. A run admitted into an existing conversation writes
+`task_runs.owns_session = 0`, so that user chat stays visible in the sidebar
+and session search; legacy NULL rows are read as `1` (scheduler-owned). The
+field stays in `config_json`; the additive contract needs no protocol version
+bump. See `04-data-storage.md` §4.11 for the storage rules.
+
 The wire `ScheduledTask.mode` is a normalized projection of the durable
 `config_json.mode`; create, update, and import map legacy `chat` to `plan` and
 default missing values to `agent`. `scheduled.run` reads the selected task's

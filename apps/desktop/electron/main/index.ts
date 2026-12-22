@@ -643,8 +643,8 @@ const pendingExecutionFinishes = new Map<
   { status: PlanExecutionFinishStatus; errorCode?: string }
 >();
 const inFlightExecutionFinishes = new Set<string>();
-/** sessionId → scheduled task_run id awaiting completion. */
-const scheduledRunsBySession = new Map<string, string>();
+/** sessionId → turnId → scheduled task_run id awaiting completion. */
+const scheduledRunsBySession = new Map<string, Map<string, string>>();
 /** Preserve tool metadata until the result is persisted at tool_end. Subagent
  * calls also carry their attribution, which is what lets a permission request
  * name the delegate that asked (ADR 0062). */
