@@ -27,7 +27,7 @@ afterEach(async () => {
 async function fixture(options: {
   source?: string; tool?: boolean | "new_context"; failStorage?: boolean; retry?: boolean; onSystemWrite?: () => void;
   failCheckpoint?: boolean; revoke?: boolean; onFirstRequest?: () => void;
-  history?: UiMessage[];
+  history?: UiMessage[]; encryptedReasoning?: string;
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "pi-strategy-"));
   const entry = join(root, "strategy.ts");
@@ -44,6 +44,24 @@ async function fixture(options: {
     if (options.retry && requests.length === 1) {
       response.writeHead(503, { "content-type": "application/json", "retry-after": "0" });
       response.end(JSON.stringify({ error: { message: "temporarily unavailable" } }));
+      return;
+    }
+    if (options.encryptedReasoning) {
+      const reasoning = { id: `rs-${requests.length}`, type: "reasoning", summary: [], encrypted_content: options.encryptedReasoning };
+      const reply = { id: `m-${requests.length}`, type: "message", role: "assistant", status: "completed",
+        content: [{ type: "output_text", text: "Reply.", annotations: [] }] };
+      const frames = [
+        { type: "response.created", response: { id: "fixture" } },
+        { type: "response.output_item.added", output_index: 0, item: { id: reasoning.id, type: "reasoning", summary: [] } },
+        { type: "response.output_item.done", output_index: 0, item: reasoning },
+        { type: "response.output_item.added", output_index: 1, item: { ...reply, content: [], status: "in_progress" } },
+        { type: "response.output_text.delta", output_index: 1, content_index: 0, delta: "Reply." },
+        { type: "response.output_item.done", output_index: 1, item: reply },
+        { type: "response.completed", response: { id: "fixture", status: "completed", output: [reasoning, reply],
+          usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 } } },
+      ];
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(frames.map((frame) => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join(""));
       return;
     }
     const tool = options.tool && requests.length === 1;
@@ -579,4 +597,29 @@ it("counts repeated references, rejects cycles and cannot split a tool transacti
   expect(() => applyContextPlan(incomplete, { operations: [
     { kind: "summarize", ids: [incomplete[1]!.view.id], text: "missing result" },
   ] }, true)).toThrow();
+});
+
+it.each([
+  ["keeps", "({ ...payload })", 2],
+  ["shrinks", "({ ...payload, input: payload.input.slice(-1) })", 2],
+  ["grows", '({ ...payload, padding: "x".repeat(payload.input.length > 3 ? 2_000_000 : 0) })', 1],
+])("charges a returned payload only for what the extension adds: %s", async (label, replacement, dispatched) => {
+  // Replayed ciphertext exceeds the limit when counted as text, but the
+  // provider reports a small request: the unchanged payload must be sent.
+  const encryptedReasoning = "A".repeat(1_200_000);
+  const run = await fixture({
+    encryptedReasoning, history: [],
+    source: `pi.on("before_provider_request", ({ payload }) => (${replacement}));`,
+  });
+  Object.assign(run.base, { thinkingLevel: "high" });
+  Object.assign(run.base.provider, {
+    apiStyle: "responses", supportsReasoning: true, supportedThinkingLevels: ["off", "high"],
+  });
+  const runtime = await run.start();
+  for (const text of ["First", "Second"]) {
+    await runtime.prompt(text).catch((error: unknown) => expect(error).toBeInstanceOf(Error));
+  }
+  expect(run.requests).toHaveLength(dispatched);
+  if (label === "keeps") expect(run.requests[1]!.includes(encryptedReasoning)).toBe(true);
+  expect(JSON.stringify(run.events).includes("context-validation")).toBe(label === "grows");
 });

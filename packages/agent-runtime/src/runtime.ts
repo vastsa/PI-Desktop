@@ -2171,6 +2171,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const sessionAffinity = { provider, api: m.api, baseUrl: m.baseUrl, sessionId: this.sessionId };
         let extensionReplacedPayload = false;
         let payloadFailure: LocalRequestError | undefined;
+        const calibratedTokens = this.contextCalibration.correct(this.inFlightContextEstimate);
+        let dispatchedTokens = calibratedTokens;
         // Only main turns ask for the priority tier: subagents, compaction and
         // one-shot requests build their own options and keep the default.
         const hookedOptions = withFastModeOptions(
@@ -2178,7 +2180,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             this.withExtensionProviderHooks(baseOptions, m, provider, (failure) => {
               extensionReplacedPayload = true;
               payloadFailure = failure;
-            }),
+            }, () => dispatchedTokens),
             sessionAffinity,
           ),
           m.api,
@@ -2201,7 +2203,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const instructionOwners = this.sessionInstructions.owners;
         const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext,
           pluginContextCanChange = readPluginContext !== undefined, lease?: string) => {
-          if (estimateOutputCapInputTokens(input, m) >= contextBudgetLimitsFor(m).hardLimit) {
+          const inputTokens = estimateOutputCapInputTokens(input, m);
+          dispatchedTokens = Math.max(calibratedTokens, inputTokens);
+          if (inputTokens >= contextBudgetLimitsFor(m).hardLimit) {
             this.rejectModelPreparation(
               binding,
               new LocalRequestError("context-validation", { cause: new RangeError("Request exceeds the model context budget") }),
@@ -9236,6 +9240,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     model: Model<any>,
     provider: RuntimeProviderConfig,
     notePayloadReplacement: (failure?: LocalRequestError) => void,
+    requestTokens: () => number,
   ): SimpleStreamOptions {
     const runner = this.extensionRunner;
     if (!runner) return options;
@@ -9252,7 +9257,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const replaced = await runner.emitBeforeProviderRequest(current, { contextRequestId });
         if (replaced == null) return base;
         try {
-          const replacement = validateReplacement(replaced, contextBudgetLimitsFor(model).hardLimit);
+          const replacement = validateReplacement(replaced, contextBudgetLimitsFor(model).hardLimit,
+            { payload: current, tokens: requestTokens() });
           notePayloadReplacement();
           return replacement;
         } catch (cause) {

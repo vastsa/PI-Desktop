@@ -470,6 +470,11 @@ Cancelled dispatches return no result; late completions cannot change it.
 `before_provider_request` chains the same way: each handler receives its own
 copy of the payload last returned by an earlier handler, so several extensions
 can each add to the provider request. Unreturned input mutations are dropped.
+A returned payload is checked against the context limit as the estimate of the
+request being sent plus the serialized growth over the payload the handlers
+received. Returning it unchanged or smaller is never rejected for size, even
+when it replays encrypted reasoning or image bytes; excessive growth still
+fails locally with `context-validation` before dispatch.
 The user-run payload also carries `messageType: "user"` and `prompt`, matching
 the Pi 1.3 discriminator. This is additive to the legacy shim surface; it does
 not enable `sendMessage` or custom-message runs. Native Pi sessions continue

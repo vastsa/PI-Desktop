@@ -104,10 +104,24 @@ export function estimateText(text: string): number {
   return estimateOutputCapInputTokens({ messages: [{ role: "user", content: text }] });
 }
 
-export function validateReplacement(payload: unknown, hardLimit: number): unknown {
+/**
+ * Serialized JSON overstates a request: encrypted reasoning and image bytes are
+ * not billed as text. With `sent`, charge the already accepted request at its
+ * own estimate and add only the JSON the extension grew it by.
+ */
+export function validateReplacement(
+  payload: unknown,
+  hardLimit: number,
+  sent?: { payload: unknown; tokens: number },
+): unknown {
   try {
     const serialized = JSON.stringify(payload);
-    if (!serialized || estimateText(serialized) >= hardLimit) invalid();
+    if (!serialized) invalid();
+    const tokens = estimateText(serialized);
+    if (sent) {
+      const growth = tokens - estimateText(JSON.stringify(sent.payload));
+      if (growth > 0 && sent.tokens + growth >= hardLimit) invalid();
+    } else if (tokens >= hardLimit) invalid();
     const snapshot: unknown = JSON.parse(serialized);
     if (!isRecord(snapshot)) invalid();
     return snapshot;
