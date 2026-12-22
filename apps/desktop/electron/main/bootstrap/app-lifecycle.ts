@@ -366,6 +366,24 @@ export function createApplicationLifecycle({
     );
   }
 
+  /**
+   * Bring the main window to the foreground for a trusted user action:
+   * recreate it when hidden, wait for its renderer, then restore, show and
+   * focus it. Mirrors tray session activation so explicit plugin navigation
+   * enters the target session through the same ready renderer.
+   */
+  async function revealMainWindowForUserAction(): Promise<boolean> {
+    await ensureWindow();
+    const window = state.mainWindow;
+    if (!window || window.isDestroyed()) return false;
+    if (!(await waitForMenuRenderer(window))) return false;
+    if (window !== state.mainWindow || window.isDestroyed()) return false;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    return true;
+  }
+
   function createWindowForLifecycle(): Promise<void> {
     return createWindow({
       state, installRendererMonitor: recovery.install,
@@ -845,6 +863,7 @@ export function createApplicationLifecycle({
     applyDevelopmentBranding,
     hasVisibleWindow,
     restoreMainWindow,
+    revealMainWindowForUserAction,
     toggleMainWindow,
     updateTrayMenu,
     createTray,

@@ -125,7 +125,20 @@ let pluginModule = null;
 const pending = new Map();
 const invocations = new Map();
 const invocationContext = new AsyncLocalStorage();
+const userGestureContext = new AsyncLocalStorage();
 let nextCallId = 1;
+
+function runWithUserGesture(token, callback) {
+  if (!token) return callback();
+  const gesture = { token };
+  try {
+    return userGestureContext.run(gesture, callback);
+  } finally {
+    // Async descendants can inherit the context, not the gesture. Revoke it
+    // when the handler returns, without waiting for its returned promise.
+    gesture.token = undefined;
+  }
+}
 
 /** Proxy a host API call to the broker and await its verdict. */
 function call(api, args = []) {
@@ -133,12 +146,20 @@ function call(api, args = []) {
   if (invocation && (invocation.controller.signal.aborted || invocations.get(invocation.id) !== invocation)) {
     return Promise.reject(invocation.controller.signal.reason ?? toolAbortedError("Plugin tool invocation finished"));
   }
+  const gestureToken = !invocation && api === "desktop.invoke" ? userGestureContext.getStore()?.token : undefined;
   const id = `c${nextCallId++}`;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject, invocationId: invocation?.id });
     try {
       send(
-        { t: "call", id, api, args, ...(invocation ? { invocationId: invocation.id } : {}) },
+        {
+          t: "call",
+          id,
+          api,
+          args,
+          ...(invocation ? { invocationId: invocation.id } : {}),
+          ...(typeof gestureToken === "string" && gestureToken ? { userGestureToken: gestureToken } : {}),
+        },
         // An async delivery failure means the channel to the broker is gone:
         // fail the pending call and take the same terminal break as every
         // other transport error. A null argument is a successful flush, not
@@ -656,7 +677,7 @@ const MAX_UNSETTLED_CARD_HOOKS = 64;
 const MAX_CONCURRENT_EXPERT_CALLS = 16;
 let pendingExpertCalls = 0;
 
-async function handleParentCall(method, payload, invocationId, callId) {
+async function handleParentCall(method, payload, invocationId, callId, gestureToken) {
   switch (method) {
     case "contextCards.items":
     case "contextCards.action": {
@@ -732,7 +753,7 @@ async function handleParentCall(method, payload, invocationId, callId) {
         error.code = "UNSUPPORTED";
         throw error;
       }
-      return invoke(String(payload?.channel ?? ""), payload?.payload ?? {});
+      return runWithUserGesture(gestureToken, () => invoke(String(payload?.channel ?? ""), payload?.payload ?? {}));
     }
     case "provider.oauth": {
       const handle = pluginModule?.onProviderOAuth;
@@ -830,7 +851,7 @@ async function handleParentCall(method, payload, invocationId, callId) {
         error.code = "PLUGIN_CALL_NO_HANDLER";
         throw error;
       }
-      const answer = await handler(String(payload?.method ?? ""), payload?.args ?? {});
+      const answer = await runWithUserGesture(gestureToken, () => handler(String(payload?.method ?? ""), payload?.args ?? {}));
       // The relay answers JSON only. A cycle, a BigInt or a bare function is
       // the plugin's bug and is reported as one, instead of surfacing as a
       // structured-clone failure without a code.
@@ -1027,7 +1048,13 @@ onHostMessage((message) => {
     return;
   }
   if (message.t === "call") {
-    void invocationContext.run(undefined, () => handleParentCall(message.method, message.payload, message.invocationId, message.id))
+    const gestureToken =
+      typeof message.userGestureToken === "string" && message.userGestureToken
+        ? message.userGestureToken
+        : undefined;
+    void invocationContext.run(undefined, () =>
+      handleParentCall(message.method, message.payload, message.invocationId, message.id, gestureToken),
+    )
       .then((value) => {
         trySend({ t: "res", id: message.id, ok: true, value: value ?? null });
       })
