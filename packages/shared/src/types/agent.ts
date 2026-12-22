@@ -56,6 +56,13 @@ export type AgentPromptRequest = {
    * the Host cannot record refuses the prompt.
    */
   permissionMode?: RacpPermissionMode;
+  /**
+   * Main-process scheduled dispatch only: binds the run claimed by the
+   * scheduled runner to the durable turn as soon as `session.beginTurn`
+   * admits it. Electron ignores it unless that runner already claimed the
+   * id in this process, so a renderer or plugin cannot register run ids.
+   */
+  scheduledRunId?: string;
 };
 
 export type AgentPromptAttachment = {

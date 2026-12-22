@@ -7,8 +7,9 @@ export type ScheduledLaunch = { sessionId: string; prompt: string; runId: string
  * session would let the second dispatch overwrite the first and strand it as
  * `running` forever. The empty-string key holds a run whose prompt result did
  * not report a turn id yet; NUL-prefixed `pending:<runId>` keys hold runs whose
- * prompt has not reported back, so concurrent claims cannot overwrite each
- * other.
+ * prompt has not been admitted, so concurrent claims cannot overwrite each
+ * other. Admission moves a claim onto its durable turn id before the turn can
+ * finish, so turn finalization never has to guess between claims.
  */
 export type ScheduledRunsBySession = Map<string, Map<string, string>>;
 
@@ -26,7 +27,8 @@ function isPendingTurnKey(key: string): boolean {
 /**
  * Claim a run before its prompt is sent. The agent IPC uses the session entry
  * to exclude scheduled prompts from user-message plugin observation and cache
- * warming, and finishTurn can settle a turn that ends before the prompt reply.
+ * warming, and admission can bind the claim to the durable turn before any
+ * turn finalization can observe it.
  */
 export function claimScheduledRun(
   runs: ScheduledRunsBySession,
@@ -41,7 +43,7 @@ export function claimScheduledRun(
   byTurn.set(pendingTurnKey(runId), runId);
 }
 
-/** Move a claim onto the turn the prompt created, once that turn id is known. */
+/** Move a claim onto the turn it created; a no-op if it already settled. */
 export function bindScheduledRun(
   runs: ScheduledRunsBySession,
   sessionId: string,
@@ -78,16 +80,10 @@ export function peekScheduledRun(
   turnId: string,
 ): string | undefined {
   const byTurn = runs.get(sessionId);
-  if (!byTurn) return undefined;
-  const bound = byTurn.get(turnId);
-  if (bound) return bound;
-  // A turn can end before its prompt reply reaches the runner. Only one turn
-  // is active per session (host-core refuses the rest with AGENT_BUSY), so the
-  // oldest unbound claim is the one that owns this turn.
-  for (const [key, value] of byTurn) {
-    if (isPendingTurnKey(key)) return value;
-  }
-  return undefined;
+  // The exact key is authoritative: admission binds the claim to the durable
+  // turn before that turn can finish. The empty key is the legacy claim made
+  // by the `scheduled.run` IPC before its renderer prompt was sent.
+  return byTurn?.get(turnId) ?? byTurn?.get("");
 }
 
 export function releaseScheduledRun(
@@ -133,7 +129,7 @@ export async function executeScheduledTask(options: {
   id: string;
   automatic: boolean;
   runs: ScheduledRunsBySession;
-  prompt: (sessionId: string, content: string, permissionMode: string | undefined) => Promise<unknown>;
+  prompt: (sessionId: string, content: string, permissionMode: string | undefined, runId: string) => Promise<unknown>;
   /** Delay between AGENT_BUSY retries; injectable for tests. */
   busyDelayMs?: number;
   maxBusyAttempts?: number;
@@ -148,13 +144,12 @@ export async function executeScheduledTask(options: {
     if (!isCurrent()) throw new Error("scheduled runtime stopped");
     let attempts = 0;
     for (;;) {
-      // Claim before the prompt is admitted, then bind the claim to the turn
-      // the prompt created. Registering only after the reply left a window in
-      // which agentPrompt treated the turn as a normal user message and a
-      // fast finishTurn could not find its run.
+      // Claim before the prompt is admitted. agentPrompt binds the claim to
+      // the durable turn it opens; the bind below is the fallback for a reply
+      // that did not go through that admission path.
       claimScheduledRun(runs, launch.sessionId, launch.runId);
       try {
-        const result = await prompt(launch.sessionId, launch.prompt, launch.task?.permissionMode);
+        const result = await prompt(launch.sessionId, launch.prompt, launch.task?.permissionMode, launch.runId);
         bindScheduledRun(runs, launch.sessionId, launch.runId, promptTurnId(result));
         return launch;
       } catch (error) {
