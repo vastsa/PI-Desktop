@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.0-pi.2
+
+- Keep the File Manager workspace identity in sync with the host after a project primary-folder promotion, while retaining selected-root and stale-workspace checks (#3091).
+
 ## 0.16.0-pi.1
 
 - Re-vendor upstream commit `14bdb838647c3b5821b4d3d85e376579d4f117b4` (upstream 0.16.0): Session artifacts workbench with tree/list layouts and expand/collapse all, session directory routing, tab menus and moves, large-list windowing, Git branch graph, and stale-workspace refresh fixes.

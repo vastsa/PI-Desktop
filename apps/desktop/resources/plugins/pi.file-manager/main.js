@@ -260,12 +260,15 @@ async function currentRoot() {
 }
 
 /**
- * 组形状：path / name 是组的**主根**（与 pi.workspace.get 完全一致），projectId
- * 与 roots 原样透传给视图（宿主没给就一个都不带）。视图只从这里认「这是哪个组、
- * 一共有哪些 folder」，当前看的是哪个由 prefs.projectRoots 推导。
+ * Keep the host workspace identity separate from the selected project root.
+ * Promoting a sibling folder changes roots' primary flag, but an open session
+ * can still belong to its original workspace. The view echoes path in its
+ * workspace guard; the selected root is resolved independently from roots.
  */
 async function projectGroup(workspace) {
-  const project = workspace?.path ? rootPayload(workspace, primaryRootOf(rootsOf(workspace))) : null;
+  const project = workspace?.path
+    ? rootPayload(workspace, { path: workspace.path, name: workspace.name ?? path.basename(workspace.path) })
+    : null;
   if (isRemoteWorkspace(workspace) || !pi.session?.getActiveDirectory) return project;
   let directory;
   try {
@@ -4005,9 +4008,8 @@ async function persistPrefs(payload) {
 }
 
 async function handleHello(workspace) {
-  // 组形状（主根）+ 偏好。这里**不是**当前基点：视图按 workspace.get 的同一形状
-  // 认这个字段，基点由 prefs.projectRoots 推导（两条投递路径形状一致，
-  // 「r:<主根路径>」这个记忆键才是稳的）。
+  // The workspace identity matches workspace.get(), not the browsed folder.
+  // The view derives its selected folder separately from prefs.projectRoots.
   const root = await projectGroup(workspace);
   return {
     ok: true,

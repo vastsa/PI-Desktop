@@ -452,6 +452,10 @@ and explicit stop are exercised after the initial return.
 The vendored File Manager journeys exercise the production view:
 `file-manager-directory-location-user-path.e2e.mjs` opens primary and sibling
 project directories, unchanged file targets, and rejected external directories;
+`file-manager-project-roots.test.mjs` exercises the production plugin receiver
+when the project primary changes but the open session retains its original
+workspace, including a successful folder switch and refusal of stale workspace
+and unselected roots;
 `file-manager-theme-user-path.e2e.mjs` checks editor controls in both themes.
 `file-manager-position-location-user-path.e2e.mjs` consumes Desktop's versioned
 open locations in the shipped plugin and verifies visible source coordinates,

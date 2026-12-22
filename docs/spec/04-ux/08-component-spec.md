@@ -5337,6 +5337,15 @@ While a checkpoint estimate supplies context occupancy, use its recorded provide
 
 Activating a completed session fork clears the previous selectingSessionId together with its visible pane switch. A superseded fork only lists its durable child and does not clear a newer pending selection. This prevents stale switching UI from hiding the activated branch.
 
+### File Manager root selection after primary promotion (#3091)
+
+When a project promotes a registered sibling to primary, the already-open
+session can keep its original workspace. The File Manager's view uses that
+host workspace path for stale-workspace validation. The primary flag and
+remembered folder determine the browsed root independently. Switching
+folders does not change the session workspace, grant access outside the
+registered roots, or bypass the existing selected-root guard.
+
 ### File Manager mutation validation (#2184)
 
 The bundled File Manager validates each create/rename name before filesystem writes. Valid names return canonical entry metadata after create, rename or move. Empty names, dot segments, separators, control characters, Windows-reserved names and trailing dots fail with INVALID_NAME. Existing destinations fail with EXISTS; containment and protected-path gates remain enforced.

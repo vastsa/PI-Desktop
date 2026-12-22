@@ -84,7 +84,7 @@ function readState(window) {
 
 // One Electron window per scenario; the location rides the entry URL query,
 // the same transport a first click uses.
-async function open(fixtures, location) {
+async function open(fixtures, location, promoted = false) {
   const window = new BrowserWindow({
     show: false,
     width: 1000,
@@ -98,6 +98,7 @@ async function open(fixtures, location) {
       additionalArguments: [
         "--fixture-ws=" + fixtures.workspace,
         "--fixture-scratch=" + fixtures.scratch,
+        ...(promoted ? ["--fixture-promoted"] : []),
       ],
     },
   });
@@ -146,6 +147,14 @@ app.whenReady().then(async () => {
       "document.querySelector('[role=\"alert\"]') !== null");
     report.scratch = scratch;
     scratchWindow.destroy();
+
+    // 5. The group has promoted its sibling, but the open session still
+    // belongs to the old root. The view must send the actual host workspace
+    // identity while selecting another registered folder.
+    const promotedWindow = await open(fixtures, path.join(fixtures.workspace, "examples"), true);
+    report.promoted = await waitForState(promotedWindow,
+      "document.querySelector('.tree-row[data-path=\"examples/child.txt\"]') !== null");
+    promotedWindow.destroy();
 
     console.log("FILE_MANAGER_DIRECTORY_PROBE " + JSON.stringify({ ok: true, report }));
     app.exit(0);
@@ -248,14 +257,15 @@ const preloadError = (() => {
     const workspaceDir = process.argv.find((value) => value.startsWith("--fixture-ws="))?.slice("--fixture-ws=".length);
     const dataDir = path.join(workspaceDir, ".plugin-data");
 
+    const promoted = process.argv.includes("--fixture-promoted");
     const workspace = {
       path: workspaceDir,
       name: "project",
       projectId: "fixture-project",
       roots: [
-        { path: workspaceDir, name: "project", primary: true },
-        { path: path.join(workspaceDir, "sibling"), name: "sibling", primary: false },
-      ],
+        { path: workspaceDir, name: "project", primary: !promoted },
+        { path: path.join(workspaceDir, "sibling"), name: "sibling", primary: promoted },
+      ].sort((left, right) => Number(right.primary) - Number(left.primary)),
     };
 
     const plugin = require(path.join(workspaceDir, "..", "staged", "pi.file-manager", "main.js"));
@@ -286,7 +296,7 @@ const preloadError = (() => {
               if (!channel.startsWith("fm.")) {
                 throw new Error("Unexpected fixture channel: " + channel);
               }
-              result = await plugin.onPanelInvoke(channel, { ...payload, workspacePath: workspaceDir });
+              result = await plugin.onPanelInvoke(channel, promoted ? payload : { ...payload, workspacePath: workspaceDir });
           }
           log.push({ channel, ok: true, result: JSON.stringify(result).slice(0, 200) });
           return result;
@@ -351,6 +361,7 @@ contextBridge.exposeInMainWorld("__preloadError", () => preloadError);
       assertFileState(result.report.file);
       assertSiblingState(result.report.sibling);
       assertScratchState(result.report.scratch);
+      assertDirectoryState(result.report.promoted);
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
