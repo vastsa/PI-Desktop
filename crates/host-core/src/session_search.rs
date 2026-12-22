@@ -110,7 +110,7 @@ pub fn search(db: &Database, query: &str, offset: i64, limit: i64) -> Result<Sea
                 EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id AND COALESCE(r.owns_session, 1) = 1) AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id AND COALESCE(r.owns_session, 1) = 0) AS scheduled_run,
                 s.fast_mode, s.epoch, s.base_mode, s.expert_plugin_id, s.expert_id,
                 s.expert_bound_version, s.task_kind, s.task_phase, s.plan_file_path,
-                pa.request_id AS pending_plan_id
+                pa.request_id AS pending_plan_id, s.fast_mode_tier
          FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
          LEFT JOIN plan_approvals pa ON pa.session_id = s.id AND pa.status = 'pending'
          LEFT JOIN matched ON matched.session_id = s.id

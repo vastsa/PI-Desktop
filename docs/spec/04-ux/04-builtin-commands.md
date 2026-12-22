@@ -2,7 +2,7 @@
 
 ## 1. Goal
 
-Define the five first-party command palette entries available without plugins.
+Define the six first-party command palette entries available without plugins.
 The same entries are available in the composer `/` menu.
 
 Shortcuts: **Cmd/Ctrl + Shift + P** (`openCommandPalette`, D014) and **Cmd/Ctrl + K** (`openSearch`, global search Commands section)
@@ -15,7 +15,7 @@ builtin.<domain>.<action>
 
 ## 3. Core builtin catalog
 
-The builtin registry intentionally contains exactly these five commands. Base
+The builtin registry intentionally contains exactly these six commands. Base
 Modes (`Agent` / `PTC`) are switched strictly via the composer toolbar picker,
 never via slash commands. Plan and Goal are Host Task commands (`/plan`,
 `/goal`), not modes. Plugin commands extend the searchable command list
@@ -29,10 +29,11 @@ and diagnostics are not builtin command contracts.
 | `builtin.session.new` | New session | new, chat, task, session | Session | low | open an unsent New Task draft in the current workspace scope and focus the composer |
 | `builtin.agent.compact` | Compact conversation context | compact, context, tokens, summarize | Session | low | create a model-context checkpoint for the idle active session |
 | `builtin.session.fast` | Toggle Fast inference | fast, speed, priority, service tier | Session | medium | toggle the session's OpenAI priority service tier (ADR 0334) |
+| `builtin.session.ultrafast` | Toggle Ultrafast inference | ultrafast, fast, speed, service tier | Session | medium | toggle the session's OpenAI `ultrafast` service tier on the same switch (#2507) |
 
 ## 4. Visibility and execution rules
 
-- The five IDs are the complete first-party registry. Removed IDs (including
+- The six IDs are the complete first-party registry. Removed IDs (including
   former Base Mode slash commands) are not palette results and are not renderer
   dispatch cases; plugin commands remain independently discoverable.
 - `Plan` (`/plan`) and `Goal` (`/goal`) are Host Task triggers, not Base Modes.
@@ -56,6 +57,14 @@ and diagnostics are not builtin command contracts.
   stored. A stored switch on an unconfigured model has no effect at launch.
   Remote sessions refuse it. The risk is medium because the priority tier spends
   plan limits faster or bills more per token.
+- `Toggle Ultrafast inference` (`/ultrafast`, #2507) uses the same switch, the
+  same model opt-in, and the same refusals as `Toggle Fast inference`; it also
+  stores `fastModeTier: "ultrafast"`, so requests send
+  `service_tier: "ultrafast"` instead of `"priority"`. The command naming the
+  tier that is already on turns the switch off and resets the tier to `fast`;
+  the other command keeps it on and changes the tier. A change the session
+  refuses shows no confirmation. The Composer model chip shows a bolt for Fast and, for
+  Ultrafast, a filled bolt with an outline trail.
 - `SubmitPlan` is a model tool, not a palette command. Base Mode (`Agent` / `PTC`)
   switching happens exclusively via the composer toolbar picker, never via `/`
   or palette commands.
@@ -75,7 +84,7 @@ type CommandExecutionResult =
 
 ## 6. Acceptance
 
-1. The builtin registry contains exactly five unique, prefixed IDs.
+1. The builtin registry contains exactly six unique, prefixed IDs.
 2. Palette search matches each title and keyword set.
 3. `/plan` and `/goal` activate Host Tasks (respecting the single-task slot
    mutual exclusion); Base Modes (`Agent` / `PTC`) have no slash commands.
@@ -97,13 +106,15 @@ in the same registry that feeds palette search
 | `/new` | `builtin.session.new` | Commands |
 | `/compact` | `builtin.agent.compact` | Commands |
 | `/fast` | `builtin.session.fast` | Commands |
+| `/ultrafast` | `builtin.session.ultrafast` | Commands |
 
 Aliases share one namespace with template and plugin command names; builtin
 aliases win collisions, then project templates, then user templates, then
 plugin commands. In the `/` menu, **Tasks** (`/plan`, `/goal`) appear first and
 are also available inline at any cursor position; **Commands** (`/new`,
-`/compact`, `/fast`) follow at the start of the input. Sending `/new`,
-`/compact`, or `/fast` alone executes locally without creating an empty prompt.
+`/compact`, `/fast`, `/ultrafast`) follow at the start of the input. Sending `/new`,
+`/compact`, `/fast`, or `/ultrafast` alone executes locally without creating an
+empty prompt.
 `/plan <prompt>` and `/goal <prompt>` submit `<prompt>` with that Host Task
 active. Former builtin aliases (including Base Mode aliases) are no longer
 resolved and are handled as ordinary unknown slash text unless supplied by

@@ -114,6 +114,27 @@ describe("fast mode on a reused runtime", () => {
     expect(bodies[2].service_tier).toBeUndefined();
   });
 
+  it("switches between the fast and ultrafast tiers in place", async () => {
+    const bodies: CapturedRequest[] = [];
+    const fetch = capturingFetch(bodies);
+    const runtime = createRuntime(true);
+
+    await requestOnce(runtime, fetch);
+    expect(bodies[0].service_tier).toBe("priority");
+
+    runtime.setFastMode(true, "ultrafast");
+    await requestOnce(runtime, fetch);
+    expect(bodies[1].service_tier).toBe("ultrafast");
+
+    runtime.setFastMode(false, "ultrafast");
+    await requestOnce(runtime, fetch);
+    expect(bodies[2].service_tier).toBeUndefined();
+
+    runtime.setFastMode(true);
+    await requestOnce(runtime, fetch);
+    expect(bodies[3].service_tier).toBe("priority");
+  });
+
   it("keeps the runtime reusable across the switch so the sidecar applies it in place", () => {
     const runtime = createRuntime(false);
     const match = {
@@ -218,6 +239,36 @@ describe("fast mode across a trusted extension model switch", () => {
       runtime.setFastMode(true);
       await requestExtension(runtime);
       expect(seen).toEqual([undefined, "priority"]);
+    } finally {
+      internals.extensionRunner = undefined;
+      await runtime.dispose();
+    }
+  });
+
+  it("keeps the session tier when a model picked after an extension model turns the switch back on", async () => {
+    const runtime = createRuntime(true);
+    runtime.setFastMode(true, "ultrafast");
+    const internals = runtime as unknown as {
+      extensionRunner?: unknown;
+      setExtensionModel(model: unknown): Promise<boolean>;
+      fastMode: boolean;
+      provider: typeof relayProvider;
+      model: Model<Api>;
+      models: unknown;
+    };
+    const launch = { provider: internals.provider, model: internals.model, models: internals.models };
+    internals.extensionRunner = {
+      hasHandlers: () => false,
+      findAgentModel: () => extensionAgent([]),
+    };
+    const bodies: CapturedRequest[] = [];
+    try {
+      expect(await internals.setExtensionModel(extensionModel)).toBe(true);
+      expect(internals.fastMode).toBe(false);
+      // A live model pick carries only the switch, never the tier.
+      Object.assign(internals, launch, { fastMode: true });
+      await requestOnce(runtime, capturingFetch(bodies));
+      expect(bodies[0]?.service_tier).toBe("ultrafast");
     } finally {
       internals.extensionRunner = undefined;
       await runtime.dispose();

@@ -115,6 +115,28 @@ fn validate_permission_mode(mode: &str) -> Result<()> {
     }
 }
 
+/// Tiers the session speed switch can ask for (ADR 0334, issue #2507).
+pub const FAST_MODE_TIERS: &[&str] = &["fast", "ultrafast"];
+
+pub(crate) fn default_fast_mode_tier() -> String {
+    "fast".into()
+}
+
+pub(crate) fn is_valid_fast_mode_tier(tier: &str) -> bool {
+    FAST_MODE_TIERS.contains(&tier)
+}
+
+fn validate_fast_mode_tier(tier: &str) -> Result<()> {
+    if is_valid_fast_mode_tier(tier) {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "fastModeTier must be one of {}",
+            FAST_MODE_TIERS.join(", ")
+        ))
+    }
+}
+
 fn validate_thinking_level(level: &str) -> Result<()> {
     if is_valid_thinking_level(level) {
         Ok(())
@@ -145,6 +167,10 @@ pub struct SessionSummary {
     pub permission_mode: String,
     #[serde(default)]
     pub fast_mode: bool,
+    /// Which tier the switch asks for: `fast` (priority) or `ultrafast`.
+    /// Requests use it only when the model binding allows that tier.
+    #[serde(default = "default_fast_mode_tier")]
+    pub fast_mode_tier: String,
     pub updated_at: String,
     pub created_at: String,
     #[serde(default)]
@@ -1320,7 +1346,7 @@ const SUMMARY_SELECT: &str =
             EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id AND COALESCE(r.owns_session, 1) = 1) AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id AND COALESCE(r.owns_session, 1) = 0) AS scheduled_run,
             s.fast_mode, s.epoch, s.base_mode, s.expert_plugin_id, s.expert_id,
             s.expert_bound_version, s.task_kind, s.task_phase, s.plan_file_path,
-            pa.request_id AS pending_plan_id
+            pa.request_id AS pending_plan_id, s.fast_mode_tier
      FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
      LEFT JOIN plan_approvals pa ON pa.session_id = s.id AND pa.status = 'pending'
      WHERE s.deleted_at IS NULL";
@@ -1343,6 +1369,7 @@ pub(crate) fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sess
         created_at: ms_to_ts(row.get(10)?),
         scheduled_run: row.get("scheduled_run")?,
         fast_mode: row.get("fast_mode")?,
+        fast_mode_tier: row.get("fast_mode_tier")?,
         worktree: None,
         epoch,
         base_mode,
@@ -1402,6 +1429,8 @@ pub struct SessionCreateOptions {
     pub permission_mode: Option<String>,
     /// The `/fast` switch (ADR 0334); false keeps the default service tier.
     pub fast_mode: bool,
+    /// The tier the switch asks for; `None` stores `fast`.
+    pub fast_mode_tier: Option<String>,
 }
 
 pub fn create_session_with_thinking(
@@ -1424,6 +1453,7 @@ pub fn create_session_with_thinking(
             thinking_level,
             permission_mode: None,
             fast_mode: false,
+            fast_mode_tier: None,
         },
     )
 }
@@ -1456,6 +1486,7 @@ pub fn create_session_with_mode_snapshot(
         thinking_level,
         permission_mode,
         fast_mode,
+        fast_mode_tier,
     } = options;
     let now = now_ms();
     let id = Uuid::new_v4().to_string();
@@ -1474,6 +1505,8 @@ pub fn create_session_with_mode_snapshot(
     validate_thinking_level(&thinking_level)?;
     let permission_mode = permission_mode.unwrap_or_else(default_permission_mode);
     validate_permission_mode(&permission_mode)?;
+    let fast_mode_tier = fast_mode_tier.unwrap_or_else(default_fast_mode_tier);
+    validate_fast_mode_tier(&fast_mode_tier)?;
     let transaction = prepared
         .as_ref()
         .map(|_| db.conn().unchecked_transaction())
@@ -1498,8 +1531,8 @@ pub fn create_session_with_mode_snapshot(
             "INSERT INTO sessions (
                 id, title, project_id, provider_id, model_id, mode, thinking_level,
                 permission_mode, title_source, fast_mode, created_at, updated_at,
-                mode_snapshot_hash, epoch, base_mode, task_kind
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, 2, ?13, 'none')",
+                mode_snapshot_hash, epoch, base_mode, task_kind, fast_mode_tier
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, 2, ?13, 'none', ?14)",
         )?
         .execute(params![
             id,
@@ -1515,6 +1548,7 @@ pub fn create_session_with_mode_snapshot(
             now,
             prepared.as_ref().and_then(|value| value.snapshot_hash()),
             base_mode,
+            fast_mode_tier,
         ])?;
     if let Some(transaction) = transaction {
         transaction.commit()?;
@@ -1530,6 +1564,7 @@ pub fn create_session_with_mode_snapshot(
         thinking_level,
         permission_mode,
         fast_mode,
+        fast_mode_tier,
         updated_at: ms_to_ts(now),
         created_at: ms_to_ts(now),
         scheduled_run: false,
@@ -1914,12 +1949,12 @@ pub fn fork_session_through(
             .prepare_cached(
                 "INSERT INTO sessions (
                     id, title, project_id, provider_id, model_id, mode, thinking_level,
-                    permission_mode, fast_mode, mode_snapshot_hash, source, pinned, last_seq,
+                    permission_mode, fast_mode, fast_mode_tier, mode_snapshot_hash, source, pinned, last_seq,
                     created_at, updated_at, epoch, base_mode,
                     expert_plugin_id, expert_id, expert_bound_version, task_kind
                  )
                  SELECT ?1, ?2, project_id, provider_id, model_id, base_mode, thinking_level,
-                        permission_mode, fast_mode, mode_snapshot_hash, NULL, 0, ?3, ?4, ?4,
+                        permission_mode, fast_mode, fast_mode_tier, mode_snapshot_hash, NULL, 0, ?3, ?4, ?4,
                         2, base_mode, expert_plugin_id, expert_id, expert_bound_version, 'none'
                  FROM sessions WHERE id = ?5",
             )?
@@ -1957,6 +1992,7 @@ pub fn fork_session_through(
         thinking_level: source.summary.thinking_level,
         permission_mode: source.summary.permission_mode,
         fast_mode: source.summary.fast_mode,
+        fast_mode_tier: source.summary.fast_mode_tier,
         updated_at: created_at.clone(),
         created_at,
         scheduled_run: false,
@@ -2013,6 +2049,7 @@ pub fn configure_session_with_thinking(
         thinking_level,
         permission_mode,
         None,
+        None,
     )
 }
 
@@ -2029,6 +2066,7 @@ pub fn configure_session_with_fast_mode(
     thinking_level: Option<&str>,
     permission_mode: Option<&str>,
     fast_mode: Option<bool>,
+    fast_mode_tier: Option<&str>,
 ) -> Result<Option<SessionSummary>> {
     configure_session_with_mode_snapshot(
         db,
@@ -2039,6 +2077,7 @@ pub fn configure_session_with_fast_mode(
         thinking_level,
         permission_mode,
         fast_mode,
+        fast_mode_tier,
         None,
     )
 }
@@ -2055,6 +2094,7 @@ pub fn configure_session_with_mode_snapshot(
     thinking_level: Option<&str>,
     permission_mode: Option<&str>,
     fast_mode: Option<bool>,
+    fast_mode_tier: Option<&str>,
     mode_snapshot_hash: Option<&str>,
 ) -> Result<Option<SessionSummary>> {
     if !(is_valid_mode(mode) || mode == "chat") {
@@ -2066,6 +2106,9 @@ pub fn configure_session_with_mode_snapshot(
     }
     if let Some(mode) = permission_mode {
         validate_permission_mode(mode)?;
+    }
+    if let Some(tier) = fast_mode_tier {
+        validate_fast_mode_tier(tier)?;
     }
     crate::plans::gate_session_configure(
         db,
@@ -2085,6 +2128,7 @@ pub fn configure_session_with_mode_snapshot(
                  thinking_level = COALESCE(?5, thinking_level),
                  permission_mode = COALESCE(?6, permission_mode),
                  fast_mode = COALESCE(?8, fast_mode), mode_snapshot_hash = ?9,
+                 fast_mode_tier = COALESCE(?10, fast_mode_tier),
                  updated_at = ?7
              WHERE id = ?1",
         )?
@@ -2097,7 +2141,8 @@ pub fn configure_session_with_mode_snapshot(
             permission_mode,
             now_ms(),
             fast_mode,
-            mode_snapshot_hash
+            mode_snapshot_hash,
+            fast_mode_tier
         ])?;
     if changed == 0 {
         return Ok(None);
@@ -4703,6 +4748,7 @@ mod tests {
                 None,
                 None,
                 enabled,
+                None,
             )
             .unwrap()
             .unwrap()
@@ -4753,6 +4799,73 @@ mod tests {
                 .summary
                 .fast_mode
         );
+    }
+
+    /// Issue #2507: the switch's tier is stored per session, defaults to
+    /// `fast`, survives configures that omit it, is copied by a fork and
+    /// rejects unknown tiers.
+    #[test]
+    fn session_fast_mode_tier_is_persisted_preserved_and_forked() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        assert_eq!(session.fast_mode_tier, "fast");
+
+        let set = |tier: Option<&str>| {
+            configure_session_with_fast_mode(
+                &db,
+                &session.id,
+                "agent",
+                None,
+                None,
+                None,
+                None,
+                Some(true),
+                tier,
+            )
+        };
+        assert_eq!(
+            set(Some("ultrafast")).unwrap().unwrap().fast_mode_tier,
+            "ultrafast"
+        );
+        assert_eq!(set(None).unwrap().unwrap().fast_mode_tier, "ultrafast");
+        assert!(set(Some("turbo")).is_err());
+        let stored = get_session(&db, &session.id).unwrap().unwrap().summary;
+        assert!(stored.fast_mode);
+        assert_eq!(stored.fast_mode_tier, "ultrafast");
+
+        let ForkSessionResult::Created(fork) =
+            fork_session_through(&db, &session.id, None, None).unwrap()
+        else {
+            panic!("expected fork");
+        };
+        assert_eq!(fork.summary.fast_mode_tier, "ultrafast");
+        assert_eq!(
+            get_session(&db, &fork.summary.id)
+                .unwrap()
+                .unwrap()
+                .summary
+                .fast_mode_tier,
+            "ultrafast"
+        );
+
+        let created = create_session_with_options(
+            &db,
+            SessionCreateOptions {
+                fast_mode: true,
+                fast_mode_tier: Some("ultrafast".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(created.fast_mode_tier, "ultrafast");
+        assert!(create_session_with_options(
+            &db,
+            SessionCreateOptions {
+                fast_mode_tier: Some("turbo".into()),
+                ..Default::default()
+            },
+        )
+        .is_err());
     }
 
     #[test]
@@ -5412,6 +5525,7 @@ mod tests {
             permission_mode: "inherit".into(),
             scheduled_run: false,
             fast_mode: false,
+            fast_mode_tier: "fast".into(),
             worktree: None,
             epoch: None,
             base_mode: None,
@@ -5469,6 +5583,7 @@ mod tests {
             permission_mode: "inherit".into(),
             scheduled_run: false,
             fast_mode: false,
+            fast_mode_tier: "fast".into(),
             worktree: None,
             epoch: None,
             base_mode: None,
@@ -6736,6 +6851,7 @@ mod tests {
             permission_mode: "inherit".into(),
             scheduled_run: false,
             fast_mode: false,
+            fast_mode_tier: "fast".into(),
             worktree: None,
             epoch: None,
             base_mode: None,

@@ -1,4 +1,4 @@
-import { acceptsCodemodePreference, appendLocalFileReferenceContext } from "@pi-desktop/shared";
+import { acceptsCodemodePreference, appendLocalFileReferenceContext, normalizeFastModeTier, type FastModeTier } from "@pi-desktop/shared";
 import { checkModelRequestBudget, prepareModelRequestContext, validateModelRequestContext, withModelToolDeclarations } from "./model-request-context.js";
 import { ModelSwitchLifecycle, requestModelBinding, type RequestModelBinding } from "./model-switch.js";
 import { activationInstructions, optionalToolsPrompt, ptcControls } from "./codemode/tool-surface.js";
@@ -1045,6 +1045,8 @@ export type AgentRuntimeOptions = {
    * session `/fast` switch and the model binding's opt-in (ADR 0334).
    */
   fastMode?: boolean;
+  /** Which tier `fastMode` asks for: `/fast` or `/ultrafast` (#2507). */
+  fastModeTier?: FastModeTier;
   /** TypeSafe Jev credential, resolved by Electron main only when enabled. */
   jevApiKey?: string;
   /**
@@ -1847,6 +1849,7 @@ export class DesktopAgentRuntime {
   private infiniteProviderRetry = false;
   private backgroundJobContinuationEnabled = false;
   private fastMode = false;
+  private fastModeTier: FastModeTier = "fast";
   private jevApiKey?: string;
   private computerUseEnabled = false;
   private codemodeEnabled = false;
@@ -1973,6 +1976,7 @@ export class DesktopAgentRuntime {
     this.infiniteProviderRetry = opts.infiniteProviderRetry === true;
     this.backgroundJobContinuationEnabled = opts.backgroundJobContinuationEnabled === true;
     this.fastMode = opts.fastMode === true;
+    this.fastModeTier = normalizeFastModeTier(opts.fastModeTier);
     this.jevApiKey = opts.jevApiKey;
     this.computerUseEnabled = opts.computerUseEnabled === true;
     this.codemodeEnabled = acceptsCodemodePreference(opts.mode) && opts.codemodeEnabled === true;
@@ -2197,6 +2201,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           ),
           m.api,
           fastMode,
+          this.fastModeTier,
         );
         // Both output clamps, ours and pi-ai's inside `streamSimple`, must see
         // the instructions the adapter sends, not every superseded snapshot.
@@ -2455,9 +2460,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   /** Apply the session `/fast` switch to the next turn of a reused runtime. */
-  setFastMode(enabled: boolean): void {
+  setFastMode(enabled: boolean, tier: FastModeTier = "fast"): void {
     if (this.disposed) throw new Error("runtime disposed");
     this.fastMode = enabled;
+    this.fastModeTier = normalizeFastModeTier(tier);
   }
 
   /** Refresh catalog instructions without changing the running session owner. */
@@ -3071,7 +3077,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // sends it when that binding has `fastModeAllowed` (ADR 0334). An extension
     // model has no such opt-in, so switching to it must not carry the priority
     // tier along. The next launch re-applies the switch from the session's
-    // stored model through `setFastMode`.
+    // stored model through `setFastMode`. The tier stays: it is inert while the
+    // switch is off, and a model picked later this turn may turn it on again.
     this.fastMode = false;
     this.provider = this.extensionProviderFor(agent, model);
     this.model = model;

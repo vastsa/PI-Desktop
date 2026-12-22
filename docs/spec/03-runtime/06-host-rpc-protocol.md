@@ -242,7 +242,8 @@ attempts as uncertain for manual confirmation; rows that never entered steering
 keep their queue position for boundary delivery. Schema v42 adds session-owned
 artifact versions, content objects and the user-round projection. Schema v43
 normalizes legacy `quotaExceeded` and `captureLimit` unavailable values to
-`tooLarge`; stored objects and original output files are unchanged. A fresh database
+`tooLarge`; stored objects and original output files are unchanged. Schema v44
+adds `sessions.fast_mode_tier`, defaulting to `fast`. A fresh database
 creates neither A2A tables nor unowned plugin-session rows. The schema version is an
 internal persistence invariant, not an additional JSON-RPC field; the
 checkpoint architecture remains host-owned.
@@ -385,6 +386,9 @@ to later refresh and inference; the vendor picker does not collect them.
   session or orphan snapshot; omitting it retains legacy creation semantics.
   Optional boolean `fastMode` (ADR 0334) stores the session `/fast` switch;
   missing/null means `false` and a non-boolean returns `INVALID_PARAMS`.
+  Optional `fastModeTier` (`fast | ultrafast`, #2507) stores which tier that
+  switch asks for; missing/null means `fast` and any other value returns
+  `INVALID_PARAMS`.
   Optional `isolated: true` (ADR 0329) also requires `projectPath` and gives
   the new session its own git worktree before it returns; if the worktree
   cannot be created the session is deleted again and the call fails with a
@@ -472,6 +476,8 @@ to later refresh and inference; the vendor picker does not collect them.
   for the next pi turn; omitting/null
   `thinkingLevel` preserves the current value; optional boolean `fastMode`
   (ADR 0334) follows the same rule, and a non-boolean is `INVALID_PARAMS`;
+  optional `fastModeTier` (`fast | ultrafast`, #2507) also preserves the stored
+  value when omitted and rejects anything else with `INVALID_PARAMS`;
   invalid modes or levels return
   `INVALID_PARAMS`; mode is `agent | ptc | plan | goal` or a custom mode id
   with its validated snapshot. Changing any session

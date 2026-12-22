@@ -200,6 +200,7 @@ export function reconcileSessionList(
       thinkingLevel: pending.thinkingLevel ?? session.thinkingLevel,
       permissionMode: pending.permissionMode ?? session.permissionMode,
       fastMode: pending.fastMode ?? session.fastMode,
+      fastModeTier: pending.fastModeTier ?? session.fastModeTier,
     });
   });
   const active = state.sessions.find(session => session.id === state.activeSessionId);

@@ -8,8 +8,9 @@ pub(crate) use std::path::{Path, PathBuf};
 
 // main advanced the schema to v43 (turn steering, session artifacts, artifact
 // unavailability) while Epoch 2 entered at v41; the merged chain ends at v43.
+// The session speed tier (#2507) follows at v44.
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 43;
+pub const SCHEMA_VERSION: i64 = 44;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
 pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
@@ -65,7 +66,7 @@ pub(crate) use repositories::{
     OBSOLETE_PLAN_APPROVAL_PERMISSION_MODE,
 };
 pub(crate) use schema::{PLAN_APPROVALS_SCHEMA, SCHEMA_LATEST, SESSION_TODO_DDL};
-pub(crate) use session_fast_mode_migration::migrate_v26_to_v27;
+pub(crate) use session_fast_mode_migration::{migrate_v26_to_v27, migrate_v43_to_v44};
 pub(crate) use session_goal_migration::SESSION_GOAL_SCHEMA;
 pub(crate) use session_title_source_migration::migrate_v22_to_v23;
 pub(crate) use worktree_migration::{migrate_v23_to_v24, WORKTREE_DDL};

@@ -18,6 +18,7 @@ import {
   IconSlash,
   IconSparkles,
   IconTarget,
+  IconUltrafast,
   IconZap,
 } from "./icons";
 import { AnchoredMenu } from "./settings/AnchoredMenu";
@@ -88,6 +89,11 @@ const BUILTIN_I18N: Record<string, { titleKey: string; descKey: string; tone?: s
     descKey: "chat.slashCmdFastDesc",
     tone: "is-fast",
   },
+  "builtin.session.ultrafast": {
+    titleKey: "chat.slashCmdUltrafastTitle",
+    descKey: "chat.slashCmdUltrafastDesc",
+    tone: "is-fast",
+  },
 };
 
 function commandVisualGroup(command: ComposerCommand): SlashVisualGroup {
@@ -103,6 +109,7 @@ function CommandIcon({ command }: { command: ComposerCommand }) {
   if (command.id === "builtin.session.new") return <IconNewSession size={14} />;
   if (command.id === "builtin.agent.compact") return <IconPanelRestore size={14} />;
   if (command.id === "builtin.session.fast") return <IconZap size={14} />;
+  if (command.id === "builtin.session.ultrafast") return <IconUltrafast size={14} />;
   if (command.kind === "template") return <IconSlash size={14} />;
   if (command.kind === "skill") return <IconBookOpen size={14} />;
   if (command.kind === "plugin" || command.kind === "extension" || command.kind === "mcp") {

@@ -701,7 +701,7 @@ fn contract_and_plan_modes_cannot_communicate() {
     let custom = custom_session(&db, "Orchestrator", "orchestrator", "agent");
     let inbound = send(&db, &agent, &custom, "later");
     sessions::configure_session_with_mode_snapshot(
-        &db, &custom, "plan", None, None, None, None, None, None,
+        &db, &custom, "plan", None, None, None, None, None, None, None,
     )
     .unwrap();
     assert_eq!(
