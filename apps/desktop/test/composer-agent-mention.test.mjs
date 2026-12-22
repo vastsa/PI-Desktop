@@ -89,6 +89,22 @@ test("a scheduled prompt binds only its claimed run at turn admission", async ()
   assert.deepEqual([...scheduledRunsBySession.get("s")], [["turn-1", "run-1"]]);
 });
 
+test("a legacy scheduled.run claim binds only when it is unambiguous", async () => {
+  const { claimLegacyScheduledRun, peekScheduledRun, releaseScheduledRun, soleLegacyRunIdForSession } = await import("../electron/main/runtime/scheduled-runner.ts");
+  const scheduledRunsBySession = new Map();
+  claimLegacyScheduledRun(scheduledRunsBySession, "s", "run-legacy");
+  claimLegacyScheduledRun(scheduledRunsBySession, "s", "run-second");
+  assert.equal(soleLegacyRunIdForSession(scheduledRunsBySession, "s"), undefined);
+  const fixture = promptFixture({ scheduledRunsBySession });
+  await fixture.promptRequest({ sessionId: "s", content: "Inspect" });
+  assert.equal(peekScheduledRun(scheduledRunsBySession, "s", "turn-1"), undefined,
+    "ambiguous claims stay unbound instead of settling the wrong run");
+  releaseScheduledRun(scheduledRunsBySession, "s", "", "run-second");
+  assert.equal(soleLegacyRunIdForSession(scheduledRunsBySession, "s"), "run-legacy");
+  await fixture.prompt("Inspect");
+  assert.equal(peekScheduledRun(scheduledRunsBySession, "s", "turn-1"), "run-legacy");
+});
+
 test("an accepted agent chip mid-sentence becomes an explicit Task instruction", async () => {
   // The composer serializes the chip; the leading space is what lets the
   // send-time resolver see `@explorer` after "look".

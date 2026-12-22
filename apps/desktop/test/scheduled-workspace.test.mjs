@@ -707,6 +707,7 @@ test("workspace path comparison folds case only for Windows drive paths", async 
     assert.equal(helper.sessionMatchesWorkspace({ projectPath: "/Users/dev/Foo/" }, "/USERS/DEV/FOO"), false);
     assert.equal(helper.sessionMatchesWorkspace({ projectPath: "/Users/dev/project/" }, "/Users/dev/project"), true);
     assert.equal(helper.sessionMatchesWorkspace({ projectPath: "C:\\Dev\\Project\\" }, "c:/dev/project"), true);
+    assert.equal(helper.sessionMatchesWorkspace({ projectPath: "/Users/dev/a\\b" }, "/Users/dev/a/b"), false);
     assert.deepEqual(
       helper.targetSessionCandidates(
         [{ id: "same", mode: "agent", projectPath: "/Users/dev/project", updatedAt: "2026-01-01T10:00:00Z" },

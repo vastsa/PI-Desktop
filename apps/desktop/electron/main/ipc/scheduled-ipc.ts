@@ -1,7 +1,7 @@
 import { IPC } from "@pi-desktop/shared";
 import type { HostProcess } from "../host-process";
 import type { IpcRegistrar } from "./types";
-import { executeScheduledTask, recordScheduledRun, type ScheduledRunsBySession } from "../runtime/scheduled-runner";
+import { claimLegacyScheduledRun, executeScheduledTask, type ScheduledRunsBySession } from "../runtime/scheduled-runner";
 import { markAutomationRequest } from "../runtime/user-message-provenance";
 
 export type ScheduledIpcDependencies = {
@@ -88,7 +88,7 @@ export function registerScheduledIpc({
       task: unknown;
       runId: string;
     }>("scheduled.run", { id });
-    recordScheduledRun(scheduledRunsBySession, result.sessionId, undefined, result.runId);
+    claimLegacyScheduledRun(scheduledRunsBySession, result.sessionId, result.runId);
     return result;
   });
 }
