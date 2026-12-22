@@ -232,6 +232,22 @@ test("unknown acceptance waits for evidence from the original turn, not a fresh 
   assert.equal((await f.list()).some(row => row.issue), false);
 });
 
+test("exit after ambiguous dispatch retains the report without replay on a replacement", async t => {
+  const f = fixture(t, { start: () => { throw new Error("lost response"); } });
+  f.enqueue();
+  await t.waitFor(() => assert.equal(f.notices.at(-1)?.[0]?.issue, "delivery_unconfirmed"));
+  await f.exit();
+  f.coordinator.observe(f.sidecar(), { sessionId: "s", turnId: "turn-1", event: { type: "turn_start" } });
+  const [row] = await f.list();
+  assert.equal(row.issue, "delivery_unconfirmed");
+  assert.equal(row.report, delivery.report);
+  assert.equal(f.coordinator.pending("s"), false);
+  assert.equal(f.starts.length, 1);
+  assert.deepEqual(f.acks, []);
+  f.coordinator.cancel("s");
+  assert.deepEqual(await f.list(), []);
+});
+
 test("permanent refusal preserves a viewable report without changing execution status", async t => {
   const f = fixture(t, { start: () => { throw { errorCode: "PERMISSION_DENIED" }; } });
   f.enqueue();
