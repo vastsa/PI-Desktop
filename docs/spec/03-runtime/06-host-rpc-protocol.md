@@ -592,7 +592,9 @@ to later refresh and inference; the vendor picker does not collect them.
   edit-resend: `{ sessionId, fromMessageId?, truncateBefore? }`. Identity
   wins; an unknown `fromMessageId` is `NOT_FOUND`. Under the state lock it
   aborts a leftover running turn, discards the tail without archiving,
-  rewrites the kept prefix, and drops the in-flight checkpoint. Returns
+  keeps the prefix unchanged, and drops the in-flight checkpoint. The kept
+  messages are not decoded or re-indexed, so the time the lock is held does
+  not follow their size (exceptions: 04-data-storage §5). Returns
   `{ ok, keptCount, discardedCount, abortedTurnId }`. No transcript snapshot
   is in the request or the result. Additive on protocol v11 (ADR 0216)
 
