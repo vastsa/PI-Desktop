@@ -70,6 +70,25 @@ impl Parent {
         }
         Ok(())
     }
+    pub(super) fn remove_entry(&self, name: &OsStr) -> io::Result<()> {
+        let name = component(name)?;
+        // SAFETY: a live parent descriptor and one NUL-terminated component.
+        // unlinkat never follows a leaf symbolic link.
+        if unsafe { libc::unlinkat(self.0.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub(super) fn remove_directory(&self, name: &OsStr) -> io::Result<()> {
+        let name = component(name)?;
+        // SAFETY: a live parent descriptor and one NUL-terminated component.
+        // AT_REMOVEDIR refuses non-directories without following links.
+        if unsafe { libc::unlinkat(self.0.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
 
     pub(super) fn verify_address(&self, expected: &Path) -> io::Result<()> {
         verify_file_address(&self.0, expected)

@@ -233,6 +233,7 @@ providers?: PluginProviderContrib[]; // Host-owned provider rows; needs `provide
   bus?: PluginBusContrib;
   views?: PluginViewContrib[];
   contextCards?: PluginContextCardContrib[]; // up to 8 groups; nonempty requires ui.contextCards
+  experts?: PluginExpertContrib[]; // up to 16 multi-version Session Experts; requires `agent.expert` (spec 19)
   sessionSources?: PluginSessionSourceContrib[];
   sessionCollaborationSidebar?: true; // host-rendered worker hierarchy while loaded and active in the row's project; no plugin callbacks or data access
   globalShortcuts?: PluginGlobalShortcutContrib[]; // needs `keyboard.globalShortcut`
@@ -316,6 +317,21 @@ type PluginLauncherTriggerContrib = {
  flags?: string; // no repeats, only `i` / `s` / `m` / `u`
  title?: string | { en: string; "zh-CN": string }; // non-empty, at most 120 characters
 };
+
+/** Multi-version Session Expert declaration (full schema in spec 19). */
+type PluginExpertContrib = {
+  id: string; // ^[a-z][a-z0-9._-]{0,63}$, unique within the plugin
+  label: string; // non-empty display label
+  description?: string;
+  avatar?: string; // plugin-relative image (.png/.jpg/.jpeg/.webp/.gif/.svg, <= 256 KiB)
+  latest: string; // must be an own key of `versions`
+  versions: Record<string, PluginExpertVersionContrib>; // 1..16 version specs
+};
+
+`contributes.experts` declares session-scoped multi-version Session Experts
+requiring `"agent.expert"`; see [19-session-experts.md](19-session-experts.md)
+for the complete version, private tool/MCP, role grant, avatar, and check
+contract.
 
 `launcherTriggers` claims input in the plugin launcher window (`Alt+Space` /
 `⌥+Space`; [18-plugin-launcher.md](18-plugin-launcher.md)). A pattern is matched
@@ -498,6 +514,8 @@ type PluginPermission =
  | "ui.microphone"
  | "project.create"
  | "session.read"
+ | "session.artifacts.read"
+ | "session.artifacts.preview"
  | "session.observe"
  | "session.import"
  | "session.read.own"

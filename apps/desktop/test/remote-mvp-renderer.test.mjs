@@ -152,7 +152,7 @@ test("remote capabilities and workspace identity fail closed, local defaults sta
   const html = await fixture.render("chat", { session });
   assert.match(html, /Remote project/);
   assert.match(html, /data-composer-dock="home"/);
-  assert.doesNotMatch(html, /Local only|local\/private|attachment-picker|plugin-slot|message-revision/);
+  assert.doesNotMatch(html, /Local only|local\/private|attachment-picker|plugin-slot/);
 });
 
 test("session refresh retains the active remote identity when offline, and replaces it on recovery", async () => {

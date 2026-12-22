@@ -253,6 +253,8 @@ export type PluginCapability =
   | "bus"
   /** `contributes.agentExtensions`: ExtensionAPI modules in the agent process. */
   | "agentExtension"
+  /** `contributes.experts`: Session Experts with private tools/MCP/skills and turn checks. */
+  | "experts"
   /** `manifest.renderer`: the plugin ships a renderer slot entry (`docs/plugin-plan/ui/`). */
   | "rendererUi"
   /** A plugin contributes explicit Composer text actions. */

@@ -148,7 +148,7 @@ pub fn delete_message(
     }
     let deleted_count = end - start;
     messages.drain(start..end);
-    rewrite_transcript(db, session_id, &messages, &[])?;
+    rewrite_transcript(db, session_id, &messages)?;
     if remove_inflight {
         transcripts::remove_inflight(db.data_dir(), session_id)?;
     }
@@ -246,7 +246,7 @@ pub fn retract_pending_prompt(
             return Ok(not_retracted("reply_started"));
         }
     }
-    rewrite_transcript(db, session_id, &messages[..start], &[])?;
+    rewrite_transcript(db, session_id, &messages[..start])?;
     if inflight.is_some() {
         transcripts::remove_inflight(db.data_dir(), session_id)?;
     }
@@ -256,20 +256,4 @@ pub fn retract_pending_prompt(
         removed_count: messages.len() - start,
         reason: None,
     })
-}
-
-/// Opt-in revision activation that never trusts an uploaded or absent prefix.
-/// The legacy activation API keeps its explicit-prefix behavior unchanged.
-pub fn activate_message_revision_canonical(
-    db: &Database,
-    session_id: &str,
-    root_user_id: &str,
-    revision_index: i64,
-) -> Result<Vec<UiMessage>> {
-    if running_turn(db, session_id)? {
-        return Err(anyhow!(
-            "TURN_RUNNING: cannot activate a revision during a running turn"
-        ));
-    }
-    activate_message_revision_with_prefix(db, session_id, root_user_id, revision_index, None)
 }

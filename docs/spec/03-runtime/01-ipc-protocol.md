@@ -276,15 +276,10 @@ renders the image at that position. An attachment without it keeps the trailing
 position.
 Invalid attachment paths fail with `PATH_OUTSIDE_WORKSPACE`.
 
-Regenerate history (D109) also uses session channels:
-
-- `pi-desktop/session/saveRevision`
-- `pi-desktop/session/listRevisions`
-- `pi-desktop/session/activateRevision`
-
-Root user turns may include `revisionRootId`, `revisionCount`, and
-`activeRevision`. Activating a revision replaces the live tail with
-`prefix + archived branch` and disposes the session agent.
+Regenerate, retry, and edit-resend rewrite the transcript through the host-owned
+`session.truncateFrom` call: the discarded answer tail is removed and is not
+archived or restorable. There is no answer-version pager, no revision metadata
+on user messages, and no revision save/list/activate channel.
 The sidecar receives only the prepared attachment subset needed for the current
 turn. On a vision runtime, persisted refs are hydrated from session-bound
 attachment/scratch/project roots. The current prompt row is excluded by message
@@ -1348,7 +1343,7 @@ fallback title is reserved for non-UI callers.
 The host assigns a new session id, message ids, and tool-call ids; it copies
 the durable project/provider/model/mode/thinking/permission configuration but
 does not copy turns, notifications, artifacts, scratch data, permission
-grants, or regenerate revisions. The source session remains unchanged.
+grants. The source session remains unchanged.
 Message-scoped assistant Fork/Edit uses this option so the child receives a
 new session id and therefore cannot reuse or mutate the source pi runtime or
 its provider cache.
@@ -2801,7 +2796,7 @@ compatibility. `session/get`, `session/open`, `session/fork`, `agent/prompt`,
 `agent/stop`, and `agent/abort` route opaque `native-pi:` ids to the Node
 sidecar. Native file paths never enter renderer payloads.
 
-Native rename/delete/move/revision/configuration/scratch/Plan/Goal/queue/
+Native rename/delete/move/configuration/scratch/Plan/Goal/queue/
 collaboration operations return an explicit unsupported/invalid-argument error.
 `session/fork` for a native id returns `{ session: SessionDetail }` for one new
 child JSONL and never mutates the parent; an anchor id that is not a message on
@@ -2925,3 +2920,63 @@ window, and the owner's own failure code arrives through the main window, which
 is the frame that ran the action. A widget action never changes call state by
 itself: it is forwarded to the owner frame, and the resulting state reaches the
 widget through the same authoritative view the owner receives.
+
+## 17. Session Experts & Exclusive Host Task Slot API
+
+IPC channels defined in `packages/shared/src/protocol.ts` for orthogonal Base
+Modes (`agent` | `ptc`), multi-version Session Experts, and the exclusive Host
+Task Slot (`none` | `plan` | `goal`). See
+[19-session-experts.md](../07-plugins/19-session-experts.md).
+
+| IPC channel | Direction | Contract |
+| --- | --- | --- |
+| `pi-desktop/experts/list` | Renderer → Main | `{ projectPath?: string \| null }` → `{ experts: ExpertCatalogEntry[] }` (enabled plugins' `latest` versions only; empty on remote workspaces) |
+| `pi-desktop/experts/resolve` | Renderer → Main | `{ sessionId?: string, binding?: SessionExpertBinding }` → `{ resolution: ExpertResolutionStatus \| null }` |
+| `pi-desktop/experts/confirmResolve` | Renderer → Main | `ExpertConfirmationResolution` → `{ confirmation: ExpertConfirmationRequest }` |
+| `pi-desktop/experts/pendingConfirmations` | Renderer → Main | `sessionId: string` → `{ confirmations: ExpertConfirmationRequest[] }` |
+| `pi-desktop/task/enterPlan` | Renderer → Main | `{ sessionId, filePath? }` → `{ ok: true, task: SessionTaskSlot }` |
+| `pi-desktop/task/exitPlan` | Renderer → Main | `{ sessionId }` → `{ ok: true, task: SessionTaskSlot }` |
+| `pi-desktop/task/startGoal` | Renderer → Main | `{ sessionId, objective, acceptance?, maxTurns? }` → `{ ok: true, task: SessionTaskSlot, goal }` |
+| `pi-desktop/experts/event/changed` | Main → Renderer | emitted when plugins/Experts change or a session lazily upgrades `boundVersion` |
+| `pi-desktop/task/event/changed` | Main → Renderer | emitted when a session's exclusive Host Task Slot changes |
+
+### New `AgentEvent` variants (`packages/shared/src/types/agent.ts`)
+
+```ts
+| { type: "expert_confirmation_request"; request: ExpertConfirmationRequest }
+| {
+    type: "expert_confirmation_resolved";
+    confirmationId: string;
+    status: ExpertConfirmationStatus;
+    actionId?: string;
+    note?: string;
+  }
+| { type: "session_task_changed"; task: SessionTaskSlot }
+```
+
+### New `AgentActivity` variants (`packages/shared/src/types/sessions.ts`)
+
+```ts
+| {
+    phase: "expert-checking";
+    since: number;
+    expertLabel?: string;
+    revisionCount?: number;
+  }
+| {
+    phase: "expert-revising";
+    since: number;
+    expertLabel?: string;
+    revisionCount: number;
+    reason?: string;
+  }
+```
+
+### New `SessionSummary` fields (`packages/shared/src/types/sessions.ts`)
+
+```ts
+epoch?: number;                        // CURRENT_SESSION_EPOCH = 2
+baseMode?: BaseMode;                   // "agent" | "ptc"
+expert?: SessionExpertBinding | null;  // permanently locked after first send
+task?: SessionTaskSlot;                // { kind: "none" } | plan | goal
+```

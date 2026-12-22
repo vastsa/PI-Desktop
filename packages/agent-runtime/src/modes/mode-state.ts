@@ -37,6 +37,7 @@ function sameDefinition(left: ModeDefinition | undefined, right: ModeDefinition 
 }
 
 export class RuntimeModeState {
+  readonly goalUsesPtc: boolean;
   private currentModeId: Mode;
   private currentDefinition?: ModeDefinition;
   private scripts = new AbortController();
@@ -56,7 +57,8 @@ export class RuntimeModeState {
   /** The user edited the run input since this runtime's previous turn of the run. */
   private inputEdited = false;
 
-  constructor(modeId: Mode, definition?: ModeDefinition, options: { compacted?: boolean } = {}) {
+  constructor(modeId: Mode, definition?: ModeDefinition, options: { compacted?: boolean; baseMode?: "agent" | "ptc" } = {}) {
+    this.goalUsesPtc = modeId === "goal" && options.baseMode === "ptc";
     this.currentModeId = modeId;
     this.currentDefinition = ownModeDefinition(modeId, definition);
     this.compacted = options.compacted === true;
@@ -93,7 +95,8 @@ export class RuntimeModeState {
   }
 
   usesPtc(): boolean {
-    return this.currentModeId === "ptc" && !this.currentDefinition?.legacyPtc;
+    return (this.currentModeId === "ptc" && !this.currentDefinition?.legacyPtc) ||
+      (this.currentModeId === "goal" && this.goalUsesPtc);
   }
 
   get scriptSignal(): AbortSignal {

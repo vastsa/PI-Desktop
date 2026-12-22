@@ -30,8 +30,17 @@ export function promptAttachmentsFromDraft(
   return references.flatMap((reference) => {
     // A session link is prompt text: main resolves it into a conversation
     // reference, and it never travels as a structured attachment.
-    // Agent and Skill mentions are resolved from prompt text at send time.
-    if (reference.kind === "session" || reference.kind === "directory" || reference.kind === "agent" || reference.kind === "skill") return [];
+    // Agent and Skill mentions are resolved from prompt text at send time;
+    // leading task chips (`/plan`, `/goal`) drive host task transitions.
+    if (
+      reference.kind === "session" ||
+      reference.kind === "directory" ||
+      reference.kind === "agent" ||
+      reference.kind === "skill" ||
+      reference.kind === "task"
+    ) {
+      return [];
+    }
     const kind =
       reference.kind ??
       (/\.(avif|bmp|gif|heic|jpe?g|png|tiff?|webp)$/i.test(reference.path)
@@ -191,6 +200,7 @@ export function reconcileSessionList(
       thinkingLevel: pending.thinkingLevel ?? session.thinkingLevel,
       permissionMode: pending.permissionMode ?? session.permissionMode,
       fastMode: pending.fastMode ?? session.fastMode,
+      fastModeTier: pending.fastModeTier ?? session.fastModeTier,
     });
   });
   const active = state.sessions.find(session => session.id === state.activeSessionId);

@@ -1,5 +1,5 @@
 use super::{json, plan_rpc_err, rpc_err, AppState, JsonRpcError, Value};
-use crate::{scheduled, sessions};
+use crate::{scheduled, scheduled::automation, sessions};
 
 #[cfg(test)]
 #[path = "scheduled_project_tests.rs"]
@@ -8,6 +8,10 @@ mod project_tests;
 #[cfg(test)]
 #[path = "scheduled_settings_tests.rs"]
 mod settings_tests;
+
+#[cfg(test)]
+#[path = "scheduled_target_session_tests.rs"]
+mod target_session_tests;
 
 pub(super) fn handle(st: &AppState, method: &str, params: Value) -> Result<Value, JsonRpcError> {
     handle_with_workspace_policy(
@@ -49,6 +53,12 @@ fn handle_with_workspace_policy(
                 if let Some(object) = params.as_object_mut() {
                     object.remove("workspacePath");
                 }
+                automation::validate_target_session_workspace(
+                    &st.db,
+                    &params,
+                    workspace.as_deref(),
+                )
+                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
             }
             if params.get("schedule").is_some() && params.get("workspacePath").is_none() {
                 params["workspacePath"] = json!(workspace);
@@ -75,6 +85,14 @@ fn handle_with_workspace_policy(
                         "Confirm a calendar time and provide schedule when changing this task to Daily or Weekly",
                         "INVALID_PARAMS"));
                 }
+            }
+            if !allow_workspace_override {
+                automation::validate_update_target_session_workspace(
+                    &st.db,
+                    &params,
+                    workspace.as_deref(),
+                )
+                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
             }
             if params.get("schedule").is_some() {
                 let id = params.get("id").and_then(Value::as_str).unwrap_or("");
@@ -206,12 +224,9 @@ fn handle_with_workspace_policy(
             let uses_task_execution_settings = task.permission_mode.is_some()
                 || task.thinking_level.is_some()
                 || (task.provider_id.is_some() && task.model_id.is_some());
-            let reused = if task.session_mode == "reuse" {
-                scheduled::reusable_session(&st.db, id, options.project_path.as_deref(), &task.mode)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            } else {
-                None
-            };
+            let (reused, owns_session) =
+                automation::resolve_run_session(&st.db, &task, options.project_path.as_deref())
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             let starting_fresh = reused.is_none();
             let session_id = match reused {
                 Some(session_id) => session_id,
@@ -232,7 +247,12 @@ fn handle_with_workspace_policy(
                     session.id
                 }
             };
-            let run_id = match scheduled::begin_run(&st.db, id, Some(&session_id)) {
+            let run_id = match scheduled::begin_run_with_ownership(
+                &st.db,
+                id,
+                Some(&session_id),
+                owns_session,
+            ) {
                 Ok(run_id) => run_id,
                 Err(error) => {
                     // Only a conversation this dispatch opened is cleaned up.

@@ -101,7 +101,7 @@ CREATE TABLE sessions (
   permission_mode TEXT NOT NULL DEFAULT 'inherit'
                 CHECK (permission_mode IN ('inherit', 'ask', 'accept-edits', 'auto')),
   fast_mode   INTEGER NOT NULL DEFAULT 0 CHECK (fast_mode IN (0, 1)),
-  -- Tier the speed switch asks for (schema v42): `fast` sends the priority
+  -- Tier the speed switch asks for (schema v44): `fast` sends the priority
   -- service tier, `ultrafast` the ultrafast one.
   fast_mode_tier TEXT NOT NULL DEFAULT 'fast'
                 CHECK (fast_mode_tier IN ('fast', 'ultrafast')),
@@ -250,19 +250,6 @@ CREATE TABLE artifacts (
 ) WITHOUT ROWID;
 CREATE INDEX idx_artifacts_time ON artifacts(updated_at DESC);
 
-CREATE TABLE message_revisions (
-  id              TEXT PRIMARY KEY,
-  session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  root_user_id    TEXT NOT NULL,
-  revision_index  INTEGER NOT NULL,
-  is_active       INTEGER NOT NULL DEFAULT 0,
-  message_count   INTEGER NOT NULL DEFAULT 0,
-  created_at      INTEGER NOT NULL,
-  UNIQUE (session_id, root_user_id, revision_index)
-);
-CREATE INDEX idx_message_revisions_root
-  ON message_revisions(session_id, root_user_id, revision_index);
-
 CREATE TABLE scheduled_tasks (
   id          TEXT PRIMARY KEY,
   title       TEXT NOT NULL,
@@ -277,13 +264,14 @@ CREATE TABLE scheduled_tasks (
 );
 
 CREATE TABLE task_runs (
-  id         TEXT PRIMARY KEY,
-  task_id    TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
-  session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
-  status     TEXT NOT NULL DEFAULT 'running',
-  error_code TEXT,
-  started_at INTEGER NOT NULL,
-  ended_at   INTEGER
+  id           TEXT PRIMARY KEY,
+  task_id      TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+  session_id   TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+  status       TEXT NOT NULL DEFAULT 'running',
+  error_code   TEXT,
+  started_at   INTEGER NOT NULL,
+  ended_at     INTEGER,
+  owns_session INTEGER
 );
 CREATE INDEX idx_task_runs ON task_runs(task_id, started_at DESC);
 

@@ -1,7 +1,7 @@
 {
   "name": "pi-desktop",
   "private": true,
-  "version": "0.25.1-beta.1",
+  "version": "0.25.1",
   "description": "Local-first AI coding agent desktop client",
   "packageManager": "pnpm@12.8.1+sha512.f64ba907507f5ceafe06c8d38e6052d0179444580ec1279ddd5bfc11cb48aa8a2644b66598e07e761da84872a9fc57d5f902b87fa49d024198d558612aabbe45",
   "engines": {
@@ -85,6 +85,7 @@
     "test:e2e:browser-local-files": "node scripts/e2e-browser-local-file-access.mjs",
     "test:e2e:session-metadata-reads": "node scripts/e2e-session-metadata-reads.mjs",
     "test:e2e:browser-background": "node scripts/e2e-browser-background.mjs",
+    "test:e2e:browser-login-popup": "node scripts/e2e-browser-login-popup.mjs",
     "test:e2e:browser-audio-mute": "node scripts/e2e-browser-audio-mute.mjs",
     "test:e2e:browser-element-pick": "node scripts/e2e-browser-element-pick.mjs",
     "test:e2e:browser-idle-pages": "node scripts/e2e-browser-idle-pages.mjs",
@@ -140,7 +141,16 @@
     "test:e2e:overlay-selection": "node scripts/test-overlay-selection.mjs",
     "test:e2e:live-voice-interaction": "node scripts/test-live-voice-interaction.mjs",
     "test:e2e:mode-migration": "node scripts/e2e-legacy-goal-migration.mjs",
-    "test:e2e:ptc": "node scripts/e2e-ptc.mjs"
+    "test:e2e:ptc": "node scripts/e2e-ptc.mjs",
+    "test:e2e:session-experts": "node scripts/e2e-session-experts.mjs",
+    "test:e2e:session-experts:tasks-guards": "node scripts/e2e-session-experts-tasks-guards.mjs",
+    "test:e2e:session-experts:subagents": "node scripts/e2e-session-experts-subagents.mjs",
+    "test:e2e:session-experts:lifecycle": "node scripts/e2e-session-experts-lifecycle-gates.mjs",
+    "test:e2e:session-experts:loop-defense": "node scripts/e2e-session-experts-loop-defense.mjs",
+    "test:e2e:session-experts:plan-goal": "node scripts/e2e-session-experts-plan-goal-states.mjs",
+    "test:e2e:session-experts:migration-sending": "node scripts/e2e-session-experts-migration-sending.mjs",
+    "test:e2e:session-experts:composer-ux": "node scripts/e2e-session-experts-composer-ux.mjs",
+    "test:e2e:session-experts:mcp": "node scripts/e2e-session-experts-mcp.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.13",

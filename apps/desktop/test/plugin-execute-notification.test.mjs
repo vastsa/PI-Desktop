@@ -10,6 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 
 const { createHostRuntime } = await import("../electron/main/runtime/host.ts");
+const { recordActiveBackgroundSubagents } = await import("../electron/main/runtime/background-subagent-registry.ts");
 const { toolBinding } = await import("../electron/main/runtime/tool-binding.ts");
 const { UserMcpRuntime } = await import("../electron/main/user-mcp.ts");
 const { McpServerClient } = await import("../electron/main/plugin-mcp.ts");
@@ -23,22 +24,31 @@ const { createSessionCoordination } = await import(
 // two against each other. A field dropped from the Rust side is invisible to
 // every other check — the receiver throws on the first missing name, the tool
 // never runs, and host-core waits out its RPC timeout. So read the field list
-// from the Rust source and drive the real receiver with it.
+// from the Rust source and drive the real receiver with it. The payload is
+// assembled by the `build_plugin_execute_payload` helper in `experts_rpc.rs`
+// and emitted as a `plugins.execute` notification from `rpc/mod.rs`.
 const rustSource = readFileSync(
   join(here, "..", "..", "..", "crates", "host-core", "src", "rpc", "mod.rs"),
+  "utf8",
+);
+const rustPayloadSource = readFileSync(
+  join(here, "..", "..", "..", "crates", "host-core", "src", "rpc", "experts_rpc.rs"),
   "utf8",
 );
 
 /**
  * Field names of the `plugins.execute` notification payload, taken from the
- * `json!({ ... })` literal in host-core. Brace matching ignores nesting; the
- * payload holds no braces inside strings or comments, so a simple depth count is
- * enough and any future nesting still keeps the top-level names correct.
+ * `json!({ ... })` literal in host-core's payload builder. Brace matching
+ * ignores nesting; the payload holds no braces inside strings or comments, so
+ * a simple depth count is enough and any future nesting still keeps the
+ * top-level names correct.
  */
 function pluginExecutePayloadFields(source) {
-  const notification = source.indexOf('"plugins.execute"');
+  const notification = rustSource.indexOf('"plugins.execute"');
   assert.ok(notification >= 0, "the plugins.execute notification is gone");
-  const literal = source.indexOf("json!({", notification);
+  const builder = source.indexOf("fn build_plugin_execute_payload(");
+  assert.ok(builder >= 0, "the plugins.execute payload builder is gone");
+  const literal = source.indexOf("json!({", builder);
   assert.ok(literal >= 0, "the plugins.execute payload literal is gone");
   const open = source.indexOf("{", literal);
   let depth = 0;
@@ -59,7 +69,7 @@ function pluginExecutePayloadFields(source) {
   );
 }
 
-const FIELDS = pluginExecutePayloadFields(rustSource);
+const FIELDS = pluginExecutePayloadFields(rustPayloadSource);
 
 const SESSION_ID = "session-1";
 const TURN_ID = "turn-1";
@@ -109,10 +119,11 @@ function fixture({ activeTurn, registrations, callMcp, sessionProjects = new Map
     },
   };
 
+  const runtimeState = { host, sidecar: {}, agentHostBridge: null };
   const runtime = createHostRuntime({
     // The notification handler ignores anything from a host generation that is
     // no longer current, so the fake must be the live one.
-    runtimeState: { host, sidecar: null, agentHostBridge: null },
+    runtimeState,
     dataDir: "/tmp/pi-desktop-test",
     logger: { app() {}, child: () => ({ app() {} }), flushChild() {} },
     persistenceOutbox: { size: () => 0, flush: async () => undefined },
@@ -154,6 +165,7 @@ function fixture({ activeTurn, registrations, callMcp, sessionProjects = new Map
     calls,
     invocations,
     mcpInvocations,
+    report: (subagents) => recordActiveBackgroundSubagents(runtimeState, { sessionId: SESSION_ID, subagents }),
     stop: () => coordination.lockAbortReason(SESSION_ID, TURN_ID),
     notify: (method, params) => notification(method, params),
   };
@@ -247,7 +259,7 @@ for (const mode of ["ptc", "agent"]) test(`${mode} scripts discard plugin and MC
   }
 });
 
-for (const change of ["stop", "move"]) test(`no bound MCP dispatch after ${change} during connection`, { timeout: 5000 }, async context => {
+for (const change of ["stop", "move", "stop-unbound", "stop-delegate"]) test(`no MCP dispatch after ${change} during connection`, { timeout: 5000 }, async context => {
   const server = await startSessionServer(context);
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -267,20 +279,40 @@ for (const change of ["stop", "move"]) test(`no bound MCP dispatch after ${chang
   mcp.setRecords([{ id: "notes", label: "Notes", transport: "http", url: server.url, enabled: true,
     scope: { mode: "global", projects: [] } }], "/project");
   const [tool] = await mcp.toolsForProject("/project");
-  const settled = Promise.withResolvers();
-  const harness = fixture({ activeTurn: TURN_ID, sessionProjects,
+  let settled = Promise.withResolvers();
+  const delegated = change === "stop-delegate";
+  const harness = fixture({ activeTurn: delegated ? undefined : TURN_ID, sessionProjects,
     callMcp: (...args) => mcp.callTool(...args).finally(settled.resolve) });
+  const worker = { delegationId: "worker", taskTurnId: TURN_ID, status: "running", agentName: "audit" };
+  const sibling = { ...worker, delegationId: "sibling" };
+  if (delegated) harness.report([worker, sibling]);
   paused = true;
-  const payload = { ...fullPayload(), mode: change === "stop" ? "ptc" : "agent", toolName: tool.fullName, ptcBinding: tool.binding };
+  const payload = {
+    ...fullPayload(),
+    mode: change === "stop" ? "ptc" : "agent",
+    toolName: tool.fullName,
+    ...(delegated ? { backgroundSubagent: true, backgroundDelegationId: worker.delegationId } : {}),
+    ...(change === "stop" || change === "move" ? { ptcBinding: tool.binding } : {}),
+  };
   harness.notify("plugins.execute", payload);
   await entered.promise;
-  if (change === "stop") harness.stop();
-  else sessionProjects.set(SESSION_ID, "/other");
+  if (change === "move") sessionProjects.set(SESSION_ID, "/other");
+  else if (delegated) harness.report([{ ...worker, stopRequested: true }, sibling]);
+  else harness.stop();
   release.resolve();
   await settled.promise;
   await setImmediate();
   assert.equal(server.executions.length, 0);
   assertRefused(harness.calls.filter(call => call.method === "plugins.resolveExecution"), payload.executionId);
+  if (delegated) {
+    paused = false;
+    settled = Promise.withResolvers();
+    harness.notify("plugins.execute", { ...payload, executionId: "exec-2", backgroundDelegationId: sibling.delegationId });
+    await settled.promise;
+    await setImmediate();
+    assert.equal(server.executions.length, 1);
+    assert.equal(harness.calls.find(call => call.params.executionId === "exec-2").params.ok, true);
+  }
 });
 
 test("PTC cannot fall back to an unbound plugin call", async () => {
@@ -357,6 +389,36 @@ test("a payload without a session identity is refused on the same grounds", asyn
 
   assertRefused(await dispatch(f, payload), payload.executionId);
   assert.equal(f.invocations.length, 0);
+});
+
+test("an unbound MCP call cannot use a stale turn with or without the background marker", async () => {
+  for (const backgroundSubagent of [false, true]) {
+    const harness = fixture({ sessionProjects: new Map([[SESSION_ID, "/project"]]) });
+    const payload = { ...fullPayload(), toolName: "mcp_demo", backgroundSubagent };
+    assertRefused(await dispatch(harness, payload), payload.executionId);
+    assert.deepEqual(harness.mcpInvocations, []);
+  }
+});
+
+test("only the running delegate can dispatch after its parent ends, not a stopping sibling", async () => {
+  const sessionProjects = new Map([[SESSION_ID, null]]);
+  const running = { delegationId: "worker", taskTurnId: TURN_ID, status: "running", agentName: "audit" };
+  const payload = { ...fullPayload(), backgroundSubagent: true, backgroundDelegationId: "worker" };
+  for (const toolName of [TOOL_NAME, "mcp_demo"]) {
+    for (const id of ["stopping", "unknown", undefined]) {
+      const harness = fixture({ sessionProjects });
+      harness.report([running, { ...running, delegationId: "stopping", stopRequested: true }]);
+      assertRefused(await dispatch(harness, { ...payload, toolName, backgroundDelegationId: id }), payload.executionId);
+      assert.deepEqual([...harness.invocations, ...harness.mcpInvocations], []);
+    }
+    const live = fixture({ sessionProjects });
+    live.report([running]);
+    const [resolution] = await dispatch(live, { ...payload, toolName });
+    assert.equal(resolution.params.ok, true);
+    const removed = fixture();
+    removed.report([running]);
+    assertRefused(await dispatch(removed, { ...payload, toolName }), payload.executionId);
+  }
 });
 
 test("an mcprefixed tool keeps its own path", async () => {

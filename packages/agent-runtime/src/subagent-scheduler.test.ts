@@ -445,12 +445,16 @@ describe("SubagentScheduler", () => {
 
   it("reports notFound for missing ids and stopPending when a running delegation does not settle in time", async () => {
     vi.useFakeTimers();
-    const scheduler = new SubagentScheduler();
+    const onStatusChanged = vi.fn();
+    const scheduler = new SubagentScheduler({ onStatusChanged });
     const stuck = makeDelegation({ delegationId: "d-stuck" });
     // abort does NOT resolve completion or flip status
     scheduler.sessionDelegations("sess-1").set("d-stuck", stuck.record);
 
     const stopPromise = scheduler.stop("sess-1", ["d-stuck", "d-missing"]);
+    expect(onStatusChanged).toHaveBeenCalledWith("sess-1", [
+      expect.objectContaining({ delegationId: "d-stuck", stopRequested: true }),
+    ]);
     await vi.advanceTimersByTimeAsync(2_000);
     const result = await stopPromise;
 

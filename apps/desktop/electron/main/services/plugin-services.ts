@@ -35,6 +35,7 @@ import { createDesktopConsentService } from "../plugin-desktop-consent";
 import { PluginRuntime } from "../plugin-runtime";
 import { createSpeechService } from "./speech-service";
 import { PluginShortcutRegistry } from "../plugin-shortcut-registry";
+import { reportPluginCrash, reportPluginRecovered } from "./plugin-host-events";
 import { PluginWebSocketRegistry } from "../plugin-websocket";
 import { hostGlobalShortcutBindings } from "../bootstrap/launcher";
 import { UserMcpRuntime } from "../user-mcp";
@@ -57,6 +58,7 @@ import type { TurnEndedPayload } from "../runtime/session-coordination";
 import { resolveBuiltinPluginsDir, type HostProcess } from "../host-process";
 import { createBrowserPanelPicker, createBrowserPluginService } from "./browser-plugin-service";
 import { createPluginSessionContext } from "./plugin-session-context";
+import { artifactAnnouncements } from "./plugin-session-artifacts";
 import { createPluginSessionDirectory } from "./plugin-session-directory";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createPluginSessionProjectResolver } from "./plugin-session-project";
@@ -149,6 +151,7 @@ export function createPluginServices({
     getWorkspacePath,
   };
   const fileManagerComposerDrag = createFileManagerComposerDrag(fileManagerComposerContext, dataDir);
+  let expertHooks: { handleStateCall?: (pluginId: string, api: string, args: unknown[]) => Promise<unknown>; onPluginUnload?: (pluginId: string) => void } = {};
   ipcMain.on(PLUGIN_PANEL_COMPOSER_FILE_DRAG_CHANNEL, (event, payload: unknown) => {
     event.returnValue = !event.sender.isDestroyed() && event.senderFrame && event.senderFrame === event.sender.mainFrame
       ? fileManagerComposerDrag.begin(event.sender.id, payload)
@@ -376,9 +379,10 @@ export function createPluginServices({
       if (result.canceled || !result.filePaths[0]) return null;
       return result.filePaths[0];
     },
-    // Refused under every root and grant: the data directory holds provider keys
-    // and the session store, and a plugin reaching it would undo every other
-    // limit on this list.
+    handleExpertStateCall: (pluginId, api, args) => {
+      if (!expertHooks.handleStateCall) throw Object.assign(new Error("Expert state API unavailable"), { code: "UNSUPPORTED" });
+      return expertHooks.handleStateCall(pluginId, api, args);
+    },
     protectedPaths: () => [dataDir],
     listModels: async () => {
       // Same D080 degrade as skills/MCP/subagent catalog reads: a dead
@@ -447,26 +451,14 @@ export function createPluginServices({
     },
     complete: createPluginCompletion({ getHost, resolveAgentRuntimeLaunch, vendorOAuth }),
     onPluginSettingsChanged: () => { void invalidateCacheWarming(); },
-    // A plugin host process dying is contained: contributions are already
-    // deregistered by the runtime, we only have to tell the user and the UI.
-    onPluginCrash: ({ pluginId, exitCode, exitCodeHex }) => {
-      logger.app("plugin", "error", "plugin host process crashed", {
-        pluginId,
-        code: "PLUGIN_CRASHED",
-        data: {
-          exitCode,
-          ...(exitCodeHex ? { exitCodeHex } : {}),
-        },
-      });
-      // No toast here: the runtime already raised one through `showToast` on the
-      // same code path, and a second identical message reads as two failures.
-      // The view's page outlived the process behind its bridge, so it is a dead
-      // surface. Drop it; the renderer re-opens it on the pluginChanged event if
-      // the tab is still active and the plugin came back.
-      pluginViews.closePlugin(pluginId);
-      if (pluginId === BROWSER_PLUGIN_ID) browserHost.disposeGuest();
-      sendToRenderer(IPC.event.pluginChanged,{ reason: "crash", pluginId });
-    },
+    // A crash is contained: the runtime already cleaned contributions and
+    // toast state; the UI drops stale views and refreshes on pluginChanged.
+    onPluginCrash: (info) =>
+      reportPluginCrash(
+        { logger, pluginViews, browserHost, sendToRenderer, browserPluginId: BROWSER_PLUGIN_ID },
+        info,
+      ),
+    onPluginRecovered: (info) => reportPluginRecovered({ logger, sendToRenderer }, info),
     // Supervision state is UI-only: the runtime owns restarts, the renderer just
     // reflects what happened.
     onServiceChange: (status) => {
@@ -564,30 +556,18 @@ export function createPluginServices({
     pluginPanels.broadcast("browser:state", state);
     pluginViews.broadcast("browser:state", state);
   };
-  /**
-   * One fan-out for every session-lifecycle event, so a rule added here cannot
-   * apply to `session:turnEnded` and be forgotten for `session:activated`.
-   *
-   * The selected session and its project path are reported to the plugin
-   * processes and to the docked views that follow the user's selection; a
-   * detached `ui.panel` window is application-scoped and never receives them.
-   * Each surface owns its failure: one unreachable plugin process, panel or view
-   * must not suppress the other two.
-   */
   const broadcastSessionEvent = (event: string, payload: unknown): void => {
     const sessionId =
       (payload as { sessionId?: string } | null | undefined)?.sessionId ?? undefined;
-    // Selection events carry another project's session identity, so the
-    // fan-out holds the scope line the pull side (session.getActive,
-    // ui.revealView) already enforces: a project-scoped plugin does not
-    // receive a session its scope excludes (#1754). Sessions without a
-    // project fall back to the workspace-relative check.
-    const scopeFilter = sessionEventScopeFilter(
+    const inScope = sessionEventScopeFilter(
       event,
       sessionId,
       sessionProjects,
       pluginActiveInProject,
     );
+    const scopeFilter = event === "session:artifactsChanged"
+      ? (id: string) => !!inScope?.(id) && plugins.canReadArtifacts(id) && isPluginActiveInProject(id)
+      : inScope;
     try {
       plugins.broadcastEvent(event, [payload], scopeFilter);
     } catch (error) {
@@ -739,6 +719,15 @@ export function createPluginServices({
       sendToRenderer(IPC.event.pluginChanged, { reason: "agentExtensions" }),
     /** `pi.session.getActive`: the selected session as the shell shows it. */
     getActiveSession: () => pluginSession.snapshot(),
+    artifacts: {
+      getHost,
+      getSelectionRevision: pluginSession.getSelectionRevision,
+      reveal: path => shell.showItemInFolder(stripWinLongPrefix(path)),
+      chooseCopy: async name => {
+        const result = await dialog.showSaveDialog({ defaultPath: name });
+        return result.canceled ? undefined : result.filePath;
+      },
+    },
     getActiveDirectory: createPluginSessionDirectory({ dataDir, getHost, pluginSession, pluginActiveInProject }),
     isPluginActiveInProject,
     /**
@@ -759,31 +748,21 @@ export function createPluginServices({
         ...(location ? { location } : {}),
       });
     },
-    /**
-     * `pi.composer.suggest`: the runtime already checked the permission and
-     * shaped the text, and this only relays the offer to the shell that owns the
-     * composer.
-     */
+    /** `pi.composer.suggest`: relays offer to the shell composer. */
     suggestComposer: (offer) => composerSuggestion.offer(offer),
     getComposerSuggestionTarget: async (pluginId, input) => pluginActiveInProject(pluginId, pluginSession.snapshot()?.projectPath)
       ? composerSuggestion.getTarget(pluginId, input) : null,
     suggestComposerCandidates: (pluginId, input) => composerSuggestion.offerCandidates(pluginId, input),
-    /** `pi.composer.clearSuggestion`: drop this plugin's own line. */
     clearComposerSuggestion: (pluginId, sessionId) =>
       composerSuggestion.clearSuggestion(pluginId, sessionId),
     browser: createBrowserPluginService(browserHost, pluginViews, resolveBuiltinPluginsDir()),
     onPluginUnload: (pluginId) => {
       if (pluginId === BROWSER_PLUGIN_ID) browserHost.disposeGuest();
-      // A stopped plugin loses its line in the composer with it.
       composerSuggestion.clearPlugin(pluginId);
+      expertHooks.onPluginUnload?.(pluginId);
     },
   });
-  const speech = createSpeechService({
-    dataDir,
-    getHost,
-    plugins,
-    logger,
-  });
+  const speech = createSpeechService({ dataDir, getHost, plugins, logger });
   return {
     plugins,
     userMcp,
@@ -792,6 +771,7 @@ export function createPluginServices({
     sessionProjects,
     emitBrowserState,
     announceTurnEnded,
+    announceArtifactsChanged: artifactAnnouncements(pluginSession.snapshot, broadcastSessionEvent),
     observePersistedUserMessage,
     readPluginModelContext: modelContext.read,
     announceObservedSession,
@@ -801,6 +781,7 @@ export function createPluginServices({
     pluginSession,
     composerSuggestion,
     dropPluginFile: fileManagerComposerDrag.drop,
+    setExpertHooks: (next: typeof expertHooks) => { expertHooks = next; },
     speech,
   };
 }

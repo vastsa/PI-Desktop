@@ -18,6 +18,10 @@ const toolSources = await readFile(
   new URL("../../../crates/host-core/src/tools/mod.rs", import.meta.url),
   "utf8",
 );
+const bashLaunch = await readFile(
+  new URL("../../../crates/host-core/src/tools/bash_launch.rs", import.meta.url),
+  "utf8",
+);
 const rpcSources = await readFile(
   new URL("../../../crates/host-core/src/rpc/mod.rs", import.meta.url),
   "utf8",
@@ -73,14 +77,15 @@ test("host-core accepts optional Bash background and initial-wait flags", () => 
   assert.ok(params, "ToolsExecuteParams must define the Host wire fields");
   assert.match(params, /#\[serde\(default\)\]\s+pub run_in_background: bool,/);
   assert.match(params, /#\[serde\(default\)\]\s+pub yield_after_initial_wait: bool,/);
+  assert.match(toolSources, /use bash_launch::tool_bash;/);
   assert.match(
-    toolSources,
+    bashLaunch,
     /if options\.run_in_background \{[\s\S]*?spawn_background_task_with_continuation/,
   );
 });
 
 test("a background Bash call returns a backgroundTaskId and never a blocking stdout payload", () => {
-  assert.match(toolSources, /"backgroundTaskId": started/);
+  assert.match(bashLaunch, /"backgroundTaskId": started/);
 });
 
 test("turn cancellation and timeout cannot reach a background task: it never registers a bash cancellation", () => {

@@ -13,7 +13,6 @@ const t = (key, values) => values?.name ? `${key}: ${values.name}` : key;
 const store = {
   sessions: [],
   editUserMessage: async () => true,
-  activateMessageRevision: async () => {},
   deleteMessage: async () => {},
   selectSession: async () => {},
   showToast: () => {},
@@ -43,6 +42,9 @@ function loadComponent(name, extras = {}) {
     "react/jsx-runtime": jsxRuntime,
     "react-i18next": { useTranslation: () => ({ t }) },
     "../../../stores/app-store": { useAppStore },
+    "../../experts/experts-store": {
+      useExpertsStore: (selector) => selector({ resolutions: {} }),
+    },
     "../../../lib/remote-session-safety": { isRemoteSession, safeSessionSummary, sessionAllows },
     "../../../plugins/renderer-slots/use-slots": {
       useSlotSessionId: () => "local-session",
@@ -57,6 +59,7 @@ function loadComponent(name, extras = {}) {
     "../../../components/ui": { TooltipButton, Button: ({ children, variant, ...props }) => React.createElement("button", props, children) },
     "../DirectoryReferenceCard": { DirectoryReferenceCard: () => null },
     "./shared": shared,
+    "./ResendConfirmDialog": { ResendConfirmDialog: () => null },
     "./menu-items": { userMessageMenuItems: () => [] },
     "./TranscriptMenu": {
       useTranscriptMenu: () => () => {},
@@ -92,8 +95,6 @@ const userMessage = {
   content: "Review the changes",
   status: "complete",
   createdAt: "2026-09-13T12:00:00.000Z",
-  revisionCount: 3,
-  activeRevision: 2,
 };
 const provenance = {
   messageId: "delivery-id",
@@ -104,12 +105,11 @@ const provenance = {
 };
 const render = (message) => renderToStaticMarkup(React.createElement(MessageRow, { message, isRunning: false }));
 
-test("a human message keeps editing, deletion and regenerate navigation", () => {
+test("a human message keeps editing and deletion", () => {
   const html = render(userMessage);
   assert.match(html, /class="message-row user"/);
   assert.match(html, /aria-label="chat.editMessage"/);
   assert.match(html, /aria-label="chat.deleteMessage"/);
-  assert.match(html, /aria-label="chat.revisions"/);
 });
 
 test("an attributed session message names its source and cannot be edited as human input", () => {
@@ -121,7 +121,7 @@ test("an attributed session message names its source and cannot be edited as hum
   assert.match(html, /sessionCollaboration.openSource: Parent review/);
   assert.match(html, /Review the changes/);
   assert.match(html, /aria-label="chat.copy"/);
-  assert.doesNotMatch(html, /chat.editMessage|chat.deleteMessage|chat.revisions|chat.userMessage/);
+  assert.doesNotMatch(html, /chat.editMessage|chat.deleteMessage|chat.userMessage/);
 });
 
 test("completion callbacks display as reports while keeping plain text untrusted", () => {

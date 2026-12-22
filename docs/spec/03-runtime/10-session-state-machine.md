@@ -34,7 +34,10 @@ Goal is carried by **a staged run plus one persisted session goal** (issue
 #1995). A Goal send starts the staged run as it always did, and then records
 that run's objective as the session's goal record: an existing open goal is
 edited to the new objective, a paused one is resumed, and a final one is
-replaced — so there is never a second "start goal" entry point. The run state
+replaced — so there is never a second "start goal" entry point. Once a Goal
+occupies the Task Slot, an ordinary user prompt starts a Goal run bound to that
+existing Goal and preserves its objective, acceptance criteria, revision, and
+remaining budget instead of replacing it. The run state
 machine stays authoritative for execution; the goal record owns the
 longer-lived contract — status (`active | paused | achieved | abandoned`, the
 last two final), the budget, the usage counters, the last run that carried it,
@@ -139,18 +142,23 @@ turn that has ended.
     Fork/Edit still creates a new idle session id with no shared turn,
     permission wait, runtime, or provider-cache state (D134).
 12. `EnterPlanMode` and `SubmitPlan` each require a single-call assistant
-    batch. `SubmitPlan` creates one immutable `.pi/plan/*.md` artifact and
-    one pending `plan_approvals` row. Attempts to enter or submit the retired
-    Goal proposal flow fail with `PLAN_GOAL_ACTIVATION_DISABLED`.
+    batch. `SubmitPlan` creates a `.pi/plan/*.md` artifact on initial
+    submission (reusing and updating that file in place on subsequent revisions
+    of the same Plan) and creates one pending `plan_approvals` row retaining
+    the immutable Markdown snapshot and hash for that revision. Attempts to
+    enter or submit the retired Goal proposal flow fail with
+    `PLAN_GOAL_ACTIVATION_DISABLED`.
 13. Only a matching `plans.resolve` can settle a pending proposal. Approval
-    atomically changes the durable mode to Agent, stores the selected explicit
+    atomically transitions the Plan task to `executing` while preserving the
+    session's Base Mode (`Agent` or `PTC`), stores the selected explicit
     permission mode, assigns an execution ID, and changes the row's
     `execution_state` to `queued`.
 14. Approve and reject are the only resolution actions. Rejection and expiry
-    close the pending row, then return the live state to the editable
-    planning state of the same contract mode
-    and grant no execution tools. A pending interruption does the same; a
-    queued/running interruption after approval stays Agent.
+    close the pending row, then return the live state to editable `writing`
+    planning while preserving Base Mode (`Agent` or `PTC`) and granting no
+    execution tools. A pending interruption does the same; a queued/running
+    interruption after approval preserves the session's Base Mode (`Agent` or
+    `PTC`) and releases the task slot to `none`.
 15. A competing direct prompt, Plan submission, configuration change or
     execution is rejected while the session has an active turn, pending
     approval or queued/running execution. Generic configuration is accepted only
@@ -160,10 +168,9 @@ turn that has ended.
     (spec 13 §4). While running, the renderer refuses entry into or exit from
     PTC without staging the mode change or altering the draft. Queue admission
     is not execution.
-16. A later Plan turn may revise a
-    rejected/expired/interrupted checkpoint and
-    must create a new immutable artifact rather than overwrite the earlier
-    snapshot.
+16. A later Plan turn may revise a rejected/expired/interrupted checkpoint by
+    reusing and updating the session's single `.pi/plan/*.md` file in place,
+    while recording a new immutable approval snapshot/hash per submission.
 17. A terminal parent provider/stream error aborts leftover delegates and
     returns the session to idle so Continue is accepted. Parent idle with
     running delegates still keeps the turn open (D328 / D352). System-interrupted
@@ -205,9 +212,9 @@ transcript-file line first, index transaction second.
 - temporary-session tool binding: a path-less session uses its own
   `<data_dir>/scratch/<sessionId>` root while keeping `projectPath` absent;
   Plan/Goal workspace validation continues to require a persisted project
-- Plan submission: write exact Markdown bytes to a new unique `.pi/plan/*.md`,
-  record path/hash/size plus the kind and structured title/question, and insert
-  a `pending`
+- Plan submission: create or update the session's single `.pi/plan/*.md` file
+  in place, record path plus an immutable per-approval snapshot/hash/size and
+  the kind and structured title/question, and insert a `pending`
   `plan_approvals` row before the approval event
 - Plan or legacy Goal approval: approval outcome, mode transition, permission mode,
   execution
@@ -238,12 +245,15 @@ transcript-file line first, index transaction second.
    leaves the queue intact
 9. Agent, PTC, Plan and Goal share one pi Agent. Selecting Plan and calling
    `EnterPlanMode` from Agent or PTC converge on planning. Approval resumes
-   in Agent. Selecting Goal and sending input starts a staged run, not planning.
+   in the session's preserved Base Mode (`Agent` or `PTC`). Selecting Goal and
+   sending input starts a staged run, not planning.
 10. Contract policy gates Bash by permission mode and denies Write/Edit and
     non-plan-safe plugin actions even with `auto` or session grants. A Goal
-    claim uses the frozen stage policy even after the input resets to Agent.
-11. `SubmitPlan` writes an exact unique `.pi/plan/*.md` artifact with hash/size,
-    keeps title/question structured, and only approve/reject can resolve its
+    claim uses the frozen stage policy even after the input resets to the
+    session's Base Mode (`Agent` or `PTC`).
+11. `SubmitPlan` writes or updates the session's single `.pi/plan/*.md` file in
+    place while recording an immutable per-approval snapshot/hash/size, keeps
+    title/question structured, and only approve/reject can resolve its
     `plan_approvals` row
 12. Expiry uses `PLAN_APPROVAL_TIMEOUT`; startup interruption, shell failure,
     and process recovery are fail closed, and restart does not replay pending,

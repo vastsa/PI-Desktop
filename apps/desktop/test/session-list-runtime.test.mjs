@@ -19,6 +19,7 @@ const imports = {
   "../services/session-collaboration": {},
   "../services/session-search": { localNativeProjectPaths },
   "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },
+  "../experts/expert-launch": { prepareExpertForTurnLaunch: async () => ({ ok: true }), validateSessionBaseModeSwitch: async () => undefined },
 };
 const loaded = { exports: {} };
 new Function("require", "exports", "module", outputText)((id) => {

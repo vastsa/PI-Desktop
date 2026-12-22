@@ -2548,7 +2548,7 @@ conversation content or credentials. A skipped test remains NOT RUN, not PASS.
   model without the Fast mode opt-in refuses `/ultrafast` with the same hint.
   The tier survives fork and restart.
 - **Specs linked**: `03-runtime/11-provider-model-system.md`,
-  `03-runtime/04-data-storage.md` (v27, v35), `04-ux/04-builtin-commands.md`,
+  `03-runtime/04-data-storage.md` (v27, v44), `04-ux/04-builtin-commands.md`,
   ADR 0334, issues #1657, #2507.
 - **Status**: Automated coverage: `apps/desktop/test/fast-mode-command.test.mjs`
   (draft → created session, toggle, refusals, remote, chip),

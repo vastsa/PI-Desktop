@@ -140,15 +140,15 @@ export async function transcriptStatusProbe() {
       check(Math.abs(initialGap - 52) <= pixelTolerance,
         `${mode}: initial wait retains the user action row (${initialGap}px)`);
 
-      await render({ messages: [{ ...user, revisionCount: 3, activeRevision: 2 }] });
+      await render({ messages: [user] });
       for (const width of [window.innerWidth, 320]) {
         host.style.width = `${width}px`;
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         const buttons = [...host.querySelectorAll<HTMLButtonElement>(".message-row.user .message-actions button")];
         const copy = buttons.find((button) => button.getAttribute("aria-label") === i18n.t("chat.copy"));
-        check(buttons.length === 5 && copy && !copy.disabled &&
+        check(buttons.length === 3 && copy && !copy.disabled &&
           buttons.filter((button) => button !== copy).every((button) => button.disabled),
-          `${mode}/${width}: copy available; edit, delete and revisions disabled during wait`);
+          `${mode}/${width}: copy available; edit and delete disabled during wait`);
         copy?.focus();
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         const status = host.querySelector(".transcript-runtime-status")?.getBoundingClientRect();

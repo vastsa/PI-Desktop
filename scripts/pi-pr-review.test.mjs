@@ -205,8 +205,7 @@ test("usage reports the pi-agent-action source and estimated USD amounts from li
   const body = state.comments[0].body;
   assert.match(body, /Est\. \(USD\)/);
   assert.ok(body.includes("$0.0204"));
-  assert.ok(body.includes("$0.0102"));
-  assert.ok(body.includes("**$0.0918**"));
+  assert.ok(body.includes("**$0.1020**"));
   assert.ok(body.includes("Run by [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action/)."));
   assert.doesNotMatch(body, /models\.dev|仅供参考|estimates?/i);
   assert.equal(models.pricing("no-such-model"), null);
@@ -849,8 +848,15 @@ test("mention commands, review models and effort are independent", () => {
     assert.equal(models.mentionStage({payload:{comment:{body}}}), stage);
     assert.equal(models.mentionStage({payload:{review:{body}}}), stage);
   }
-  for (const key of ["triage", "refine", "docs"]) assert.equal(models.profile(key).model, "hy4-flash");
-  for (const key of ["implementation", "analysis", "security", "data", "docs", "summary"]) assert.equal(models.profile(key).thinking, "max");
+  for (const key of ["triage", "refine"]) assert.equal(models.profile(key).model, "hy4-flash");
+  const reviewEffort = { analysis: "high", correctness: "max", security: "max", data: "max",
+    docs: "low", shard: "high", verify: "high", delta: "high", summary: "high" };
+  for (const [stage, thinking] of Object.entries(reviewEffort)) {
+    assert.equal(models.profile(stage).provider, "deepseek");
+    assert.equal(models.profile(stage).model, "deepseek-v4.1-flash");
+    assert.equal(models.profile(stage).thinking, thinking);
+  }
+  assert.equal(models.profile("implementation").thinking, "max");
   assert.throws(() => models.profile("constructor"));
   assert.throws(() => models.profile("docs", {stages:{docs:{provider:"a", model:"b", thinking:"invalid"}}}));
   for (const stage of Object.keys(report)) assert.ok(reports.promptFor(stage).includes("Review only this dimension"));

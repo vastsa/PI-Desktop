@@ -1,5 +1,8 @@
 import type { PluginComposerSuggestInput, PluginComposerSuggestResult, PluginComposerClearSuggestionInput, PluginComposerSuggestCandidatesInput, PluginComposerSuggestionTargetInput } from "./composer-suggestions.js";
 export * from "./composer-suggestions.js";
+export type * from "./session-artifacts.js";
+import type { PluginActiveSession } from "./session-selection.js";
+export type * from "./session-selection.js";
 import { isValidBusTopic, isValidBusTopicPattern } from "./bus-topics.js";
 import { validateContextCardDeclarations, type PluginContextCardContrib, type PluginContextCardHooks } from "./context-cards.js";
 import type { PluginLocalizedString } from "./localized-string.js";
@@ -9,24 +12,14 @@ export * from "./context-cards.js";
 import { validateAgentContributions, type ContextStrategyContribution } from "./context-strategies.js";
 export type * from "./context-strategies.js";
 export { MAX_AGENT_EXTENSIONS_PER_PLUGIN } from "./context-strategies.js";
+import { validateExpertContributions, type PluginExpertContrib } from "./experts.js";
+export * from "./experts.js";
 export * from "./localized-string.js";
-import {
-  parseFsPolicy,
-  resolveFsAccess,
-  PLUGIN_FS_MODES,
-  type PluginFsPolicy,
-} from "./fs-policy.js";
+import { parseFsPolicy, resolveFsAccess, PLUGIN_FS_MODES, type PluginFsPolicy } from "./fs-policy.js";
 import { validateMcpServer } from "./mcp-config.js";
 import { parseNetDomains, type PluginNetDomain } from "./net-policy.js";
-import {
-  isThemeAssetPath,
-  normalizeThemeAssetPath,
-  THEME_ASSET_EXTENSIONS,
-} from "./theme-css.js";
-import {
-  validatePluginThemeVariableDeclaration,
-  type PluginThemeVariableContrib,
-} from "./theme-variables.js";
+import { isThemeAssetPath, normalizeThemeAssetPath, THEME_ASSET_EXTENSIONS } from "./theme-css.js";
+import { validatePluginThemeVariableDeclaration, type PluginThemeVariableContrib } from "./theme-variables.js";
 
 /** Host-mediated HTTP request; redirect defaults to the legacy follow policy. */
 export type PluginNetFetchInput = {
@@ -183,6 +176,8 @@ export type PluginManifest = {
      */
     agentExtensions?: string[];
     contextStrategies?: ContextStrategyContribution[];
+    /** Multi-version Session Experts contributed by this plugin. */
+    experts?: PluginExpertContrib[];
     /**
      * Providers this plugin adds to Settings' provider list. Requires the
      * `provider.register` permission; each row is read-only for the user and
@@ -978,31 +973,6 @@ export type PluginLlmContext = {
   truncated: boolean;
 };
 
-/**
- * The host turn one session is running right now (spec 07-plugins/03 §session).
- *
- * `turnId` is the durable identity the host opened for that turn, so a plugin
- * can scope its own work by turn instead of guessing from the previous turn's
- * end event or from draft changes. `startedAt` is the host's clock in epoch ms.
- */
-export type PluginActiveTurn = {
-  readonly turnId: string;
-  readonly startedAt: number;
-};
-
-/**
- * The session the user is looking at, as the host shows it.
- *
- * `projectPath` is the working directory of the session's project (`null` for a
- * session without one). `activeTurn` is `null` while the session is idle. The
- * snapshot is a value, not a handle: the session can change or stop between two
- * calls, so a plugin must compare `sessionId` instead of assuming it held.
- */
-export type PluginActiveSession = {
-  readonly sessionId: string;
-  readonly projectPath: string | null;
-  readonly activeTurn: PluginActiveTurn | null;
-};
 
 export type PluginSessionDirectory = Pick<PluginActiveSession, "sessionId" | "projectPath"> & {
   readonly path: string;
@@ -1303,6 +1273,7 @@ export type PluginModelContextInput = PluginSessionTurnStarted & { projectId?: s
 export type PluginModelContextResult = { text: string };
 
 type PluginObservedSessionEvents = {
+  "session:artifactsChanged": import("./session-artifacts.js").PluginArtifactsChanged;
   "composer:suggestionRegenerate": PluginSessionTurnStarted & { requestId: string };
   "session:turnStarted": PluginSessionTurnStarted;
   "session:userMessagePersisted": PluginSessionUserMessagePersisted;
@@ -1508,6 +1479,7 @@ export type PluginHostApi = {
     getActive: () => Promise<PluginActiveSession | null>;
     /** Local scratch location only. Requires workspace fs.read; does not extend the plugin's file grants. */
     getActiveDirectory?: () => Promise<PluginSessionDirectory | null>;
+    artifacts?: import("./session-artifacts.js").PluginSessionArtifacts;
     getAutoTitleContext: (input: { sessionId: string }) => Promise<PluginAutoTitleContext | null>;
     setAutoTitle: (input: {
       sessionId: string;
@@ -1715,6 +1687,7 @@ export const PLUGIN_PERMISSIONS = [
   // (`composer.transform`) rather than with the display-only grants.
   "composer.suggest",
   "agent.extension",
+  "agent.expert",
   // Renderer slots (`docs/plugin-plan/ui/`): the entry module loads into the
   // host renderer's own document, so the surface it can touch is the
   // renderer itself. One umbrella permission, like `agent.extension`.
@@ -1725,6 +1698,8 @@ export const PLUGIN_PERMISSIONS = [
   "models.list",
   "project.create",
   "session.read",
+  "session.artifacts.read",
+  "session.artifacts.preview",
   "session.observe",
   "session.import",
   "session.read.own",
@@ -1878,6 +1853,9 @@ export function validateManifest(raw: unknown): {
   ) {
     return { ok: false, error: "contributes.agentExtensions requires the agent.extension permission" };
   }
+  if (!contributesError && m.contributes?.experts?.length && !(Array.isArray(m.permissions) && m.permissions.includes("agent.expert"))) {
+    return { ok: false, error: "contributes.experts requires the agent.expert permission" };
+  }
   if (
     !contributesError &&
     (m.contributes?.providers?.length ?? 0) > 0 &&
@@ -1966,6 +1944,8 @@ export function validateContributions(
   }
   const cardsError = validateContextCardDeclarations(contributes.contextCards);
   if (cardsError) return cardsError;
+  const expertsError = validateExpertContributions(contributes.experts);
+  if (expertsError) return expertsError;
 
   if (contributes.sessionCollaborationSidebar !== undefined && contributes.sessionCollaborationSidebar !== true) {
     return "contributes.sessionCollaborationSidebar must be true when present";

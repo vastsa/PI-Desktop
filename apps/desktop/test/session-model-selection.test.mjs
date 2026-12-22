@@ -9,7 +9,7 @@ const { createSessionCoordination } = await import("../src/stores/runtime/sessio
 const { createSessionRuntime } = await import("../src/stores/runtime/session-runtime.ts");
 const { createEventsSlice } = await import("../src/stores/slices/events-slice.ts");
 const { createQueueSlice } = await import("../src/stores/slices/queue-slice.ts");
-const { decorateSessions, withoutRecordKey } = await import("../src/stores/helpers/store-helpers.ts");
+const { decorateSessions, reconcileSessionList, withoutRecordKey } = await import("../src/stores/helpers/store-helpers.ts");
 const { api } = await import("../src/lib/api.ts");
 const { registerSessionModelIpc } = await import("../electron/main/ipc/session-model-ipc.ts");
 
@@ -207,6 +207,24 @@ test("a policy edit during model acknowledgement retains the latest pending mode
   assert.equal(backend.durable().fastMode, true);
   assert.equal(backend.durable().modelId, "B");
   assert.equal(api.configureSessionModel.mock.callCount(), 1, "unknown delivery does not replay the save");
+});
+
+test("an Ultrafast switch staged mid-turn keeps its tier across a model pick and a list refresh", async t => {
+  const f = fixture();
+  const backend = savedSessionFixture(t, f);
+  await f.slice.configureActiveSession({ ...modelA, mode: "agent", fastMode: true, fastModeTier: "ultrafast" });
+  const [listed] = reconcileSessionList([backend.durable()], f.get(), f.runtime);
+  assert.equal(listed.fastModeTier, "ultrafast");
+  const save = f.slice.configureActiveSession(config);
+  await backend.saved.promise;
+  backend.ack.resolve();
+  await save;
+  assert.equal(f.get().sessions[0].fastModeTier, "ultrafast");
+  f.finish();
+  await f.flush();
+  assert.equal(backend.durable().modelId, "B");
+  assert.equal(backend.durable().fastMode, true);
+  assert.equal(backend.durable().fastModeTier, "ultrafast");
 });
 
 test("terminal flush cannot persist stale A while the saved model B awaits acknowledgement", async t => {

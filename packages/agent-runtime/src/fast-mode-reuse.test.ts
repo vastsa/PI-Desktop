@@ -244,4 +244,34 @@ describe("fast mode across a trusted extension model switch", () => {
       await runtime.dispose();
     }
   });
+
+  it("keeps the session tier when a model picked after an extension model turns the switch back on", async () => {
+    const runtime = createRuntime(true);
+    runtime.setFastMode(true, "ultrafast");
+    const internals = runtime as unknown as {
+      extensionRunner?: unknown;
+      setExtensionModel(model: unknown): Promise<boolean>;
+      fastMode: boolean;
+      provider: typeof relayProvider;
+      model: Model<Api>;
+      models: unknown;
+    };
+    const launch = { provider: internals.provider, model: internals.model, models: internals.models };
+    internals.extensionRunner = {
+      hasHandlers: () => false,
+      findAgentModel: () => extensionAgent([]),
+    };
+    const bodies: CapturedRequest[] = [];
+    try {
+      expect(await internals.setExtensionModel(extensionModel)).toBe(true);
+      expect(internals.fastMode).toBe(false);
+      // A live model pick carries only the switch, never the tier.
+      Object.assign(internals, launch, { fastMode: true });
+      await requestOnce(runtime, capturingFetch(bodies));
+      expect(bodies[0]?.service_tier).toBe("ultrafast");
+    } finally {
+      internals.extensionRunner = undefined;
+      await runtime.dispose();
+    }
+  });
 });

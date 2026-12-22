@@ -94,6 +94,15 @@ pub struct PlanExecution {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PlanFileModifiedDetail {
+    pub relative_path: String,
+    pub previous_sha256: String,
+    pub current_sha256: String,
+    pub current_markdown: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlanResolution {
     pub status: String,
     pub proposal: PlanProposal,
@@ -101,6 +110,8 @@ pub struct PlanResolution {
     pub target_permission_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub execution: Option<PlanExecution>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_modified: Option<PlanFileModifiedDetail>,
 }
 
 #[derive(Debug, Default)]

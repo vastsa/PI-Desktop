@@ -28,7 +28,9 @@ mod rpc;
 mod scheduled;
 mod scratch;
 mod secrets;
+mod session_artifacts;
 mod session_collaboration;
+mod session_experts;
 mod session_goals;
 mod session_search;
 mod session_worktrees;
@@ -36,6 +38,7 @@ mod sessions;
 #[cfg(any(windows, test))]
 mod ssh_askpass;
 mod state;
+mod task_slot;
 mod todos;
 mod tool_budget;
 mod tools;
@@ -123,6 +126,7 @@ async fn main() -> anyhow::Result<()> {
             // (D671): live transcripts still reference their cards.
             visualizations::sweep(&data_dir, &live);
             review::sweep(&data_dir, &live);
+            session_artifacts::sweep(&st.db, &live);
             tools::hashline::sweep(&data_dir, &live);
         }
     }

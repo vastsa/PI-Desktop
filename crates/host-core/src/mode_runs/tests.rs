@@ -105,6 +105,7 @@ pub(super) fn start_run(fx: &Fixture, sid: &str, turn: &str) -> ClaimResult {
             session_id: sid.into(),
             input: "ship it".into(),
             turn_id: turn.into(),
+            bind_existing_goal: false,
         },
     )
     .unwrap()
@@ -545,7 +546,8 @@ fn configure_while_a_run_is_open() {
             StartParams {
                 session_id: sid.clone(),
                 input: String::new(),
-                turn_id: "t2".into()
+                turn_id: "t2".into(),
+                bind_existing_goal: false,
             }
         )
         .unwrap_err()
@@ -560,7 +562,8 @@ fn configure_while_a_run_is_open() {
             StartParams {
                 session_id: sid.clone(),
                 input: String::new(),
-                turn_id: "t2".into()
+                turn_id: "t2".into(),
+                bind_existing_goal: false,
             }
         )
         .unwrap_err()
@@ -613,31 +616,32 @@ fn legacy_ptc_sessions_do_not_gain_builtin_permissions_on_upgrade() {
     drop(db);
 
     let db = Database::open(&path).unwrap();
+    // Verify the v39->v40 PTC migration backup preserved fail-closed transitions,
+    // and v40->v41 Epoch 2 cleanly normalized legacy sessions to `agent` with
+    // custom snapshots cleared (never granting built-in PTC to legacy custom `ptc`).
+    let backup40 = rusqlite::Connection::open(path.with_extension("sqlite.v40.bak")).unwrap();
+    let v40_mode = |id: &str| -> (String, Option<String>) {
+        backup40
+            .query_row(
+                "SELECT mode, mode_snapshot_hash FROM sessions WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(v40_mode("unresolved"), ("plan".into(), None));
+    assert_eq!(v40_mode("mismatch"), ("plan".into(), None));
+    assert_eq!(v40_mode("staged"), ("ptc".into(), Some(staged.hash)));
     for id in ["unresolved", "dangling", "mismatch", "custom", "staged"] {
-        assert_eq!(
-            tool_policy(&db, id).unwrap(),
-            Some(ToolPolicy::Contract),
-            "{id}"
-        );
-        assert!(!allows_builtin_agent_tools(&db, id).unwrap());
+        assert_eq!(mode_row(&db, id), ("agent".into(), None), "{id}");
     }
-    assert_eq!(mode_row(&db, "unresolved"), ("plan".into(), None));
-    assert_eq!(mode_row(&db, "mismatch"), ("plan".into(), None));
-    assert_eq!(mode_row(&db, "staged"), ("ptc".into(), Some(staged.hash)));
-    assert_eq!(
-        ptc_session_snapshot(&db, "custom").unwrap(),
-        Some(old.value)
-    );
     assert!(ptc_session_snapshot(&db, "unresolved").is_err());
     configure(&db, "custom", "ptc", None).unwrap();
     assert_eq!(
         authorization(&db, "custom").unwrap().unwrap().plugin_mode(),
-        "plan"
+        "ptc"
     );
-    assert_eq!(
-        mode_row(&db, "custom"),
-        ("ptc".into(), Some(old.hash.clone()))
-    );
+    assert_eq!(mode_row(&db, "custom"), ("ptc".into(), None));
     assert_eq!(mode_row(&db, "other"), ("agent".into(), None));
     let backup = rusqlite::Connection::open(crate::db::migration_backup_path(&path, 39)).unwrap();
     let original: String = backup
@@ -662,18 +666,14 @@ fn legacy_ptc_sessions_do_not_gain_builtin_permissions_on_upgrade() {
     );
     assert_eq!(
         tool_policy(&reopened, "dangling").unwrap(),
-        Some(ToolPolicy::Contract)
+        Some(ToolPolicy::Agent)
     );
-    reopened
-        .conn()
-        .execute("DELETE FROM mode_snapshots WHERE hash = ?1", [old.hash])
-        .unwrap();
+    assert_eq!(mode_row(&reopened, "dangling"), ("agent".into(), None));
     assert_eq!(
         tool_policy(&reopened, "custom").unwrap(),
-        Some(ToolPolicy::Contract)
+        Some(ToolPolicy::Agent)
     );
-    assert!(configure(&reopened, "custom", "ptc", None).is_err());
-    assert!(ptc_session_snapshot(&reopened, "custom").is_err());
+    assert!(ptc_session_snapshot(&reopened, "custom").unwrap().is_none());
 }
 
 #[test]

@@ -464,10 +464,10 @@ fn v25_database_gains_session_fast_mode_defaulting_off() {
     assert!(!summary.fast_mode);
 }
 
-/// v42 adds the per-session speed tier (#2507). A session that already had
+/// v44 adds the per-session speed tier (#2507). A session that already had
 /// `/fast` on keeps it and requests the only tier older versions knew.
 #[test]
-fn v41_database_gains_session_fast_mode_tier_defaulting_to_fast() {
+fn v43_database_gains_session_fast_mode_tier_defaulting_to_fast() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pi.sqlite");
     let session_id = {
@@ -491,13 +491,13 @@ fn v41_database_gains_session_fast_mode_tier_defaulting_to_fast() {
         db.conn()
             .execute_batch("ALTER TABLE sessions DROP COLUMN fast_mode_tier;")
             .unwrap();
-        db.conn().pragma_update(None, "user_version", 41).unwrap();
+        db.conn().pragma_update(None, "user_version", 43).unwrap();
         session.id
     };
 
     let db = Database::open(&path).unwrap();
     assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
-    assert!(migration_backup_path(&path, 41).exists());
+    assert!(migration_backup_path(&path, 43).exists());
     let summary = crate::sessions::get_session(&db, &session_id)
         .unwrap()
         .unwrap()
@@ -681,7 +681,6 @@ fn fresh_open_creates_latest_schema() {
         "turns",
         "notifications",
         "messages",
-        "message_revisions",
         "artifacts",
         "scheduled_tasks",
         "task_runs",
@@ -693,6 +692,10 @@ fn fresh_open_creates_latest_schema() {
     ] {
         assert!(table_exists(db.conn(), table), "missing {table}");
     }
+    assert!(
+        !table_exists(db.conn(), "message_revisions"),
+        "new databases must not create the retired answer-version index"
+    );
     let thinking_column: (String, String) = db
         .conn()
         .query_row(
@@ -745,11 +748,7 @@ fn fresh_open_creates_latest_schema() {
     assert_eq!(scheduled_mode_columns, 0);
 
     // v7: transcript payloads live in per-session files, not columns.
-    for (table, column) in [
-        ("messages", "content_json"),
-        ("messages", "meta_json"),
-        ("message_revisions", "messages_json"),
-    ] {
+    for (table, column) in [("messages", "content_json"), ("messages", "meta_json")] {
         let n: i64 = db
             .conn()
             .query_row(
@@ -940,10 +939,11 @@ fn migrates_v7_chat_modes_settings_and_scheduled_values_to_plan() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(mode, "plan");
+    // v7->v8 migrated `chat` -> `plan`; v40->v41 Epoch 2 normalizes `plan` -> `agent`.
+    assert_eq!(mode, "agent");
     assert_eq!(
         db.get_setting("app").unwrap().unwrap()["defaultMode"],
-        serde_json::json!("plan")
+        serde_json::json!("agent")
     );
     let settings = db.get_setting("app").unwrap().unwrap();
     assert_eq!(settings["theme"], serde_json::json!("dark"));

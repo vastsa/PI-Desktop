@@ -196,6 +196,7 @@ function createRuntime(
   overrides: Partial<{
     provider: RuntimeProviderConfig;
     mode: Mode | "chat";
+    planTaskActive: boolean;
     thinkingLevel: SessionThinkingLevel;
     backgroundJobContinuationEnabled: boolean;
     history: UiMessage[];
@@ -232,6 +233,7 @@ function createRuntime(
     subagentScheduler: overrides.subagentScheduler,
     sessionId: "session-1",
     mode: overrides.mode === "chat" ? "plan" : overrides.mode ?? "agent",
+    planTaskActive: overrides.planTaskActive,
     jevApiKey: overrides.jevApiKey,
     codemodeEnabled: overrides.codemodeEnabled,
     turnId: overrides.turnId,
@@ -1055,6 +1057,32 @@ function assistantMessage(overrides: {
 }
 
 describe("foreground cache warming through the normal turn", () => {
+  it("scopes trusted instructions to the active Plan instead of its PTC base", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-plan-instructions-"));
+    const entry = join(root, "rules.mjs");
+    await writeFile(entry, `export default pi => {
+      pi.on('session_instructions', ({ mode }) => ({ text: 'fixed-guidance:' + mode }));
+      pi.on('before_agent_start', ({ mode, systemPrompt }) => ({ systemPrompt: systemPrompt + '\\nturn-guidance:' + mode }));
+    }`);
+    const runtime = createRuntime({
+      mode: "ptc", planTaskActive: true, host: { call: vi.fn().mockResolvedValue({}) },
+      trustedExtensions: [{ id: entry, entry, root, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }],
+    });
+    const agent = (runtime as unknown as { agent: Agent }).agent;
+    let guidance: string[] = [];
+    vi.spyOn(agent, "prompt").mockImplementation(async () => {
+      guidance = agent.state.systemPrompt.match(/(?:fixed|turn)-guidance:\w+/g) ?? [];
+    });
+    try {
+      await runtime.loadTrustedExtensions();
+      await runtime.prompt({ text: "Draft a plan" }, "user-1", "turn-1");
+      expect(guidance).toEqual(["fixed-guidance:plan", "turn-guidance:plan"]);
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it.each(["missing", "revoked on retry"])("blocks managed guidance when authorization is %s", async (condition) => {
     const root = await mkdtemp(join(tmpdir(), "pi-owner-check-"));
     const entry = join(root, "rules.mjs");
@@ -3752,6 +3780,7 @@ describe("DesktopAgentRuntime configuration matching", () => {
 
     expect(systemPrompt).toContain("Windows PowerShell");
     expect(systemPrompt).toContain("$env:PI_SCRATCH_DIR");
+    expect(systemPrompt).toContain("$env:PI_OUTPUT_DIR");
     expect(systemPrompt).not.toContain("Git Bash (POSIX bash on Windows)");
     expect(bash.description).toContain("Windows PowerShell");
     expect((bash.parameters as any).properties.timeout).toMatchObject({
@@ -12155,7 +12184,10 @@ describe("DesktopAgentRuntime subagents", () => {
   });
 
   it.each(["tool", "desktop"])("returns pending cancellation when a delegate ignores %s stop", async (entry) => {
-    const runtime = createRuntime({ subagents: [explorer] });
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const onStatusChanged = vi.fn();
+    const subagentScheduler = new SubagentScheduler<DelegationRecord>({ onStatusChanged });
+    const runtime = createRuntime({ subagents: [explorer], subagentScheduler });
     subagentRuns.calls.length = 0;
     subagentRuns.instances.length = 0;
     subagentRuns.deferred = true;
@@ -12176,6 +12208,9 @@ describe("DesktopAgentRuntime subagents", () => {
       const stopping = entry === "desktop"
         ? runtime.stopSubagents([delegationId])
         : stop.execute("stop-unresponsive", { delegationIds: [delegationId] });
+      expect(onStatusChanged).toHaveBeenCalledWith("session-1", [
+        expect.objectContaining({ delegationId, stopRequested: true }),
+      ]);
       await vi.advanceTimersByTimeAsync(5_000);
       const result = await stopping;
       expect(result.content[0].text).toContain("remain running");
@@ -12546,10 +12581,16 @@ describe("DesktopAgentRuntime subagents", () => {
     await wrappedRead.execute("read-1", { path: "src/app.ts" }, undefined, undefined);
     expect(host.call).toHaveBeenCalledWith(
       "tools.execute",
-      expect.objectContaining({ permissionScope: "accept-edits" }),
+      expect.objectContaining({
+        permissionScope: "accept-edits",
+        backgroundSubagent: true,
+        backgroundDelegationId: options.delegationId,
+      }),
     );
     await runtimeTool(runtime, "Read").execute("read-1", { path: "src/app.ts" });
     expect(host.call.mock.lastCall?.[1]).not.toHaveProperty("permissionScope");
+    expect(host.call.mock.lastCall?.[1]).not.toHaveProperty("backgroundSubagent");
+    expect(host.call.mock.lastCall?.[1]).not.toHaveProperty("backgroundDelegationId");
 
     // Definitions without a permission stay unwrapped: the delegate's tools
     // are the catalog's own tools, so their RPC carries no scope.
@@ -16110,6 +16151,41 @@ it("attaches a RangeError cause when the dispatch guard rejects an oversized req
       phase: "context-validation",
       causeName: "RangeError",
     });
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it("compacts when a pending system update crosses the limit on top of journaled ones", async () => {
+  const runtime = createRuntime();
+  const inner = runtime as any;
+  try {
+    inner.model = {
+      ...inner.model,
+      contextWindow: 128_000,
+      maxTokens: 8192,
+      compat: { ...inner.model.compat, supportsMidConvoSystemMessages: true },
+    };
+    const update = (revision: number): Message => ({
+      role: "system", content: "", timestamp: revision + 1,
+      sections: { skills: String(revision).padEnd(20_000, "中") },
+    });
+    const journaled = [0, 1, 2, 3].map(update);
+    journaled.forEach((message, index) => inner.systemJournal.remember(message, `row-${index}`));
+    vi.spyOn(inner, "liveSessionContext").mockReturnValue({ messages: journaled });
+    const compact = vi.spyOn(inner, "runCompaction").mockResolvedValue(true);
+    inner.agent.state.messages = [...journaled];
+    await inner.prepareUpcomingModelRequest("completed_turn");
+    expect(compact).not.toHaveBeenCalled();
+
+    const pending = update(4);
+    inner.agent.state.messages = [...journaled, pending];
+    await inner.prepareUpcomingModelRequest("completed_turn");
+    expect(compact).toHaveBeenCalledTimes(1);
+    // Once journaled, durable history owns the update: never count it twice.
+    inner.systemJournal.remember(pending, "row-4");
+    const messages = inner.prospectiveModelContext(inner.currentModelBinding()).messages;
+    expect(messages.includes(pending)).toBe(false);
   } finally {
     await runtime.dispose();
   }

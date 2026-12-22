@@ -24,7 +24,6 @@ import type {
   AgentPromptRequest,
   AgentSteerRequest,
   UiMessage,
-  MessageRevisionSummary,
   AgentPromptResponse,
   SpeechStatus,
   SpeechSynthesizeRequest,
@@ -1285,17 +1284,12 @@ export const api = {
     invoke<{ token: string | null; canceled?: boolean }>(IPC.invoke.composerPickPhotos),
   dropPluginFile: (sessionId: string, token: string) =>
     invoke<ComposerPastedFile | null>(IPC.invoke.composerDropPluginFile, { sessionId, token }),
-  importFiles: (sessionId: string, token: string, reference = false) =>
-    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, {
-      sessionId,
-      token,
-      reference,
-    }),
-  pasteFiles: (sessionId: string, files: ComposerPasteFile[]) =>
-    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerPasteFiles, {
-      sessionId,
-      files,
-    }),
+  importFiles: (sessionId: string, token: string, reference = false, retain?: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, { sessionId, token, reference, retain }),
+  pasteFiles: (sessionId: string, files: ComposerPasteFile[], retain?: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerPasteFiles, { sessionId, files, retain }),
+  adoptDraftFiles: (sessionId: string, adopt: string[]) =>
+    invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, { sessionId, adopt }),
   recordClipboardPaste: (text: string) =>
     invoke<{ ok: boolean }>(IPC.invoke.clipboardRecordPaste, { text }),
   clearProject: () => invoke(IPC.invoke.projectClear),
@@ -1317,13 +1311,19 @@ export const api = {
     workspacePath?: string;
     permissionMode?: ScheduledTask["permissionMode"];
     thinkingLevel?: ScheduledTask["thinkingLevel"] | null;
+    sessionMode?: ScheduledTask["sessionMode"];
+    targetSessionId?: string | null;
     providerId?: string | null;
     modelId?: string | null;
   }) => invoke<{ task: ScheduledTask }>(IPC.invoke.scheduledCreate, input),
   updateScheduled: (
-    input: Omit<Partial<ScheduledTask>, "providerId" | "modelId" | "thinkingLevel"> & {
+    input: Omit<
+      Partial<ScheduledTask>,
+      "providerId" | "modelId" | "thinkingLevel" | "targetSessionId"
+    > & {
       id: string;
       thinkingLevel?: ScheduledTask["thinkingLevel"] | null;
+      targetSessionId?: string | null;
       providerId?: string | null;
       modelId?: string | null;
     },
@@ -1354,26 +1354,6 @@ export const api = {
     invoke<{ ok: true; retracted: boolean; removedCount: number; reason?: string }>(
       IPC.invoke.sessionRetractPendingPrompt, input,
     ),
-  saveSessionRevision: (input: {
-    sessionId: string;
-    rootUserId: string;
-    messages: UiMessage[];
-    makeActive?: boolean;
-  }) =>
-    invoke<{ revision: MessageRevisionSummary }>(IPC.invoke.sessionSaveRevision, input),
-  listSessionRevisions: (sessionId: string, rootUserId: string) =>
-    invoke<{ revisions: MessageRevisionSummary[] }>(IPC.invoke.sessionListRevisions, {
-      sessionId,
-      rootUserId,
-    }),
-  activateSessionRevision: (input: {
-    sessionId: string;
-    rootUserId: string;
-    revisionIndex: number;
-    prefix?: UiMessage[];
-    requireCanonicalPrefix?: boolean;
-  }) =>
-    invoke<{ messages: UiMessage[] }>(IPC.invoke.sessionActivateRevision, input),
   steer: (req: AgentSteerRequest) =>
     invoke<AgentPromptResponse>(IPC.invoke.agentSteer, req),
   prompt: (req: AgentPromptRequest) =>

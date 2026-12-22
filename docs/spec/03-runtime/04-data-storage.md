@@ -1,7 +1,88 @@
-# 04. Data Storage (Schema v42)
+# 04. Data Storage (Schema v44)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
+
+### Epoch 2 — Orthogonal Base Modes, Session Experts, and Exclusive Task Slots (Schema v41)
+
+The v40-to-v41 upgrade creates a verified database backup and runs an atomic
+Epoch 2 migration (`crates/host-core/src/db/epoch_migration.rs`):
+
+- Adds the following columns to `sessions`:
+  - `epoch INTEGER NOT NULL DEFAULT 2`
+  - `base_mode TEXT NOT NULL DEFAULT 'agent' CHECK (base_mode IN ('agent', 'ptc'))`
+  - `expert_plugin_id TEXT`
+  - `expert_id TEXT`
+  - `expert_bound_version TEXT`
+  - `task_kind TEXT NOT NULL DEFAULT 'none' CHECK (task_kind IN ('none', 'plan', 'goal'))`
+  - `task_phase TEXT`
+  - `plan_file_path TEXT`
+- Creates `idx_sessions_active_task`:
+
+```sql
+CREATE INDEX IF NOT EXISTS idx_sessions_active_task
+  ON sessions(task_kind, task_phase) WHERE task_kind != 'none';
+```
+
+- Creates `session_expert_kv` for controlled per-session JSON key-value state:
+
+```sql
+CREATE TABLE IF NOT EXISTS session_expert_kv (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  key        TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (session_id, key)
+);
+```
+
+- Creates `expert_confirmations` to persist declarative Expert business
+  confirmations (`pending | resolved | interrupted | cancelled`). On host
+  startup, any stale `pending` confirmations are marked `interrupted` and any
+  `running` Goals are auto-paused so interrupted turns never auto-resume blindly:
+
+```sql
+CREATE TABLE IF NOT EXISTS expert_confirmations (
+  confirmation_id    TEXT PRIMARY KEY,
+  session_id         TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  turn_id            TEXT NOT NULL,
+  check_id           TEXT NOT NULL,
+  plugin_id          TEXT NOT NULL,
+  expert_id          TEXT NOT NULL,
+  expert_label       TEXT NOT NULL DEFAULT '',
+  expert_version     TEXT NOT NULL DEFAULT '',
+  kind               TEXT NOT NULL DEFAULT 'expert_confirmation'
+                     CHECK (kind IN ('expert_confirmation', 'revision_loop_guard')),
+  title              TEXT NOT NULL,
+  summary            TEXT NOT NULL,
+  preview_file_path  TEXT,
+  actions_json       TEXT NOT NULL,
+  status             TEXT NOT NULL
+                     CHECK (status IN ('pending', 'resolved', 'interrupted', 'cancelled')),
+  selected_action_id TEXT,
+  note               TEXT,
+  created_at         INTEGER NOT NULL,
+  resolved_at        INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_expert_confirmations_session
+  ON expert_confirmations(session_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_expert_confirmations_one_pending
+  ON expert_confirmations(session_id) WHERE status = 'pending';
+```
+
+- Preserves all chat history and historical task rows, archives active legacy
+  Plan/Goal/`mode_runs` records, resets active `task_kind` to `none`, invalidates
+  pending approvals (`error_code = 'EPOCH_MIGRATED'`) / Goal auto-resume timers /
+  `turn_queue.start_goal = 1`, and normalizes legacy session modes and
+  `defaultMode` to `agent | ptc`.
+- Controlled per-session mutable Expert state combines SQLite
+  `session_expert_kv` rows with flat files under
+  `<dataDir>/session-experts/<sessionId>/state/files/` (10 MiB combined cap,
+  512 keys max, 128-char key/filename limit, 256 files max; deep-copied on
+  `session.fork`; removed on session hard delete or `projects.remove`; no
+  age-based expiry sweep). Legacy `kv.json` files are imported once
+  automatically into `session_expert_kv`.
 
 ### Project path aliases (#2148)
 
@@ -36,7 +117,7 @@ Arbitrary narrative text is never inferred to be an image or a result mirror.
 The public `UiMessage`, plugin card inputs, extension context, model history and
 existing RPC request/response objects contain the complete decoded values.
 
-Live transcripts, revisions, checkpoints, compaction tails and the Desktop
+Live transcripts, checkpoints, compaction tails and the Desktop
 outbox share the lossless representation. A first append/update converts an
 existing legacy file through a verified sibling temporary file and atomic
 replacement. Reading alone never converts files. Conversion failure preserves
@@ -110,8 +191,8 @@ onto it when exactly one removed root is missing on disk and owns chats, tasks,
 or memory and the replacement's project owns none; the stored group id is kept.
 Otherwise, and for removed roots that still exist, multi-root detachment keeps
 the existing standalone-project behavior.
-5. **Plan/Goal checkpoints are immutable host artifacts** with recorded path,
-   hash, and size; the existing approval row also carries execution fields.
+5. **Plan history is separate from the mutable workspace file.** Each approval
+   row stores its snapshot, path, hash, size, and execution fields.
    Startup interruption is the process-epoch fence and no work is replayed.
 
 ### Delegation settlement snapshots
@@ -177,7 +258,7 @@ resolves the nearest existing ancestor without creating an unused old profile.
 This does not recreate an unavailable custom storage volume during startup.
 
 Rust's offline `--relocate-data <old-root> <copied-root>` mode owns structured
-path relocation in the copied SQLite index, transcripts/revisions/checkpoints,
+path relocation in the copied SQLite index, transcripts/checkpoints,
 outbox, installed plugin registry and agent capability metadata. It does not boot
 RPC, upgrade schemas, recover turns, or sweep scratch or visualizations. It changes only known
 path-bearing fields under the old root. External projects, dev/builtin plugins,
@@ -244,7 +325,6 @@ to an absolute path before it reaches host-core as a child-process variable.
  ├── sessions/            # transcript file store (D119) — host-core only
 │    ├── <sessionId>.jsonl           # live transcript (header + messages)
 │    ├── <sessionId>.jsonl.layout    # disposable, versioned byte-offset cache
-│    ├── <sessionId>.revisions.jsonl # regenerate branches, append-only
  │    └── <sessionId>.inflight.json   # streaming reply checkpoint (D299), transient
  ├── secrets/             # encrypted secret blobs + .machine-key (unchanged)
  ├── config-sync/         # encrypted sync base/pending bundles — host-core only
@@ -313,7 +393,7 @@ are not materialized as a session-wide `UiMessage` array.
 
 The transcript layout separately indexes state-line offsets. Its disposable
 disk-cache version is 3; older caches are rebuilt from the JSONL source. A
-deliberate rewrite or revision archive stores the effective state in its message
+deliberate rewrite stores the effective state in its message
 payload, so no mutation log is needed to restore that payload. The snapshot's
 own metadata continues to guard repeated rollback. Older app versions that
 ignore this additive line type can show the previous card state until it is
@@ -392,54 +472,14 @@ assistant message under its turn. It is never appended to, never read by the sid
 mirrored into SQLite; a late checkpoint for an id that is already indexed is
 dropped. Delegate replies are not checkpointed.
 
-`sessions/<sessionId>.revisions.jsonl` — append-only, one line per archived
-regenerate branch; the *active* flag lives only in the DB index so switching
-revisions never rewrites this file:
+`sessions/<sessionId>.revisions.jsonl` — **retired.** Builds before the
+answer-version removal wrote an append-only regenerate-branch archive here,
+keyed by `(rootUserId, revisionIndex)` with `revision` and `revision_live`
+lines. New builds never create, read, or rewrite this file. Existing profiles
+may still hold one; it remains inert with no migration or cleanup sweep, and
+session deletion removes it together with the live transcript and checkpoint
+files.
 
-```jsonl
-{"type":"revision","rootUserId":"u1","revisionIndex":1,"createdAt":"…","messages":[…message records…],"turns":{"<messageId>":"<turnId>"}}
-{"type":"revision_live","rootUserId":"u2","revisionIndex":2,"createdAt":"…"}
-```
-
-A branch is the transcript suffix rooted at its user turn, so a branch that is
-**still live** is byte-identical to content the transcript already stores. That
-branch gets a `revision_live` line: identity only, no `messages` payload, with
-the reader resolving the branch against the transcript. Storing the suffix
-instead is what made this file grow quadratically — a measured session wrote
-107 MB to hold 16 MB of unique content, because every finished turn rewrote a
-tail that had grown since the turn before. `revision` stays the line for a
-branch that has **left** the transcript, and it is the only line kind a legacy
-file contains.
-
-A reference line is constant-sized (99 bytes for a UUID family in a measured
-session) and does not grow with the branch it names. It deliberately omits the
-`turns` map a stored branch carries: that map exists for messages a restore has
-to re-attach after they left the index, and a live branch's messages *are* the
-session's index rows, so a restore reads their turns from the index. A copy here
-would put one entry per branch message on every finished turn — measured at 197
-bytes on the first turn and 1943 by the fortieth, which is the same quadratic
-growth this line kind exists to remove.
-
-Rules:
-
-- `blocks` is the canonical block vocabulary (§4.7) — not the UiMessage
-  projection. `meta` is the parsed metadata object (usage / modelId /
-  providerId / status / error / revision fields).
-- Timestamps in files are RFC3339 wire spellings (readability); the DB index
-  keeps integer ms.
-- Readers skip unknown `type` lines and a torn trailing line: new line kinds
-  need no migration, and a crash mid-append cannot poison the file.
-- A `revision_live` line is meaningful only while its branch is the live
-  transcript suffix. Three writers keep that true: `archive_live_branch`
-  (revision switch) and `archive_discarded_regenerate_branch` (regenerate,
-  edit) each write the full `revision` line *before* the rewrite that stops
-  holding the branch, and `archive_dropped_live_branches` — reached through
-  `replace_messages` — does the same when a rewrite deletes the root turn
-  itself (message delete, smart Stop). A branch that is no longer live
-  therefore always ends with a stored payload, and a reader only ever resolves
-  a reference for the branch that is live right now. A new path that drops a
-  branch from the transcript without archiving it first would strand that
-  branch's reference line.
 - `compaction` is a model-context checkpoint, not a message — but it is
   rendered, as a divider row rather than a chat bubble (D203). Readers return
   every message unchanged and separately return **every** still-valid
@@ -467,8 +507,7 @@ Rules:
   carries the checkpoint generation and the compaction family, both opaque to
   the host.
 - Writers append with flush + fsync (message durability ≈ WAL
-  `synchronous=NORMAL`); full transcript rewrites (regenerate/edit, revision
-  switch, import) go through a sibling temp file + atomic rename. A normal
+  `synchronous=NORMAL`); full transcript rewrites (regenerate/edit, import) go through a sibling temp file + atomic rename. A normal
   context checkpoint is one appended line and never rewrites visible messages.
   A rewrite carries forward every checkpoint that is still valid against the
   rewritten messages, not just the newest one.
@@ -725,11 +764,11 @@ Refresh (spec 13 §6/§9) upserts `discovered` rows and **never overwrites
 `source='user'`** rows. Recent-model MRU stays in `kv(cache)` — it is a
 bounded display list, not relational data.
 
-Schema v42 adds `sessions.fast_mode_tier` (#2507), the tier the session's
+Schema v44 adds `sessions.fast_mode_tier` (#2507), the tier the session's
 speed switch asks for: `fast` (`/fast`, `service_tier: "priority"`) or
 `ultrafast` (`/ultrafast`). Every existing session gets `fast`, the only tier
 earlier versions could request, so a session that had `/fast` on keeps
-behaving the same. Forks copy it; the migration keeps a v41 backup.
+behaving the same. Forks copy it; the migration keeps a v43 backup.
 
 Schema v34 adds nullable `models.reported_context_window` for a limit explicitly
 reported by the endpoint. The backed-up migration preserves the display cache
@@ -874,8 +913,8 @@ CREATE INDEX idx_session_import_origins_plugin
   queued, or running approval rows.
 - A message-scoped fork copies only the canonical prefix through the selected
   message. Assistant Edit uses that child and records the original/edited
-  response tails in the child's existing `message_revisions` store; the source
-  transcript and source revisions are never rewritten.
+  child transcript only; the source transcript is never rewritten and no
+  answer-version store is involved.
 - Forks copy existing referenced files from `scratch/<sourceId>/pasted/` to
   `scratch/<childId>/pasted/` and rewrite message/checkpoint paths before
   indexing. Source deletion cannot remove the child copies. Unreferenced files,
@@ -912,7 +951,7 @@ Bundled plugins are rejected before eviction. Once removal starts, a later
 registry save failure does not restore derived state: the registry may already
 have changed, and a reinstall must not inherit the previous plugin's notes.
 
-Canonical history replacements (including deletion, truncation and revision
+Canonical history replacements (including deletion and truncation
 switches) and unindexed replay repairs commit cache eviction before modifying
 the transcript. Eviction failure prevents the rewrite. Index triggers remain
 a backstop, not the sole guard: a crash or failed index transaction after the
@@ -965,9 +1004,9 @@ ceiling. A ceiling that cannot be recorded ends the new turn with
 
 ### 4.6a plan_approvals — immutable checkpoint and execution fields (schema v11)
 
-The host writes each submitted Markdown snapshot to a new unique file under the
-proposal kind's directory: `<workspaceRoot>/.pi/plan/` for a plan and
-`<workspaceRoot>/.pi/goal/` for a goal. The existing `plan_approvals` row stores
+The host writes a Plan task's Markdown to `<workspaceRoot>/.pi/plan/`.
+Legacy Goal records can refer to `<workspaceRoot>/.pi/goal/`.
+The existing `plan_approvals` row stores
 the kind, the structured title/question, artifact metadata, and post-approval
 execution descriptor. The file path is relative to the session workspace and
 always has the form `.pi/<kind>/<unique-name>.md`. One table serves both kinds
@@ -1021,11 +1060,11 @@ CREATE INDEX idx_plan_approvals_execution_id
 
 `plan_json` is the exact Markdown snapshot kept for the approval/execution
 record; it is not a canonical wrapper. `title` and `question` are separate
-structured fields. Each artifact file is immutable and unique, so a later
-Plan submission creates a new snapshot/approval row and never replaces an
-earlier file. Goal rows here are legacy records, not the current staged runs.
-Hash and byte size authenticate the file before approval, but the
-approval UI may simply open the relative path.
+structured fields. Revising the same Plan overwrites its workspace file but
+creates a new approval row without changing the rejected snapshot or its hash.
+Goal rows here are legacy records, not the current staged runs. Approval checks
+the file against the pending snapshot; a changed file requires explicit
+confirmation of its current hash before execution.
 
 Approval changes `status` to `approved`, sets `execution_id` and
 `execution_state = 'queued'`, updates `sessions.mode` to `agent`, and stores
@@ -1384,71 +1423,15 @@ index too; this is why `trusted_schema = ON` is part of the bootstrap. DDL
 validated end-to-end (insert/update/delete/cascade + CJK trigram match) with
 `sqlite3` 3.43+.
 
-### 4.9 message_revisions — regenerate history index
+### 4.9 message_revisions — retired
 
-Archives discarded regenerate branches so users can page previous variants
-without stacking them in the live transcript (D105/D109). One row is one
-linear branch rooted at a user turn; the branch **payload** lives in the
-append-only `sessions/<id>.revisions.jsonl` (§2.1), keyed by
-`(rootUserId, revisionIndex)`. A branch that is still live stores a reference
-(`revision_live`) instead of a second copy of a transcript suffix the session
-already has; see §2.1.
-
-```sql
-CREATE TABLE message_revisions (
-  id              TEXT PRIMARY KEY,
-  session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  root_user_id    TEXT NOT NULL,            -- wire id of the root user message
-  revision_index  INTEGER NOT NULL,         -- 1-based per (session, root)
-  is_active       INTEGER NOT NULL DEFAULT 0,
-  message_count   INTEGER NOT NULL DEFAULT 0, -- pager label, no payload parse
-  created_at      INTEGER NOT NULL,
-  UNIQUE (session_id, root_user_id, revision_index)
-);
-CREATE INDEX idx_message_revisions_root
-  ON message_revisions(session_id, root_user_id, revision_index);
-```
-
-- Live transcript remains the active branch only (transcript file + index).
-- Switching a pager entry reads the branch from the revisions file, rewrites
-  the live transcript file, rebuilds index rows, and flips `is_active` —
-  the revisions file itself is never rewritten.
-- Cascade on `session_id` clears index rows; file deletion rides on session
-  deletion.
-- `root_user_id` is the stable regenerate-family key. Live rewritten user
-  prompts may carry a new message `id`, but `meta.revisionRootId` keeps
-  pointing at the original family so later regenerates append to one set.
-- Root user `meta` also stores `revisionCount` / `activeRevision` for the
-  transcript pager; those fields are presentation metadata, not a second source
-  of truth for branch payloads.
-- The branch that finished a turn is archived by `session.saveActiveRevision`,
-  which reads the transcript, appends the revision line, and stamps the root's
-  pager metadata inside one host call. The stamp rewrites only the root's own
-  transcript line, and the file is re-read at write time, so an assistant or
-  tool line appended by the persistence outbox in the meantime survives. A
-  whole-transcript rewrite from a snapshot taken outside the host lock would
-  delete it (ADR 0060).
-- Electron acknowledges the stamped root with `user_message_persisted`, using
-  the root's current message `id` as `optimisticMessageId`. This updates the
-  pager only where that exact user row is already loaded: the active transcript,
-  retained pane, and session cache. A root outside the current history window
-  must not be appended after the latest reply. Archive completion is not a new
-  user-message lifecycle event and does not change the loaded history boundary.
-  If no projection exists, the acknowledgement leaves the cache absent and
-  does not mark the session live, so later prefetch still loads durable history.
-- A branch keeps growing after its archive: later prompts append to it and an
-  error-ended turn never reaches `agent_end`. So every operation that discards
-  the live branch first writes it back over the revision it belongs to (D307):
-  `session.activateRevision` re-archives the live branch of the family from
-  the durable transcript before the switch, `session.truncateFrom` archives the
-  discarded tail on regenerate/retry (refreshing the stamped variant, or
-  minting an inactive one), and `session.saveActiveRevision` refreshes an
-  already-archived index instead of skipping it. The refresh is one more line
-  in the append-only file (last record for `(rootUserId, revisionIndex)` wins)
-  plus a `message_count` update. The variant named by the live root's
-  `activeRevision` stamp is the one refreshed; a stamped variant with no index
-  row yet (its turn failed before archive) is stored as its own new variant,
-  never over a previous one.
+The fresh schema no longer creates `message_revisions` or its index, and no
+code reads or writes it. Older profiles may still contain the table and its
+rows; they are left inert rather than dropped by a destructive migration,
+because there is no schema version bump; deleting a session removes its
+legacy rows through the existing foreign-key cascade. Regenerate, retry,
+edit-resend, and truncate simply rewrite the transcript tail and discard the
+old answer, its following messages, and retained artifacts permanently.
 
 
 ### 4.10 artifacts — files a session produced
@@ -1474,6 +1457,58 @@ whenever Write/Edit (or a plugin tool declaring file effects) succeeds —
 repeat edits update `op`/`updated_at`, keeping one row per file per session.
 Writes into the session scratch directory (D114) or the session visualization
 directory (D671) are excluded: artifacts list workspace deliverables only.
+
+### 4.10a Session artifact history
+
+The [session artifact ledger](../../adr/session-artifacts.md) is independent of
+the one-row-per-path `artifacts` table. `session_artifact_versions` records a
+monotonic revision, opaque version ID, owning session, original runtime turn,
+tool call, execution, optional background job, source, path, outcome, size,
+capture time and either a digest or an unavailable reason. A managed path is
+relative to the execution output directory; a native path is the resolved
+file, including approved external, scratch and visualization targets. A native
+execution uses its Review snapshot ID. A command uses a fresh UUID. A
+`declared` version records the authorized absolute destination at presentation
+time, independently of the command or writer that may have produced it.
+At commit, the original turn must still have a top-level user prompt in the
+same session. Internal turns without one retain no version and emit no change
+notification. Explicit presentation then reports `ARTIFACT_UNAVAILABLE`.
+
+`session_artifact_objects` maps `(session_id, SHA-256)` to one UUID-named file
+under `session-artifacts/<session>/objects/`. The Host verifies the size and
+digest on read and never substitutes live bytes. There is no session, global
+or per-execution storage quota. A single file larger than 16 MiB is not copied
+into the object store and records metadata with `tooLarge`; previews over 2 MiB
+report `previewLimit`. These are per-file safety bounds, not quota rejection
+or eviction. The original file is untouched, and `sessionArtifacts.target`
+locates its original path whenever the file still exists, independently of
+the object store, size, digest or unavailable reason.
+
+Managed command outputs stay under
+`session-artifacts/<session>/outputs/<turn>/<execution>/` for every recorded
+version, including `tooLarge` versions, until that turn/version is pruned or
+the session is deleted (or the user removes the file). Capture settlement and
+startup reconciliation remove explicit credentials, symbolic links, directory
+junctions and hard links without following links or touching project files.
+Unrecorded regular files in a visible turn are preserved because they may be
+incomplete, failed or legacy captures; a complete successful settlement
+removes the remaining unrecorded entries in its own execution directory.
+Running captures are protected for their whole lifetime, including cross-turn
+background tasks and output not yet recorded, so a transcript rewrite never
+deletes live intermediate output. A transcript rewrite that hides or deletes
+turns prunes versions whose turn has no visible `role='user' AND user_round=1`
+message, then reconciles unreferenced object rows/files and hidden output
+directories; a hidden turn's live execution is reclaimed after it settles.
+Retained versions are never evicted for quota. Schema v43 normalizes legacy
+`quotaExceeded` and `captureLimit` metadata to `tooLarge` without changing
+stored objects or original output files.
+
+Session deletion cascades to both tables and retires only the Host-managed
+session directory. Startup reconciles orphan directories, unreferenced
+objects and live-session outputs, never aging out live sessions with the
+scratch policy. A history rewrite selects versions through the current
+user-message/turn mapping; inactive branches cannot be previewed by retaining
+a version ID. A fork does not inherit the source session's object authority.
 
 ### 4.11 scheduled_tasks + task_runs — automations
 
@@ -1532,8 +1567,8 @@ The task page also reads at most 200 runs per task, the bound
 The existing JSON extension stores `schedule: {hour, minute, weekday}`,
 `intervalMinutes` (5–1440; required by an `interval` cadence and read by no other
 one, so a schedule that keeps the field keeps its value), `nextRunAt` (epoch
-milliseconds), `workspacePath`, and `sessionMode` (`perRun` or `reuse`, absent
-means `perRun`) for desktop automations.
+milliseconds), `workspacePath`, `sessionMode` (`perRun` or `reuse`, absent
+means `perRun`), and optional `targetSessionId` for desktop automations.
 Optional `weekdays` stores 1–7 unique integers in 0–6, overriding legacy
 `weekday` for weekly schedules. Missing `weekdays` preserves the single-day
 behavior. Invalid or empty selections are rejected before mutation. No table
@@ -1566,11 +1601,18 @@ the old Electron JSON file after upgrade keeps the prior Agent fallback for
 `ptc` in `mode` or `operatingMode`, including serialized task configuration.
 The top-level wire `ScheduledTask.mode` is a normalized projection of this
 JSON value. Manual and automatic dispatch use that mode for the run session.
-With `sessionMode: "reuse"`, check only the most recent run. Its session must
+With `sessionMode: "reuse"`, if `targetSessionId` is set and that session still
+exists, belongs to the same project, and matches the task's built-in mode, the
+run writes directly into that conversation without creating a scheduler-owned
+session (`task_runs.owns_session = 0`, keeping the user conversation visible in
+the sidebar and session search). Otherwise, check only the most recent
+scheduler-owned run (`COALESCE(owns_session, 1) = 1`). Its session must
 still exist, belong to the same project and match the task's built-in mode.
 A saved custom `ptc` snapshot or open legacy `ptc` run cannot serve as built-in
 PTC. If reuse fails, open a fresh conversation without reconfiguring the old
-one or searching older runs for a match.
+one or searching older runs for a match. In `perRun` mode, `targetSessionId` is
+ignored. Workspace-scoped callers that cannot override `workspacePath` cannot
+point `targetSessionId` at a session outside their workspace.
 A scheduled or unattended run whose mode is a contract mode (Plan or Goal) is
 explicitly rejected before provider work, `.pi/<kind>/*.md` creation, approval,
 or queue insertion with `PLAN_REQUIRES_INTERACTIVE_SESSION` — one shared code
@@ -1692,15 +1734,12 @@ is the source of truth, the index is derived and self-healing.
 | context checkpoint (`session.appendCompaction`) | append typed checkpoint line after its referenced message boundary | — (checkpoint is not searchable transcript content) |
 | tool succeeded (Write/Edit) | — | upsert `artifacts` + `audit_log` row, same tx as result persistence |
 | turn terminal via `session.endTurn` | `completed`/`error`: remove the in-flight checkpoint only when its id is already indexed; otherwise leave it for the outbox or boot (D327). `recoverInflight`: append the leftover as `complete` when the turn is `completed`, otherwise as `aborted`, when its final row never landed | update `turns`; for completed/error insert one notification and prune to 200 in the same tx; aborted inserts none; a promoted checkpoint gets an index row under the turn |
-| plan/goal submission | host writes the exact Markdown bytes to a new unique `<workspaceRoot>/.pi/<kind>/*.md` file | insert one `plan_approvals(pending)` row with the kind, structured title/question, artifact path/hash/size, and expiry before emitting the approval request |
-| plan/goal approval | verify the immutable artifact path/hash/size | atomically resolve `plan_approvals`, update `sessions.mode` and explicit `permission_mode`, and set `execution_state = 'queued'`; reject/expiry stay in the contract mode |
-| transcript truncate / retry / edit (`session.truncateFrom`) | host-owned suffix cut: abort leftover running turn, archive discarded regenerate tail, atomic prefix rewrite (temp + rename); preserve only a checkpoint whose boundary remains | single tx via `replace_messages`: delete index rows, bulk reinsert carrying each surviving message's owning `turn_id`, reset `last_seq`; drop inflight checkpoint |
+| Plan submission | host writes exact Markdown bytes to the task's `.pi/plan/*.md` file, reusing it on revision | insert one `plan_approvals(pending)` row with the snapshot, kind, structured title/question, artifact path/hash/size, and expiry before emitting the approval request |
+| Plan approval | verify the file path/hash/size and require confirmation of any changed content | atomically resolve `plan_approvals`, update `sessions.mode` and explicit `permission_mode`, and set `execution_state = 'queued'`; reject/expiry stay in the contract mode |
+| transcript truncate / retry / edit (`session.truncateFrom`) | host-owned suffix cut: abort leftover running turn, discard the tail without archiving, atomic prefix rewrite (temp + rename); preserve only a checkpoint whose boundary remains | single tx via `replace_messages`: delete index rows, bulk reinsert carrying each surviving message's owning `turn_id`, reset `last_seq`; drop inflight checkpoint |
 | message delete / unanswered smart Stop (`session.replaceMessages`) | atomic transcript rewrite (temp + rename); preserve only a checkpoint whose boundary remains | single tx: delete index rows, bulk reinsert carrying each surviving message's owning `turn_id`, reset `last_seq`; smart Stop keeps its structured composer snapshot only in renderer memory |
 
 | session fork (`session.fork`) | write a new transcript with remapped message/tool-call ids; copy/remap the checkpoint only when its boundary is included | single tx: clone session configuration, insert child index rows, set `last_seq`; remove child file on failure |
-| regenerate branch save | append revision line (with `revisionIndex`: a refresh line for that existing variant) | index row with `message_count` (+ `is_active` flip); a refresh only updates `message_count` |
-| turn-completion branch archive (`session.saveActiveRevision`) | append a `revision_live` reference line — the branch is still live, so its payload is the transcript — then rewrite only the root user's transcript line for the pager stamp | index row with `message_count` (+ `is_active` flip); index rows for other messages untouched |
-| revision switch | append a full `revision` line for the live branch's own variant (it is about to leave the transcript, so its reference is materialized), read the target branch, atomic transcript rewrite keeping checkpoints whose anchors survive | flip `is_active`, rebuild index rows carrying each surviving message's owning `turn_id`, reset `last_seq` |
 | import | write transcript file | one tx per session: session row + index rows; on failure the file is removed |
 | session delete | remove both session files after row delete | `DELETE FROM sessions` (cascades); Electron main drops that session's outbox entries (D318) |
 | project delete (`projects.remove`) | remove each owned session's files after its row delete | one tx per session (`DELETE FROM sessions`, cascades) plus the project row and its `projectMemory` kv entry; the project folder on disk is never touched |
@@ -1738,7 +1777,7 @@ The renderer never needs the whole JSONL file to open a session. Its
 positive `messageLimit`, and a positive `contentLimit`. Host-core returns only
 that message window and applies the content cap only to the derived `UiMessage`
 projection. The full transcript remains lossless on disk and the sidecar's
-uncapped `session.get` path is unchanged for model context, edits, revisions,
+uncapped `session.get` path is unchanged for model context and edits,
 and other host-owned mutations. The renderer opens with the newest window and
 requests older windows on demand; the response's `messageStart` and
 `hasMoreBefore` fields support backward paging. Search navigation additionally
@@ -1892,7 +1931,7 @@ limit, may exceed the targets. No cache eviction changes durable history.
      `mode: "chat"` to `"plan"`, leaving nested extension modes untouched;
   4. preserves/migrates the existing `plan_approvals` table and adds its
      artifact and execution fields/indexes;
-  5. preserves transcripts, turns, revisions, projects, permissions, grants,
+  5. preserves transcripts, turns, projects, permissions, grants,
      providers, and scheduled task history;
   6. validates all new mode values as `plan | goal | agent`; and
   7. validates `defaultCommandShell` as a known current-platform catalog ID,
@@ -1997,8 +2036,22 @@ limit, may exceed the targets. No cache eviction changes durable history.
   `steering_message_id`, separate from the queue row id and client message id.
   Queue positions, identities, and transcript content stay unchanged. Older
   binaries reject v41; rollback requires restoring the v40 backup.
-- **Schema v42 is additive.** It adds `sessions.fast_mode_tier` (#2507),
-  defaulting to `fast` for every existing session. The migration keeps a v41
+- **Schema v42** adds the version and object tables in §4.10a and a nullable
+  `messages.user_round` projection after a verified `pi.sqlite.v41.bak`.
+  Index writes and rebuilds classify top-level user prompts with the Review
+  predicate. Historical user rows are classified on first artifact query
+  from the transcript, without inventing versions from current file contents;
+  remaining unmatched legacy user rows are marked `0` in that pass so later
+  artifact queries skip the transcript read.
+  The transaction leaves existing queue, review, transcript and artifact rows intact.
+  Older binaries reject v42; restore the previous profile to downgrade.
+- **Schema v43** normalizes legacy `session_artifact_versions.unavailable`
+  values `quotaExceeded` and `captureLimit` to `tooLarge` after a verified
+  `pi.sqlite.v42.bak`. Objects, versions, paths and output files are unchanged;
+  the read API also normalizes either legacy value defensively. Older binaries
+  reject v43; restore the v42 backup to downgrade.
+- **Schema v44 is additive.** It adds `sessions.fast_mode_tier` (#2507),
+  defaulting to `fast` for every existing session. The migration keeps a v43
   backup.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
@@ -2090,14 +2143,12 @@ columns for anything the host filters, joins, sums, or indexes.
 11. A session's thinking level survives restart
 12. Assistant thinking blocks round-trip independently from final answer text;
     the derived search text excludes thinking content
-13. Regenerated assistant variants survive restart in
-    `sessions/<id>.revisions.jsonl`; the live root user turn reloads with
-    `revisionCount` / `activeRevision`, the pager can restore any archived
-    branch, and switching branches never rewrites the revisions file. A branch
-    that is still live is referenced, not copied, so repeated turns over one
-    branch cost the file nothing; a branch that leaves the transcript is stored
-    in full first, and a file written only by an older build still reads back
-    message-for-message.
+13. Regenerated assistant variants are a removed feature: legacy
+    `.revisions.jsonl` files left by a previous build stay byte-for-byte
+    untouched across restart while the session exists, new builds neither
+    create nor read them, and session deletion removes them with its files.
+    Regenerate/edit-resend discard the old answer permanently with a renderer
+    confirmation first.
 14. Completed and failed turns atomically create one durable notification;
     repeated terminal updates do not duplicate it, aborted turns create none,
     and the newest-200 cap survives restart
@@ -2114,7 +2165,8 @@ columns for anything the host filters, joins, sums, or indexes.
     defaulting to `plan`, and malformed app settings/scheduled config,
     invalid modes, or invalid default shells fail closed with the pre-migration
     schema intact
-17. SubmitPlan writes exact Markdown bytes to a unique `.pi/plan/*.md` file.
+17. SubmitPlan writes exact Markdown bytes to one `.pi/plan/*.md` file per
+    Plan task; revisions retain earlier snapshots in separate approval rows.
     Both new Plan and historical `.pi/goal/*.md` artifacts are recorded
     with SHA-256 and size; title/question stay structured and renderer reload
     retains only the pending row and original absolute deadline
@@ -2243,7 +2295,7 @@ A native prompt opens the original file only after exact-v3, newline, cwd,
 trust, saved-provider/auth, canonical-path, identity, and lease checks pass.
 `AgentSession` and `SessionManager` append the native entries. Desktop host turn
 and transcript append APIs are not invoked. Rename, delete, project move,
-revision, Plan/Goal, collaboration, and queue operations remain unsupported
+Plan/Goal, collaboration, and queue operations remain unsupported
 for native sessions in this slice. Forking is supported as described here and in
 the runtime spec.
 

@@ -605,7 +605,8 @@ For every pi loop turn:
 2. PI-Desktop rebuilds the context from the full transcript plus the newest
    valid checkpoint and estimates the next request budget. The estimate also
    accounts for instruction and tool-schema history as projected for the
-   selected adapter, including chronological updates when it retains them.
+   selected adapter, including chronological updates when it retains them and
+   updates that are still waiting to be journaled at dispatch.
 3. below 90% of `hardLimit`, and with no pending model request, the next turn
    proceeds unchanged (a budget reminder may be added to that request)
 4. at or above the 90% trigger, or when the model called `new_context`,
@@ -909,11 +910,11 @@ An inactive planning projection does not identify the session's durable mode.
 `Agent / inactive` or `PTC / inactive` enters `Plan / planning` either when the user selects Plan
 while idle or when the Agent calls `EnterPlanMode`. In Plan, the Agent can
 inspect, use context controls, run Bash through the selected permission mode,
-and call `SubmitPlan(title, markdown, question)`. Host-core preserves the
-submitted Markdown bytes in a new immutable
-`.pi/plan/<unique-name>.md` artifact, records its relative path/hash/size and
-structured title/question in `plan_approvals`, and moves the live state to
-`awaiting_approval`.
+and call `SubmitPlan(title, markdown, question)`. Host-core writes the exact
+Markdown bytes to the task's `.pi/plan/*.md` file, creating it on first
+submission and revising it in place. Each submission records its own snapshot,
+relative path/hash/size and structured title/question in `plan_approvals`,
+and moves the live state to `awaiting_approval`.
 
 Contract requests retain Write/Edit and TaskList/TaskStop declarations,
 plus Task when subagents are configured. They are marked
@@ -934,18 +935,19 @@ model loop, create an approval, or authorize execution. Successful submission
 still terminates for approval; other submission failures retain their existing
 termination behavior.
 
-Approval has only `approve` and `reject`. Approval commits `mode = agent`, the
+Approval has only `approve` and `reject`. Approval releases the Plan slot and preserves
+the session's Agent or PTC Base Mode. It commits the
 explicit permission mode, an execution ID, and `execution_state = queued` on
 the same `plan_approvals` row in one host transaction. The
-same Agent then receives a fresh model turn with the Agent tool set. Reject,
+session then receives a fresh model turn with its Base Mode tool set. Reject,
 absolute expiry, a pending interruption, stale response, or persistence
 failure closes the approval row and returns the live state to editable
 `Plan / planning` without granting execution tools. A later accepted Plan prompt
 is a new turn: earlier `SubmitPlan` calls remain historical immutable
-checkpoints, and the Agent must call `SubmitPlan`
-once with a new complete Markdown snapshot to create a new artifact. If approval
-already committed and a queued/running execution is interrupted, durable mode
-remains Agent and the execution is not replayed.
+checkpoints, and the Agent must call `SubmitPlan` once with a new complete
+Markdown snapshot. Reusing the file does not reuse the approval. If approval
+already committed and a queued/running execution is interrupted, the session
+retains its Base Mode and the execution is not replayed.
 
 
 Historical SubmitPlan/SubmitGoal rows render read-only contract cards with an
@@ -1920,7 +1922,7 @@ Markdown snapshot. An accepted new Plan prompt has no prior pending approval;
 earlier submissions in the transcript are historical immutable checkpoints.
 After reject, expiry, or interruption, the Agent may revise in the new turn and
 must follow the same one-SubmitPlan rule. It must not claim that changes were
-made. The host writes the immutable `.pi/plan/*.md` artifact; the Agent does
+made. The host writes the task's `.pi/plan/*.md` artifact; the Agent does
 not write or edit it itself and does not receive a request-changes flow.
 
 The prompt may describe Bash as permission-gated and potentially mutating. It
@@ -2296,8 +2298,13 @@ continuation. Legacy `notifyOnExit` is removed from the model `Bash` schema.
   quiet.
 - **Cross-turn subagents:** Settled subagents (`completed`, `failed`,
   `timed_out`, or single-item user `stopped`) auto-deliver via Main's
-  `SubagentContinuationCoordinator` (~350ms batch debounce). Model-initiated
-  `TaskStop` suppresses redundant self-delivery.
+  `SubagentContinuationCoordinator` (~350ms batch debounce) in Agent and PTC
+  sessions. Model-initiated `TaskStop` suppresses redundant self-delivery.
+  Delegated tool calls carry `backgroundSubagent` and the scheduler's
+  `backgroundDelegationId`. Main checks the live sidecar's registration for
+  that session, origin turn, delegation and (for Expert tools) role. Parent
+  turn completion does not stop a delegate. A stop request revokes dispatch
+  before waiting for the worker to settle, without revoking its siblings.
 
 **Parent handoff.** Launch does not terminate the turn. Continue independent
 work or give one short progress update and end the turn, without declaring

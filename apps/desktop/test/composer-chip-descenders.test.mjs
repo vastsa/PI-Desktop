@@ -76,7 +76,7 @@ test("mode chip cross-fades on switch and pulses while planning is live", () => 
   assert.match(
     composerSource,
     // Only the builtin Plan negotiates a proposal; Goal runs as a staged mode.
-    /const planningLive =\s*isRunning && planningState === "planning" && mode === "plan";/,
+    /const planningLive =\s*isRunning &&\s*planningState === "planning" &&\s*\(mode === "plan" \|\| isSessionInPlanDrafting\(activeSession\)\)/,
   );
   assert.match(
     styles,

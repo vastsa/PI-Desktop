@@ -660,6 +660,14 @@ Under the `workspace` root, paths are relative to the project of the tool sessio
 that invoked the call, falling back to the visible workspace for a panel call,
 which has no tool session (ADR 0266).
 
+`glob` walks the current root without blocking the main process on directory
+and file metadata reads. It returns at most 500 matches. If the plugin
+unloads or its workspace changes during the scan, the host rejects the
+request rather than returning a partial or stale result.
+Its `fs.glob` audit entry also records `durationMs`, `directories`, `entries`,
+`skippedDirs`, and `truncated` alongside the pattern and match count, never
+matched file names.
+
 `list` returns one directory's entries, name-sorted, so a plugin can walk a tree
 lazily instead of pulling a whole-repo `glob` and reassembling it. It applies the
 same guards as `glob`, because a listing is a read: files outside the declared
@@ -851,6 +859,34 @@ session (D333 / D336). Calling this outside a tool execution fails with
 `INVALID_ARGUMENT`. Subagent rows are omitted. An in-flight call of the
 plugin's own tool is stripped from the tail. A compaction summary replaces
 pre-checkpoint history. Combined content is capped at 200k characters.
+
+### Session artifacts (local, selected session only)
+
+`pi.session.artifacts` is optional on older hosts. A process or docked view
+reads `session.getActive()` first. Every artifact operation requires
+`expectedSessionId`, an assertion about the selection, never a lookup key.
+Unknown fields, including `sessionId`, paths and destinations, are invalid.
+The host checks the plugin instance, current grants, project, host generation
+and selection revision across asynchronous boundaries, including A → B → A.
+After a selection change, discard the list, version IDs and preview together.
+
+- `list({expectedSessionId, recentTurns?, limit?, beforeRevision?})` requires
+  `session.artifacts.read`. See the [Host page and version fields](../03-runtime/06-host-rpc-protocol.md#session-artifacts-local-host-only).
+  Native and declared paths are absolute; command outputs are relative to
+  their execution directory. Paths are display data, not read capabilities.
+- `reveal({expectedSessionId, versionId})` uses the same grant. The host
+  resolves the original and reveals it without opening or returning its path.
+- `preview({expectedSessionId, versionId})` additionally requires
+  `session.artifacts.preview`. Returns `{base64}` or `{unavailable}`. Never
+  treat an untrusted snapshot as executable HTML or as current disk contents.
+- `saveAs({expectedSessionId, versionId})` requires both grants. The system
+  dialog proposes the stored basename. A cancelled dialog returns `{saved:false}`;
+  otherwise the host creates a new copy from verified bytes, never replacing
+  an existing file. An unavailable snapshot, `exists` or `saveFailed` is explicit.
+- `session:artifactsChanged` carries only `{sessionId, revision}` after commit,
+  including background settlement. It requires the read grant, the current
+  session and project scope. It reaches processes and docked views, not detached
+  panels. Requery on activation or turn completion too: empty rounds matter.
 
 ### Active session directory (workspace `fs.read`)
 
@@ -2065,6 +2101,8 @@ which handles these built-in channels before falling back to `onPanelInvoke`:
 | `net.fetch` | `net.fetch` |
 | `net.getCapabilities` | None |
 | `session.getActive` | None |
+| `session.artifacts.list`, `session.artifacts.reveal` | `session.artifacts.read` |
+| `session.artifacts.preview`, `session.artifacts.saveAs` | `session.artifacts.read` and `session.artifacts.preview` |
 | `ui.revealView` | `ui.view` |
 
 `plugin.setSettings`, `fs.remove`, and arbitrary Electron IPC are not exposed. A

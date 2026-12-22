@@ -153,13 +153,16 @@ test("native selection IPC binds sender and session before registering and dispa
   const source = readFileSync(new URL("../electron/main/ipc/workspace-ipc.ts", import.meta.url), "utf8");
   const tree = ts.createSourceFile("workspace.ts", source, ts.ScriptTarget.Latest, true);
   let callback;
+  let owner;
   function visit(node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(tree) === "attachmentOwner") owner = node;
     if (ts.isCallExpression(node) && node.arguments[0]?.getText(tree) === "IPC.invoke.composerImportFiles") callback = node.arguments[1];
     ts.forEachChild(node, visit);
   }
   visit(tree);
   assert.ok(callback);
-  const code = ts.transpileModule(`(${callback.getText(tree)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  assert.ok(owner);
+  const code = ts.transpileModule(`const ${owner.getText(tree)};\n(${callback.getText(tree)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const sessions = { source: { projectPath: project }, remote: { projectPath: project, remoteWorkspace: { id: "remote" } } };
   const host = { call: async (_method, input) => ({ session: sessions[input.id] ?? null }) };
   const handler = vm.runInNewContext(code, {

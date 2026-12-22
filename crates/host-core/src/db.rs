@@ -6,8 +6,11 @@ pub(crate) use serde::Serialize;
 pub(crate) use serde_json::Value;
 pub(crate) use std::path::{Path, PathBuf};
 
+// main advanced the schema to v43 (turn steering, session artifacts, artifact
+// unavailability) while Epoch 2 entered at v41; the merged chain ends at v43.
+// The session speed tier (#2507) follows at v44.
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 42;
+pub const SCHEMA_VERSION: i64 = 44;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
 pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
@@ -15,8 +18,10 @@ pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
 /// Durable notification rows kept globally.
 pub const NOTIFICATION_KEEP: i64 = 200;
 
+mod backup;
 mod completion_report_migration;
 mod context_strategy_migration;
+mod epoch_migration;
 mod legacy_goal_migration;
 mod migrations;
 mod mode_run_elapsed_migration;
@@ -30,6 +35,7 @@ mod ptc_migration;
 mod repositories;
 mod schema;
 mod schema_rebuild;
+mod session_artifacts_migration;
 mod session_collaboration_migration;
 mod session_fast_mode_migration;
 mod session_goal_migration;
@@ -39,12 +45,13 @@ mod tool_image_storage_migration;
 mod turn_permission_ceiling_migration;
 mod turn_steering_migration;
 mod worktree_migration;
+pub(crate) use backup::{create_migration_backup, migration_backup_path};
 pub(crate) use migrations::{
-    archive_legacy_db, create_migration_backup, migrate_and_validate_top_level_mode,
-    migrate_app_settings, migrate_v10_to_v15, migrate_v11_to_v15, migrate_v12_to_v15,
-    migrate_v13_to_v15, migrate_v14_to_v15, migrate_v17_to_v18, migrate_v18_to_v19,
-    migrate_v19_to_v20, migrate_v20_to_v21, migrate_v7_to_v8, migrate_v8_to_v15, migrate_v9_to_v15,
-    migration_backup_path, validate_session_modes,
+    archive_legacy_db, migrate_and_validate_top_level_mode, migrate_app_settings,
+    migrate_v10_to_v15, migrate_v11_to_v15, migrate_v12_to_v15, migrate_v13_to_v15,
+    migrate_v14_to_v15, migrate_v17_to_v18, migrate_v18_to_v19, migrate_v19_to_v20,
+    migrate_v20_to_v21, migrate_v7_to_v8, migrate_v8_to_v15, migrate_v9_to_v15,
+    validate_session_modes,
 };
 pub(crate) use mode_runs_migration::MODE_RUNS_SCHEMA;
 pub(crate) use model::PlanWorkRow;
@@ -59,7 +66,7 @@ pub(crate) use repositories::{
     OBSOLETE_PLAN_APPROVAL_PERMISSION_MODE,
 };
 pub(crate) use schema::{PLAN_APPROVALS_SCHEMA, SCHEMA_LATEST, SESSION_TODO_DDL};
-pub(crate) use session_fast_mode_migration::{migrate_v26_to_v27, migrate_v41_to_v42};
+pub(crate) use session_fast_mode_migration::{migrate_v26_to_v27, migrate_v43_to_v44};
 pub(crate) use session_goal_migration::SESSION_GOAL_SCHEMA;
 pub(crate) use session_title_source_migration::migrate_v22_to_v23;
 pub(crate) use worktree_migration::{migrate_v23_to_v24, WORKTREE_DDL};

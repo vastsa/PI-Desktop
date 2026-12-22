@@ -6,7 +6,7 @@
  * configure a provider, call a provider, or require network access.
  */
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -325,7 +325,7 @@ async function scenario106(binary, tempRoot) {
     const secondTurn = await beginTurn(ctx.host, session.id);
     const title2 = "Revised Acceptance Title";
     const question2 = "Approve the revised snapshot with Ask?";
-    const markdown2 = "# Revised Acceptance Plan\n\n1. preserve the first artifact\n2. approve this snapshot\n";
+    const markdown2 = "# Revised Acceptance Plan\n\n1. revise the plan in place\n2. approve this snapshot\n";
     const proposal2 = await submitPlan(
       ctx.host,
       session.id,
@@ -336,10 +336,11 @@ async function scenario106(binary, tempRoot) {
       question2,
     );
     const artifact2 = await verifyArtifact(ctx, proposal2, markdown2, title2, question2);
-    assert(artifact1.path !== artifact2.path, "resubmission reused the first artifact path");
+    assert(proposal1.id !== proposal2.id, "resubmission reused the rejected approval");
+    assert(artifact1.path === artifact2.path, "resubmission moved the Plan artifact");
     assert(artifact1.sha256 !== artifact2.sha256, "resubmission reused the first artifact hash");
-    const firstAgain = await readFile(artifact1.path);
-    assert(firstAgain.equals(artifact1.bytes), "first artifact changed after resubmission");
+    const files = await readdir(join(ctx.workspace, ".pi", "plan"));
+    assert(files.filter(name => name.endsWith(".md")).length === 1, "revision created a second Plan file");
 
     const missingModeCode = await expectRpcError(
       () => ctx.host.call("plans.resolve", resolveParams(proposal2, "approve")),

@@ -2,6 +2,7 @@ import {
   memo,
   useMemo,
   useRef,
+  useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +16,7 @@ import {
 import { sessionAllows } from "../../../lib/remote-session-safety";
 import { useHasMessageEntries, useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
+import { useExpertsStore } from "../../experts/experts-store";
 import { IconBranch, IconReview } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
 import {
@@ -39,6 +41,7 @@ import { ActionSlotSide } from "./ActionBarSlots";
 import { EntryExtraStack } from "./EntryExtraStack";
 import { TurnChangesCard } from "./TurnChangesCard";
 import { slotMessage } from "../../../plugins/renderer-slots/slot-message";
+import { ResendConfirmDialog } from "./ResendConfirmDialog";
 
 type AssistantTurnProps = {
   entry: AssistantTurnEntry;
@@ -235,7 +238,9 @@ export const AssistantTurn = memo(function AssistantTurn({
   const { copyText, selectText } = useChatTextActions();
   const retryAssistantMessage = useAppStore((s) => s.retryAssistantMessage);
   const forkAssistantMessage = useAppStore((s) => s.forkAssistantMessage);
+  const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
   const paneSessionId = useSlotSessionId();
+  const unavailable = useExpertsStore((state) => state.resolutions[paneSessionId]?.status === "unavailable");
   const session = useAppStore((s) => s.sessions.find((item) => item.id === paneSessionId));
   const canEditMessages = sessionAllows(session ?? (paneSessionId.startsWith("remote:") ? { id: paneSessionId } : undefined), "canEditMessages");
   const summary = getAssistantTurnSummary(entry);
@@ -276,8 +281,8 @@ export const AssistantTurn = memo(function AssistantTurn({
           ].at(-1) ?? null,
         complete: complete && Boolean(actionMessage) && canEditMessages,
         actions: { copyText, selectText },
-        onRegenerate: () => {
-          if (actionMessage) void retryAssistantMessage(actionMessage.id);
+        onRegenerate: unavailable ? undefined : () => {
+          if (actionMessage) setConfirmingRegenerate(true);
         },
         onBranch: () => {
           if (actionMessage) void forkAssistantMessage(actionMessage.id);
@@ -289,8 +294,13 @@ export const AssistantTurn = memo(function AssistantTurn({
   const toolsRef = useRef(summary.tools);
   const tools = reuseReferences(toolsRef.current, summary.tools);
   toolsRef.current = tools;
+  const confirmRegenerate = () => {
+    setConfirmingRegenerate(false);
+    if (actionMessage) void retryAssistantMessage(actionMessage.id);
+  };
   if (entry.parts.length === 0 && (isActive || !metaMessage)) return null;
   return (
+    <>
     <div
       className={`message-row assistant assistant-turn${streaming ? " streaming" : ""}`}
       data-minimap-id={entry.anchorId}
@@ -332,11 +342,11 @@ export const AssistantTurn = memo(function AssistantTurn({
             >
               <IconBranch size={13} />
             </TooltipButton> : null}
-            {canEditMessages ? <TooltipButton
+            {canEditMessages && !unavailable ? <TooltipButton
               className="copy-btn icon"
               tooltip={t("chat.retry")}
               ariaLabel={t("chat.retry")}
-              onClick={() => void retryAssistantMessage(actionMessage.id)}
+              onClick={() => setConfirmingRegenerate(true)}
             >
               <IconReview size={13} />
             </TooltipButton> : null}
@@ -346,5 +356,11 @@ export const AssistantTurn = memo(function AssistantTurn({
         {hasExtras && slotReply ? <EntryExtraStack message={slotReply} hasAttachments={hasAttachments} /> : null}
       </div>
     </div>
+    <ResendConfirmDialog
+      open={confirmingRegenerate}
+      onConfirm={confirmRegenerate}
+      onCancel={() => setConfirmingRegenerate(false)}
+    />
+    </>
   );
 }, assistantTurnPropsEqual);

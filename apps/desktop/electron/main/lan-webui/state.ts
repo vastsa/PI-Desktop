@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
 import type { LanDevice } from "@pi-desktop/shared";
+import type { PasswordVerifier } from "./public-auth";
 
 export const MAX_DEVICES = 16;
 export const LABEL_MAX = 60;
@@ -60,26 +61,27 @@ function decode(value: unknown): LanSavedState {
   return { enabled: true, binding, devices };
 }
 
-/** Machine-local listener intent and cookie verifiers, never synced or exported through IPC. */
-export function createLanStateStore(dataDir: string) {
-  const path = join(dataDir, "lan-webui.json");
+function localStore<State>(dataDir: string, name: string, initial: State, parse: (value: unknown) => State) {
+  const path = join(dataDir, name);
   return {
-    read(): LanSavedState {
+    read(): State {
       let source: string;
       try {
         source = readFileSync(path, "utf8");
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyState;
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return initial;
         throw error;
       }
-      return decode(JSON.parse(source));
+      return parse(JSON.parse(source));
     },
-    write(state: LanSavedState): void {
+    write(state: State): void {
+      if (state === null) {
+        rmSync(path, { force: true });
+        return;
+      }
       mkdirSync(dataDir, { recursive: true, mode: 0o700 });
       const temporary = `${path}.${randomUUID()}.tmp`;
       try {
-        // The file is bounded to a handful of records. Commit it before accepting
-        // a pairing or acknowledging a revocation, with no async mutation gap.
         writeFileSync(temporary, JSON.stringify({ version: 1, ...state }), { mode: 0o600, flag: "wx", flush: true });
         renameSync(temporary, path);
       } finally {
@@ -87,4 +89,21 @@ export function createLanStateStore(dataDir: string) {
       }
     },
   };
+}
+
+export function createLanStateStore(dataDir: string) {
+  return localStore(dataDir, "lan-webui.json", emptyState, decode);
+}
+
+export type PublicWebUiConfig = PasswordVerifier & { port: number };
+
+export function createPublicStateStore(dataDir: string) {
+  return localStore<PublicWebUiConfig | null>(dataDir, "public-webui.json", null, (value) => {
+    if (!isRecord(value) || value.version !== 1 || !isSafeInteger(value.port) || value.port < 1024 || value.port > 65535 ||
+        typeof value.salt !== "string" || !/^[a-f0-9]{32}$/.test(value.salt) ||
+        typeof value.hash !== "string" || !/^[a-f0-9]{64}$/.test(value.hash)) {
+      throw new Error("Invalid public WebUI configuration");
+    }
+    return { port: value.port, salt: value.salt, hash: value.hash };
+  });
 }

@@ -22,6 +22,7 @@ mod return_mode;
 mod snapshot;
 
 pub(crate) use engine::control_in;
+pub(crate) use repository::open_run as open_run_conn;
 
 pub use engine::{
     claim_turn, configure_session_mode, control, open_run, prepare_session_mode, recover,

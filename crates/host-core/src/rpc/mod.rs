@@ -4,6 +4,7 @@ mod browser_keychain_rpc;
 mod computer_rpc;
 mod config_sync_rpc;
 mod context_strategy;
+mod experts_rpc;
 mod file_batches;
 mod gen_ui;
 mod goals_rpc;
@@ -18,6 +19,7 @@ mod review_actions_rpc;
 mod review_query_rpc;
 mod scheduled_rpc;
 mod scheduled_tools;
+mod session_artifacts_rpc;
 mod session_configuration;
 mod session_display;
 mod session_restore;
@@ -900,6 +902,7 @@ fn drop_session_side_data(st: &mut AppState, id: &str) {
     scratch::retire_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
     review::remove_session(&st.data_dir, id);
+    crate::session_artifacts::remove_session(&st.data_dir, id);
     st.hashline.drop_session(id);
 }
 
@@ -1420,9 +1423,11 @@ fn shell_changed_result(
 
 fn plan_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
-    let error_code = message
-        .split_whitespace()
-        .next()
+    let token = message.split_whitespace().next();
+    if token == Some(crate::task_slot::TASK_SLOT_OCCUPIED_CODE) {
+        return experts_rpc::task_slot_occupied_err(message);
+    }
+    let error_code = token
         .filter(|code| code.starts_with("PLAN_"))
         .unwrap_or("PLAN_INTERNAL")
         .to_string();
@@ -1642,7 +1647,7 @@ fn resolve_plan_workspace_if_available(
 }
 
 /// Push one notification line to the caller's stream.
-fn send_notification(tx: &mpsc::UnboundedSender<String>, method: &str, params: Value) {
+pub(crate) fn send_notification(tx: &mpsc::UnboundedSender<String>, method: &str, params: Value) {
     let note = JsonRpcNotification {
         jsonrpc: "2.0",
         method: method.to_string(),
@@ -1724,22 +1729,8 @@ async fn execute_plugin_tool(
         let mut st = state.lock().await;
         st.plugin_execs.insert(execution_id.clone(), otx);
     }
-    emit_notification(
-        tx,
-        "plugins.execute",
-        json!({
-            "executionId": execution_id,
-            "sessionId": p.session_id,
-            "turnId": p.turn_id,
-            "toolCallId": p.tool_call_id,
-            "toolName": p.tool_name,
-            "ptcBinding": p.ptc_binding,
-            "args": p.args,
-            "mode": session_mode,
-            "planSafeActions": p.plan_safe_actions,
-        }),
-    )
-    .await;
+    let payload = experts_rpc::build_plugin_execute_payload(&execution_id, p, session_mode);
+    emit_notification(tx, "plugins.execute", payload).await;
 
     let outcome = tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), orx).await;
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -2015,6 +2006,10 @@ pub(crate) async fn handle_request(
 
     if method.starts_with("modes.") {
         return modes_rpc::handle(state, &tx, method, params).await;
+    }
+
+    if method.starts_with("experts.") || method.starts_with("task.") {
+        return experts_rpc::handle(state, &tx, method, params).await;
     }
 
     match method {
@@ -2393,6 +2388,9 @@ pub(crate) async fn handle_request(
                 .kv_delete("app", "currentProjectId")
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "ok": true }))
+        }
+        method if method.starts_with("sessionArtifacts.") => {
+            session_artifacts_rpc::handle(&state, method, params).await
         }
         "review.turns" | "review.changes" | "review.context" | "review.sessionFiles" => {
             review_query_rpc::handle(&state, method, params).await
@@ -2773,7 +2771,11 @@ pub(crate) async fn handle_request(
             } else {
                 None
             };
-            let session = sessions::create_session_with_mode_snapshot(
+            let project_path_str = params.get("projectPath").and_then(|v| v.as_str());
+            let expert_binding =
+                crate::session_experts::parse_expert_binding_param(&params, project_path_str)
+                    .map_err(experts_rpc::map_err)?;
+            let mut session = sessions::create_session_with_mode_snapshot(
                 &st.db,
                 sessions::SessionCreateOptions {
                     title: params
@@ -2792,10 +2794,7 @@ pub(crate) async fn handle_request(
                         .get("modelId")
                         .and_then(|v| v.as_str())
                         .map(str::to_string),
-                    project_path: params
-                        .get("projectPath")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string),
+                    project_path: project_path_str.map(str::to_string),
                     thinking_level,
                     permission_mode,
                     fast_mode,
@@ -2804,6 +2803,12 @@ pub(crate) async fn handle_request(
                 params.get("modeSnapshot"),
             )
             .map_err(modes_rpc::error)?;
+            crate::session_experts::bind_created_session(
+                &st.db,
+                &mut session,
+                expert_binding.as_ref(),
+            )
+            .map_err(experts_rpc::map_err)?;
             let Some(project) = isolated_project else {
                 let session = remote_tools::decorate_session(
                     &st.db,
@@ -2868,6 +2873,8 @@ pub(crate) async fn handle_request(
                 ),
             };
             let st = state.lock().await;
+            crate::session_experts::ensure_move_project_allowed(&st.db, session_id, project_path)
+                .map_err(experts_rpc::map_err)?;
             // An isolated session's worktree belongs to its project's repository.
             let isolated = crate::session_worktrees::registry::for_owner(&st.db, session_id, None)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
@@ -3137,119 +3144,6 @@ pub(crate) async fn handle_request(
             serde_json::to_value(truncated).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
         }
 
-        "session.saveRevision" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let root_user_id = params
-                .get("rootUserId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "rootUserId required", "INVALID_PARAMS"))?;
-            let messages: Vec<UiMessage> = serde_json::from_value(
-                params
-                    .get("messages")
-                    .cloned()
-                    .ok_or_else(|| rpc_err(1002, "messages required", "INVALID_PARAMS"))?,
-            )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let make_active = params
-                .get("makeActive")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let st = state.lock().await;
-            // An explicit index refreshes that revision's payload in place
-            // (the branch grew since it was archived); otherwise a new index.
-            let revision = match params.get("revisionIndex").and_then(|v| v.as_i64()) {
-                Some(revision_index) => sessions::refresh_message_revision(
-                    &st.db,
-                    session_id,
-                    root_user_id,
-                    revision_index,
-                    &messages,
-                ),
-                None => sessions::save_message_revision(
-                    &st.db,
-                    session_id,
-                    root_user_id,
-                    &messages,
-                    make_active,
-                ),
-            }
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "revision": revision }))
-        }
-        "session.saveActiveRevision" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let saved = sessions::save_active_branch_revision(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "saved": saved }))
-        }
-        "session.listRevisions" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let root_user_id = params
-                .get("rootUserId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "rootUserId required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let revisions = sessions::list_message_revisions(&st.db, session_id, root_user_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "revisions": revisions }))
-        }
-        "session.activateRevision" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let root_user_id = params
-                .get("rootUserId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "rootUserId required", "INVALID_PARAMS"))?;
-            let revision_index = params
-                .get("revisionIndex")
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| rpc_err(1002, "revisionIndex required", "INVALID_PARAMS"))?;
-            let prefix: Vec<UiMessage> =
-                serde_json::from_value(params.get("prefix").cloned().unwrap_or_else(|| json!([])))
-                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let require_canonical = match params.get("requireCanonicalPrefix") {
-                None => false,
-                Some(Value::Bool(required)) => *required,
-                Some(_) => {
-                    return Err(rpc_err(
-                        1002,
-                        "requireCanonicalPrefix must be a boolean",
-                        "INVALID_PARAMS",
-                    ))
-                }
-            };
-            let messages = if require_canonical {
-                sessions::activate_message_revision_canonical(
-                    &st.db,
-                    session_id,
-                    root_user_id,
-                    revision_index,
-                )
-            } else {
-                sessions::activate_message_revision(
-                    &st.db,
-                    session_id,
-                    root_user_id,
-                    revision_index,
-                    &prefix,
-                )
-            }
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "messages": messages }))
-        }
         "session.getScratchPath" | "session.ensureScratchDirectory" => {
             let st = state.lock().await;
             session_scratch::resolve(&st, &params, method == "session.ensureScratchDirectory")
@@ -3841,6 +3735,9 @@ pub(crate) async fn handle_request(
             let action = params.get("action").and_then(|v| v.as_str()).unwrap_or("");
             let version = params.get("version").and_then(|v| v.as_i64());
             let target = params.get("targetPermissionMode").and_then(|v| v.as_str());
+            let ack_sha = params
+                .get("acknowledgeModifiedSha256")
+                .and_then(|v| v.as_str());
             let resolution = {
                 let guard = state.lock().await;
                 let st = &*guard;
@@ -3850,7 +3747,7 @@ pub(crate) async fn handle_request(
                     None
                 };
                 st.plans
-                    .resolve(
+                    .resolve_with_ack(
                         &st.db,
                         crate::plans::PlanResolveParams {
                             workspace_root: workspace.as_deref(),
@@ -3862,9 +3759,13 @@ pub(crate) async fn handle_request(
                             action,
                             target_permission_mode: target,
                         },
+                        ack_sha,
                     )
                     .map_err(plan_rpc_err)?
             };
+            if let Some(resp) = experts_rpc::plan_file_modified_response(&resolution) {
+                return Ok(resp);
+            }
             let state_name = if resolution.status == plans::STATUS_APPROVED {
                 "inactive"
             } else {
@@ -4315,21 +4216,10 @@ pub(crate) async fn handle_request(
                             command_shell_id.clone(),
                         )
                     } else {
-                        let reason = if external_path_permission {
-                            "Accesses a path outside the session workspace"
-                        } else {
-                            match p.tool_name.as_str() {
-                                "Write" | "Edit" => "Modifies files in your workspace",
-                                "Bash" => "Runs a shell command in your workspace",
-                                name if name.starts_with("mcp_") => {
-                                    "MCP server tool requires approval"
-                                }
-                                name if name.starts_with("plugin_") => {
-                                    "Plugin-provided tool requires approval"
-                                }
-                                _ => "High-risk tool requires approval",
-                            }
-                        };
+                        let reason = PermissionManager::approval_reason(
+                            &p.tool_name,
+                            external_path_permission,
+                        );
                         let (req, rx) = st.permissions.create_request_with_risk_and_shell(
                             crate::permissions::PermissionRequestParams {
                                 session_id: &p.session_id,
@@ -4440,12 +4330,7 @@ pub(crate) async fn handle_request(
                     } else if sessions::is_contract_mode(authorization.permission_mode())
                         && !PermissionManager::plan_mode_allows(&p.tool_name)
                     {
-                        match p.tool_name.as_str() {
-                            "Write" => "WRITE_DISABLED_IN_PLAN",
-                            "Edit" => "EDIT_DISABLED_IN_PLAN",
-                            name if name.starts_with("plugin_") => "PLUGIN_DISABLED_IN_PLAN",
-                            _ => "TOOL_DISABLED_IN_PLAN",
-                        }
+                        PermissionManager::contract_denial_code(&p.tool_name)
                     } else {
                         "TOOL_DENIED"
                     };
@@ -4748,6 +4633,9 @@ pub(crate) async fn handle_request(
                         cancellation,
                         output_tx: Some(tx.clone()),
                         extra_env: worktree_env.clone(),
+                        artifact_capture: crate::session_artifacts::Capture::bind(
+                            &state, &data_dir, &p, &tx,
+                        ),
                         run_in_background: p.run_in_background,
                         yield_after_initial_wait: p.yield_after_initial_wait
                             && eligible_for_auto_delivery,
@@ -4760,14 +4648,23 @@ pub(crate) async fn handle_request(
                     });
                 }
 
-                let mut result = if p.tool_name == "TodoWrite" {
-                    // The checklist body owns its own trusted-transport checks,
-                    // the atomic write, and the after-commit notification.
+                let mut result = if session_artifacts_rpc::presents_file(&p) {
+                    let capture =
+                        crate::session_artifacts::Capture::bind(&state, &data_dir, &p, &tx)
+                            .filter(|_| !workspace_only && remote_workspace.is_none());
+                    session_artifacts_rpc::present(
+                        capture,
+                        &p,
+                        ws_path.as_deref(),
+                        scratch_path.as_deref(),
+                        visualization_path.as_deref(),
+                        external_path_permission,
+                        call_started,
+                    )
+                    .await
+                } else if p.tool_name == "TodoWrite" {
                     todos::execute_write(&state, &tx, &p, call_started).await?
                 } else if tools::is_desktop_dispatched(&p.tool_name) {
-                    // Plugin and MCP dispatch has its own bounded default, sized
-                    // to outlast Electron's budgets; command-shell timeout
-                    // semantics apply only to Bash.
                     execute_plugin_tool(
                         &state,
                         &tx,
@@ -4821,33 +4718,15 @@ pub(crate) async fn handle_request(
                 };
                 result.tool_call_id = p.tool_call_id.clone();
 
-                if let Some(pending) = pending_review {
-                    if result.ok {
-                        match review::finalize_change(&pending) {
-                            Ok(change) => {
-                                if let Some(object) = result.content.as_object_mut() {
-                                    object.insert(
-                                        "review".to_string(),
-                                        serde_json::to_value(change).map_err(|error| {
-                                            rpc_err(1000, error.to_string(), "INTERNAL")
-                                        })?,
-                                    );
-                                }
-                            }
-                            Err(error) => {
-                                tracing::warn!(
-                                    session_id = %p.session_id,
-                                    tool_call_id = %p.tool_call_id,
-                                    error = %error,
-                                    "review snapshot finalization failed"
-                                );
-                                review::discard_change(pending);
-                            }
-                        }
-                    } else {
-                        review::discard_change(pending);
-                    }
-                }
+                session_artifacts_rpc::finalize_review(
+                    &state,
+                    &tx,
+                    &data_dir,
+                    &p,
+                    pending_review,
+                    &mut result,
+                )
+                .await?;
 
                 // ADR 0329: a session that resolved its merge conflict (or
                 // aborted the merge) drops its conflict badge before the turn
@@ -5860,55 +5739,6 @@ mod tests {
             deleted,
             json!({"ok": true, "deleted": false, "deletedCount": 0})
         );
-    }
-
-    #[tokio::test]
-    async fn canonical_activation_rpc_rejects_missing_anchor_and_keeps_legacy_prefix() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = AppState::open(dir.path()).unwrap();
-        app.handshook = true;
-        let session = sessions::create_session(&app.db, None, None, None, None, None).unwrap();
-        let root = json!({"id":"root", "role":"user", "content":"archived", "createdAt":"2026-10-26T00:00:00Z"});
-        let message = serde_json::from_value(root.clone()).unwrap();
-        sessions::save_message_revision(&app.db, &session.id, "root", &[message], false).unwrap();
-        let state = Arc::new(Mutex::new(app));
-        let tx = mpsc::unbounded_channel().0;
-        let strict = handle_request(
-            state.clone(),
-            "session.activateRevision",
-            json!({
-                "sessionId":session.id, "rootUserId":"root", "revisionIndex":1,
-                "requireCanonicalPrefix":true
-            }),
-            tx.clone(),
-        )
-        .await
-        .unwrap_err();
-        assert!(strict.message.contains("anchor missing"));
-        let prefix = json!({"id":"legacy-prefix", "role":"user", "content":"prefix", "createdAt":"2026-10-26T00:00:00Z"});
-        let legacy = handle_request(
-            state.clone(),
-            "session.activateRevision",
-            json!({
-                "sessionId":session.id, "rootUserId":"root", "revisionIndex":1, "prefix":[prefix]
-            }),
-            tx.clone(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(legacy["messages"][0]["id"], "legacy-prefix");
-        let canonical = handle_request(
-            state,
-            "session.activateRevision",
-            json!({
-                "sessionId":session.id, "rootUserId":"root", "revisionIndex":1,
-                "requireCanonicalPrefix":true
-            }),
-            tx,
-        )
-        .await
-        .unwrap();
-        assert_eq!(canonical["messages"][0]["id"], "legacy-prefix");
     }
 
     #[tokio::test]
