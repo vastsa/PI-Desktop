@@ -307,7 +307,17 @@ export function createSessionLaunchRuntime({
     return root;
   }
 
-  async function discoveredContextWindow(provider: RuntimeProvider, modelId: string): Promise<number | undefined> {
+  async function discoveredContextWindow(
+    provider: RuntimeProvider,
+    modelId: string,
+    /**
+     * The stored provider credential, already resolved by the caller. Host
+     * `providers.list` exposes `hasSecret`, not the key itself, so an
+     * authenticated local engine would otherwise answer 401 with
+     * `Bearer unused` and the launch would keep the stale published window.
+     */
+    credential?: { apiKey?: string },
+  ): Promise<number | undefined> {
     const baseUrl = (provider.baseUrl ?? "").trim().replace(/\/+$/, "");
     if (isLocalEngineBaseUrl(baseUrl)) {
       try {
@@ -317,7 +327,7 @@ export function createSessionLaunchRuntime({
           const probeStartedAt = Date.now();
           const probe = await probeModelList({
             baseUrl,
-            apiKey: provider.apiKey ?? "unused",
+            apiKey: credential?.apiKey ?? provider.apiKey ?? "unused",
             headers: provider.headers,
             discoveryStyle: "openai_models",
             signal: controller.signal,
