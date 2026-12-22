@@ -114,6 +114,15 @@ test("an independent project keeps ownership of its folder in the editor", () =>
 });
 
 
+test("saving an edit refreshes the Projects catalog and drops merged legacy rows", () => {
+  const onSavedBlock = projectsSource.slice(
+    projectsSource.indexOf("<ProjectEditDialog"),
+    projectsSource.indexOf("<ProjectDeleteDialog"),
+  );
+  assert.match(onSavedBlock, /setDurableRefreshNonce\(\(nonce\) => nonce \+ 1\)/);
+  assert.match(onSavedBlock, /savedRootKeys/);
+});
+
 for (const [locale, source] of [["en", enSource], ["zh-CN", zhSource], ["tr", trSource]]) {
   test(`project edit labels are present in ${locale}`, () => {
     for (const key of [

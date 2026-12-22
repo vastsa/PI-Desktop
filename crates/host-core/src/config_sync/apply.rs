@@ -369,6 +369,9 @@ fn apply_entity(
                     .to_string();
                 st.db.create_project_group(&name, &paths)?.id
             };
+            if let Some(logical_id) = group_logical_id {
+                domains::bind_project_group_logical_id(st, &group_id, logical_id)?;
+            }
             if entity.deleted {
                 st.db.set_project_group_memory(&group_id, &json!([]))?;
             } else if let Some(memory) = entity.payload.get("memory") {
@@ -495,6 +498,13 @@ fn apply_entity(
         } else {
             bail!("CONFIG_SYNC_MAPPING_REQUIRED: project instructions need a group")
         };
+        if let Some(logical_id) = entity
+            .payload
+            .get("projectGroupLogicalId")
+            .and_then(Value::as_str)
+        {
+            domains::bind_project_group_logical_id(st, &group_id, logical_id)?;
+        }
         st.db.set_project_group_instructions(
             &group_id,
             if entity.deleted {

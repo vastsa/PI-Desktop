@@ -76,7 +76,13 @@ export function ProjectEditDialog({
         if (cancelled) return;
         const resolved = project.groupId
           ? groups.find((candidate) => candidate.id === project.groupId)
-          : matchProjectPath(groups, project.path, (candidate) => [candidate.primaryPath]);
+          : matchProjectPath(groups, project.path, (candidate) => [candidate.primaryPath]) ??
+            (() => {
+              const members = groups.filter((candidate) =>
+                candidate.roots.some((root) => samePath(root.path, project.path)),
+              );
+              return members.length === 1 ? members[0] : undefined;
+            })();
         if (!resolved) {
           throw new Error(t("project.notFound", { defaultValue: "Project not found" }));
         }

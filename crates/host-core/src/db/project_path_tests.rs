@@ -282,3 +282,57 @@ fn project_path_key_returns_the_on_disk_spelling_of_a_resolved_folder() {
     // directories can never become one owner.
     assert_eq!(super::project_path_key(&canonical), canonical);
 }
+
+#[test]
+fn detached_folder_that_acquires_data_stays_visible_and_refuses_takeover() {
+    let dir = tempfile::tempdir().unwrap();
+    let mk = |name: &str| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        super::canonical_project_path(folder.to_str().unwrap()).unwrap()
+    };
+    let (b, c, x, owner) = (mk("b"), mk("c"), mk("x"), mk("owner"));
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+
+    db.create_project_group("Owner", std::slice::from_ref(&owner))
+        .unwrap();
+    let group_b = db
+        .create_project_group("B", &[b.clone(), x.clone(), owner.clone()])
+        .unwrap();
+    let group_c = db
+        .create_project_group("C", std::slice::from_ref(&c))
+        .unwrap();
+
+    // Detaching empty `x` suppresses it while empty; dropping `owner` (still
+    // owned by Owner) must not pollute B's detached_paths.
+    let updated_b = db
+        .update_project_group(&group_b.id, "B", std::slice::from_ref(&b), None)
+        .unwrap();
+    assert!(updated_b.detached_paths.contains(&x));
+    assert!(!updated_b.detached_paths.contains(&owner));
+
+    // Once `x` acquires a session, it must reappear as its own standalone
+    // project and refuse to be absorbed as another group's additional root.
+    let session = crate::sessions::create_session_with_options(
+        &db,
+        crate::sessions::SessionCreateOptions {
+            project_path: Some(x.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let listed = db.list_project_groups().unwrap();
+    assert!(listed
+        .iter()
+        .any(|group| group.legacy && group.primary_path == x));
+
+    let err = db
+        .update_project_group(&group_c.id, "C", &[c.clone(), x.clone()], None)
+        .unwrap_err();
+    let conflict = err
+        .downcast_ref::<super::ProjectFolderOwnerConflict>()
+        .expect("must refuse with INDEPENDENT_OWNER");
+    assert_eq!(conflict.reason, "INDEPENDENT_OWNER");
+    assert_eq!(conflict.owner_name, "x");
+    assert!(db.project_session_ids(&x).unwrap().contains(&session.id));
+}

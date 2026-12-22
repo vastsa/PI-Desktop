@@ -216,7 +216,8 @@ impl Database {
         // Membership is decided on comparison keys so a second spelling of the
         // same folder (Windows case, extended-length prefix) never projects a
         // duplicate standalone project beside its group.
-        let mut used_keys = std::collections::HashSet::new();
+        let mut member_keys = std::collections::HashSet::new();
+        let mut detached_keys = std::collections::HashSet::new();
         let mut groups = Vec::with_capacity(stored.len() + projects.len());
 
         for mut group in stored {
@@ -224,20 +225,34 @@ impl Database {
                 let path = canonical_project_path(&root.path)
                     .ok_or_else(|| anyhow!("project group root path must not be blank"))?;
                 root.path = path.clone();
-                used_keys.insert(project_path_key(&path));
+                member_keys.insert(project_path_key(&path));
             }
             group.primary_path = group.roots[0].path.clone();
             for path in &group.detached_paths {
                 if let Some(path) = canonical_project_path(path) {
-                    used_keys.insert(project_path_key(&path));
+                    detached_keys.insert(project_path_key(&path));
                 }
             }
             groups.push(group);
         }
         for project in projects {
-            if !used_keys.contains(&project_path_key(&project.path)) {
-                groups.push(legacy_group(&project));
+            let key = project_path_key(&project.path);
+            if member_keys.contains(&key) {
+                continue;
             }
+            // Detached roots stay suppressed only while they own nothing: a
+            // folder that still holds or later gains chats, memory, or
+            // scheduled work remains visible as a standalone project so it is
+            // never hidden or silently absorbed by another group.
+            if detached_keys.contains(&key)
+                && !super::project_path_migration::project_path_owns_data(
+                    &self.conn,
+                    &project.path,
+                )?
+            {
+                continue;
+            }
+            groups.push(legacy_group(&project));
         }
         groups.sort_by(|left, right| {
             right
@@ -542,22 +557,16 @@ impl Database {
         if primary_key != current_primary_key && relocation_source.is_none() {
             self.ensure_detached_root_keeps_owner(&groups, &current.id, &current_primary)?;
         }
-        let mut removed_without_sessions = Vec::new();
+        let mut removed_without_data = Vec::new();
         for path in &removed {
             if relocation_source.as_deref() == Some(*path) {
                 continue;
             }
-            let has_sessions: bool = self.conn.query_row(
-                "SELECT EXISTS(
-                    SELECT 1 FROM sessions s
-                    JOIN projects p ON p.id = s.project_id
-                    WHERE p.path = ?1
-                )",
-                params![path],
-                |row| row.get(0),
-            )?;
-            if !has_sessions {
-                removed_without_sessions.push(*path);
+            if other_roots.contains(&project_path_key(path)) {
+                continue;
+            }
+            if !super::project_path_migration::project_path_owns_data(&self.conn, path)? {
+                removed_without_data.push(*path);
             }
         }
         if let Some(source) = relocation_source.as_deref() {
@@ -596,7 +605,7 @@ impl Database {
             })
             .collect::<Vec<_>>();
         let mut detached_paths = current.detached_paths;
-        for path in removed_without_sessions {
+        for path in removed_without_data {
             if !detached_paths
                 .iter()
                 .any(|candidate| project_path_key(candidate) == project_path_key(path))
@@ -609,6 +618,7 @@ impl Database {
             !ordered
                 .iter()
                 .any(|candidate| project_path_key(candidate) == key)
+                && !other_roots.contains(&key)
         });
 
         let group = ProjectGroupRecord {

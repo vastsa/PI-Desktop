@@ -915,3 +915,78 @@ fn group_instructions_import_follows_the_group_identity_across_a_primary_change(
     );
     Ok(())
 }
+
+#[test]
+fn imported_group_binds_logical_id_so_a_second_device_tracks_primary_changes() -> Result<()> {
+    let (dir_a, dir_b) = (tempfile::tempdir()?, tempfile::tempdir()?);
+    let (mut st_a, mut st_b) = (AppState::open(dir_a.path())?, AppState::open(dir_b.path())?);
+    let (config_a, key) = test_config_and_key()?;
+    let (mut config_b, _) = test_config_and_key()?;
+    save_config(&st_a, &config_a)?;
+
+    let (af, a_s, bf, b_s) = (
+        tempfile::tempdir()?,
+        tempfile::tempdir()?,
+        tempfile::tempdir()?,
+        tempfile::tempdir()?,
+    );
+    let paths_a = [
+        af.path().to_string_lossy().into_owned(),
+        a_s.path().to_string_lossy().into_owned(),
+    ];
+    let paths_b = [
+        bf.path().to_string_lossy().into_owned(),
+        b_s.path().to_string_lossy().into_owned(),
+    ];
+    let group_a = st_a.db.create_project_group("Synced", &paths_a)?;
+    st_a.db
+        .set_project_group_instructions(&group_a.id, "v1 instructions")?;
+    let mut entity = capture_manifest(&mut st_a, &config_a, &key)?
+        .entities
+        .into_iter()
+        .find(|e| {
+            e.domain == domains::DOMAIN_INSTRUCTIONS
+                && e.payload["projectGroupLogicalId"].is_string()
+        })
+        .ok_or_else(|| anyhow!("missing group instructions entity"))?;
+    let logical_id = entity.payload["projectGroupLogicalId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    config_b
+        .project_group_mappings
+        .insert(logical_id, paths_b.to_vec());
+    save_config(&st_b, &config_b)?;
+
+    let empty_b = capture_manifest(&mut st_b, &config_b, &key)?;
+    let b1 = single_entity_bundle(empty_b.clone(), entity.clone(), "rev-b-1");
+    apply_bundle_locked(&mut st_b, &mut config_b, &key, None, &empty_b, &b1)?;
+    let group_b = st_b
+        .db
+        .list_project_groups()?
+        .into_iter()
+        .find(|g| !g.legacy)
+        .ok_or_else(|| anyhow!("imported group missing on device B"))?;
+    st_b.db
+        .update_project_group(&group_b.id, "Synced", &paths_b, Some(&paths_b[1]))?;
+
+    let after_b = capture_manifest(&mut st_b, &config_b, &key)?;
+    entity.payload["content"] = json!("v2 instructions");
+    domains::refresh_digest(&mut entity);
+    let b2 = single_entity_bundle(after_b.clone(), entity, "rev-b-2");
+    apply_bundle_locked(&mut st_b, &mut config_b, &key, None, &after_b, &b2)?;
+
+    let stored_b: Vec<_> = st_b
+        .db
+        .list_project_groups()?
+        .into_iter()
+        .filter(|g| !g.legacy)
+        .collect();
+    assert_eq!(stored_b.len(), 1);
+    assert_eq!(stored_b[0].id, group_b.id);
+    assert_eq!(
+        st_b.db.get_project_group_instructions(&group_b.id)?,
+        "v2 instructions"
+    );
+    Ok(())
+}

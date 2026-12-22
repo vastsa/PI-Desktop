@@ -655,11 +655,21 @@ export function ProjectsPage() {
             ) {
               renameProject(editProjectFor.path, group.name);
             }
-            setDurableProjects((current) =>
-              current.map((item) =>
-                item.id === group.id || item.id === editProjectFor.groupId ? group : item,
-              ),
+            const savedRootKeys = new Set(
+              group.roots.map((root) => normalizeProjectPath(root.path)),
             );
+            setDurableProjects((current) =>
+              current
+                .map((item) =>
+                  item.id === group.id || item.id === editProjectFor.groupId ? group : item,
+                )
+                .filter(
+                  (item) =>
+                    item.id === group.id ||
+                    !(item.legacy && savedRootKeys.has(normalizeProjectPath(item.primaryPath))),
+                ),
+            );
+            setDurableRefreshNonce((nonce) => nonce + 1);
           }}
           onError={(error) =>
             showToast(error instanceof Error ? error.message : String(error), {

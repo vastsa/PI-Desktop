@@ -498,6 +498,31 @@ fn project_group_logical_id(
     Ok(identity)
 }
 
+/// Record the synced logical identity for a local stored group so subsequent
+/// imports and captures keep following that group across primary changes.
+pub(crate) fn bind_project_group_logical_id(
+    st: &mut AppState,
+    group_id: &str,
+    logical_id: &str,
+) -> Result<()> {
+    let mut identities = st
+        .db
+        .kv_get(PROJECT_IDENTITY_NAMESPACE, PROJECT_GROUP_IDENTITY_KEY)?
+        .map(serde_json::from_value::<BTreeMap<String, String>>)
+        .transpose()?
+        .unwrap_or_default();
+    if identities.get(group_id).map(String::as_str) == Some(logical_id) {
+        return Ok(());
+    }
+    identities.insert(group_id.to_string(), logical_id.to_string());
+    st.db.kv_set(
+        PROJECT_IDENTITY_NAMESPACE,
+        PROJECT_GROUP_IDENTITY_KEY,
+        &serde_json::to_value(identities)?,
+    )?;
+    Ok(())
+}
+
 /// Resolve the stored group that carries a synced logical identity, so an
 /// import follows the group across a primary-folder change instead of creating
 /// a second project out of the mapped paths.

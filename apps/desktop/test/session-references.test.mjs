@@ -189,6 +189,48 @@ test("the current session is never referenced and a missing one is skipped", asy
   );
 });
 
+test("shared roots follow the primary owner and never leak across projects", async () => {
+  const shared = "/Users/dev/shared";
+  const ownerPrivate = "/Users/dev/owner-private";
+  const borrowerDir = "/Users/dev/borrower";
+  const ownerGroup = {
+    id: "owner",
+    primaryPath: shared,
+    roots: [{ path: shared }, { path: ownerPrivate }],
+  };
+  const borrowerGroup = {
+    id: "borrower",
+    primaryPath: borrowerDir,
+    roots: [{ path: borrowerDir }, { path: shared }],
+  };
+  const sessions = {
+    "owner-shared": { id: "owner-shared", projectPath: shared, messages: [{ role: "user", content: "owner shared" }] },
+    "owner-private": { id: "owner-private", projectPath: ownerPrivate, messages: [{ role: "user", content: "owner private" }] },
+    "borrower-chat": { id: "borrower-chat", projectPath: borrowerDir, messages: [{ role: "user", content: "borrower secret" }] },
+  };
+  // Check both catalog orderings: borrower listed before owner must never hijack ownership.
+  for (const groups of [[borrowerGroup, ownerGroup], [ownerGroup, borrowerGroup]]) {
+    const host = fakeHost(sessions, groups);
+    const fromOwner = await resolveSessionReferences({
+      host,
+      logger: silentLogger,
+      sessionId: "current",
+      projectPath: shared,
+      content: ["owner-private", "borrower-chat"].map(formatSessionLink).join(" "),
+    });
+    assert.deepEqual(fromOwner.map((item) => item.ref), ["owner-private"]);
+
+    const fromBorrower = await resolveSessionReferences({
+      host,
+      logger: silentLogger,
+      sessionId: "current",
+      projectPath: borrowerDir,
+      content: ["owner-shared", "owner-private"].map(formatSessionLink).join(" "),
+    });
+    assert.deepEqual(fromBorrower, []);
+  }
+});
+
 test("a resolved reference keeps the message text untouched", async () => {
   const host = fakeHost({
     "session-a": {

@@ -67,15 +67,31 @@ export function formatSessionExcerpt(
   return [head, "", ...lines].join("\n");
 }
 
-/** A change of primary folder leaves existing chats on their original roots (ADR 0249). */
-async function localProjectRoots(host: HostProcess, current: string): Promise<Set<string>> {
+/**
+ * Root path -> owning local group (ADR 0249). A primary owner always wins; an
+ * exclusive secondary resolves to its sole group, while a shared secondary with
+ * no primary owner attributes no chats.
+ */
+async function localGroupIndex(host: HostProcess): Promise<Map<string, ProjectGroupRecord>> {
   const { groups } = await host.call<{ groups: ProjectGroupRecord[] }>("project.groups.list", {});
+  const index = new Map<string, ProjectGroupRecord>();
+  const seen = new Set<string>();
   for (const group of groups) {
     if (group.remote) continue;
-    const roots = new Set(group.roots.map(root => normalizeProjectPath(root.path)));
-    if (roots.has(current)) return roots;
+    for (const root of group.roots ?? []) {
+      const key = normalizeProjectPath(root.path);
+      if (!key) continue;
+      if (seen.has(key)) index.delete(key);
+      else index.set(key, group);
+      seen.add(key);
+    }
   }
-  return new Set();
+  for (const group of groups) {
+    if (group.remote) continue;
+    const primary = normalizeProjectPath(group.primaryPath ?? group.roots?.[0]?.path);
+    if (primary) index.set(primary, group);
+  }
+  return index;
 }
 
 /**
@@ -101,7 +117,7 @@ export async function resolveSessionReferences({
   const attachments: MessageAttachment[] = [];
   const current = normalizeProjectPath(projectPath);
   // Only consult the Host for differing local roots. Never reuse membership across prompts.
-  let roots: Promise<Set<string>> | undefined;
+  let groupIndex: Promise<Map<string, ProjectGroupRecord>> | undefined;
   for (const id of ids) {
     try {
       const result = await host.call<{ session?: ReferencedSession }>("session.get", {
@@ -123,8 +139,10 @@ export async function resolveSessionReferences({
         !sameProject && current && source &&
         !current.startsWith("remote-project:") && !source.startsWith("remote-project:")
       ) {
-        roots ??= localProjectRoots(host, current);
-        sameProject = (await roots).has(source);
+        groupIndex ??= localGroupIndex(host);
+        const index = await groupIndex;
+        const currentGroup = index.get(current);
+        sameProject = currentGroup !== undefined && currentGroup === index.get(source);
       }
       if (!sameProject) {
         logger.app("session", "warn", "session reference outside this project was skipped", {
