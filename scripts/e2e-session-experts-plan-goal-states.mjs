@@ -135,6 +135,25 @@ async function selectSessionInUI(renderer, sessionId, { waitSidebarMs = 3_000 } 
   return clickedSidebar;
 }
 
+/**
+ * Poll plan history cards the way a reader reaches them. A settled turn folds
+ * its process and activity groups, and a folded level mounts none of its rows,
+ * so each poll opens whatever is folded before it reads the cards.
+ */
+async function untilPlanCards(renderer, fn, arg, label, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    await renderer.run(() => {
+      for (const header of document.querySelectorAll('.tool-activity-header[aria-expanded="false"]')) header.click();
+    });
+    last = await renderer.run(fn, arg);
+    if (last) return last;
+    await sleep(50);
+  }
+  throw new Error(`timed out waiting for ${label} (last ${JSON.stringify(last)})`);
+}
+
 async function clickSelectorCentered(renderer, selector) {
   const clicked = await renderer.run(({ sel }) => {
     const el = document.querySelector(sel);
@@ -508,7 +527,8 @@ async function main() {
       `task=${JSON.stringify(p2PendingSession1?.task)}, proposalTitle=${proposal1?.title}, question=${proposal1?.question}, files=${JSON.stringify(planFilesAfterP1)}`,
     );
 
-    const p1UiState = await app.renderer.until(
+    const p1UiState = await untilPlanCards(
+      app.renderer,
       ({ expectedPath }) => {
         const bar = document.querySelector('[data-testid="plan-approval-bar"][data-kind="plan"][data-status="pending"]');
         const card = document.querySelector(".plan-history-card");
@@ -564,7 +584,8 @@ async function main() {
     const p2AfterReject1 = await getSession(app.renderer, sessionP2Id, 100);
     await app.renderer.until(() => Boolean(document.querySelector('[data-testid="plan-exit-writing"]')),
       null, "exit available after returning to Plan writing", 10_000);
-    const rejectedCard1Text = await app.renderer.until(
+    const rejectedCard1Text = await untilPlanCards(
+      app.renderer,
       () => {
         const card = document.querySelector(".plan-history-card");
         const txt = card?.textContent ?? "";
@@ -609,7 +630,8 @@ async function main() {
     const proposal2 = pendingRes2?.data?.plans?.[0] ?? null;
     const sha256V2 = proposal2?.artifact?.sha256 ?? null;
     const p2AfterIter2 = await getSession(app.renderer, sessionP2Id, 100);
-    const iter2Cards = await app.renderer.until(
+    const iter2Cards = await untilPlanCards(
+      app.renderer,
       () => {
         const cards = [...document.querySelectorAll(".plan-history-card")].map((el) => el.textContent ?? "");
         return cards.length >= 2 && /Rejected/i.test(cards[0]) && /Superseded/i.test(cards[0]) ? cards : null;
@@ -668,7 +690,8 @@ async function main() {
     const proposal3 = pendingRes3?.data?.plans?.[0] ?? null;
     const sha256V3 = proposal3?.artifact?.sha256 ?? null;
     const p2AfterIter3 = await getSession(app.renderer, sessionP2Id, 100);
-    const iter3CardsCount = await app.renderer.until(
+    const iter3CardsCount = await untilPlanCards(
+      app.renderer,
       () => {
         const count = document.querySelectorAll(".plan-history-card").length;
         return count >= 3 ? count : null;

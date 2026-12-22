@@ -243,7 +243,9 @@ keep their queue position for boundary delivery. Schema v42 adds session-owned
 artifact versions, content objects and the user-round projection. Schema v43
 normalizes legacy `quotaExceeded` and `captureLimit` unavailable values to
 `tooLarge`; stored objects and original output files are unchanged. Schema v44
-records that shared project roots may exist (ADR 0249). A fresh database
+brings stable v43 databases into Epoch 2 with a guarded backup and the same
+orthogonal base-mode, expert and task-slot columns as the v40-to-v41 path.
+Schema v45 records that shared project roots may exist (ADR 0249). A fresh database
 creates neither A2A tables nor unowned plugin-session rows. The schema version is an
 internal persistence invariant, not an additional JSON-RPC field; the
 checkpoint architecture remains host-owned.
@@ -286,7 +288,7 @@ type ToolBudgetHealth = {
   prefers the stored selected path; it must not delete another stored project
   merely because a symlink now resolves there. Missing paths, distinct
   case-sensitive directories and opaque remote ids are preserved. See storage
-  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`. Schema v44 records
+  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`. Schema v45 records
   that shared project roots may exist, so a build that predates sharing refuses
   the database instead of deleting an owner's chats with a borrowing project.
   Ownership, membership, and deletion decisions compare one identity key: the

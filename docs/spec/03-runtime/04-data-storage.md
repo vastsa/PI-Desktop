@@ -1,12 +1,17 @@
-# 04. Data Storage (Schema v44)
+# 04. Data Storage (Schema v45)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
 
-### Epoch 2 — Orthogonal Base Modes, Session Experts, and Exclusive Task Slots (Schema v41)
+### Epoch 2 — Orthogonal Base Modes, Session Experts, and Exclusive Task Slots (Schema v41 / v44)
 
 The v40-to-v41 upgrade creates a verified database backup and runs an atomic
-Epoch 2 migration (`crates/host-core/src/db/epoch_migration.rs`):
+Epoch 2 migration (`crates/host-core/src/db/epoch_migration.rs`). Schema v43
+shipped as a stable release before Epoch 2, so the v43-to-v44 step applies the
+same rewrite after a verified `pi.sqlite.v43.bak` when the Epoch 2 columns are
+still absent; a v43 database that already passed the v40-to-v41 path only gets
+the idempotent schema check and a version stamp, so tasks started after the
+upgrade are never archived again. The migration:
 
 - Adds the following columns to `sessions`:
   - `epoch INTEGER NOT NULL DEFAULT 2`
@@ -2042,12 +2047,18 @@ limit, may exceed the targets. No cache eviction changes durable history.
   `pi.sqlite.v42.bak`. Objects, versions, paths and output files are unchanged;
   the read API also normalizes either legacy value defensively. Older binaries
   reject v43; restore the v42 backup to downgrade.
-- **Schema v44** records that a folder may be registered as an additional root
+- **Schema v44** upgrades a stable v43 database to Epoch 2 after a verified
+  `pi.sqlite.v43.bak` (§ Epoch 2): when `sessions.epoch` is missing it adds the
+  Epoch 2 columns, indexes and tables and archives legacy active Plan / Goal /
+  ModeRun state; otherwise it only rechecks the schema idempotently. Transcripts,
+  messages, artifacts and ordinary queued messages are unchanged. Older
+  binaries reject v44; restore the v43 backup to downgrade.
+- **Schema v45** records that a folder may be registered as an additional root
   of a project that does not own it (ADR 0249). No table changes shape. After a
-  verified `pi.sqlite.v43.bak`, only the database version advances, so a build
+  verified `pi.sqlite.v44.bak`, only the database version advances, so a build
   that predates sharing refuses this database instead of applying its own delete
   rules to an owner's chats together with a borrowing project. On failure retain
-  v43; older binaries reject v44.
+  v44; older binaries reject v45.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded

@@ -259,9 +259,16 @@ async function capture(name) {
 }
 
 const artifactButton = ".plan-history-card .plan-history-artifact";
+// A folded turn process or activity group mounts none of its rows, so open
+// levels one at a time until the card shows.
+async function revealArtifact() {
+  const collapsed = '.tool-activity-header[aria-expanded="false"]';
+  const present = (selector) => shell.evaluate((selector) => Boolean(document.querySelector(selector)), selector);
+  while (!(await present(artifactButton)) && await present(collapsed)) await shell.click(collapsed);
+  return present(artifactButton);
+}
 async function clickArtifact() {
-  const collapsed = '.turn-process:has(.plan-history-artifact) > .tool-activity-header[aria-expanded="false"]';
-  if (await shell.evaluate((selector) => Boolean(document.querySelector(selector)), collapsed)) await shell.click(collapsed);
+  await until(revealArtifact, "revealed PlanHistoryCard artifact");
   await shell.click(artifactButton);
 }
 async function selectSession(id) {
@@ -358,7 +365,7 @@ async function drive(cdpPort, inspectorPort) {
   await shell.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await shell.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await selectSession(sessionIds.A);
-  await until(() => shell.evaluate((selector) => Boolean(document.querySelector(selector)), artifactButton), "real PlanHistoryCard artifact");
+  await until(revealArtifact, "real PlanHistoryCard artifact");
   await clickArtifact();
   const pluginCandidates = new Map();
   plugin = await until(async () => {
