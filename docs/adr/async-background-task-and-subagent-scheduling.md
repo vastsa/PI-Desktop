@@ -46,6 +46,10 @@ lifetimes:
      without sending a message, or stop all to withdraw pending deliveries.
      Notifications remain focus-aware; resuming the budget does not clear the
      failure guard.
+     The pause survives renderer reload while the live processes remain. It does
+     not extend the lifetime of Host-owned Bash intents or sidecar-owned delegate
+     reports across process shutdown. Already delivered transcript entries keep
+     their existing persistence guarantees.
 3. **Dual Stop semantics**:
    - `agent.abort({ scope: "turn" })` (default): stops only the main agent turn; running
      subagents and background Bash keep running and still auto-deliver when settled.

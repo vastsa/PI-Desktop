@@ -88,12 +88,16 @@ export function registerBackgroundTasksIpc({
     return params === undefined ? host.call(method) : host.call(method, params);
   };
 
-  registrar.handle(IPC.invoke.backgroundContinuationStatus, async (payload: unknown) => ({
-    paused: continuations?.isPaused(backgroundTasksStopSessionParams(payload).sessionId) ?? false,
-  }));
-  registrar.handle(IPC.invoke.backgroundContinuationResume, async (payload: unknown) => ({
-    resumed: continuations?.resume(backgroundTasksStopSessionParams(payload).sessionId) ?? false,
-  }));
+  registrar.handleWithEvent(IPC.invoke.backgroundContinuationStatus, async (event, payload: unknown) => {
+    registrar.assertMainWindowSender(event);
+    const { sessionId } = backgroundTasksStopSessionParams(payload);
+    return { paused: continuations?.isPaused(sessionId) ?? false };
+  });
+  registrar.handleWithEvent(IPC.invoke.backgroundContinuationResume, async (event, payload: unknown) => {
+    registrar.assertMainWindowSender(event);
+    const { sessionId } = backgroundTasksStopSessionParams(payload);
+    return { resumed: continuations?.resume(sessionId) ?? false };
+  });
   registrar.handle(IPC.invoke.backgroundTasksList, () =>
     callHost("backgroundTasks.list"),
   );

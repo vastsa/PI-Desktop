@@ -9,6 +9,42 @@ const { createContinuationCircuitBreaker, createBackgroundContinuationCoordinato
   await import("../electron/main/runtime/background-continuations.ts");
 const { createSubagentContinuationCoordinator } =
   await import("../electron/main/runtime/subagent-continuations.ts");
+const { registerBackgroundTasksIpc } = await import("../electron/main/ipc/background-tasks-ipc.ts");
+const { IPC } = await import("@pi-desktop/shared");
+
+test("background continuation status and resume require the main window", async () => {
+  const handlers = new Map();
+  const mainWindow = { sender: {} };
+  const foreignWindow = { sender: {} };
+  const sessionId = "paused-session";
+  let paused = true;
+  registerBackgroundTasksIpc({
+    registrar: {
+      handle: (channel, handler) => handlers.set(channel, (_event, payload) => handler(payload)),
+      handleWithEvent: (channel, handler) => handlers.set(channel, handler),
+      assertMainWindowSender(event) {
+        if (event.sender !== mainWindow.sender) throw new Error("Main window required");
+      },
+    },
+    getHost: () => null,
+    continuations: {
+      isPaused(id) { assert.equal(id, sessionId); return paused; },
+      resume(id) {
+        assert.equal(id, sessionId);
+        const wasPaused = paused;
+        paused = false;
+        return wasPaused;
+      },
+    },
+  });
+  const status = handlers.get(IPC.invoke.backgroundContinuationStatus);
+  const resume = handlers.get(IPC.invoke.backgroundContinuationResume);
+  await assert.rejects(async () => status(foreignWindow, { sessionId }), /Main window required/);
+  await assert.rejects(async () => resume(foreignWindow, { sessionId }), /Main window required/);
+  assert.deepEqual(await status(mainWindow, { sessionId }), { paused: true });
+  assert.deepEqual(await resume(mainWindow, { sessionId }), { resumed: true });
+  assert.deepEqual(await status(mainWindow, { sessionId }), { paused: false });
+});
 
 for (const kind of ["bash", "subagent"]) {
   test(`${kind}: the ninth batch survives a pause and can be delivered exactly once`, async (t) => {

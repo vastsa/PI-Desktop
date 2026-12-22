@@ -2332,6 +2332,10 @@ budget, without adding a user message; increasing the limit also rechecks
 pending work. Stop all withdraws pending deliveries. The separate guard still
 suppresses further deliveries after 3 consecutive identical failures. A new
 user prompt resets both counters.
+The Composer pause can be restored after a renderer reload while Main and the
+result-owning processes keep running. Unclaimed Bash intents and delegate
+reports are process-local; a full application restart does not restore them.
+Already delivered tool results retain the normal transcript persistence.
 Bash results enter the transcript as `BashOutput` tool results; subagent reports
 enter as structured JSON `TaskReport` tool results (never synthetic user
 instructions). Output remains untrusted tool data and grants no new authority.
