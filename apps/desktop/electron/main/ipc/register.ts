@@ -27,7 +27,6 @@ import { registerModesIpc } from "./modes-ipc";
 import { registerExpertsIpc } from "./experts-ipc";
 import type { ExpertServices } from "../experts";
 import type { ModeServices } from "../runtime/mode-services";
-import type { ContinuationCircuitBreaker } from "../runtime/background-continuations";
 import { createModeSkillRuntime } from "../runtime/mode-skills";
 import { resolveSessionCapabilityTarget } from "../runtime/provider-catalog";
 import { registerProviderIpc } from "./provider-ipc";
@@ -99,12 +98,6 @@ export type RegisterIpcDependencies = {
   /** Mode definition catalog and staged run coordination (ADR mode-definitions). */
   modeServices: ModeServices;
   expertServices?: ExpertServices;
-  continuationServices?: {
-    circuitBreaker: ContinuationCircuitBreaker;
-    isPaused(sessionId: string): boolean;
-    resume(sessionId: string): boolean;
-    wake(): void;
-  };
   liveCallService?: LiveCallService;
   liveVoiceWidget?: LiveVoiceWidget;
   restartForStorage: () => void;
@@ -344,8 +337,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
       getAgentHostBridge()?.agentHost.forgetSession(sessionId);
       void dependencies.expertServices?.instances.deactivateSession(sessionId).catch(() => undefined);
       void dependencies.expertServices?.confirmations.cancelForSession(sessionId).catch(() => undefined);
-      dependencies.continuationServices?.circuitBreaker.reset(sessionId);
-      dependencies.continuationServices?.wake();
+      dependencies.continuationCircuitBreaker?.reset(sessionId);
       skillScopes.revoke(sessionId);
     },
   });
@@ -365,7 +357,6 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     applyPreventScreenSleep,
     applyKeepAwakeWhileRunning,
     applyForegroundCacheWarming,
-    onBackgroundContinuationLimitChanged: dependencies.continuationServices?.wake,
     applyUpdatePreference: (preference) => updater.setPreference(preference),
     applyUpdateChannel: (channel) => void updater.setChannel(channel),
     resolveEffectiveCommandShell,
@@ -377,7 +368,6 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sendToRenderer,
   });
   registerBackgroundTasksIpc({
-    continuations: dependencies.continuationServices,
     registrar,
     getHost,
   });
@@ -557,11 +547,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     loadComposerTemplatesCached,
     modeRuns: dependencies.modeServices.runs,
     expertServices: dependencies.expertServices,
-    continuationCircuitBreaker: dependencies.continuationServices?.circuitBreaker,
-    onBackgroundWorkDrained: (sessionId) => {
-      dependencies.continuationServices?.wake();
-      dependencies.onBackgroundWorkDrained?.(sessionId);
-    },
+    continuationCircuitBreaker: dependencies.continuationCircuitBreaker,
+    onBackgroundWorkDrained: dependencies.onBackgroundWorkDrained,
   });
 
   registerPluginIpc({

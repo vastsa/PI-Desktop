@@ -39,7 +39,6 @@ import { ComposerAutocomplete } from "./ComposerAutocomplete";
 import { AskToolCard } from "./AskToolCard";
 import { ExitWritingPlan, PlanApprovalBar } from "./PlanApprovalBar";
 import { TaskDock } from "./TaskDock";
-import { BackgroundContinuationPause } from "../features/chat/background-tasks/BackgroundContinuationPause";
 import { ModeRunStatusBar } from "../features/modes/ModeRunStatusBar";
 import { useSessionModeRun } from "../features/modes/use-session-mode-run";
 import { GoalBar, useSessionGoal } from "../features/goals/GoalBar";
@@ -660,9 +659,10 @@ export function Composer({
       data-composer-dock={variant}
     >
       <div className="composer-stack">
-        {/* The task tabs and continuation controls are local-session only. */}
+        {/* One container for todo and background tasks: the tabs live in the
+            header, so the gate now covers both the way it already covered the
+            todo dock. */}
         {activeSessionId && localToolsAllowed ? <TaskDock sessionId={activeSessionId} /> : null}
-        {activeSessionId && localToolsAllowed ? <BackgroundContinuationPause key={activeSessionId} sessionId={activeSessionId} blocked={runActive || approvalPending} /> : null}
         {/* The durable goal sits above the run that carries it: the goal is the
             longer-lived thing, the run reports on this execution of it. */}
         {activeSessionId ? <GoalBar sessionId={activeSessionId} currentRun={activeModeRun} /> : null}

@@ -4,7 +4,6 @@ import type {
   UiMessage,
 } from "@pi-desktop/shared";
 import type { TrustedBackgroundContinuation } from "@pi-desktop/agent-host";
-import { DEFAULT_BACKGROUND_CONTINUATION_LIMIT } from "@pi-desktop/shared";
 
 type Host = { call<T = unknown>(method: string, params?: unknown): Promise<T> };
 
@@ -36,14 +35,11 @@ export function backgroundContinuationOrigin(request: object) {
   return origins.get(request);
 }
 
-export const MAX_CONSECUTIVE_AUTO_CONTINUATIONS = DEFAULT_BACKGROUND_CONTINUATION_LIMIT;
+export const MAX_CONSECUTIVE_AUTO_CONTINUATIONS = 8;
 export const MAX_CONSECUTIVE_IDENTICAL_FAILURES = 3;
 
 export type ContinuationCircuitBreaker = {
   canContinue(sessionId: string): boolean;
-  blockReason(sessionId: string, limit?: number): "budget" | "identical-failures" | null;
-  tryAcquireDispatch(sessionId: string): (() => void) | undefined;
-  resetBudget(sessionId: string): void;
   recordContinuation(sessionId: string, failureSignature?: string): boolean;
   recordUserPrompt(sessionId: string): void;
   reset(sessionId: string): void;
@@ -63,24 +59,12 @@ export function createContinuationCircuitBreaker(options?: {
     string,
     { consecutive: number; lastFailureSig?: string; identicalFailures: number; tripped: boolean }
   >();
-  const dispatching = new Set<string>();
 
-  const blockReason: ContinuationCircuitBreaker["blockReason"] = (sessionId, limit = maxConsecutive) => {
-    const entry = state.get(sessionId);
-    if (entry?.tripped) return "identical-failures";
-    return entry && entry.consecutive >= limit ? "budget" : null;
-  };
   return {
-    blockReason,
-    tryAcquireDispatch(sessionId) {
-      if (dispatching.has(sessionId)) return undefined;
-      dispatching.add(sessionId);
-      return () => { dispatching.delete(sessionId); };
-    },
-    canContinue: (sessionId) => blockReason(sessionId) === null,
-    resetBudget(sessionId) {
+    canContinue(sessionId: string): boolean {
       const entry = state.get(sessionId);
-      if (entry) entry.consecutive = 0;
+      if (!entry) return true;
+      return !entry.tripped && entry.consecutive < maxConsecutive;
     },
     recordContinuation(sessionId: string, failureSignature?: string): boolean {
       const entry = state.get(sessionId) ?? {
@@ -100,9 +84,14 @@ export function createContinuationCircuitBreaker(options?: {
         entry.lastFailureSig = undefined;
         entry.identicalFailures = 0;
       }
-      if (entry.identicalFailures >= maxIdenticalFailures) entry.tripped = true;
+      if (
+        entry.consecutive >= maxConsecutive ||
+        entry.identicalFailures >= maxIdenticalFailures
+      ) {
+        entry.tripped = true;
+      }
       state.set(sessionId, entry);
-      return blockReason(sessionId) === null;
+      return !entry.tripped;
     },
     recordUserPrompt(sessionId: string): void {
       state.delete(sessionId);
@@ -214,8 +203,6 @@ export function createBackgroundContinuationCoordinator(deps: {
   circuitBreaker?: ContinuationCircuitBreaker;
   onSettledNotify?: (sessionId: string, count: number) => void;
   onCircuitBreakerTripped?: (sessionId: string) => void;
-  readLimit?: (host: Host) => Promise<number>;
-  onBudgetPaused?: (sessions: ReadonlySet<string>) => void;
   onSessionSettledWithoutStart?: (sessionId: string) => void;
   debounceMs?: number;
 }) {
@@ -251,7 +238,6 @@ export function createBackgroundContinuationCoordinator(deps: {
     let reading = true;
     let retryDelay = 1000;
     const host = deps.getHost();
-    const paused = new Set<string>();
     try {
       await Promise.allSettled(observations);
       if (!host || deps.getHost() !== host) return;
@@ -262,7 +248,6 @@ export function createBackgroundContinuationCoordinator(deps: {
       const { tasks } = await host.call<{
         tasks: Array<{ id: string; sessionId: string; state?: string; exitCode?: number | null }>;
       }>("backgroundContinuations.list", {});
-      const limit = tasks.length > 0 ? await deps.readLimit?.(host) : undefined;
       reading = false;
       readFailures = 0;
 
@@ -295,12 +280,7 @@ export function createBackgroundContinuationCoordinator(deps: {
           for (const id of ids) notifiedIds.add(id);
           deps.onSettledNotify?.(sessionId, freshCount);
         }
-        const blocked = deps.circuitBreaker?.blockReason(sessionId, limit);
-        if (blocked === "budget") {
-          paused.add(sessionId);
-          continue;
-        }
-        if (blocked === "identical-failures") {
+        if (deps.circuitBreaker && !deps.circuitBreaker.canContinue(sessionId)) {
           deps.onCircuitBreakerTripped?.(sessionId);
           for (const id of ids) {
             notifiedIds.delete(id);
@@ -316,11 +296,6 @@ export function createBackgroundContinuationCoordinator(deps: {
         const failureSignature = allFailed
           ? `bash:failed:${sessionTasks.map((t) => String(t.exitCode ?? "unknown")).join(",")}`
           : undefined;
-        const release = deps.circuitBreaker?.tryAcquireDispatch(sessionId);
-        if (deps.circuitBreaker && !release) {
-          retry = true;
-          continue;
-        }
         try {
           await deps.start(sessionId, { kind: "bash", id: ids[0], ids, host });
           for (const id of ids) notifiedIds.delete(id);
@@ -344,12 +319,7 @@ export function createBackgroundContinuationCoordinator(deps: {
             }
             deps.onSessionSettledWithoutStart?.(sessionId);
           }
-        } finally {
-          release?.();
         }
-      }
-      if (!disposed && deps.getHost() === host) {
-        deps.onBudgetPaused?.(new Set([...paused].filter((id) => deps.circuitBreaker?.blockReason(id, limit) === "budget")));
       }
     } catch (error) {
       deps.log("Background continuation check failed", error);
