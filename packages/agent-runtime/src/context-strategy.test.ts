@@ -5,13 +5,14 @@ import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ContextCompactionRecord, TrustedExtensionSpec, UiMessage } from "@pi-desktop/shared";
 import type { ContextStrategy, ContextStrategyContext } from "@pi-desktop/plugin-sdk";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { IdleCacheWarming } from "./idle-cache-warming.js";
 import { contextBudgetLimitsFor } from "./context-budget.js";
 import { ContextCoordinator } from "./context-coordinator.js";
 import { applyContextPlan, contextUnits, validateReplacement } from "./context-plan.js";
 import { clearTrustedExtensionCache } from "./extensions/runner.js";
 import { HandlerLifecycle } from "./extensions/handler-lifecycle.js";
+import { LocalRequestError } from "@earendil-works/pi-ai";
 import { DesktopAgentRuntime, type AgentRuntimeOptions } from "./runtime.js";
 
 const history: UiMessage[] = ["first request", "first reply", "second request", "second reply"].map((content, index) => ({
@@ -27,7 +28,7 @@ afterEach(async () => {
 async function fixture(options: {
   source?: string; tool?: boolean | "new_context"; failStorage?: boolean; retry?: boolean; onSystemWrite?: () => void;
   failCheckpoint?: boolean; revoke?: boolean; onFirstRequest?: () => void;
-  history?: UiMessage[]; encryptedReasoning?: string;
+  history?: UiMessage[]; encryptedReasoning?: string; inputTokens?: (body: string) => number;
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "pi-strategy-"));
   const entry = join(root, "strategy.ts");
@@ -47,6 +48,7 @@ async function fixture(options: {
       return;
     }
     if (options.encryptedReasoning) {
+      const inputTokens = options.inputTokens?.(body) ?? 100;
       const reasoning = { id: `rs-${requests.length}`, type: "reasoning", summary: [], encrypted_content: options.encryptedReasoning };
       const reply = { id: `m-${requests.length}`, type: "message", role: "assistant", status: "completed",
         content: [{ type: "output_text", text: "Reply.", annotations: [] }] };
@@ -58,7 +60,7 @@ async function fixture(options: {
         { type: "response.output_text.delta", output_index: 1, content_index: 0, delta: "Reply." },
         { type: "response.output_item.done", output_index: 1, item: reply },
         { type: "response.completed", response: { id: "fixture", status: "completed", output: [reasoning, reply],
-          usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 } } },
+          usage: { input_tokens: inputTokens, output_tokens: 10, total_tokens: inputTokens + 10 } } },
       ];
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.end(frames.map((frame) => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join(""));
@@ -599,27 +601,98 @@ it("counts repeated references, rejects cycles and cannot split a tool transacti
   ] }, true)).toThrow();
 });
 
+function useReasoningResponses(base: AgentRuntimeOptions) {
+  Object.assign(base, { thinkingLevel: "high" });
+  Object.assign(base.provider, {
+    apiStyle: "responses", supportsReasoning: true, supportedThinkingLevels: ["off", "high"],
+  });
+}
+
+const DROP_REASONING = 'payload.input.filter((item) => item.type !== "reasoning")';
 it.each([
-  ["keeps", "({ ...payload })", 2],
-  ["shrinks", "({ ...payload, input: payload.input.slice(-1) })", 2],
-  ["grows", '({ ...payload, padding: "x".repeat(payload.input.length > 3 ? 2_000_000 : 0) })', 1],
-])("charges a returned payload only for what the extension adds: %s", async (label, replacement, dispatched) => {
+  ["keeps", "return { ...payload };", 2],
+  ["shrinks", "return { ...payload, input: payload.input.slice(-1) };", 2],
+  ["grows", 'return replayed ? { ...payload, padding: "x".repeat(2_000_000) } : { ...payload };', 1],
+  ["trades ciphertext for text",
+    'return replayed ? { ...payload, input: [{ role: "user", content: "x".repeat(1_100_000) }] } : { ...payload };', 1],
+  ["trades ciphertext for text across handlers", `return { ...payload, input: ${DROP_REASONING} }; });
+    pi.on("before_provider_request", ({ payload }) => {
+      return payload.input.length > 2 ? { ...payload, padding: "word ".repeat(220_000) } : { ...payload };`, 1],
+])("charges a returned payload only for what the extension adds: %s", async (label, handler, dispatched) => {
   // Replayed ciphertext exceeds the limit when counted as text, but the
   // provider reports a small request: the unchanged payload must be sent.
   const encryptedReasoning = "A".repeat(1_200_000);
   const run = await fixture({
     encryptedReasoning, history: [],
-    source: `pi.on("before_provider_request", ({ payload }) => (${replacement}));`,
+    source: `pi.on("before_provider_request", ({ payload }) => {
+      const replayed = payload.input.some((item) => item.type === "reasoning");
+      ${handler}
+    });`,
   });
-  Object.assign(run.base, { thinkingLevel: "high" });
-  Object.assign(run.base.provider, {
-    apiStyle: "responses", supportsReasoning: true, supportedThinkingLevels: ["off", "high"],
-  });
+  useReasoningResponses(run.base);
   const runtime = await run.start();
   for (const text of ["First", "Second"]) {
     await runtime.prompt(text).catch((error: unknown) => expect(error).toBeInstanceOf(Error));
   }
   expect(run.requests).toHaveLength(dispatched);
   if (label === "keeps") expect(run.requests[1]!.includes(encryptedReasoning)).toBe(true);
-  expect(JSON.stringify(run.events).includes("context-validation")).toBe(label === "grows");
+  expect(JSON.stringify(run.events).includes("context-validation")).toBe(dispatched === 1);
+});
+
+it("does not charge an addition repeated every turn twice", async () => {
+  // Provider usage already contains the previous turn's addition.
+  const run = await fixture({
+    encryptedReasoning: "A".repeat(64), history: [],
+    inputTokens: (body) => Math.ceil(body.length / 4),
+    source: 'pi.on("before_provider_request", ({ payload }) => ({ ...payload, padding: "word ".repeat(48_000) }));',
+  });
+  useReasoningResponses(run.base);
+  const runtime = await run.start();
+  for (const text of ["First", "Second", "Third"]) await runtime.prompt(text);
+  expect(run.requests).toHaveLength(3);
+  expect(JSON.stringify(run.events)).not.toContain("context-validation");
+});
+
+describe("validateReplacement against the dispatched request", () => {
+  const cipher = "gAAAAB".repeat(1_000);
+  const image = `data:image/png;base64,${"iVBORw0KGgo".repeat(600)}`;
+  const notes = "plain words ".repeat(300);
+  const sent = {
+    tokens: 1_500,
+    payload: { input: [
+      { type: "reasoning", encrypted_content: cipher },
+      { role: "user", content: [{ type: "input_image", image_url: image }, { type: "input_text", text: notes }] },
+    ] },
+  };
+  const [reasoning, user] = sent.payload.input;
+  const check = (input: unknown[]) => () => validateReplacement({ input }, 2_000, sent);
+  const text = (value: string) => ({ role: "user", content: [{ type: "input_text", text: value }] });
+
+  it.each([
+    ["an unchanged request", [reasoning, user]],
+    ["a request without its ciphertext or image", [text(notes)]],
+    ["an in-place edit of replayed text", [reasoning, { ...user, content: [
+      { type: "input_image", image_url: image }, { type: "input_text", text: notes.replaceAll("plain", "clean") }] }]],
+    ["text replaced by shorter text", [reasoning, text("short words ".repeat(100))]],
+    ["a small addition", [reasoning, user, text("more words ".repeat(20))]],
+  ])("accepts %s", (_label, input) => {
+    expect(check(input)).not.toThrow();
+  });
+
+  it.each([
+    ["ciphertext traded for the same amount of text", [text("x".repeat(cipher.length)), user]],
+    ["an image traded for the same amount of text", [reasoning, text(notes), text("word ".repeat(image.length / 5))]],
+    ["ciphertext moved into a text field", [text(cipher), user]],
+    ["ciphertext repeated", [reasoning, reasoning, user]],
+    ["a large addition", [reasoning, user, text("word ".repeat(500))]],
+  ])("rejects %s", (_label, input) => {
+    expect(check(input)).toThrow(LocalRequestError);
+  });
+
+  it("gives no credit for removed message framing", () => {
+    // The request estimate never charged roles, ids or JSON punctuation.
+    const items = Array.from({ length: 200 }, (_, index) => ({ type: "function_call_output", call_id: `call_${index}`, output: "ok" }));
+    expect(() => validateReplacement({ input: [text("word ".repeat(500))] }, 2_000,
+      { tokens: 1_500, payload: { input: items } })).toThrow(LocalRequestError);
+  });
 });
