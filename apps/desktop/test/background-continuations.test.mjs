@@ -53,7 +53,7 @@ test("TaskWait terminal observation is consumed before automatic admission; time
   } finally { c.dispose(); }
 });
 
-async function promptFixture({ enabled = true, mode = "agent", failClaim = false } = {}) {
+async function promptFixture({ enabled = true, mode = "agent", failClaim = false, modeDefinitions = {} } = {}) {
   const handlers = new Map(), prompts = [], messages = [], finished = [];
   const host = { async call(method, params) {
     if (method === "settings.get") return { backgroundJobContinuationEnabled: enabled };
@@ -67,7 +67,7 @@ async function promptFixture({ enabled = true, mode = "agent", failClaim = false
   const sidecar = { setProjectInstructionRoot() {}, async call(method, params) { assert.equal(method, "agent.prompt"); prompts.push(params); return { accepted: true, turnId: "next" }; } };
   registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
-    modeRuns: { definitionForPrompt: async () => undefined, prepareTurn: async () => undefined },
+    modeRuns: { definitionForPrompt: async id => modeDefinitions[id], prepareTurn: async () => undefined },
     getHost: () => host, getSidecar: () => sidecar, getAgentHostBridge: () => null,
     logger: { app() {} }, persistenceOutbox: {}, dataDir: "/unused-no-attachments",
     activeTurns: new Map(), activeTurnUsages: new Map(), completionNoticeTurns: new Set(),
@@ -92,6 +92,80 @@ for (const option of [{ enabled: false }, { mode: "plan" }, { mode: "ptc" }, { f
     assert.equal(fixture.prompts.length, 0); assert.equal(fixture.messages.length, 0);
   });
 }
+
+// A settled delegate reports back into its parent session. Issue #3071: admission
+// compared `session.mode` with the builtin id "agent", so every custom mode was
+// rejected with PERMISSION_DENIED, which is a permanent dispatch error — the
+// delivery was dropped and the parent never woke up.
+async function subagentContinuation({ mode, modeDefinitions }) {
+  const handlers = new Map(), prompts = [], messages = [], finished = [];
+  const host = { async call(method, params) {
+    if (method === "settings.get") return {};
+    if (method === "session.get") return { session: { id: "s", mode, messages: [] } };
+    if (method === "session.beginTurn") return { turnId: "next" };
+    if (method === "session.appendMessage") { messages.push(params.message); return {}; }
+    assert.fail(method);
+  } };
+  const sidecar = { setProjectInstructionRoot() {}, async call(method, params) {
+    assert.equal(method, "agent.prompt");
+    prompts.push(params);
+    return { accepted: true, turnId: "next" };
+  } };
+  registerAgentIpc({
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+    modeRuns: { definitionForPrompt: async id => modeDefinitions[id], prepareTurn: async () => undefined },
+    getHost: () => host, getSidecar: () => sidecar, getAgentHostBridge: () => null,
+    logger: { app() {} }, persistenceOutbox: {}, dataDir: "/unused-no-attachments",
+    activeTurns: new Map(), activeTurnUsages: new Map(), completionNoticeTurns: new Set(),
+    approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
+    recordTurnStart() {}, isTurnDispatchable: () => true, acquireSessionOperation: async () => () => {},
+    resolveAgentRuntimeLaunch: async () => ({ providerId: "fixture", modelId: "fixture", sidecarParams: { sessionId: "s", mode, provider: { modelConfig: { input: ["text"] } } } }),
+    finishTurn: async (...args) => finished.push(args), emitAgentEvent() {}, setNotificationViewingSessionId() {},
+  });
+  const delivery = {
+    delegationId: "d1", agentName: "test-runner", status: "completed", report: "done",
+    turns: 1, toolCalls: 2, durationMs: 10,
+  };
+  return {
+    prompts, messages, finished,
+    prompt: () => handlers.get(IPC.invoke.agentPrompt)(backgroundContinuationRequest(
+      { sessionId: "s", content: "" },
+      { kind: "subagent", id: "d1", ids: ["d1"], deliveries: [delivery], host },
+    )),
+  };
+}
+
+const agentPermissionMode = {
+  version: 1, id: "orchestrator", label: "Orchestrator", description: "", source: "user",
+  permission: "agent", prompt: "Coordinate the subagents.", returnTo: "agent",
+  artifacts: [], stages: [], budget: { maxTurns: 20, maxTokens: null },
+};
+
+test("a custom mode with Agent permission receives its settled subagent reports", async () => {
+  const fixture = await subagentContinuation({
+    mode: "orchestrator",
+    modeDefinitions: { orchestrator: agentPermissionMode },
+  });
+  await fixture.prompt();
+  assert.equal(fixture.prompts.length, 1);
+  assert.equal(fixture.messages.length, 1);
+  assert.equal(fixture.messages[0].role, "tool");
+});
+
+test("a custom mode without Agent permission still rejects subagent continuation", async () => {
+  const fixture = await subagentContinuation({
+    mode: "reviewer",
+    modeDefinitions: { reviewer: { ...agentPermissionMode, id: "reviewer", permission: "contract" } },
+  });
+  await assert.rejects(fixture.prompt(), { errorCode: "PERMISSION_DENIED" });
+  assert.equal(fixture.prompts.length, 0);
+});
+
+test("an unknown custom mode does not gain continuation by falling back", async () => {
+  const fixture = await subagentContinuation({ mode: "missing-mode", modeDefinitions: {} });
+  await assert.rejects(fixture.prompt(), { errorCode: "PERMISSION_DENIED" });
+  assert.equal(fixture.prompts.length, 0);
+});
 
 
 test("a failed result acknowledgement suppresses automatic dispatch until acknowledgement recovers", async () => {

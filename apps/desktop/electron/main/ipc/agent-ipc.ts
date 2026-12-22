@@ -7,7 +7,7 @@ import {
 import { stopBackgroundWorkOrThrow } from "../runtime/background-stop";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, type RemoteWorkspace, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
-import { modePermissionFor } from "@pi-desktop/shared";
+import { modePermissionFor, isBuiltinMode } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
 import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
 import { toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
@@ -423,11 +423,21 @@ export function registerAgentIpc({
       continuationCircuitBreaker?.recordUserPrompt(req.sessionId);
     }
     if (background) {
+      // Continuation eligibility follows the mode's declared permission, not its
+      // id. A custom mode with `permission: agent` carries the Agent tool policy
+      // (ADR mode-definitions §6), so it must receive the same automatic
+      // continuation as the builtin Agent mode. Comparing the id rejected every
+      // custom Agent mode, and `PERMISSION_DENIED` is a permanent dispatch error,
+      // so the delivery was dropped instead of retried.
+      const sessionMode = typeof session.mode === "string" && session.mode ? session.mode : "agent";
+      const allowsContinuation = isBuiltinMode(sessionMode)
+        ? sessionMode === "agent"
+        : (await modeRuns.definitionForPrompt(sessionMode))?.permission === "agent";
       if (background.kind === "subagent") {
-        if (session.mode !== "agent") {
+        if (!allowsContinuation) {
           throw Object.assign(new Error("Subagent continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
         }
-      } else if (session.mode !== "agent" || settings.backgroundJobContinuationEnabled === false || session.remoteWorkspace) {
+      } else if (!allowsContinuation || settings.backgroundJobContinuationEnabled === false || session.remoteWorkspace) {
         throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
       }
     }
