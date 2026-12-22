@@ -653,6 +653,26 @@ it("does not charge an addition repeated every turn twice", async () => {
   expect(JSON.stringify(run.events)).not.toContain("context-validation");
 });
 
+it("dispatches a small edit to long text without spaces", async () => {
+  // Unbroken text looks like base64, but it is charged as text on both sides.
+  const run = await fixture({
+    encryptedReasoning: "A".repeat(64), history: [],
+    source: `pi.on("before_provider_request", ({ payload }) => ({ ...payload, input: payload.input.map((item) =>
+      item.role !== "user" ? item : { ...item, content: item.content.map((part) =>
+        ({ ...part, text: part.text.slice(0, -1) + " " })) }) }));`,
+  });
+  useReasoningResponses(run.base);
+  Object.assign(run.base.provider, { modelConfig: {
+    source: "generic", name: "Fixture", baseUrl: run.base.provider.baseUrl, reasoning: true, input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100_000, maxTokens: 8_192,
+  } });
+  const runtime = await run.start();
+  await runtime.prompt("x".repeat(200_000));
+  expect(run.requests).toHaveLength(1);
+  expect(run.requests[0]).toContain(`${"x".repeat(1_000)} "`);
+  expect(JSON.stringify(run.events)).not.toContain("context-validation");
+});
+
 describe("validateReplacement against the dispatched request", () => {
   const cipher = "gAAAAB".repeat(1_000);
   const image = `data:image/png;base64,${"iVBORw0KGgo".repeat(600)}`;
@@ -694,5 +714,51 @@ describe("validateReplacement against the dispatched request", () => {
     const items = Array.from({ length: 200 }, (_, index) => ({ type: "function_call_output", call_id: `call_${index}`, output: "ok" }));
     expect(() => validateReplacement({ input: [text("word ".repeat(500))] }, 2_000,
       { tokens: 1_500, payload: { input: items } })).toThrow(LocalRequestError);
+  });
+
+  const dataUrl = (bytes: string) => `data:image/png;base64,${bytes}`;
+  it.each<[string, (bytes: string) => unknown]>([
+    ["Responses reasoning", (bytes) => ({ type: "reasoning", encrypted_content: bytes })],
+    ["Responses image", (bytes) => ({ type: "input_image", image_url: dataUrl(bytes) })],
+    ["Completions image", (bytes) => ({ type: "image_url", image_url: { url: dataUrl(bytes) } })],
+    ["Completions encrypted reasoning", (bytes) => ({ type: "reasoning.encrypted", data: bytes })],
+    ["Completions signed reasoning", (bytes) => ({ type: "reasoning.text", text: "", signature: bytes })],
+    ["Copilot reasoning", (bytes) => ({ role: "assistant", content: "ok", reasoning_opaque: bytes })],
+    ["Anthropic image", (bytes) => ({ type: "image", source: { type: "base64", media_type: "image/png", data: bytes } })],
+    ["Anthropic signature", (bytes) => ({ type: "thinking", thinking: "ok", signature: bytes })],
+    ["Anthropic redacted thinking", (bytes) => ({ type: "redacted_thinking", data: bytes })],
+    ["Google image", (bytes) => ({ inlineData: { mimeType: "image/png", data: bytes } })],
+    ["Google signature", (bytes) => ({ text: "ok", thoughtSignature: bytes })],
+    ["Interactions image", (bytes) => ({ type: "image", mime_type: "image/png", data: bytes })],
+    ["Interactions signature", (bytes) => ({ type: "thought", signature: bytes })],
+    ["Mistral image", (bytes) => ({ type: "image_url", imageUrl: dataUrl(bytes) })],
+    ["Bedrock signature", (bytes) => ({ reasoningContent: { reasoningText: { text: "ok", signature: bytes } } })],
+    ["pi-messages thinking signature", (bytes) => ({ type: "thinking", thinking: "ok", thinkingSignature: bytes })],
+    ["pi-messages text signature", (bytes) => ({ type: "text", text: "ok", textSignature: bytes })],
+  ])("keeps %s free in place but never as payment for text", (_label, block) => {
+    const replayed = { tokens: 1_500, payload: { input: [block(cipher)] } };
+    const returned = (input: unknown[]) => () => validateReplacement({ input }, 2_000, replayed);
+    expect(returned([block(cipher)])).not.toThrow();
+    expect(returned([])).not.toThrow();
+    expect(returned([text("x".repeat(cipher.length))])).toThrow(LocalRequestError);
+    expect(returned([text(cipher)])).toThrow(LocalRequestError);
+    expect(returned([block(cipher.replaceAll("g", "h"))])).toThrow(LocalRequestError);
+  });
+
+  it.each<[string, (value: string) => unknown]>([
+    ["message text", (value) => text(value)],
+    ["a plain string message", (value) => ({ role: "user", content: value })],
+    ["tool arguments", (value) => ({ type: "function_call", arguments: value })],
+    ["tool output", (value) => ({ type: "function_call_output", output: value })],
+    ["a link", (value) => ({ type: "image_url", image_url: { url: `https://example.invalid/${value}` } })],
+    ["a tool argument named data", (value) => ({ type: "tool_use", input: { data: value } })],
+    // The request estimate charges hosted search results as text.
+    ["a hosted search result", (value) => ({ type: "web_search_result", encrypted_content: value })],
+  ])("credits unbroken %s as the text it was charged as", (_label, block) => {
+    const replayed = { tokens: 1_500, payload: { input: [block(cipher)] } };
+    const returned = (input: unknown[]) => () => validateReplacement({ input }, 2_000, replayed);
+    expect(returned([block(`${cipher.slice(0, -1)} `)])).not.toThrow();
+    expect(returned([text("word ".repeat(cipher.length / 5))])).not.toThrow();
+    expect(returned([block(cipher), text("word ".repeat(500))])).toThrow(LocalRequestError);
   });
 });

@@ -106,8 +106,27 @@ export function estimateText(text: string): number {
 
 /** Shorter strings are ids, roles and types: request framing, not content. */
 const CONTENT_MIN_CHARS = 64;
-/** Ciphertext, signatures and image bytes: one unbroken base64-like run. */
-const OPAQUE_CONTENT = /^(?:data:[^,]{0,128},)?[\w+/=.:~-]+$/;
+/** Reasoning signatures and ciphertext, as the pi-ai adapters name them. */
+const SIGNATURE_FIELDS = new Set([
+  "signature", "thoughtSignature", "thinkingSignature", "textSignature", "reasoning_opaque",
+]);
+/** Blocks whose `data` is image bytes or redacted reasoning. */
+const OPAQUE_DATA_TYPES = new Set(["image", "base64", "redacted_thinking", "reasoning.encrypted"]);
+
+/**
+ * Whether a payload string is replayed ciphertext or image bytes, which the
+ * request estimate does not charge as text. Decided by the field the adapter
+ * writes it to: ordinary text can look like base64 too. Hosted search results
+ * also carry `encrypted_content`, but the estimate charges those as text.
+ */
+function isOpaqueField(holder: Record<string, unknown>, field: string, value: string): boolean {
+  if (SIGNATURE_FIELDS.has(field)) return true;
+  if (field === "encrypted_content") return holder.type === "reasoning";
+  if (field === "data") {
+    return OPAQUE_DATA_TYPES.has(String(holder.type)) || typeof holder.mimeType === "string";
+  }
+  return (field === "image_url" || field === "imageUrl" || field === "url") && value.startsWith("data:");
+}
 
 /**
  * Split a payload into billable text and JSON framing. Opaque values are only
@@ -117,9 +136,9 @@ const OPAQUE_CONTENT = /^(?:data:[^,]{0,128},)?[\w+/=.:~-]+$/;
 function measurePayload(payload: unknown, replayed?: Map<string, number>) {
   const opaque = new Map<string, number>();
   const text: string[] = [];
-  const framing = JSON.stringify(payload, (field, value: unknown) => {
+  const framing = JSON.stringify(payload, function (this: Record<string, unknown>, field, value: unknown) {
     if (typeof value !== "string" || value.length < CONTENT_MIN_CHARS) return value;
-    if (OPAQUE_CONTENT.test(value)) {
+    if (isOpaqueField(this, field, value)) {
       const key = `${field}:${value}`;
       const left = replayed?.get(key) ?? 0;
       if (!replayed) opaque.set(key, (opaque.get(key) ?? 0) + 1);

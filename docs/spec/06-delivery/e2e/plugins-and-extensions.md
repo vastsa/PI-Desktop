@@ -3980,11 +3980,12 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Steps:** Over a long session, return the payload unchanged; remove content;
   add the same block every turn while the provider reports real usage; replace
   the encrypted reasoning with an equal amount of text, in one handler and
-  split across two; add more text than the context limit allows.
-- **Expected:** Unchanged, smaller and repeated small additions are dispatched,
-  and automatic compaction still runs near the limit. Text that crosses the
-  limit fails with `context-validation` before dispatch, even when the
-  serialized payload became smaller.
+  split across two; add more text than the context limit allows. Separately,
+  send a long prompt without spaces and change one character of it.
+- **Expected:** Unchanged, smaller and slightly edited payloads and repeated
+  small additions are dispatched, and automatic compaction still runs near the
+  limit. Text that crosses the limit fails with `context-validation` before
+  dispatch, even when the serialized payload became smaller.
 - **Specs:** 07-plugins/16 §6 (issue #3073).
 - **Status:** Real Runtime/local-HTTP integration automated in
   `packages/agent-runtime/src/context-strategy.test.ts`.
