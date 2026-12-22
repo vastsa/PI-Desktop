@@ -347,6 +347,35 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
 - **Milestone:** Maintenance.
 - **Status:** Candidate regression coverage added.
 
+## E2E-PROVIDER-gemini3-synthetic-tool-thought-signature
+
+- **Preconditions:** A Gemini 3+ provider using Google Generative AI or Google
+  Vertex behind a stubbed transport, with no live credentials or external API
+  calls.
+- **Steps:** Run an automatic cross-turn `TaskReport` continuation and a
+  background `BashOutput` continuation against a session whose prior turn has
+  real Base64 `thoughtSignature` values. Rebuild the runtime with an assistant
+  row carrying a real `textSignature` followed by a persisted `TaskReport` tool
+  row. Also convert parallel unsigned calls, sequential unsigned steps,
+  cross-provider/cross-model tool calls, real Base64 / URL-safe signatures, and
+  non-Gemini-3+ / non-Gemini Vertex models through `google-shared`.
+- **Expected:** Real Base64 signatures are preserved verbatim, and parallel
+  sibling `functionCall` parts after the first remain unsigned. On Gemini 3+
+  (including rolling `-latest` aliases and versionless Gemini models with
+  `thinkingLevelMap`), the first unsigned `functionCall` in each `model` step
+  emits `thoughtSignature: "skip_thought_signature_validator"` without
+  mutating the in-memory carrier entry. Gemini < 3 and non-Gemini Vertex models
+  (`claude-*`, `gpt-oss-*`) emit no sentinel.
+- **Coverage:** `packages/agent-runtime/src/google-thought-signature.test.ts`
+  and `packages/agent-runtime/src/assistant-provider-replay.test.ts`. Live
+  Gemini API / Vertex verification and Host-backed E2E (`pnpm test:e2e`,
+  `pnpm test:e2e:background-continuation`, `pnpm test:e2e:async-scheduling`)
+  remain separate from these offline unit tests.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime/adapter regression coverage added.
+
 ## Provider & Key
 
 ## E2E-169: Default model picker selects a configured model
