@@ -159,8 +159,24 @@ describe("isNetUrlAllowedWithGrant", () => {
 
   it("never admits cloud metadata endpoints, grant or not", () => {
     const grant = { domains: [], anyHost: true };
-    expect(isNetUrlAllowedWithGrant("http://169.254.169.254/latest/meta-data", grant)).toBe(false);
-    expect(isNetUrlAllowedWithGrant("http://metadata.google.internal/", grant)).toBe(false);
+    for (const url of [
+      "http://169.254.169.254/latest/meta-data",
+      "http://169.254.170.2/v2/credentials",
+      "http://metadata.google.internal/",
+      "http://[fd00:ec2::254]/latest/meta-data",
+      "http://[::ffff:169.254.169.254]/latest/meta-data",
+      "http://[::ffff:a9fe:a9fe]/latest/meta-data",
+      "http://[::169.254.169.254]/latest/meta-data",
+      "http://[::a9fe:a9fe]/latest/meta-data",
+    ]) {
+      expect(isNetUrlAllowedWithGrant(url, grant), url).toBe(false);
+    }
+    expect(isMetadataNetHost("[::ffff:169.254.169.254]")).toBe(true);
+    expect(isMetadataNetHost("[::ffff:a9fe:a9fe]")).toBe(true);
+    expect(isMetadataNetHost("[::169.254.169.254]")).toBe(true);
+    expect(isMetadataNetHost("[fd00:ec2::254]")).toBe(true);
+    expect(isMetadataNetHost("169.254.170.2")).toBe(true);
+    expect(isMetadataNetHost("[::1]")).toBe(false);
   });
 
   it("still refuses non-http schemes and unparseable input under the grant", () => {

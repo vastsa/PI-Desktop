@@ -181,6 +181,20 @@ The minimum selection is:
 - Transcript render boundaries and cross-part delegation display: `pnpm test:e2e:transcript`.
 - Plan host/runtime behavior: `pnpm test:e2e` and `pnpm test:e2e:plan`.
 - Plan UI behavior: `pnpm test:e2e:plan` and `pnpm test:e2e:plan-ui`.
+- Session Experts: CI runs all 9 Session Experts suites documented in
+  `docs/spec/06-delivery/e2e/plugins-and-extensions.md`:
+  `pnpm test:e2e:session-experts:mcp` (MCP Host/Sidecar),
+  `pnpm test:e2e:session-experts`,
+  `pnpm test:e2e:session-experts:tasks-guards`,
+  `pnpm test:e2e:session-experts:subagents`,
+  `pnpm test:e2e:session-experts:loop-defense`,
+  `pnpm test:e2e:session-experts:lifecycle`,
+  `pnpm test:e2e:session-experts:plan-goal` (PTC execution after approval and
+  Exit while writing after rejection or restart),
+  `pnpm test:e2e:session-experts:migration-sending`, and
+  `pnpm test:e2e:session-experts:composer-ux` (unsent attachments, Expert
+  selection, first send, and PTC Goal tool exposure). Exercise stale LAN pages
+  against occupied Agent task slots in `lan-webui-user-path.test.mjs`.
 - Host supervision, crash recovery, or restart behavior: `pnpm test:e2e` and
   `pnpm test:e2e:supervision`.
 - Subagent lifecycle: `pnpm test:e2e` and `pnpm test:e2e:subagents`.

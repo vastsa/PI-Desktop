@@ -38,16 +38,15 @@ const legacyModeKey = ["mode", "Chat"].join("");
 const legacyModeCommand = ["builtin.mode", "chat"].join(".");
 const legacyModeLiteral = ["mode:", '"chat"'].join(" ");
 
-test("renderer exposes Agent, PTC, Plan, and Goal as builtin operating modes", () => {
-  assert.match(composerSource, /MODE_CYCLE: readonly Mode\[\] = BUILTIN_MODE_IDS/);
-  assert.match(composerSource, /settings\.modePlan/);
-  assert.match(composerSource, /settings\.modeGoal/);
-  assert.match(composerSource, /IconListChecks/);
-  assert.match(composerSource, /IconTarget/);
-  assert.match(settingsSource, /value: "plan", label: t\("settings\.modePlan"\)/);
-  assert.match(settingsSource, /value: "goal", label: t\("settings\.modeGoal"\)/);
-  assert.match(commandsSource, /case "builtin\.mode\.plan"/);
-  assert.match(commandsSource, /case "builtin\.mode\.goal"/);
+test("renderer exposes Agent and PTC as orthogonal base modes and Plan/Goal as Task Slot commands", () => {
+  assert.match(composerSource, /BASE_MODE_IDS/);
+  assert.match(composerSource, /settings\.modeAgent/);
+  assert.match(composerSource, /settings\.modePtc/);
+  assert.match(settingsSource, /value: "agent", label: t\("settings\.modeAgent"\)/);
+  assert.match(settingsSource, /value: "ptc", label: t\("settings\.modePtc"\)/);
+  assert.match(commandsSource, /case "builtin\.task\.plan"/);
+  assert.match(commandsSource, /case "builtin\.task\.goal"/);
+  assert.doesNotMatch(commandsSource, /case "builtin\.mode\.(agent|ptc|plan|goal)"/);
   for (const source of [composerSource, settingsSource, commandsSource]) {
     assert.doesNotMatch(source, new RegExp(`${legacyModeKey}|${legacyModeCommand}|${legacyModeLiteral}`));
   }
@@ -88,7 +87,8 @@ test("only pending proposals form the renderer approval gate", () => {
 
 test("reject or interruption returns editable planning without changing durable mode from runtime events", () => {
   const planEventStart = eventsSource.indexOf('if (event.type === "planning_state")');
-  const planEventBlock = eventsSource.slice(planEventStart);
+  const planEventEnd = eventsSource.indexOf("switch (event.type)", planEventStart);
+  const planEventBlock = eventsSource.slice(planEventStart, planEventEnd > 0 ? planEventEnd : undefined);
   assert.match(planEventBlock, /planningStates:/);
   assert.match(planEventBlock, /planCheckpoints:/);
   assert.match(planEventBlock, /runtime\.nextPlanSyncGeneration\(envelope\.sessionId\)/);
@@ -230,13 +230,13 @@ test("terminal Plan checkpoints stop rendering the approval bar", () => {
   assert.doesNotMatch(barSource, /feedback|changes_requested|request_changes|requestChanges/);
 });
 
-test("mode commands configure the active session instead of only changing defaults", () => {
-  const modeCommandBlock =
-    commandsSource.match(/case "builtin\.mode\.agent"[\s\S]*?\n    }/)?.[0] ?? "";
-  assert.match(modeCommandBlock, /activeSession/);
-  assert.match(modeCommandBlock, /await store\.configureActiveSession\(/);
-  assert.match(modeCommandBlock, /thinkingLevel: activeSession\.thinkingLevel/);
-  assert.match(modeCommandBlock, /else if \(store\.settings\)/);
+test("task commands pin the leading task chip without overwriting orthogonal base mode", () => {
+  const taskCommandBlock =
+    commandsSource.match(/case "builtin\.task\.plan"[\s\S]*?default:/)?.[0] ?? "";
+  assert.match(taskCommandBlock, /activeSession/);
+  assert.match(taskCommandBlock, /requestComposerTaskChip\(/);
+  assert.doesNotMatch(taskCommandBlock, /configureActiveSession\(/);
+  assert.doesNotMatch(taskCommandBlock, /draftConfiguration/);
 });
 
 test("pending approval retains the draft and gates configuration controls", () => {
@@ -255,7 +255,7 @@ test("pending approval retains the draft and gates configuration controls", () =
 test("composer configuration is retained on the draft when no session is active", () => {
   assert.match(
     storeSource,
-    /const sessionId = get\(\)\.activeSessionId;[\s\S]*?if \(!sessionId\) \{[\s\S]*?draftConfiguration: \{[\s\S]*?mode: config\.mode,[\s\S]*?thinkingLevel: config\.thinkingLevel,/,
+    /const sessionId = targetSessionId === undefined \? get\(\)\.activeSessionId : targetSessionId;[\s\S]*?if \(!sessionId\) \{[\s\S]*?draftConfiguration: \{[\s\S]*?mode: normalizeBaseMode\(config\.mode\),[\s\S]*?thinkingLevel: config\.thinkingLevel,/,
   );
   assert.match(composerSource, /disabled=\{controlsBlocked\}/);
 });

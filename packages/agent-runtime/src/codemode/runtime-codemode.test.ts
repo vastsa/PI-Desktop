@@ -60,7 +60,9 @@ function runtimeFixture(
   provider: RuntimeProviderConfig,
   options: {
     codemodeEnabled: boolean;
-    mode?: "ptc" | "agent";
+    mode?: "ptc" | "agent" | "goal";
+    baseMode?: "agent" | "ptc";
+    modeDefinition?: import("@pi-desktop/shared").ModeDefinition;
     withControls?: boolean;
     jevApiKey?: string;
     fileBatches?: boolean;
@@ -78,7 +80,7 @@ function runtimeFixture(
   const events: AgentEventEnvelope[] = [];
   const executed: Array<{ toolName: string; toolCallId: string; yieldAfterInitialWait?: boolean; fileBatchTicket?: string }> = [];
   const runtime = new DesktopAgentRuntime({
-    sessionId: "codemode-fixture", mode: options.mode ?? "agent", provider, thinkingLevel: "off", history: options.history ?? [],
+    sessionId: "codemode-fixture", mode: options.mode ?? "agent", baseMode: options.baseMode, modeDefinition: options.modeDefinition, provider, thinkingLevel: "off", history: options.history ?? [],
     pluginTools: [
       { ...pluginTools[0], ptcBinding: options.unbound ? undefined : "plugin-generation" },
       { ...pluginTools[0], name: "mcp_notes_find", mcpServerId: "notes", ptcBinding: options.unbound ? undefined : "mcp-generation" },
@@ -552,5 +554,42 @@ describe("codemode through the session runtime", () => {
     expect(input.some((item) => item.call_id === "call_old")).toBe(true);
     expect(input.some((item) => item.call_id === "call_old/1")).toBe(false);
     expect(JSON.stringify(input)).not.toContain("nested result");
+  });
+
+  it("projects tools through PTC when Goal runs with baseMode ptc, and keeps direct tools for Goal with baseMode agent", async () => {
+    const goalDef = builtinModeDefinition("goal");
+    expect(goalDef).toBeDefined();
+    const modeTurn: import("@pi-desktop/shared").ModeTurnContext = {
+      runId: "goal-run-1",
+      stageId: "work",
+      origin: "user",
+      enteredStage: true,
+      input: "Verify Goal+PTC tool projection",
+      artifactPaths: { goal: ".pi/goals/goal-run-1.md" },
+    };
+    const ptcModel = await fixtureModel([{ text: "Done." }]);
+    const ptcFixture = runtimeFixture(ptcModel.provider, {
+      mode: "goal",
+      baseMode: "ptc",
+      modeDefinition: goalDef,
+      codemodeEnabled: false,
+    });
+    await ptcFixture.runtime.prompt({ text: "Run goal in PTC", modeTurn }, "u-goal-ptc", "t-goal-ptc");
+    const ptcTools = (ptcModel.requests[0].tools ?? []).map((tool) => tool.name);
+    expect(ptcTools).toContain("codemode");
+    expect(ptcTools).not.toContain("Read");
+    expect(ptcTools).not.toContain("plugin_alpha");
+
+    const agentModel = await fixtureModel([{ text: "Done." }]);
+    const agentFixture = runtimeFixture(agentModel.provider, {
+      mode: "goal",
+      baseMode: "agent",
+      modeDefinition: goalDef,
+      codemodeEnabled: false,
+    });
+    await agentFixture.runtime.prompt({ text: "Run goal in Agent", modeTurn }, "u-goal-agent", "t-goal-agent");
+    const agentTools = (agentModel.requests[0].tools ?? []).map((tool) => tool.name);
+    expect(agentTools).not.toContain("codemode");
+    expect(agentTools).toContain("Read");
   });
 });

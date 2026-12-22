@@ -85,10 +85,10 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace, o
     persistenceOutbox: { async hasPendingMessage(_sessionId, messageId) { return (options.pendingMessageIds ?? []).includes(messageId); } }, dataDir: "/unused-for-no-attachments",
     activeTurns: new Map(), activeTurnUsages: new Map(), approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
     recordTurnStart() {},
-    resolveAgentRuntimeLaunch: async () => ({
+    resolveAgentRuntimeLaunch: options.launch ?? (async () => ({
       projectPath, providerId: "provider", modelId: "model",
       sidecarParams: { sessionId: "target", provider: { modelConfig: { input: ["text"] } } },
-    }),
+    })),
     acquireSessionOperation: async () => () => { released = true; },
     finishTurn: async () => { assert.fail("no turn failure expected"); },
     emitAgentEvent() {}, setNotificationViewingSessionId() {},
@@ -205,6 +205,20 @@ test("steering uses the same MCP expansion and preserves typed text", async () =
   assert.match(sent.content, /Documentation/);
   assert.deepEqual(sent.mcpServerIds, ["docs"]);
   assert.equal(sent.message.content, sent.content);
+});
+
+test("failed expert admission preserves history for edits and retries", async () => {
+  for (const replacement of [{ truncateFromMessageId: "user-1" }, { truncateBefore: 2 }]) {
+    const fixture = promptFixture(service([], []), "/repo", undefined, {
+      launch: async () => {
+        throw Object.assign(new Error("disabled"), { errorCode: "EXPERT_UNAVAILABLE" });
+      },
+    });
+    await assert.rejects(fixture.prompt("retry", replacement), { errorCode: "EXPERT_UNAVAILABLE" });
+    assert(!fixture.calls.some(({ method }) => ["session.truncateFrom", "session.beginTurn"].includes(method)));
+    assert.deepEqual(fixture.sidecarCalls, []);
+    assert(fixture.released());
+  }
 });
 
 test("trusted queue steering uses and reserves the server-minted steering message id", async () => {

@@ -30,6 +30,7 @@ mod scratch;
 mod secrets;
 mod session_artifacts;
 mod session_collaboration;
+mod session_experts;
 mod session_goals;
 mod session_search;
 mod session_worktrees;
@@ -37,6 +38,7 @@ mod sessions;
 #[cfg(any(windows, test))]
 mod ssh_askpass;
 mod state;
+mod task_slot;
 mod todos;
 mod tool_budget;
 mod tools;

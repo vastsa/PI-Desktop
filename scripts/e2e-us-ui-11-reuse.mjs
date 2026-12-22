@@ -307,110 +307,86 @@ try {
   }, 30_000, "A turn landed in A");
   record("a-turn-started", { requests: requests.length });
 
-  // 3) Create the composing empty B while A is still streaming. The click can
-  // race a streaming render, so retry a bounded number of times.
-  let created = false;
-  for (let attempt = 0; attempt < 4 && !created; attempt += 1) {
-    assert.equal(await clickNewTask(), true, "New Task must be clickable");
-    for (let wait = 0; wait < 20 && !created; wait += 1) {
-      await delay(500);
-      created = (await rows()).length === 2;
-    }
-  }
-  assert.ok(created, `empty B must be created by New Task: ${JSON.stringify(await rows())}`);
-  const afterCreate = await rows();
-  const sessionB = afterCreate.find((row) => row.id !== sessionA.id);
-  assert.ok(sessionB, "B must exist");
-  await waitFor(async () => (await rows()).find((row) => row.id === sessionB.id)?.active, 15_000, "B selected");
-  record("created-b-while-a-streams", { sessionB: sessionB.id, rows: await rows() });
+  // 3) Open an unsent in-memory New Task Draft while A is still streaming (D8).
+  // No empty session row is persisted in SQLite or Recent before the first send.
+  assert.equal(await clickNewTask(), true, "New Task must be clickable");
+  await waitFor(
+    () => evaluate(`Boolean(document.querySelector('[data-composer-dock="home"]'))`),
+    15_000,
+    "unsent New Task Draft home opened",
+  );
+  await delay(500);
+  const draftRowsWhileStreaming = await rows();
+  assert.equal(
+    draftRowsWhileStreaming.length,
+    1,
+    `New Task must stay an unsent in-memory draft (no empty row): ${JSON.stringify(draftRowsWhileStreaming)}`,
+  );
+  assert.equal(
+    draftRowsWhileStreaming.some((row) => row.active),
+    false,
+    "Session A must not remain active while composing the unsent draft",
+  );
+  record("opened-draft-while-a-streams", { rows: draftRowsWhileStreaming });
 
-  // 4) A's background turn lands; only now is A newer than B.
+  // 4) A's background turn lands; the user stays cleanly on the unsent Draft
+  // and is never pulled back into A, nor is any duplicate row created.
   await waitFor(() => Promise.resolve(acks.aDone), 45_000, "A background turn served");
-  // Session-list ground truth: A must actually be newer than B before the
-  // ordering assertion can mean anything.
-  let lastList = null;
-  try {
-    await waitFor(async () => {
-      const list = await sessionList();
-      lastList = list;
-      const sessions = list?.data?.sessions ?? list?.sessions ?? [];
-      const a = sessions.find((session) => session.id === sessionA.id);
-      const b = sessions.find((session) => session.id === sessionB.id);
-      return Boolean(a && b && Date.parse(a.updatedAt) > Date.parse(b.updatedAt));
-    }, 45_000, 'A background append advanced A past B');
-  } catch (error) {
-    record('ground-truth-timeout', { lastList, error: String(error) });
-    throw error;
-  }
-  const truth = await sessionList();
-  const truthSessions = truth?.data?.sessions ?? truth?.sessions ?? [];
-  const truthA = truthSessions.find((session) => session.id === sessionA.id);
-  const truthB = truthSessions.find((session) => session.id === sessionB.id);
-  record('session-list-ground-truth', {
-    a: { updatedAt: truthA?.updatedAt, messageCount: truthA?.messageCount },
-    b: { updatedAt: truthB?.updatedAt, messageCount: truthB?.messageCount },
-  });
-  // Eventual assertion: a background append triggers refreshes, so the sidebar
-  // may render one stale frame before the promoted order lands.
-  await waitFor(async () => {
-    const current = await rows();
-    const ids = current.map((row) => row.id);
-    return ids.indexOf(sessionB.id) >= 0 && ids.indexOf(sessionB.id) < ids.indexOf(sessionA.id);
-  }, 30_000, 'selected empty B leads Recent after the background append');
-  const orderingRows = await rows();
-  const orderIds = orderingRows.map((row) => row.id);
+  await delay(800);
   const runtimeProbe = await evaluate(`({
-    chat: !!document.querySelector('.conversation-topbar'),
+    isHomeDraft: Boolean(document.querySelector('[data-composer-dock="home"]')),
     transcriptRows: document.querySelectorAll('[data-message-id]').length,
     showsABackgroundAnswer: document.body.innerText.includes('Background answer for A.'),
-    bRowText: (document.querySelector('[data-sidebar-session-row="${sessionB.id}"]') || {}).innerText || '',
   })`);
-  const orderingLeads = orderIds.indexOf(sessionB.id) < orderIds.indexOf(sessionA.id);
-  record("ordering-after-a-background-append", {
-    rows: orderingRows,
+  const afterABackgroundRows = await rows();
+  const orderingLeads =
+    runtimeProbe.isHomeDraft &&
+    !runtimeProbe.showsABackgroundAnswer &&
+    afterABackgroundRows.length === 1;
+  record("draft-preserved-after-a-background-append", {
+    rows: afterABackgroundRows,
     probe: runtimeProbe,
-    aIndex: orderIds.indexOf(sessionA.id),
-    bIndex: orderIds.indexOf(sessionB.id),
     leads: orderingLeads,
   });
   evidence.orderingLeads = orderingLeads;
   evidence.probe = runtimeProbe;
 
-  // 5) New Task must reuse B, not create a duplicate. One click only: a
-  // duplicate would show up as a third row, which is the failure being tested.
+  // 5) Clicking New Task again is idempotent on the unsent Draft (still 1 row).
   assert.equal(await clickNewTask(), true, "New Task must be clickable");
-  let afterReuse = await rows();
-  for (let wait = 0; wait < 20 && afterReuse.length === 2; wait += 1) {
-    await delay(250);
-    afterReuse = await rows();
-  }
-  record("after-new-task-with-updated-a", { rows: afterReuse });
-  evidence.reuseHeld = afterReuse.length === 2;
-  evidence.reusedAndSelected = afterReuse.find((row) => row.id === sessionB.id)?.active === true;
+  await delay(600);
+  const afterReuse = await rows();
+  const stillHomeDraft = await evaluate(`Boolean(document.querySelector('[data-composer-dock="home"]'))`);
+  record("after-new-task-with-updated-a", { rows: afterReuse, stillHomeDraft });
+  evidence.reuseHeld = afterReuse.length === 1;
+  evidence.reusedAndSelected = stillHomeDraft === true;
 
-  // 6) Release: B keeps the selection after reuse, then its first message must
-  // make New Task create a fresh session. Both legs run unconditionally so a
-  // lost selection fails here instead of skipping the release check.
-  assert.ok(evidence.reusedAndSelected, "the reused B must stay selected before B's first message");
-  await waitFor(selectionSettled, 30_000, "B selection settled");
+  // 6) Sending PROMPT_B from the Draft atomically materializes session B as row 2
+  // leading Recent, and clicking New Task afterwards opens a fresh unsent Draft
+  // (keeping exactly 2 persisted rows, never creating a 3rd empty row).
+  assert.ok(evidence.reusedAndSelected, "the unsent draft must stay open before B's first message");
+  await waitFor(selectionSettled, 30_000, "draft ready");
   assert.equal(await typePrompt(PROMPT_B), "sent", "composer must accept B's first message");
   await waitFor(() => Promise.resolve(acks.bSeen), 25_000, "B turn request reached the provider");
+  await waitFor(async () => (await listedSessions()).length === 2, 30_000, "B materialized on first send");
+  const listWithB = await listedSessions();
+  const sessionB = listWithB.find((session) => session.id !== sessionA.id);
+  assert.ok(sessionB, "session B must exist after first send");
   await waitFor(async () => {
     const b = (await listedSessions()).find((session) => session.id === sessionB.id);
     return (b?.messageCount ?? 0) > 0;
   }, 30_000, "B's first message landed in B");
   await waitFor(() => Promise.resolve(acks.bDone), 45_000, "B turn served");
-  await delay(3000);
-  let released = false;
-  for (let attempt = 0; attempt < 4 && !released; attempt += 1) {
-    assert.equal(await clickNewTask(), true, "New Task must be clickable");
-    for (let wait = 0; wait < 20 && !released; wait += 1) {
-      await delay(500);
-      released = (await rows()).length === 3;
-    }
-  }
-  assert.ok(released, "a fresh session must be created after B's first message");
-  record("released-b", { rows: await rows() });
+  await delay(1000);
+  assert.equal(await clickNewTask(), true, "New Task must be clickable after B finishes");
+  await waitFor(
+    () => evaluate(`Boolean(document.querySelector('[data-composer-dock="home"]'))`),
+    15_000,
+    "fresh unsent draft opened after B",
+  );
+  await delay(500);
+  const afterSecondNewTask = await rows();
+  assert.equal(afterSecondNewTask.length, 2, "New Task after B opens a fresh unsent draft without creating a 3rd empty row");
+  record("released-b", { rows: afterSecondNewTask, sessionB: sessionB.id });
   evidence.releaseWorked = true;
 
   evidence.ok = Boolean(

@@ -33,6 +33,12 @@ pub fn expire_pending_approvals(db: &Database) -> Result<()> {
         params![now],
     )?;
     for (proposal_id, session_id, turn_id, tool_call_id) in expired {
+        tx.execute(
+            "UPDATE sessions
+             SET task_phase = 'writing', updated_at = ?1
+             WHERE id = ?2 AND task_kind = 'plan' AND task_phase = 'awaiting_approval'",
+            params![now, session_id],
+        )?;
         audit::append_tx(
             &tx,
             "plan_approval_expired",
@@ -151,9 +157,17 @@ impl PlanManager {
         }
         let now = now_ms();
         let tx = db.conn().unchecked_transaction()?;
+        if kind == KIND_PLAN && crate::task_slot::is_goal_occupying_slot(&tx, session_id)? {
+            return Err(plan_error("TASK_SLOT_OCCUPIED"));
+        }
         let changed = tx
             .prepare_cached(
-                "UPDATE sessions SET mode = ?4, mode_snapshot_hash = NULL, updated_at = ?1
+                "UPDATE sessions
+                 SET mode = ?4,
+                     mode_snapshot_hash = NULL,
+                     task_kind = CASE WHEN ?4 = 'plan' THEN 'plan' ELSE task_kind END,
+                     task_phase = CASE WHEN ?4 = 'plan' THEN 'writing' ELSE task_phase END,
+                     updated_at = ?1
              WHERE id = ?2 AND mode IN ('agent', 'ptc')
                AND EXISTS (
                  SELECT 1 FROM turns
@@ -233,7 +247,22 @@ impl PlanManager {
             return Err(plan_error("PLAN_ALREADY_PENDING"));
         }
 
-        let (artifact, path) = publish_artifact(workspace_root, kind, title, markdown)?;
+        let existing_plan_file: Option<String> = db
+            .conn()
+            .query_row(
+                "SELECT plan_file_path FROM sessions WHERE id = ?1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let (artifact, path, created_new) = write_mutable_or_publish_artifact(
+            workspace_root,
+            kind,
+            existing_plan_file.as_deref(),
+            title,
+            markdown,
+        )?;
         let id = Uuid::new_v4().to_string();
         let now = now_ms();
         let insert_result = (|| -> Result<()> {
@@ -262,6 +291,14 @@ impl PlanManager {
                 artifact.size_bytes as i64,
                 kind,
             ])?;
+            if kind == KIND_PLAN {
+                crate::task_slot::sync_plan_phase(
+                    &tx,
+                    session_id,
+                    Some("awaiting_approval"),
+                    Some(&artifact.relative_path),
+                )?;
+            }
             artifacts::record_tx(
                 &tx,
                 session_id,
@@ -288,7 +325,9 @@ impl PlanManager {
             Ok(())
         })();
         if let Err(error) = insert_result {
-            let _ = fs::remove_file(path);
+            if created_new {
+                let _ = fs::remove_file(path);
+            }
             return Err(error);
         }
         get_proposal(db, &id)?.ok_or_else(|| plan_error("PLAN_NOT_FOUND"))
@@ -347,7 +386,17 @@ impl PlanManager {
         Ok(Some(resolution_from_proposal(proposal)?))
     }
 
+    #[cfg(test)]
     pub fn resolve(&self, db: &Database, params: PlanResolveParams<'_>) -> Result<PlanResolution> {
+        self.resolve_with_ack(db, params, None)
+    }
+
+    pub fn resolve_with_ack(
+        &self,
+        db: &Database,
+        params: PlanResolveParams<'_>,
+        acknowledge_modified_sha256: Option<&str>,
+    ) -> Result<PlanResolution> {
         let PlanResolveParams {
             workspace_root,
             proposal_id,
@@ -400,6 +449,7 @@ impl PlanManager {
             return Err(plan_error("PLAN_APPROVAL_STALE"));
         }
 
+        let mut approved_latest_file: Option<(String, String, u64)> = None;
         if action == "approve" {
             let workspace_root =
                 workspace_root.ok_or_else(|| plan_error("PLAN_WORKSPACE_REQUIRED"))?;
@@ -407,7 +457,37 @@ impl PlanManager {
                 .artifact
                 .clone()
                 .ok_or_else(|| plan_error("PLAN_ARTIFACT_NOT_READY"))?;
-            verify_artifact(workspace_root, kind, &artifact)?;
+            match check_artifact_for_approval(
+                workspace_root,
+                kind,
+                &artifact,
+                acknowledge_modified_sha256,
+            )? {
+                ArtifactCheckOutcome::Unchanged => {}
+                ArtifactCheckOutcome::Modified {
+                    current_sha256,
+                    current_size_bytes,
+                    current_markdown,
+                } => {
+                    if acknowledge_modified_sha256 != Some(current_sha256.as_str()) {
+                        return Ok(PlanResolution {
+                            status: "file_modified".to_string(),
+                            proposal: current,
+                            action: None,
+                            target_permission_mode: None,
+                            execution: None,
+                            file_modified: Some(PlanFileModifiedDetail {
+                                relative_path: artifact.relative_path,
+                                previous_sha256: artifact.sha256,
+                                current_sha256,
+                                current_markdown,
+                            }),
+                        });
+                    }
+                    approved_latest_file =
+                        Some((current_markdown, current_sha256, current_size_bytes));
+                }
+            }
         }
         let now = now_ms();
         let status = match action {
@@ -428,17 +508,36 @@ impl PlanManager {
             if active_execution {
                 return Err(plan_error("PLAN_EXECUTION_ACTIVE"));
             }
-            let changed = tx
-                .prepare_cached(
+            let changed = if kind == KIND_PLAN {
+                tx.prepare_cached(
+                    "UPDATE sessions
+                 SET mode = base_mode, mode_snapshot_hash = NULL, permission_mode = ?1,
+                     task_kind = 'plan', task_phase = 'executing', updated_at = ?2
+                 WHERE id = ?3 AND (mode = ?4 OR task_kind = ?4)",
+                )?
+                .execute(params![selected, now, session_id, kind])?
+            } else {
+                tx.prepare_cached(
                     "UPDATE sessions
                  SET mode = 'agent', mode_snapshot_hash = NULL, permission_mode = ?1,
                      updated_at = ?2
                  WHERE id = ?3 AND mode = ?4",
                 )?
-                .execute(params![selected, now, session_id, kind])?;
+                .execute(params![selected, now, session_id, kind])?
+            };
             if changed == 0 {
                 return Err(plan_error("PLAN_NOT_ACTIVE"));
             }
+            if let Some((latest_md, latest_sha, latest_size)) = approved_latest_file {
+                tx.execute(
+                    "UPDATE plan_approvals
+                     SET plan_json = ?1, artifact_sha256 = ?2, artifact_size_bytes = ?3
+                     WHERE request_id = ?4",
+                    params![latest_md, latest_sha, latest_size as i64, proposal_id],
+                )?;
+            }
+        } else if kind == KIND_PLAN {
+            crate::task_slot::sync_plan_phase(&tx, session_id, Some("writing"), None)?;
         }
         let changed = tx
             .prepare_cached(
@@ -520,6 +619,12 @@ impl PlanManager {
                     "SELECT session_id FROM plan_approvals WHERE request_id = ?1",
                     params![id],
                     |row| row.get(0),
+                )?;
+                tx.execute(
+                    "UPDATE sessions
+                     SET task_phase = 'writing', updated_at = ?1
+                     WHERE id = ?2 AND task_kind = 'plan' AND task_phase = 'awaiting_approval'",
+                    params![now, session_id_for_audit],
                 )?;
                 audit::append_tx(
                     &tx,

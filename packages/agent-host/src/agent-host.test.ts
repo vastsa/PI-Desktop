@@ -1563,6 +1563,41 @@ describe("AgentHost approvals and inputs", () => {
     expect(host.getTurn("rt_1").status).toBe("running");
     expect(received.at(-1)?.kind).toBe("input.resolved");
   });
+
+  it("does not emit input.requested or leak payloads for local-only expert_confirmation_request events", async () => {
+    const { host, received } = build();
+    await host.startTurn(controller, {
+      sessionId: "s1",
+      input: { text: "audit" },
+      context: { requestId: "r_exp" },
+    });
+    host.ingest(envelope("s1", "rt_1", { type: "agent_start" }));
+    const beforeCount = received.length;
+    host.ingest(
+      envelope("s1", "rt_1", {
+        type: "expert_confirmation_request",
+        request: {
+          confirmationId: "ec_1",
+          sessionId: "s1",
+          turnId: "rt_1",
+          checkId: "gate",
+          pluginId: "pi.expert-rust-auditor",
+          expertId: "rust-reviewer",
+          expertLabel: "Rust Reviewer",
+          expertVersion: "2.0.0",
+          kind: "expert_confirmation",
+          title: "Local secret summary",
+          summary: "Sensitive local-only expert details",
+          actions: [{ id: "approve", label: "Approve", variant: "primary" }],
+          status: "pending",
+          createdAt: "2026-12-19T00:00:00.000Z",
+        },
+      }),
+    );
+    expect(received.slice(beforeCount).filter((e) => e.kind === "input.requested")).toEqual([]);
+    expect(received.length).toBe(beforeCount);
+    expect(host.getTurn("rt_1").status).toBe("running");
+  });
 });
 
 describe("AgentHost attach and subscribe", () => {

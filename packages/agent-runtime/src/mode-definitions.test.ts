@@ -68,7 +68,7 @@ describe("loadModeDefinitions", () => {
     expect(goal).toMatchObject({
       id: "goal",
       label: "Goal",
-      budget: { maxTurns: 20, maxTokens: null },
+      budget: { maxTurns: 256, maxTokens: null },
       returnTo: "agent",
       artifacts: [{ id: "goal", path: ".pi/goals/{{run.id}}.md", requiredHeadings: ["Objective", "Acceptance criteria", "Evidence"] }],
     });
@@ -172,7 +172,7 @@ describe("loadModeDefinitions", () => {
   });
 
   it("lets a document in a builtin's folder override it, keeping its shape", () => {
-    const goal = builtinModeSource("goal")!.replace("maxTurns: 20", "maxTurns: 50");
+    const goal = builtinModeSource("goal")!.replace("maxTurns: 256", "maxTurns: 50");
     const result = loadModeDefinitions({
       userDocuments: [
         userDocument("goal", goal),
@@ -215,7 +215,7 @@ describe("loadModeDefinitions", () => {
       ["goal", "builtin"],
     ]);
     expect(result.definitions[0].permission).toBe("agent");
-    expect(result.definitions[3].budget.maxTurns).toBe(20);
+    expect(result.definitions[3].budget.maxTurns).toBe(256);
     for (const id of ["agent", "plan", "goal"]) {
       expect(result.catalog.find((entry) => entry.id === id && entry.source === "builtin")).toMatchObject({
         available: true,

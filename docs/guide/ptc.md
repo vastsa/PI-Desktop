@@ -7,12 +7,16 @@ description: Use scripts for multi-step tasks while keeping normal approvals and
 
 ## Release note (unreleased)
 
-Choose **PTC** in the Composer or enter `/ptc-mode` before a prompt. To start
-new sessions in PTC, change **Settings → Behavior → Session defaults**.
-Existing defaults stay as they are. Use `/agent-mode` to return to direct tool
+Choose **PTC** in the Composer Base Mode selector. To start new sessions in
+PTC, change **Settings → Behavior → Session defaults**. Existing defaults stay
+as they are. Select **Agent** in the same selector to return to direct tool
 calls. Switch into or out of PTC between turns. If a turn is running, wait for
 it to finish or choose **Stop**, then switch again. A refused switch keeps
 your draft and does not send or queue the prompt.
+
+The retired `/ptc-mode` and `/agent-mode` slash commands have been removed;
+switch Base Modes (`Agent` / `PTC`) via the Composer selector, and use
+[Session Experts](/guide/session-experts) instead of custom modes.
 
 If you previously enabled Codemode, Agent and custom modes or stages
 with Agent permission can still use scripts alongside direct calls.
@@ -55,56 +59,23 @@ and change the model on the desktop. Pairing a phone does not grant these rights
 
 ## Upgrading and going back
 
-Before upgrading, quit Desktop and back up the entire data directory. If you
-defined a custom mode named `ptc`, **also back up its folder separately**.
-The database backup does not archive mode files. After upgrade, **Settings →
-Modes** marks the old definition as reserved and shows the modes directory.
-Desktop will not rename, overwrite or reset it. To edit the custom mode again:
+Custom file-based modes (previously managed under **Settings → Modes**) are
+retired in favor of plugin-packaged [Session Experts](/guide/session-experts).
+Before upgrading from an older release that used custom modes or a mode named
+`ptc`, quit Desktop and back up the entire data directory (including any custom
+mode folders).
 
-1. Quit Desktop. Copy the entire `ptc/` folder, including prompts, skills and
-   templates, to a safe location outside the modes directory. Keep this copy
-   unchanged. Do not delete the original to clear the warning.
-2. In the modes directory (normally `~/.pi/modes/`), rename `ptc/` to an unused
-   name such as `my-ptc/`. Change `name: ptc` to `name: my-ptc` in `mode.yaml`
-   or the `mode.md` frontmatter. Update references to the old name.
-3. Reopen **Settings → Modes**. Check that `my-ptc` is available and still has
-   your instructions and permissions. Use it for new custom-mode sessions.
-   Renaming the folder does not redirect existing sessions.
-
-For a new builtin prompt override use the PTC editor template and keep its
-`builtinOverride: ptc` line. Do not add that marker to a legacy custom mode.
-
-An existing session with its matching snapshot keeps its saved policy and
-instructions. The old Codemode preference applied only to Agent, so a saved
-custom `ptc` session keeps direct tools and does not gain the script tool.
-If that session needs private roles or skills, finish the work before
-renaming the mode. The original YAML bundle must still match the snapshot.
-Moving or replacing it makes those resources unavailable in old sessions;
-they do not silently switch to global roles or the new builtin's skills.
-A session without a matching snapshot or run opens in
-Plan instead of gaining write access. A new session requested by an extension
-from a legacy `ptc` mode also starts in Plan. To use builtin PTC, switch away
-from the old mode, then explicitly select PTC.
-
-An existing workflow that returns to `ptc` now returns to Plan. If its saved
-definition is damaged or the change would exceed 256 KiB, the upgrade stops
-that run and opens the affected conversation in Plan unless you already
-switched away. History and the original snapshot are preserved. Review the
-mode file and any completed work before starting a new run.
-
-In a mode file, change `returnTo: ptc` to `returnTo: my-ptc` for your renamed mode or
-`returnTo: builtin:ptc` to select the new builtin. Start a new run to use the
-edited definition. Old defaults and scheduled tasks with the previously
-unsupported value `ptc` keep their effective Agent behavior. This also applies
-when syncing, restoring an older configuration or importing a legacy
-`scheduled-tasks.json` file. To share a PTC default,
-upgrade both devices and select PTC on one of them.
+To migrate a legacy custom mode, package its instructions, skills, and tools
+as a Session Expert plugin following
+[Plugin Development § 6.19](/plugin-development#_6-19-session-experts).
 
 The upgrade to database version 41 creates a verified `pi.sqlite.v40.bak`
-before migrating version 40. The same upgrade still runs the PTC migration
-from version 39 and keeps a `pi.sqlite.v39.bak`; upgrading from version 38
-also keeps a separate `pi.sqlite.v38.bak` before adding the context strategy
-cache. These database copies are not full profile backups.
+before migrating version 40; this step also carries the Epoch 2 runtime
+migration. The same upgrade still runs the PTC migration from version 39 and
+keeps a `pi.sqlite.v39.bak`; upgrading from version 38 also keeps a separate
+`pi.sqlite.v38.bak` before adding the context strategy cache. Later schema v42
+and v43 upgrades each take a verified backup of the preceding database before
+migrating. These database copies are not full profile backups.
 Older builds refuse the newer database, even if you change the default back
 to Agent. To go back, quit Desktop, preserve the upgraded directory, and use
 the older app with a **separate copy of the complete pre-upgrade backup**.

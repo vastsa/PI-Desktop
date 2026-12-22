@@ -5,11 +5,13 @@
 //! older schemas, whose promotion history must keep the conservative recovery
 //! rule.
 
-use super::{create_migration_backup, Connection, Context, Path, Result};
+use super::Result;
+use rusqlite::Transaction;
 
-pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
-    let backup = create_migration_backup(conn, path, 40)?;
-    let tx = conn.unchecked_transaction()?;
+/// Add the steering columns inside the caller's v40 -> v41 transaction. The
+/// combined Epoch 2 migration owns the backup and the version stamp so both
+/// halves of schema v41 commit atomically.
+pub(super) fn apply(tx: &Transaction<'_>) -> Result<()> {
     for (name, definition) in [
         ("steer_attempted", "INTEGER"),
         ("steering_message_id", "TEXT"),
@@ -25,13 +27,6 @@ pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
             ))?;
         }
     }
-    tx.pragma_update(None, "user_version", 41i64)?;
-    tx.commit().with_context(|| {
-        format!(
-            "commit schema v40 to v41 turn steering migration; backup {} remains",
-            backup.display()
-        )
-    })?;
     Ok(())
 }
 
