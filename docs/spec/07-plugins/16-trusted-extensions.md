@@ -424,8 +424,10 @@ are honored where the event type defines a result.
 | `input` | v1 note: not emitted; Host queue admission is not wired yet | n/a |
 | `user_bash`, `session_before_switch`, `session_before_tree`, `session_tree`, `ui_prompt_start`, `ui_prompt_end` | Not emitted in v1 | n/a |
 
-`session_instructions` receives `{ type, mode }`, not user text. Any trusted
-`agent.extension` plugin can opt in. For example:
+`session_instructions` receives `{ type, mode }`, not user text. It and
+`before_agent_start` see `plan` while authoring a Plan, even over a PTC base.
+After approval, execution uses the restored base mode's instruction scope.
+Any trusted `agent.extension` plugin can opt in. For example:
 
 ```js
 pi.on("session_instructions", ({ mode }) => ({

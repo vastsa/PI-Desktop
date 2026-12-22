@@ -3,6 +3,7 @@ import { TRUSTED_LAN_WEBUI_TURN, type AgentHost, type Principal } from "@pi-desk
 import {
   LAN_ATTACHMENT_LIMITS,
   LAN_TEMPORARY_PROJECT,
+  isTaskSlotOccupied,
   modelWireIdsEqual,
   trustedExtensionAgentKeyFromProviderId,
   type AgentEventEnvelope,
@@ -13,6 +14,7 @@ import {
   type LanPage,
   type LanProject,
   type LanSession,
+  type SessionTaskSlot,
   type ProjectGroupRecord,
   type PendingInteractiveRequests,
   type ToolPermissionRequest,
@@ -65,6 +67,8 @@ type HostSession = {
   thinkingLevel?: string;
   scheduledRun?: boolean;
   remoteWorkspace?: unknown;
+  expert?: unknown;
+  task?: SessionTaskSlot;
   updatedAt?: string;
 };
 type HostMessage = { id: string; role: string; content?: unknown; toolName?: string; parentToolCallId?: string; attachments?: unknown };
@@ -201,6 +205,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     const pinned = own.pinned === true;
     const archived = own.archived === true;
     const running = deps.activeTurns.has(session.id);
+    const hasExpert = Boolean(session.expert);
     return {
       id: session.id,
       projectId,
@@ -208,8 +213,13 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       pinned,
       archived,
       revision: revision(title, pinned, archived),
-      readOnly: (session.mode ?? "agent") !== "agent" || (session.source !== undefined && session.source !== "desktop"),
-      ...(session.mode === "ptc" ? { readOnlyReason: "ptc" as const } : {}),
+      readOnly: hasExpert || isTaskSlotOccupied(session.task) ||
+        (session.mode ?? "agent") !== "agent" || (session.source !== undefined && session.source !== "desktop"),
+      ...(hasExpert
+        ? { readOnlyReason: "expert" as const }
+        : session.mode === "ptc"
+          ? { readOnlyReason: "ptc" as const }
+          : {}),
       status: running ? "running" : "idle",
       updatedAt: session.updatedAt ?? "",
       projectLabel,

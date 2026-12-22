@@ -1208,8 +1208,15 @@ type ToolsExecuteResult = {
 ### 5.1 Plan and Goal submission and approval contracts
 
 `SubmitPlan` is a host transition before generic tool execution. The host
-preserves exact Markdown bytes in a new unique artifact before publishing the
-proposal. The `goal` kind remains readable for legacy rows; `SubmitGoal` is
+publishes a new proposal only after writing the exact Markdown bytes to the
+Plan task's file. Revisions reuse its path, not its proposal identity. If the
+file changed before approval, `PLAN_FILE_MODIFIED` leaves the proposal pending
+until the user confirms the current file hash or rejects the proposal.
+An explicit `acknowledgeModifiedSha256` must match the bytes read for this
+approval, even when the file reverted to the submitted snapshot. External
+edits must also be nonblank UTF-8 Markdown within 512 KiB; invalid or oversized
+edits leave the proposal pending without queuing execution.
+The `goal` kind remains readable for legacy rows; `SubmitGoal` is
 not offered and the Host rejects new Goal proposals.
 
 ```ts
@@ -1301,6 +1308,7 @@ type PlanResolveRequest =
   | (PlanResolveIdentity & {
       action: "approve";
       targetPermissionMode: GlobalPermissionMode;
+      acknowledgeModifiedSha256?: string;
     })
   | (PlanResolveIdentity & { action: "reject" });
 
@@ -1354,20 +1362,22 @@ the shared `IPC.event.plansChanged` renderer channel.
 proposal, session, turn, tool-call, and version match. `approve` requires an
 explicit permission mode and atomically commits the `plan_approvals` row to
 `status = approved`, assigns `execution_id`, sets `execution_state = queued`,
-sets `sessions.mode = agent`, and stores the selected
+restores `sessions.mode` from the Plan's `base_mode` (Agent or PTC), and stores the selected
 `sessions.permission_mode`; that selection is not written into app settings
 as the next approval default. The renderer defaults approval to the owning
-Session's effective permission, with Ask as the final fallback. The same Agent then receives a new provider
-request with Agent tools.
+Session's effective permission, with Ask as the final fallback. Execution uses
+the tool surface of the restored base mode.
 
 `reject` records `rejected` and leaves the session in its contract mode (Plan or
-Goal). The absolute
+Goal). Plan rejection returns the task to `writing`; execution finish releases
+the Plan slot. Both transitions commit the task update and approval record
+together or roll both back so the caller can retry. The absolute
 30-minute deadline records `expired` with `PLAN_APPROVAL_TIMEOUT`. Abort, host
 restart, sidecar restart, or persistence failure records `interrupted`. Before
 serving RPC after startup, the host transactionally interrupts prior pending
 approvals and queued/running execution states. Pending, queued, and running
-work is never replayed; queued/running interruption after approval leaves the
-session in Agent. The process epoch is internal and is not a wire or database
+work is never replayed; queued/running interruption after Plan approval leaves the
+session in its base mode. The process epoch is internal and is not a wire or database
 field.
 
 ### 5.2 Shell catalog
@@ -1792,7 +1802,7 @@ ADR `mode-definitions` adds the following Host methods. Parameters use camelCase
 | --- | --- | --- |
 | `modes.get` | `sessionId, includePtcSnapshot?: boolean` | `{ run, ptcSnapshot? }`; `run` is null when no open run exists. PTC launch, prompt, role and skill lookups opt into the saved pre-upgrade definition. |
 | `modes.start` | `sessionId, input, turnId` | `{ claimed, run, enteredStage, definition }` |
-| `modes.startGoal` | `sessionId, input, turnId, modeSnapshot` | claim result for an explicit builtin Goal, independent of the input mode; the Host validates the Goal snapshot and rejects a second open run |
+| `modes.startGoal` | `sessionId, input, turnId, modeSnapshot, bindExistingGoal?` | claim result for an explicit builtin Goal, independent of the input mode; the Host validates the Goal snapshot and rejects a second open run. With `bindExistingGoal: true`, the run binds to the session's active Goal and preserves its objective, acceptance, revision and remaining budget instead of replacing it |
 | `modes.resetGoalInput` | `sessionId` | `{ ok: true }`; compare-and-reset only a Goal input preference to Agent, preserving the run, permission/model fields and any newer non-Goal mode |
 | `modes.claimTurn` | `sessionId, runId, expectedRevision, turnId, origin` | claim result; origins: user, approval, host |
 | `modes.completeStage` | `sessionId, runId, turnId, summary, artifacts?, input?, report?` | failed, run, awaiting_approval, advanced, goto, blocked or finished outcome; `MODE_INPUT_CHANGED` when `input` (the input the turn was claimed with) differs from the run's current input |
@@ -1874,3 +1884,50 @@ Main-only Bash methods (none is in the model-side proxy allowlist):
 Intent registration is automatic, not model-flag driven: with `backgroundJobContinuationEnabled !== false` (the default, including absent legacy settings), a local parent-Agent Bash task creates an intent when it settles. Yielded finite commands register terminal delivery generally; explicit background daemons (`runInBackground`) register only abnormal `failed` delivery. Explicit `backgroundJobContinuationEnabled: false`, a non-Agent tool policy, a remote workspace, or settings writes that disable continuation revoke pending entries atomically. `notifyOnExit` is not a model tool argument. `backgroundTasks.list` adds optional `continuation: pending|started|consumed|cancelled|failed`. `backgroundTasks.stop {id, suppressDelivery?}` stops one task (default keeps delivery); `backgroundTasks.stopSession {sessionId, suppressDelivery?}` defaults `suppressDelivery` to `true`, stops running tasks for the session, and suppresses pending automatic deliveries. No persisted database schema changes are needed.
 
 Subagent continuation control plane (Main-only sidecar RPC): every `agent.*` method first goes through the shared sidecar dispatch guard that offers it to the scheduler handler. `agent.listSubagents {sessionId}` returns summaries plus `pendingDeliveryCount` covering ready and claimed-but-unacknowledged deliveries and `hasActiveOrPending` that also covers isolated disposal tombstones; `agent.listPendingSubagentDeliveries {sessionId?}`, `agent.claimSubagentDeliveries {sessionId, ids?}`, `agent.requeueSubagentDeliveries {sessionId, deliveries}`, `agent.ackSubagentDeliveries {sessionId, ids?}`, `agent.suppressSubagentDeliveries {sessionId}`, and `agent.stopSubagents {sessionId, delegationIds?, suppressDelivery?}` manage the process-level scheduler. Claimed deliveries carry a lease: unacknowledged claims remain outstanding and are requeued when the lease expires, while distinct tombstone buckets track old disposing work separately so new session delegations are never hidden or dropped. `agent.ackSubagentDeliveries` accepts at most 100 IDs per call and is idempotent: it acknowledges or consumes already requeued IDs and returns every requested ID, so Main retries incomplete or failed batches and flushes pending acknowledgements before claiming again. Main splits acknowledgements into batches of at most 100 IDs, requires every requested ID in `acknowledged`, and keeps its delivered markers until the full acknowledgement succeeds; transient or unrecognized dispatch failures requeue and retry with bounded backoff instead of reporting the session drained.
+
+### Session Experts & Exclusive Host Task Slot (`experts.*`, `task.*`)
+
+Implemented in `crates/host-core/src/rpc/experts_rpc.rs`. See
+[19-session-experts.md](../07-plugins/19-session-experts.md) and
+[session-experts-and-task-slots](../../adr/session-experts-and-task-slots.md).
+
+#### Host RPC methods (17 total)
+
+| Method | Params | Response |
+| --- | --- | --- |
+| `experts.state.get` | `{ sessionId, key }` | `{ value }` |
+| `experts.state.set` | `{ sessionId, key, value }` | `{ ok: true }` |
+| `experts.state.delete` | `{ sessionId, key }` | `{ deleted: boolean }` |
+| `experts.state.list` | `{ sessionId }` | `{ keys: string[] }` |
+| `experts.state.readFile` | `{ sessionId, name }` | `{ content: string \| null }` (`spawn_blocking`) |
+| `experts.state.writeFile` | `{ sessionId, name, content }` | `{ ok: true }` (`spawn_blocking`) |
+| `experts.state.deleteFile` | `{ sessionId, name }` | `{ deleted: boolean }` (`spawn_blocking`) |
+| `experts.binding.get` | `{ sessionId }` | `{ expert: SessionExpertBinding \| null }` |
+| `experts.updateBoundVersion` | `{ sessionId, pluginId, expertId, version }` | `{ updated: boolean }` |
+| `experts.confirmations.create` | `{ sessionId, turnId, checkId, pluginId, expertId, expertLabel?, expertVersion?, kind?, title, summary?, previewFilePath?, actions }` | `{ confirmation }` |
+| `experts.confirmations.list` | `{ sessionId, statuses? }` | `{ confirmations }` (latest 20) |
+| `experts.confirmations.resolve` | `{ confirmationId, sessionId, actionId, note? }` | `{ confirmation }` |
+| `experts.confirmations.cancel` | `{ sessionId }` | `{ cancelled: number }` |
+| `task.get` | `{ sessionId }` | `{ task, goalDefaults: { maxRounds: 256, blockedAfterConsecutiveRounds: 3 } }` |
+| `task.enterPlan` | `{ sessionId, filePath? }` | `{ ok: true, task }` (emits `task.changed`) |
+| `task.exitPlan` | `{ sessionId }` | `{ ok: true, task }` (emits `task.changed`, `plans.changed`) |
+| `task.startGoal` | `{ sessionId, objective, acceptance?, maxTurns? }` | `{ ok: true, task, goal }` (emits `task.changed`, `goals.changed`) |
+
+#### Notifications
+
+- `task.changed`: `{ sessionId, task: SessionTaskSlot }` — emitted on `task.enterPlan`, `task.exitPlan`, `task.startGoal`, `goals.start`, `goals.setStatus`, `goals.clear`, and Plan phase transitions.
+
+#### Tool routing (`expertRole`)
+
+- `tools.execute` accepts optional `expertRole` (`string`). When present, Host Core forwards `"expertRole"` in the `plugins.execute` payload so Electron Main verifies per-role grants for both `expert_*` private tools and `expert_mcp_*` private MCP tools.
+- For delegated calls, the runtime supplies `backgroundSubagent: true` and `backgroundDelegationId` (the scheduler ID, distinct from a worktree key). Host Core forwards both to `plugins.execute`. The marker alone grants no authority. Main requires a live session/project and a matching running, non-stopping delegation reported by the current sidecar for that session and origin turn. Expert roles must match the registered agent. Only that delegation may outlive its parent turn. Ordinary plugin and MCP calls require a dispatchable turn. Main rechecks ownership before MCP dispatch, including after connection and recovery waits; stale calls return `TOOL_TURN_CANCELLED`.
+
+#### Numeric error mappings
+
+| Numeric code | Detail code | Meaning |
+| --- | --- | --- |
+| `1002` | `INVALID_ARGUMENT` | Missing/malformed parameter, invalid filename, invalid `actionId`, disallowed `note`, or unsafe `previewFilePath` |
+| `1003` | `SESSION_NOT_FOUND` | Session does not exist or is soft-deleted |
+| `1009` | `TASK_SLOT_OCCUPIED` / `EXPERT_CONFIRMATION_STALE` / `EXPERT_LOCKED` | Mutual-exclusion conflict, stale confirmation, or immutable binding |
+| `1012` | `EXPERT_UNSUPPORTED_SURFACE` | Expert operation attempted on a remote workspace (`remote-project:`) |
+| `1013` | `LIMIT_EXCEEDED` | Session state quota exceeded (10 MiB / 512 keys / 256 files) |

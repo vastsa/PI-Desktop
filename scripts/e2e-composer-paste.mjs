@@ -23,6 +23,7 @@ try {
   await build({
     entryPoints: {
       writer: join(root, "apps/desktop/electron/main/composer-paste.ts"),
+      draftFiles: join(root, "apps/desktop/electron/main/composer-draft-files.ts"),
       directories: join(root, "apps/desktop/electron/main/composer-clipboard-directories.ts"),
       references: join(root, "apps/desktop/electron/main/composer-file-references.ts"),
       picker: join(root, "apps/desktop/electron/main/composer-picker.ts"),
@@ -68,6 +69,7 @@ const { pathToFileURL } = require("node:url");
 const fs = require("node:fs/promises");
 const assert = require("node:assert/strict");
 const { saveComposerPasteFiles } = require("./writer.cjs");
+const { composerDraftFiles } = require("./draftFiles.cjs");
 const { nativeClipboardPaths, readComposerClipboardDirectories } = require("./directories.cjs");
 const { pasteComposerClipboardFiles } = require("./references.cjs");
 const { rememberComposerPickerSelection, consumeComposerPickerSelection } = require("./picker.cjs");
@@ -138,7 +140,11 @@ if (process.argv.includes("--file-references-only") || process.argv.includes("--
     return { ok: true, data: { accepted: true, turnId: "reference-turn" } };
   });
 }
-ipcMain.handle("pi-desktop/composer/pasteFiles", async (_event, input) => {
+ipcMain.handle("pi-desktop/composer/pasteFiles", async (event, input) => {
+  if (input.sessionId === "" && Array.isArray(input.retain)) {
+    const files = composerDraftFiles(event.sender).paste(input.files, input.retain);
+    return { ok: true, data: { files } };
+  }
   const files = await saveComposerPasteFiles(__dirname, input.sessionId, input.files);
   for (let i = 0; i < files.length; i++) {
     assert.deepEqual(await fs.readFile(files[i].path), Buffer.from(input.files[i].data));
@@ -239,16 +245,17 @@ app.whenReady().then(async () => {
         window.webContents.on("console-message", (event) => console.error(event.message));
         await window.loadFile(path.join(__dirname, "index.html"));
         await window.webContents.executeJavaScript("globalThis.startComposerDraftRace(" + JSON.stringify(scenario) + "," + JSON.stringify(existing) + ")");
-        await started.promise;
-        assert.equal(creates, 1, scenario + ": exactly one create must be pending");
-        assert.equal(prompts.length + saved.length, 0, scenario + ": input must wait for creation");
+        const sending = scenario.endsWith("send");
+        if (sending) await started.promise;
+        assert.equal(creates, Number(sending), scenario + ": only Send may create a session");
+        assert.equal(prompts.length + saved.length, 0, scenario + ": no writes before creation");
         gate.resolve();
         const result = await window.webContents.executeJavaScript("globalThis.finishComposerDraftRace()");
-        assert.equal(creates, 1, scenario + ": no second session create");
-        assert.deepEqual(result.rows.sort(), ["created", "existing"], scenario + ": exactly one new sidebar row");
-        assert.equal(result.selected, scenario.startsWith("cancel") ? "existing" : "created");
+        assert.equal(creates, Number(sending), scenario + ": no extra session create");
+        assert.deepEqual(result.rows.sort(), sending ? ["created", "existing"] : ["existing"]);
+        assert.equal(result.selected, scenario.startsWith("cancel") ? "existing" : sending ? "created" : undefined);
         assert.equal(result.attachment, scenario === "paste");
-        assert.deepEqual(saved.map(entry => entry.sessionId), scenario === "paste" ? ["created"] : []);
+        assert.deepEqual(saved, []);
         assert.deepEqual(prompts, scenario === "send" ? [{ id: "created", content: "First message while creation is pending" }] : []);
         window.destroy();
         console.log("COMPOSER_DRAFT_RACE " + scenario + " passed");

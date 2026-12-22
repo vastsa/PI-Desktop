@@ -9,6 +9,7 @@ import {
   formatFileInsert,
   fuzzyMatchCommand,
   fuzzyMatchPath,
+  removeCompletionToken,
   selectBestMatches,
   type ComposerCommand,
   type ComposerTrigger,
@@ -60,13 +61,24 @@ let filesCache: {
 /** The delegation catalog `Task` offers, for the `@` menu's Agents group (ADR 0346). */
 
 const COMMAND_GROUP_ORDER = {
-  template: 0,
+  task: 0,
   builtin: 1,
-  plugin: 2,
-  extension: 3,
-  mcp: 4,
-  skill: 5,
+  template: 2,
+  plugin: 3,
+  extension: 4,
+  mcp: 5,
+  skill: 6,
 } as const;
+
+function isInlineTaskSlashCommand(command: ComposerCommand): boolean {
+  return command.id === "builtin.task.plan" || command.id === "builtin.task.goal";
+}
+
+function commandSortGroup(command: ComposerCommand): number {
+  return isInlineTaskSlashCommand(command)
+    ? COMMAND_GROUP_ORDER.task
+    : COMMAND_GROUP_ORDER[command.kind];
+}
 
 function filterCommands(
   commands: ComposerCommand[],
@@ -77,12 +89,14 @@ function filterCommands(
     command: ComposerCommand;
     match: FuzzyMatch;
     sortText: string;
+    order: number;
   }> = [];
-  for (const command of commands) {
-    if (skillsOnly && command.kind !== "skill") continue;
+  for (let i = 0; i < commands.length; i += 1) {
+    const command = commands[i];
+    if (skillsOnly && command.kind !== "skill" && !isInlineTaskSlashCommand(command)) continue;
     const byName = fuzzyMatchCommand(query, command.name);
     if (byName) {
-      matched.push({ command, match: byName, sortText: command.name });
+      matched.push({ command, match: byName, sortText: command.name, order: i });
       continue;
     }
     // Title/description hits keep the row findable, without name highlights.
@@ -96,13 +110,18 @@ function filterCommands(
         command,
         match: { score: Math.max(0, byTitle.score - 20), ranges: [] },
         sortText: command.name,
+        order: i,
       });
     }
   }
+  const hasQuery = query.trim().length > 0;
   matched.sort((a, b) => {
-    const groupDelta =
-      COMMAND_GROUP_ORDER[a.command.kind] - COMMAND_GROUP_ORDER[b.command.kind];
+    const groupDelta = commandSortGroup(a.command) - commandSortGroup(b.command);
     if (groupDelta !== 0) return groupDelta;
+    // Preserve curated registry order for Tasks & Builtin commands on bare `/`.
+    if (!hasQuery && a.command.kind === "builtin" && b.command.kind === "builtin") {
+      return a.order - b.order;
+    }
     return compareMatches(
       { score: a.match.score, text: a.sortText },
       { score: b.match.score, text: b.sortText },
@@ -462,6 +481,7 @@ export function useComposerAutocomplete({
           fileReference?: { path: string; name: string };
           directoryPath?: string;
           mention?: { kind: "agent" | "skill"; id: string; label: string };
+          taskChip?: "plan" | "goal";
         }
       | null => {
       if (!trigger) return null;
@@ -471,6 +491,16 @@ export function useComposerAutocomplete({
         return {
           ...applyCompletion(value, trigger, ""),
           mention: { kind: "agent", id: item.agent.name, label: item.agent.name },
+        };
+      }
+      if (item.kind === "command" && isInlineTaskSlashCommand(item.command)) {
+        // Strip the full matched `/plan` or `/goal` token (including mid-token
+        // tail when completing `/pl|an`) while keeping surrounding text intact.
+        // A mid-sentence accept also consumes one trailing space so the
+        // original single separator between the surrounding words survives.
+        return {
+          ...removeCompletionToken(value, trigger, true),
+          taskChip: item.command.id === "builtin.task.goal" ? "goal" : "plan",
         };
       }
       if (item.kind === "command" && item.command.kind === "skill" && item.command.skillId) {

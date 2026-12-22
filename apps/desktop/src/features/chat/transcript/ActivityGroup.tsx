@@ -131,6 +131,15 @@ export function runActivityLabel(
       });
     case "waiting-subagents":
       return waitingSubagentsLabel(activity, t);
+    case "expert-checking":
+      return t("chat.expertChecking", {
+        expert: activity.expertLabel ?? "",
+      });
+    case "expert-revising":
+      return t("chat.expertRevising", {
+        expert: activity.expertLabel ?? "",
+        count: activity.revisionCount,
+      });
   }
 }
 

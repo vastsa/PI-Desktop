@@ -16,6 +16,7 @@ import {
 import { sessionAllows } from "../../../lib/remote-session-safety";
 import { useHasMessageEntries, useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
+import { useExpertsStore } from "../../experts/experts-store";
 import { IconBranch, IconReview } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
 import {
@@ -239,6 +240,7 @@ export const AssistantTurn = memo(function AssistantTurn({
   const forkAssistantMessage = useAppStore((s) => s.forkAssistantMessage);
   const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
   const paneSessionId = useSlotSessionId();
+  const unavailable = useExpertsStore((state) => state.resolutions[paneSessionId]?.status === "unavailable");
   const session = useAppStore((s) => s.sessions.find((item) => item.id === paneSessionId));
   const canEditMessages = sessionAllows(session ?? (paneSessionId.startsWith("remote:") ? { id: paneSessionId } : undefined), "canEditMessages");
   const summary = getAssistantTurnSummary(entry);
@@ -279,7 +281,7 @@ export const AssistantTurn = memo(function AssistantTurn({
           ].at(-1) ?? null,
         complete: complete && Boolean(actionMessage) && canEditMessages,
         actions: { copyText, selectText },
-        onRegenerate: () => {
+        onRegenerate: unavailable ? undefined : () => {
           if (actionMessage) setConfirmingRegenerate(true);
         },
         onBranch: () => {
@@ -340,7 +342,7 @@ export const AssistantTurn = memo(function AssistantTurn({
             >
               <IconBranch size={13} />
             </TooltipButton> : null}
-            {canEditMessages ? <TooltipButton
+            {canEditMessages && !unavailable ? <TooltipButton
               className="copy-btn icon"
               tooltip={t("chat.retry")}
               ariaLabel={t("chat.retry")}

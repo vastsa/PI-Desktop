@@ -55,6 +55,8 @@ import { createSessionSkillScopes } from "./session-skill-scopes";
 import type { UserMcpRuntime } from "../user-mcp";
 import type { RuntimeState } from "./context";
 import type { RuntimeProvider } from "./provider-catalog";
+import { prepareExpertForTurnLaunch, type ExpertServices, type ExpertSidecarPayload } from "../experts/index";
+import { normalizeBaseMode, type SessionExpertBinding } from "@pi-desktop/shared";
 
 const ErrorCodes = {
   ...SharedErrorCodes,
@@ -75,6 +77,7 @@ export type SessionLaunchRuntimeDependencies = {
   modelsDevCatalog: ModelsDevCatalog;
   getWorkspacePath: () => string | null;
   getModeCatalog?: () => ModeCatalogService;
+  getExpertServices?: () => ExpertServices | undefined;
   pluginActiveInProject: (
     pluginId: string,
     projectPath: string | null | undefined,
@@ -105,6 +108,7 @@ export function createSessionLaunchRuntime({
   modelsDevCatalog,
   getWorkspacePath,
   getModeCatalog,
+  getExpertServices,
   pluginActiveInProject,
   bindingForModel,
   effectiveSubagentModelConfig,
@@ -116,19 +120,12 @@ export function createSessionLaunchRuntime({
   async function refreshUserMcp(
     projectPath: string | null | undefined = getWorkspacePath(),
   ): Promise<McpServerRecord[]> {
-    // A dead transport is expected during shutdown and between supervised
-    // restarts, and it rejects every call — warning about it would file the
-    // routine case under the same log line as a registry that cannot be read.
-    // The guard skips the calls that have not started; the catch covers the ones
-    // already in flight when the transport closed.
     if (!runtimeState.host?.isAvailable()) return [];
     try {
       const result = await runtimeState.host!.call<{ servers: McpServerRecord[] }>("mcp.active", {
         projectPath: projectPath ?? null,
       });
       const servers = result.servers ?? [];
-      // Each workspace keeps its own active list; refreshing this one must not
-      // take another project's servers away from a turn running there.
       userMcp.setRecords(servers, projectPath ?? null);
       return servers;
     } catch (error) {
@@ -144,14 +141,7 @@ export function createSessionLaunchRuntime({
   const skillScopes = createSessionSkillScopes();
   const { activeUserSkills, prepareLaunch, loadUserSkillBody } = createUserSkillResolver(runtimeState, sessionProjects, logger, skillScopes);
 
-  /**
-   * The user's own subagent definitions, filtered to the ones a session on this
-   * project sees, as documents the runtime can parse (D202).
-   *
-   * host-core owns the registry and the activation scope; the document text is
-   * read here because this is where the other two definition sources are read
-   * too, so all three reach `loadSubagentDefinitions` in the same shape.
-   */
+  /** User subagent definitions filtered by project scope (D202). */
   async function activeUserSubagentDocuments(
     projectPath: string | undefined,
   ): Promise<UserSubagentDocument[]> {
@@ -173,42 +163,23 @@ export function createSessionLaunchRuntime({
     const { readFile } = await import("node:fs/promises");
     for (const record of records) {
       try {
-        documents.push({
-          id: record.id,
-          document: await readFile(record.path, "utf8"),
-          filePath: record.path,
-        });
+        documents.push({ id: record.id, document: await readFile(record.path, "utf8"), filePath: record.path });
       } catch (error) {
-        // A document deleted behind the registry's back is one lost delegate,
-        // never a lost turn.
-        logger.app("plugin", "warn", "subagent document unreadable", {
-          data: { id: record.id, error: String(error) },
-        });
+        logger.app("plugin", "warn", "subagent document unreadable", { data: { id: record.id, error: String(error) } });
       }
     }
     return documents;
   }
 
-  /**
-   * Handles whose shipped definition the user turned off (D202 activation for
-   * builtins, which are constants and so have no document to scan).
-   *
-   * host-core owns the state. An unavailable host, or a failed read, contributes
-   * no exclusions: losing a delegate the user kept is worse than offering one
-   * they switched off.
-   */
+  /** Disabled builtin subagent ids (D202). */
   async function disabledBuiltinSubagents(): Promise<string[]> {
     if (!runtimeState.host?.isAvailable()) return [];
     try {
-      const result = await runtimeState.host!.call<{ disabled: string[] }>(
-        "agents.disabledBuiltins",
-      );
+      const result = await runtimeState.host!.call<{ disabled: string[] }>("agents.disabledBuiltins");
       return result.disabled ?? [];
     } catch (error) {
       if (!isHostUnavailable(error)) {
-        logger.app("plugin", "warn", "builtin subagent state failed", {
-          data: String(error),
-        });
+        logger.app("plugin", "warn", "builtin subagent state failed", { data: String(error) });
       }
       return [];
     }
@@ -220,26 +191,17 @@ export function createSessionLaunchRuntime({
       throw new Error("host unavailable while reading built-in skill activation");
     }
     try {
-      const result = await runtimeState.host!.call<{ disabled: string[] }>(
-        "skills.disabledBuiltins",
-      );
+      const result = await runtimeState.host!.call<{ disabled: string[] }>("skills.disabledBuiltins");
       return result.disabled ?? [];
     } catch (error) {
       if (!isHostUnavailable(error)) {
-        logger.app("plugin", "warn", "builtin skill state failed", {
-          data: String(error),
-        });
+        logger.app("plugin", "warn", "builtin skill state failed", { data: String(error) });
       }
       throw error;
     }
   }
 
-  /**
-   * Built-in ids this process treats as off for runtime consumers: the host's
-   * activation state plus the inline-visualization switch. The `/` menu and the
-   * on-demand `Skill` tool read this, so neither offers the `visualize` skill
-   * while the feature is off — and a switch takes effect without a relaunch.
-   */
+  /** Built-in disabled skills including inline-visualization toggle. */
   async function runtimeDisabledBuiltinSkills(): Promise<string[]> {
     const disabled = await disabledBuiltinSkills();
     let visualizations = false;
@@ -643,6 +605,25 @@ export function createSessionLaunchRuntime({
         ),
     );
     const codemodeEnabled = !legacy && (mode === "ptc" || (acceptsCodemodePreference(mode) && settings.codemodeEnabled === true));
+    const baseMode = normalizeBaseMode(session.baseMode ?? mode);
+    let expertPayload: ExpertSidecarPayload | undefined;
+    const expertBinding = session.expert as SessionExpertBinding | null | undefined;
+    const expertSvc = getExpertServices?.();
+    if (expertBinding && expertSvc) {
+      expertPayload = await prepareExpertForTurnLaunch({
+        sessionId,
+        binding: expertBinding,
+        baseMode,
+        projectPath: projectPath ?? null,
+        workspacePath: workspaceRoot ?? projectPath,
+        remoteWorkspace: Boolean(remoteWorkspace),
+        host: runtimeState.host!,
+        registry: expertSvc.registry,
+        instances: expertSvc.instances,
+        mcp: expertSvc.mcp,
+        onExpertsChanged: expertSvc.onExpertsChanged,
+      });
+    }
     let jevApiKey: string | undefined;
     if (!legacy && isAgentLikeMode(mode) && settings.jevEnabled === true) {
       try {
@@ -659,6 +640,20 @@ export function createSessionLaunchRuntime({
         });
       }
     }
+    const localExpertRoleNames = new Set(
+      (expertPayload?.localSubagents ?? []).map((sub) => sub.name.trim().toLowerCase()),
+    );
+    const subagents = expertPayload
+      ? [
+          ...expertPayload.localSubagents,
+          ...(expertPayload.inheritGlobalSubagents
+            ? subagentCatalog.definitions.filter(
+                (def) => !localExpertRoleNames.has(def.name.trim().toLowerCase()),
+              )
+            : []),
+        ]
+      : subagentCatalog.definitions;
+    const planTaskActive = session.task?.kind === "plan" && session.task?.phase !== "executing";
     // Published by the caller once the Host admits this launch's turn.
     const publishSkillSources = registerSession ? skillSources(projectPath, userSkills) : undefined;
     return {
@@ -671,6 +666,8 @@ export function createSessionLaunchRuntime({
         sessionId,
         pluginModelContextEnabled: true,
         mode,
+        baseMode,
+        ...(planTaskActive ? { planTaskActive: true } : {}),
         ...(overrides.turnId ? { turnId: overrides.turnId } : {}),
         thinkingLevel,
         infiniteProviderRetry: settings.infiniteProviderRetry === true,
@@ -717,13 +714,25 @@ export function createSessionLaunchRuntime({
           supportedThinkingLevels: [...thinkingCapabilities.supportedThinkingLevels],
           ...(modelConfig ? { modelConfig } : {}),
         },
-        pluginTools: runtimeToolDefinitions(
-          plugins.getTools().filter(tool => pluginActiveInProject(tool.pluginId, projectPath)),
-          userMcpTools, projectPath, codemodeEnabled || mode === "ptc",
-        ),
-        // Plugin skills (D174): only the catalog crosses to the sidecar; the
-        // document body is fetched on demand through the local `Skill` tool.
-        pluginSkills,
+        pluginTools: [
+          ...runtimeToolDefinitions(
+            plugins.getTools().filter(tool => pluginActiveInProject(tool.pluginId, projectPath)),
+            userMcpTools, projectPath, codemodeEnabled || mode === "ptc",
+          ),
+          ...(expertPayload?.mainPrivateTools ?? []).map((tool) => ({
+            ...tool,
+            name: tool.fullName,
+            parameters: tool.schema,
+          })),
+          ...(expertPayload?.mainPrivateMcpTools ?? []).map((tool) => ({
+            ...tool,
+            name: tool.fullName,
+            mcpServerId: tool.serverId,
+            parameters: tool.schema,
+          })),
+        ],
+        pluginSkills: [...pluginSkills, ...(expertPayload?.mainSkills ?? [])],
+        ...(expertPayload ? { expert: expertPayload } : {}),
         contextStrategy: settings.contextStrategy,
         trustedExtensions: plugins
           .getAgentExtensions()
@@ -738,7 +747,7 @@ export function createSessionLaunchRuntime({
               label: extension.pluginName, source: "plugin" as const, root: extension.root,
             }];
           }),
-        subagents: subagentCatalog.definitions,
+        subagents,
         subagentProviders: subagentBindings.providers,
         subagentModelKeys,
       },
