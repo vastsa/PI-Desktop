@@ -1618,6 +1618,19 @@ open an existing durable session. Plugin-originated `session/create` and
 `agent/prompt` calls refresh session state without changing the active
 renderer session; `session/open` is explicit navigation.
 
+When the call originates from a trusted user gesture in the plugin's own UI
+(a panel/widget/view bridge call or a renderer slot `plugin.call` begun
+directly in the input handler, not a timer or background refresh), and the
+target session resolves successfully, the host restores, shows, and focuses
+the main window before delivering the one selection event; a hidden window is
+recreated and its renderer is awaited first. MCP callers, non-gesture plugin
+work, agent tool invocations, invalid session ids, permission refusals, failed
+operations, and unrelated operations stay focus-neutral and deliver no new
+event. A plugin can feature-detect this with
+`(await pi.app.getCapabilities?.())?.sessionOpenActivatesWindow === true`; the
+resolved `pi.desktop.invoke` promise is its UI receipt, and a rejected call
+leaves the main window where it was.
+
 The catalog also includes the read `agent/pendingInteractive({ sessionId })`
 (`sessionId` is required), which returns `{ asks, permissions }`: the session's
 pending ask-tool and tool permission requests, the same payload the renderer
