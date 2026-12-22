@@ -2361,10 +2361,12 @@ assistant row unmutated. Only rows whose tool name, call-id prefix, and matching
 result marker all identify a Host-produced completion take this path; the
 framing header is rebuilt from shared constants at the projection boundary, and
 plugin or MCP tool results that copy a marker stay ordinary tool results. Other
-providers keep the tool pair projection. The projection is decided when the
-history is restored and when a continuation turn is projected; a mid-session
-model or thinking-level switch does not rebuild rows already in the live
-context until the session is restored again.
+providers keep the tool pair projection. The projection follows the provider and
+thinking binding of each outgoing request rather than the one that was active
+when history entries were built: a queued model, thinking-level, or provider
+switch applies it to already-restored and live completion rows before the next
+request, while stored entries and the original signed assistant messages stay
+unmutated.
 
 `agent.abort({ scope: "turn" })` (default) stops only the main turn while
 preserving running subagents, background Bash, and subagent permission prompts.

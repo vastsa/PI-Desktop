@@ -1512,14 +1512,17 @@ type AutomaticCompletionRow = { kind: AutomaticCompletionKind; count: number };
  * and result payload key together: a plugin/MCP result that copies a marker
  * into its own details never matches and keeps ordinary tool-result replay.
  * The payload key is a shape check only; it never grants framing authority. */
-function automaticCompletionRow(m: UiMessage): AutomaticCompletionRow | undefined {
-  if (!isRecord(m.toolResult) || !isRecord(m.toolResult.details)) return undefined;
-  const details = m.toolResult.details;
-  const callId = m.toolCallId ?? "";
+function automaticCompletionFrom(
+  toolName: string | undefined,
+  toolCallId: string | undefined,
+  details: unknown,
+): AutomaticCompletionRow | undefined {
+  if (!isRecord(details)) return undefined;
+  const callId = toolCallId ?? "";
   const hasCallIdSuffix = (prefix: string) =>
     callId.startsWith(prefix) && callId.length > prefix.length;
   if (
-    m.toolName === AUTOMATIC_BACKGROUND_COMPLETION_TOOL_NAME &&
+    toolName === AUTOMATIC_BACKGROUND_COMPLETION_TOOL_NAME &&
     hasCallIdSuffix(AUTOMATIC_BACKGROUND_COMPLETION_ID_PREFIX) &&
     details.automaticBackgroundCompletion === true &&
     (Array.isArray(details.jobs) || isRecord(details.job))
@@ -1528,7 +1531,7 @@ function automaticCompletionRow(m: UiMessage): AutomaticCompletionRow | undefine
     return { kind: "background", count: Math.max(1, count) };
   }
   if (
-    m.toolName === AUTOMATIC_SUBAGENT_COMPLETION_TOOL_NAME &&
+    toolName === AUTOMATIC_SUBAGENT_COMPLETION_TOOL_NAME &&
     hasCallIdSuffix(AUTOMATIC_SUBAGENT_COMPLETION_ID_PREFIX) &&
     details.automaticSubagentCompletion === true &&
     Array.isArray(details.delegations)
@@ -1536,6 +1539,25 @@ function automaticCompletionRow(m: UiMessage): AutomaticCompletionRow | undefine
     return { kind: "subagent", count: Math.max(1, details.delegations.length) };
   }
   return undefined;
+}
+
+function automaticCompletionRow(m: UiMessage): AutomaticCompletionRow | undefined {
+  if (!isRecord(m.toolResult)) return undefined;
+  return automaticCompletionFrom(m.toolName, m.toolCallId, m.toolResult.details);
+}
+
+/** Rebuilds the fixed untrusted-data header from shared constants instead of
+ * trusting row-provided text; keeps non-text blocks and the payload untouched. */
+function framedCompletionContent(
+  content: ToolResultMessage["content"],
+  row: AutomaticCompletionRow,
+): ToolResultMessage["content"] {
+  const prefix = `${automaticCompletionHeader(row.kind, row.count)}\n`;
+  return content.map((block, index) => {
+    if (index !== 0 || block.type !== "text") return block;
+    const payload = block.text.startsWith(prefix) ? block.text.slice(prefix.length) : block.text;
+    return { ...block, text: `${prefix}${payload}` };
+  });
 }
 
 /** User-role projection of a host-synthesized automatic completion row. The
@@ -1547,14 +1569,67 @@ function automaticCompletionUserMessage(
   timestamp: number,
 ): UserMessage {
   const result = toolResultFromUi(m, timestamp);
-  const header = automaticCompletionHeader(row.kind, row.count);
-  const content = result.content.map((block, index) => {
-    if (index !== 0 || block.type !== "text") return block;
-    const prefix = `${header}\n`;
-    const payload = block.text.startsWith(prefix) ? block.text.slice(prefix.length) : block.text;
-    return { ...block, text: `${prefix}${payload}` };
-  });
-  return { role: "user", content, timestamp };
+  return { role: "user", content: framedCompletionContent(result.content, row), timestamp };
+}
+
+/** #3102: whether an outgoing request's provider/thinking binding cannot carry
+ * automatic completions as a synthetic tool_use/tool_result pair. */
+function automaticCompletionsAsUserText(
+  provider: RuntimeProviderConfig,
+  thinkingLevel: SessionThinkingLevel,
+): boolean {
+  return apiBindingForProviderModel(provider).api === "anthropic-messages" &&
+    agentThinkingLevel(thinkingLevel) !== "off";
+}
+
+/** #3102: an outgoing request's binding can differ from the one history entries
+ * were built under (restored rows, live continuations, or a queued model or
+ * thinking switch). Re-project the still-canonical completion tool pairs as
+ * user text for that request only: the fabricated unsigned carrier call is
+ * removed from its assistant message (signed blocks stay as they were) and the
+ * result becomes fixed-header untrusted user text. Stored entries are untouched
+ * so later requests project for their own binding. */
+function projectAutomaticCompletionsForRequest(
+  messages: AgentMessage[],
+  asUserText: boolean,
+): AgentMessage[] {
+  if (!asUserText) return messages;
+  const completions = new Map<string, AutomaticCompletionRow>();
+  for (const message of messages) {
+    if (message.role !== "toolResult") continue;
+    const row = automaticCompletionFrom(message.toolName, message.toolCallId, message.details);
+    if (row) completions.set(message.toolCallId, row);
+  }
+  if (completions.size === 0) return messages;
+  const projected: AgentMessage[] = [];
+  for (const message of messages) {
+    if (message.role === "toolResult") {
+      const row = completions.get(message.toolCallId);
+      if (!row) {
+        projected.push(message);
+        continue;
+      }
+      projected.push({
+        role: "user",
+        content: framedCompletionContent(message.content, row),
+        timestamp: message.timestamp,
+      });
+      continue;
+    }
+    if (message.role === "assistant" && message.content.some(
+      (block) => block.type === "toolCall" && completions.has(block.id),
+    )) {
+      const content = message.content.filter(
+        (block) => block.type !== "toolCall" || !completions.has(block.id),
+      );
+      if (content.length === 0) continue;
+      const stopReason = content.some((block) => block.type === "toolCall") ? "toolUse" : "stop";
+      projected.push({ ...message, content, stopReason });
+      continue;
+    }
+    projected.push(message);
+  }
+  return projected;
 }
 
 /** Rebuild a pi-ai tool result from a persisted tool row. Rows that never
@@ -2432,7 +2507,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           });
           checkTurn();
           if (requested) this.pendingModelCompaction = false;
-          return this.modelRequestMessages(this.dropDuplicateToolCalls(projected.messages));
+          const requestBinding = binding ?? this.currentModelBinding();
+          const requestMessages = projectAutomaticCompletionsForRequest(
+            projected.messages,
+            automaticCompletionsAsUserText(requestBinding.provider, requestBinding.thinkingLevel),
+          );
+          return this.modelRequestMessages(this.dropDuplicateToolCalls(requestMessages));
         } catch (error) {
           if (binding) this.rejectModelPreparation(binding, error);
           throw error;
@@ -3377,8 +3457,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // Google-style signature sentinel on this protocol and no way to sign the
     // fabricated call, so strict endpoints reject the turn; those rows are
     // delivered as fixed-header untrusted tool data in a user message.
-    const automaticCompletionsAsUserText =
-      api === "anthropic-messages" && agentThinkingLevel(this.thinkingLevel) !== "off";
+    // A later binding change re-projects per request below.
+    const completionRowsAsUserText = automaticCompletionsAsUserText(this.provider, this.thinkingLevel);
     const entries: MessageEntry[] = [];
     const append = (id: string, message: AgentMessage): MessageEntry => {
       const entry: MessageEntry = {
@@ -3512,7 +3592,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         carrierToolSignatures = providerReplayToolCallSignatures(m.providerReplay);
       } else if (m.role === "tool") {
         if (!m.toolCallId || !m.toolName) continue;
-        const completionRow = automaticCompletionsAsUserText ? automaticCompletionRow(m) : undefined;
+        const completionRow = completionRowsAsUserText ? automaticCompletionRow(m) : undefined;
         if (completionRow) {
           // Fresh continuation and history rebuild both land here: no carrier
           // is fabricated and the previous signed assistant row stays as it

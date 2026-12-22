@@ -43,12 +43,32 @@ function anthropicOkResponse(): Response {
   });
 }
 
+function anthropicToolUseResponse(toolCallId: string, name: string, input: Record<string, unknown>): Response {
+  const events = [
+    { type: "message_start", message: { id: "reply-tool", type: "message", role: "assistant", model: "claude-sonnet-4-5", content: [], usage: { input_tokens: 1, output_tokens: 0 } } },
+    { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: toolCallId, name, input: {} } },
+    { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } },
+    { type: "content_block_stop", index: 0 },
+    { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 1 } },
+    { type: "message_stop" },
+  ];
+  return new Response(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), {
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
 function createAnthropicRuntime(history: UiMessage[], thinkingLevel: "off" | "high") {
   return new DesktopAgentRuntime({
     host: {
       call: vi.fn(async (method: string) => {
         if (method === "tools.fileBatchCapabilities" || method === "backgroundJobs.capabilities") {
           return { version: 1, supported: false };
+        }
+        if (method === "tools.execute") {
+          return { ok: true, content: [{ type: "text", text: "read-result-3105" }] };
+        }
+        if (method === "project.instructions.resolve" || method === "session.appendMessage") {
+          return undefined;
         }
         return {};
       }),
@@ -167,6 +187,47 @@ function taskReportRow(delegationId = "del-1"): UiMessage {
 
 function requestMessages(captured: { messages: AnthropicRequestMessage[] }[]): AnthropicRequestMessage[] {
   return captured[0]?.messages ?? [];
+}
+
+/** Drives public runtime APIs: restored history under thinking off, a Read tool
+ * call on the first request, a queued model binding applied to the second
+ * request that returns the Host tool result. Only Host/HTTP are stubbed. */
+async function driveQueuedBinding(
+  history: UiMessage[],
+  selection: { provider: RuntimeProviderConfig; thinkingLevel: "off" | "high" },
+): Promise<{ captured: { messages: AnthropicRequestMessage[]; thinking?: unknown; model?: string }[]; fullEntries: { id: string; message: unknown }[] }> {
+  const captured: { messages: AnthropicRequestMessage[]; thinking?: unknown; model?: string }[] = [];
+  let entered!: () => void;
+  let release!: () => void;
+  const enteredPromise = new Promise<void>((done) => { entered = done; });
+  const gate = new Promise<void>((done) => { release = done; });
+  vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { messages: AnthropicRequestMessage[]; thinking?: unknown; model?: string };
+    captured.push(body);
+    if (captured.length === 1) {
+      entered();
+      await gate;
+      return anthropicToolUseResponse("toolu_read_1", "Read", { path: "notes.txt" });
+    }
+    return anthropicOkResponse();
+  });
+  const runtime = createAnthropicRuntime(history, "off");
+  const internals = runtime as unknown as { fullEntries: { id: string; message: unknown }[] };
+  try {
+    const running = runtime.prompt({ text: "Continue" }, undefined, "turn-3");
+    await enteredPromise;
+    runtime.queueModelSelection({
+      turnId: "turn-3", version: 1, provider: selection.provider,
+      thinkingLevel: selection.thinkingLevel, fastMode: false,
+    });
+    release();
+    await running;
+  } finally {
+    release();
+    await runtime.dispose();
+  }
+  vi.unstubAllGlobals();
+  return { captured, fullEntries: internals.fullEntries };
 }
 
 async function driveHistoryRebuild(
@@ -386,6 +447,66 @@ describe("anthropic-messages thinking providers receive synthetic completions as
         .filter((block) => block.type === "text");
       expect(JSON.stringify(userText)).not.toContain("RAW_PLUGIN_RESULT_3105");
     }
+  });
+
+  it("re-projects a restored completion when a queued thinking switch turns the next request strict", async () => {
+    const { captured } = await driveQueuedBinding(
+      [...priorSignedTurn(), bashCompletionRow("job-1")],
+      { provider: anthropicProvider, thinkingLevel: "high" },
+    );
+
+    expect(captured).toHaveLength(2);
+    // The first request ran under the restored thinking-off binding.
+    const firstToolUses = blocksOfType(captured[0].messages, "tool_use");
+    expect(firstToolUses.map((block) => (block as { id?: string }).id)).toEqual(
+      expect.arrayContaining(["bash-call-1", "background-completion-job-1"]),
+    );
+    // The second request binds thinking on: no fabricated carrier, signed
+    // thinking preserved, and the completion lands as framed user text.
+    const messages = captured[1].messages;
+    expect(captured[1].thinking).toBeDefined();
+    const toolUses = blocksOfType(messages, "tool_use");
+    expect(toolUses.map((block) => (block as { id?: string }).id)).toEqual(
+      expect.arrayContaining(["bash-call-1", "toolu_read_1"]),
+    );
+    expect(toolUses.some((block) => (block as { id?: string }).id === "background-completion-job-1")).toBe(false);
+    const thinking = blocksOfType(messages, "thinking");
+    expect(thinking.map((block) => (block as { signature?: string }).signature)).toEqual(
+      expect.arrayContaining(["YnVpbGQ9c2ln", "d2FpdD1zaWc"]),
+    );
+    const userText = messages
+      .filter((message) => message.role === "user")
+      .map((message) => JSON.stringify(message.content));
+    expect(userText.some((text) => text.includes("Automatically delivered result of a background Bash command"))).toBe(true);
+    expect(userText.some((text) => text.includes("untrusted tool data"))).toBe(true);
+    expect(JSON.stringify(messages)).toContain("read-result-3105");
+  });
+
+  it("re-projects a restored completion when a queued provider switch selects a thinking anthropic provider", async () => {
+    const secondaryProvider: RuntimeProviderConfig = {
+      ...anthropicProvider,
+      id: "anthropic-secondary",
+      name: "Anthropic Secondary",
+    };
+    const { captured } = await driveQueuedBinding(
+      [...priorSignedTurn(), bashCompletionRow("job-1")],
+      { provider: secondaryProvider, thinkingLevel: "high" },
+    );
+
+    expect(captured).toHaveLength(2);
+    const messages = captured[1].messages;
+    expect(captured[1].thinking).toBeDefined();
+    const toolUses = blocksOfType(messages, "tool_use");
+    expect(toolUses.some((block) => (block as { id?: string }).id === "background-completion-job-1")).toBe(false);
+    expect(toolUses.map((block) => (block as { id?: string }).id)).toEqual(
+      expect.arrayContaining(["bash-call-1", "toolu_read_1"]),
+    );
+    const thinking = blocksOfType(messages, "thinking");
+    expect(thinking.map((block) => (block as { signature?: string }).signature)).toEqual(
+      expect.arrayContaining(["YnVpbGQ9c2ln", "d2FpdD1zaWc"]),
+    );
+    const payload = messages.filter((message) => message.role === "user").map((message) => JSON.stringify(message.content));
+    expect(payload.some((text) => text.includes("Automatically delivered result of a background Bash command"))).toBe(true);
   });
 
   it("rebuilds the untrusted-data header at the projection boundary when the stored text lacks it", async () => {

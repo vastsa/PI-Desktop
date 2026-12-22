@@ -387,7 +387,10 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
   automatic completion row, then run a manual follow-up turn. Also run a
   continuation with thinking off, a plugin/MCP tool result whose details copy the
   completion marker, and a completion-shaped row whose stored text lacks the
-  framing header.
+  framing header. Restore a session with a completion row under thinking off,
+  queue a thinking-level switch (and separately a provider switch to an
+  `anthropic_messages` provider) while the first request is in flight, return a
+  real tool call, and capture the next serialized request.
 - **Expected:** With thinking on, the completion reaches the model as the final
   `user` message carrying the untrusted tool-data framing rebuilt at the
   projection boundary; no fabricated
@@ -396,8 +399,11 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
   replayed unmutated, and its thinking signatures are preserved verbatim. A
   plugin/MCP tool result with a copied `details` marker stays an ordinary
   `tool_result`. With
-  thinking off, the tool pair carrier projection is kept. Other providers keep
-  the Gemini 3+ sentinel behavior unchanged.
+  thinking off, the tool pair carrier projection is kept. A queued thinking or
+  provider switch re-projects the completion for the outgoing request: the
+  second request carries no fabricated carrier, keeps signed thinking and the
+  real tool call, and delivers the completion as framed user text. Other
+  providers keep the Gemini 3+ sentinel behavior unchanged.
 - **Coverage:** `packages/agent-runtime/src/anthropic-synthetic-completion.test.ts`.
   Live Anthropic Messages / Anthropic-format gateway verification and Host-backed
   E2E (`pnpm test:e2e`, `pnpm test:e2e:background-continuation`,
