@@ -213,6 +213,10 @@ The minimum selection is:
   Rust Windows job, which is the only job that builds the Host binary. The JS
   job skips their Host assertions, so a green JS job alone is not evidence for
   them.
+- Project group editing and shared roots: test:e2e:project-edit and the
+  shared_secondary_roots_resolve_and_delete_by_primary_owner host RPC test.
+  See E2E-PROJECT-shared-secondary-roots
+  (e2e/tools-and-workspace.md#e2e-project-shared-secondary-roots).
 - Changes spanning multiple surfaces use the union of the applicable suites.
 
 `pnpm test:e2e` is the default cross-system smoke suite for host RPC, IPC,
@@ -252,6 +256,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 
 | Acceptance | Scenarios |
 |---|---|
+| C / D / F — Shared secondary project roots | [E2E-PROJECT-shared-secondary-roots](e2e/tools-and-workspace.md#e2e-project-shared-secondary-roots) |
 | C / Quality — Malformed Markdown in delegated replies and checkpoints | [E2E-1177](e2e/conversation.md#e2e-1177-malformed-markdown-stays-local) |
 | E / Quality — Computer use input budget, cursor feedback and bounded Windows holds | [E2E-COMPUTER-USE-desktop-grant-is-automatic-and-stoppable](e2e/tools-and-workspace.md#e2e-computer-use-desktop-grant-is-automatic-and-stoppable) |
 | Security / Quality — GitHub mention changes and automatic PR review | [E2E-1176](e2e/release-and-platform.md#e2e-1176-github-mention-changes-and-automatic-pr-review) |
@@ -285,6 +290,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | E / F / Quality — MCP server timeout override | E2E-261 |
 | B / C — Model switching during a running turn | E2E-MODEL-active-request-switch |
 | B / C / Quality — Task thinking override | E2E-SUBAGENT-task-thinking-override |
+| B / C / Quality — Gemini 3+ unsigned tool-call thought signature fallback | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
 | A — App startup | E2E-001, E2E-002, E2E-003, E2E-004, E2E-067, E2E-076, E2E-079, E2E-092, E2E-097, E2E-143, E2E-150, E2E-168, E2E-204 |
 | A / C / F / Quality — Tray session navigation | E2E-TRAY-bounded-session-navigation |
 | B — Model config | E2E-005, E2E-PROVIDER-custom-endpoint-no-api-key, E2E-PROVIDER-unsigned-thinking-replay, E2E-006, E2E-007, E2E-038, E2E-050, E2E-052, E2E-055, E2E-066, E2E-080, E2E-082, E2E-102c, E2E-102d, E2E-102e, E2E-151, E2E-154, E2E-163, E2E-166, E2E-172, E2E-174, E2E-197, E2E-005G, E2E-005J, E2E-199, E2E-201, E2E-202, E2E-203, E2E-205, E2E-206, E2E-209, E2E-PLUGIN-provider-catalog-add-service |
@@ -372,6 +378,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | M6+ (Model switching during a running turn) | E2E-MODEL-active-request-switch |
 | M6+ | E2E-011f, E2E-121, E2E-122, E2E-148, E2E-150, E2E-151, E2E-154, E2E-155, E2E-158, E2E-159, E2E-160, E2E-161, E2E-162, E2E-163, E2E-166, E2E-168, E2E-173, E2E-174, E2E-176, E2E-179, E2E-196a, E2E-196b, E2E-196c, E2E-198, E2E-199, E2E-200, E2E-202, E2E-203, E2E-205, E2E-209, E2E-SETTINGS-inline-capability-imports, E2E-210, E2E-UPDATE-preference-and-once-only-reminder, E2E-212, E2E-213, E2E-214, E2E-215, E2E-216, E2E-217, E2E-218, E2E-259, E2E-219, E2E-257, E2E-SUBAGENT-settlement-updates-before-parent-poll, E2E-PLUGIN-fs-root-follows-the-calling-session, E2E-SUBAGENT-resume-a-settled-delegation, E2E-QUEUE-send-now-wakes-subagents |
 | M6+ (Task thinking override) | E2E-SUBAGENT-task-thinking-override |
+| M6+ (Gemini 3+ thought signature fallback) | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
 | M6+ (Session Orchestrator) | E2E-PLUGIN-session-orchestrator-real-workers |
 | M6+ (Selected model order) | E2E-MODEL-selected-order-persists |
 | M6+ (MCP server timeout override) | E2E-261 |

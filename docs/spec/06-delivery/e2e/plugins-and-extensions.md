@@ -1487,17 +1487,24 @@ window; opening a normal panel afterward must still work.
      own folder.
   5. Click a chat reference that resolves in the project's second folder, then
      one that resolves in its primary folder.
-  6. With the second folder selected, search the tree for the primary folder's
+  6. Promote the second folder to primary. Reopen a conversation still on the
+     original folder. In File Manager, use the folder picker to browse the
+     original folder and then the new primary again.
+  7. With the second folder selected, search the tree for the original folder's
      own file name, and try to open a `.env` and a symlink or junction inside
-     the second folder that points outside it. 7) With the second folder
-     selected, right-click the text file only that folder holds and use **Open
-     with default app**, then **Show in folder**; switch to the primary folder
-     and do the same for a file only *it* holds. 8) Back in the second folder,
-     use the same two actions on a file whose name both folders contain.
+     the second folder that points outside it.
+  8. With the second folder selected, right-click the text file only that
+     folder holds and use **Open with default app**, then **Show in folder**;
+     switch to the original folder and do the same for a file only it holds.
+  9. Back in the second folder, use both actions on a file whose name both
+     folders contain.
 - **Expected**:
   - The control lists the project's folders in group order, primary first, and
     names the one being browsed; the tree, search, and editing all work inside
     that one folder, and a single-folder project offers just its one folder.
+  - Both folders remain browsable after promotion, even when the conversation
+    still uses the original path. Stale requests and unregistered folder
+    selections cannot change the browse root.
   - Switching folders changes only what this view browses: the app's visible
     workspace, the agent's tool roots, the session's primary path, project
     instructions, and project memory are all unchanged (ADR 0263).
@@ -1519,7 +1526,8 @@ window; opening a normal panel afterward must still work.
 - **Status**: The host-side resolution and addressing are unit-covered
   (`apps/desktop/test/chat-ref-resolve.test.mjs`,
   `apps/desktop/test/transcript-file-chips.test.mjs`); the plugin-side journey
-  is Draft (run only in a capable environment when this surface changes)
+  is manual except for the primary-promotion picker round trip covered by
+  `pnpm test:e2e:file-manager-directory` (#3091).
 
 ## E2E-PLUGIN-bundled-plugin-keeps-a-marketplace-update
 
@@ -3971,6 +3979,24 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   failure and cancellation covered by `packages/agent-runtime/src/context-strategy.test.ts`;
   restart, rollback, read-only checkpoints and upgrade covered by
   `crates/host-core/src/rpc/context_strategy.rs`.
+
+## E2E-HOOKS-provider-payload-budget
+
+- **Preconditions:** An isolated profile, a deterministic local Responses
+  provider that replays large encrypted reasoning, and a trusted extension with
+  `before_provider_request` handlers.
+- **Steps:** Over a long session, return the payload unchanged; remove content;
+  add the same block every turn while the provider reports real usage; replace
+  the encrypted reasoning with an equal amount of text, in one handler and
+  split across two; add more text than the context limit allows. Separately,
+  send a long prompt without spaces and change one character of it.
+- **Expected:** Unchanged, smaller and slightly edited payloads and repeated
+  small additions are dispatched, and automatic compaction still runs near the
+  limit. Text that crosses the limit fails with `context-validation` before
+  dispatch, even when the serialized payload became smaller.
+- **Specs:** 07-plugins/16 §6 (issue #3073).
+- **Status:** Real Runtime/local-HTTP integration automated in
+  `packages/agent-runtime/src/context-strategy.test.ts`.
 
 ## E2E-HOOKS-cancel-and-dispose
 
