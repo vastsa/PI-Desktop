@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v44)
+# 04. Data Storage (Schema v45)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
@@ -2069,6 +2069,12 @@ limit, may exceed the targets. No cache eviction changes durable history.
   ModeRun state; otherwise it only rechecks the schema idempotently. Transcripts,
   messages, artifacts and ordinary queued messages are unchanged. Older
   binaries reject v44; restore the v43 backup to downgrade.
+- **Schema v45** records that a folder may be registered as an additional root
+  of a project that does not own it (ADR 0249). No table changes shape. After a
+  verified `pi.sqlite.v44.bak`, only the database version advances, so a build
+  that predates sharing refuses this database instead of applying its own delete
+  rules to an owner's chats together with a borrowing project. On failure retain
+  v44; older binaries reject v45.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded

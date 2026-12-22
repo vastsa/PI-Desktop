@@ -213,6 +213,10 @@ The minimum selection is:
   Rust Windows job, which is the only job that builds the Host binary. The JS
   job skips their Host assertions, so a green JS job alone is not evidence for
   them.
+- Project group editing and shared roots: test:e2e:project-edit and the
+  shared_secondary_roots_resolve_and_delete_by_primary_owner host RPC test.
+  See E2E-PROJECT-shared-secondary-roots
+  (e2e/tools-and-workspace.md#e2e-project-shared-secondary-roots).
 - Changes spanning multiple surfaces use the union of the applicable suites.
 
 `pnpm test:e2e` is the default cross-system smoke suite for host RPC, IPC,
@@ -252,6 +256,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 
 | Acceptance | Scenarios |
 |---|---|
+| C / D / F — Shared secondary project roots | [E2E-PROJECT-shared-secondary-roots](e2e/tools-and-workspace.md#e2e-project-shared-secondary-roots) |
 | C / Quality — Malformed Markdown in delegated replies and checkpoints | [E2E-1177](e2e/conversation.md#e2e-1177-malformed-markdown-stays-local) |
 | E / Quality — Computer use input budget, cursor feedback and bounded Windows holds | [E2E-COMPUTER-USE-desktop-grant-is-automatic-and-stoppable](e2e/tools-and-workspace.md#e2e-computer-use-desktop-grant-is-automatic-and-stoppable) |
 | Security / Quality — GitHub mention changes and automatic PR review | [E2E-1176](e2e/release-and-platform.md#e2e-1176-github-mention-changes-and-automatic-pr-review) |
