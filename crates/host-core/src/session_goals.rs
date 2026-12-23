@@ -170,6 +170,7 @@ pub(crate) fn start_goal_in_tx(
         tokens_used: 0,
         elapsed_ms: 0,
         next_due_at: None,
+        due_id: None,
         last_run_id: open_goal_run.map(|r| r.id),
         run_base_turns: 0,
         run_base_tokens: 0,
@@ -298,6 +299,7 @@ pub fn change_goal_status(
     }
     goal.status = status;
     goal.next_due_at = None;
+    goal.due_id = None;
     goal.revision = next_revision(goal.revision)?;
     goal.updated_at = now_ms();
     repository::update(&tx, &goal, expected_revision)?;
@@ -417,6 +419,7 @@ pub(crate) fn replace_goal_for_run(conn: &Connection, run: &ModeRun) -> Result<(
         tokens_used: 0,
         elapsed_ms: 0,
         next_due_at: None,
+        due_id: None,
         last_run_id: Some(run.id.clone()),
         run_base_turns: 0,
         run_base_tokens: 0,
@@ -459,6 +462,7 @@ pub(crate) fn pause_goal_run(conn: &Connection, run: &ModeRun) -> Result<()> {
         let expected = goal.revision;
         goal.status = GoalStatus::Paused;
         goal.next_due_at = None;
+        goal.due_id = None;
         goal.revision = next_revision(expected)?;
         goal.updated_at = now_ms();
         repository::update(conn, &goal, expected)?;
@@ -522,6 +526,7 @@ pub(crate) fn sync_goal_run_settlement(
         let expected = goal.revision;
         goal.status = status;
         goal.next_due_at = None;
+        goal.due_id = None;
         goal.revision = next_revision(expected)?;
         goal.updated_at = now_ms();
         repository::update(conn, &goal, expected)?;
@@ -587,6 +592,7 @@ impl DueSnapshot {
             goal.status == GoalStatus::Active
                 && goal.revision == self.revision
                 && goal.next_due_at == Some(self.next_due_at)
+                && goal.due_id.as_deref() == Some(self.due_id.as_str())
                 && goal.last_run_id == self.last_run_id
         }))
     }

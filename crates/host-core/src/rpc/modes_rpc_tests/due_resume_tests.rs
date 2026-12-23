@@ -31,7 +31,7 @@ async fn due_checkpoint(h: &Harness) -> Value {
     let goal = &due["goals"][0];
     assert_eq!(goal["lastRunId"], *run);
     json!({ "sessionId": h.session_id, "expectedDue": {
-        "revision": goal["revision"], "nextDueAt": goal["nextDueAt"], "lastRunId": goal["lastRunId"]
+        "revision": goal["revision"], "nextDueAt": goal["nextDueAt"], "lastRunId": goal["lastRunId"], "dueId": goal["dueId"]
     }})
 }
 
@@ -62,9 +62,9 @@ async fn due_resume_guards_retries_and_late_writes() {
     let mut h = Harness::new("agent");
     let request = due_checkpoint(&h).await;
     h.mode_events();
-    for field in ["revision", "lastRunId", "nextDueAt"] {
+    for field in ["revision", "lastRunId", "nextDueAt", "dueId"] {
         let mut stale = request.clone();
-        stale["expectedDue"][field] = if field == "lastRunId" {
+        stale["expectedDue"][field] = if field == "lastRunId" || field == "dueId" {
             json!("other")
         } else {
             json!(0)
@@ -147,4 +147,100 @@ async fn due_resume_pause_before_claim_blocks_the_turn_and_retry() {
     assert_eq!(error_code(&error), "GOAL_REVISION_CONFLICT");
     let goal = h.call("goals.get", session).await.unwrap();
     assert!(goal["goal"]["nextDueAt"].is_null());
+}
+
+#[tokio::test]
+async fn accepted_due_cleanup_survives_metadata_edit_and_restart() {
+    let mut h = Harness::new("agent");
+    let request = due_checkpoint(&h).await;
+    assert_eq!(
+        h.call("goals.resumeDue", request.clone()).await.unwrap()["continue"],
+        true
+    );
+    let current = h
+        .call("modes.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    let claim = h
+        .call(
+            "modes.claimTurn",
+            json!({
+                "sessionId": h.session_id, "runId": current["run"]["id"], "turnId": "t2",
+                "expectedRevision": current["run"]["revision"], "origin": "host"
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(claim["claimed"], true);
+    let edited = h
+        .call(
+            "goals.update",
+            json!({
+                "sessionId": h.session_id, "expectedRevision": request["expectedDue"]["revision"],
+                "objective": "Edited objective", "maxTurns": 50,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited["goal"]["dueId"], request["expectedDue"]["dueId"]);
+    assert_eq!(edited["goal"]["nextDueAt"], 1);
+    let mut clear = request.clone();
+    clear["nextDueAt"] = Value::Null;
+    assert_eq!(
+        error_code(&h.call("goals.setNextDue", clear.clone()).await.unwrap_err()),
+        "GOAL_REVISION_CONFLICT"
+    );
+    clear["expectedDue"]["revision"] = edited["goal"]["revision"].clone();
+    let cleared = h.call("goals.setNextDue", clear).await.unwrap();
+    assert!(cleared["goal"]["nextDueAt"].is_null());
+    assert!(cleared["goal"]["dueId"].is_null());
+    // Restart from the actual persisted database while the accepted turn was
+    // in progress. Startup must park it, not resurrect the deadline.
+    drop(h.state);
+    let mut restarted = AppState::open(&h.data_dir).unwrap();
+    restarted.handshook = true;
+    h.state = Arc::new(Mutex::new(restarted));
+    let goals = h.call("goals.due", json!({})).await.unwrap();
+    assert_eq!(goals["goals"], json!([]));
+    let goal = h
+        .call("goals.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    assert_eq!(goal["goal"]["status"], "paused");
+    assert_eq!(goal["goal"]["objective"], "Edited objective");
+    assert_eq!(goal["goal"]["maxTurns"], 50);
+}
+
+#[tokio::test]
+async fn replacing_the_same_deadline_and_run_invalidates_old_identity() {
+    let h = Harness::new("agent");
+    let request = due_checkpoint(&h).await;
+    let replacement = h
+        .call(
+            "goals.setNextDue",
+            json!({
+                "sessionId": h.session_id, "nextDueAt": 1,
+            }),
+        )
+        .await
+        .unwrap();
+    let goal = &replacement["goal"];
+    assert_eq!(goal["revision"], request["expectedDue"]["revision"]);
+    assert_eq!(goal["lastRunId"], request["expectedDue"]["lastRunId"]);
+    assert_ne!(goal["dueId"], request["expectedDue"]["dueId"]);
+    assert_eq!(
+        h.call("goals.resumeDue", request.clone()).await.unwrap()["continue"],
+        false
+    );
+    let mut clear = request;
+    clear["nextDueAt"] = Value::Null;
+    assert_eq!(
+        error_code(&h.call("goals.setNextDue", clear).await.unwrap_err()),
+        "GOAL_REVISION_CONFLICT"
+    );
+    let goal = h
+        .call("goals.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    assert_eq!(goal["goal"]["nextDueAt"], 1);
 }

@@ -191,6 +191,7 @@ jobs:
           pnpm --filter @pi-desktop/agent-runtime bundle
           node scripts/e2e-mode-definitions.mjs
           node scripts/e2e-goal-run-repairs.mjs
+          node scripts/e2e-goal-resume-cleanup.mjs
           node scripts/e2e-goal-completion.mjs
 
       - name: Run Send now queue/process E2E

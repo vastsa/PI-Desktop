@@ -245,7 +245,8 @@ normalizes legacy `quotaExceeded` and `captureLimit` unavailable values to
 `tooLarge`; stored objects and original output files are unchanged. Schema v44
 brings stable v43 databases into Epoch 2 with a guarded backup and the same
 orthogonal base-mode, expert and task-slot columns as the v40-to-v41 path.
-Schema v45 records that shared project roots may exist (ADR 0249). A fresh database
+Schema v45 records that shared project roots may exist (ADR 0249). Schema v46
+adds independent identity for scheduled Goal checkpoints. A fresh database
 creates neither A2A tables nor unowned plugin-session rows. The schema version is an
 internal persistence invariant, not an additional JSON-RPC field; the
 checkpoint architecture remains host-owned.
@@ -1990,7 +1991,7 @@ Implemented in `crates/host-core/src/rpc/experts_rpc.rs`. See
 
 ## Scheduled Goal resumption
 
-Desktop passes `{ sessionId, expectedDue: { revision, nextDueAt, lastRunId } }`
+Desktop passes `{ sessionId, expectedDue: { revision, nextDueAt, lastRunId, dueId } }`
 from `goals.due` to `goals.resumeDue`. Host Core checks the current goal and
 resumes its carrying run under one state lock. A paused, closed, missing,
 changed or no-longer-due goal returns `{ continue: false }` without a write
@@ -2001,4 +2002,8 @@ when the run is already running and has no active turn. Agent Host still checks 
 Desktop includes the same `expectedDue` in scheduler calls to
 `goals.setNextDue` and `goals.setStatus`. A changed or inactive goal rejects
 the write with `GOAL_REVISION_CONFLICT`. Calls without this optional guard
-keep their existing semantics. See the [scheduled Goal resumption decision](../../adr/scheduled-goal-resume.md).
+keep their existing semantics. The Host generates a new opaque `dueId` on
+every schedule write, even if its timestamp and carrying run match. For
+accepted dispatch cleanup only, Desktop may read `goals.get` after a revision
+conflict and retry with the current revision if the Goal is still active and its
+deadline, carrying run, and checkpoint ID are unchanged. See the [scheduled Goal resumption decision](../../adr/scheduled-goal-resume.md).

@@ -820,6 +820,13 @@ Make `goals.setNextDue` fail with `INTERNAL` when clearing `nextDueAt`.
 Repeat with `HOST_UNAVAILABLE`. Verify that Desktop reports each failure
 without pausing the goal or scheduling a retry. While the turn is active,
 poll the still-due goal again and verify that no second turn starts.
+Edit the objective and budget after continuation acceptance but before cleanup;
+verify the original checkpoint clears, the edit survives, and a fresh Host
+and scheduler after restart cannot dispatch that checkpoint again. Repeat
+with a pause and with a replacement at the same timestamp on the same run:
+cleanup must never overwrite the newer decision. The offline Host/scheduler
+fixture is `node scripts/e2e-goal-resume-cleanup.mjs` (with the isolated
+`PI_SCRATCH_DIR` and built Host).
 
 ### Goal run controls with a live model (opt-in, paid)
 

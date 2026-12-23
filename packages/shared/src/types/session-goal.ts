@@ -34,6 +34,8 @@ export type SessionGoal = {
   elapsedMs: number;
   /** Epoch ms after which the Host may resume the goal; null means never. */
   nextDueAt: number | null;
+  /** Opaque checkpoint identity; independent of metadata edits. */
+  dueId?: string | null;
   /** The staged-mode run that last carried this goal. */
   lastRunId: string | null;
   /** What the most recent checkpoint reported; null when none was written. */
@@ -124,6 +126,7 @@ export type GoalSetNextDueRequest = {
 export type GoalDueSnapshot = {
   revision: number;
   nextDueAt: number;
+  dueId: string;
   lastRunId: string | null;
 };
 

@@ -8,7 +8,7 @@
  * succeeded. If cleanup fails, later ticks retry that cleanup without
  * dispatching the accepted checkpoint again.
  */
-import type { GoalDueResult, GoalResumeDueRequest, GoalResumeDueResult } from "@pi-desktop/shared";
+import type { GoalDueResult, GoalResult, GoalResumeDueRequest, GoalResumeDueResult } from "@pi-desktop/shared";
 
 /** Model-facing content of a Host-started resumption; the stage brief carries the rest. */
 export const GOAL_RESUME_CONTENT =
@@ -49,6 +49,10 @@ export function createGoalResumptions(options: {
   type Checkpoint = GoalResumeDueRequest["expectedDue"];
   const pendingCleanup = new WeakMap<Host, Map<string, Checkpoint>>();
 
+  function sameCheckpoint(a: Checkpoint, b: Checkpoint): boolean {
+    return a.dueId === b.dueId && a.nextDueAt === b.nextDueAt && a.lastRunId === b.lastRunId;
+  }
+
   async function clearAccepted(
     host: Host, request: GoalResumeDueRequest, pending: Map<string, Checkpoint>, reportFailure: boolean,
   ): Promise<void> {
@@ -57,8 +61,31 @@ export function createGoalResumptions(options: {
       await host.call("goals.setNextDue", { ...request, nextDueAt: null });
       pending.delete(request.sessionId);
     } catch (error) {
-      if (errorCode(error) === "GOAL_REVISION_CONFLICT") pending.delete(request.sessionId);
-      else if (reportFailure) options.report(error);
+      if (errorCode(error) !== "GOAL_REVISION_CONFLICT") {
+        if (reportFailure) options.report(error);
+        return;
+      }
+      // Only accepted cleanup may refresh the revision, and only for the
+      // identical checkpoint. A new checkpoint can have the same time/run.
+      try {
+        const { goal } = await host.call<GoalResult>("goals.get", { sessionId: request.sessionId });
+        if (options.isQuitting() || options.getHost() !== host) return;
+        if (!goal || goal.status !== "active" || !goal.dueId || goal.nextDueAt === null ||
+            !sameCheckpoint(request.expectedDue, { ...goal, dueId: goal.dueId, nextDueAt: goal.nextDueAt })) {
+          pending.delete(request.sessionId);
+          return;
+        }
+        await host.call("goals.setNextDue", {
+          sessionId: request.sessionId,
+          expectedDue: { ...request.expectedDue, revision: goal.revision },
+          nextDueAt: null,
+        });
+        pending.delete(request.sessionId);
+      } catch (refreshError) {
+        // Another edit may win the retry. The next poll can still clear
+        // this accepted checkpoint without dispatching it again.
+        if (errorCode(refreshError) !== "GOAL_REVISION_CONFLICT" && reportFailure) options.report(refreshError);
+      }
     }
   }
 
@@ -83,13 +110,13 @@ export function createGoalResumptions(options: {
       }
       for (const goal of goals ?? []) {
         if (options.isQuitting() || options.getHost() !== host) return;
-        const { sessionId, revision, nextDueAt, lastRunId } = goal;
-        if (nextDueAt === null || inFlight.has(sessionId)) continue;
-        const request = { sessionId, expectedDue: { revision, nextDueAt, lastRunId } };
+        const { sessionId, revision, nextDueAt, lastRunId, dueId } = goal;
+        if (nextDueAt === null || !dueId || inFlight.has(sessionId)) continue;
+        const request = { sessionId, expectedDue: { revision, nextDueAt, lastRunId, dueId } };
         inFlight.add(sessionId);
         try {
           const accepted = pending.get(sessionId);
-          if (accepted?.revision === revision && accepted.nextDueAt === nextDueAt && accepted.lastRunId === lastRunId) {
+          if (accepted && sameCheckpoint(accepted, request.expectedDue)) {
             await clearAccepted(host, request, pending, false);
             continue;
           }

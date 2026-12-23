@@ -69,6 +69,8 @@ pub struct SessionGoal {
     pub elapsed_ms: i64,
     /// Epoch ms after which the Host may resume the goal; `None` means never.
     pub next_due_at: Option<i64>,
+    /// Identity of the scheduled checkpoint, independent of goal edits.
+    pub due_id: Option<String>,
     /// The staged-mode run that last carried this goal.
     pub last_run_id: Option<String>,
     /// Usage counts of `last_run_id` at the last checkpoint. A new run starts
@@ -100,6 +102,7 @@ impl SessionGoal {
             "tokensUsed": self.tokens_used,
             "elapsedMs": self.elapsed_ms,
             "nextDueAt": self.next_due_at,
+            "dueId": self.due_id,
             "lastRunId": self.last_run_id,
             "lastNote": self.last_note,
             "createdAt": ms_to_ts(self.created_at),
@@ -161,6 +164,7 @@ pub struct UpdateParams {
 pub struct DueSnapshot {
     pub revision: i64,
     pub next_due_at: i64,
+    pub due_id: String,
     pub last_run_id: Option<String>,
 }
 

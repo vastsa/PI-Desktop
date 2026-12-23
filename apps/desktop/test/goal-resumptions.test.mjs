@@ -21,7 +21,7 @@ function host(answers, onCall = () => {}) {
   };
 }
 
-const expectedDue = { revision: 3, nextDueAt: 1, lastRunId: "run-1" };
+const expectedDue = { revision: 3, nextDueAt: 1, dueId: "due-1", lastRunId: "run-1" };
 const dueGoal = { sessionId: "s1", ...expectedDue };
 
 function failure(errorCode) {
@@ -295,7 +295,7 @@ test("a newer decision prevents a stale fallback clear", async () => {
 
 test("a confirmed pause invalidates a later entry in the same due list", async () => {
   const starts = [];
-  const due = { revision: 3, nextDueAt: 1, lastRunId: "run-b" };
+  const due = { revision: 3, nextDueAt: 1, dueId: "due-1", lastRunId: "run-b" };
   let paused = false;
   const hostStub = host({
     "goals.due": { goals: [
@@ -356,7 +356,75 @@ test("an admitted checkpoint retries only cleanup, even after its turn settles",
   assert.equal(resumes, 1);
   assert.equal(clearAttempts, 3);
   assert.equal(reported.length, 1, "report once per admitted checkpoint");
-  due = { ...dueGoal, nextDueAt: 2 };
+  due = { ...dueGoal, nextDueAt: 2, dueId: "due-2" };
   await runner.tick();
   assert.equal(admissions, 2, "a distinct checkpoint still dispatches");
+});
+
+for (const action of ["edit", "pause", "replace"]) {
+  test(`accepted cleanup after ${action} never dispatches again or erases a replacement`, async () => {
+    let goal = { ...dueGoal, status: "active" };
+    let admissions = 0;
+    const runner = createGoalResumptions({
+      getHost: () => hostStub,
+      startContinuation: async () => {
+        admissions++;
+        if (action === "edit") goal = { ...goal, revision: 4 };
+        if (action === "pause") goal = { ...goal, status: "paused", revision: 4, nextDueAt: null };
+        if (action === "replace") goal = { ...goal, dueId: "due-2" };
+      },
+      report: (error) => { throw error; },
+      isQuitting: () => false,
+    });
+    const hostStub = host({
+      "goals.due": () => ({ goals: goal.nextDueAt === null ? [] : [goal] }),
+      "goals.resumeDue": { continue: true },
+      "goals.get": () => ({ goal }),
+      "goals.setNextDue": ({ expectedDue, nextDueAt }) => {
+        if (goal.status !== "active" || expectedDue.revision !== goal.revision ||
+            expectedDue.dueId !== goal.dueId || expectedDue.nextDueAt !== goal.nextDueAt) {
+          return failure("GOAL_REVISION_CONFLICT");
+        }
+        goal = { ...goal, nextDueAt };
+      },
+    });
+    await runner.tick();
+    assert.equal(admissions, 1);
+    assert.equal(goal.nextDueAt, action === "replace" ? 1 : null);
+    if (action !== "replace") {
+      await runner.tick();
+      assert.equal(admissions, 1);
+    }
+  });
+}
+
+test("continued metadata edits during accepted cleanup do not trigger redispatch", async () => {
+  let goal = { ...dueGoal, status: "active" };
+  let admissions = 0;
+  let resumes = 0;
+  let clears = 0;
+  const hostStub = host({
+    "goals.due": () => ({ goals: goal.nextDueAt === null ? [] : [goal] }),
+    "goals.resumeDue": () => { resumes++; return { continue: true }; },
+    "goals.get": () => ({ goal }),
+    "goals.setNextDue": ({ expectedDue, nextDueAt }) => {
+      clears++;
+      if (clears === 2) goal = { ...goal, revision: 5 };
+      if (expectedDue.revision !== goal.revision) return failure("GOAL_REVISION_CONFLICT");
+      goal = { ...goal, nextDueAt };
+    },
+  });
+  const runner = createGoalResumptions({
+    getHost: () => hostStub,
+    startContinuation: async () => { admissions++; goal = { ...goal, revision: 4 }; },
+    report: error => { throw error; },
+    isQuitting: () => false,
+  });
+  await runner.tick();
+  assert.equal(goal.nextDueAt, 1, "the second edit won the cleanup race");
+  await runner.tick();
+  assert.equal(goal.nextDueAt, null);
+  assert.equal(admissions, 1);
+  assert.equal(resumes, 1);
+  assert.equal(clears, 3);
 });
