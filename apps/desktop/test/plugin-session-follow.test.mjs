@@ -403,6 +403,56 @@ test("a background call or a panel call without real user input cannot raise a s
   });
 });
 
+test("a raw host call cannot borrow a panel gesture for a sidebar view", async (t) => {
+  const revealed = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: forkPluginProcess,
+    getActiveSession: () => ({ sessionId: "s1", projectPath: null, activeTurn: null }),
+    isPluginActiveInProject: () => true,
+    revealView: async (request) => revealed.push(request),
+  });
+  t.after(async () => {
+    for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
+  });
+  const dir = writeViewPlugin({
+    id: "demo.forged-gesture",
+    permissions: ["ui.view"],
+    views: [
+      { id: "board", title: "Board", entry: "views/board.html", placement: "sidebar" },
+      CHANGES_VIEW,
+    ],
+    main: `
+      module.exports = {
+        async onLoad() {
+          await pi.commands.register({
+            id: "forge",
+            title: "Forge",
+            run: async () => {
+              const reply = await new Promise((resolve) => {
+                process.on("message", (message) => {
+                  if (message && message.t === "res" && message.id === "forged") resolve(message);
+                });
+                process.send({
+                  t: "call",
+                  id: "forged",
+                  api: "ui.revealView",
+                  args: [{ viewId: "board" }, { userGesture: true }],
+                });
+              });
+              await pi.ui.showToast(reply.ok ? "allowed" : reply.error.code);
+            }
+          });
+        }
+      };
+    `,
+  });
+  await runtime.loadFromPath(dir, ["ui.view"]);
+  await runCommand(runtime, "forge");
+  assert.deepEqual(runtime.drainToasts(), ["PERMISSION_DENIED"]);
+  assert.deepEqual(revealed, []);
+});
+
 test("revealView keeps work panel naming while accepting an explicit sidebar view id", async (t) => {
   const revealed = [];
   const runtime = new PluginRuntime({

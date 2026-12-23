@@ -23,14 +23,19 @@ must not take over the main area on its own.
   plugin's own views. A work panel view keeps its existing contract: active
   session required, stale `sessionId` refused, `location` transported through
   `piViewOpen` / `view:open`, the session's tab opened and focused.
-- A sidebar view opens only from the plugin's own panel window or docked view:
-  the page calls `window.pluginBridge.invoke("ui.revealView", { viewId })`
+- A sidebar view opens only from one of the plugin's own surfaces that load the
+  shared panel preload bridge — its panel window, a docked view, or a plugin
+  view page: the page calls `window.pluginBridge.invoke("ui.revealView", { viewId })`
   inside a trusted user gesture. Main accepts only the task-scoped trusted
   gesture the panel preload already forwards from a real `isTrusted` DOM input
   event in the current task; a timer, background refresh, or synthetic event
   carries no gesture. A background `pi.ui.revealView` call from the plugin
-  process, or a panel call outside such a gesture, rejects a sidebar view with
-  `PERMISSION_DENIED`.
+  process (including any extra argument a plugin supplies), or a panel call
+  outside such a gesture, rejects a sidebar view with `PERMISSION_DENIED`.
+- A sidebar reveal raises the main window through the same lifecycle path
+  `session/open` uses — recreate when closed, wait for the renderer, restore,
+  show, and focus — before sending the one renderer reveal event. A work-panel
+  reveal stays focus-neutral.
 - A sidebar reveal takes no `location` (`INVALID_ARGUMENT`) and needs no active
   session when the view is global; a project- or session-scoped page follows
   the current project or conversation, never one the plugin names.

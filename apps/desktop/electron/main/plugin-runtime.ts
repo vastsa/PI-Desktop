@@ -3600,6 +3600,16 @@ export class PluginRuntime {
       case "agent.complete": {
         return this.runAgentComplete(loaded, (args[0] ?? {}) as PluginCompleteInput);
       }
+      case "ui.revealView": {
+        // Gesture provenance comes only from the panel bridge's context. A
+        // host call from the plugin process is background work; any extra
+        // argument a plugin passes is ignored instead of becoming an origin.
+        await this.revealPluginView(
+          loaded,
+          (args[0] ?? undefined) as PluginRevealViewInput | undefined,
+        );
+        return undefined;
+      }
       default: {
         if (!HOST_API_ALLOWLIST.has(api)) {
           this.services.audit?.({

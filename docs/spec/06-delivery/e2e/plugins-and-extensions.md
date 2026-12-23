@@ -4481,6 +4481,15 @@ The same plugin declares `placement: "sidebar"` views: one global, one
    shown and no plugin page stays attached.
 8. Disable the plugin while its page is open: the conversation returns, the
    entries disappear, and back / forward cannot reopen the page.
+9. In an isolated Electron window, a real click in the plugin's detached panel
+   opens its sidebar page exactly once. When the main window is minimized,
+   hidden, or closed and rebuilt, the click restores or recreates the main
+   window, waits for it, focuses it, and then delivers that one reveal.
+10. Without a trusted gesture, a sidebar reveal from the detached panel or a
+    docked view is refused; a timer deferred after a real click is refused. A
+    work-panel reveal still opens from the panel and stays focus-neutral.
+11. A real click inside a docked plugin view opens the sidebar page once; its
+    ungestured call is refused.
 
 Coverage: `scripts/e2e-plugin-view-scope.mjs` (same run as above);
 `plugin-page-routing.test.mjs` for the entry click, history restore and
@@ -4488,7 +4497,13 @@ pruning over the production interaction slice; `plugin-page-user-path.test.mjs`
 for the production page in isolated Electron (load failure and retry,
 overlay detach / reattach, vanished view); `plugin-session-follow.test.mjs`
 for `revealView` opening the plugin's own sidebar page only from a panel user
-gesture while keeping work panel semantics; `plugin-reveal-routing.test.mjs`
+gesture, keeping work panel semantics, and refusing a raw host call that
+forges the extra gesture argument; `plugin-sidebar-reveal-user-path.test.mjs`
+for isolated Electron with the production panel preload, `PluginPanelHost`,
+`PluginRuntime` and reveal delivery (detached panel and docked `WebContentsView`
+real clicks, minimized / hidden / closed main-window reveal, no-gesture and
+deferred refusal, focus-neutral work panel); `plugin-view-reveal-delivery.test.mjs`
+for main-window reveal ordering and single delivery; `plugin-reveal-routing.test.mjs`
 for the shell route and the panel bridge gesture forwarding; SDK and host-core
 validation tests for placement, scope and the sidebar transcript-selection
 rule.
