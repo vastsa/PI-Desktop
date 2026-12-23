@@ -202,9 +202,10 @@ function boundToolResultText(text: string): string {
 }
 
 /**
- * Output allowance one summary request gets: the smaller of 80% of the request
- * headroom and the model's own output budget. pi makes the same computation
- * when it caps the summary request, so the chunk planner and the guard agree.
+ * The legacy output allowance: the smaller of 80% of the request headroom and
+ * the model's own output budget. It is now only the upper bound of the
+ * bounded summary limits (compaction-summary-budget.ts, issue #3099); no
+ * summary request asks for this much any more.
  */
 export function compactionSummaryOutputBudget(input: {
   requestHeadroom: number;
@@ -217,28 +218,50 @@ export function compactionSummaryOutputBudget(input: {
 }
 
 /**
+ * Largest output ceiling one summary request can send: the visible summary
+ * cap plus the largest reasoning reserve, never above the legacy allowance
+ * (see compaction-summary-budget.ts, issue #3099). The input limit reserves
+ * exactly this much, so a bounded summary leaves more room for its prompt.
+ */
+export function compactionSummaryRequestOutputCeiling(input: {
+  hardLimit: number;
+  requestHeadroom: number;
+  modelMaxTokens?: number;
+  summaryCap: number;
+  reasoningReserve: number;
+}): number {
+  return Math.min(
+    compactionSummaryOutputBudget(input),
+    input.summaryCap + input.reasoningReserve,
+  );
+}
+
+/**
  * Tokens the summary prompt may carry inside this window. A prompt at or above
  * it cannot be sent with room for the summary itself, so the guard rejects it —
  * and the chunk planner splits the range so every chunk stays below it.
+ * `outputCeiling` is the most one summary request may ask the provider for;
+ * without it the legacy allowance is reserved.
  */
 export function compactionSummaryInputLimit(input: {
   hardLimit: number;
   requestHeadroom: number;
   modelMaxTokens?: number;
+  outputCeiling?: number;
 }): number {
   return Math.max(
     1,
     input.hardLimit +
       input.requestHeadroom -
-      compactionSummaryOutputBudget(input) -
+      (input.outputCeiling ?? compactionSummaryOutputBudget(input)) -
       COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS,
   );
 }
 
 /**
  * Room one chunk keeps for the summary its prompt carries. The first chunk
- * carries `previousSummary`; every later chunk carries a summary no larger
- * than the model's output budget. The carried text is measured with the same
+ * carries `previousSummary`; every later chunk carries a running summary no
+ * larger than `outputBudget` — the bounded summary cap. The carried text is measured with the same
  * character estimate as {@link estimateSummaryPromptTokens}. Reserving it at
  * four characters per token under-counts the guard by 12.5%, and the chunk
  * margin applies only to what remains, so the first chunk can leave the window
