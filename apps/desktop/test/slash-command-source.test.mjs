@@ -235,7 +235,7 @@ test("standalone /compact clears its submitted draft before the compaction RPC s
   );
 });
 
-for (const outcome of ["success", "edited", "failed", "switched", "send rejected"]) {
+for (const outcome of ["success", "edited", "failed", "timeout", "checkpoint rejected", "switched", "send rejected"]) {
   test(`/compact with a prompt waits for the checkpoint and handles ${outcome}`, async (t) => {
     const sessionId = "compact-source";
     const initial = useAppStore.getState();
@@ -257,6 +257,7 @@ for (const outcome of ["success", "edited", "failed", "switched", "send rejected
     const combined = outcome === "success" ? `/compact ${prompt}` : `/compact\n${prompt}`;
     let text = combined;
     const sent = [];
+    const history = [];
     const { submit } = useComposerSubmit({
       value: combined,
       draftKey: sessionId,
@@ -267,6 +268,7 @@ for (const outcome of ["success", "edited", "failed", "switched", "send rejected
       pasting: false,
       activeFileReferences: [],
       showToast: assert.fail,
+      recordHistory: (snapshot, session) => history.push({ snapshot, session }),
       sendPrompt: async (content, draft, target) => {
         sent.push({ content, draft, target });
         return outcome !== "send rejected";
@@ -295,24 +297,30 @@ for (const outcome of ["success", "edited", "failed", "switched", "send rejected
         try {
           assert.deepEqual(request, { sessionId });
           assert.deepEqual(sent, []);
+          assert.deepEqual(history, [], "history cannot record before the checkpoint");
           assert.equal(text, combined);
           if (outcome === "edited") text = "New draft";
           if (outcome === "switched") useAppStore.setState({ activeSessionId: "other" });
         } finally {
           if (outcome === "failed" && request) {
             completion.reject(Object.assign(new Error("No checkpoint"), { code: "CONTEXT_COMPACTION_FAILED" }));
+          } else if (outcome === "timeout") {
+            completion.reject(new Error("sidecar RPC timeout: agent.compact"));
           } else {
-            completion.resolve({ accepted: true });
+            completion.resolve({ accepted: outcome !== "checkpoint rejected" });
           }
           await pending;
         }
       },
     );
 
-    const sendsFollowUp = outcome !== "failed" && outcome !== "switched";
+    const sendsFollowUp = !["failed", "timeout", "checkpoint rejected", "switched"].includes(outcome);
     assert.deepEqual(sent, sendsFollowUp
       ? [{ content: prompt, draft: { text: prompt, fileReferences: [] }, target: sessionId }]
       : []);
+    assert.deepEqual(history, sendsFollowUp && outcome !== "send rejected"
+      ? [{ snapshot: { text: combined, fileReferences: [] }, session: sessionId }]
+      : [], "only an accepted follow-up records the original command once");
     assert.equal(text, outcome === "success" ? "" : (outcome === "edited" ? "New draft" : combined));
   });
 }
