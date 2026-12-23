@@ -25,7 +25,7 @@ import type { Logger } from "../logger";
 import type { PersistenceOutbox } from "../persistence-outbox";
 import { commandMentions, composerProject, expandSteeringSkills, turnSkillCatalog, type ComposerCommandService, type TurnSkillSources } from "./composer-ipc";
 import type { IpcRegistrar } from "./types";
-import { isAutomationRequest } from "../runtime/user-message-provenance";
+import { isAutomationRequest, isInternalPrompt } from "../runtime/user-message-provenance";
 import { bindScheduledRun, soleLegacyRunIdForSession, type ScheduledRunsBySession } from "../runtime/scheduled-runner";
 import type { PluginSessionUserMessagePersisted } from "@pi-desktop/plugin-sdk";
 import type { ExpertServices } from "../experts";
@@ -331,15 +331,14 @@ export function registerAgentIpc({
   handle(IPC.invoke.agentPrompt, async (req: AgentPromptRequest) => {
     // Pin the admission generation across awaits, independent of other IPC calls.
     const host = getHost(), sidecar = getSidecar();
+    const agentHostBridge = getAgentHostBridge();
     const modeOrigin = modeContinuationOrigin(req);
     const background = backgroundContinuationOrigin(req);
     const trustedMessageId = (req as AgentPromptRequest & { [TRUSTED_AGENT_HOST_MESSAGE_ID]?: unknown })[
       TRUSTED_AGENT_HOST_MESSAGE_ID
     ];
-    const agentHostMessageId =
-      typeof trustedMessageId === "string" && trustedMessageId === req.messageId
-        ? trustedMessageId
-        : undefined;
+    const agentHostMessageId = typeof trustedMessageId === "string" && trustedMessageId === req.messageId
+      ? trustedMessageId : undefined;
     const sessionMessageId = sessionMessageIdForPrompt(req);
     const startGoal = goalStartRequested(req);
     if (!sidecar) throw new Error("sidecar unavailable");
@@ -390,6 +389,7 @@ export function registerAgentIpc({
     const releaseSessionOperation = await acquireSessionOperation(req.sessionId);
     try {
     if (background?.kind === "subagent") assertReportCurrent(background, sidecar, req.sessionId);
+    agentHostBridge?.requests?.assertAdmission(req.sessionId, background);
     // The mark is added while the compaction still holds the operation and
     // cleared only when the sidecar call settles, so a prompt that acquires
     // the operation after a compaction started always sees it here — checking
@@ -403,13 +403,10 @@ export function registerAgentIpc({
     // setup. This closes the gap where a fast completion could beat the
     // effect that reports the active chat session. Missing or mismatched
     // context is deliberately fail-safe.
-    const requestedViewingSessionId =
-      typeof req.viewingSessionId === "string" ? req.viewingSessionId.trim() : "";
-    setNotificationViewingSessionId(
-      requestedViewingSessionId && requestedViewingSessionId === req.sessionId
-        ? requestedViewingSessionId
-        : null,
-    );
+    if (!background && !isInternalPrompt(req) && !isAutomationRequest(req)) {
+      const viewing = typeof req.viewingSessionId === "string" ? req.viewingSessionId.trim() : "";
+      setNotificationViewingSessionId(viewing === req.sessionId ? viewing : null);
+    }
     if (modeOrigin && !(await modeRuns.canContinue(req.sessionId))) {
       // The run was paused, stopped or claimed meanwhile: open no durable turn.
       throw Object.assign(new Error("mode run cannot continue"), { errorCode: "MODE_CONTINUATION_SKIPPED" });
@@ -533,6 +530,7 @@ export function registerAgentIpc({
       throw new Error("session.beginTurn returned no turn");
     }
     activeTurns.set(req.sessionId, durableTurnId);
+    const requestId = agentHostBridge?.requests?.bind(req.sessionId, durableTurnId, background);
     expertServices?.instances.markTurnStarted(req.sessionId, durableTurnId);
     // A scheduled runner claims its run before sending this prompt. Bind that
     // claim to the host-created turn now, so a turn ending before the prompt
@@ -744,7 +742,6 @@ export function registerAgentIpc({
     // and echoing under the same id lets the echo replace it in place.
     const userMessage = {
       id: userMessageId,
-
       role: "user" as const,
       turnId: durableTurnId,
       content: promptContent,
@@ -830,7 +827,7 @@ export function registerAgentIpc({
       if (background) {
         if (background.kind === "subagent") {
           completion = await persistTaskReport(background, req.sessionId, durableTurnId, host, sidecar,
-            () => getHost() === host && getSidecar() === sidecar && isTurnDispatchable(req.sessionId, durableTurnId), emitAgentEvent);
+            () => getHost() === host && getSidecar() === sidecar && isTurnDispatchable(req.sessionId, durableTurnId), emitAgentEvent, requestId);
         } else {
           if (getHost() !== host || getSidecar() !== sidecar || launch.sidecarParams.remoteWorkspace || !isTurnDispatchable(req.sessionId, durableTurnId)) {
             throw new Error("Background continuation admission expired");
@@ -859,6 +856,8 @@ export function registerAgentIpc({
             claimedIds.length > 0 ? claimedIds : batchIds,
             durableTurnId,
             snapshots,
+            background.sourceTurnId,
+            requestId,
           );
           await host.call("session.appendMessage", { sessionId: req.sessionId, message: completion, turnId: durableTurnId });
           emitAgentEvent({ sessionId: req.sessionId, turnId: durableTurnId, ts: Date.now(), event: { type: "message_end", message: completion } });
@@ -1027,7 +1026,10 @@ export function registerAgentIpc({
 
   handle(IPC.invoke.agentAbort, async (req: { sessionId: string; turnId?: string; scope?: "turn" | "all" }) => {
     const scope = req.scope === "all" ? "all" : "turn";
-    if (scope === "all") subagentContinuations?.cancel(req.sessionId);
+    if (scope === "all") {
+      getAgentHostBridge()?.requests?.cancel(req.sessionId);
+      subagentContinuations?.cancel(req.sessionId);
+    }
     if (!sidecar && scope !== "all") throw new Error("sidecar unavailable");
     // Prompt admission holds this same session operation until the sidecar has
     // accepted the turn. Waiting here closes the startup window where the
@@ -1070,18 +1072,11 @@ export function registerAgentIpc({
           abortError = error;
         }
       }
-      if (scope === "all" && host) {
-        await host
-          .call("backgroundTasks.stopSession", {
-            sessionId: req.sessionId,
-            suppressDelivery: true,
-          })
-          .catch((error: unknown) =>
-            logger.app("session", "warn", "backgroundTasks.stopSession failed during Stop All", {
-              sessionId: req.sessionId,
-              data: String(error),
-            }),
-          );
+      if (scope === "all") {
+        getAgentHostBridge()?.requests?.cancel(req.sessionId);
+        if (!host) throw new Error("Background task host unavailable");
+        const stopped = await host.call<{ ok?: boolean }>("backgroundTasks.stopSession", { sessionId: req.sessionId, suppressDelivery: true });
+        if (stopped?.ok === false) throw new Error("Background task stop rejected");
       }
       if (abortError) throw abortError;
     } finally {
@@ -1102,7 +1097,8 @@ export function registerAgentIpc({
         );
       }
     }
-    return result;
+    return scope === "turn" && getAgentHostBridge()?.requests?.waiting(req.sessionId)
+      ? { ...(typeof result === "object" ? result : {}), requestPending: true } : result;
     } finally {
       releaseSessionOperation?.();
     }

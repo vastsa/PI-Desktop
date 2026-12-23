@@ -17,6 +17,7 @@ import {
 } from "./session-transcript-updates";
 import { isDelegationStartTool } from "./tool-display";
 import { messageContentFacts } from "./transcript-summary";
+import { continuationSource } from "./continuation-source";
 
 export type TranscriptProjection = {
   entries: TranscriptEntry[];
@@ -87,6 +88,7 @@ function canReplace(previous: UiMessage, next: UiMessage): boolean {
   if (isDelegationStartTool(previous.toolName) && (
     previous.toolArgs !== next.toolArgs || previous.toolResult !== next.toolResult
   )) return false;
+  if (previous.toolResult !== next.toolResult && (continuationSource(previous) || continuationSource(next))) return false;
   // Tool rows always occupy one activity slot, including their first output.
   // Parent user/system rows likewise do not split when their text changes.
   if (previous.role === "tool" || (!previous.parentToolCallId &&

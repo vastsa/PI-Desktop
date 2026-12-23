@@ -33,11 +33,77 @@ after(() => rm(temp, { recursive: true, force: true }));
 
 const require = createRequire(import.meta.url);
 function harness(runningSessionIds = ["running"]) {
-  delete require.cache[entry];
+  delete require.cache[require.resolve(entry)];
   const { useAppStore, api, sidebarSessionStatus, PROTOCOL_VERSION } = require(entry);
   const snapshot = seedRunningSessionApi(api, PROTOCOL_VERSION, runningSessionIds);
   return { useAppStore, api, snapshot, sidebarSessionStatus };
 }
+
+test("turn_end keeps the foreground active and only the final agent_end completes the request", async () => {
+  const { useAppStore } = harness();
+  await useAppStore.getState().bootstrap();
+  const sessionId = "running";
+  await useAppStore.getState().selectSession(sessionId);
+  const emit = (type, turnId, requestPending) => useAppStore.getState().handleAgentEvent({
+    sessionId, turnId, requestPending, ts: 1, event: { type, messageIds: [] },
+  });
+  emit("agent_start", "root");
+  emit("turn_end", "root");
+  assert.equal(useAppStore.getState().isRunning, true);
+  emit("agent_end", "root", true);
+  assert.equal(useAppStore.getState().isRunning, true);
+  assert.equal(useAppStore.getState().latestTurnResults[sessionId], undefined);
+  emit("agent_start", "resume");
+  emit("agent_end", "resume", false);
+  assert.equal(useAppStore.getState().isRunning, false);
+  assert.equal(useAppStore.getState().runningSessions[sessionId], false);
+  assert.equal(useAppStore.getState().latestTurnResults[sessionId]?.turnId, "resume");
+});
+
+test("compaction never transfers live ownership to the latest unrelated question", async () => {
+  const { useAppStore } = harness();
+  await useAppStore.getState().bootstrap();
+  const emit = event => useAppStore.getState().handleAgentEvent({ sessionId: "running", ts: 1, event });
+  useAppStore.setState({ requestTurnIds: { running: ["first", "resume"] } });
+  emit({ type: "compaction_start" });
+  assert.deepEqual(useAppStore.getState().requestTurnIds.running, ["first", "resume"]);
+  emit({ type: "compaction_end", reason: "manual" });
+  assert.equal(useAppStore.getState().runningSessions.running, true);
+});
+
+test("a pending terminal releases the parent permission but retains a live delegate's card", async () => {
+  const { useAppStore } = harness();
+  await useAppStore.getState().bootstrap();
+  const sessionId = "running";
+  const child = { sessionId, requestId: "child", parentToolCallId: "delegate", toolCallId: "gate" };
+  useAppStore.setState({ pendingPermissions: { running: [{ sessionId, requestId: "parent" }, child] } });
+  useAppStore.getState().handleAgentEvent({ sessionId, turnId: "parent", requestPending: true, ts: 1, event: { type: "agent_end" } });
+  assert.deepEqual(useAppStore.getState().pendingPermissions.running, [child]);
+  useAppStore.getState().handleAgentEvent({ sessionId, turnId: "parent", ts: 2, event: { type: "request_idle" } });
+  assert.equal(useAppStore.getState().pendingPermissions.running, undefined);
+});
+
+test("waiting survives background selection, turn stop and release without a success result", async () => {
+  const { useAppStore, sidebarSessionStatus, api } = harness();
+  await useAppStore.getState().bootstrap();
+  const emit = (event, requestPending) => useAppStore.getState().handleAgentEvent({
+    sessionId: "running", turnId: "source", ts: 1, event, requestPending,
+  });
+  await useAppStore.getState().selectSession("idle");
+  emit({ type: "agent_end", messageIds: [] }, true);
+  const waiting = useAppStore.getState();
+  assert.equal(waiting.isRunning, false);
+  assert.equal(waiting.latestTurnResults.running, undefined);
+  assert.equal(sidebarSessionStatus({ running: waiting.runningSessions.running, selected: false, outcome: "completed" }), "running");
+  await waiting.selectSession("running");
+  assert.equal(useAppStore.getState().isRunning, true);
+  api.abort = async () => ({ requestPending: true });
+  await useAppStore.getState().abort("turn");
+  assert.equal(useAppStore.getState().runningSessions.running, true);
+  emit({ type: "request_idle" });
+  assert.equal(useAppStore.getState().isRunning, false);
+  assert.equal(useAppStore.getState().latestTurnResults.running, undefined);
+});
 
 // #1912: a new renderer missed agent_start while the host kept the turn alive.
 test("reopening restores running badges and the selected session before another agent event", async () => {

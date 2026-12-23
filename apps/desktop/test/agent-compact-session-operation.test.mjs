@@ -92,7 +92,7 @@ function buildHarness({ hostCall, sidecarCall, subagentContinuations }) {
     },
     "../session-references": { resolveSessionReferences: async () => [] },
     "../agent-mentions": { resolvePromptAgentMentions: async () => [] },
-    "../runtime/user-message-provenance": { isAutomationRequest: () => false },
+    "../runtime/user-message-provenance": { isAutomationRequest: () => false, isInternalPrompt: () => false },
     "../runtime/scheduled-runner": { bindScheduledRun: () => undefined, soleLegacyRunIdForSession: () => undefined },
     "@pi-desktop/host-runtime": hostRuntime,
   });
@@ -140,6 +140,11 @@ function buildHarness({ hostCall, sidecarCall, subagentContinuations }) {
 const compact = (h, req) => h.handlers.get(IPC.invoke.agentCompact)(req);
 const prompt = (h, req) => h.handlers.get(IPC.invoke.agentPrompt)(req);
 const abort = (h, req) => h.handlers.get(IPC.invoke.agentAbort)(req);
+
+test("Stop All reports host cancellation failure rather than acknowledging success", async () => {
+  const harness = buildHarness({ hostCall: async () => { throw new Error("stop failed"); }, sidecarCall: async () => ({ ok: true }) });
+  await assert.rejects(abort(harness, { sessionId: "s1", scope: "all" }), /stop failed/);
+});
 
 test("Stop All revokes reports claimed while the session is stopping, unlike a turn-only abort", async () => {
   const pending = new Set(["before-stop"]);

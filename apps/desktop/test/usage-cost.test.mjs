@@ -42,6 +42,25 @@ const providers = [
   { id: "claude-max", authKind: "oauth", vendorKey: "anthropic" },
   { id: "kimi", authKind: "api_key", vendorKey: "kimi-coding" },
 ];
+
+test("legacy spend mixed with a physical ledger never disappears from the request", async () => {
+  const { summarizeMessageUsage } = await import("@pi-desktop/shared");
+  const render = legacy => summarizeUsageCost(turnProviderCosts(summarizeMessageUsage([
+    { role: "assistant", usage: legacy }, { role: "assistant", usage: op("resume", "api", "reported", 1) },
+  ])), new Set());
+  assert.equal(render(op(undefined, "api", "reported", 1)).billed, 2);
+  assert.equal(render(op(undefined, "api", "unknown")).unpricedRequests, 1);
+});
+test("legacy subscription spend stays with its provider across a request with API calls", async () => {
+  const { buildTranscriptEntries } = await import("../src/lib/assistant-turns.ts");
+  const { getAssistantTurnSummary } = await import("../src/lib/transcript-summary.ts");
+  const { entries } = buildTranscriptEntries([op(undefined, "claude-max", "reported", 1), op("resume", "api", "reported", 1)]
+    .map((usage, index) => ({ id: String(index), role: "assistant", content: "text", usage })));
+  const summary = getAssistantTurnSummary(entries[0]);
+  const spend = summarizeUsageCost(turnProviderCosts(summary.usage, summary.legacyUsage), subscriptionProviderIds(providers));
+  assert.equal(spend.billed, 1);
+  assert.equal(spend.subscriptionEquivalent, 1);
+});
 const subscriptions = subscriptionProviderIds(providers);
 const view = (usageOrBuckets) =>
   usageCostView(summarizeUsageCost(

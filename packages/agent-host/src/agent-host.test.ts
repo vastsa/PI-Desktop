@@ -1032,7 +1032,7 @@ describe("AgentHost turns", () => {
     expect(runtime.stops).toEqual(["s1"]);
   });
 
-  it("keeps automatic job continuations behind active work and queued user input", async () => {
+  it("keeps automatic job continuations behind active work and rejects forced queue admission", async () => {
     const { host, runtime } = build({ permissionMode: "ask" });
     const origin = { id: "job", host: {} };
     const params = { [TRUSTED_BACKGROUND_CONTINUATION]: origin, sessionId: "s1", input: { text: "job result" }, context: { requestId: "completion-1" } };
@@ -1045,6 +1045,24 @@ describe("AgentHost turns", () => {
     await expect(host.enqueueTurn(owner, params)).rejects.toMatchObject({ code: "AGENT_BUSY" });
     expect(runtime.prompts).toHaveLength(1);
     expect(JSON.parse(JSON.stringify(params))[TRUSTED_BACKGROUND_CONTINUATION]).toBeUndefined();
+  });
+
+  it("only trusted delivery passes waiting FIFO and keeps its permission policy", async () => {
+    const { host, runtime } = build({ permissionMode: "ask" });
+    let pending = true;
+    (runtime as RuntimePort).isWaitingForResults = () => pending;
+    const prompt = { sessionId: "s1", input: { text: "follow-up" }, context: { requestId: "queued" } };
+    await host.startTurn(controller, { ...prompt, admission: "queue" });
+    const delivery = { ...prompt, input: { text: "result" }, context: { requestId: "report" },
+      [TRUSTED_BACKGROUND_CONTINUATION]: { id: "job", host: {}, sourceTurnId: "initial" } };
+    await expect(host.startTurn(owner, JSON.parse(JSON.stringify(delivery)))).rejects.toMatchObject({ code: "AGENT_BUSY" });
+    expect(runtime.prompts).toHaveLength(0);
+    const started = await host.startTurn(owner, delivery);
+    expect(runtime.prompts[0]?.effectivePermissionMode).toBe("ask");
+    host.ingest(envelope("s1", started.turn.id, { type: "agent_start" }));
+    pending = false;
+    host.ingest(envelope("s1", started.turn.id, { type: "agent_end", messageIds: [] }));
+    await vi.waitFor(() => expect(runtime.prompts.map(request => request.content)).toEqual(["result", "follow-up"]));
   });
 
   it("passes a trusted mode origin to the runtime and never queues a mode continuation", async () => {

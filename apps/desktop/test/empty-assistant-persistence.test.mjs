@@ -115,6 +115,12 @@ test("an empty aborted assistant message without an error is not persisted", () 
   assert.equal(f.enqueued.length, 0);
 });
 
+test("an interrupted empty reply retains timing even without provider usage", () => {
+  const state = fixture();
+  state.persistAssistant({ id: "timing", content: "", status: "aborted", responseDurationMs: 725 });
+  assert.equal(state.enqueued[0].message.responseDurationMs, 725);
+});
+
 test("an empty assistant message that still carries a tool row is persisted", () => {
   const f = fixture();
   f.persistAssistant({

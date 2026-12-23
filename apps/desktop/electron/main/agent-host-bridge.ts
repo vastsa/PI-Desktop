@@ -1,3 +1,5 @@
+import { createRequestLifecycle } from "./runtime/request-lifecycle";
+import { markInternalPrompt } from "./runtime/user-message-provenance";
 import {
   AgentHost,
   RacpError,
@@ -67,6 +69,8 @@ export type AgentHostBridgeOptions = {
   /** Runtime-side busy state the event stream cannot see (active turn map,
    * manual compaction). */
   isSessionBusy?: (sessionId: string) => boolean;
+  onRequestIdle?: (sessionId: string, turnId: string) => void;
+  isQuitting?: () => boolean;
   hasPendingTranscriptMessage?: (sessionId: string, messageId: string) => Promise<boolean>;
   /** Renderer fan-out for queue changes (`agent/event/queueChanged`). */
   onQueueChange?: (event: AgentQueueChangedEvent) => void;
@@ -95,6 +99,15 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * move handler logic into the module; the wire contract does not change.
  */
 export function createAgentHostBridge(options: AgentHostBridgeOptions) {
+  const requests = createRequestLifecycle({
+    busy: sessionId => !!options.isSessionBusy?.(sessionId),
+    released(sessionId, turnId) {
+      if (options.isQuitting?.()) return;
+      options.onRequestIdle?.(sessionId, turnId);
+      agentHost.kick(sessionId);
+    },
+    log: error => options.log("warn", "Request reconciliation failed", { error: String(error) }),
+  });
   const abortingSessions = new Set<string>();
   const resolvingViaModule = new Set<string>();
 
@@ -160,9 +173,9 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         const modeOrigin = request[TRUSTED_MODE_ORIGIN];
         const background = request[TRUSTED_BACKGROUND_CONTINUATION];
         if (background) backgroundContinuationRequest(promptRequest, background);
-        const result = (await options.invoke(options.channels.agentPrompt, [
-          modeOrigin ? modeContinuationRequest(promptRequest, modeOrigin) : promptRequest,
-        ])) as { accepted?: boolean; turnId: string };
+        const internal = modeOrigin ? modeContinuationRequest(promptRequest, modeOrigin) : promptRequest;
+        markInternalPrompt(internal);
+        const result = (await options.invoke(options.channels.agentPrompt, [internal])) as { accepted?: boolean; turnId: string };
         return { turnId: result.turnId };
       } catch (error) {
         if (dispatchId) {
@@ -237,8 +250,9 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
       await options.invoke(options.channels.askToolResolve, [resolution]);
     },
     isBusy(sessionId: string) {
-      return options.isSessionBusy?.(sessionId) ?? false;
+      return !!options.isQuitting?.() || !!options.isSessionBusy?.(sessionId) || requests.settling(sessionId);
     },
+    isWaitingForResults: requests.waiting,
   };
 
   const approvals: ApprovalPort = {
@@ -361,6 +375,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
 
   return {
     agentHost,
+    requests,
     attach: (sessionId: string) => forIpc(() => agentHost.attach(DESKTOP_PRINCIPAL, {
       sessionId,
       role: "owner",
@@ -376,11 +391,6 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
       agentHost.failPromotedDeliveryPersistence(sessionId, deliveryId),
     retryPendingQueueAttachment: (sessionId: string) =>
       forIpc(() => agentHost.retryPendingQueueAttachment(sessionId)),
-    /**
-     * Start a Host-requested mode run turn through the same admission as user
-     * turns. It never queues: a busy session or queued user input wins, and
-     * that turn's settlement continues the run.
-     */
     startBackgroundContinuation(sessionId: string, continuation: TrustedBackgroundContinuation) {
       return agentHost.startTurn(DESKTOP_PRINCIPAL, {
         [TRUSTED_BACKGROUND_CONTINUATION]: continuation,

@@ -86,6 +86,8 @@ export function backgroundBatchCompletionMessage(
   ids: readonly string[],
   turnId: string,
   snapshots: readonly unknown[],
+  sourceTurnId?: string,
+  requestId?: string,
 ): UiMessage {
   const primaryId = ids[0] ?? "batch";
   const toolCallId = `${AUTOMATIC_BACKGROUND_COMPLETION_ID_PREFIX}${primaryId}`;
@@ -107,6 +109,8 @@ export function backgroundBatchCompletionMessage(
       content: [{ type: "text", text: `${header}\n${JSON.stringify(payload)}` }],
       details: {
         automaticBackgroundCompletion: true,
+        ...(sourceTurnId ? { sourceTurnId } : {}),
+        ...(requestId ? { requestId } : {}),
         ...(isSingle ? { job: snapshots[0] } : { jobs: snapshots }),
       },
     },
@@ -117,6 +121,7 @@ export function backgroundBatchCompletionMessage(
 export function subagentBatchCompletionMessage(
   turnId: string,
   deliveries: readonly SubagentDeliveryItem[],
+  requestId?: string,
 ): UiMessage {
   const ids = deliveries.map(({ delegationId }) => delegationId);
   const primaryId = deliveries[0]?.delegationId ?? "subagents";
@@ -151,6 +156,7 @@ export function subagentBatchCompletionMessage(
       content: [{ type: "text", text: `${header}\n${JSON.stringify(payload)}` }],
       details: {
         automaticSubagentCompletion: true,
+        ...(requestId ? { requestId } : {}),
         delegations: deliveries,
       },
     },
@@ -178,12 +184,33 @@ export function createBackgroundContinuationCoordinator(deps: {
   let readFailures = 0;
   let disposed = false;
   const received = new WeakMap<object, Map<string, string>>();
+  const rejected = new WeakMap<Host, Map<string, string>>();
   const notifiedIds = new Set<string>();
   let again = false;
   const observations = new Set<Promise<unknown>>();
   const waitingTools = new Set<string>();
   const key = (session: string, call: string) => `${session}:${call}`;
   const debounceMs = deps.debounceMs ?? 250;
+
+  async function rejectBatch(host: Host, sessionId: string, ids: string[]) {
+    const pending = rejected.get(host) ?? new Map<string, string>();
+    rejected.set(host, pending);
+    for (const id of ids) {
+      notifiedIds.delete(id);
+      pending.set(id, sessionId);
+      try {
+        await host.call("backgroundContinuations.fail", { sessionId, id });
+      } catch (error) {
+        if (errorCode(error) !== "NOT_FOUND") {
+          deps.log("Background continuation rejection failed", error);
+          continue;
+        }
+      }
+      pending.delete(id);
+    }
+    if (![...pending.values()].includes(sessionId)) deps.onSessionSettledWithoutStart?.(sessionId);
+    return pending.size > 0;
+  }
 
   function wake() {
     if (disposed || deps.isQuitting()) return;
@@ -208,12 +235,19 @@ export function createBackgroundContinuationCoordinator(deps: {
     try {
       await Promise.allSettled(observations);
       if (!host || deps.getHost() !== host) return;
+      const outstanding = rejected.get(host);
+      if (outstanding?.size) {
+        for (const sessionId of new Set(outstanding.values())) {
+          await rejectBatch(host, sessionId, [...outstanding].filter(([, owner]) => owner === sessionId).map(([id]) => id));
+        }
+        retry = outstanding.size > 0;
+      }
       for (const [id, sessionId] of received.get(host) ?? []) {
         await acknowledge(host, sessionId, id);
         received.get(host)?.delete(id);
       }
       const { tasks } = await host.call<{
-        tasks: Array<{ id: string; sessionId: string; state?: string; exitCode?: number | null }>;
+        tasks: Array<{ id: string; sessionId: string; sourceTurnId?: string; state?: string; exitCode?: number | null }>;
       }>("backgroundContinuations.list", {});
       reading = false;
       readFailures = 0;
@@ -224,22 +258,20 @@ export function createBackgroundContinuationCoordinator(deps: {
         if (!liveIds.has(id)) notifiedIds.delete(id);
       }
 
-      // Group ready continuations by session so multiple settled jobs merge into 1 turn.
-      const bySession = new Map<
-        string,
-        Array<{ id: string; state?: string; exitCode?: number | null }>
-      >();
+      const bySource = new Map<string, typeof tasks>();
       for (const task of tasks) {
-        if (received.get(host)?.has(task.id)) {
+        if (received.get(host)?.has(task.id) || rejected.get(host)?.has(task.id)) {
           retry = true;
           continue;
         }
-        const list = bySession.get(task.sessionId) ?? [];
+        const key = JSON.stringify([task.sessionId, task.sourceTurnId]);
+        const list = bySource.get(key) ?? [];
         list.push(task);
-        bySession.set(task.sessionId, list);
+        bySource.set(key, list);
       }
 
-      for (const [sessionId, sessionTasks] of bySession) {
+      for (const sessionTasks of bySource.values()) {
+        const { sessionId, sourceTurnId } = sessionTasks[0];
         if (disposed || deps.isQuitting() || deps.getHost() !== host) break;
         const ids = sessionTasks.map((t) => t.id);
         const freshCount = ids.filter((id) => !notifiedIds.has(id)).length;
@@ -249,13 +281,7 @@ export function createBackgroundContinuationCoordinator(deps: {
         }
         if (deps.circuitBreaker && !deps.circuitBreaker.canContinue(sessionId)) {
           deps.onCircuitBreakerTripped?.(sessionId);
-          for (const id of ids) {
-            notifiedIds.delete(id);
-            await host
-              .call("backgroundContinuations.fail", { sessionId, id })
-              .catch(() => undefined);
-          }
-          deps.onSessionSettledWithoutStart?.(sessionId);
+          if (await rejectBatch(host, sessionId, ids)) retry = true;
           continue;
         }
         const allFailed =
@@ -264,7 +290,7 @@ export function createBackgroundContinuationCoordinator(deps: {
           ? `bash:failed:${sessionTasks.map((t) => String(t.exitCode ?? "unknown")).join(",")}`
           : undefined;
         try {
-          await deps.start(sessionId, { kind: "bash", id: ids[0], ids, host });
+          await deps.start(sessionId, { kind: "bash", id: ids[0], ids, host, ...(sourceTurnId ? { sourceTurnId } : {}) });
           for (const id of ids) notifiedIds.delete(id);
           deps.circuitBreaker?.recordContinuation(sessionId, failureSignature);
         } catch (error) {
@@ -278,13 +304,7 @@ export function createBackgroundContinuationCoordinator(deps: {
               String(code ?? failureSignature ?? "ERROR"),
             );
             // One failed attempt is visible and cannot spend tokens in a retry loop.
-            for (const id of ids) {
-              notifiedIds.delete(id);
-              await host
-                .call("backgroundContinuations.fail", { sessionId, id })
-                .catch(() => undefined);
-            }
-            deps.onSessionSettledWithoutStart?.(sessionId);
+            if (await rejectBatch(host, sessionId, ids)) retry = true;
           }
         }
       }
@@ -297,7 +317,7 @@ export function createBackgroundContinuationCoordinator(deps: {
         deps.getHost() === host &&
         code !== "METHOD_NOT_FOUND" &&
         code !== -32601;
-      retry = Boolean(host && received.get(host)?.size) || retryRead;
+      retry = retry || Boolean(host && received.get(host)?.size) || retryRead;
       if (retryRead) retryDelay = Math.min(30_000, 1000 * 2 ** Math.min(readFailures++, 5));
     } finally {
       running = false;

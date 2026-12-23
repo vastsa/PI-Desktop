@@ -8,10 +8,11 @@ const summary = { sessionId: "s", delegationId: "d", parentToolCallId: "call", t
 const delivery = { delegationId: "d", agentName: "fixer", turns: 2, toolCalls: 3, durationMs: 10, status: "completed", report: "done", reportKind: "final" };
 const started = { sessionId: "s", phase: "started", summary };
 const settled = { sessionId: "s", phase: "settled", summary: { ...summary, status: "completed" }, delivery };
-function fixture(t, { admit, start, taskStatus = "running", onRead, competingResult, afterAccept, beforeAck, onAcknowledged } = {}) {
+function fixture(t, { admit, start, taskStatus = "running", onRead, competingResult, afterAccept, beforeAck, onAcknowledged, onSessionSettledWithoutStart, status, loseAppendAck } = {}) {
   const messages = [], starts = [], notices = [], acks = [];
   let pending = [];
   const makeSidecar = () => ({ async call(method, params) {
+    if (method === "agent.getStatus" && status) return { status: status() };
     if (method === "agent.listSubagents") return { subagents: [], pendingDeliveryCount: pending.length };
     if (method === "agent.listPendingSubagentDeliveries") return { sessions: pending.length ? [{ sessionId: "s", ids: ["d"] }] : [] };
     if (method === "agent.claimSubagentDeliveries") return { deliveries: pending.splice(0) };
@@ -22,7 +23,14 @@ function fixture(t, { admit, start, taskStatus = "running", onRead, competingRes
   let task = { id: "call", turnId: "t", toolName: "Task", toolCallId: "call", role: "tool", toolResult: { details: { delegationId: "d", status: taskStatus } } };
   const host = { async call(method, params) {
     if (method === "session.appendMessage") {
+      if (params.retryFromTurnId) {
+        const prior = messages.find(row => row.id === params.message.id && row.turnId === params.retryFromTurnId);
+        assert.ok(prior);
+        prior.turnId = params.turnId;
+        return { ok: true, rebound: true };
+      }
       messages.push(params.message);
+      if (loseAppendAck && messages.length === 1) throw new Error("lost append acknowledgement");
       if (params.message.toolName === "Task") task = competingResult
         ? { ...task, toolResult: { details: { delegationId: "d", ...competingResult } } } : params.message;
       return { ok: true };
@@ -34,7 +42,7 @@ function fixture(t, { admit, start, taskStatus = "running", onRead, competingRes
   let sidecar = makeSidecar();
   const coordinator = createSubagentContinuationCoordinator({ getSidecar: () => sidecar, getHost: () => host,
     log() {}, isQuitting: () => false, debounceMs: 0, onChanged: (_, rows) => notices.push(rows),
-    onAcknowledged,
+    onAcknowledged, onSessionSettledWithoutStart,
     start: async (sid, origin) => {
       starts.push(origin);
       const turn = `turn-${starts.length}`;
@@ -71,6 +79,39 @@ test("an explicit pre-admission RPC failure retries the saved report, not the wo
   assert.equal(f.starts.length, 2);
   assert.equal(f.messages.length, 1);
   assert.equal(f.messages[0].toolName, "TaskReport");
+  assert.equal(f.messages[0].turnId, "turn-2");
+});
+
+test("a lost append acknowledgement rebinds the saved report to the admitted retry", async context => {
+  const state = fixture(context, { loseAppendAck: true });
+  state.enqueue();
+  await context.waitFor(() => assert.deepEqual(state.acks, ["d"]), { timeout: 4000 });
+  assert.deepEqual(state.messages.map(row => row.turnId), ["turn-2"]);
+});
+
+test("a sidecar exit holds the source session while its saved Task is being verified", async context => {
+  const reading = Promise.withResolvers(), resume = Promise.withResolvers();
+  const state = fixture(context, { onRead() { reading.resolve(); return resume.promise; } });
+  const exit = state.exit();
+  await reading.promise;
+  assert.equal(state.coordinator.pending("s"), true);
+  assert.equal(state.coordinator.pending("other"), false);
+  resume.resolve();
+  await exit;
+  await context.waitFor(() => assert.equal(state.starts.length, 1));
+  assert.equal(state.coordinator.pending("s"), false);
+});
+
+test("a missing model rejects a report visibly and releases the waiting queue", async context => {
+  const drained = [];
+  const state = fixture(context, { admit() { throw Object.assign(new Error("model removed"), { errorCode: "MODEL_NOT_CONFIGURED" }); },
+    onSessionSettledWithoutStart: sessionId => drained.push(sessionId) });
+  state.enqueue();
+  await context.waitFor(() => assert.equal(state.notices.length, 1));
+  assert.equal((await state.list())[0].issue, "delivery_rejected");
+  assert.deepEqual(drained, ["s"]);
+  assert.equal(state.coordinator.pending("s"), false);
+  assert.deepEqual(state.acks, ["d"]);
 });
 
 test("an ACK that outlives the accepted turn reconciles the scheduled run exactly once", async t => {
@@ -230,6 +271,29 @@ test("unknown acceptance waits for evidence from the original turn, not a fresh 
   await t.waitFor(() => assert.equal(f.acks.length, 1));
   assert.equal(f.starts.length, 1);
   assert.equal((await f.list()).some(row => row.issue), false);
+});
+
+test("confirmed idle after a lost prompt response releases FIFO without replay or success", async context => {
+  const released = [];
+  let running = true;
+  const state = fixture(context, {
+    start: () => { throw new Error("lost response"); },
+    status: () => ({ isRunning: running }),
+    onSessionSettledWithoutStart: sessionId => released.push(sessionId),
+  });
+  state.enqueue();
+  await context.waitFor(() => assert.equal(state.notices.at(-1)?.[0]?.issue, "delivery_unconfirmed"));
+  assert.equal(state.coordinator.pending("s"), true);
+  running = false;
+  state.coordinator.wake();
+  await context.waitFor(() => assert.deepEqual(released, ["s"]));
+  assert.equal(state.coordinator.pending("s"), false);
+  assert.deepEqual(state.acks, ["d"]);
+  assert.equal(state.starts.length, 1);
+  assert.equal((await state.list())[0].issue, "delivery_unconfirmed");
+  await state.exit();
+  assert.equal(state.coordinator.pending("s"), false);
+  assert.equal(state.starts.length, 1);
 });
 
 test("exit after ambiguous dispatch retains the report without replay on a replacement", async t => {

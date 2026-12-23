@@ -43,7 +43,7 @@ export type TrustedModeOrigin = "host" | "approval";
 /** Main-only identity: serialized input cannot request an automatic turn. */
 export const TRUSTED_BACKGROUND_CONTINUATION: unique symbol = Symbol("pi-desktop.backgroundContinuation");
 export type TrustedBackgroundContinuation =
-  | { kind?: "bash"; id: string; ids?: string[]; host: object }
+  | { kind?: "bash"; id: string; ids?: string[]; host: object; sourceTurnId?: string }
   | {
       kind: "subagent";
       id: string;
@@ -105,6 +105,7 @@ export interface RuntimePort {
   /** Runtime-side busy state the event stream cannot see, e.g. a manual
    * compaction; a busy session queues instead of starting. */
   isBusy?(sessionId: string): boolean;
+  isWaitingForResults?(sessionId: string): boolean;
 }
 
 export type QueuedTurnRecord = {

@@ -180,7 +180,9 @@ test("turn ownership and execution queue wake only after durable turn settlement
   assert.match(plansSource, /const finalizationKey = planSubmissionTurnKey\(id, turnId\)/);
   assert.match(plansSource, /turnFinalizations\.get\(finalizationKey\)/);
   assert.match(plansSource, /turnFinalizations\.set\(finalizationKey, finalization\)/);
-  assert.match(finishSource, /await runtimeState\.host\.call<[\s\S]*?\("session\.endTurn"/);
+  assert.match(finishSource, /const host = runtimeState\.host;\s*const persist = \(\) => host\.call<[\s\S]*?\("session\.endTurn"/);
+  assert.match(finishSource, /const result = await persist\(\)\.catch[\s\S]*?return await persist\(\);/);
+  assert.ok(finishSource.indexOf("await persist()") < finishSource.lastIndexOf("activeTurns.delete"));
   assert.ok(
     finishSource.indexOf('"session.endTurn"') <
       finishSource.lastIndexOf("activeTurns.delete"),
