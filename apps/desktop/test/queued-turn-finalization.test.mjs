@@ -699,6 +699,25 @@ test("delivery handoff suppresses success until the final reply without queued i
   assert.equal((await endTurn(state, SESSION, "final", "completed")).createNotification, true);
 });
 
+test("deferred agent_end reaches the renderer only after activeTurns releases ownership", async () => {
+  const state = fixture({ hasPendingBackgroundWork: async () => false });
+  state.bridge.requests.defer({
+    sessionId: SESSION,
+    turnId: FIRST_TURN,
+    ts: 1,
+    event: { type: "agent_end", messageIds: [] },
+  });
+  const finishing = state.finish("completed");
+  await setImmediate();
+  assert.equal(state.writes.length, 1);
+  assert.equal(state.activeTurns.has(SESSION), true);
+  assert.equal(state.rendererEvents.some((event) => event.event.type === "agent_end"), false);
+  state.writes[0].resolve({ ok: true });
+  await finishing;
+  assert.equal(state.activeTurns.has(SESSION), false);
+  assert.equal(state.rendererEvents.some((event) => event.event.type === "agent_end" && event.requestPending === false), true);
+});
+
 test("a completed main turn announces nothing while its Task subagent still runs", async () => {
   const f = fixture();
   recordActiveBackgroundSubagents(f.runtimeState, { sessionId: SESSION, subagents: RUNNING_TASK_SUBAGENT });

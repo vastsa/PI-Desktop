@@ -1142,7 +1142,14 @@ export function registerAgentIpc({
 
   handle(IPC.invoke.agentGetStatus, async (sessionId: string) => {
     if (!sidecar) throw new Error("sidecar unavailable");
-    return sidecar.call("agent.getStatus", { sessionId });
+    const result = await sidecar.call<{ status?: { isRunning?: boolean; currentTurnId?: string } }>("agent.getStatus", { sessionId });
+    if (result?.status && !result.status.isRunning && activeTurns.has(sessionId)) {
+      return {
+        ...result,
+        status: { ...result.status, isRunning: true, currentTurnId: result.status.currentTurnId ?? activeTurns.get(sessionId) },
+      };
+    }
+    return result;
   });
 
   // The Host-owned turn queue (D375 / D386). The renderer mirrors it; the

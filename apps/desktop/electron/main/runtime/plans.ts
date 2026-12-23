@@ -229,6 +229,7 @@ function finishTurn(
   const ownsLiveTurn = () => !isQuitting() && isActiveTurn(id, turnId);
 
   const runFinalization = async (): Promise<void> => {
+    let terminal: AgentEventEnvelope | undefined;
     try {
       const bridge = runtimeState.agentHostBridge;
       const sources = new Set<string>();
@@ -239,8 +240,7 @@ function finishTurn(
       const current = ownsLiveTurn() && bridge === runtimeState.agentHostBridge;
       const announce = bridge?.requests?.canAnnounce(id, turnId) ?? true;
       if (current) {
-        const terminal = bridge?.requests?.settle(id, turnId, pending, hasPendingBackgroundWork, sources);
-        if (terminal) sendToRenderer(IPC.event.agentMessage, terminal);
+        terminal = bridge?.requests?.settle(id, turnId, pending, hasPendingBackgroundWork, sources);
       }
       const canNotify = options.createNotification ?? (!wasPlanSubmission && shouldCreateTaskNotification(id) &&
         (reason !== "completed" || !!hasPendingBackgroundWork || !hasActiveBackgroundSubagents(runtimeState, id)));
@@ -348,7 +348,9 @@ function finishTurn(
       // Do not release local ownership until the durable endTurn request above
       // has settled. Ownership is checked by identity, so this teardown can
       // never release a newer turn.
-      if (activeTurns.get(id) === turnId) activeTurns.delete(id);
+      const owned = activeTurns.get(id) === turnId;
+      if (owned) activeTurns.delete(id);
+      if (terminal && owned) sendToRenderer(IPC.event.agentMessage, terminal);
       onTurnFinalized?.(id, turnId);
       planSubmissionTurnIds.delete(finalizationKey);
       // A host tool can finish shortly after the turn is aborted. Keep metadata
