@@ -206,6 +206,7 @@
   padding-top: 2px;
   color: var(--ds-text-secondary);
   font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
   line-height: var(--leading-body);
   opacity: 0.72;
   pointer-events: none;
