@@ -26,6 +26,7 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
+| idle-quit | [Skip explicit quit confirmation when idle](idle-quit.md) | Proposed |
 | compaction-summary-convergence | [Bounded, converging compaction summaries](compaction-summary-convergence.md) | Accepted (amends 0282 and 0302) |
 | remove-answer-revisions | [Remove answer versions and confirm destructive resends](remove-answer-revisions.md) | Accepted (supersedes 0060, 0216) |
 | frozen-plugin-session-context | [Freeze scoped plugin data outside system instructions](frozen-plugin-session-context.md) | Accepted |

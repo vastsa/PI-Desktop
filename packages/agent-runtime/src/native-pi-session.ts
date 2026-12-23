@@ -1187,6 +1187,10 @@ export class NativePiSessionService {
     return { accepted: true, turnId };
   }
 
+  hasActiveTurn(): boolean {
+    return this.opening.size > 0 || [...this.runtimes.values()].some((runtime) => runtime.isRunning);
+  }
+
   status(id: string): { status: { sessionId: string; isRunning: boolean; pendingToolConfirmations: number; currentTurnId?: string } } {
     const runtime = this.runtimes.get(id);
     return {

@@ -198,5 +198,5 @@ export function createSubagentRecovery(deps: {
   function recovering(sessionId: string) {
     return [...runs.values()].some(run => run.summary.sessionId === sessionId && run.owner !== deps.getSidecar());
   }
-  return { status, lifecycle, show, list, cancel, exited, recovering, key, dispose() { runs.clear(); views.clear(); snapshots.clear(); } };
+  return { status, lifecycle, show, list, cancel, exited, recovering, key, hasOutstandingWork: () => runs.size > 0, dispose() { runs.clear(); views.clear(); snapshots.clear(); } };
 }
