@@ -5,6 +5,10 @@
 - Long tasks no longer stop after eight automatic follow-ups. Subagent reports
   distinguish partial work from failure diagnostics. After three identical
   failures on one delegation chain, Desktop asks before retrying it (#3074).
+- Automatic background Bash and subagent continuations now reach the model as
+  framed untrusted tool data on Anthropic Messages providers with thinking
+  enabled, instead of a fabricated unsigned tool call that strict endpoints
+  rejected and that kept poisoning later turns (#3102).
 - LAN WebUI conversations now show a session context card from the right side
   of the bar: the branch, the files the session changed and the todo
   checklist. It fits phones as a full-width drop-down and tablets and desktop
