@@ -21,12 +21,16 @@ across the handoff, without representing idle workers as an occupied model.
 An explicit promotion remains a separate decision. The renderer uses source
 metadata only to project history, never to authorize a continuation.
 
-## Alternatives and consequences
+## Alternatives
 
 A session-wide spinner alone cannot identify a waiting request after a second
 question. Keeping a physical turn running would block the very admission needed
 to deliver its results. Rewriting replies into one stored turn would invalidate
-existing receipts, usage and permission scopes. Instead, additive tool-result
+existing receipts, usage and permission scopes.
+
+## Consequences
+
+Additive tool-result
 metadata survives bounded display reads; old unlinked rows remain independent.
 No database migration is required. Only an explicitly rejected admission can
 move a saved TaskReport to a retry, without adding a second tool result. Live
