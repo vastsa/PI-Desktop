@@ -20,7 +20,8 @@ export type ReportBatch = {
   rejected?: string;
   cancelled?: boolean;
   recovered?: boolean;
-  attempts: number;
+  deliveryRetries: number;
+  receiptRetries: number;
   retryAt: number;
 };
 
@@ -38,7 +39,10 @@ export function bindReportBatch(batch: ReportBatch, host: object, sidecar: objec
 
 export function newBatch(sessionId: string, source: DeliveryClient, deliveries: SubagentDeliveryItem[]): ReportBatch {
   const ids = deliveries.map(item => item.delegationId);
-  return { key: subagentBatchKey(sessionId, ids), sessionId, source, deliveries, ids, retryAt: 0, attempts: 0 };
+  return {
+    key: subagentBatchKey(sessionId, ids), sessionId, source, deliveries, ids,
+    retryAt: 0, deliveryRetries: 0, receiptRetries: 0,
+  };
 }
 
 export function assertReportCurrent(origin: SubagentOrigin, sidecar: object, sessionId: string) {

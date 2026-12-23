@@ -19,6 +19,32 @@ function fixture(context) {
 const terminal = turnId => ({ sessionId: "session", turnId, event: { type: "agent_end", messageIds: [] } });
 const bash = sourceTurnId => ({ kind: "bash", sourceTurnId, id: "job", host: {} });
 
+test("a newer settlement leaves a delayed terminal available only until session teardown", context => {
+  const { requests } = fixture(context);
+  requests.bind("session", "old");
+  requests.bind("session", "new");
+  requests.defer(terminal("new"));
+  requests.defer(terminal("old"));
+  assert.equal(requests.settle("session", "new", false)?.turnId, "new");
+  assert.equal(requests.settle("session", "old", false)?.turnId, "old");
+  requests.defer(terminal("old"));
+  requests.forget("session");
+  assert.equal(requests.settle("session", "old", false), undefined);
+});
+
+test("overlapping turns consume only their own first terminal and preserve the newer wait", context => {
+  const { requests } = fixture(context);
+  requests.bind("session", "old");
+  requests.defer(terminal("old"));
+  requests.bind("session", "new");
+  requests.defer({ ...terminal("new"), event: { type: "error", message: "failed" } });
+  requests.defer(terminal("new"));
+  assert.equal(requests.settle("session", "old", false)?.turnId, "old");
+  assert.equal(requests.settle("session", "new", true, async () => true)?.event.type, "error");
+  assert.equal(requests.settle("session", "old", false), undefined);
+  assert.deepEqual(requests.active("session"), ["new"]);
+});
+
 test("a duplicate terminal during persistence cannot consume the next request's event", context => {
   const { requests } = fixture(context);
   requests.bind("session", "first");

@@ -16,7 +16,8 @@ export function createRequestLifecycle(deps: {
   log: (error: unknown) => void;
 }) {
   const waiting = new Map<string, Wait>();
-  const terminals = new Map<string, AgentEventEnvelope>();
+  const terminals = new Map<string, Map<string, AgentEventEnvelope>>();
+  const latestTurn = new Map<string, string>();
   const roots = new Map<string, Map<string, string>>();
   const late = new Map<string, Set<string>>();
   const cancelled = new Map<string, Set<string>>();
@@ -24,7 +25,7 @@ export function createRequestLifecycle(deps: {
   function forget(sessionId: string) {
     clearTimeout(waiting.get(sessionId)?.timer);
     waiting.delete(sessionId);
-    terminals.delete(sessionId);
+    latestTurn.delete(sessionId);
     roots.delete(sessionId);
     late.delete(sessionId);
   }
@@ -83,7 +84,7 @@ export function createRequestLifecycle(deps: {
     },
     bind(sessionId: string, turnId: string, origin?: TrustedBackgroundContinuation) {
       const previous = waiting.get(sessionId);
-      terminals.delete(sessionId);
+      latestTurn.set(sessionId, turnId);
       const owners = roots.get(sessionId) ?? new Map<string, string>();
       const source = origin?.kind === "subagent" ? origin.deliveries[0]?.originTurnId : origin?.sourceTurnId;
       const root = source ? owners.get(source) ?? source : turnId;
@@ -115,15 +116,23 @@ export function createRequestLifecycle(deps: {
     defer(envelope: AgentEventEnvelope) {
       if (!envelope.turnId || envelope.parentToolCallId ||
           (envelope.event.type !== "agent_end" && envelope.event.type !== "error")) return false;
-      const previous = terminals.get(envelope.sessionId);
-      if (previous?.turnId !== envelope.turnId) terminals.set(envelope.sessionId, envelope);
+      const turns = terminals.get(envelope.sessionId) ?? new Map<string, AgentEventEnvelope>();
+      if (!turns.has(envelope.turnId)) turns.set(envelope.turnId, envelope);
+      terminals.set(envelope.sessionId, turns);
       return true;
     },
     settle(sessionId: string, turnId: string, pending: boolean, probe?: Wait["probe"], sources?: Set<string>) {
-      const terminal = terminals.get(sessionId);
+      const turns = terminals.get(sessionId);
+      const terminal = turns?.get(turnId);
+      turns?.delete(turnId);
+      if (!turns?.size) terminals.delete(sessionId);
+      // An older finalizer may consume its event, never a newer turn's wait.
+      const owner = latestTurn.get(sessionId);
+      if (owner && owner !== turnId) {
+        return terminal ? { ...terminal, requestPending: pending } : undefined;
+      }
       clearTimeout(waiting.get(sessionId)?.timer);
       waiting.delete(sessionId);
-      terminals.delete(sessionId);
       if (!pending) forget(sessionId);
       if (pending && probe) {
         const ids = sources?.size ? [...sources] : [turnId];
@@ -132,16 +141,18 @@ export function createRequestLifecycle(deps: {
         waiting.set(sessionId, wait);
         schedule(sessionId, wait);
       }
-      return terminal?.turnId === turnId ? { ...terminal, requestPending: pending, requestTurnIds: waiting.get(sessionId)?.active } : undefined;
+      return terminal ? { ...terminal, requestPending: pending, requestTurnIds: waiting.get(sessionId)?.active } : undefined;
     },
     reconcile,
     forget(sessionId: string) {
       forget(sessionId);
+      terminals.delete(sessionId);
       cancelled.delete(sessionId);
     },
     dispose() {
       for (const sessionId of waiting.keys()) forget(sessionId);
       terminals.clear();
+      latestTurn.clear();
       roots.clear();
       late.clear();
       cancelled.clear();

@@ -278,6 +278,30 @@ test("stop all while recovering invalidates the pending lookup and late settleme
   assert.deepEqual(f.messages, []);
 });
 
+test("receipt polling does not exhaust retries after a late negative receipt", async t => {
+  let polls = 0;
+  const f = fixture(t, {
+    status: () => { polls++; return { isRunning: true }; },
+    start: (origin, turn) => {
+      if (turn === "turn-1") throw new Error("lost response");
+      if (turn === "turn-2") recordPromptReceipt(origin, turn, { accepted: false, turnId: turn });
+    },
+  });
+  f.enqueue();
+  await t.waitFor(() => assert.equal(f.notices.at(-1)?.[0]?.issue, "delivery_unconfirmed"));
+  for (let n = 1; n <= 5; n++) {
+    f.coordinator.wake();
+    await t.waitFor(() => assert.ok(polls >= n));
+  }
+  assert.equal(f.starts.length, 1);
+  assert.throws(() => recordPromptReceipt(f.starts[0], "turn-1", { accepted: false, turnId: "turn-1" }), /No matching/);
+  f.enqueue();
+  await t.waitFor(() => assert.deepEqual(f.acks, ["d"]), { timeout: 4000 });
+  assert.equal(f.starts.length, 3);
+  assert.equal(f.messages.length, 1);
+  assert.equal(f.messages[0].turnId, "turn-3");
+});
+
 test("unknown acceptance waits for evidence from the original turn, not a fresh start", async t => {
   const f = fixture(t, { start: () => { throw new Error("lost response"); } });
   f.enqueue();

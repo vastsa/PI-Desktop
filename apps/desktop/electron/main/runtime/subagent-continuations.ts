@@ -82,7 +82,7 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
         if (n < 3) await new Promise(resolve => setTimeout(resolve, 50 * 2 ** n));
       }
       if (chunk.some(id => remaining.has(id))) {
-        schedule(backoff(batch.attempts++));
+        schedule(backoff(batch.receiptRetries++));
         return;
       }
     }
@@ -118,12 +118,12 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
         // success nor rejection. Ignore future lease replays of these IDs.
         recovery.show(batch, "delivery_unconfirmed");
         deps.log("Subagent continuation acceptance unconfirmed", code);
-        schedule(backoff(batch.attempts++));
+        schedule(backoff(batch.receiptRetries++));
         return;
       }
       batch.dispatch = undefined;
       const busy = code === "AGENT_BUSY";
-      if (!busy && batch.attempts >= 5) {
+      if (!busy && batch.deliveryRetries >= 5) {
         batch.rejected = typeof code === "string" ? code : "DELIVERY_RETRY_EXHAUSTED";
         deps.log("Subagent continuation retries exhausted", batch.rejected);
         return finish(batch);
@@ -132,7 +132,7 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
         deps.log("Subagent continuation could not start; requeueing", code);
         recovery.show(batch, "delivery_unconfirmed");
       }
-      const delay = busy ? 1000 : backoff(batch.attempts++);
+      const delay = busy ? 1000 : backoff(batch.deliveryRetries++);
       batch.retryAt = Date.now() + delay;
       if (batch.source === deps.getSidecar()) {
         try {
@@ -151,7 +151,7 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
     const result = await sidecar.call<{ status?: { isRunning?: boolean } }>("agent.getStatus", { sessionId: batch.sessionId });
     if (!current(batch) || dispatch !== batch.dispatch || sidecar !== deps.getSidecar()) return;
     if (batch.acceptedTurnId) return finish(batch);
-    if (result.status?.isRunning !== false) return schedule(backoff(batch.attempts++));
+    if (result.status?.isRunning !== false) return schedule(backoff(batch.receiptRetries++));
     batch.rejected = "DELIVERY_UNCONFIRMED";
     batch.dispatch = undefined;
     recovery.show(batch, "delivery_unconfirmed");
@@ -170,7 +170,7 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
         else if (batch.acceptedTurnId) await finish(batch);
         else if (batch.dispatch) await checkDispatch(batch, sidecar).catch(error => {
           deps.log("Subagent receipt status unavailable", error);
-          schedule(backoff(batch.attempts++));
+          schedule(backoff(batch.receiptRetries++));
         });
       }
       const { sessions } = await sidecar.call<{ sessions: { sessionId: string; ids: string[] }[] }>("agent.listPendingSubagentDeliveries", {});
