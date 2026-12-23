@@ -333,16 +333,13 @@ import { withFastModeOptions } from "./fast-mode.js";
 import { withSessionAffinityOptions } from "./session-affinity.js";
 import { withCompactionRequestHeaders } from "./compaction-request.js";
 import type { CompactionRequestShape } from "./compaction-diagnostics.js";
+import { COMPACTION_SUMMARY_RETRY_POLICY } from "./compaction-summary-input.js";
+import { createSummaryRequestBudget, estimateSummaryTokens, type SummaryRequestBudget } from "./compaction-summary-budget.js";
+import { generateChunkedSummary, planCompactionSummary } from "./compaction-summary-plan.js";
+import { joinSummariesWithinCap } from "./compaction-summary-text.js";
 import {
-  addSummaryUsage,
-  compactionSummaryInputLimit,
-  compactionSummaryOutputBudget,
-  compactionSummaryReserveTokens,
-  COMPACTION_SUMMARY_RETRY_POLICY,
-  estimateSummaryPromptTokens,
-  planSummaryChunks,
-  reduceSummaryInput,
-} from "./compaction-summary-input.js";
+  admitWithRetainedTailLadder, checkpointRapidRefillStreak, CompactionCircuitBreaker, nextRapidRefillStreak,
+} from "./compaction-admission.js";
 import {
   mergeProviderHeaders,
   providerHeadersEqual,
@@ -721,14 +718,6 @@ function stripCompactionFallbackNotice(
   return carried;
 }
 
-/**
- * File operations for a summary chunk that must not re-append the checkpoint's
- * file lists: the last chunk carries the real ones, so a chained summary names
- * each file once.
- */
-function emptyFileOps(): CompactionPreparation["fileOps"] {
-  return { read: new Set(), written: new Set(), edited: new Set() };
-}
 /** Path-scoped rules are best-effort and must not stall a file tool turn. */
 export const PATH_INSTRUCTION_RESOLUTION_TIMEOUT_MS = 2_000;
 const PATH_SCOPED_INSTRUCTION_TOOLS = new Set([
@@ -1190,7 +1179,10 @@ type CheckpointBuildSuccess = {
 type CompactionFailureReason =
   | "no_new_history"
   | "summary_budget"
-  | "summary_provider";
+  | "summary_provider"
+  | "summary_rejected"
+  | "admission"
+  | "paused";
 
 type CheckpointBuildFailure = {
   ok: false;
@@ -2020,6 +2012,7 @@ export class DesktopAgentRuntime {
   private compactionAborted = false;
   /** Why the latest checkpoint attempt failed, for the turn error it causes. */
   private lastCompactionFailure?: string;
+  private readonly compactionBreaker = new CompactionCircuitBreaker();
   /** Set by the `new_context` tool, consumed at the next turn boundary. */
   private pendingModelCompaction = false;
   /** One-shot request to finish the current turn at the next boundary. */
@@ -2051,6 +2044,8 @@ export class DesktopAgentRuntime {
   private compactionDiagnosticBudget?: {
     hardLimit: number;
     outputBudget: number;
+    legacyOutputBudget: number;
+    fileCap: number;
     plannedChunks: number;
   };
 
@@ -7372,9 +7367,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       written: new Set(preparation.fileOps.written),
       edited: new Set(preparation.fileOps.edited),
     };
+    // The tail is the most recent work, so its paths rank first in a bounded appendix.
+    const recentFileOps: CompactionPreparation["fileOps"] = {
+      read: new Set(preparation.recentFileOps?.read), written: new Set(preparation.recentFileOps?.written),
+      edited: new Set(preparation.recentFileOps?.edited),
+    };
     const executedCallIds = executedToolCallIdsInEntries(this.fullEntries);
     for (const message of preparation.retainedTail) {
       collectMessageFileOperations(message, fileOps, executedCallIds);
+      collectMessageFileOperations(message, recentFileOps, executedCallIds);
     }
     const candidates = this.coordinator.retain(messagesToSummarize, retentionMode === "active_turn");
     return {
@@ -7385,6 +7386,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       isSplitTurn: false,
       retainedTail: selectRetainedUserMessages(candidates, retainedUserTokens),
       fileOps,
+      recentFileOps,
     };
   }
 
@@ -7650,15 +7652,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     details?: unknown,
     binding: RequestModelBinding = this.currentModelBinding(),
   ): ContextCompactionRecord {
+    const finalSummary = appendExpertCompactionReminder(summary, this.expertFinishGate);
     return {
       id: randomUUID(),
-      summary: appendExpertCompactionReminder(summary, this.expertFinishGate),
+      summary: finalSummary,
       firstKeptMessageId: preparation.firstKeptEntryId,
       throughMessageId,
       tokensBefore: preparation.tokensBefore,
       ...(usage ? { usage } : {}),
       retainedTail: preparation.retainedTail,
-      details: this.checkpointDetailsWithGeneration(details),
+      details: this.checkpointDetailsWithGeneration(details, finalSummary === summary ? undefined : summary.length),
       providerId: binding.provider.id,
       modelId: binding.provider.modelId,
       createdAt: nowIso(),
@@ -7670,7 +7673,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * how many times a session has been compacted. A non-object `details` value
    * is nested rather than dropped: it belongs to whoever produced it.
    */
-  private checkpointDetailsWithGeneration(details: unknown): unknown {
+  private checkpointDetailsWithGeneration(details: unknown, expertReminderOffset?: number): unknown {
     const base =
       details && typeof details === "object" && !Array.isArray(details)
         ? (details as Record<string, unknown>)
@@ -7679,87 +7682,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           : { value: details };
     return {
       ...base,
+      ...(expertReminderOffset !== undefined ? { expertReminderOffset } : {}),
       generation: this.activeCompaction
         ? checkpointGeneration(this.activeCompaction.details) + 1
         : 1,
     };
-  }
-
-  /**
-   * Tokens one summary prompt may carry for this model window. The preflight
-   * guard and the chunk planner have to agree on it, so it is computed once here
-   * from the shared formula.
-   */
-  private summaryInputLimit(budget: {
-    hardLimit: number;
-    requestHeadroom: number;
-  }, model = this.model): number {
-    return compactionSummaryInputLimit({
-      hardLimit: budget.hardLimit,
-      requestHeadroom: budget.requestHeadroom,
-      modelMaxTokens: model.maxTokens,
-    });
-  }
-
-  private compactionSummaryWouldExceedBudget(
-    preparation: ShapedPreparation,
-    budget: { hardLimit: number; requestHeadroom: number },
-    model = this.model,
-  ): boolean {
-    // The summary covers the whole boundary range, so its input is the context
-    // that tripped the hard limit. This sizes the prompt the way pi serializes
-    // it — tool results already capped — rather than the raw messages, which
-    // overstated tool-heavy sessions by several times and skipped summaries that
-    // would have fit (#543). A prompt this large is now summarized in chunks
-    // rather than skipped (#827).
-    return (
-      estimateSummaryPromptTokens(preparation) >= this.summaryInputLimit(budget, model)
-    );
-  }
-
-  /**
-   * Fit the summary input under the provider budget. The full input is tried
-   * first; when it is too large, one reduced pass (tool results cut to a short
-   * prefix, thinking dropped) is tried before giving up. The reduced input still
-   * covers every message the checkpoint files behind its boundary, so nothing is
-   * silently dropped from the summary's scope (ADR 0282).
-   */
-  private fitSummaryInputToBudget(
-    preparation: ShapedPreparation,
-    budget: { hardLimit: number; requestHeadroom: number },
-    model = this.model,
-  ): ShapedPreparation | undefined {
-    if (!this.compactionSummaryWouldExceedBudget(preparation, budget, model)) {
-      return preparation;
-    }
-    const reduced = reduceSummaryInput(preparation);
-    if (!reduced || this.compactionSummaryWouldExceedBudget(reduced, budget, model)) {
-      return undefined;
-    }
-    return reduced;
-  }
-
-  /**
-   * Plan the summary requests for a range no single prompt can carry: the
-   * reduced input when one exists, split into contiguous chunks that each fit.
-   */
-  private planSummaryRequests(
-    preparation: ShapedPreparation,
-    budget: { hardLimit: number; requestHeadroom: number },
-    model = this.model,
-  ): AgentMessage[][] | undefined {
-    const reduced = reduceSummaryInput(preparation) ?? preparation;
-    const reserveTokens = compactionSummaryReserveTokens({
-      previousSummary: preparation.previousSummary,
-      outputBudget: compactionSummaryOutputBudget({
-        requestHeadroom: budget.requestHeadroom,
-        modelMaxTokens: model.maxTokens,
-      }),
-    });
-    return planSummaryChunks(reduced, {
-      summaryInputLimit: this.summaryInputLimit(budget, model),
-      reserveTokens,
-    });
   }
 
   private async persistCheckpoint(
@@ -7767,29 +7694,50 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     reason: ContextCompactionReason,
     willRetry: boolean,
     binding: RequestModelBinding,
+    tokensBefore: number,
     strategyState?: StagedStrategyState,
   ): Promise<boolean> {
     const systemMessage = systemTranscriptCheckpoint(this.agent.state.messages);
-    checkpoint = {
-      ...checkpoint,
-      details: { ...(isRecord(checkpoint.details) ? checkpoint.details : {}), ...(systemMessage ? { systemMessageJson: JSON.stringify(systemMessage) } : {}) },
-    };
-    const compactedBudget = this.contextBudget(
-      this.liveSessionContext(checkpoint, binding.model).messages, binding.model, this.prospectiveModelContext(binding).tools,
-    );
-    if (compactedBudget.tokens >= compactedBudget.hardLimit) {
-      this.emitCompactionFailure(reason, checkpoint.tokensBefore,
-        "The checkpoint did not reduce context below the safe request budget");
+    const limits = contextBudgetLimitsFor(binding.model);
+    // Rounds are counted from the durable transcript and the streak rides in
+    // the checkpoint, so the rapid-refill breaker survives a restart (#3099).
+    const rapidRefillStreak = nextRapidRefillStreak({
+      reason, hadCheckpoint: Boolean(this.activeCompaction),
+      previousStreak: checkpointRapidRefillStreak(this.activeCompaction?.details),
+      roundsSinceCheckpoint: this.roundsSinceCheckpoint(),
+    });
+    // Every check runs before anything is persisted: a rejected checkpoint
+    // never moves the boundary. `tokensBefore` came from the same estimator.
+    const admitted = admitWithRetainedTailLadder<ContextCompactionRecord>({
+      checkpoint: {
+        ...checkpoint,
+        details: { ...(isRecord(checkpoint.details) ? checkpoint.details : {}), ...(systemMessage ? { systemMessageJson: JSON.stringify(systemMessage) } : {}), rapidRefillStreak },
+      },
+      measure: candidate => this.contextBudget(
+        this.liveSessionContext(candidate, binding.model).messages, binding.model, this.prospectiveModelContext(binding).tools,
+      ).tokens,
+      reason, before: tokensBefore, hardLimit: limits.hardLimit, autoThreshold: automaticCompactionThresholdFor(limits),
+      shrinkRequired: this.coordinator.usesCheckpoints,
+    });
+    if (!admitted.ok) {
+      this.emitCompactionFailureDiagnostic(randomUUID(), "admission", checkpoint.tokensBefore, admitted.message, {
+        admission: admitted.code, contextBefore: tokensBefore, contextAfter: admitted.after,
+        hardLimit: limits.hardLimit, autoThreshold: automaticCompactionThresholdFor(limits),
+        summaryTokens: estimateSummaryTokens(checkpoint.summary),
+        ...(strategyState ? { stagedStrategy: { pluginId: strategyState.pluginId, strategyId: strategyState.strategyId } } : {}),
+      }, binding);
+      this.emitCompactionFailure(reason, checkpoint.tokensBefore, admitted.message);
       return false;
     }
     // The composer would otherwise keep showing the last pre-compaction
     // request's usage until another request reports one (#2015). The estimate
     // rides in the opaque details so it survives a reload like the generation.
     checkpoint = {
-      ...checkpoint,
+      ...admitted.checkpoint,
       details: {
-        ...(isRecord(checkpoint.details) ? checkpoint.details : {}),
-        contextTokens: compactedBudget.tokens,
+        ...(isRecord(admitted.checkpoint.details) ? admitted.checkpoint.details : {}),
+        contextTokens: admitted.after,
+        ...(admitted.tailShrunk ? { retainedTailShrunk: true } : {}),
       },
     };
     try {
@@ -7832,10 +7780,33 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return true;
   }
 
+  /** Model responses since the active checkpoint, read from the transcript. */
+  private roundsSinceCheckpoint(): number {
+    const entries = this.entriesWithCompaction();
+    let rounds = 0;
+    for (let index = entries.length - 1; index >= 0 && entries[index]!.type !== "compaction"; index -= 1) {
+      const entry = entries[index]!;
+      if (entry.type === "message" && entry.message.role === "assistant") rounds += 1;
+    }
+    return rounds;
+  }
+
+  /**
+   * One budget per logical compaction, shared by every summary request
+   * (#3099). An active Expert reminder is appended to the checkpoint after
+   * the summary, so it counts against the same cap.
+   */
+  private summaryRequestBudget(binding: RequestModelBinding): SummaryRequestBudget {
+    const budget = createSummaryRequestBudget({ ...contextBudgetLimitsFor(binding.model), modelMaxTokens: binding.model.maxTokens });
+    const reminder = estimateSummaryTokens(this.expertFinishGate?.compactionReminderNotice() ?? "");
+    return reminder ? { ...budget, limits: { ...budget.limits, summaryCap: Math.max(1, budget.limits.summaryCap - reminder) } } : budget;
+  }
+
   private async generateCompaction(
     preparation: ShapedPreparation,
     signal: AbortSignal,
     binding: RequestModelBinding = this.currentModelBinding(),
+    budget: SummaryRequestBudget = this.summaryRequestBudget(binding),
   ): Promise<Awaited<ReturnType<typeof compact>>> {
     const usageTurnId = this.turnId;
     const requestId = randomUUID();
@@ -7863,6 +7834,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // `streamFn`, so headers have to ride on the collection.
         models,
         binding.model,
+        budget,
         undefined,
         agentThinkingLevel(binding.thinkingLevel),
         // Without a policy pi-ai returns the first failed response as-is, which
@@ -7875,10 +7847,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       if (!result.ok) {
         this.emitCompactionFailureDiagnostic(
           requestId,
-          "summary_provider",
+          result.error.code === "summary_rejected" ? "summary_rejected" : "summary_provider",
           preparation.tokensBefore,
           result.error,
-          {}, binding,
+          { correctionUsed: budget.correction.spent }, binding,
         );
       }
       return result;
@@ -7886,55 +7858,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.emitCompactionFailureDiagnostic(requestId, "summary_provider", preparation.tokensBefore, error, {}, binding);
       throw error;
     }
-  }
-
-  /**
-   * Summarize a range whose prompt does not fit the provider window, however far
-   * it was reduced. Each chunk is one pi summary request — same prompt, retry
-   * policy, and headers as the single-pass path — and each carries the summary of
-   * the chunk before it, so the chain converges on one summary covering every
-   * message the checkpoint files behind its boundary. Only the last chunk is given
-   * the range's file operations, so the file list is appended to the summary
-   * exactly once.
-   */
-  private async generateChunkedCompaction(
-    preparation: ShapedPreparation,
-    chunks: AgentMessage[][],
-    signal: AbortSignal,
-    binding: RequestModelBinding = this.currentModelBinding(),
-  ): Promise<Awaited<ReturnType<typeof compact>>> {
-    let summary = preparation.previousSummary;
-    let usage: Usage | undefined;
-    let details: unknown;
-    for (const [index, messages] of chunks.entries()) {
-      const last = index === chunks.length - 1;
-      const step = await this.generateCompaction(
-        {
-          ...preparation,
-          messagesToSummarize: messages,
-          turnPrefixMessages: [],
-          isSplitTurn: false,
-          previousSummary: summary,
-          fileOps: last ? preparation.fileOps : emptyFileOps(),
-        },
-        signal,
-        binding,
-      );
-      if (!step.ok) return step;
-      summary = step.value.summary;
-      usage = addSummaryUsage(usage, step.value.usage);
-      if (last) details = step.value.details;
-    }
-    return {
-      ok: true,
-      value: {
-        summary: summary ?? "",
-        tokensBefore: preparation.tokensBefore,
-        usage,
-        retainedTail: preparation.retainedTail,
-        details: toJsonValue(details),
-      },
-    };
   }
 
   private async buildCheckpoint(
@@ -7946,6 +7869,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const entries = this.entriesWithCompaction();
     const context = buildSessionContext(entries, this.reasoningReplayIdentity(binding.model));
     const budget = this.contextBudget(context.messages, binding.model, this.prospectiveModelContext(binding).tools);
+    const summaryBudget = this.summaryRequestBudget(binding);
+    const diagnosticBudget = {
+      hardLimit: budget.hardLimit, outputBudget: summaryBudget.limits.summaryCap,
+      legacyOutputBudget: summaryBudget.limits.legacyOutput, fileCap: summaryBudget.limits.fileCap,
+    };
     const preparation = this.prepareCompactionInput(
       entries,
       budget,
@@ -7958,15 +7886,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         preparation.ok ? "no_new_history" : "summary_budget",
         undefined,
         preparation.ok ? "No new context is available to compact" : preparation.error,
-        {
-          requestShape: "not_sent",
-          hardLimit: budget.hardLimit,
-          outputBudget: compactionSummaryOutputBudget({
-            requestHeadroom: budget.requestHeadroom,
-            modelMaxTokens: binding.model.maxTokens,
-          }),
-          plannedChunks: 0,
-        }, binding,
+        { requestShape: "not_sent", ...diagnosticBudget, plannedChunks: 0 }, binding,
       );
       return {
         ok: false,
@@ -7986,10 +7906,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           messages: preparation.value.messagesToSummarize, reason: "manual",
         }, signal);
         if (!through || !projection.summary) throw new LocalRequestError("context-validation");
-        const summary = [preparation.value.previousSummary, projection.summary].filter(Boolean).join("\n\n");
-        const checkpoint = this.createCheckpoint(preparation.value, through, summary, undefined, {
+        // The strategy's summary follows the earlier ones under the same cap as
+        // a model summary, oldest paragraphs dropped first; one that alone
+        // exceeds the cap is not committed and its staged state is dropped (#3099).
+        const joined = joinSummariesWithinCap(preparation.value.previousSummary, projection.summary, summaryBudget.limits.summaryCap);
+        if (!joined) {
+          const message = "The context strategy summary exceeds the checkpoint size limit";
+          this.emitCompactionFailureDiagnostic(randomUUID(), "summary_budget", preparation.value.tokensBefore, message, {
+            requestShape: "not_sent", ...diagnosticBudget, summaryTokens: estimateSummaryTokens(projection.summary),
+            ...(projection.strategyState ? { stagedStrategy: { pluginId: projection.strategyState.pluginId, strategyId: projection.strategyState.strategyId } } : {}),
+          }, binding);
+          return { ok: false, entries, budget, preparation: preparation.value, tokensBefore: preparation.value.tokensBefore, message };
+        }
+        const checkpoint = this.createCheckpoint(preparation.value, through, joined.text, undefined, {
           ...this.checkpointDetails(preparation.value), ...this.retainedReasoningForCheckpoint(preparation.value),
-          retainedTailMode: retentionMode, strategy: "summary",
+          retainedTailMode: retentionMode, strategy: "summary", ...(joined.trimmed ? { previousSummaryTrimmed: true } : {}),
         });
         return { ok: true, entries, budget, preparation: preparation.value, checkpoint, strategyState: projection.strategyState };
       } catch {
@@ -8000,33 +7931,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       return this.buildRolloverCheckpoint(entries, budget, preparation.value, binding);
     }
 
-    const summaryInput = this.fitSummaryInputToBudget(preparation.value, budget, binding.model);
-    const chunks = summaryInput
-      ? undefined
-      : this.planSummaryRequests(preparation.value, budget, binding.model);
+    const plan = planCompactionSummary(preparation.value, budget, binding.model.maxTokens, summaryBudget);
     this.compactionDiagnosticBudget = {
-      hardLimit: budget.hardLimit,
-      outputBudget: compactionSummaryOutputBudget({
-        requestHeadroom: budget.requestHeadroom,
-        modelMaxTokens: binding.model.maxTokens,
-      }),
-      plannedChunks: chunks?.length ?? 1,
+      ...diagnosticBudget,
+      plannedChunks: plan.kind === "chunked" ? plan.chunks.length : plan.kind === "single" ? 1 : 0,
     };
-    if (!summaryInput && !chunks) {
+    if (plan.kind === "over_budget") {
       this.emitCompactionFailureDiagnostic(
         randomUUID(),
         "summary_budget",
         preparation.value.tokensBefore,
         "Compaction summary input exceeds the safe model budget",
-        {
-          requestShape: "not_sent",
-          hardLimit: budget.hardLimit,
-          outputBudget: compactionSummaryOutputBudget({
-            requestHeadroom: budget.requestHeadroom,
-            modelMaxTokens: binding.model.maxTokens,
-          }),
-          plannedChunks: 0,
-        },
+        { requestShape: "not_sent", ...diagnosticBudget, plannedChunks: 0 },
       );
       return {
         ok: false,
@@ -8040,14 +7956,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
     let result: Awaited<ReturnType<typeof compact>>;
     try {
-      result = summaryInput
-        ? await this.generateCompaction(summaryInput, signal, binding)
-        : await this.generateChunkedCompaction(
-            preparation.value,
-            chunks!,
-            signal,
-            binding,
-          );
+      result = plan.kind === "single"
+        ? await this.generateCompaction(plan.input, signal, binding, summaryBudget)
+        : await generateChunkedSummary(preparation.value, plan.chunks,
+            chunk => this.generateCompaction(chunk, signal, binding, summaryBudget));
     } catch (error) {
       return {
         ok: false,
@@ -8157,6 +8069,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     binding: RequestModelBinding = this.currentModelBinding(),
   ): Promise<boolean> {
     this.emit({ type: "compaction_start", reason });
+    const bindingKey = JSON.stringify([binding.provider.id, binding.provider.modelId]);
+    const paused = this.compactionBreaker.check({
+      reason, bindingKey, hasCheckpoint: Boolean(this.activeCompaction),
+      rapidRefillStreak: checkpointRapidRefillStreak(this.activeCompaction?.details),
+      roundsSinceCheckpoint: this.roundsSinceCheckpoint(),
+    });
+    if (!paused.ok) {
+      this.emitCompactionFailureDiagnostic(randomUUID(), "paused", undefined, paused.message, { requestShape: "not_sent", pause: paused.kind }, binding);
+      this.emitCompactionFailure(reason, undefined, paused.message);
+      return false;
+    }
     this.compactionAbort = new AbortController();
     let build: CheckpointBuild;
     try {
@@ -8164,11 +8087,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     } finally {
       this.compactionAbort = undefined;
     }
+    const persisted = build.ok
+      && await this.persistCheckpoint(build.checkpoint, reason, willRetry, binding, build.budget.tokens, build.strategyState);
     if (!build.ok) {
       this.emitCompactionFailure(reason, build.tokensBefore, reason === "manual" ? build.manualMessage ?? build.message : build.message);
-      return false;
     }
-    return this.persistCheckpoint(build.checkpoint, reason, willRetry, binding, build.strategyState);
+    if (persisted) this.compactionBreaker.recordSuccess();
+    else if (!this.compactionAborted) this.compactionBreaker.recordFailure(reason, bindingKey);
+    return persisted;
   }
 
   async compactManually(): Promise<void> {
@@ -9252,6 +9178,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         timestamp: Date.now(),
       };
       const incomingMessages = completion ? completionEntries.map(entry => entry.message) : [incomingUserMessage];
+      // Only a user prompt reopens the rapid-refill breaker; a background
+      // completion starting its own turn does not.
+      if (!completion) this.compactionBreaker.noteUserPrompt();
       try {
         await this.prepareUpcomingModelRequest("completed_turn", incomingMessages);
         this.checkFirstRequestBudget(incomingMessages);

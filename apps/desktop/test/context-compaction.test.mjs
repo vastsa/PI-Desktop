@@ -280,7 +280,8 @@ test("compaction runs inline and only successful checkpoints reach persistence",
     runtime,
     /private async buildCheckpoint\(\s*signal: AbortSignal,\s*retentionMode: CompactionRetentionMode,\s*binding: RequestModelBinding = this\.currentModelBinding\(\),?\s*\)/,
   );
-  assert.match(runtime, /if \(!build\.ok\) \{\s*this\.emitCompactionFailure\([^;]+;\s*return false;\s*\}\s*return this\.persistCheckpoint\(/);
+  assert.match(runtime, /const persisted = build\.ok\s*&& await this\.persistCheckpoint\(/);
+  assert.match(runtime, /if \(!build\.ok\) \{\s*this\.emitCompactionFailure\(/);
 });
 
 test("compaction lifecycle keeps the renderer busy until its actual terminal event", () => {
@@ -346,8 +347,8 @@ test("legacy fallback windows still replay in full but are no longer generated",
   }), window);
   assert.match(runtime, /retainedTailForContext\(checkpoint\.retainedTail, checkpoint\.details\)/);
   assert.doesNotMatch(runtime, /fallbackRetainedTail|selectRecentTail/);
-  assert.match(runtime, /private planSummaryRequests\(/);
-  assert.match(runtime, /private async generateChunkedCompaction\(/);
+  assert.match(runtime, /planCompactionSummary\(preparation\.value,/);
+  assert.match(runtime, /await generateChunkedSummary\(preparation\.value, plan\.chunks,/);
 });
 
 test("a fallback notice is stripped without discarding its carried summary", () => {

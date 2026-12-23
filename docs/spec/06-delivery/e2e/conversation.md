@@ -5088,6 +5088,72 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   between a tool result and the next request.
 - **Specs:** `03-runtime/02-agent-runtime.md` §5.1.
 
+## E2E-CONTEXT-compaction-convergence
+
+- **Companion request checks:** Preserve a standalone quoted Expert header and
+  the constraints after it, with and without a recorded host reminder. A 265k
+  delegate window must carry a 225k-token prompt without reducing a short tool result.
+
+- **Preconditions:** A production sidecar, an isolated in-memory Host fixture
+  that persists checkpoints and restores sessions, and a loopback Chat
+  Completions gateway. The model mirrors issue #3099: 265,000-token window,
+  128,000 max output, reasoning on (hardLimit 198,750, automatic threshold
+  178,875, summary cap 8,192). No real provider or credentials.
+- **Steps and expected results** (one isolated sidecar per scenario):
+  0. *Replay with mock data* (`scripts/e2e/compaction-session-fixture.mjs`):
+     five generations, each four tool rounds of Write/Read batches plus a
+     120 KB delegate test log, a new batch of 24 edited and 16 read paths per
+     generation, Chinese user constraints, and a model that copies the whole
+     previous summary forward. Every summary stays within the cap (on the
+     pre-fix build the same replay grows 3k → 7k → 11k → 16k → 21k tokens),
+     the post-compaction baseline stays flat, compaction comes every five model
+     requests in every generation, each request asks for a bounded output, one
+     correction is used when the copy crosses the cap, the user constraints
+     survive every rewrite, and details keep all 120 modified paths while the
+     appendix stays within its cap, newest edits first.
+  1. *Long turn:* three tool rounds in one turn each report usage over the
+     threshold while the gateway's summaries grow with every generation. Three
+     checkpoints land inside the turn; every summary request sends `low`
+     reasoning and at most 8,192 + 4,096 output tokens (not 53,000); later
+     generations pass only the previous body (no `<read-files>`) under the
+     rewrite prompt; the oversized third summary is rejected, corrected once,
+     and every stored summary stays within the cap with `contextTokens` below
+     the threshold. Details keep the complete file list.
+  2. *Checkpoint restore:* a 13k-token summary quotes a standalone Expert
+     header and a literal terminal XML payload. Without offsets, preserve all
+     text, including ambiguous file tags. With recorded boundaries, remove only
+     the 500-path host appendix and appended reminder. Both checkpoints shrink.
+     Companion admission tests allow provider overflow recovery between the
+     automatic threshold and the hard limit, but never at the hard limit.
+  3. *Truncated summary:* a reply cut at the output limit is asked for once
+     more with a correction note; the truncated text is never stored.
+  4. *Rejected twice:* two oversized replies fail the compaction with
+     `CONTEXT_COMPACTION_FAILED` and a `summary_rejected` diagnostic, with no
+     third request and no checkpoint; the next compaction still covers the
+     earlier history.
+  5. *Rapid refill:* five refilling tool rounds produce four checkpoints; the
+     fifth automatic compaction is paused unsent (`rapid_refill`), and a new
+     prompt gets one more attempt.
+  6. *Restart:* a fresh process restored from a checkpoint whose streak is 3
+     compacts once and then pauses; the same restore from a legacy checkpoint
+     without a streak compacts normally.
+  7. *Repeated failures:* three automatic failures pause the fourth attempt
+     unsent; a manual `agent.compact` succeeds and requests flow again.
+  8. *Stop during summary:* aborting while the summary request is in flight
+     sends no correction, stores no checkpoint, reports `TURN_ABORTED`, and the
+     session answers the next prompt.
+- **Automation:** CI runs `pnpm test:e2e:compaction-convergence`
+  (`node scripts/e2e-compaction-convergence.mjs`) after building shared and the
+  production sidecar bundle. Unit and real-loop coverage:
+  `compaction-summary-budget.test.ts`, `compaction-summary-text.test.ts`,
+  `compaction-admission.test.ts`, `compaction-summary-plan.test.ts`,
+  `compaction-convergence.test.ts`, and the delegate case in
+  `subagent-context.test.ts`.
+- **Specs:** `03-runtime/02-agent-runtime.md` §5.1, ADR
+  `compaction-summary-convergence`.
+- **Limits:** native-pi sessions receive the rewritten prompts through the
+  pi-coding-agent patch; that path is not exercised here.
+
 ## E2E-IMAGE-generation-and-editing
 
 - **Preconditions:** Built task candidate containing latest origin/main; isolated
