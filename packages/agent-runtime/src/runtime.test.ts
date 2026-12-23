@@ -429,7 +429,7 @@ describe("Pi 1.4 client identity", () => {
       await runtime.dispose();
     }
   });
-  it("forwards the desktop identity through a user prompt to the provider adapter", async () => {
+  it("forwards the pi-cli-compatible desktop identity through a user prompt to the provider adapter", async () => {
     const runtime = createRuntime();
     const internal = runtime as unknown as {
       models: {

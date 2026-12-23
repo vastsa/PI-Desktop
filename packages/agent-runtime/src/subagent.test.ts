@@ -32,7 +32,7 @@ const RUN_STATUSES: SubagentRunStatus[] = [
 ];
 
 describe("delegate execution policy", () => {
-  it("keeps the upstream pi attribution disabled for delegated model requests", () => {
+  it("passes the pi-cli identity and attribution through to delegated model requests", () => {
     const { run } = createRun();
     expect(run.agent.identity).toEqual(DESKTOP_AGENT_IDENTITY);
   });

@@ -9,7 +9,7 @@ boundaries must keep that split clear as upstream packages evolve.
 ## 2. Current ownership
 
 The sidecar pins `@earendil-works/pi-agent-core`, `pi-ai`, and
-`pi-coding-agent` together at exactly `1.10.0`; Desktop's `pi-ai` and `pi-mcp`
+`pi-coding-agent` together at exactly `1.11.0`; Desktop's `pi-ai` and `pi-mcp`
 development dependencies use the same release. Target-release package patches
 remain narrow compatibility deltas and are listed with their audited behavior
 in `docs/project/pi-150-adoption.md`, updated for 1.5.2 in
@@ -26,10 +26,10 @@ for the current patches and upstream feature coverage.
   (ADR 0334), and Gemini 3+ `thoughtSignature` fallback
   (`skip_thought_signature_validator`) for unsigned `functionCall` parts remain
   covered by PI-Desktop's pi-ai patch and contract tests.
-- Agent Runtime and subagents pass an explicit client identity: pi-ai keeps its
-  detailed versioned `User-Agent`, while `attribution: null` suppresses
-  pi-agent-core's default Pi attribution headers for OpenRouter, NVIDIA, and
-  OpenCode requests.
+- Agent Runtime and subagents pass the pi-cli client identity: pi-ai keeps its
+  detailed versioned `User-Agent`, sends attribution headers (PI_ATTRIBUTION)
+  for OpenRouter, NVIDIA, and OpenCode requests, and adds the
+  `pi-coding-agent` client token only to first-party pi.dev requests.
 - `@earendil-works/pi-codemode` (same release) supplies the QuickJS-WASI
   sandbox and `api()` declaration rendering for the opt-in `codemode` tool. Agent Runtime's own adapter
   dispatches every nested call through the session's tool pipeline; the
