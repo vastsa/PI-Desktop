@@ -30,6 +30,12 @@
 - Scrolling up with the mouse wheel no longer snaps back to the latest message
   when the window is briefly busy, in conversations and in subagent panels
   (#3132).
+- Resuming a settled subagent no longer fails with "Could not verify the
+  archived delegation history" when another parallel subagent finishes while
+  the resume is reading archived pages. The transcript rewrite now answers
+  with a dedicated `SESSION_HISTORY_CHANGED` code and the reader restarts
+  paging from the tail, bounded; a failure that survives the restarts keeps
+  the underlying reason in the tool error (#3111).
 - Long tasks no longer stop after eight automatic follow-ups. Subagent reports
   distinguish partial work from failure diagnostics. After three identical
   failures on one delegation chain, Desktop asks before retrying it (#3074).

@@ -177,7 +177,7 @@ impl TranscriptLayout {
             {
                 return Ok((format!("{id}:{end}"), end));
             }
-            anyhow::bail!("transcript changed during history paging");
+            return Err(HistoryWindowChanged.into());
         }
         // Empty/missing or unverifiable layouts cannot acquire a continuation.
         let id = lineage.unwrap_or_else(uuid::Uuid::new_v4);
@@ -302,6 +302,13 @@ pub(crate) struct InvalidLayoutBoundary;
 pub(crate) fn invalid_boundary() -> anyhow::Error {
     InvalidLayoutBoundary.into()
 }
+
+/// The caller's pinned window revision no longer matches the transcript, so a
+/// paging window cannot be continued from it. Distinct from other failures so
+/// the session read maps it to a code the sidecar can restart paging on.
+#[derive(Debug, thiserror::Error)]
+#[error("transcript changed during history paging")]
+pub(crate) struct HistoryWindowChanged;
 
 /// Rebuild once after an indexed read detects a stale/corrupt boundary. The
 /// retry always bypasses the disk cache and callers recompute their selection

@@ -4,7 +4,7 @@ use super::{remote_tools, rpc_err, session_display, JsonRpcError};
 use crate::{
     db::Database,
     sessions::{self, SessionDetail},
-    transcripts::restore,
+    transcripts::{layout::HistoryWindowChanged, restore},
 };
 
 pub(super) fn history_page(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
@@ -231,7 +231,16 @@ pub(super) fn get_session(db: &Database, params: &Value) -> Result<Value, JsonRp
         snapshot.is_some(),
         revision,
     )
-    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+    .map_err(|e| {
+        // A stale `messageRevision` is recoverable: the caller restarts
+        // paging from the tail instead of failing the restore.
+        let code = if e.is::<HistoryWindowChanged>() {
+            "SESSION_HISTORY_CHANGED"
+        } else {
+            "INTERNAL"
+        };
+        rpc_err(1000, e.to_string(), code)
+    })?;
     let mut session = remote_tools::decorate_session(db, session_display::serialize(db, session)?)?;
     if let Some(revision) = revision {
         session["messageRevision"] = json!(revision);

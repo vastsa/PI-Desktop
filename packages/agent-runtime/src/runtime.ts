@@ -5406,7 +5406,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (parsedScope.kind === "invalid") return fail(parsedScope.reason);
         if (resume) {
           try { await this.loadArchivedTaskIndex(); }
-          catch { return fail(cancelled() ? parentEnded : "Could not verify the archived delegation history. No work was started."); }
+          catch (error) {
+            // Issue #3111: keep the underlying reason (e.g. a still-changed
+            // transcript after bounded paging restarts) observable instead of
+            // flattening every failure to the same generic sentence.
+            if (cancelled()) return fail(parentEnded);
+            const reason = error instanceof Error && error.message ? `: ${error.message}` : "";
+            return fail(`Could not verify the archived delegation history${reason}. No work was started.`);
+          }
         }
         if (cancelled()) return fail(parentEnded);
         const resumeLookup = resume ? this.resolveResumeChain(resume, definition.name) : undefined;

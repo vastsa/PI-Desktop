@@ -30,6 +30,7 @@ function historyHost(
     compaction?: ContextCompactionRecord;
     revision?: string;
     afterFirstPage?: () => void;
+    onContinuation?: () => void;
   } = {},
 ) {
   const requests: Request[] = [];
@@ -42,6 +43,7 @@ function historyHost(
       expect(request).not.toHaveProperty("contentLimit");
       requests.push(request);
       if (request.messageBefore === undefined) expect(request.messageRevision).toBeNull();
+      else options.onContinuation?.();
       const messageEnd = Math.min(request.messageBefore ?? rows.length, rows.length);
       const messageStart = Math.max(0, messageEnd - Math.min(request.messageLimit, options.maxPage ?? Infinity));
       const selected = rows.slice(messageStart, messageEnd);
@@ -184,6 +186,47 @@ describe("cold session history restoration", () => {
     await expect(readArchivedTaskRows(host, "session-1")).rejects.toMatchObject({ errorCode: "INTERNAL" });
     expect(host.requests.map(({ messageBefore, messageRevision }) => [messageBefore, messageRevision]))
       .toEqual([[undefined, null], [32, "original"]]);
+  });
+
+  it("restarts paging from the tail after a concurrent rewrite changes the window", async () => {
+    const rows = Array.from({ length: 64 }, (_, index) => row(`row-${index}`, "user", "old"));
+    const settings = {
+      revision: "original",
+      onContinuation() {
+        if (settings.revision !== "original") return;
+        // A settling parallel delegation rewrote a non-tail Task row between
+        // pages, so host-core rejects the frozen window revision (#3111).
+        rows.splice(0, rows.length, ...rows.map(message => ({ ...message, content: "new" })));
+        settings.revision = "rewritten";
+        throw Object.assign(new Error("transcript changed during history paging"), {
+          errorCode: "SESSION_HISTORY_CHANGED",
+          data: { errorCode: "SESSION_HISTORY_CHANGED" },
+        });
+      },
+    };
+    const host = historyHost(rows, settings);
+    const restored = await readArchivedTaskRows(host, "session-1");
+    expect(restored.map(message => message.id)).toEqual(rows.map(message => message.id));
+    expect(restored.every(message => message.content === "new")).toBe(true);
+    expect(host.requests.map(({ messageBefore, messageRevision }) => [messageBefore, messageRevision]))
+      .toEqual([[undefined, null], [32, "original"], [undefined, null], [32, "rewritten"]]);
+  });
+
+  it("fails with the window-changed error after bounded restarts", async () => {
+    const rows = Array.from({ length: 64 }, (_, index) => row(`row-${index}`, "user", `${index}`));
+    const host = historyHost(rows, {
+      onContinuation() {
+        throw Object.assign(new Error("transcript changed during history paging"), {
+          errorCode: "SESSION_HISTORY_CHANGED",
+          data: { errorCode: "SESSION_HISTORY_CHANGED" },
+        });
+      },
+    });
+    await expect(readArchivedTaskRows(host, "session-1")).rejects.toMatchObject({
+      errorCode: "SESSION_HISTORY_CHANGED",
+    });
+    // One tail plus one rejected continuation per attempt, three attempts.
+    expect(host.requests).toHaveLength(6);
   });
 
   it("preserves the legacy tail exclusion without mistaking an automatic prompt for a user row", async () => {

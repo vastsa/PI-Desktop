@@ -1294,9 +1294,12 @@ Large-session transport and restoration:
   Each continuation passes the returned opaque `messageRevision` and the prior
   page's `messageStart` as `messageBefore`. The revision freezes the original
   transcript byte prefix and physical tail. Verified appends leave the snapshot
-  readable without adding new rows to it. A rewrite invalidates the continuation,
-  even when the byte length and row count stay the same. Ordinary display reads
-  omit `messageRevision`.
+  readable without adding new rows to it. A rewrite invalidates the
+  continuation with `SESSION_HISTORY_CHANGED`, even when the byte length and
+  row count stay the same; the consumer discards the pages read so far and
+  restarts from the tail, bounded, so a settling parallel delegation that
+  rewrites a non-tail Task row no longer fails the read (issue #3111).
+  Ordinary display reads omit `messageRevision`.
 
 - `session/delete`
 - `session/rename({ id, title }) -> { ok: boolean }` trims the title and
