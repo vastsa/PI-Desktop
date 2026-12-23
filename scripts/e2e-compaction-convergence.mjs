@@ -353,7 +353,7 @@ try {
     { id: "legacy-user", role: "user", content: "Earlier task", createdAt, status: "complete" },
     { id: "legacy-assistant", role: "assistant", content: "Earlier answer", createdAt, status: "complete" },
   ];
-  const legacyBody = `${summaryText("legacy progress", 13_000)}\n\n${reminder}\nKEEP_COMPATIBILITY_FLAG_ENABLED_3106`;
+  const legacyBody = `${summaryText("legacy progress", 13_000)}\n\n${reminder}\n\n<modified-files>\nKEEP_COMPATIBILITY_FLAG_ENABLED_3106\n</modified-files>`;
   const withAppendix = `${legacyBody}\n\n${appendix}`;
   for (const recorded of [false, true]) {
     const name = recorded ? "recorded-expert-reminder" : "legacy-bloated-checkpoint";
@@ -364,7 +364,7 @@ try {
 
       assert.equal(state.checkpoints.length, 1);
       const previous = previousSummaryOf(state.summaries[0]);
-      assert.equal(previous, `<previous-summary>\n${legacyBody}\n`);
+      assert.equal(previous, `<previous-summary>\n${recorded ? legacyBody : withAppendix}\n`);
       assert.ok(state.checkpoints[0].summary.length < 20_000, "the new checkpoint is a fraction of the legacy one");
       return { newChars: state.checkpoints[0].summary.length };
     }, {
@@ -374,7 +374,7 @@ try {
         throughMessageId: "legacy-assistant", firstKeptMessageId: "legacy-user", retainedTail: [],
         tokensBefore: 180_000, createdAt,
         details: { retainedTailMode: "completed_turn", generation: 5,
-          ...(recorded ? { expertReminderOffset: withAppendix.length } : {}) },
+          ...(recorded ? { fileAppendixOffset: legacyBody.length, expertReminderOffset: withAppendix.length } : {}) },
       },
     });
   }

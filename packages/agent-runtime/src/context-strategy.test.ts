@@ -502,7 +502,7 @@ it("keeps compacting with a strategy after an oversized legacy summary, dropping
   expect(summary.indexOf("legacy paragraph 15 ")).toBeLessThan(summary.indexOf("newest strategy notes."));
   expect(summary).not.toContain("legacy paragraph 0 ");
   expect(summary).toContain("legacy paragraph 15 ");
-  expect(summary).not.toContain("<read-files>");
+  expect(summary).toContain("<read-files>\nsrc/a.ts\n</read-files>");
   expect(run.checkpoint?.details).toMatchObject({ previousSummaryTrimmed: true });
 });
 

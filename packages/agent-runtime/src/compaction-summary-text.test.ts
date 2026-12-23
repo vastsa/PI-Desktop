@@ -8,6 +8,18 @@ function ops(read: string[] = [], edited: string[] = [], written: string[] = [])
 }
 
 describe("previousSummaryBody (#3099)", () => {
+  it.each(["<modified-files>\nKEEP_COMPATIBILITY_FLAG_ENABLED_3106\n</modified-files>",
+    "<read-files>\nliteral\n</read-files>", "[file list truncated: 2 more paths omitted]"])(
+    "preserves the model's terminal payload: %s", (payload) => {
+      const body = `## Critical Context\nRequired XML:\n\n${payload}`;
+      const appendix = "\n\n<read-files>\nsrc/a.ts\n</read-files>";
+      expect(previousSummaryBody(body, { readFiles: [], modifiedFiles: [] })).toBe(body);
+      expect(previousSummaryBody(body + appendix, { fileAppendixOffset: body.length })).toBe(body);
+      expect(previousSummaryBody(body, { fileAppendixOffset: -1 })).toBe(body);
+      expect(joinSummariesWithinCap(body, "next", 500)?.text).toBe(`${body}\n\nnext`);
+    },
+  );
+
   it("drops the host-written appendix and Expert reminder, keeping the model body", () => {
     const summary = [
       "## Goal\nShip the fix.",
@@ -16,7 +28,9 @@ describe("previousSummaryBody (#3099)", () => {
       "[file list truncated: 12 more paths omitted]",
       "[Expert \"Reviewer\" (1.2.0) active revision requirement from check \"tests\"]\nReason: missing tests\nAdd a regression test.",
     ].join("\n\n");
-    expect(previousSummaryBody(summary, { expertReminderOffset: summary.indexOf("\n\n[Expert") })).toBe("## Goal\nShip the fix.");
+    expect(previousSummaryBody(summary, {
+      fileAppendixOffset: summary.indexOf("\n\n<read-files>"), expertReminderOffset: summary.indexOf("\n\n[Expert"),
+    })).toBe("## Goal\nShip the fix.");
   });
 
   it("keeps reminder text and tags the model quoted inside the body", () => {
@@ -28,13 +42,15 @@ describe("previousSummaryBody (#3099)", () => {
       "## Next Steps\n1. Release.",
     ].join("\n\n");
     const host = "\n\n<modified-files>\nsrc/b.ts\n</modified-files>\n\n" + `${quoted}\nAdd a regression test.`;
-    expect(previousSummaryBody(body + host, { expertReminderOffset: body.length + host.indexOf("\n\n[Expert") })).toBe(body);
+    expect(previousSummaryBody(body + host, { fileAppendixOffset: body.length, expertReminderOffset: body.length + host.indexOf("\n\n[Expert") })).toBe(body);
     expect(previousSummaryBody(body)).toBe(body);
   });
 
   it("leaves a summary without host text unchanged and treats an empty body as absent", () => {
     expect(previousSummaryBody("## Goal\nKeep <read-files> literal in prose.")).toBe("## Goal\nKeep <read-files> literal in prose.");
-    expect(previousSummaryBody("<read-files>\nsrc/a.ts\n</read-files>")).toBeUndefined();
+    const literal = "<read-files>\nsrc/a.ts\n</read-files>";
+    expect(previousSummaryBody(literal)).toBe(literal);
+    expect(previousSummaryBody("  ")).toBeUndefined();
     expect(previousSummaryBody(undefined)).toBeUndefined();
   });
 
@@ -52,9 +68,9 @@ describe("previousSummaryBody (#3099)", () => {
     ].join("\n\n");
     expect(previousSummaryBody(body)).toBe(body);
     const appendix = "\n\n<read-files>\nsrc/a.ts\n</read-files>";
-    expect(previousSummaryBody(body + appendix)).toBe(body);
+    expect(previousSummaryBody(body + appendix, { fileAppendixOffset: body.length })).toBe(body);
     const reminder = `\n\n${quoted}\nReason: missing tests\nAdd a regression test.`;
-    expect(previousSummaryBody(body + appendix + reminder, { expertReminderOffset: (body + appendix).length })).toBe(body);
+    expect(previousSummaryBody(body + appendix + reminder, { fileAppendixOffset: body.length, expertReminderOffset: (body + appendix).length })).toBe(body);
     expect(previousSummaryBody(body + reminder, { expertReminderOffset: body.length })).toBe(body);
   });
 });
@@ -114,7 +130,7 @@ describe("joinSummariesWithinCap (plugin strategies)", () => {
     expect(result!.text.endsWith("latest")).toBe(true);
     expect(result!.text).toContain("note 9 ");
     expect(result!.text).not.toContain("note 0 ");
-    expect(result!.text).not.toContain("<read-files>");
+    expect(result!.text).toContain("<read-files>");
   });
 
   it("stays bounded across generations and fails only when the new summary alone is too large", () => {

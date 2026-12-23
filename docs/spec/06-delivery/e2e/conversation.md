@@ -5120,9 +5120,11 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
      and every stored summary stays within the cap with `contextTokens` below
      the threshold. Details keep the complete file list.
   2. *Checkpoint restore:* a 13k-token summary quotes a standalone Expert
-     header followed by an active constraint. Preserve both, remove the
-     500-path appendix, and verify the next checkpoint shrinks. Repeat with a
-     recorded trailing Expert reminder; remove only the host-added suffix.
+     header and a literal terminal XML payload. Without offsets, preserve all
+     text, including ambiguous file tags. With recorded boundaries, remove only
+     the 500-path host appendix and appended reminder. Both checkpoints shrink.
+     Companion admission tests allow provider overflow recovery between the
+     automatic threshold and the hard limit, but never at the hard limit.
   3. *Truncated summary:* a reply cut at the output limit is asked for once
      more with a correction note; the truncated text is never stored.
   4. *Rejected twice:* two oversized replies fail the compaction with
@@ -5140,8 +5142,9 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   8. *Stop during summary:* aborting while the summary request is in flight
      sends no correction, stores no checkpoint, reports `TURN_ABORTED`, and the
      session answers the next prompt.
-- **Automation:** `node scripts/e2e-compaction-convergence.mjs` after building
-  shared and the production sidecar bundle. Unit and real-loop coverage:
+- **Automation:** CI runs `pnpm test:e2e:compaction-convergence`
+  (`node scripts/e2e-compaction-convergence.mjs`) after building shared and the
+  production sidecar bundle. Unit and real-loop coverage:
   `compaction-summary-budget.test.ts`, `compaction-summary-text.test.ts`,
   `compaction-admission.test.ts`, `compaction-summary-plan.test.ts`,
   `compaction-convergence.test.ts`, and the delegate case in

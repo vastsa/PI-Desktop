@@ -29,8 +29,8 @@ export const CHECKPOINT_ADMISSION_MESSAGES: Record<CheckpointAdmissionFailure, s
  * `before` and `after` must come from the same estimator — the same model,
  * tool declarations, system messages, and reasoning replay — or the
  * comparison is meaningless. Every compaction must shrink the context and end
- * below the hard limit; an automatic one must also end below the threshold
- * that started it, or the next request would compact again at once.
+ * below the hard limit. Only threshold-triggered compaction must also end
+ * below its trigger. Provider overflow retries the request directly.
  *
  * Overflow recovery runs because the provider rejected a context the
  * estimator thought would fit, so the estimate of `before` is known to be
@@ -54,7 +54,7 @@ export function admitCheckpoint(input: {
   if (input.after >= input.hardLimit) return fail("over_hard_limit");
   if (input.shrinkRequired === false) return { ok: true };
   if (input.after >= before) return fail("not_smaller");
-  if (input.reason !== "manual" && input.after >= input.autoThreshold) {
+  if (input.reason === "threshold" && input.after >= input.autoThreshold) {
     return fail("over_auto_threshold");
   }
   return { ok: true };

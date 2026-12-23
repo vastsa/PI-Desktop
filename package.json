@@ -129,6 +129,7 @@
     "test:e2e:plugin-slot-history": "node scripts/e2e-plugin-slot-history.mjs",
     "test:e2e:file-manager-theme": "node --test apps/desktop/test/file-manager-theme-user-path.e2e.mjs",
     "test:e2e:file-manager-directory": "node --test apps/desktop/test/file-manager-directory-location-user-path.e2e.mjs",
+    "test:e2e:compaction-convergence": "node scripts/e2e-compaction-convergence.mjs",
     "test:e2e:collaboration": "node scripts/e2e-session-collaboration.mjs",
     "test:e2e:session-completion": "node scripts/e2e-session-completion.mjs",
     "test:e2e:remote-host": "node scripts/e2e-remote-host.mjs",

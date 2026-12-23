@@ -75,11 +75,10 @@ describe("planCompactionSummary (ADR 0282, ADR 0302, #3099)", () => {
     expect(plan(tooMany, { hardLimit: 6_000, requestHeadroom: 2_000 })).toEqual({ kind: "over_budget" });
   });
 
-  it("measures the previous checkpoint by its body, without the file appendix it carried", () => {
-    // An appendix of thousands of paths used to count against the prompt.
+  it("counts unowned XML against the prompt instead of silently discarding it", () => {
     const appendix = `<read-files>\n${Array.from({ length: 4_000 }, (_, i) => `src/file-${i}.ts`).join("\n")}\n</read-files>`;
     const input = preparation([{ role: "user", content: "continue", timestamp: 1 }], `## Goal\nShip it.\n\n${appendix}`);
-    expect(plan(input, { hardLimit: 20_000, requestHeadroom: 16_384 }).kind).toBe("single");
+    expect(plan(input, { hardLimit: 10_000, requestHeadroom: 4_000 }).kind).toBe("over_budget");
   });
 
   it("reserves the bounded summary, not the legacy output allowance, for its output", () => {
@@ -171,7 +170,8 @@ describe("previous summary in the outgoing summary request (#3099)", () => {
   const appendix = "\n\n<read-files>\nsrc/a.ts\n</read-files>";
   const appendedReminder = `\n\n${quoted}\nReason: missing tests\n## Required\nHOST_REMINDER_ONLY`;
 
-  async function outgoingPrompt(previousSummary: string, withReminder = false): Promise<string> {
+  async function outgoingPrompt(bodyText: string, withReminder = false, withAppendix = false): Promise<string> {
+    const previousSummary = bodyText + (withAppendix ? appendix : "");
     const prompts: string[] = [];
     const models = {
       completeSimple: async (_model: unknown, context: { messages: Array<{ content: Array<{ text: string }> }> }) => {
@@ -187,7 +187,11 @@ describe("previous summary in the outgoing summary request (#3099)", () => {
     const prepared = prepareCompaction([
       { type: "compaction", id: "c", parentId: null, seq: 1, timestamp: 1, tokensBefore: 50_000,
         retainedTail: [], summary: previousSummary + (withReminder ? appendedReminder : ""),
-        details: withReminder ? { expertReminderOffset: previousSummary.length } : {} },
+        details: {
+          readFiles: withAppendix ? ["src/a.ts"] : [], modifiedFiles: [],
+          ...(withAppendix ? { fileAppendixOffset: bodyText.length } : {}),
+          ...(withReminder ? { expertReminderOffset: previousSummary.length } : {}),
+        } },
       { type: "message", id: "m", parentId: "c", seq: 2, timestamp: 2,
         message: { role: "user", content: "continue", timestamp: 2 } },
     ], preparation([]).settings);
@@ -201,16 +205,24 @@ describe("previous summary in the outgoing summary request (#3099)", () => {
 
   it("preserves a standalone quoted header in the actual request", async () => {
     const standalone = `## Critical Context\nQuote this marker:\n\n${quoted}\nKEEP_COMPATIBILITY_FLAG_ENABLED_3106`;
+    expect(await outgoingPrompt(standalone, true, true)).toContain(`<previous-summary>\n${standalone}\n</previous-summary>`);
     expect(await outgoingPrompt(standalone)).toContain(`<previous-summary>\n${standalone}\n</previous-summary>`);
-    expect(await outgoingPrompt(standalone + appendix, true)).toContain(`<previous-summary>\n${standalone}\n</previous-summary>`);
   });
+  it.each([[false, false], [true, false], [false, true], [true, true]])(
+    "keeps terminal XML with reminder=%s and appendix=%s", async (reminder, files) => {
+      const xml = "## Critical Context\nRequired payload:\n\n<modified-files>\nKEEP_COMPATIBILITY_FLAG_ENABLED_3106\n</modified-files>";
+      const prompt = await outgoingPrompt(xml, reminder, files);
+      expect(prompt).toContain(`<previous-summary>\n${xml}\n</previous-summary>`);
+    },
+  );
+
 
   it("keeps a quoted marker and the text after it when no reminder was appended", async () => {
     expect(await outgoingPrompt(body)).toContain(`<previous-summary>\n${body}\n</previous-summary>`);
   });
 
   it("drops only the appended Host reminder and appendix, keeping the quoted marker section", async () => {
-    const prompt = await outgoingPrompt(body + appendix, true);
+    const prompt = await outgoingPrompt(body, true, true);
     expect(prompt).toContain(`<previous-summary>\n${body}\n</previous-summary>`);
     expect(prompt).not.toContain("HOST_REMINDER_ONLY");
   });

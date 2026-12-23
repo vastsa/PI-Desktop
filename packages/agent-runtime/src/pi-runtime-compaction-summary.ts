@@ -26,7 +26,6 @@ import {
 import {
   checkpointFileLists,
   formatFileAppendix,
-  previousSummaryBody,
 } from "./compaction-summary-text.js";
 import { convertToLlm, serializeConversation, textFromContent } from "./pi-runtime-messages.js";
 import type {
@@ -245,7 +244,7 @@ async function requestSummary(
     model, summaryThinkingLevel(model, options.thinkingLevel), bodyCap, budget.limits.legacyOutput,
   );
   const { target } = summaryBodyBudget({ ...budget.limits, summaryCap: plan.bodyCap }, 0);
-  const previousSummary = previousSummaryBody(options.previousSummary);
+  const previousSummary = options.previousSummary;
   const prompt = options.prompt ?? (previousSummary ? updateSummaryPrompt : newSummaryPrompt);
   const instructions = (requested: number) => options.customInstructions
     ? `${prompt(requested)}\n\nAdditional focus: ${options.customInstructions}`
@@ -388,7 +387,7 @@ export async function compact(
       tokensBefore: preparation.tokensBefore,
       ...(usage ? { usage } : {}),
       retainedTail: preparation.retainedTail,
-      details: lists,
+      details: appendix ? { ...lists, fileAppendixOffset: summary.length } : lists,
     },
   };
 }

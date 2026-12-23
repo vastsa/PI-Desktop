@@ -35,8 +35,11 @@ describe("admitCheckpoint (#3099)", () => {
 
   it("trusts the provider's overflow verdict over a low estimate of the context before", () => {
     expect(admitCheckpoint({ ...limits, reason: "overflow", before: 2_000, after: 3_000 })).toEqual({ ok: true });
-    expect(admitCheckpoint({ ...limits, reason: "overflow", before: 2_000, after: 95_000 }))
-      .toMatchObject({ ok: false, code: "over_auto_threshold" });
+    for (const after of [90_000, 95_000, 99_999]) {
+      expect(admitCheckpoint({ ...limits, reason: "overflow", before: 2_000, after })).toEqual({ ok: true });
+    }
+    expect(admitCheckpoint({ ...limits, reason: "overflow", before: 2_000, after: 100_000 }))
+      .toMatchObject({ ok: false, code: "over_hard_limit" });
   });
 });
 

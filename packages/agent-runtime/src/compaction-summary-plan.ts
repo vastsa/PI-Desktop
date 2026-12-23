@@ -13,7 +13,6 @@ import {
   planSummaryChunks,
   reduceSummaryInput,
 } from "./compaction-summary-input.js";
-import { previousSummaryBody } from "./compaction-summary-text.js";
 import type { CompactResult, CompactionPreparation, FileOperations, Result } from "./pi-runtime-types.js";
 
 /**
@@ -47,17 +46,6 @@ export function summaryPromptLimit(
   });
 }
 
-/**
- * The prompt as the summary request will send it: the previous checkpoint
- * contributes only its model-written body.
- */
-function asSent<T extends CompactionPreparation>(preparation: T): T {
-  const previousSummary = previousSummaryBody(preparation.previousSummary);
-  if (previousSummary === preparation.previousSummary) return preparation;
-  const { previousSummary: _dropped, ...rest } = preparation;
-  return (previousSummary === undefined ? rest : { ...rest, previousSummary }) as T;
-}
-
 export function planCompactionSummary<T extends CompactionPreparation>(
   preparation: T,
   window: SummaryWindow,
@@ -65,15 +53,14 @@ export function planCompactionSummary<T extends CompactionPreparation>(
   budget: SummaryRequestBudget,
 ): SummaryPlan<T> {
   const limit = summaryPromptLimit(window, modelMaxTokens, budget);
-  const sent = asSent(preparation);
   const fits = (input: CompactionPreparation) => estimateSummaryPromptTokens(input) < limit;
-  if (fits(sent)) return { kind: "single", input: preparation };
+  if (fits(preparation)) return { kind: "single", input: preparation };
   const reduced = reduceSummaryInput(preparation);
-  if (reduced && fits(asSent(reduced))) return { kind: "single", input: reduced };
+  if (reduced && fits(reduced)) return { kind: "single", input: reduced };
   const chunks = planSummaryChunks(reduced ?? preparation, {
     summaryInputLimit: limit,
     reserveTokens: compactionSummaryReserveTokens({
-      ...(sent.previousSummary !== undefined ? { previousSummary: sent.previousSummary } : {}),
+      ...(preparation.previousSummary !== undefined ? { previousSummary: preparation.previousSummary } : {}),
       outputBudget: budget.limits.summaryCap,
     }),
   });

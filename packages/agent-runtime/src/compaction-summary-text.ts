@@ -7,10 +7,6 @@ import type { FileOperations } from "./pi-runtime-types.js";
  * previous checkpoint's summary before it is shown to the next request.
  */
 
-/** One host-written appendix block at the very end of the text. */
-const TRAILING_APPENDIX_BLOCK =
-  /\n*(?:<(read-files|modified-files)>\n[^<]*?\n<\/\1>|\[file list truncated: \d+ more paths? omitted\])\s*$/;
-
 /**
  * The previous checkpoint summary as the next summary request should see it:
  * the model-written body only. The host appends the file appendix and then the
@@ -29,11 +25,15 @@ export function previousSummaryBody(summary: string | undefined, details?: unkno
     ? details.expertReminderOffset : undefined;
   const appended = typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0
     && summary.startsWith(offset === 0 ? '[Expert "' : '\n\n[Expert "', offset);
-  let body = (appended ? summary.slice(0, offset) : summary).trimEnd();
-  for (let match = TRAILING_APPENDIX_BLOCK.exec(body); match; match = TRAILING_APPENDIX_BLOCK.exec(body)) {
-    body = body.slice(0, match.index).trimEnd();
-  }
-  body = body.trim();
+  const text = appended ? summary.slice(0, offset) : summary;
+  const files = details && typeof details === "object" && "fileAppendixOffset" in details
+    ? details.fileAppendixOffset : undefined;
+  // The renderer always adds two newlines before its first section. Never
+  // scan backwards: the model body may itself end in an identical block.
+  const hasAppendix = typeof files === "number" && Number.isSafeInteger(files) && files > 0
+    && ["\n\n<read-files>\n", "\n\n<modified-files>\n", "\n\n[file list truncated: "]
+      .some(prefix => text.startsWith(prefix, files));
+  const body = (hasAppendix ? text.slice(0, files) : text).trim();
   return body.length > 0 ? body : undefined;
 }
 
@@ -119,7 +119,7 @@ export function joinSummariesWithinCap(
   capTokens: number,
 ): { text: string; trimmed: boolean } | undefined {
   if (estimateSummaryTokens(latest) > capTokens) return undefined;
-  const body = previousSummaryBody(previous);
+  const body = previous;
   if (!body) return { text: latest, trimmed: false };
   const join = (head: string) => (head ? `${head}\n\n${latest}` : latest);
   if (estimateSummaryTokens(join(body)) <= capTokens) return { text: join(body), trimmed: false };

@@ -52,19 +52,20 @@ only rejected when it stayed above the hard limit.
 5. **Admission before persistence.** With the same estimator, model, tool
    declarations, system messages, and reasoning replay as the context before,
    a checkpoint must leave the context smaller, below the hard limit, and — for
-   automatic compaction — below the automatic threshold. Overflow recovery takes
+   threshold-triggered compaction only — below the automatic threshold. Overflow recovery takes
    the provider's verdict over the estimate of the context before. If the only
    failure is the optional Codex user-message tail, it is shrunk (newest message
    always kept whole) without regenerating the summary. Nothing is persisted and
    the boundary does not move on any failure. A plugin strategy's model
    context is its own projection, not the checkpoint, so its checkpoint is held
    to the hard limit only.
-6. **Same rules on every path.** Chunked summaries share the budget and never
+6. **Desktop checkpoint paths.** Chunked summaries share the budget and never
    commit a partial chain; delegate compaction uses the same budget and
    correction; a plugin strategy's new summary follows the previous body under
    `summaryCap`, the oldest previous paragraphs dropped first, and only a new
    summary that alone exceeds the cap is rejected with its staged state; native-pi
-   sessions get the same rewrite prompts through the pi-coding-agent patch.
+   sessions share the rewrite prompts, not Desktop checkpoint admission. The SDK
+   owns native session persistence, retry and compaction settings.
 7. **Circuit breakers, not per-turn limits.** A long turn may compact as often
    as it needs. Automatic compaction pauses when three consecutive checkpoints
    each followed the previous one within three model rounds (rapid refill; the
@@ -83,9 +84,11 @@ only rejected when it stayed above the hard limit.
 - Sessions with an unusually large system prompt or tool set may fail
   admission where a non-shrinking checkpoint used to be stored; the failure is
   explicit and the existing checkpoint stays in effect.
-- No schema, protocol, or persisted-format change: the new detail fields
-  (`rapidRefillStreak`, `retainedTailShrunk`) are additive and optional, and
-  existing checkpoints read as a zero streak.
+- Checkpoint details remain optional and additive. Missing `rapidRefillStreak`
+  means zero; `retainedTailShrunk` and `previousSummaryTrimmed` default to false.
+  `fileAppendixOffset` and `expertReminderOffset` are UTF-16 offsets recorded
+  only for host-appended sections. Without a valid boundary, retain ambiguous
+  text. Prepare the body once, before sizing, chunking or plugin concatenation.
 
 ## Alternatives
 

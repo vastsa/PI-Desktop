@@ -326,7 +326,9 @@ export function planSummaryChunks(
     ...input.messagesToSummarize,
     ...(input.isSplitTurn ? input.turnPrefixMessages : []),
   ];
-  if (range.length === 0) return undefined;
+  // Splitting history cannot make room for a carried summary that already
+  // fills the window. Never manufacture a one-token chunk in that case.
+  if (range.length === 0 || options.reserveTokens >= options.summaryInputLimit) return undefined;
   const budget = Math.max(
     1,
     Math.floor(

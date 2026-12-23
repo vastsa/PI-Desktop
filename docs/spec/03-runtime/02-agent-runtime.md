@@ -794,9 +794,9 @@ the user's latest direction win, and drops stale plans, answered questions,
 resolved blockers, and intermediate attempts. Only the previous summary's
 model-written body is passed back; the host strips its trailing file appendix
 and Expert reminder and appends them afresh (the same markers quoted inside the
-body are kept). The host records `expertReminderOffset` in opaque checkpoint
-details only when it appends a reminder. Older checkpoints without this
-boundary retain ambiguous reminder text. One budget covers every request of a logical
+body are kept). Checkpoint preparation removes host text once, at the recorded
+`fileAppendixOffset` and `expertReminderOffset` UTF-16 positions. Missing or
+invalid boundaries preserve ambiguous text. One budget covers every request of a logical
 compaction — single, chunked, and delegate — and every intermediate running
 summary: the visible summary is at most `min(legacy output allowance,
 clamp(5% of hardLimit, 2,048, 8,192))` tokens including a file appendix of at
@@ -814,7 +814,7 @@ range, modified earlier, then read — and checkpoint details keep the complete
 lists. Before anything is persisted, the checkpoint is re-estimated with the
 same model, tool declarations, system messages, and reasoning replay as the
 context it replaces: it must be smaller than that context, below the hard limit,
-and for automatic compaction below the automatic threshold (overflow recovery
+and only for threshold-triggered compaction below the automatic threshold (overflow recovery
 takes the provider's overflow verdict as the size before). When only the
 optional Codex user-message tail stops it, the tail is shrunk — the newest
 message always kept whole — without regenerating the summary. A plugin
