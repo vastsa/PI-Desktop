@@ -31,8 +31,9 @@ await build({
   plugins: baseline ? [{
     name: "baseline-background-tasks",
     setup(build) {
-      build.onLoad({ filter: /[\\/]BackgroundTasksBar\.tsx$/ }, () => ({
-        contents: original("apps/desktop/src/components/BackgroundTasksBar.tsx"),
+      build.onLoad({ filter: /[\\/]TaskDock\.tsx$/ }, () => ({
+        contents: `${original("apps/desktop/src/components/BackgroundTasksBar.tsx")}\nimport { TodoDock } from './TodoDock';
+          export function TaskDock({ sessionId }) { return <><TodoDock sessionId={sessionId}/><BackgroundTasksBar /></> }`,
         loader: "tsx",
         resolveDir: join(root, "apps/desktop/src/components"),
       }));

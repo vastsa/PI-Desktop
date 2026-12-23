@@ -2400,7 +2400,12 @@ breaker is separate.
 Host retains pending Bash intents (at most 64 per Host) and supports atomic
 batched claiming via `backgroundContinuations.claimBatch` (returning terminal
 `state` and `exitCode`). Main uses trusted in-process identity through
-AgentHost admission; active turns and queued user input win. Neither coordinator
+AgentHost admission. Occupied turns, approval gates, held queues and explicit
+promotions retain priority. Ordinary FIFO entries wait for finite work, pending
+or claimed results, recovery and the final automatic turn. Only trusted
+continuations can pass that FIFO. Group deliveries by session and source turn;
+carry the originating turn and root request through subsequent handoffs.
+Neither coordinator
 counts normal continuations or imposes a frequency budget. Three consecutive
 identical Bash failures stop only further Bash delivery until user input.
 Bash results enter the transcript as `BashOutput` tool results; subagent reports
@@ -2439,6 +2444,10 @@ Main freezes ordered membership on first attempt. Retry the same `TaskReport`
 identity separately from newer results. A claim is a lease, not acceptance.
 After acceptance retry only outstanding item ACKs, not the prompt or the task.
 An ambiguous prompt waits for evidence from its original turn and sidecar.
+An idle confirmation without a receipt leaves an unconfirmed report and
+releases the gate without replay or success. Missing configuration and other
+permanent rejections are visible failures; bound retries of other non-busy
+pre-admission errors. Busy deferrals are not failures.
 Confirmed exit of that sidecar retires the outstanding dispatch and preserves
 its report as delivery unconfirmed, without admitting a duplicate prompt.
 For TaskReport prompts the sidecar marks explicit pre-dispatch RPC errors

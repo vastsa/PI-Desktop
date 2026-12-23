@@ -374,6 +374,7 @@ export const useAppStore = create<AppState>((set, get) => {
         healthOk: health.ok,
         settings,
         sessions: hydratedSessions,
+        requestTurnIds: { ...sessions.requestTurnIds, ...state.requestTurnIds },
         runningSessions: {
           ...Object.fromEntries((sessions.runningSessionIds ?? []).map((id) => [id, true])),
           // Live start/end events received during bootstrap outrank its snapshot.

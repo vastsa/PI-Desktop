@@ -97,7 +97,7 @@ export function projectMessageEnd(
   const empty =
     !(event.message.content || "").trim() &&
     !(event.message.thinking || "").trim();
-  return failed && empty && !event.message.error
+  return failed && empty && !event.message.error && !event.message.usage && !event.message.responseDurationMs && !event.message.responseOutputTokens
     ? removeLiveSessionMessage(next, event.message.id)
     : upsertLiveSessionMessage(next, event.message);
 }
@@ -110,6 +110,7 @@ export function settleTranscriptAfterError(
     .filter((message) => !(
       message.role === "assistant" &&
       message.status === "aborted" &&
+      !message.usage && !message.responseDurationMs && !message.responseOutputTokens && !message.error &&
       !message.content.trim() &&
       !(message.thinking || "").trim()
     ))

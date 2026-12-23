@@ -38,6 +38,7 @@ const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_RADIUS;
 export function ContextUsageInspector({
   usage,
   turnUsage,
+  legacyUsage,
   contextWindow,
   contextWindowEstimated = false,
   tools,
@@ -48,6 +49,7 @@ export function ContextUsageInspector({
 }: {
   usage: MessageUsage;
   turnUsage: MessageUsage;
+  legacyUsage?: MessageUsage[];
   contextWindow: number;
   contextWindowEstimated?: boolean;
   tools: UiMessage[];
@@ -375,6 +377,7 @@ export function ContextUsageInspector({
         open={open}
         sessionId={sessionId ?? undefined}
         turnUsage={turnUsage}
+        legacyUsage={legacyUsage}
         refreshKey={`${session?.updatedAt ?? ""}:${isSessionRunning}:${turnUsage.totalTokens}:${turnUsage.cost?.total ?? ""}`}
       />
       <ContextStatistics key={sessionId} request={usage} turn={turnUsage} session={sessionTiming.usage}

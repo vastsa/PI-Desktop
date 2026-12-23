@@ -817,46 +817,8 @@ fn truncate_display_text(text: String, limit: usize) -> (String, bool) {
     )
 }
 
-fn preview_value(value: Value, limit: usize) -> Value {
-    fn walk(value: Value, budget: &mut usize) -> Value {
-        if *budget == 0 {
-            return Value::String("[truncated for display]".into());
-        }
-        match value {
-            Value::String(text) => {
-                let (clipped, _) = truncate_display_text(text, *budget);
-                *budget = (*budget).saturating_sub(clipped.chars().count());
-                Value::String(clipped)
-            }
-            Value::Array(items) => {
-                let mut output = Vec::with_capacity(items.len().min(32));
-                for item in items {
-                    if *budget == 0 || output.len() >= 256 {
-                        output.push(Value::String("[truncated for display]".into()));
-                        break;
-                    }
-                    output.push(walk(item, budget));
-                }
-                Value::Array(output)
-            }
-            Value::Object(object) => {
-                let mut output = serde_json::Map::new();
-                for (key, item) in object {
-                    if *budget == 0 || output.len() >= 256 {
-                        output.insert("_truncated".into(), Value::Bool(true));
-                        break;
-                    }
-                    output.insert(key, walk(item, budget));
-                }
-                Value::Object(output)
-            }
-            other => other,
-        }
-    }
-
-    let mut budget = limit.max(1);
-    walk(value, &mut budget)
-}
+mod display_preview;
+use display_preview::{preview_result, preview_value};
 
 fn cap_record_block_value(value: &mut Value, budget: &mut usize) {
     let original = std::mem::take(value);
@@ -895,7 +857,12 @@ fn cap_record_blocks_for_display(record: &mut MessageRecord, limit: usize) {
             Some("tool_call") => {
                 for key in ["args", "result"] {
                     if let Some(value) = object.get_mut(key) {
-                        *value = preview_value(std::mem::take(value), limit);
+                        let preview = if key == "result" {
+                            preview_result
+                        } else {
+                            preview_value
+                        };
+                        *value = preview(std::mem::take(value), limit);
                     }
                 }
                 if let Some(text) = object.get_mut("text") {
@@ -923,7 +890,7 @@ fn record_to_ui_for_display(mut record: MessageRecord, limit: usize) -> UiMessag
         message.tool_args = Some(preview_value(args, limit));
     }
     if let Some(result) = message.tool_result.take() {
-        message.tool_result = Some(preview_value(result, limit));
+        message.tool_result = Some(preview_result(result, limit));
     }
     if let Some(error) = message.error.take() {
         message.error = Some(preview_value(error, limit));

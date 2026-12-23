@@ -69,12 +69,16 @@ export async function handleSubagentSchedulerRpc<T extends ScheduledDelegation>(
     }
     case "agent.listSubagents": {
       const sessionId = String(params.sessionId ?? "");
+      const sources = new Set<string>();
+      const received = Array.isArray(params.acceptedDeliveryIds)
+        ? new Set(params.acceptedDeliveryIds.filter((id): id is string => typeof id === "string")) : undefined;
       return {
         handled: true,
         result: {
           subagents: scheduler.listSummaries(sessionId),
           pendingDeliveryCount: scheduler.outstandingDeliveryCount(sessionId),
-          hasActiveOrPending: scheduler.hasActiveOrPending(sessionId),
+          hasActiveOrPending: scheduler.hasActiveOrPending(sessionId, received, sources),
+          pendingTurnIds: [...sources],
         },
       };
     }

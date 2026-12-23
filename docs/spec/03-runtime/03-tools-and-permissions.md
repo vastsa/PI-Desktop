@@ -840,7 +840,9 @@ Host execution baseline:
   refreshes incremental offsets at 500ms intervals (`OUTPUT_REFRESH_MS`) after
   the previous read settles; settling to a terminal state triggers one final
   incremental read without clearing or flashing accumulated output. Each stream
-  retains up to 128 KiB locally; collapsed outputs are not fetched. Late reads
+  retains up to 128 KiB locally, including initial and reset reads. Legacy
+  snapshots without offsets keep the last 6,000 characters per stream.
+  Collapsed outputs are not fetched. Late reads
   from a previous selection are ignored. Read/stop/remove failures are visible
   and stopping can be retried.
 

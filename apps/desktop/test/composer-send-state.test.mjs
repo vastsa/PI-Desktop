@@ -228,16 +228,14 @@ test("cross-session agent_end cannot clear the active session's running flag", (
     eventsSlice.indexOf("handleAgentEvent: (envelope) => {"),
   );
   assert.match(handleEvents, /envelope\.sessionId !== get\(\)\.activeSessionId/);
-  // The cross-session branch returns before the active-session switch that
-  // sets `isRunning: false` on agent_end, so only the session-scoped
-  // runningSessions entry is updated for other sessions.
   const crossSession = handleEvents.match(
     /if \(envelope\.sessionId !== get\(\)\.activeSessionId\) \{[\s\S]*?\n    \}/,
   )?.[0] ?? "";
   assert.ok(crossSession.length > 0);
   assert.match(crossSession, /return;/);
-  const agentEnd = handleEvents.match(/case "agent_end":\s*set\(\{ isRunning: false \}\)/);
-  assert.ok(agentEnd, "active-session agent_end clears isRunning");
+  const agentEnd = handleEvents.match(/case "agent_end":\s*set\(\{ isRunning: !!envelope\.requestPending \}\)/);
+  assert.ok(agentEnd, "active-session agent_end mirrors remaining request work");
+  assert.ok(agentEnd.index > handleEvents.indexOf(crossSession) + crossSession.indexOf("return;"));
 });
 
 test("send clears the composer before the round trip and restores a rejected draft (D287)", () => {

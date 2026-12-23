@@ -169,12 +169,21 @@ export class SubagentScheduler<T extends ScheduledDelegation = ScheduledDelegati
     return false;
   }
 
-  hasActiveOrPending(sessionId: string): boolean {
+  hasActiveOrPending(sessionId: string, received?: ReadonlySet<string>, sources?: Set<string>): boolean {
+    let pending = false;
+    const include = (turnId?: string) => {
+      pending = true;
+      if (turnId) sources?.add(turnId);
+    };
     for (const entry of this.sessionBuckets(sessionId)) {
       this.sweepExpiredLeases(sessionId, entry);
-      if (this.bucketHasActiveOrPending(entry)) return true;
+      for (const [id, item] of entry.pendingDeliveries) if (!received?.has(id)) include(item.originTurnId);
+      for (const [id, lease] of entry.inFlight) if (!received?.has(id)) include(lease.item.originTurnId);
+      for (const record of entry.delegations.values()) {
+        if (record.status === "running") include(record.taskTurnId);
+      }
     }
-    return false;
+    return pending;
   }
 
   /** Read-only process-wide activity, including work in detached runtimes.

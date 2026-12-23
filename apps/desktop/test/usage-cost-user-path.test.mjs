@@ -23,6 +23,7 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { ContextUsageInspector } from "../../apps/desktop/src/components/ContextUsageInspector";
+import { latestTurnContextInspector } from "../../apps/desktop/src/lib/latest-turn-context";
 import { TurnUsageCapsule } from "../../apps/desktop/src/features/chat/transcript/TurnUsageCapsule";
 import { api } from "../../apps/desktop/src/lib/api";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
@@ -233,6 +234,13 @@ window.usageCostProbe = async () => {
   await until(() => cells()["Session total"] === "Subscription", "subscription session total");
   const help = document.querySelector(".context-inspector-cost strong").getAttribute("title");
   check(/About \$0\.30 at API prices/.test(help), "subscription help: " + help);
+
+  const mixed = latestTurnContextInspector([
+    { id: "legacy", role: "assistant", content: "progress", usage: { ...usage("max", "reported", 1), operationId: undefined } },
+    { id: "resume", role: "assistant", content: "done", usage: usage("api", "reported", 1) },
+  ], {}, useAppStore.getState().providers);
+  flushSync(() => rootNode.render(<ContextUsageInspector {...mixed} />));
+  check(cells()["Turn cost"] === "$1.00", "legacy subscription added to API spend");
 
   // The capsule carries a billed turn's price inline; subscription turns stay quiet.
   flushSync(() => rootNode.render(<>

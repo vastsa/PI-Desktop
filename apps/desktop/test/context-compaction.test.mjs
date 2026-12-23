@@ -96,7 +96,8 @@ test("turn_end remains a per-tool-turn boundary rather than a terminal run state
     store,
     /event\.type === "agent_end" \|\|\s*event\.type === "turn_end"/,
   );
-  assert.match(store, /case "agent_end":[\s\S]*?set\(\{ isRunning: false \}\)/);
+  assert.match(events, /case "agent_end":\s*set\(\{ isRunning: !!envelope\.requestPending \}\)/);
+  assert.match(events, /event\.type === "request_idle"[\s\S]*?isRunning: false/);
   assert.match(store, /case "turn_end":\s*break/);
 });
 

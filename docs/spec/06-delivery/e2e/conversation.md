@@ -347,22 +347,23 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   choose Send now on the correction. Hold the transcript append confirmation,
   verify the correction remains in both queues, then release it. Release the
   parent's model request and observe the correction answered in the same turn.
-  Hold both delegate responses until the parent turn and the ordinary FIFO
-  follow-up settle, then release both and observe automatic batched `TaskReport`
-  delivery in one continuation turn.
+  Hold both delegate responses until the parent turn settles. Verify the ordinary
+  prompt remains in both queues. Release both delegates and observe automatic
+  batched `TaskReport` delivery before the ordinary follow-up starts.
 - **Expected:** The correction reaches the same durable turn and neither
   delegate is aborted. The correction appears once in history and leaves the
   in-memory and durable queues only after its transcript append is confirmed.
-  Ordinary input remains queued until parent settlement. Both reports are
+  Ordinary input remains queued until request settlement. Both reports are
   automatically delivered as structured
   `TaskReport` tool data (merged within the ~350ms batch window) and the
-  remaining FIFO input runs once. No graceful stop is requested.
+  remaining FIFO input runs once with the integrated answer in context. No
+  graceful stop is requested.
   In rendered Electron, both delegate nodes remain running with Stop controls
   (including cross-turn after the parent ends), then become completed after
   their reports arrive; the ordinary queued row remains until settlement.
   The parent turn's `completed` settlement creates no durable task notification
-  while a delegate is still running, and the first `completed` turn after both
-  delegates settle notifies normally; a `failed` turn and a running delegate in
+  while a delegate is still running. Only the last eligible final response
+  after queued work drains notifies; a `failed` turn and a running delegate in
   another session never suppress it.
 - **Coverage:** `pnpm test:e2e:async-scheduling` is the **current scheduling
   Electron E2E** against built Desktop, real Main/sidecar/Host, and a local

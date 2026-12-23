@@ -737,6 +737,7 @@ const sessionCollaboration = createSessionCollaborationService({
 });
 
 const onBackgroundWorkDrained = (sessionId: string) => {
+  void mainState.agentHostBridge?.requests.reconcile(sessionId);
   void planRuntime.reconcileScheduledRun(sessionId);
   void modeServices.runs.resumeIfDeferred(sessionId);
 };
@@ -749,7 +750,6 @@ const continuationServices = createAsyncContinuationServices({
     : Promise.reject(new Error("Agent Host unavailable")),
   isQuitting: () => mainState.quitting,
   log: (message, error) => logger.app("session", "warn", message, { data: String(error) }),
-  shouldNotifySession: (sessionId) => sessionCoordination.shouldCreateTaskNotification(sessionId),
   sendToast: (message) => sendToRenderer(IPC.event.toast, { message }),
   getLocale: () => mainState.updaterLocale,
   onSessionDrained: onBackgroundWorkDrained,
@@ -1223,8 +1223,8 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
-  hasPendingTranscriptMessage: (sessionId, messageId) =>
-    persistenceOutbox.hasPendingAppend(sessionId, messageId),
+  isQuitting: () => mainState.quitting,
+  hasPendingTranscriptMessage: (sessionId, messageId) => persistenceOutbox.hasPendingAppend(sessionId, messageId),
   getHost,
   getMainWindow,
   sendToRenderer,
@@ -1294,7 +1294,7 @@ registerShutdownHandlers({
   disposePowerSaveBlockers,
   liveCallService,
   disposeSystemProxyRelay,
-  disposeContinuations: () => continuationServices.dispose(),
+  disposeContinuations: () => { mainState.agentHostBridge?.requests.dispose(); continuationServices.dispose(); },
 });
 
 registerApplicationActivation({

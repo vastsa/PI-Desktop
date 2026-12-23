@@ -157,6 +157,7 @@ type TranscriptHistoryProps = {
   liveDelegations?: ReadonlyMap<string, true>;
   /** The running session's live turn, when it renders inside the history list (#1949). */
   liveTurnId?: string;
+  activeEntries?: ReadonlySet<string>;
 };
 
 /**
@@ -172,6 +173,7 @@ export const TranscriptHistory = memo(function TranscriptHistory({
   isRunning,
   liveDelegations,
   liveTurnId,
+  activeEntries,
 }: TranscriptHistoryProps) {
   return (
     <>
@@ -180,7 +182,7 @@ export const TranscriptHistory = memo(function TranscriptHistory({
           key={transcriptEntryKey(entry)}
           entry={entry}
           isRunning={isRunning}
-          isActive={entry.kind === "assistant-turn" && entry.id === liveTurnId}
+          isActive={entry.kind === "assistant-turn" && (activeEntries?.has(entry.id) ?? entry.id === liveTurnId)}
           delegationsLive={entry.kind === "assistant-turn" && liveDelegations?.has(entry.id)}
         />
       ))}
@@ -191,6 +193,7 @@ export const TranscriptHistory = memo(function TranscriptHistory({
     previous.isRunning !== next.isRunning ||
     previous.liveDelegations !== next.liveDelegations ||
     previous.liveTurnId !== next.liveTurnId ||
+    previous.activeEntries !== next.activeEntries ||
     previous.entries.length !== next.entries.length
   ) {
     return false;
@@ -324,6 +327,7 @@ export const AssistantTurn = memo(function AssistantTurn({
             modelId={modelId}
             responseModelId={responseModelId}
             usage={usage}
+            legacyUsage={summary.legacyUsage}
             responseDurationMs={responseDurationMs}
             responseOutputTokens={responseOutputTokens}
             responseOutputEstimated={summary.responseOutputEstimated}

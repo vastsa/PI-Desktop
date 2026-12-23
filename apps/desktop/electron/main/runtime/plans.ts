@@ -80,7 +80,7 @@ export type PlanRuntimeDependencies = {
   /** Single-owner hooks keeping Expert turn tracking aligned with every turn start/finalization. */
   onTurnStarted?: (sessionId: string, turnId: string) => void;
   onTurnFinalized?: (sessionId: string, turnId: string) => void;
-  hasPendingBackgroundWork?: (sessionId: string) => Promise<boolean>;
+  hasPendingBackgroundWork?: (sessionId: string, sources?: Set<string>) => Promise<boolean>;
 };
 
 export function createPlanRuntime({
@@ -220,15 +220,6 @@ function finishTurn(
   // dispatched into the same session, and its run must survive this finish.
   const runId = peekScheduledRun(scheduledRunsBySession, id, turnId);
   const wasPlanSubmission = planSubmissionTurnIds.has(finalizationKey);
-  // A completed main turn whose session still has a running background
-  // subagent announces nothing: the delegated work is not finished yet. The
-  // next completed turn announces once the registry reports it settled. Failed
-  // turns keep their notification, and an explicit caller override always wins.
-  const createNotification =
-    options.createNotification ??
-    (!wasPlanSubmission &&
-      shouldCreateTaskNotification(id) &&
-      (reason !== "completed" || !hasActiveBackgroundSubagents(runtimeState, id)));
   const recoverInflight = options.recoverInflight === true;
   // A user Stop locked before the crash owns the outcome: the turn ends as an
   // ordinary abort, without a crash card or a crash code in Agent Host.
@@ -238,10 +229,27 @@ function finishTurn(
   const ownsLiveTurn = () => !isQuitting() && isActiveTurn(id, turnId);
 
   const runFinalization = async (): Promise<void> => {
+    let terminal: AgentEventEnvelope | undefined;
     try {
+      const bridge = runtimeState.agentHostBridge;
+      const sources = new Set<string>();
+      const pending = hasPendingBackgroundWork ? await hasPendingBackgroundWork(id, sources).catch((error: unknown) => {
+        logger.app("session", "warn", "Request work check failed", { sessionId: id, data: String(error) });
+        return true;
+      }) : false;
+      const current = ownsLiveTurn() && bridge === runtimeState.agentHostBridge;
+      const announce = bridge?.requests?.canAnnounce(id, turnId) ?? true;
+      if (current) {
+        terminal = bridge?.requests?.settle(id, turnId, pending, hasPendingBackgroundWork, sources);
+      }
+      const canNotify = options.createNotification ?? (!wasPlanSubmission && shouldCreateTaskNotification(id) &&
+        (reason !== "completed" || !!hasPendingBackgroundWork || !hasActiveBackgroundSubagents(runtimeState, id)));
+      const createNotification = canNotify && (reason !== "completed" ||
+        (current && announce && !pending && !bridge?.queue?.list(id).length));
       if (runtimeState.host) {
         try {
-          const result = await runtimeState.host.call<{
+          const host = runtimeState.host;
+          const persist = () => host.call<{
             ok: boolean;
             notification?: AppNotification;
             recovered?: UiMessage;
@@ -254,6 +262,21 @@ function finishTurn(
             // The reply can no longer finish on its own: promote its last
             // checkpoint instead of waiting for a final row that never comes.
             ...(recoverInflight ? { recoverInflight: true } : {}),
+          });
+          const result = await persist().catch(async (error: unknown) => {
+            if (!pending || !ownsLiveTurn() || host !== runtimeState.host) throw error;
+            logger.app("persistence", "warn", "Retrying background source settlement", { sessionId: id, data: String(error) });
+            try {
+              return await persist();
+            } catch (retryError) {
+              bridge?.requests?.retrySettlement(id, turnId, async () => {
+                if (!runtimeState.host) throw new Error("Settlement host unavailable");
+                return runtimeState.host.call("session.endTurn", {
+                  turnId, status: reason, errorCode, createNotification: false, usage: turnUsage, recoverInflight,
+                });
+              });
+              throw retryError;
+            }
           });
           settledTurnId = turnId;
           if (result.notification) {
@@ -301,17 +324,14 @@ function finishTurn(
           emitAgentEvent({ ...identity, event: { type: "message_end", message } });
           // Agent Host gets the interrupted outcome when finalization releases.
           sendToRenderer(IPC.event.agentMessage, {
-            ...identity,
+            ...identity, requestPending: pending, requestTurnIds: bridge?.requests?.active(id),
             event: { type: "error", error: interruptionError },
           } satisfies AgentEventEnvelope);
         }
       }
 
       if (runId && runtimeState.host) {
-        const keepRunOpen =
-          reason === "completed" &&
-          typeof hasPendingBackgroundWork === "function" &&
-          (await hasPendingBackgroundWork(id).catch(() => false));
+        const keepRunOpen = reason === "completed" && pending;
         if (!keepRunOpen) {
           releaseScheduledRun(scheduledRunsBySession, id, turnId, runId);
           await runtimeState.host
@@ -328,7 +348,9 @@ function finishTurn(
       // Do not release local ownership until the durable endTurn request above
       // has settled. Ownership is checked by identity, so this teardown can
       // never release a newer turn.
-      if (activeTurns.get(id) === turnId) activeTurns.delete(id);
+      const owned = activeTurns.get(id) === turnId;
+      if (owned) activeTurns.delete(id);
+      if (terminal && owned) sendToRenderer(IPC.event.agentMessage, terminal);
       onTurnFinalized?.(id, turnId);
       planSubmissionTurnIds.delete(finalizationKey);
       // A host tool can finish shortly after the turn is aborted. Keep metadata
@@ -548,6 +570,7 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
     turnId = String(turn.turnId || "").trim();
     if (!turnId) throw new Error("execution turn was not created");
     activeTurns.set(execution.sessionId, turnId);
+    runtimeState.agentHostBridge?.requests?.bind(execution.sessionId, turnId);
     // Publish before observers hear of the turn: it registers the session's
     // project, which session-scoped plugin events require.
     launch.publishSkillSources?.(turnId);

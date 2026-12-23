@@ -93,6 +93,8 @@ try {
   if (fixtureFailure) throw fixtureFailure;
   assert.equal(round, finite ? 3 : 2, "the busy turn must end before requesting another snapshot");
   assert.equal((await host.call("backgroundJobs.wait", { sessionId: owner.id, id: job.id })).state, "running");
+  const intent = await host.call("backgroundContinuations.list", {});
+  assert.equal(intent.pending.some(item => item.sourceTurnId === first && item.id === job.id), finite);
   await endTurn(host, first); activeTurns.delete(owner.id); settled = true;
   await writeFile(join(workspace, "release"), "ready");
   // Same event-driven wake as wireHost; the harness exposes notifications as a log.
@@ -110,6 +112,7 @@ try {
   const detail = await host.call("session.get", { id: owner.id });
   assert.equal(detail.session.messages.filter(message => message.role === "user").length, 0, "Main adds no synthetic user row");
   assert(detail.session.messages.some(message => message.role === "tool" && message.toolCallId === `background-completion-${job.id}`));
+  assert.equal(detail.session.messages.find(message => message.toolCallId === `background-completion-${job.id}`).toolResult.details.sourceTurnId, first);
   // Actual settings writes revoke pending intent without touching its process.
   await writeFile(join(workspace, "waiting.cjs"), "setInterval(() => {}, 1000)");
   const source = await beginTurn(host, owner.id);

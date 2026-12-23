@@ -133,10 +133,11 @@ export const AssistantTurnBody = memo(function AssistantTurnBody({
           turnId={entry.id}
           processParts={process}
           turnParts={entry.parts}
+          modelMessages={entry.modelMessages}
           visibleSteps={visibleSteps}
           isActive={isActive}
           failed={summary.hasError || outcome === "failed" || outcome === "timed_out" || outcome === "denied"}
-          stopped={outcome === "stopped" || outcome === "aborted"}
+          stopped={summary.stopped || outcome === "stopped" || outcome === "aborted"}
           activity={runtimeActivity}
         >
           {segments.map((segment) => {

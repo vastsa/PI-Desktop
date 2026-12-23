@@ -2379,6 +2379,17 @@ Single message render — either user (plaintext) or assistant (markdown streami
   copies all contentful fragments in order; Fork and Regenerate target the last
   contentful fragment so existing durable transcript semantics remain intact
   (D157).
+- A visual request groups automatic BashOutput and TaskReport stages by explicit
+  source, never by the nearest user message. Preserve the original stage order,
+  errors, tools and final answer across intervening questions, checkpoints and
+  pagination. Missing or mixed sources retain separate execution groups. Only
+  waiting or active groups remain live. The request clock spans the earliest
+  reliable start to the latest end including waits, not summed parallel work.
+  Model throughput uses settled output over response time, deduplicated by
+  physical operation. Prefer atomic timings, use non-overlapping complete
+  rollups for missing timings and omit rates with incomplete coverage. Preserve
+  legacy subscription attribution in both capsule and context inspector.
+  Keep unattributed historical spend and unknown pricing.
 - Assistant meta: optional model badge under the answer, followed immediately
   by the turn usage capsule whenever that completed visual turn has usage. A
   completed turn with only activity rows (reasoning or hosted search) or only
