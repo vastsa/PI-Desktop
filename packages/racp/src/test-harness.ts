@@ -107,6 +107,9 @@ export function buildHost(limits: Partial<import("@pi-desktop/shared").RacpLimit
     async get(sessionId) {
       return sessions.get(sessionId) ?? null;
     },
+    async containsMessage() {
+      return false;
+    },
     async history() {
       return { items: [], hasMore: false };
     },

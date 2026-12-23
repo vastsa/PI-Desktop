@@ -78,7 +78,7 @@ test("composer send/stop button follows draft content and the visible session's 
   assert.match(composer, /const runActive = isRunning \|\| executionActive;/);
   assert.match(composer, /const isRunning = useAppStore\(\(s\) => s\.isRunning\);/);
   assert.match(submitSlot, /stopGenerating/);
-  assert.match(submitSlot, /onClick=\{\(\) => void abort\(\)\.catch/);
+  assert.match(submitSlot, /onClick=\{\(\) => void abort\("turn"\)\.catch/);
   assert.doesNotMatch(composerRight, /\{runActive \? \(/);
   const modelIndex = composerRight.indexOf("<ComposerModelPicker");
   const transformIndex = composerRight.indexOf("composerTransforms.map");
@@ -147,9 +147,11 @@ test("running prompts use a removable per-session queue with priority actions", 
   // Promotion fixes ordering and editing; removal remains available until delivery.
   assert.match(composer, /data-priority=\{promoted \? "true" : "false"\}/);
   assert.match(composer, /disabled=\{sendNowLocked\}/);
+  // Promotion does not lock Remove; the Host arbitrates delivery races.
+  assert.match(composer, /disabled=\{pending\}/);
   assert.match(
     composer,
-    /\{promoted\s*\? t\("chat\.sendNowPending"\)\s*: pending\s*\? t\("common\.saving"\)\s*: t\("chat\.sendNow"\)\}/,
+    /\{promoted\s*\? t\(deliveryUncertain \? "chat\.sendNowUncertain" : "chat\.sendNowPending"\)\s*: pending\s*\? t\("common\.saving"\)\s*: t\("chat\.sendNow"\)\}/,
   );
   assert.equal(
     (composer.match(/disabled=\{actionsLocked\}/g) ?? []).length,
@@ -202,19 +204,15 @@ test("editing a queued prompt needs an empty composer and restores its draft", (
   assert.doesNotMatch(queueSlice, /text: item\.content/);
 });
 
-test("new task persists or reuses an empty session and keeps the run flag scoped", () => {
+test("new task enters an unsent in-memory draft without creating an empty session row", () => {
   const newSession = sessionSlice.match(
     /newSession: async [\s\S]*?\n    forkSession: async/,
   )?.[0] ?? "";
   assert.ok(newSession.length > 0, "newSession implementation not found");
-  assert.match(newSession, /latestSessionInScope/);
-  assert.match(newSession, /sessionIsReusableEmpty/);
-  assert.match(newSession, /persistSessionAndSelect/);
-  assert.match(newSession, /pendingNewSessionRequests/);
-  assert.doesNotMatch(newSession, /refreshSessions/);
-  // A newly selected empty session uses its own run state, so a turn still
-  // streaming in the previous session cannot leave it stuck on the stop
-  // button.
+  assert.match(newSession, /openDraft\(/);
+  assert.match(newSession, /activeSessionId: undefined/);
+  assert.match(newSession, /isRunning: false/);
+  assert.doesNotMatch(newSession, /api\.createSession/);
   assert.match(
     sessionCoordination,
     /async function persistSessionAndSelect[\s\S]*?\n    return sessionId;\n  }\n/,
@@ -281,16 +279,16 @@ test("send clears the composer before the round trip and restores a rejected dra
   assert.match(restore, /setCursor\(restored\.text\.length\);/);
 });
 
-test("mode slash prefixes send the trailing prompt and retain failed drafts", () => {
+test("task slash prefixes send the trailing prompt and retain failed drafts", () => {
   const submit = submitHook.match(
     /const submit = async \(steering = false\) => \{[\s\S]*?\n  \};/,
   )?.[0] ?? "";
   assert.ok(submit.length > 0, "composer submit implementation not found");
   assert.match(submit, /const commandBody =/);
-  assert.match(submit, /const isModeCommand =/);
+  assert.match(submit, /const isTaskSlashCommand =/);
   assert.match(
     submit,
-    /if \(isModeCommand && commandBody\)[\s\S]*?await runPaletteCommand\(command\.id\);[\s\S]*?const accepted = await sendPrompt\([\s\S]*?draft\.draftSnapshot\(visibleCommandBody\)[\s\S]*?if \(accepted\) draft\.clearDraftForKey\(submittedDraftKey, submittedDraftRevision, submittedDraft\);/,
+    /if \(isTaskSlashCommand && commandBody\)[\s\S]*?const accepted = await sendPrompt\([\s\S]*?taskSnapshot[\s\S]*?if \(accepted\) \{\s*draft\.clearDraftForKey\(submittedDraftKey, submittedDraftRevision, submittedDraft\);/,
   );
   assert.match(
     submit,
@@ -410,7 +408,7 @@ test("the user row is inserted before the host round trip and echoed under the s
   // The host persists and echoes under the renderer's id when it is a fresh UUID.
   assert.match(
     main,
-    /id: durableUserMessageId\(\s*req\.messageId,\s*Array\.isArray\(session\.messages\)\s*\?\s*session\.messages\s*:\s*\[\],\s*\)/,
+    /let userMessageId = durableUserMessageId\(\s*req\.messageId,\s*Array\.isArray\(session\.messages\)\s*\?\s*session\.messages\s*:\s*\[\],\s*\)/,
   );
   assert.match(attachments, /export function durableUserMessageId\([\s\S]*?UUID_PATTERN\.test\(requested\)[\s\S]*?!existing\.some\(\(message\) => message\?\.id === requested\)/);
 });

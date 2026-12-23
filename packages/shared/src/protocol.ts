@@ -1,8 +1,8 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 38 as const;
+export const SCHEMA_VERSION = 45 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.25.0-beta.4";
+export const APP_VERSION = "0.25.2-beta.2";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -194,6 +194,7 @@ export const IPC = {
     /** Deterministic first-prompt title for a session that is still untitled. */
     sessionDeriveTitle: "pi-desktop/session/deriveTitle",
     sessionConfigure: "pi-desktop/session/configure",
+    sessionConfigureModel: "pi-desktop/session/configureModel",
     sessionImportScan: "pi-desktop/session/importScan",
     sessionImportRun: "pi-desktop/session/importRun",
     modelConfigImportScan: "pi-desktop/modelConfig/importScan",
@@ -201,9 +202,6 @@ export const IPC = {
     sessionDeleteMessage: "pi-desktop/session/deleteMessage",
     sessionRetractPendingPrompt: "pi-desktop/session/retractPendingPrompt",
     sessionReplaceMessages: "pi-desktop/session/replaceMessages",
-    sessionSaveRevision: "pi-desktop/session/saveRevision",
-    sessionListRevisions: "pi-desktop/session/listRevisions",
-    sessionActivateRevision: "pi-desktop/session/activateRevision",
     sessionGetScratchPath: "pi-desktop/session/getScratchPath",
     sessionOpenScratchPath: "pi-desktop/session/openScratchPath",
     projectOpenFolder: "pi-desktop/project/openFolder",
@@ -216,7 +214,9 @@ export const IPC = {
     backgroundTasksList: "pi-desktop/backgroundTasks/list",
     backgroundTasksOutput: "pi-desktop/backgroundTasks/output",
     backgroundTasksStop: "pi-desktop/backgroundTasks/stop",
+    backgroundTasksStopSession: "pi-desktop/backgroundTasks/stopSession",
     backgroundTasksCancelContinuation: "pi-desktop/backgroundTasks/cancelContinuation",
+    subagentsList: "pi-desktop/subagents/list",
     configSyncConfigure: "pi-desktop/configSync/configure",
     configSyncTest: "pi-desktop/configSync/test",
     configSyncSyncNow: "pi-desktop/configSync/syncNow",
@@ -524,6 +524,13 @@ export const IPC = {
     workPanelTabMenu: "pi-desktop/workPanel/tabMenu",
     traySetSessionPreferences: "pi-desktop/tray/setSessionPreferences",
     nativeMenuAction: "pi-desktop/menu/nativeAction",
+    expertsList: "pi-desktop/experts/list",
+    expertsResolve: "pi-desktop/experts/resolve",
+    expertsConfirmResolve: "pi-desktop/experts/confirmResolve",
+    expertsPendingConfirmations: "pi-desktop/experts/pendingConfirmations",
+    taskEnterPlan: "pi-desktop/task/enterPlan",
+    taskExitPlan: "pi-desktop/task/exitPlan",
+    taskStartGoal: "pi-desktop/task/startGoal",
   },
   event: {
     lanWebUiCatalogChanged: "pi-desktop/lan-webui/catalogChanged",
@@ -538,6 +545,8 @@ export const IPC = {
     configSyncChanged: "pi-desktop/configSync/event/changed",
     /** A chat-started background task started, exited, or was stopped. */
     backgroundTasksChanged: "pi-desktop/backgroundTasks/event/changed",
+    /** Live subagent registry state changed for a session. */
+    subagentsChanged: "pi-desktop/subagents/event/changed",
     /** What a running sync is doing, while it is still running. */
     configSyncProgress: "pi-desktop/configSync/event/progress",
     extensionsUiPrompt: "pi-desktop/extensions/event/uiPrompt",
@@ -547,6 +556,7 @@ export const IPC = {
     agentQueueChanged: "pi-desktop/agent/event/queueChanged",
     hostStatus: "pi-desktop/app/event/hostStatus",
     toast: "pi-desktop/app/event/toast",
+    providerContextChanged: "pi-desktop/provider/event/contextChanged",
     /**
      * The first plaintext hop to an endpoint the user typed, sent once and only
      * until the shell records `networkPolicy.insecureNoticeAcknowledged`. The
@@ -570,6 +580,8 @@ export const IPC = {
      */
     pluginComposerSuggestion: "pi-desktop/plugin/composer/event/suggestion",
     composerFileLines: "pi-desktop/composer/event/fileLines",
+    /** A picked Browser element sent to the Composer (`BrowserElementAttachment`, #2393). */
+    composerBrowserElement: "pi-desktop/composer/event/browserElement",
     windowMaximized: "pi-desktop/window/event/maximized",
     windowFullScreen: "pi-desktop/window/event/fullscreen",
     windowWorkPanelResize: "pi-desktop/window/event/workPanelResize",
@@ -586,6 +598,8 @@ export const IPC = {
     modesChanged: "pi-desktop/modes/event/changed",
     goalsChanged: "pi-desktop/goals/event/changed",
     modesCatalogChanged: "pi-desktop/modes/event/catalogChanged",
+    expertsChanged: "pi-desktop/experts/event/changed",
+    sessionTaskChanged: "pi-desktop/task/event/changed",
     todosChanged: "pi-desktop/todos/event/changed",
     providersOauth: "pi-desktop/providers/oauth/event",
     mcpOauth: "pi-desktop/mcp/oauth/event",

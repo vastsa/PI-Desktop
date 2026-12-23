@@ -67,41 +67,10 @@ test("message image chips carry no tile or stroke of their own (D297)", () => {
   assert.match(block, /display: inline-flex;/);
 });
 
-test("a chip inside a message reads at that message's own type scale", () => {
-  const start = messages.indexOf(".message-row .composer-chip {");
-  assert.notEqual(start, -1, "message chip type rule is missing");
-  const block = messages.slice(start, messages.indexOf("}", start));
-  // The composer's fixed 11.5px/20px chip is a draft-only box. In a message the
-  // tile is sized by the inherited leading and sits on the line, so the label
-  // reads on the message's own baseline instead of poking out of a 20px tile.
-  assert.match(block, /font: inherit;/);
-  assert.match(block, /height: auto;/);
-  assert.match(block, /line-height: inherit;/);
-  assert.match(block, /vertical-align: top;/);
-  assert.doesNotMatch(block, /--text-xs-plus/);
-  assert.doesNotMatch(block, /height: 20px/);
-});
-
-test("a conversation chip breaks with the line instead of emptying it", () => {
-  const selector = '.message-row .composer-chip[data-action="open-session-reference"]';
-  const start = messages.indexOf(`${selector} {`);
-  assert.notEqual(start, -1, "the conversation chip has no inline-run rule");
-  const block = messages.slice(start, messages.indexOf("}", start));
-  // Chromium never fragments a `<button>`: as one, a chip that does not fit is
-  // pushed whole onto the next line and the line it left keeps its blank. An
-  // inline run breaks with the text, so its first line still reaches the edge.
-  assert.match(block, /display: inline;/);
-  assert.match(block, /white-space: normal;/);
-  assert.match(block, /box-decoration-break: clone;/);
-  const nameStart = messages.indexOf(`${selector} .composer-chip-name {`);
-  assert.notEqual(nameStart, -1, "the label is never told it may break");
-  const nameBlock = messages.slice(nameStart, messages.indexOf("}", nameStart));
-  assert.match(nameBlock, /overflow-wrap: anywhere;/);
-  assert.match(nameBlock, /white-space: normal;/);
-  assert.doesNotMatch(nameBlock, /text-overflow: ellipsis;/);
-  const iconStart = messages.indexOf(`${selector} .composer-chip-icon {`);
-  assert.notEqual(iconStart, -1, "an inline run has no flex gap, so the icon needs its own");
-  assert.match(messages.slice(iconStart, messages.indexOf("}", iconStart)), /margin-right:/);
+test("only non-user prose rescales or fragments composer chips", () => {
+  assert.doesNotMatch(messages, /\.message-row \.composer-chip/);
+  assert.match(messages, /\.message-row:not\(\.user\) \.composer-chip \{[^}]*font: inherit;/);
+  assert.match(messages, /\.message-row:not\(\.user\) \.composer-chip\[data-action="open-session-reference"\] \{[^}]*display: inline;[^}]*box-decoration-break: clone;/);
 });
 
 test("dead components are gone", () => {

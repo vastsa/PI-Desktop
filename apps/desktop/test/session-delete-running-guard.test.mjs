@@ -62,6 +62,7 @@ function buildHarness({ hostCall, sidecarCall }) {
     "../services/session-search": {
       searchSessionsAcrossSources: async () => ({ hits: [], nextOffset: null }),
     },
+    "../experts/expert-launch": { prepareExpertForTurnLaunch: async () => ({ ok: true }), validateSessionBaseModeSwitch: async () => undefined },
   });
   registerSessionIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },

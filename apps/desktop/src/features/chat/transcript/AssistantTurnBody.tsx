@@ -14,6 +14,8 @@ import { resolveShowThinking } from "../../../lib/thinking-visibility";
 import { resolveTranscriptDisplayMode } from "../../../lib/transcript-display-mode";
 import { cachedVisibleProcessSteps } from "../../../lib/transcript-activity-summary";
 import { useAppStore } from "../../../stores/app-store";
+import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
+import { useLiveSubagentIndex } from "../subagents/live-subagents-store";
 import { ReviewChangeCard } from "../../../components/ReviewChangeCard";
 import { GeneratedImages } from "./GeneratedImages";
 import { ToolRow } from "./ToolRow";
@@ -66,9 +68,16 @@ export const AssistantTurnBody = memo(function AssistantTurnBody({
   // Delegation status/timing depends on actual tool messages, never on thinking
   // or text and never on a Task's attached child transcript identity.
   const delegationItems = useMemo(() => tools.map((message) => ({ kind: "tool" as const, message })), [tools]);
+  const paneSessionId = useSlotSessionId();
+  const sessionId = useAppStore((state) => paneSessionId || state.activeSessionId);
+  const liveSubagents = useLiveSubagentIndex(sessionId);
   const rawDelegationStatuses = useMemo(
-    () => collectDelegationStatuses(delegationItems, { turnLive: isActive || delegationsLive === true }),
-    [delegationItems, isActive, delegationsLive],
+    () =>
+      collectDelegationStatuses(delegationItems, {
+        turnLive: isActive || delegationsLive === true,
+        liveSubagents,
+      }),
+    [delegationItems, isActive, delegationsLive, liveSubagents],
   );
   const rawDelegationTimings = useMemo(
     () => collectDelegationTimings(delegationItems),

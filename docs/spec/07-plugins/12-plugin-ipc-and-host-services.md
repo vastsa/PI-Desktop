@@ -13,6 +13,12 @@ The following is a logical responsibility map, not a list of exported classes.
 Rust host-core owns the durable plugin registry, installation, and marketplace
 operations under `crates/host-core/src/plugins/`.
 
+The [session artifacts gateway](03-plugin-api.md#session-artifacts-local-selected-session-only)
+serves both the panel bridge and plugin process. Neither can call the internal
+Host RPC directly. The main process owns selection, scope, the native Save As
+dialog and OS reveal. Rust verifies version ownership, active history and
+object integrity. Session selection is independent of the workspace folder.
+
 ```text
 PluginManager
  ├─ PluginRegistryStore
@@ -40,7 +46,14 @@ They are not plugin-process APIs or panel bridge channel names. The handler
 registrations, rather than the conceptual services above, define what is callable.
 
 ### plugin domain
-- `plugin/list`
+- `plugin/list` — ready plugins may include `uiSlots`; authorized renderer
+  descriptors may also include `activateOn` (manifest §3.3).
+- `commandPalette/execute(commandId, owner?)` — existing one-argument palette
+  calls are unchanged. Host slot controls additionally supply `{ pluginId,
+  slotId }`. After resolving the workspace, main checks that the same load is
+  ready, active, owns the registered command and names it in that declaration.
+  It rejects built-ins, extension commands and stale or mismatched owners.
+  The command receives no message, session, draft or DOM payload.
 - `plugin/rendererCall`
 - `plugin/composerTransform`
 - `plugin/importExtension`
@@ -133,6 +146,15 @@ host-core through `ipc/market-ipc.ts`.
 - `IPC.event.toast` — `pi-desktop/app/event/toast`, including runtime crash and
   development reload feedback
 
+Composer `target` and `offer` messages optionally carry `retainForSession`.
+The main-window-only `plugin/composer/suggestionResult` reply can acknowledge
+inactive retention separately from visibility. A selection-only `clear` sets
+`preserveRetained`; a turn or plugin clear does not. For an explicit refresh
+the renderer replies with `action: "regenerate"` and the offer's `requestId`.
+Main resolves the owner from the outstanding group, not from caller-supplied
+plugin or session IDs, and checks project eligibility and turn before delivery.
+No draft content is included in this exchange.
+
 There are no separate load-error, permission-required, or update-available
 events in `IPC.event`. Development permission reviews are invoke responses;
 update discovery is the result of `market/checkUpdates`. Install/update progress
@@ -141,11 +163,13 @@ is forwarded from the host's `plugin.installProgress` notification.
 The shipped `pluginChanged` event carries a `reason` so the renderer can decide
 what to refetch. Reasons include `install`, `loadDev`, `reload`, `settings`,
 `scope`, `enable`, `disable`, `uninstall`, `crash`, `service`, `restore`,
-`market.install`, `market.applyUpdates`, and `themes` (runtime `themes.upsert` /
-`themes.remove` / `themes.setVariables`). `service` fires on every
-supervision transition and is the cheapest of them — only the service list needs
-a reload. `restore` fires once when startup recovery has loaded the enabled
-plugins, so a surface that listed them earlier still sees them.
+`recover`, `market.install`, `market.applyUpdates`, and `themes` (runtime
+`themes.upsert` / `themes.remove` / `themes.setVariables`). `service` fires on
+every supervision transition and is the cheapest of them — only the service
+list needs a reload. `restore` fires once when startup recovery has loaded the
+enabled plugins, so a surface that listed them earlier still sees them.
+`recover` fires when a host that exited on an unresponsive parent was reloaded
+by the supervisor, so its contributions and views reappear without a restart.
 
 `settingsChanged` (`pi-desktop/app/event/settingsChanged`) carries a settings
 patch when the **host** writes app settings outside the renderer path — today
@@ -189,6 +213,22 @@ the drop is ignored.
 If the drop target changes while Main stores the reference, Main discards the
 unclaimed record only if its path still resolves to the original record path.
 
+The bundled Browser chrome (`pi.browser/browser`) also has host-owned panel
+channels: `browser.pickElement` and `browser.cancelElementPick`. Main answers
+them before the plugin runtime for the visible built-in sender with live
+project and permission checks. The start payload identifies the request,
+session and tab. Only its sender and request can cancel it. Readiness events
+are scoped to that request. Other plugins fall through to their own channels.
+`pi-desktop/composer/event/browserElement` transfers `{ attachment, expiresAt }`
+and a one-use message port to the main window, never to the panel. The
+Composer requests a localized HTML name; Main writes the bounded attachment
+and revalidates ownership before granting the file. A boolean reply confirms
+insertion or refusal. Preparation and acknowledgement each have their own
+ten-second deadline; the insertion grant expires one second before the
+acknowledgement deadline. See
+`03-plugin-api.md` (browser element picking) and the
+[element pick ADR](../../adr/browser-element-pick-to-composer.md).
+
 ## 4.1 Events (host → plugin process)
 
 The broker also pushes one-way frames down to a plugin's `utilityProcess`:
@@ -217,7 +257,7 @@ handler is logged, never fatal. This is the same channel that finally makes
 
 ### Query
 - The command palette only queries contributions that are enabled + loaded successfully
-- Agent sees registered tools; Plan/Goal sees only tools with non-empty
+- Agent and PTC discover registered tools; Contract policy permits only tools with non-empty
   runtime `planSafeActions`, and execution rechecks `args.action` against them
 
 ### Deregistration
@@ -369,15 +409,24 @@ These methods are additive to host RPC protocol v11. They do not grant access to
 Plugin agent tools execute in the desktop runner (Electron main), while the
 permission gate and result envelope stay in host-core:
 
-1. Model calls `plugin_<pluginIdSafe>_<toolName>`; the sidecar forwards it
+1. The model (in PTC, its script) calls `plugin_<pluginIdSafe>_<toolName>`; the sidecar forwards it
    to host `tools.execute` like any built-in tool.
-2. host-core resolves the durable operating mode first. In Agent it runs the
+2. host-core resolves the durable operating mode first. Under Agent policy it runs the
    normal permission flow (risk, session grants, no automatic deadline), then emits
    notification `plugins.execute`
-   `{ executionId, sessionId, toolCallId, toolName, args, turnId }`. `turnId` is
+   `{ executionId, sessionId, toolCallId, toolName, args, turnId, mode, ptcBinding? }`. `turnId` is
    the runtime turn identity, forwarded unchanged so the plugin tool context can
    be matched against the `session:turnEnded` event.
-3. Plan/Goal calls without `planSafeActions` fail at the host policy gate.
+3. For PTC and bound Agent script calls, Main checks the turn, project and
+   registration binding again after approval. A replaced registration fails
+   without invoking the new handler. Stop cancels session tool invocations;
+   the plugin process exposes cancellation through the handler's `ctx.signal`.
+   Main rechecks the turn and project before MCP dispatch after OAuth,
+   connection and recovery waits, and when a bound plugin or MCP call settles.
+   A late reply becomes `TOOL_TURN_CANCELLED`, not a result for the script.
+   This cannot undo a side effect already performed. Plugin handlers receive Agent policy,
+   not the binding. Contract
+   calls without `planSafeActions` fail at the host policy gate.
    Admitted calls carry mode and the allowed actions; the desktop plugin runner
    rejects missing or unlisted `args.action` before plugin code. Agent calls
    use the normal permission flow. Electron answers through RPC
@@ -396,8 +445,9 @@ The model-facing registry gains plugin tools per prompt: main passes registered
 defs (`fullName`, description, JSON-schema parameters) to `agent.prompt`, and
 the runtime keeps them in a deferred catalog instead of serializing every
 schema into the first request. The model loads a matching plugin tool through
-the local `ToolSearch` tool; the next turn receives the selected schema and
-then uses the same host permission/dispatch path above. Covered by protocol
+the local `ToolSearch` tool. In PTC the next script gets the binding, not the
+provider. In Agent the next request receives the selected schema. Both use
+the same Host permission and dispatch path. Covered by protocol
 smoke scenario E2E-024 and the runtime-loading scenario E2E-008a.
 
 Tools discovered from a plugin's MCP servers enter the same registry under

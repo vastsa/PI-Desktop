@@ -37,6 +37,7 @@ const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
   "../services/session-collaboration": collaboration,
   "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },
   "../services/session-search": { searchSessionsAcrossSources: async () => ({ hits: [], nextOffset: null }) },
+  "../experts/expert-launch": { prepareExpertForTurnLaunch: async () => ({ ok: true }), validateSessionBaseModeSwitch: async () => undefined },
 });
 const summary = {
   sessionId: "worker-session-id",
@@ -83,6 +84,10 @@ function rendererApi(invoke) {
   let bridge;
   const rendererHealth = load("../electron/shared/renderer-health.ts", {});
   load("../electron/preload/index.ts", {
+    "./browser-element": load("../electron/preload/browser-element.ts", {
+      "@pi-desktop/shared/protocol": shared,
+      electron: { ipcRenderer: { on: channel => assert.equal(channel, IPC.event.composerBrowserElement) } },
+    }),
     "../shared/renderer-health": rendererHealth,
     electron: {
       contextBridge: { exposeInMainWorld: (name, value) => {
@@ -102,6 +107,7 @@ function rendererApi(invoke) {
   });
   const { api } = load("../src/lib/api.ts", {
     "@pi-desktop/shared": shared,
+    "./composer-suggestion-message": load("../src/lib/composer-suggestion-message.ts", {}),
     "./plan-history": load("../src/lib/plan-history.ts", {}),
     "./plugin-view-api": load("../src/lib/plugin-view-api.ts", { "@pi-desktop/shared": shared }),
     "./remote-ipc-safety": load("../src/lib/remote-ipc-safety.ts", {
@@ -109,11 +115,9 @@ function rendererApi(invoke) {
       i18next: { default: i18n },
     }),
     "./remote-session-safety": load("../src/lib/remote-session-safety.ts", {}),
-    // Pure resolver for the recent-session preferences: no IPC surface.
-    "./sidebar-recent-sessions-settings.ts": load(
-      "../src/lib/sidebar-recent-sessions-settings.ts",
-      {},
-    ),
+    "./session-auto-archive.ts": load("../src/lib/session-auto-archive.ts", {}),
+    "./retired-settings.ts": load("../src/lib/retired-settings.ts", {}),
+    "./transcript-display-mode.ts": load("../src/lib/transcript-display-mode.ts", {}),
   }, {
     window: { piDesktop: bridge },
   });

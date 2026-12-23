@@ -33,6 +33,7 @@ A plugin can contribute one or more of these capabilities:
 | Session context card | A host-rendered group of text rows for the selected local session | `contributes.contextCards`, `ui.contextCards`, [process hooks](#local-session-context-cards) |
 | Global shortcut | Invoke your command while the app is unfocused | `contributes.globalShortcuts`, `pi.keyboard`, `keyboard.globalShortcut` |
 | Trusted agent extension | pi ExtensionAPI hooks, tools, commands, and custom agents | `contributes.agentExtensions`, `agent.extension` |
+| Session Expert | Multi-version, session-scoped specialist runtime with private tools/MCP/skills, role grants, `beforeTurnFinish` checks, `requestConfirmation` cards, and `ctx.state` | `contributes.experts`, `agent.expert`, `defineExpert` |
 | Real-time connection | Host-owned, bounded WebSockets | `pi.net.websocket`, `net.websocket` |
 | Browser / desktop control | Reviewed browser or app operations | `pi.browser`, `browser.cdp`; `pi.desktop`, `desktop.control` |
 | Speech adapter | Add a speech protocol handled by the plugin process | `pi.speech`, `speech.adapter.register` |
@@ -361,6 +362,11 @@ Plan/Goal requires `args.action` to be in that list. Risk `low`, a session grant
 or `auto` cannot substitute for it. See [the API contract](spec/07-plugins/03-plugin-api.md#agent).
 Use `context.signal` for cancellation and `context.sessionId` / `turnId` to
 associate async work with the invoking turn. Never substitute the visible session.
+
+In [PTC](guide/ptc.md), the model activates the tool with `ToolSearch` and calls
+it from the next script. Register it once as usual. `context.mode` describes
+the tool policy: both Agent and PTC supply `agent`. It is not a script detector
+or a substitute for checking permissions. The script's binding stays private.
 
 ### 6.2 Skill
 
@@ -996,9 +1002,70 @@ through the window's import map, so no bundled React is needed.
 app's own React, so `renderer.extension` is a high-risk permission: grant it
 only to code you trust.
 
-`examples/plugins/ui-slots-lab` mounts a sample on every slot.
+`examples/plugins/ui-slots-lab` mounts a sample on every slot. For a smaller
+example, load `examples/plugins/code-review` as a development plugin. Click
+**Review help**, then type `/review` in a local chat. The first `/` activates
+the renderer and **Review code** offers a prompt chip. Replies with fenced code
+gain **Insert review prompt** near the viewport. It inserts plain text without
+reading the draft or sending it. Disable competing `/` providers for this demo.
 `packages/plugin-sdk/src/renderer.ts` carries the types and each slot's props,
 and the manifest side is [spec 07-plugins/02 §3.2](spec/07-plugins/02-plugin-manifest-schema.md).
+
+#### Choose the smallest UI contribution
+
+For a label, badge, command button or menu, let the host draw the control.
+Register the command with `pi.commands.register` in your main entry and use
+the same command ID in both declarations. This path does not need `renderer`
+or `renderer.extension` and does not pass message content to the command.
+
+```json
+{
+  "contributes": {
+    "commands": [{ "id": "demo.run", "title": "Run report" }],
+    "uiSlots": [
+      { "id": "report", "slot": "composerControl", "position": "right", "title": "Report", "command": "demo.run" }
+    ]
+  }
+}
+```
+
+For custom React UI, keep the renderer grant. To delay the entire renderer
+until a matching tool, closed code fence or typed trigger, add e.g.
+`"rendererActivation": [{ "slot": "blockRenderer", "key": "demo.lab:chart" }]`
+under `contributes` for plugin `demo.lab`. Register the matching slot from
+`onLoad`. This does not delay `main` or reserve a key. Omit the array if any
+custom toolbar button must be available immediately. `activationEvents` alone
+does not defer loading.
+
+For a large reply widget, defer just its component. Keep the registration
+handle if a setting can change ordering or matching without a full reload:
+
+```js
+export function onLoad(pi) {
+  const report = pi.slots.register({
+    slot: "entryExtra",
+    id: "report",
+    when: { hasCode: true },
+    visibility: "visible",
+    load: async (signal) => {
+      const module = await import("./report.mjs");
+      signal.throwIfAborted();
+      return module.Report;
+    },
+  });
+  report.update({ order: 10 });
+}
+```
+
+Call `report()` to unregister early. Group synchronous changes with
+`pi.slots.batch(() => { ... })`. A visible-only component can remount; keep
+durable state outside it. For timers or listeners, create a scope inside the
+component's effect, add cleanup functions with `scope.add`, pass `scope.signal`
+to cancellable work and return `scope.dispose` from the effect. Create the
+scope with `pi.slots.createScope()`. Unload also disposes outstanding scopes.
+Feature-detect the new methods when supporting older hosts; use an eager
+`component` and a normal disposer there. See [slot options and lifetimes](spec/07-plugins/03-plugin-api.md).
+
 ### 6.13 Model providers and OAuth
 
 Declare providers with `provider.register`. The host owns the provider row,
@@ -1245,6 +1312,450 @@ prompts, and destructive operations ask every time. Session collaboration `spawn
 supplies source session/turn identity. Read the [desktop-control contract](spec/07-plugins/03-plugin-api.md)
 before using operations that create, prompt, cancel, or delete sessions.
 
+### 6.19 Session Experts
+
+Session Experts let a plugin ship versioned, session-scoped specialists that
+combine instructions, private tools, private MCP servers, private skills, local
+subagents, persistent per-session state (`ctx.state`), pre-completion quality
+gates (`beforeTurnFinish`), and declarative user confirmation cards
+(`requestConfirmation`).
+
+#### Mental model
+
+PI-Desktop keeps three concepts orthogonal at the session level:
+
+| Concept | Role | Scope |
+|---|---|---|
+| **Base Mode** (`agent` \| `ptc`) | How ordinary turns execute tools (direct calls vs QuickJS PTC sandbox) | Per session, switchable between turns (when allowed by the Expert) |
+| **Exclusive Task** (`plan` \| `goal`) | Host-managed structured workflow occupying the session's single task slot | Active until Plan finishes or Goal completes/terminates |
+| **Session Expert** | Versioned plugin specialist bound to a session on first message | Locked to the session's `pluginId`, `expertId`, and `boundVersion` |
+
+Every Expert contribution requires `"agent.expert"` in `manifest.permissions`.
+If any version declares remote HTTP/HTTPS `privateMcpServers`, also declare
+`"net": { "domains": [...] }` (or `"net.anyHost"` when endpoints are user-configured).
+Plugin-level `mcp.server.local` / `mcp.server.remote` permissions are **not**
+required for Expert-private MCP servers, because those servers are scoped strictly
+to the bound Expert session and governed by role grants and `netGrant`.
+
+#### Complete runnable tutorial
+
+Create the following directory layout (a production example ships in
+`apps/desktop/resources/plugins/pi.expert-rust-auditor`):
+
+```text
+local.release-guard/
+├── manifest.json
+├── main.js
+├── assets/
+│   └── avatar.svg
+├── skills/
+│   └── release-checklist.md
+└── experts/
+    └── v2.mjs
+```
+
+**`manifest.json`**
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "local.release-guard",
+  "name": "Release Guard",
+  "version": "2.0.0",
+  "description": "Session Expert guarding code reviews and release plans.",
+  "main": "main.js",
+  "permissions": ["agent.expert"],
+  "engines": { "piDesktop": ">=0.25.0-beta.5" },
+  "activationEvents": ["onStartup"],
+  "net": {
+    "domains": ["mcp.example.com"]
+  },
+  "contributes": {
+    "settings": [
+      { "key": "registryToken", "title": "Registry Token", "type": "string", "secret": true }
+    ],
+    "experts": [
+      {
+        "id": "release-guard",
+        "label": "Release Guard",
+        "description": "Reviews diffs and release plans before completion.",
+        "avatar": "assets/avatar.svg",
+        "latest": "2.0.0",
+        "versions": {
+          "2.0.0": {
+            "entry": "experts/v2.mjs",
+            "prompt": "Verify changelog notes, rollback steps, and test evidence before finishing.",
+            "baseModes": {
+              "allowed": ["agent", "ptc"],
+              "preferred": "ptc"
+            },
+            "skills": ["skills/release-checklist.md"],
+            "privateTools": [
+              {
+                "name": "check_notes",
+                "description": "Check release notes and record audit count in ctx.state.",
+                "risk": "low",
+                "planSafeActions": ["preview"],
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "action": { "type": "string", "enum": ["preview", "stamp"] },
+                    "target": { "type": "string" }
+                  },
+                  "required": ["action"]
+                }
+              },
+              {
+                "name": "inspect_signing",
+                "description": "Inspect signing status (granted only to release-auditor).",
+                "risk": "medium",
+                "schema": {
+                  "type": "object",
+                  "properties": { "artifact": { "type": "string" } },
+                  "required": ["artifact"]
+                }
+              }
+            ],
+            "privateMcpServers": [
+              {
+                "id": "local_index",
+                "label": "Local Index",
+                "transport": "stdio",
+                "command": "./mcp/index-server.mjs"
+              }
+            ],
+            "subagents": {
+              "inheritGlobal": true,
+              "local": [
+                {
+                  "name": "release-auditor",
+                  "description": "Checks signing metadata and release checklist.",
+                  "prompt": "Audit signing metadata using inspect_signing and report facts only.",
+                  "builtinTools": ["Read", "Grep", "Glob"],
+                  "tools": ["inspect_signing"],
+                  "skills": ["skills/release-checklist.md"]
+                }
+              ]
+            },
+            "roles": {
+              "main": {
+                "tools": ["check_notes"],
+                "mcp": ["local_index"],
+                "skills": ["skills/release-checklist.md"]
+              },
+              "release-auditor": {
+                "tools": ["inspect_signing"],
+                "skills": ["skills/release-checklist.md"]
+              }
+            },
+            "checks": [
+              {
+                "id": "release-gate",
+                "appliesTo": ["delivery", "planDraft", "goalStage"],
+                "required": true,
+                "timeoutMs": 20000
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}
+```
+
+**`main.js`**
+
+```js
+module.exports = {
+  async onLoad() {},
+  async onUnload() {},
+};
+```
+
+**`experts/v2.mjs`**
+
+```js
+import { defineExpert } from "@pi-desktop/plugin-sdk";
+
+export default defineExpert({
+  async onActivate(ctx) {
+    await ctx.state.set("activatedVersion", ctx.version);
+  },
+
+  async onDeactivate(_ctx) {
+    // Release any module-local caches here.
+  },
+
+  tools: {
+    async check_notes(args, ctx) {
+      const action = String(args.action ?? "preview");
+      const count = Number((await ctx.state.get("checkCount")) ?? 0) + 1;
+      await ctx.state.set("checkCount", count);
+      await ctx.state.writeFile(
+        "last-check.json",
+        JSON.stringify({ action, count, version: ctx.version }, null, 2),
+      );
+      const body = args.target && ctx.readWorkspaceFile
+        ? await ctx.readWorkspaceFile(String(args.target))
+        : undefined;
+      return { ok: true, action, count, bytesRead: body?.length ?? 0 };
+    },
+
+    async inspect_signing(args, ctx) {
+      const artifact = String(args.artifact ?? "");
+      await ctx.state.set("lastArtifact", artifact);
+      return { artifact, status: "needs_review" };
+    },
+  },
+
+  checks: {
+    async "release-gate"(input, ctx) {
+      if (input.surface === "planDraft") {
+        const md = input.candidate.planMarkdown ?? "";
+        if (!/rollback/i.test(md)) {
+          return {
+            action: "revise",
+            reason: "missing_rollback",
+            message: "Add a Rollback section before submitting the plan.",
+          };
+        }
+        return { action: "accept", summary: "Plan includes rollback steps" };
+      }
+
+      if (input.surface === "goalStage") {
+        if (!input.candidate.stageSummary?.trim()) {
+          return {
+            action: "revise",
+            reason: "missing_stage_summary",
+            message: "Summarize completed verification evidence for this Goal stage.",
+          };
+        }
+        return { action: "accept", summary: "Goal stage evidence recorded" };
+      }
+
+      const text = input.candidate.assistantText ?? "";
+      if (text.includes("NEEDS-RELEASE-CONFIRM")) {
+        if (!input.confirmationReply) {
+          return {
+            action: "requestConfirmation",
+            confirmation: {
+              title: "Confirm release waiver?",
+              summary: "The final response asks to proceed with a waiver. Confirm how to continue.",
+              actions: [
+                { id: "approve", label: "Approve waiver", variant: "primary" },
+                { id: "revise", label: "Require fix", variant: "secondary", allowNote: true },
+              ],
+            },
+          };
+        }
+        if (input.confirmationReply.actionId === "approve") {
+          await ctx.state.set("waiverApproved", true);
+          return { action: "accept", summary: "User approved release waiver" };
+        }
+        const note = input.confirmationReply.note?.trim();
+        return {
+          action: "revise",
+          reason: "waiver_rejected",
+          message: `User rejected the waiver.${note ? ` Guidance: ${note}` : ""}`,
+        };
+      }
+
+      if (!text.includes("VERIFIED")) {
+        return {
+          action: "revise",
+          reason: "missing_verified_marker",
+          message: "Include VERIFIED after running check_notes.",
+        };
+      }
+      return { action: "accept", summary: "Release checks passed" };
+    },
+  },
+});
+```
+
+**`assets/avatar.svg`**
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="16" fill="#1e293b"/>
+  <path d="M20 44L32 18l12 26H20z" fill="#38bdf8"/>
+</svg>
+```
+
+> **Note:** At runtime, Expert entry modules run in the dedicated plugin Expert host without bundling dependencies unless you pre-bundle them. For standalone JS/MJS plugins that do not install `@pi-desktop/plugin-sdk`, you may omit the `import { defineExpert }` wrapper and simply `export default { onActivate, tools, checks }` — `defineExpert` is a pure identity helper for TypeScript type inference.
+
+#### Field-by-field Manifest Reference
+
+**Top-level `contributes.experts[]` entry**
+
+| Field | Type | Required / Default | Validation & Limits |
+|---|---|---|---|
+| `id` | `string` | Required | `^[a-z][a-z0-9._-]{0,63}$`; unique per plugin; prototype keys (`__proto__`, `constructor`, `prototype`) forbidden; max **16** Experts per plugin |
+| `label` | `string` | Required | Non-empty display label shown in the `+` menu and hover card (toolbar chip compacts to 5 chars; avatar-only at `<= 560px`) |
+| `description` | `string` | Optional | Short explanation shown in the hover card and picker tooltip |
+| `avatar` | `string` | Optional | Safe plugin-relative path ending in `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, or `.svg`, max **256 KiB** (`262144` bytes). No remote URLs, absolute paths, `..`, or escaping symlinks. Host validates magic bytes and rejects active/external SVG content; omitted or invalid avatars fall back to the monogram |
+| `latest` | `string` | Required | Must be an own key present in `versions`; new sessions only see `latest` |
+| `versions` | `Record<string, Version>` | Required | 1..**16** entries; version keys match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; prototype keys forbidden |
+
+**`versions.<ver>` entry**
+
+| Field | Type | Required / Default | Validation & Limits |
+|---|---|---|---|
+| `entry` | `string` | Optional | Safe plugin-relative path to JS/MJS module exporting an `ExpertModule` |
+| `prompt` | `string` | Optional | Inline system prompt appended for sessions bound to this version |
+| `promptFile` | `string` | Optional | Safe plugin-relative path to a Markdown/text prompt file |
+| `baseModes` | `{ allowed?, preferred? }` | Optional / `["agent", "ptc"]` | `allowed` is a non-empty subset of `["agent", "ptc"]`; `preferred` (if set) must appear in `allowed` |
+| `subagents` | `{ inheritGlobal?, local? }` | Optional / `inheritGlobal: true` | `local` holds up to **16** roles (`name` matches `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`, cannot be `"main"`, no duplicates) |
+| `skills` | `string[]` | Optional | Safe plugin-relative paths to private skill documents scoped to this Expert version |
+| `privateTools` | `PrivateTool[]` | Optional | Up to **32** entries; `name` matches `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$` and must be unique even after wire normalization (`[^A-Za-z0-9_]` -> `_`); `description` required; `risk` defaults to `"medium"` (`"low" \| "medium" \| "high"`); optional `planSafeActions` and JSON `schema` |
+| `privateMcpServers` | `PrivateMcp[]` | Optional | Up to **8** entries; validated with `validateMcpServer`; unique `id`; `transport`: `"stdio"` or `"http"`; no NUL bytes; no embedded URL credentials (`user:pass@`) |
+| `roles` | `Record<string, RoleGrant>` | Optional | Keys must be `"main"` or a declared `subagents.local[].name`; each grant may list `tools`, `mcp`, and `skills` referencing declared items |
+| `checks` | `Check[]` | Optional | Up to **16** entries; unique `id` (`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`); non-empty `appliesTo` subset of `["delivery", "planDraft", "goalStage"]`; `required` defaults to `true`; optional `timeoutMs` |
+
+#### `privateTools` and `privateMcpServers` deep dive
+
+**Private JS tools (`privateTools`)**
+
+- Registered exclusively for sessions bound to that Expert version; never leak into global tool catalogs.
+- Wire name format: `expert_<norm(pluginId)>_<norm(expertId)>_<norm(toolName)>` (every non-`[A-Za-z0-9_]` character becomes `_`), guaranteeing collision-free routing and valid JavaScript identifiers inside QuickJS PTC (`tools.*`).
+- Routed through Host Core `PermissionManager` using the declared `risk` (`"low"`, `"medium"` default, or `"high"`).
+- Hidden and denied during Plan/Goal unless `planSafeActions` lists allowed `args.action` enum values.
+- Automatically projected into QuickJS PTC scripts with an instance-generation `ptcBinding` token so stale scripts cannot invoke replaced tool versions.
+
+**Private MCP servers (`privateMcpServers`) — all 4 supported forms**
+
+All private MCP tools are exposed under `expert_mcp_<norm(pluginId)>_<norm(expertId)>_<norm(serverId)>_<norm(toolName)>`. They are **always** classified as `Risk::Medium`, **always** denied during Plan drafting (`planSafeActions` does not apply to MCP), and automatically projected into QuickJS PTC with a generation-bound `ptcBinding`.
+
+1. **Local stdio — bare command on `PATH`**
+
+```json
+{
+  "id": "sqlite_helper",
+  "label": "SQLite Helper",
+  "transport": "stdio",
+  "command": "node",
+  "args": ["-e", "require('./server.js')"],
+  "env": {
+    "LOG_LEVEL": "info"
+  }
+}
+```
+
+2. **Local stdio — plugin-relative executable (confined with `realpathSync`)**
+
+```json
+{
+  "id": "local_index",
+  "label": "Local Index",
+  "transport": "stdio",
+  "command": "./mcp/index-server.mjs",
+  "args": ["--readonly"],
+  "env": {
+    "API_KEY": { "setting": "registryToken" }
+  }
+}
+```
+
+Relative commands containing `/` or `\` are resolved with `realpathSync` and rejected if they escape the plugin root directory.
+
+3. **Local loopback HTTP / legacy SSE**
+
+```json
+{
+  "id": "loopback_analyzer",
+  "label": "Loopback Analyzer",
+  "transport": "http",
+  "url": "http://127.0.0.1:8931/mcp"
+}
+```
+
+4. **Remote HTTPS with `net.domains` and `{ setting }` header ref**
+
+```json
+{
+  "id": "remote_docs",
+  "label": "Remote Docs",
+  "transport": "http",
+  "url": "https://mcp.example.com/mcp",
+  "headers": {
+    "Authorization": { "setting": "registryToken" }
+  }
+}
+```
+
+Remote URLs (including redirects) are checked against the plugin's `netGrant` (`manifest.net.domains` or `net.anyHost`). Cloud metadata hosts and embedded URL credentials (`https://user:pass@...`) are always blocked.
+
+#### Role-based capability grants (`roles`) and local subagents
+
+- **When `roles` is omitted:** all declared `privateTools`, `privateMcpServers`, and `skills` are granted to `"main"` by default.
+- **When `roles` is present:** grants are **explicit-only**. `"main"` receives only what `roles.main` lists (nothing if `roles.main` is omitted).
+- **Local subagents (`subagents.local`):** can declare `tools`, `mcp`, and `skills` inline (merged with `roles[name]`), plus an allowlist of `builtinTools`, `prompt` / `promptFile`, `model`, and `thinkingLevel`.
+- **Global subagents (`subagents.inheritGlobal`):** defaults to `true`. Global/workspace subagents can still be delegated to when enabled, but they are **strictly isolated** from the Expert's private tools, private MCP servers, and private skills (`scopeDelegateTools` strips ungranted private capabilities at both discovery and invocation time).
+
+#### `beforeTurnFinish` and `requestConfirmation` deep dive
+
+Checks run inside the **same `turnId`** (hidden feedback messages, never fake user bubbles) at three irreversible commit surfaces:
+
+1. `delivery`: right before final ordinary `agent_end` / `finishTurn`.
+2. `planDraft`: inside `SubmitPlan` before `plans.submit`.
+3. `goalStage`: inside `CompleteStage` before `modes.completeStage`.
+
+Each handler returns one of four decisions:
+
+| Decision | Required fields | Runtime behavior |
+|---|---|---|
+| `accept` | `action: "accept"` (optional `summary`, `evidence`) | Allows the commit surface to proceed |
+| `revise` | `action: "revise"`, `message` (optional `reason`, `evidence`) | Injects hidden Expert feedback and asks the model to revise in the same turn |
+| `requestConfirmation` | `action: "requestConfirmation"`, `confirmation: { title, summary, actions, previewFilePath? }` | Persists a card in Host SQLite (`expert_confirmations`), pauses the turn until the user clicks an action, then re-enters the check with `context.confirmationReply` |
+| `blocked` | `action: "blocked"`, `reason` (optional `details`) | Halts the commit surface immediately with `EXPERT_CHECK_BLOCKED` |
+
+Operational invariants and limits:
+
+- **Fail-closed by default:** `required` defaults to `true`. Thrown errors, timeouts, or malformed decision payloads block completion instead of silently passing.
+- **Confirmation limits:** `title` <= 256 chars, `summary` <= 8,192 chars, `actions` 1..8 entries (`id` <= 64 chars, `label` <= 128 chars, total JSON <= 16,384 bytes), optional `note` <= 4,096 bytes, `previewFilePath` must be relative with no `..` or control characters.
+- **8-round confirmation cap:** a single check evaluation may ask for at most **8** `requestConfirmation` rounds (`MAX_EXPERT_CONFIRMATION_ROUNDS = 8`).
+- **256-revision loop guard:** normal revision counts are controlled by your Expert. Reaching a multiple of **256** consecutive revisions triggers a host `revision_loop_guard` confirmation card so a buggy loop pauses for the user in unattended runs.
+- **Deduplication & history:** `candidate.candidateDigest` carries a SHA-256 digest of the candidate payload so repeated checks can deduplicate work; `context.history` keeps up to **32** recent attempt summaries (each text field truncated to **512** chars).
+- **Steer blocking:** while a confirmation card is pending, user Steer is synchronously refused with `EXPERT_CONFIRMATION_PENDING`.
+- **Restart recovery:** pending confirmations are persisted in SQLite and automatically marked `interrupted` (grayed out, non-clickable) when the app restarts.
+
+#### `ctx.state` persistence guide
+
+Every Expert instance gets an isolated per-session state store backed by Host Core (SQLite table `session_expert_kv` + flat files under `<dataDir>/session-experts/<sessionId>/state/files/`):
+
+| Method | Signature | Behavior |
+|---|---|---|
+| `get` | `get<T = unknown>(key: string): Promise<T \| undefined>` | Reads a JSON-serializable value by key |
+| `set` | `set(key: string, value: unknown): Promise<void>` | Persists a JSON-serializable value |
+| `delete` | `delete(key: string): Promise<void>` | Deletes a key if present |
+| `list` | `list(): Promise<string[]>` | Lists all keys stored for this session |
+| `readFile` | `readFile(name: string): Promise<string \| undefined>` | Reads a UTF-8 flat file |
+| `writeFile` | `writeFile(name: string, content: string): Promise<void>` | Writes a UTF-8 flat file |
+| `deleteFile` | `deleteFile(name: string): Promise<void>` | Deletes a UTF-8 flat file |
+
+Limits and lifecycle:
+
+- **Flat filenames only:** `name` cannot contain `/` or path traversal segments (stored directly under `state/files/<name>`).
+- **Quotas:** max **512** KV keys (key length <= **128** chars), max **256** files, and **10 MiB** combined budget (KV + files). Individual payloads over 10 MiB are rejected.
+- **Session lifecycle:** Forking a session copies the Expert binding and its `ctx.state` snapshot to the new session (while resetting any active Plan/Goal task). Deleting a session cleans up its KV rows and state directory.
+- **Security rule:** Never store API keys, tokens, cookies, or secrets in `ctx.state`. Store secrets in plugin settings (`"secret": true`) and pass them to private MCP servers via `{ "setting": "<key>" }` references.
+
+#### Multi-version evolution playbook
+
+- **Smooth upgrade (default):** replace the version key (e.g., ship only `"2.0.0"` and set `"latest": "2.0.0"`). Historical sessions bound to `"1.0.0"` auto-upgrade lazily on their next message send and display an upgrade notice in the hover card.
+- **Breaking upgrade (version coexistence):** keep `"1.0.0"` in `versions` alongside `"2.0.0"` and set `"latest": "2.0.0"`. New sessions only see `"2.0.0"` in the `+` menu, while existing sessions keep running `"1.0.0"` with its original prompt, tools, and checks.
+- **Disable or uninstall:** existing Expert-bound sessions show an unavailable state (`EXPERT_UNAVAILABLE`) instead of silently falling back to a plain session or a different Expert. Re-enabling or reinstalling the plugin restores the session immediately.
+
+#### Dev loading, testing, and troubleshooting checklist
+
+1. Load your plugin folder from **Plugins → Load Local Plugin** (or use `PluginCheck` / `pi-plugin check`).
+2. Confirm `"agent.expert"` is granted and the Expert appears under the Composer bottom-left **`+` → Summon Expert** submenu on a **New Task Draft** (hidden on remote workspaces in v1).
+3. Verify `baseModes`: selecting an Expert whose `allowed` excludes the current draft Base Mode switches the draft automatically to `preferred` (or the first allowed mode).
+4. Test **PTC mode**: verify `expert_*` and `expert_mcp_*` tools are callable inside scripts and denied after version changes.
+5. Test **Plan mode**: verify private tools without `planSafeActions` and all private MCP tools are denied during Plan drafting, and `beforeTurnFinish` runs on `planDraft`.
+6. Check logs filtered by your `pluginId` for `expert.mcp.skipped` warnings (bad command, missing `{ setting }`, blocked redirect, or missing `net.domains`).
+
 ## 7. Permission design
 
 Permissions are both declared in `manifest.json` and granted by the user.
@@ -1254,7 +1765,7 @@ Undeclared or ungranted API calls fail with `PERMISSION_DENIED`.
 |---|---|
 | Low | `ui.panel`, `ui.view`, `ui.theme`, `ui.settings`, `ui.window.appearance`, `notify` |
 | Medium | `ui.microphone`, `clipboard.read`, `clipboard.write`, `fs.read`, `composer.transform`, `composer.suggest`, `models.list`, `session.read.own`, `session.update.own`, `usage.read`, `shell.openExternal`, `background.service`, `bus.publish`, `bus.subscribe`, `audio.playback.background`, `keyboard.globalShortcut` |
-| High | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.extension`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
+| High | `fs.write`, `fs.delete`, `agent.tool.register`, `agent.prompt.inject`, `agent.complete`, `agent.extension`, `agent.expert`, `renderer.extension`, `provider.register`, `provider.oauth`, `desktop.control`, `project.create`, `session.read`, `session.import`, `session.delete.own`, `session.autoTitle`, `net.fetch`, `net.anyHost`, `mcp.server.local`, `mcp.server.remote`, `browser.cdp`, `audio.capture.background`, `speech.adapter.register`, `net.websocket` |
 
 `keyboard.globalShortcut` and `net.websocket` are implemented. `pi.audio.*`
 exists and is callable, and its methods keep their permission gate, but this
@@ -1439,6 +1950,12 @@ for roadmap details.
 | Package install rejects compression | Archive was made with a generic ZIP tool | Rebuild it with `pi-plugin pack` |
 | MCP server does not start | Invalid transport fields, command, URL, setting, or permission | Run `pi-plugin check`, then inspect logs by plugin id |
 | Service repeatedly restarts | `start` throws or the plugin process exits | Make `start` idempotent, clean up in `stop`, and inspect the restart log |
+| Expert does not appear in `+` menu | Missing `agent.expert`, viewing a persisted session, or on a remote workspace | Grant `agent.expert`, open a local New Task Draft, and verify `latest` matches a key in `versions` |
+| Expert avatar falls back to monogram | Bad path, file > 256 KiB, magic-byte mismatch, or active SVG content | Use a safe relative `.png/.jpg/.jpeg/.webp/.gif/.svg` <= 256 KiB without scripts or external refs |
+| Private tool/MCP missing for `main` or subagent | `roles` is declared without granting that capability to the role | Add the tool, MCP ID, or skill path to `roles.main` (or the local subagent's `tools`/`mcp`/`skills`) |
+| `expert.mcp.skipped` in logs | Escaping stdio path, missing `{ setting }`, blocked metadata host, or missing `net.domains` | Confine relative commands to plugin root, fill secret setting, and declare remote hosts in `manifest.net.domains` |
+| `EXPERT_CONFIRMATION_PENDING` on Steer | A declarative confirmation card is waiting for the user | Resolve the card or stop the turn before steering |
+| `EXPERT_UNAVAILABLE` on existing session | Providing plugin is disabled/uninstalled or Expert ID was removed | Re-enable or reinstall the plugin to restore the bound session |
 
 ## 12. Reference map
 
@@ -1451,6 +1968,8 @@ for roadmap details.
 - [Developer experience](spec/07-plugins/10-plugin-devex.md)
 - [Permissions](spec/07-plugins/13-plugin-permissions-matrix.md)
 - [Hello reference plugin](https://github.com/vastsa/PI-Desktop/tree/main/examples/plugins/hello)
+- [Rust Auditor Session Expert reference plugin](https://github.com/vastsa/PI-Desktop/tree/main/apps/desktop/resources/plugins/pi.expert-rust-auditor)
+- [Session Experts end-user guide](/guide/session-experts)
 
 ## 13. Complete SDK surface and source map
 
@@ -1490,7 +2009,8 @@ unsupported. The panel bridge is a smaller surface listed in API spec §6.
 | `pi.events` | `on`, `off` |
 
 Renderer modules use a different `pi`: `plugin.id` / `version`,
-`slots.register`, `ui.injectStyle`, `ui.openLayer`, `composer.subscribeDraft`,
+`slots.register`, `slots.batch`, `slots.createScope`, `ui.injectStyle`,
+`ui.openLayer`, `composer.subscribeDraft`,
 and `dispatch`. Draft subscriptions require `composer.readDraft` in
 `rendererActions`. Draft replacements use the captured `generation` as `expectedGeneration`,
 require a user input event while the Composer is unfocused, and preserve every
@@ -1499,14 +2019,18 @@ host store state. No renderer action sends a message.
 
 | Code / tests | What to verify |
 |---|---|
-| `packages/plugin-sdk/src/index.ts`, `renderer.ts`, `renderer-composer.ts` | Public types, contributions, permission vocabulary, renderer actions |
+| `packages/plugin-sdk/src/index.ts`, `experts.ts`, `renderer.ts`, `renderer-composer.ts` | Public types, contributions, Session Expert contract (`defineExpert`, validators), permission vocabulary, renderer actions |
+| `packages/shared/src/session-experts.ts` | Orthogonal Base Modes, Task Slots, Expert wire names, loop guard, confirmation types |
+| `apps/desktop/electron/main/experts/*` | Expert registry, avatar loader, private MCP manager, instance manager, confirmation broker |
+| `crates/host-core/src/session_experts.rs`, `session_experts_confirmations.rs` | SQLite bindings, `ctx.state` KV/files quotas, persisted confirmation cards |
+| `apps/desktop/resources/plugins/pi.expert-rust-auditor` | Multi-version Session Expert reference plugin (`v1`/`v2` coexistence + smooth upgrade) |
 | `packages/plugin-sdk/src/{fs-policy,net-policy,theme-css,theme-variables,mcp-config}.ts` | Scope, egress, CSS, variable, and MCP validation |
 | `packages/plugin-devkit/src/{templates,check,walk,pack,publish,cli}.ts` | Template files, checks, exclusions, archive format, submission preparation |
 | `crates/host-core/src/plugins/{manifest,validation,install,registry}.rs` | Actual install, persistence, compatibility, and uninstall rules |
 | `apps/desktop/electron/main/plugin-runtime.ts`, `plugin-host-process.mjs` | Broker dispatch, process callbacks, lifecycle, events, audit, and limits |
 | `apps/desktop/electron/preload/plugin-panel.ts` | Actual panel bridge and page-owned chrome |
 | `apps/desktop/test/plugin-*.test.mjs` | Host API, lifecycle, invocation scope, and representative plugin paths |
-| `examples/plugins/hello`, `ui-slots-lab`, `fetch-redirect`, `roundtable` | Working contributions and focused probes |
+| `examples/plugins/hello`, `ui-slots-lab`, `code-review`, `fetch-redirect`, `roundtable` | Working contributions and focused probes |
 
 `docs/plugin-plan` contains slot/API review pages and proposed runtime hooks.
 A draft page is not an implemented SDK export. Start with the current SDK and

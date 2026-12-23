@@ -4,7 +4,7 @@ import type {
 } from "@earendil-works/pi-agent-core";
 import type { CompactionEntry, MessageEntry } from "./pi-runtime-types.js";
 import { convertToLlm } from "./pi-runtime-messages.js";
-import { buildSessionContext } from "./session-context.js";
+import { buildSessionContext, reprojectCheckpointContext } from "./session-context.js";
 
 function user(id: string, text: string, seq: number): MessageEntry {
   return {
@@ -220,4 +220,36 @@ describe("buildSessionContext", () => {
     expect(JSON.stringify(messages)).not.toContain("prior DeepSeek plan");
   });
 
+});
+
+it("reprojects checkpoint-generated rows independently while retaining original message identity", () => {
+  const model = { api: "openai-completions" as const, provider: "local", model: "A", requiresCompletionsReasoningReplay: false };
+  const target = { ...model, model: "B", requiresCompletionsReasoningReplay: true };
+  const kept = user("kept", "retained", 1).message;
+  const entry = compaction("c", 2, [kept]);
+  entry.details = { retainedTailMode: "active_turn", retainedReasoning: [{ thinking: "marker", text: "answer" }] };
+  const system: AgentMessage = { role: "system", content: "Interleaved system delta", timestamp: 2 };
+  const steering = user("steer", "correction", 3).message;
+  const [, oldSummary] = buildSessionContext([entry], model).messages;
+  const project = reprojectCheckpointContext(target);
+  const first = project([kept, system, oldSummary, steering]);
+  const second = project([kept, oldSummary]);
+  expect(first.map(message => message.role)).toEqual(["compactionSummary", "assistant", "user", "system", "user"]);
+  expect(first[0]).toBe(second[0]);
+  expect(first[1]).toBe(second[1]);
+  expect(first[1]).toMatchObject({ model: "B", content: expect.arrayContaining([expect.objectContaining({ thinking: "marker" })]) });
+  expect(first[2]).toBe(kept);
+  expect(first[3]).toBe(system);
+  expect(first[4]).toBe(steering);
+  expect(project(first)).toBe(first);
+  const reverse = reprojectCheckpointContext(model);
+  const filtered = reverse(first);
+  expect(filtered.map(message => message.role)).toEqual(["user", "compactionSummary", "system", "user"]);
+  expect(filtered[0]).toBe(kept);
+  expect(filtered[2]).toBe(system);
+  expect(filtered[3]).toBe(steering);
+  expect(JSON.stringify(convertToLlm(filtered))).toContain("checkpoint is newer");
+  const trimmed = reverse(first.filter(message => message !== kept));
+  expect(trimmed.map(message => message.role)).toEqual(["compactionSummary", "system", "user"]);
+  expect(JSON.stringify(convertToLlm(trimmed))).not.toContain("checkpoint is newer");
 });

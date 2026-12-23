@@ -134,13 +134,39 @@ returned as `legacy` single-root groups. Group memory and instructions are
 shared by all sessions whose primary path belongs to the group. The first
 selected root is primary at creation; `project-group/update` may promote any
 other selected root by naming it as `primary`, and the host then stores that
-root first. The primary path is the default builtin-tool workspace. The runtime
-advertises all registered roots; an absolute path under an additional root is
-canonicalized and executed against that root, while arbitrary external paths
-still require the ordinary permission flow.
-roots; an absolute path under an additional root is canonicalized and executed
-against that root, while arbitrary external paths still require the ordinary
-permission flow.
+root first. A folder can be registered as an additional root in several
+groups, including when one group owns it as `primary`. Session group context
+prefers the primary owner and falls back to a sole exact secondary membership.
+The primary path is the default builtin-tool workspace. The runtime advertises
+all registered roots; an absolute path under an additional root of that group
+is canonicalized and executed against that root under the normal session
+permission mode, while arbitrary external paths still require the ordinary
+permission flow. Windows case-insensitive fallback for workspace roots requires
+a single primary match with no distinct registered spelling of the same folded
+path, and an exact registered spelling always resolves that registration first.
+Project deletion distinguishes primary conflicts (`details.ownerName`) and
+shared membership (`details.reason = "SHARED_ROOT"`) from busy sessions or tasks.
+Adding a folder that still owns chats, memory, or scheduled work without a stored
+owner — its own standalone project, or only another project's additional folder —
+is refused with `details.reason = "INDEPENDENT_OWNER"` or
+`"SECONDARY_WITHOUT_OWNER"` and `details.ownerName`, because that project keeps
+what it owns and the folder has to become a primary folder first. Another group
+cannot make a standalone project's folder its primary folder
+(`INDEPENDENT_OWNER`) either; creating a group or upgrading that project itself
+still merges it. A folder without a primary owner that several groups register
+accepts neither a primary claim nor another registration until one of them
+promotes it. Detaching a root another project still registers returns
+`details.reason = "SHARED_ROOT_IN_USE"` and that project's name. Group ownership,
+membership, and deletion compare one identity key: the normalized stored
+spelling, with case left to `canonicalize`, so two spellings of one folder never
+become two owners.
+
+Desktop compares registered roots after normalizing separators, trailing
+slashes and Windows extended drive and UNC prefixes. Preserve drive roots,
+case, and opaque remote IDs. For workspace display or an editor target without
+a group ID, prefer exact spelling; only a unique Windows drive or UNC match
+may fall back to case-insensitive comparison. Never probe an offline share
+or use this fallback to authorize access or merge persistent records.
 
 ## 4. Common Response Envelope
 
@@ -219,10 +245,11 @@ type ThinkingLevel =
   | "off" | "minimal" | "low" | "medium"
   | "high" | "xhigh" | "max";
 type SessionThinkingLevel = ThinkingLevel | "omit";
+type Mode = "agent" | "ptc" | "plan" | "goal" | (string & {});
 
 type SessionConfigureRequest = {
   id: string;
-  mode: "plan" | "goal" | "agent";
+  mode: Mode;
   providerId?: string;
   modelId?: string;
   thinkingLevel: SessionThinkingLevel;
@@ -231,7 +258,9 @@ type SessionConfigureRequest = {
 };
 ```
 
-`session/configure` is accepted only while the session is idle. Mode, provider,
+`Mode` also accepts a valid custom mode id. Main resolves custom definitions;
+the renderer cannot supply a trusted snapshot. `session/configure` is accepted
+only while the session is idle. Mode, provider,
 model, permission, and shell-default changes are rejected while a turn or a
 Plan/Goal `pending`/`queued`/`running` record exists. The renderer may keep these
 controls editable during a turn, but it queues the latest full configuration
@@ -267,15 +296,10 @@ renders the image at that position. An attachment without it keeps the trailing
 position.
 Invalid attachment paths fail with `PATH_OUTSIDE_WORKSPACE`.
 
-Regenerate history (D109) also uses session channels:
-
-- `pi-desktop/session/saveRevision`
-- `pi-desktop/session/listRevisions`
-- `pi-desktop/session/activateRevision`
-
-Root user turns may include `revisionRootId`, `revisionCount`, and
-`activeRevision`. Activating a revision replaces the live tail with
-`prefix + archived branch` and disposes the session agent.
+Regenerate, retry, and edit-resend rewrite the transcript through the host-owned
+`session.truncateFrom` call: the discarded answer tail is removed and is not
+archived or restorable. There is no answer-version pager, no revision metadata
+on user messages, and no revision save/list/activate channel.
 The sidecar receives only the prepared attachment subset needed for the current
 turn. On a vision runtime, persisted refs are hydrated from session-bound
 attachment/scratch/project roots. The current prompt row is excluded by message
@@ -419,13 +443,12 @@ received the reply. A verdict the sidecar itself reported (for example
 
 ### 5.5 Plan and Goal checkpoint approval
 
-Contract approval is separate from a tool permission. Plan and Goal share this
-whole surface; `kind` is the only discriminator (**D198**). The renderer receives
-the
-host-written artifact metadata from the same Agent and resolves it through
-typed preload IPC; it never changes the session mode optimistically. Contract
-entry
-and submission remain Agent/host operations, not renderer preload methods.
+Contract approval is separate from a tool permission. Plan and stored legacy
+Goal approvals share this surface; `kind` distinguishes them (**D198**).
+New Goal input starts a staged run instead. The renderer receives Host-written
+artifact metadata and resolves the proposal through typed preload IPC. It
+does not optimistically approve a mode transition. Contract entry and
+submission remain Agent/Host operations, not renderer preload methods.
 
 ```ts
 type PlanningState = "inactive" | "planning" | "awaiting_approval";
@@ -597,6 +620,7 @@ type AgentStatus = {
  isRunning: boolean;
  currentTurnId?: string;
  modelId?: string;
+ modelSwitch?: ModelSwitchStatus;
  pendingToolConfirmations: number;
  activity?: AgentActivity;
 };
@@ -653,7 +677,9 @@ non-promoted neighbour and reports `moved: false` for a promoted entry, a
 missing entry, or a block/queue edge; a promoted entry is never a neighbour.
 `remove` cancels an entry that has not started. A restored queue stays held
 until the desktop attaches as the owner, so a reboot never starts work
-unattended.
+unattended. The local Desktop attaches the active session when it refreshes its
+queue; a pending transcript append leaves the restored row held until the
+append settles.
 
 The promoted block is delivered as adjacent messages rather than as separate
 turns: promoted entries join the active turn through the steering channel
@@ -662,8 +688,36 @@ the turn and every later promoted entry is injected into that same turn
 (`pi-desktop/agent/steer` with the running turn's id), so the transcript shows
 the user rows in click order within one turn. An injected entry
 leaves the queue and its own turn is canceled because it never runs on its own.
-An entry the runtime refuses to accept stays queued and leaves at the next
-boundary as its own turn.
+If promotion races the first runtime event, delivery is retried when the Host
+observes the active turn. Refused steering is retried at later top-level
+message/tool boundaries; an input still unavailable at turn end stays queued
+for the next turn. Promotion mints a server-side steering message id
+(`turn_queue.steering_message_id`) that is independent of both the queue row id
+and the client-chosen message id. A client id can be claimed by another write
+after queue admission, so it does not identify the promoted delivery. Before
+sending, Main verifies that the steering message id is a UUID and is absent from
+the transcript and persistence outbox, and reserves it through the Host's
+transcript-message reservation. The Host then emits `user_message_persisted`
+and consumes the row after its append succeeds or recognizes an idempotent
+duplicate. A lost steering RPC response or sidecar exit can then never start
+that input as a second turn before its transcript row is durable. The Host
+records when a promoted row actually enters steering; rows that only wait for a
+turn boundary (collaboration receipts, Goal starts, or a Send now that was never
+attempted) restore as ordinary promoted entries. On controller attach, a
+pending Desktop append keeps the restored row held until the outbox resolves;
+reconciliation checks the delivery message id through the exact message lookup.
+A pre-v41 promoted row without an attempt marker has no server-minted identity;
+its stored client message id cannot prove that a matching transcript row belongs
+to the steering append, so restore keeps it held as uncertain for manual
+confirmation. A restored row whose steering attempt has no matching id stays
+held, shows "Check before resending", and remains removable. A refused
+steering attempt clears the attempt marker, so the row runs at the next
+boundary. If transcript persistence
+fails after steering is accepted, the row stays held for manual recovery. Queue
+moves also reconcile before releasing a restored queue, so Send now and
+reordering cannot bypass a pending append. Removing the last uncertain row
+reconciles again before resuming, so another pending append still holds the
+queue.
 
 The queue's delivery contract is frozen by ADR 0265. A turn's own settlement is
 authoritative for the queue: the terminal event can be dropped (a terminal event
@@ -838,10 +892,10 @@ labels it as a failed summary, never as a summary of N tokens). The record itsel
 far larger than an event should be — and is instead read from
 `SessionDetail.compactions` on session open or fork.
 
-Automatic summary failures may still produce a successful lifecycle event with
-`fallback: "retained_tail"`; this means a durable, aggressively bounded tail
-checkpoint was installed and the run may continue with reduced historical
-context. Manual compaction never silently falls back.
+`fallback: "retained_tail"` is retained for older events and persisted marks.
+New automatic and manual checkpoint failures produce `compaction_end` with
+`ok: false`, no new mark and no continuation on reduced or unchanged history.
+An ordinary plugin projection is request-only and emits no checkpoint mark.
 
 Provider `error` events may include bounded diagnostic fields in
 `AppError.details`: `phase` (`request` or `stream`), `providerStatus`,
@@ -922,7 +976,8 @@ Main sends two events:
 - `pi-desktop/notification/event/changed` after `session.endTurn` returns a
   newly inserted record. Renderer merges the record into its bounded local list
   and recalculates the exact unread count. A terminal result already visible in
-  the focused current chat, repeated terminal updates, and aborted turns emit
+  the focused current chat, a `completed` turn whose session still has a running
+  background subagent, repeated terminal updates, and aborted turns emit
   nothing.
 - The durable `id` is the renderer and Electron native-delivery idempotency key.
   A repeated `notification.changed` payload for an id already present in the
@@ -987,6 +1042,17 @@ process loss clear the hint before any later terminal event is evaluated.
 
 ## 7. Session API
 
+`pi-desktop/session/configureModel` takes `(id, { providerId, modelId,
+thinkingLevel? })` and returns `{ session: SessionSummary, modelSwitch?:
+ModelSwitchStatus }`. Desktop Main saves the model preference via
+[`session.configureModel`](06-host-rpc-protocol.md) before attempting to stage
+it on the active Desktop sidecar. The optional status identifies the durable
+`turnId`, selection `version`, `providerId`, `modelId`, and effective
+`thinkingLevel`. Its `state` is `queued | applied | failed | unknown`, with an
+optional `error` message. The `status` event carries the same tuple. `applied`
+means the main request reached the adapter. If delivery cannot be confirmed,
+Main checks the current runtime status without resending the selection.
+
 ```ts
 type SessionSummary = {
  id: string;
@@ -995,7 +1061,7 @@ type SessionSummary = {
  projectPath?: string;
  modelId?: string;
  providerId?: string;
-  mode: "plan" | "goal" | "agent";
+ mode: Mode;
  thinkingLevel: SessionThinkingLevel;
  supportsReasoning?: boolean;
  supportedThinkingLevels?: ThinkingLevel[];
@@ -1153,7 +1219,10 @@ Minimal interface:
   `WORKTREE_*` code
 - `session/open(sessionId)` — validate and select an existing durable session
   through the reviewed desktop-control path; it does not create or mutate the
-  session
+  session. When trusted plugin UI input starts an open synchronously in the
+  plugin callback and the open succeeds, the host restores, shows, and focuses
+  the main window before delivering one selection event. Deferred plugin calls,
+  MCP callers, and other non-gesture calls remain focus-neutral.
 - `session/fork({ sessionId, title?, throughMessageId? }) -> { session: SessionDetail }`
 - `session/get({ id, messageBefore?, messageAround?, messageLimit?, contentLimit? })` — without
   read-window options returns the complete UI projection; with them returns a
@@ -1205,6 +1274,9 @@ Large-session transport and restoration:
   aggregate byte budget. Restored chains preserve live runs and current grants.
   RACP `session.historyPage` orders IDs by first position and uses the latest
   payload of each ID.
+- Host `session.containsMessage({ id, messageId }) -> { contains }` checks an
+  exact transcript ID through the indexed message identities, independent of
+  history page boundaries.
 - Explicit full `session.get` and fork replies keep their complete projections.
   There is no fixed transcript-size policy. Pages allow reading a transcript
   larger than one frame. `session.getMetadata` returns decorated session summary
@@ -1295,7 +1367,7 @@ fallback title is reserved for non-UI callers.
 The host assigns a new session id, message ids, and tool-call ids; it copies
 the durable project/provider/model/mode/thinking/permission configuration but
 does not copy turns, notifications, artifacts, scratch data, permission
-grants, or regenerate revisions. The source session remains unchanged.
+grants. The source session remains unchanged.
 Message-scoped assistant Fork/Edit uses this option so the child receives a
 new session id and therefore cannot reuse or mutate the source pi runtime or
 its provider cache.
@@ -1307,7 +1379,10 @@ streamed stdout/stderr events. A v7 or older host, and any incompatible v8
 peer, must fail the handshake so a desktop cannot display Plan while silently
 losing the artifact, queue, shell, or policy boundary.
 `pi-desktop/agent/compact` and `session.appendCompaction` remain part of the v9
-contract. The Goal contract is additive inside v9 (**D198**): `kind` is optional
+contract. A manual plugin checkpoint can include a separate `strategyState`
+argument (`pluginId`, `strategyId`, `history`, `revision`, optional `values`).
+The outer `sessionId` owns both operations. Absence of `values` means validate
+only. Native checkpoints omit the argument. The Goal contract is additive inside v9 (**D198**): `kind` is optional
 on the wire and absent means `plan`, so a peer that predates Goal keeps working
 and simply never negotiates one.
 
@@ -1319,6 +1394,12 @@ of silently discarding these fields.
 same normalized `AppError` carried by the lifecycle `error` event to the
 assistant message before `message_end`. Error messages persist with the
 transcript but are excluded from restored model context.
+
+An atomic `MessageUsage` may carry `modelCall: { durationMs: number;
+firstTokenMs?: number; stopReason?: "stop" | "length" | "toolUse" | "error" |
+"aborted" | "deferred" }`. Milliseconds are nonnegative, measured from dispatch.
+Aggregates keep observations on `operations[]`, not on a synthetic combined call.
+Missing observations are not zeroes. This is additive, with no new RPC or event.
 
 The context inspector consumes additive usage and timing signals. `MessageUsage`
 is the provider-reported assistant usage and `responseDurationMs` is the
@@ -1973,11 +2054,18 @@ overrides. These records are independent from plugin `ActivationScope`.
 ## 13. Command Palette API
 
 - `commandPalette/search(query)`
-- `commandPalette/execute(commandId)`
+- `commandPalette/execute(commandId, owner?)`
 
 Command sources:
 - Built-in commands
 - Plugin contributes.commands
+
+Ordinary palette calls omit `owner`. Plugin commands still require an active
+plugin in the current project. A host-rendered slot passes `{ pluginId, slotId }`
+as an additional ownership check, not a permission grant. Main rejects malformed
+owners, built-in or extension targets, stale plugin instances, and commands
+not owned by the active plugin and declared by that slot. The slot passes no
+message, session, draft or DOM data. See the [plugin IPC contract](../07-plugins/12-plugin-ipc-and-host-services.md#plugin-domain).
 
 ## 13a. Work Panel APIs
 
@@ -2346,19 +2434,28 @@ never accepted by the picker import channel (ADR 0181).
 ### composer/commands
 
 ```ts
-composer/commands() -> { commands: ComposerCommand[] }
+composer/commands(query?: { mode?: string; sessionId?: string }) -> { commands: ComposerCommand[] }
 
 type ComposerCommand = {
   /** Slash name typed after "/", unique across the merged list. */
   name: string;
-  kind: "template" | "builtin" | "plugin";
+  kind: "template" | "builtin" | "plugin" | "extension" | "skill" | "mcp";
   title: string;            // display title (templates: name)
   description?: string;     // template frontmatter / palette title
   argumentHint?: string;    // template frontmatter `argument-hint`
   source?: "project" | "user"; // template provenance
   id?: string;              // builtin/plugin palette id for execution
+  skillId?: string;
+  mcpServerId?: string;
+  mcpToolName?: string;
 };
 ```
+
+For `ptc`, scope the menu, in-flight reads and send-time resolution to the
+session id as well as the workspace and mode. Main checks the Host snapshot
+before listing private skills. Omitting the session id selects the builtin
+catalog for a draft, never a user's historical bundle. A stale session lookup
+offers no private skills. This read does not grant permission to load a body.
 
 Templates load from `<workspace>/.pi/prompts/*.md` and
 `~/.pi/agent/prompts/*.md` (project wins name conflicts; short TTL cache).
@@ -2723,7 +2820,7 @@ compatibility. `session/get`, `session/open`, `session/fork`, `agent/prompt`,
 `agent/stop`, and `agent/abort` route opaque `native-pi:` ids to the Node
 sidecar. Native file paths never enter renderer payloads.
 
-Native rename/delete/move/revision/configuration/scratch/Plan/Goal/queue/
+Native rename/delete/move/configuration/scratch/Plan/Goal/queue/
 collaboration operations return an explicit unsupported/invalid-argument error.
 `session/fork` for a native id returns `{ session: SessionDetail }` for one new
 child JSONL and never mutates the parent; an anchor id that is not a message on
@@ -2847,3 +2944,63 @@ window, and the owner's own failure code arrives through the main window, which
 is the frame that ran the action. A widget action never changes call state by
 itself: it is forwarded to the owner frame, and the resulting state reaches the
 widget through the same authoritative view the owner receives.
+
+## 17. Session Experts & Exclusive Host Task Slot API
+
+IPC channels defined in `packages/shared/src/protocol.ts` for orthogonal Base
+Modes (`agent` | `ptc`), multi-version Session Experts, and the exclusive Host
+Task Slot (`none` | `plan` | `goal`). See
+[19-session-experts.md](../07-plugins/19-session-experts.md).
+
+| IPC channel | Direction | Contract |
+| --- | --- | --- |
+| `pi-desktop/experts/list` | Renderer → Main | `{ projectPath?: string \| null }` → `{ experts: ExpertCatalogEntry[] }` (enabled plugins' `latest` versions only; empty on remote workspaces) |
+| `pi-desktop/experts/resolve` | Renderer → Main | `{ sessionId?: string, binding?: SessionExpertBinding }` → `{ resolution: ExpertResolutionStatus \| null }` |
+| `pi-desktop/experts/confirmResolve` | Renderer → Main | `ExpertConfirmationResolution` → `{ confirmation: ExpertConfirmationRequest }` |
+| `pi-desktop/experts/pendingConfirmations` | Renderer → Main | `sessionId: string` → `{ confirmations: ExpertConfirmationRequest[] }` |
+| `pi-desktop/task/enterPlan` | Renderer → Main | `{ sessionId, filePath? }` → `{ ok: true, task: SessionTaskSlot }` |
+| `pi-desktop/task/exitPlan` | Renderer → Main | `{ sessionId }` → `{ ok: true, task: SessionTaskSlot }` |
+| `pi-desktop/task/startGoal` | Renderer → Main | `{ sessionId, objective, acceptance?, maxTurns? }` → `{ ok: true, task: SessionTaskSlot, goal }` |
+| `pi-desktop/experts/event/changed` | Main → Renderer | emitted when plugins/Experts change or a session lazily upgrades `boundVersion` |
+| `pi-desktop/task/event/changed` | Main → Renderer | emitted when a session's exclusive Host Task Slot changes |
+
+### New `AgentEvent` variants (`packages/shared/src/types/agent.ts`)
+
+```ts
+| { type: "expert_confirmation_request"; request: ExpertConfirmationRequest }
+| {
+    type: "expert_confirmation_resolved";
+    confirmationId: string;
+    status: ExpertConfirmationStatus;
+    actionId?: string;
+    note?: string;
+  }
+| { type: "session_task_changed"; task: SessionTaskSlot }
+```
+
+### New `AgentActivity` variants (`packages/shared/src/types/sessions.ts`)
+
+```ts
+| {
+    phase: "expert-checking";
+    since: number;
+    expertLabel?: string;
+    revisionCount?: number;
+  }
+| {
+    phase: "expert-revising";
+    since: number;
+    expertLabel?: string;
+    revisionCount: number;
+    reason?: string;
+  }
+```
+
+### New `SessionSummary` fields (`packages/shared/src/types/sessions.ts`)
+
+```ts
+epoch?: number;                        // CURRENT_SESSION_EPOCH = 2
+baseMode?: BaseMode;                   // "agent" | "ptc"
+expert?: SessionExpertBinding | null;  // permanently locked after first send
+task?: SessionTaskSlot;                // { kind: "none" } | plan | goal
+```

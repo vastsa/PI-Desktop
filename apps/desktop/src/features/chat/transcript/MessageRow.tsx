@@ -13,12 +13,13 @@ import { splitComposerDirectoryPrompt, splitInlineContent } from "@pi-desktop/sh
 import { DirectoryReferenceCard } from "../DirectoryReferenceCard";
 import { useOpenChatFileRef } from "../../../hooks/use-preview-target";
 import { sessionAllows } from "../../../lib/remote-session-safety";
-import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
+import { useHasMessageEntries, useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
+import { useExpertsStore } from "../../experts/experts-store";
 import { Markdown } from "../../../components/Markdown";
 import {
-  IconChevronLeft,
-  IconChevronRight,
+  IconBookOpen,
+  IconBot,
   IconPencil,
   IconTrash,
 } from "../../../components/icons";
@@ -40,14 +41,20 @@ import {
 } from "./TranscriptMenu";
 import { getExtraMessageAttachments } from "./extra-attachments";
 import { directionAttr } from "../../../lib/text-direction";
+import { cachedSkillTitle } from "../../../lib/composer-command-source";
 import { CollapsibleUserText } from "./CollapsibleUserText";
 import { TranscriptImageGallery } from "./transcript-image-gallery";
+import { ResendConfirmDialog } from "./ResendConfirmDialog";
 
 /**
  * The typed form of a Skill or `@agent` invocation (ADR 0346): each validated
  * mention is a chip, and the text around it stays text.
  */
-function MentionInvocationText({ message }: { message: UiMessage }) {
+function MentionInvocationText({ message, renderRange, skillTitle }: {
+  message: UiMessage;
+  renderRange: (start: number, end: number) => ReactNode;
+  skillTitle: (id: string) => string;
+}) {
   const command = message.command ?? "";
   const mentions = [
     ...(message.skillMentions ?? []).map((mention) => ({ ...mention, sigil: "/", title: mention.id, agent: false })),
@@ -63,25 +70,28 @@ function MentionInvocationText({ message }: { message: UiMessage }) {
       mention.end > command.length ||
       !command.slice(mention.start, mention.end).startsWith(mention.sigil)
     ) {
-      return <LinkifiedText text={command} attachments={message.attachments} />;
+      return renderRange(0, command.length);
     }
     if (mention.start > cursor) {
-      parts.push(<LinkifiedText key={`text-${cursor}`} text={command.slice(cursor, mention.start)} attachments={message.attachments} />);
+      parts.push(renderRange(cursor, mention.start));
     }
     parts.push(
-      <code
+      <span
         key={`mention-${mention.start}`}
-        className="chat-command-chip"
+        className="composer-chip"
+        data-kind={mention.agent ? "agent" : "skill"}
         title={mention.title}
-        {...(mention.agent ? { "data-agent-mention": "" } : {})}
       >
-        {command.slice(mention.start, mention.end)}
-      </code>,
+        <span className="composer-chip-icon" aria-hidden>
+          {mention.agent ? <IconBot size={13} /> : <IconBookOpen size={13} />}
+        </span>
+        <span className="composer-chip-name">{mention.agent ? mention.title.slice(1) : skillTitle(mention.title)}</span>
+      </span>,
     );
     cursor = mention.end;
   }
   if (cursor < command.length) {
-    parts.push(<LinkifiedText key={`text-${cursor}`} text={command.slice(cursor)} attachments={message.attachments} />);
+    parts.push(renderRange(cursor, command.length));
   }
   return <>{parts}</>;
 }
@@ -98,9 +108,9 @@ export const MessageRow = memo(function MessageRow({
   const { copyText, selectText } = useChatTextActions();
   const prepareUserMessageEdit = useAppStore((s) => s.prepareUserMessageEdit);
   const editUserMessage = useAppStore((s) => s.editUserMessage);
-  const activateMessageRevision = useAppStore((s) => s.activateMessageRevision);
   const deleteMessage = useAppStore((s) => s.deleteMessage);
   const paneSessionId = useSlotSessionId();
+  const unavailable = useExpertsStore((state) => state.resolutions[paneSessionId]?.status === "unavailable");
   const session = useAppStore((s) => s.sessions.find((item) => item.id === paneSessionId));
   const canEditMessages = sessionAllows(session ?? (paneSessionId.startsWith("remote:") ? { id: paneSessionId } : undefined), "canEditMessages");
   const isUser = message.role === "user";
@@ -110,7 +120,8 @@ export const MessageRow = memo(function MessageRow({
   const workspaceRoot = sessionAllows(session, "canUseLocalTools") ? localWorkspaceRoot : undefined;
   const openFileRef = useOpenChatFileRef();
   // userAction belongs to user cards; other rows keep a plugin-free bar.
-  const slotUser = isUser ? slotMessage("user", message) : undefined;
+  const hasUserActions = useHasMessageEntries("userAction");
+  const slotUser = isUser && hasUserActions ? slotMessage("user", message) : undefined;
   // Slash prompts are stored expanded; editing works on the typed form so the
   // resent turn re-expands the template (D123).
   const editSeed =
@@ -121,6 +132,7 @@ export const MessageRow = memo(function MessageRow({
   useEffect(() => () => editRequest.current?.abort(), []);
   const [editValue, setEditValue] = useState(editSeed);
   const [retryingEdit, setRetryingEdit] = useState(false);
+  const [confirmingEdit, setConfirmingEdit] = useState(false);
   const copyLabel = t("chat.copy");
   const editLabel = t("chat.editMessage");
   const deleteLabel = t("chat.deleteMessage");
@@ -134,28 +146,28 @@ export const MessageRow = memo(function MessageRow({
   const folderSessionId = sessionAllows(session ?? { id: paneSessionId }, "canUseLocalTools")
     ? paneSessionId : undefined;
   const hasAnswer = Boolean((message.content || "").trim());
-  const revisionCount = message.revisionCount ?? 0;
-  const activeRevision = message.activeRevision ?? revisionCount;
-  const showRevisionPager = editableUserMessage && revisionCount > 1;
+  const invocation = editableUserMessage && (message.skillMentions?.length || message.agentMentions?.length)
+    ? message.command : undefined;
+  const body = invocation || directories.text;
   const extraAttachments = useMemo(() => {
     return getExtraMessageAttachments(
-      String(message.content || ""),
+      invocation || displayed,
       message.attachments,
       workspaceRoot,
     );
-  }, [message.attachments, message.content, workspaceRoot]);
+  }, [message.attachments, invocation, displayed, workspaceRoot]);
   // The user's own order: an image chip the draft named inline renders between
   // the text runs it sat between, exactly where the Composer showed it.
   const userContentParts = useMemo(
-    () => splitInlineContent(directories.text, message.attachments ?? []).parts,
-    [message.attachments, directories.text],
+    () => splitInlineContent(body, message.attachments ?? []).parts,
+    [message.attachments, body],
   );
   // #2388: a Persian/Arabic paragraph opening with an English word must keep
   // its RTL base direction; direction follows the majority strong script, not
   // the first strong character.
   const userTextDirection = useMemo(
-    () => directionAttr(directories.text),
-    [directories.text],
+    () => directionAttr(body),
+    [body],
   );
   const renderContentPart = (
     part: (typeof userContentParts)[number],
@@ -168,6 +180,17 @@ export const MessageRow = memo(function MessageRow({
       attachments={message.attachments}
       sourceOffset={part.start}
     />
+  ) : part.attachment.kind === "file" ? (
+    <FileRefChip
+      key={`${keyPrefix}-${index}`}
+      attachment={part.attachment}
+      name={part.attachment.name}
+      path={part.attachment.ref}
+      kind="file"
+      mimeType={part.attachment.mimeType}
+      line={part.attachment.lineRange?.start}
+      onOpen={openFileRef}
+    />
   ) : (
     <MessageAttachmentImage
       key={`${keyPrefix}-${index}`}
@@ -176,30 +199,31 @@ export const MessageRow = memo(function MessageRow({
       inline
     />
   );
+  const renderRange = (start: number, end: number) => userContentParts.map((part, index) => {
+    if (part.end <= start || part.start >= end) return null;
+    if (part.kind === "attachment") return renderContentPart(part, index, `inline-${start}`);
+    const sliceStart = Math.max(start, part.start);
+    const sliceEnd = Math.min(end, part.end);
+    return renderContentPart({
+      ...part,
+      start: sliceStart,
+      end: sliceEnd,
+      text: part.text.slice(sliceStart - part.start, sliceEnd - part.start),
+    }, index, `inline-${start}`);
+  });
   // Group the existing inline runs inside actual paragraph boxes. This gives
   // each paragraph its own base direction and alignment without moving chips
   // out of their paragraph or losing LinkifiedText's source offsets.
   const userParagraphs: ReactNode[] = [];
   let paragraphStart = 0;
-  for (const paragraph of directories.text.match(/[^\n]*(?:\n+|$)/g) ?? []) {
+  for (const paragraph of invocation ? [] : directories.text.match(/[^\n]*(?:\n+|$)/g) ?? []) {
     if (!paragraph) continue;
     const start = paragraphStart;
     const end = start + paragraph.length;
     paragraphStart = end;
     userParagraphs.push(
       <span key={start} dir={directionAttr(paragraph)} style={{ display: "block", textAlign: "start" }}>
-        {userContentParts.map((part, index) => {
-          if (part.end <= start || part.start >= end) return null;
-          if (part.kind === "attachment") return renderContentPart(part, index, `paragraph-${start}`);
-          const sliceStart = Math.max(start, part.start);
-          const sliceEnd = Math.min(end, part.end);
-          return renderContentPart({
-            ...part,
-            start: sliceStart,
-            end: sliceEnd,
-            text: part.text.slice(sliceStart - part.start, sliceEnd - part.start),
-          }, index, `paragraph-${start}`);
-        })}
+        {renderRange(start, end)}
       </span>,
     );
   }
@@ -221,6 +245,7 @@ export const MessageRow = memo(function MessageRow({
         ) : (
           <span key={`${attachment.ref}:${attachment.name}`} role="listitem">
             <FileRefChip
+              attachment={attachment}
               name={attachment.name}
               path={attachment.ref}
               kind={attachment.kind}
@@ -233,7 +258,7 @@ export const MessageRow = memo(function MessageRow({
     </span>
   ) : null;
   const beginEdit = async () => {
-    if (!editableUserMessage || isRunning || loadingEdit) return;
+    if (!editableUserMessage || unavailable || isRunning || loadingEdit) return;
     const request = new AbortController();
     editRequest.current?.abort();
     editRequest.current = request;
@@ -264,9 +289,18 @@ export const MessageRow = memo(function MessageRow({
     setEditValue(editSeed);
     setEditing(false);
   };
-  const retryEdit = async () => {
+  const requestRetryEdit = () => {
     const next = editValue.trim();
-    if (!editableUserMessage || retryingEdit || (!next && !message.attachments?.length)) return;
+    if (!editableUserMessage || unavailable || retryingEdit || (!next && !message.attachments?.length)) return;
+    setConfirmingEdit(true);
+  };
+  const confirmRetryEdit = async () => {
+    const next = editValue.trim();
+    if (!editableUserMessage || unavailable || retryingEdit || (!next && !message.attachments?.length)) {
+      setConfirmingEdit(false);
+      return;
+    }
+    setConfirmingEdit(false);
     setRetryingEdit(true);
     const saved = await editUserMessage(message.id, next, message.attachments);
     setRetryingEdit(false);
@@ -290,19 +324,15 @@ export const MessageRow = memo(function MessageRow({
         ),
         editable: editableUserMessage && !editing && !loadingEdit,
         running: isRunning,
-        revision: !editing && showRevisionPager
-          ? { count: revisionCount, active: activeRevision }
-          : null,
         actions: { copyText, selectText },
-        onEdit: () => void beginEdit(),
+        onEdit: unavailable ? undefined : () => void beginEdit(),
         onDelete: () => void deleteMessage(message.id),
-        onActivateRevision: (index) =>
-          void activateMessageRevision(message.id, index),
       }),
     });
   };
   return (
-    <div
+    <>
+      <div
       className={`message-row ${isSessionMessage ? "session-message" : isUser ? "user" : message.role}`}
       data-minimap-id={message.id}
       data-message-id={message.id}
@@ -321,7 +351,7 @@ export const MessageRow = memo(function MessageRow({
                 aria-busy={retryingEdit || undefined}
                 onSubmit={(event) => {
                   event.preventDefault();
-                  void retryEdit();
+                  requestRetryEdit();
                 }}
               >
                 <textarea
@@ -341,7 +371,7 @@ export const MessageRow = memo(function MessageRow({
                       cancelEdit();
                     } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                       event.preventDefault();
-                      void retryEdit();
+                      requestRetryEdit();
                     }
                   }}
                 />
@@ -357,7 +387,7 @@ export const MessageRow = memo(function MessageRow({
                   <button
                     type="submit"
                     className="send-btn message-edit-submit"
-                    disabled={retryingEdit || (!editValue.trim() && !message.attachments?.length)}
+                    disabled={unavailable || retryingEdit || (!editValue.trim() && !message.attachments?.length)}
                   >
                     {retryingEdit ? t("chat.retryingEdit") : t("chat.retryEdit")}
                   </button>
@@ -374,21 +404,22 @@ export const MessageRow = memo(function MessageRow({
                 ) : null}
                 {directories.text || message.command ? (
                   <CollapsibleUserText messageId={message.id} dir={userTextDirection}>
-                    {editableUserMessage && message.command ? (
+                    {invocation ? (
+                      <MentionInvocationText
+                        message={message}
+                        renderRange={renderRange}
+                        skillTitle={id => cachedSkillTitle(localWorkspaceRoot ?? "", session?.mode ?? "agent", id, session?.id) || id}
+                      />
+                    ) : editableUserMessage && message.command ? (
                       <>
-                        {message.skillMentions?.length || message.agentMentions?.length ? (
-                          <MentionInvocationText message={message} />
-                        ) : (
-                          // Templates retain the existing whole-invocation chip.
-                          <code
-                            className="chat-command-chip"
-                            data-source-start={0}
-                            data-source-end={message.content.length}
-                            title={directories.text}
-                          >
-                            {message.command}
-                          </code>
-                        )}
+                        <code
+                          className="chat-command-chip"
+                          data-source-start={0}
+                          data-source-end={message.content.length}
+                          title={directories.text}
+                        >
+                          {message.command}
+                        </code>
                         {userContentParts
                           .filter((part) => part.kind === "attachment")
                           .map((part, index) => renderContentPart(part, index, "inline"))}
@@ -407,47 +438,12 @@ export const MessageRow = memo(function MessageRow({
             )}
           </div>
         ) : null}
-        {!editing && (hasAnswer || showRevisionPager) ? (
+        {!editing && hasAnswer ? (
           <div className="message-actions">
             <MessageTimestamp createdAt={message.createdAt} />
-            <ActionSlotSide slot="userAction" side="left" message={slotUser} />
-            {showRevisionPager ? (
-              <div className="message-revision-pager" role="group" aria-label={t("chat.revisions")}>
-                <TooltipButton
-                  className="copy-btn icon revision-nav"
-                  tooltip={t("chat.revisionPrev")}
-                  ariaLabel={t("chat.revisionPrev")}
-                  disabled={isRunning || activeRevision <= 1}
-                  onClick={() =>
-                    void activateMessageRevision(message.id, Math.max(1, activeRevision - 1))
-                  }
-                >
-                  <IconChevronLeft size={13} />
-                </TooltipButton>
-                <span className="message-revision-label">
-                  {t("chat.revisionPager", {
-                    current: activeRevision,
-                    total: revisionCount,
-                  })}
-                </span>
-                <TooltipButton
-                  className="copy-btn icon revision-nav"
-                  tooltip={t("chat.revisionNext")}
-                  ariaLabel={t("chat.revisionNext")}
-                  disabled={isRunning || activeRevision >= revisionCount}
-                  onClick={() =>
-                    void activateMessageRevision(
-                      message.id,
-                      Math.min(revisionCount, activeRevision + 1),
-                    )
-                  }
-                >
-                  <IconChevronRight size={13} />
-                </TooltipButton>
-              </div>
-            ) : null}
+            {slotUser && <ActionSlotSide slot="userAction" side="left" message={slotUser} hasAttachments={Boolean(message.attachments?.length)} />}
             {hasAnswer ? <CopyButton text={message.content} label={copyLabel} /> : null}
-            {editableUserMessage ? (
+            {editableUserMessage && !unavailable ? (
               <TooltipButton
                 className="copy-btn icon"
                 tooltip={editLabel}
@@ -469,10 +465,17 @@ export const MessageRow = memo(function MessageRow({
                 <IconTrash size={13} />
               </TooltipButton>
             ) : null}
-            <ActionSlotSide slot="userAction" side="right" message={slotUser} />
+            {slotUser && <ActionSlotSide slot="userAction" side="right" message={slotUser} hasAttachments={Boolean(message.attachments?.length)} />}
           </div>
         ) : null}
       </div>
     </div>
+      <ResendConfirmDialog
+        open={confirmingEdit}
+        busy={retryingEdit}
+        onConfirm={() => void confirmRetryEdit()}
+        onCancel={() => setConfirmingEdit(false)}
+      />
+    </>
   );
 });

@@ -34,6 +34,7 @@ const preloadSource = read("electron/preload/plugin-panel.ts");
 const mainSource = readMainSourceSync();
 const pluginIpcSource = readMainModuleSync("ipc/plugin-ipc.ts");
 const pluginServicesSource = readMainModuleSync("services/plugin-services.ts");
+const pluginHostEventsSource = read("electron/main/services/plugin-host-events.ts");
 const pluginLifecycleSource = `${pluginIpcSource}\n${pluginServicesSource}`;
 
 test("a plugin view is addressed by plugin id and view id", () => {
@@ -238,9 +239,11 @@ test("only one view is attached at a time and the cache is bounded", () => {
 test("views are dropped when the plugin behind them goes away", () => {
   assert.match(viewHostSource, /closePlugin\(pluginId: string\)/);
   for (const reason of ["crash", "reload", "disable", "uninstall"]) {
-    const source = reason === "crash" || reason === "reload"
-      ? pluginServicesSource
-      : pluginIpcSource;
+    const source = reason === "crash"
+      ? pluginHostEventsSource
+      : reason === "reload"
+        ? pluginServicesSource
+        : pluginIpcSource;
     const index = source.indexOf(`reason: "${reason}"`);
     assert.ok(index > 0, `expected a ${reason} notification`);
     const before = source.slice(Math.max(0, index - 900), index);

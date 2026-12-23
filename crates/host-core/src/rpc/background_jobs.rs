@@ -57,18 +57,20 @@ pub(super) async fn handle(
                 .tasks
                 .values()
                 .filter(|task| task.session_id == request.session_id)
-                .cloned()
+                .map(|task| (task.clone(), st.background_tasks.delivery(&task.id)))
                 .collect();
             drop(st);
             let mut tasks = tasks;
-            tasks.sort_by_key(|task| task.started_at);
+            tasks.sort_by_key(|(task, _)| task.started_at);
             let mut summaries = Vec::with_capacity(tasks.len());
-            for task in tasks {
-                summaries.push(jobs::snapshot(&task, false).await);
+            for (task, delivery) in tasks {
+                let mut summary = jobs::snapshot(&task, false).await;
+                summary["delivery"] = delivery.into();
+                summaries.push(summary);
             }
             Ok(json!({"tasks": summaries}))
         }
-        "backgroundJobs.wait" | "backgroundJobs.stop" => {
+        "backgroundJobs.output" | "backgroundJobs.wait" | "backgroundJobs.stop" => {
             let id = request
                 .id
                 .as_deref()
@@ -85,12 +87,91 @@ pub(super) async fn handle(
                     .await
                     .map_err(|e| rpc_err(1000, e, "INTERNAL"))?;
             }
+            if method != "backgroundJobs.output" {
+                drop(st);
+                jobs::wait(&task, request.timeout_ms).await;
+                st = state.lock().await;
+                authorize(&st, &request.session_id)?;
+            }
+            let delivery = st.background_tasks.delivery(id);
             drop(st);
-            jobs::wait(&task, request.timeout_ms).await;
+            let mut snapshot = jobs::snapshot(&task, true).await;
+            snapshot["delivery"] = delivery.into();
+            Ok(snapshot)
+        }
+        _ => Err(rpc_err(-32601, "method not found", "METHOD_NOT_FOUND")),
+    }
+}
+
+pub(super) async fn handle_background_task(
+    state: &Arc<Mutex<AppState>>,
+    method: &str,
+    params: &Value,
+) -> Result<Value, JsonRpcError> {
+    match method {
+        "backgroundTasks.list" => {
             let st = state.lock().await;
-            authorize(&st, &request.session_id)?;
-            drop(st);
-            Ok(jobs::snapshot(&task, true).await)
+            Ok(json!({
+                "tasks": st.background_tasks.summaries(),
+                "version": crate::background_tasks::change_counter(),
+            }))
+        }
+        "backgroundTasks.output" => {
+            let id = params
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+            let stdout_offset = params.get("stdoutOffset").and_then(Value::as_u64);
+            let stderr_offset = params.get("stderrOffset").and_then(Value::as_u64);
+            let st = state.lock().await;
+            match crate::background_tasks::output::task_output_incremental(
+                &st.background_tasks,
+                id,
+                stdout_offset,
+                stderr_offset,
+            )
+            .await
+            {
+                Ok(Some(output)) => Ok(output),
+                Ok(None) => Err(rpc_err(1007, "task not found", "NOT_FOUND")),
+                Err(message) => Err(rpc_err(1000, message, "INTERNAL")),
+            }
+        }
+        "backgroundTasks.stop" => {
+            let id = params
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+            let suppress = params
+                .get("suppressDelivery")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let mut st = state.lock().await;
+            if suppress {
+                st.background_tasks
+                    .cancel_continuations(None, None, Some(id));
+            }
+            let found = crate::background_tasks::stop_task(&st.background_tasks, id)
+                .await
+                .map_err(|message| rpc_err(1000, message, "INTERNAL"))?;
+            Ok(json!({ "ok": true, "found": found }))
+        }
+        "backgroundTasks.stopSession" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let suppress = params
+                .get("suppressDelivery")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let mut st = state.lock().await;
+            let stopped = crate::background_tasks::output::stop_session_tasks(
+                &mut st.background_tasks,
+                session_id,
+                suppress,
+            );
+            Ok(json!({ "ok": true, "stopped": stopped }))
         }
         _ => Err(rpc_err(-32601, "method not found", "METHOD_NOT_FOUND")),
     }

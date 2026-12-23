@@ -1,7 +1,7 @@
 /**
  * Cost in the composer context inspector and the per-turn capsule, driven
  * through the real components, store, and English catalog in Electron. Only
- * the host rollup read (`api.getSessionUsageCost`) is stubbed, with deferred
+ * the host rollup and history reads are stubbed, with deferred
  * answers so loading, refresh, and session switches are observable.
  */
 import assert from "node:assert/strict";
@@ -30,6 +30,10 @@ import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 const calls = [];
 api.getSessionUsageCost = (sessionId) => new Promise((resolve, reject) => {
   calls.push({ sessionId, resolve, reject });
+});
+const pages = [];
+api.getSession = (sessionId, options) => new Promise((resolve) => {
+  pages.push({ sessionId, before: options.messageBefore, resolve });
 });
 
 await i18n.use(initReactI18next).init({ lng: "en", keySeparator: false,
@@ -63,6 +67,12 @@ const settle = async () => {
 };
 const cells = () => Object.fromEntries([...document.querySelectorAll(".context-inspector-cost > div")]
   .map((row) => [row.querySelector("span").textContent, row.querySelector("strong").textContent]));
+const timingRows = () => {
+  const summary = document.querySelector(".context-inspector-summary");
+  if (!summary) return {};
+  return Object.fromEntries([...summary.querySelectorAll(".context-inspector-summary-row")]
+    .map((row) => [row.querySelector("strong").textContent, row.querySelector(".context-inspector-summary-values").textContent]));
+};
 function check(condition, message) {
   if (!condition) throw new Error(message + " cells=" + JSON.stringify(cells()) + " calls=" + calls.length);
 }
@@ -73,19 +83,125 @@ async function until(predicate, message) {
   }
   check(false, message);
 }
-const inspector = (turnUsage) => <ContextUsageInspector usage={turnUsage} turnUsage={turnUsage}
+const inspector = (turnUsage) => <ContextUsageInspector usage={{ inputTokens: 5, outputTokens: 1, totalTokens: 6 }} turnUsage={turnUsage}
   contextWindow={128000} tools={[]} />;
+
+async function verifyHover(billed) {
+  const schedule = window.setTimeout;
+  const cancel = window.clearTimeout;
+  const timers = new Map();
+  let clock = 0;
+  let id = 0;
+  window.setTimeout = (callback, delay) => {
+    timers.set(++id, { callback, due: clock + delay });
+    return id;
+  };
+  window.clearTimeout = (key) => timers.delete(key);
+  const advance = (ms) => {
+    clock += ms;
+    for (const [key, timer] of timers) {
+      if (timer.due > clock) continue;
+      timers.delete(key);
+      flushSync(timer.callback);
+    }
+  };
+  const pointer = async (node, type, relatedTarget = null) => {
+    node.dispatchEvent(new PointerEvent(type, { pointerType: "mouse", bubbles: true, relatedTarget }));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  };
+  const panel = () => document.querySelector(".turn-usage-popover");
+  const escape = () => flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  try {
+    await pointer(billed, "pointerover");
+    advance(99);
+    check(!panel(), "quick pass opened the panel");
+    await pointer(billed, "pointerout");
+    advance(120);
+    check(!panel(), "leave did not cancel open");
+    await pointer(billed, "pointerover");
+    escape();
+    advance(100);
+    check(!panel(), "Escape did not cancel pending hover");
+    await pointer(billed, "pointerover");
+    advance(100);
+    const popover = panel();
+    check(popover && billed.getAttribute("aria-controls") === popover.id, "hover did not open dialog");
+    check(popover.textContent.includes("Cache miss") && popover.textContent.includes("75%"), "cache breakdown missing");
+    await pointer(billed, "pointerout");
+    advance(135);
+    await pointer(popover, "pointerover");
+    advance(200);
+    check(panel() === popover, "crossing the gap dismissed the panel");
+    const details = popover.querySelector(".usage-call-toggle");
+    await pointer(details, "pointerover");
+    advance(500);
+    check(details.getAttribute("aria-expanded") === "false", "hover expanded the call details");
+    await pointer(details, "pointerout", popover);
+    check(details.getAttribute("aria-expanded") === "false", "hover changed the call details");
+    flushSync(() => details.click());
+    check(details.getAttribute("aria-expanded") === "true", "click did not expand the call details");
+    check(popover.textContent.includes("Tool call") && popover.textContent.includes("0.25"), "call details missing");
+    flushSync(() => details.click());
+    check(details.getAttribute("aria-expanded") === "false", "second click did not collapse the call details");
+    await pointer(popover, "pointerout");
+    advance(140);
+    advance(90);
+    check(!panel(), "leaving both surfaces did not close");
+    flushSync(() => {
+      billed.focus();
+      if (!document.hasFocus()) billed.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    check(panel()?.querySelector(".usage-call-toggle").getAttribute("aria-expanded") === "false", "focus did not reopen collapsed");
+    flushSync(() => billed.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })));
+    check(document.activeElement.classList.contains("usage-call-toggle"), "disclosure is unreachable by keyboard");
+    escape();
+    check(!panel() && document.activeElement === billed, "Escape lost keyboard focus");
+  } finally {
+    window.setTimeout = schedule;
+    window.clearTimeout = cancel;
+  }
+}
 
 window.usageCostProbe = async () => {
   // Opening the inspector shows the turn at once and the session once the host answers.
   const first = usage("api", "estimated", 0.042);
+  const earlier = usage("api", "reported", 0.01, 40);
+  useAppStore.setState({
+    messages: [{ role: "assistant", usage: first }],
+    sessionHistory: { s1: { messageStart: 2000, hasMoreBefore: true } },
+  });
   flushSync(() => rootNode.render(inspector(first)));
   check(!document.querySelector(".context-inspector-cost"), "closed inspector shows no cost");
   check(calls.length === 0, "closed inspector must not read the host rollup");
+  check(pages.length === 0, "closed inspector must not read history");
   document.querySelector(".context-inspector-trigger").click();
   await until(() => cells()["Turn cost"] === "≈$0.042", "turn cost missing");
-  check(cells()["Session total"] === "…", "session total should be loading");
+  const pending = () => document.querySelector(".context-statistics [role=status][aria-busy=true]");
+  const loading = i18n.t("common.loading");
+  await until(() => pages.length === 1, "session history was not requested");
+  check(pending()?.textContent === loading, "missing localized session loading status");
+  check(cells()["Session total"] === loading, "session total should be loading");
+  check(document.querySelector(".context-inspector-summary[aria-busy=true]")?.textContent.includes(loading), "missing timing loading status");
+  check(!document.querySelector(".context-inspector-summary")?.textContent.includes("100%"), "loading claimed a closed 100% split");
   check(calls.length === 1 && calls[0].sessionId === "s1", "one rollup read for s1");
+  const scopes = document.querySelectorAll(".context-statistics [role=radio]");
+  const tokenTotal = () => document.querySelector(".usage-details-heading strong")?.textContent;
+  check(!tokenTotal() && pages[0].before === 2000, "partial session total shown before history");
+  pages[0].resolve({ session: { messages: [{ role: "assistant", usage: earlier }], messageStart: 1000, hasMoreBefore: true } });
+  await until(() => pages.length === 2, "second page not requested");
+  check(!tokenTotal() && pages[1].before === 1000, "partial session total shown between pages");
+  pages[1].resolve({ session: { messages: [earlier, first].map((usage) => ({ role: "assistant", usage })), hasMoreBefore: false } });
+  await until(() => tokenTotal() === "52", "session total missing or duplicate operations counted");
+  // The fixture session has zero elapsed time, so no split can close: the
+  // total row must not claim 100% and no other-time row renders.
+  check(!document.querySelector(".context-inspector-summary")?.textContent.includes("100%"), "zero-duration session claimed a closed 100% split");
+  check(!document.querySelector(".context-inspector-summary")?.textContent.includes("Other time"), "zero-duration session rendered other time");
+  const capacity = document.querySelector(".context-inspector-window").textContent;
+  flushSync(() => scopes[0].click());
+  check(tokenTotal() === "6", "request breakdown includes other requests");
+  flushSync(() => scopes[1].click());
+  check(tokenTotal() === "12", "turn breakdown includes other turns");
+  check(document.querySelector(".context-inspector-window").textContent === capacity, "scope changed capacity");
   calls[0].resolve({ sessionId: "s1", turnCount: 2, requestCount: 4, providers: [bucket("api", 1.25, 3, 3, 1)] });
   await until(() => cells()["Session total"] === "≥$1.25", "session lower bound missing");
 
@@ -100,13 +216,18 @@ window.usageCostProbe = async () => {
   // A session switch never shows the previous session's spend, and a late s1 answer is dropped.
   flushSync(() => rootNode.render(inspector(usage("api", "reported", 0.07, 30))));
   await until(() => calls.length === 3, "third read");
-  flushSync(() => useAppStore.setState({ activeSessionId: "s2" }));
+  flushSync(() => scopes[2].click());
+  flushSync(() => useAppStore.setState({ sessionHistory: { s1: { messageStart: 900, hasMoreBefore: true } } }));
+  await until(() => pages.length === 3 && pending(), "changed history window did not reload");
+  flushSync(() => useAppStore.setState({ activeSessionId: "s2", messages: [{ role: "assistant", usage: earlier }] }));
   flushSync(() => rootNode.render(inspector(usage("max", "estimated", 0.3, 40))));
   await until(() => calls.at(-1).sessionId === "s2", "s2 was not read");
-  check(cells()["Session total"] === "…", "s2 must not show s1's total");
+  check(cells()["Session total"] === loading, "s2 must not show s1's total");
+  pages[2].resolve({ session: { messages: [{ role: "assistant", usage: first }], messageStart: 100, hasMoreBefore: true } });
   calls[2].resolve({ sessionId: "s1", turnCount: 9, requestCount: 9, providers: [bucket("api", 99, 9, 9, 0)] });
   await settle();
-  check(cells()["Session total"] === "…", "a late s1 answer leaked into s2");
+  check(cells()["Session total"] === loading, "a late s1 answer leaked into s2");
+  check(pages.length === 3 && tokenTotal() === "40", "stale history continued paging or leaked into s2");
   check(cells()["Turn cost"] === "Subscription", "subscription turn is named");
   calls.at(-1).resolve({ sessionId: "s2", turnCount: 1, requestCount: 1, providers: [bucket("max", 0.3, 1, 0, 0)] });
   await until(() => cells()["Session total"] === "Subscription", "subscription session total");
@@ -115,7 +236,8 @@ window.usageCostProbe = async () => {
 
   // The capsule carries a billed turn's price inline; subscription turns stay quiet.
   flushSync(() => rootNode.render(<>
-    <div id="billed"><TurnUsageCapsule usage={usage("api", "estimated", 0.042)} throughput={50} /></div>
+    <div id="billed"><TurnUsageCapsule usage={{ ...first, cacheReadTokens: 30, cacheWriteTokens: 0,
+      modelCall: { durationMs: 1000, firstTokenMs: 250, stopReason: "toolUse" } }} throughput={50} /></div>
     <div id="sub"><TurnUsageCapsule usage={usage("max", "estimated", 0.5)} throughput={50} /></div>
   </>));
   await settle();
@@ -123,10 +245,46 @@ window.usageCostProbe = async () => {
   check(billed.querySelector(".turn-usage-cost-value")?.textContent === "≈$0.042", "capsule price missing");
   check(billed.getAttribute("aria-label").endsWith("Cost ≈$0.042"), "capsule aria lacks the price");
   check(!document.querySelector("#sub .turn-usage-cost-value"), "subscription turn must not show a price inline");
+  await verifyHover(billed);
   billed.click();
   await until(() => document.querySelector(".turn-usage-cost strong")?.textContent === "≈$0.042", "popover cost row");
   const note = document.querySelector(".turn-usage-cost-help")?.textContent;
   check(note === "Estimated from the model's list prices.", "popover explanation: " + note);
+
+  // A settled session with a real elapsed span closes its timing split: four
+  // rows whose shares add up to 100% and a 100% total. While earlier history is
+  // pending, neither the other-time row nor the 100% total is shown.
+  const nowMs = Date.parse(now);
+  const at = (offset) => new Date(nowMs - 10_000 + offset).toISOString();
+  useAppStore.setState({
+    sessions: [...useAppStore.getState().sessions, { id: "s3", title: "s3", createdAt: at(0), updatedAt: at(10_000) }],
+    activeSessionId: "s3",
+    messages: [
+      { role: "assistant", createdAt: at(0), providerWaitMs: 1_000, modelStreamDurationMs: 2_000, status: "complete", usage: first },
+      { role: "tool", createdAt: at(3_000), toolCompletedAt: at(6_000), toolDurationMs: 3_000 },
+    ],
+    sessionHistory: {},
+  });
+  flushSync(() => rootNode.render(inspector(first)));
+  document.querySelector(".context-inspector-trigger").click();
+  await until(() => timingRows()["Other time"] !== undefined,
+    "other time row missing for a timed session: " + JSON.stringify(timingRows()));
+  const settledRows = timingRows();
+  check(settledRows["Total session time"] === "10s · 100%", "session total did not close at 100%: " + settledRows["Total session time"]);
+  check(settledRows["Network request"] === "1s · 10%", "network share: " + settledRows["Network request"]);
+  check(settledRows["Model response time"] === "2s · 20%", "model share: " + settledRows["Model response time"]);
+  check(settledRows["Tool call time"] === "3s · 30%", "tool share: " + settledRows["Tool call time"]);
+  check(settledRows["Other time"] === "4s · 40%", "other share: " + settledRows["Other time"]);
+  const shares = ["Network request", "Model response time", "Tool call time", "Other time"]
+    .map((label) => Number.parseInt(settledRows[label].split(" · ").at(-1), 10));
+  check(shares.reduce((sum, value) => sum + value, 0) === 100, "timing shares do not add up to 100: " + shares.join(","));
+
+  flushSync(() => useAppStore.setState({ sessionHistory: { s3: { messageStart: 500, hasMoreBefore: true } } }));
+  await until(() => pages.at(-1)?.sessionId === "s3", "s3 history was not requested");
+  const loadingRows = timingRows();
+  check(loadingRows["Total session time"] === "10s", "loading session total claimed a closed share: " + loadingRows["Total session time"]);
+  check(loadingRows["Network request"] === loading, "loading timing row is missing the loading label");
+  check(!("Other time" in loadingRows), "other time rendered while history was loading: " + JSON.stringify(loadingRows));
 
   flushSync(() => rootNode.unmount());
   return { passed: true };

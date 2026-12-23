@@ -260,6 +260,30 @@ test("native Pi work keeps the prompt even when Desktop has no active turn", asy
   assert.equal(state.shutdownPromise, null);
 });
 
+test("repeated before-quit cannot bypass the pending renderer confirmation", async (t) => {
+  resetConfirmedQuitForTests();
+  t.after(() => { app.removeAllListeners(); resetConfirmedQuitForTests(); });
+  const confirmations = [];
+  const { state } = installQuitHandler([], {
+    confirmQuitDialog: () => new Promise(resolve => confirmations.push(resolve)),
+  });
+  app.quit();
+  app.quit();
+  assert.equal(confirmations.length, 1);
+  assert.equal(state.quitting, false);
+  assert.equal(state.shutdownPromise, null);
+  confirmations[0](false);
+  await settle();
+  assert.equal(state.quitConfirmed, false);
+  app.quit();
+  assert.equal(confirmations.length, 2);
+  confirmations[1](true);
+  await settle();
+  assert.ok(state.shutdownPromise);
+  await state.shutdownPromise;
+  assert.equal(state.shutdownComplete, true);
+});
+
 test("a cancelled quit keeps scheduled tasks dispatching; a confirmed quit stops them", async (t) => {
   resetConfirmedQuitForTests();
   t.after(() => { app.removeAllListeners(); resetConfirmedQuitForTests(); });

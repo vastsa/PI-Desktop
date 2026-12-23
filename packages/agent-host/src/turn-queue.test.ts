@@ -76,6 +76,8 @@ describe("TurnQueue", () => {
     // The first click leaves first; the plain entry stays behind both.
     expect(queue.list("s1").map((entry) => entry.id)).toEqual(["one", "three", "two"]);
     expect(queue.list("s1").map((entry) => entry.priority)).toEqual([1, 2, undefined]);
+    // A legacy row promoted after upgrade starts with a durable unattempted marker.
+    expect(queue.list("s1").map((entry) => entry.steerAttempted)).toEqual([false, false, undefined]);
     // Promotion is one-way.
     expect(await queue.promote("s1", "one")).toBe(false);
     expect(await queue.promote("s1", "missing")).toBe(false);

@@ -33,7 +33,7 @@ destination, chat as the home surface, tools and permissions inline.
   **Sessions** section with new-session and sort actions, retained open-project
   groups under a following **Projects** section with a persistent new-project
   action. Above the lists, three labelled primary rows: **New task**,
-  **Scheduled** (hidden while scheduled tasks are disabled) and **Plugin
+  **Scheduled** (unless hidden in Sidebar modules) and **Plugin
   market** (opens the Extensions page on its Market tab; activating it again
   while Extensions is active performs one Back step). The footer holds only a
   labelled **Settings** entry (opens the Settings dialog) on the left and the
@@ -170,10 +170,10 @@ destination, chat as the home surface, tools and permissions inline.
   (D111/D204/D206), bottom-docked in a transcript, with no project / Local / branch
   rail (D095).
   Its left-of-input operating-mode chip is the sole active-session control for
-  **Agent**, **Plan**, and **Goal**. Plan shows the same Agent's planning state;
-  Goal shows the same approval boundary for an outcome contract. Both keep the
-  permission-mode chip and expose their host-written immutable `.pi/plan/*.md`
-  or `.pi/goal/*.md` artifact opener after submission. The conversation top bar
+  **Agent**, **PTC**, **Plan**, and **Goal**, plus available user modes.
+  PTC runs ordinary tasks through scripts. Plan shows a proposal and artifact
+  for approval. Goal starts a staged objective, not a Plan approval. All four
+  keep the permission-mode chip. The conversation top bar
   retains only the task title and window actions; the Composer owns model and
   reasoning selection as well as mode control.
 - **Backend status capsule**: appears under the titlebar while the backend
@@ -247,27 +247,11 @@ destination, chat as the home surface, tools and permissions inline.
 - **Running activity**: a project group whose sessions have live work marks
   that fact on its *header*, because a collapsed group folds its body to a
   zero-height `inert` region and would otherwise hide every row-level status
-  dot exactly when the answer is most useful. Two independent affordances
-  share one amber `--ds-warning` vocabulary (a pending permission keeps the
-  purple `--ds-purple` used by the conversation row):
-  - a **count badge** after the project name, showing running and
-    permission-waiting counts as separate capsules so the two figures are
-    never read as one number;
-  - an **activity rail**: a 2px track down the group's left edge with a
-    travelling pulse, spanning the opened conversation list and shrinking to
-    the header while the group is collapsed. It also carries the counts while
-    the badge is switched off; with both affordances on the badge owns the
-    figures and the rail stays a pure track, so one count is never printed
-    twice for the same group.
-  Remote host groups carry the same pair. Settings → Appearance → Sidebar owns
-  one master switch (`AppSettings.sidebarRunningIndicators`) gating two
-  sub-switches (`sidebarRunningBadge`, `sidebarRunningRail`). When unset, the
-  master and Count badge resolve on while Activity rail resolves off; explicit
-  saved values remain authoritative. The master gates both affordances, and
-  turning it off leaves the saved sub-switch choices intact. No settings
-  migration is required.
-  Motion is decoration only: `prefers-reduced-motion` keeps both static
-  shapes legible with the animation removed.
+  dot. Both local and remote headers show running and permission-waiting
+  counts separately. The master switch (`sidebarRunningIndicators`) gates
+  the indicator; `sidebarRunningBadge` chooses a count badge or compact
+  figures instead. Both default on. Neither presentation draws a track down
+  the project group. Reduced motion keeps the counts static.
 - **Project actions**: open folder reveals the primary project directory; Edit
   project changes the host-owned logical group name and adjusts eligible
   non-primary roots (keeping renderer metadata in sync); pin/unpin changes
@@ -337,10 +321,9 @@ invalidates pending editor options, the next normal page poll replaces that
 read without closing the editor or waiting for the old request to settle.
 A replacement failure exposes the existing Retry action.
 
-Settings → Behavior → Execution → Scheduled tasks controls this feature, on by default
-(`scheduledTasksEnabled` absent or true). Off hides the sidebar Scheduled row and search page
-entries and prevents new runs without deleting tasks or run history. The
-settings switch remains searchable so the feature can be re-enabled.
+Settings → Appearance → Sidebar modules → Scheduled controls the sidebar
+and search page entries. Hiding them does not pause tasks, change run history
+or disable Agent tools. Pause individual tasks to stop automatic runs.
 
 A task column beside the selected task's page, with an explicit create/edit form, a cadence dropdown, time,
 next occurrence, saved project, per-task permission/model selection, a per-task conversation mode (a new conversation per run, or one conversation every run continues), pause/resume and delete confirmation. Hourly
@@ -383,6 +366,16 @@ the transcript and task evidence for actual outcome verification. No business
 outcome is inferred from a normal session ending; storage and dispatch semantics
 are unchanged.
 
+When the loaded task list is empty and no editor is open and no error is
+showing, the empty state adds a "Start from a template" section of three
+whole-card buttons (weekly worktree cleanup, weekly project report, daily
+GitHub digest); below 720px the grid is one column. Activating a card opens the
+existing create form with the template's title, instruction, cadence, and
+schedule prefilled while project, permission, model and conversation mode keep
+their defaults; nothing is saved until the user submits, and the form remounts
+per template. Cards are absent while loading, after a failed load, when tasks
+exist, or while the editor is open.
+
 The application must remain running. The host polls every 30 seconds and skips
 occurrences more than 90 seconds late or overlapping a running task. Startup
 rearms future occurrences only. Hourly schedules wait a full hour after saving,
@@ -407,11 +400,12 @@ tasks and tasks saved without a project: Run now, renaming, and cadence changes
 preserve that binding, including after restart. Only legacy tasks without a saved
 binding capture the current project on their first explicit configuration. Legacy automatic
 runs without a saved permission mode use Ask and may wait for input in their conversation.
-New tasks default to Agent. A migrated Plan or Goal task is allowed to remain
+New tasks default to Agent. An explicitly configured PTC task uses scripts
+under the same per-call policy. A migrated Plan or Goal task is allowed to remain
 stored, but an unattended run is explicitly rejected before provider, artifact,
 or queue work with `PLAN_REQUIRES_INTERACTIVE_SESSION`; it cannot display or
 auto-approve a contract.
-The user must explicitly switch it to Agent before enabling unattended
+The user must explicitly switch it to Agent or PTC before enabling unattended
 execution.
 
 Agent tools can change a Manual task to Hourly by supplying only its id and
@@ -530,6 +524,16 @@ shared capability contract:
   newer `updatedAt`; other empty rows keep their ordinary updated-time
   position. Repeated clicks therefore keep one empty slot per target group; an
   empty slot remains persisted until the user deletes or archives it.
+- An unsent New Task follows a project switch: while the active session is an
+  empty conversation with nothing sent (no durable or live messages, no running
+  turn, no submitted draft, not archived, not an isolated worktree, not remote
+  or native), switching projects moves that same session into the opened
+  project — or out to Temporary — instead of creating or selecting another
+  slot. Every switch path (sidebar project row, empty-home switcher, project
+  row `+`, topbar move menu, Temporary) keeps that one session and the
+  composer draft keyed by its id, however many switches happen. Once a message
+  is sent, the conversation belongs to the project it was written in and the
+  next switch resolves the target group's slot as above.
 - The conversation topbar's project crumb (or a "Temporary chat" crumb for a
   temporary session) opens a menu that moves an idle local conversation into
   another open project or out of any project. Running, remote, native, and
@@ -581,21 +585,24 @@ shared capability contract:
 - Backend degraded → status capsule (restarting) or fatal banner with Open
   logs (D080); composer submits are rejected with readable errors while down.
   - Plan/Goal checkpoint → the originating session shows only the structured title
-  and an opener for its immutable `.pi/plan/*.md` artifact. The renderer retains the latest
-  proposal/execution snapshot per session only for the current renderer
-  lifetime, updated by live Host events; only a live `pending` row forms the
-  approval gate. Reload through `plans.pending` while the same Host remains
-  alive restores a still-pending row with its original deadline. Rejected,
-  expired, approved/completed, and interrupted terminal cards are not
+  and an opener for its `.pi/plan/*.md` artifact (while each approval history
+  card retains the immutable snapshot submitted for that revision). The renderer
+  retains the latest proposal/execution snapshot per session only for the
+  current renderer lifetime, updated by live Host events; only a live `pending`
+  row forms the approval gate. Reload through `plans.pending` while the same
+  Host remains alive restores a still-pending row with its original deadline.
+  Rejected, expired, approved/completed, and interrupted terminal cards are not
   rehydrated; a terminal card may remain visible and non-actionable only until
   renderer reload. Reject, expiry, or interruption clears the approval gate,
-  leaves the session in its contract state and editable, and requires a later turn to
-  create a new artifact. While pending, the draft remains visible but
-  read-only and only Approve or Reject actions are enabled. Host/app restart
-  interrupts prior work before RPC with no replay or stale action; pending
-  unapproved work remains Plan, while already-approved interrupted execution
-  remains Agent. The UI is not required to present that interrupted terminal
-  snapshot after restart.
+  returns the Plan task to editable `writing` state while preserving Base Mode
+  (`Agent` or `PTC`), and allows a later turn to revise and resubmit the Plan
+  (updating the same `.pi/plan/*.md` artifact in place). While pending, the
+  draft remains visible but read-only and only Approve or Reject actions are
+  enabled. Host/app restart interrupts prior work before RPC with no replay or
+  stale action; pending unapproved work returns to editable Plan `writing`,
+  while already-approved interrupted execution preserves the session's Base Mode
+  (`Agent` or `PTC`) and clears the task slot. The UI is not required to present
+  that interrupted terminal snapshot after restart.
 
 ## 8. i18n
 

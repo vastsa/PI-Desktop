@@ -3,6 +3,7 @@ import type {
   PluginWorkspaceRoot,
   ProjectGroupRecord,
 } from "@pi-desktop/shared";
+import { matchProjectPath, normalizeProjectPath } from "../../shared/project-path.ts";
 
 /**
  * The project-group roots behind the one visible workspace (ADR 0249, ADR 0263).
@@ -30,25 +31,15 @@ export function knownProjectGroups(): ProjectGroupRecord[] | null {
   return groups;
 }
 
-/**
- * Compare folder spellings the way the project UI does: one separator, no
- * trailing slash, case-insensitive. Windows and macOS are case-insensitive in
- * practice and the stored spelling of a picked folder is not guaranteed to
- * match the spelling the workspace reports.
- */
-function comparable(path: string): string {
-  return path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
-}
-
 /** The roots of `path`'s group in group order, primary first. */
 function rootsOf(group: ProjectGroupRecord): PluginWorkspaceRoot[] {
-  const primary = comparable(group.primaryPath);
+  const primary = matchProjectPath(group.roots, group.primaryPath, (root) => [root.path]);
   return [...group.roots]
     .sort((left, right) => left.position - right.position)
     .map((root) => ({
       path: root.path,
       name: root.name,
-      primary: comparable(root.path) === primary,
+      primary: root === primary,
     }));
 }
 
@@ -60,10 +51,35 @@ export function workspaceRootsFor(
   path: string | null,
 ): Pick<PluginWorkspaceInfo, "projectId" | "roots"> {
   if (!path || !groups) return {};
-  const wanted = comparable(path);
-  const group = groups.find((candidate) =>
-    candidate.roots.some((root) => comparable(root.path) === wanted),
+  const wanted = normalizeProjectPath(path);
+  if (!wanted) return {};
+  let group = groups.find(
+    (candidate) => normalizeProjectPath(candidate.primaryPath) === wanted,
   );
+  if (!group) {
+    const members = groups.filter((candidate) =>
+      candidate.roots.some((root) => normalizeProjectPath(root.path) === wanted),
+    );
+    if (members.length > 1) return {};
+    group = members[0];
+  }
+  if (!group && /^[a-z]:\/|^\/\//i.test(wanted)) {
+    const key = wanted.toLowerCase();
+    const aliases = groups.filter(
+      (candidate) => normalizeProjectPath(candidate.primaryPath)?.toLowerCase() === key,
+    );
+    if (aliases.length !== 1) return {};
+    const primary = normalizeProjectPath(aliases[0].primaryPath);
+    // Case-sensitive Windows directories can register both spellings.
+    // A different registered secondary is not an alias of this primary.
+    for (const candidate of groups) {
+      for (const root of candidate.roots) {
+        const spelling = normalizeProjectPath(root.path);
+        if (spelling !== primary && spelling?.toLowerCase() === key) return {};
+      }
+    }
+    group = aliases[0];
+  }
   if (!group) return {};
   const roots = rootsOf(group);
   if (roots.length === 0) return {};

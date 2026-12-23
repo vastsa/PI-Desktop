@@ -1,5 +1,6 @@
 import { useChatSessionCapability } from "../../../hooks/use-chat-session-capability";
 import { SubagentStopButton } from "./SubagentStopButton";
+import { SubagentIssueNotice } from "./SubagentIssueNotice";
 import { PlanHistoryCard } from "./PlanHistoryCard";
 import { planSubmission } from "../../../lib/plan-history";
 import { reviewChangeFromMessage } from "../../../lib/workspace-review";
@@ -131,7 +132,7 @@ export const ToolRow = memo(function ToolRow(props: ToolRowProps) {
   const { message, variant = "default" } = props;
   const cardEntry = useSlotEntryForKey(
     "toolCard",
-    variant === "default" && message.toolStatus !== "denied" ? message.toolName : undefined,
+    variant === "default" && message.toolStatus !== "denied" && message.toolName?.startsWith("plugin_") ? message.toolName : undefined,
   );
   const proposal = planSubmission(message);
   if (proposal && variant === "default" && message.toolStatus !== "denied") {
@@ -139,7 +140,7 @@ export const ToolRow = memo(function ToolRow(props: ToolRowProps) {
   }
   const hostRow = <HostToolRow {...props} />;
   return cardEntry ? (
-    <PluginToolCard key={cardEntry.id} entry={cardEntry} message={message} fallback={hostRow} />
+    <PluginToolCard key={cardEntry.sequence} entry={cardEntry} message={message} fallback={hostRow} />
   ) : (
     hostRow
   );
@@ -386,6 +387,7 @@ function HostToolRow({
                 {summary}
               </span>
             ) : null}
+            {delegationId ? <SubagentIssueNotice delegationId={delegationId} outcome={outcome} /> : null}
             {delegate?.items.length ? (
               <span className="subagent-topology-node-steps">
                 {t("chat.processingSteps", { count: delegate.items.length })}

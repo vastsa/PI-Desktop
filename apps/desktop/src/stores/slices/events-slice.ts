@@ -1,3 +1,4 @@
+import { mergeModelSwitchStatus } from "../../lib/model-switch-status";
 import { projectPlanHistory } from "../../lib/plan-history";
 import i18n from "i18next";
 import {
@@ -47,6 +48,7 @@ import type { AppState } from "../app-state";
 import { modeAfterPlanningUpdate, visiblePlanningState } from "../helpers/planning-projection";
 import type { SessionRuntime } from "../runtime/session-runtime";
 import type { StoreAccess } from "./types";
+import { useExpertsStore } from "../../features/experts/experts-store";
 
 export type EventsSliceDependencies = StoreAccess & {
   runtime: SessionRuntime;
@@ -152,6 +154,42 @@ export function createEventsSlice({
     }));
   };
 
+  const applySessionExpertOrTaskEvent = (envelope: AgentEventEnvelope): boolean => {
+    const { event } = envelope;
+    if (event.type === "expert_confirmation_request") {
+      useExpertsStore.getState().upsertConfirmation(event.request);
+      notifyInteractivePrompt(envelope.sessionId, "ask", {
+        question: event.request.title,
+      });
+      return true;
+    }
+    if (event.type === "expert_confirmation_resolved") {
+      if (event.status !== "pending") {
+        useExpertsStore
+          .getState()
+          .markConfirmationResolved(
+            envelope.sessionId,
+            event.confirmationId,
+            event.status,
+            event.actionId,
+            event.note,
+          );
+      }
+      return true;
+    }
+    if (event.type === "session_task_changed") {
+      set((state) => ({
+        sessions: state.sessions.map((session) =>
+          session.id === envelope.sessionId
+            ? { ...session, task: event.task }
+            : session,
+        ),
+      }));
+      return true;
+    }
+    return false;
+  };
+
   return {
     applyTodosChanged: (snapshot: SessionTodoSnapshot) => {
       if (!isSessionTodoSnapshot(snapshot)) return;
@@ -174,10 +212,9 @@ export function createEventsSlice({
         const pendingPlans = activeProposal
           ? { ...state.pendingPlans, [event.sessionId]: activeProposal }
           : withoutRecordKey(state.pendingPlans, event.sessionId);
-        const currentMode = state.sessions.find(
-          (session) => session.id === event.sessionId,
-        )?.mode;
-        const nextMode = modeAfterPlanningUpdate(currentMode, event.state, () =>
+        const current = state.sessions.find(session => session.id === event.sessionId);
+        const currentMode = current?.mode;
+        const nextMode = current?.baseMode ?? modeAfterPlanningUpdate(currentMode, event.state, () =>
           sessionModeForPlanningState(event.state, event.kind ?? checkpoint?.kind),
           event.proposal ?? (previousCheckpoint?.status === "pending" ? checkpoint : undefined),
         );
@@ -223,7 +260,7 @@ export function createEventsSlice({
       if (event.state === "awaiting_approval" && !event.proposal) {
         void get().restorePendingPlan(event.sessionId);
       }
-      if (event.state === "inactive") {
+      if (event.state === "inactive" || event.state === "planning") {
         void get().refreshSessions();
       }
       if (event.state !== "awaiting_approval") {
@@ -245,6 +282,9 @@ export function createEventsSlice({
         }
       }
       const event = envelope.event;
+      const currentTurnId = get().agentStatuses[envelope.sessionId]?.currentTurnId;
+      if ((event.type === "agent_end" || event.type === "error") &&
+          currentTurnId && envelope.turnId && envelope.turnId !== currentTurnId) return;
       if (event.type === "agent_end" || event.type === "error") {
         runtime.submittedComposerDrafts.delete(envelope.sessionId);
       }
@@ -321,12 +361,20 @@ export function createEventsSlice({
         runtime.liveSessionTranscripts.add(envelope.sessionId);
       }
       if (event.type === "status") {
-        set((state) => ({
-          agentStatuses: {
-            ...state.agentStatuses,
-            [envelope.sessionId]: event.status,
-          },
-        }));
+        const { modelSwitch: incoming, ...status } = event.status;
+        const turnId = status.currentTurnId ?? envelope.turnId;
+        if (currentTurnId && turnId && turnId !== currentTurnId && status.activity?.phase !== "starting") return;
+        set((state) => {
+          const prior = state.agentStatuses[envelope.sessionId]?.modelSwitch;
+          const current = prior?.turnId === turnId ? prior : undefined;
+          const settled = !!turnId && state.latestTurnResults[envelope.sessionId]?.turnId === turnId;
+          const modelSwitch = settled ? undefined : incoming && incoming.turnId === turnId && status.isRunning
+            ? mergeModelSwitchStatus(current, incoming) : current;
+          return { agentStatuses: { ...state.agentStatuses,
+            [envelope.sessionId]: { ...status, ...(turnId ? { currentTurnId: turnId } : {}),
+              ...(modelSwitch ? { modelSwitch } : {}) },
+          } };
+        });
       }
       if (
         event.type === "agent_start" ||
@@ -334,6 +382,8 @@ export function createEventsSlice({
         event.type === "compaction_start"
       ) {
         set((state) => ({
+          ...(event.type === "agent_start" && envelope.turnId && currentTurnId && envelope.turnId !== currentTurnId
+            ? { agentStatuses: withoutRecordKey(state.agentStatuses, envelope.sessionId) } : {}),
           runningSessions: {
             ...state.runningSessions,
             [envelope.sessionId]: true,
@@ -498,6 +548,12 @@ export function createEventsSlice({
         }));
         void flushPendingSessionConfiguration(envelope.sessionId);
       }
+
+      if (event.type === "agent_start" || event.type === "turn_start") {
+        useExpertsStore.getState().clearInterruptedForSession(envelope.sessionId);
+      }
+
+      if (applySessionExpertOrTaskEvent(envelope)) return;
 
       if (envelope.sessionId !== get().activeSessionId) {
         runtime.cacheBackgroundTranscriptEvent(envelope);

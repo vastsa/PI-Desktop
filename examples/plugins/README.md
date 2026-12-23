@@ -55,6 +55,15 @@ The scoped views share `views/notes.html` and read `piViewScope`,
 
 Related spec: `docs/spec/07-plugins/03-plugin-api.md` § 6.0.
 
+## code-review
+
+[Code Review](code-review/README.md) is a no-build example of demand-driven
+slots. A host-rendered help button works before the first `/` query. The
+renderer then offers a review prompt and loads a scoped button only for
+visible replies with fenced code. Run `pnpm test:e2e:plugin-slot-history`
+for three million-token histories or `pnpm test:e2e:plugin-ui-slots` for
+installation and real input in the complete app.
+
 ## ui-slots-lab
 
 Test plugin for the renderer UI slots (`docs/plugin-plan/`). It puts one
@@ -104,3 +113,12 @@ it does not upload. See the guide's release workflow before publishing.
 
 [fetch-redirect](fetch-redirect/README.md) is a local-only fixture plugin for
 host-enforced follow/error/manual policies and capability detection.
+
+## Session Expert Examples (`expert-rust-auditor` & `expert-release-guard`)
+
+Two companion zero-build plugins exercising multi-plugin and multi-version Session Experts (see `docs/spec/07-plugins/19-session-experts.md`):
+
+- [`expert-rust-auditor`](expert-rust-auditor/README.md) (`example.rust-auditor`): hosts two Experts in one plugin — `rust-reviewer` with coexisting `1.0.0` (Agent-only legacy) and `2.0.0` (`latest`, PTC-ready, local `ffi-auditor` subagent, role-scoped private tools & skills, `beforeTurnFinish` on `delivery`/`planDraft`, and `requestConfirmation`), plus `cargo-release` (`1.0.0`) for smooth auto-upgrade testing.
+- [`expert-release-guard`](expert-release-guard/README.md) (`example.release-guard`): an independent concurrent plugin shipping `release-checklist` (`1.0.0` and `1.2.0`, Agent-only, isolated `ctx.state`, `revise` + `blocked` checks).
+
+Run `node scripts/e2e-session-experts.mjs` to exercise both plugins end-to-end in the real Electron desktop app.

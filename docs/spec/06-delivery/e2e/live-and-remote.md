@@ -488,11 +488,16 @@ browser milestones are scheduled.
 - **Steps**: Open Settings → Remote Hosts and click **New project** on the
   intended host. Confirm the shared Create project dialog has Remote selected
   and that host preselected. Browse through a separate folder dialog,
-  cancel/reopen, navigate parent/child and confirm a directory. Enter a custom
+  cancel/reopen and navigate parent/child. At the Host browse root check that
+  Parent is disabled. Enter its parent in both the picker and the project form,
+  then retry with an allowed directory. Enter a custom
   name, create, rename and reopen the project. Start a normal local chat, choose
   a local model and send a request that invokes Read and Bash remotely. Approve
   locally, cancel a command, disconnect/reconnect and retry explicitly.
-- **Expected**: Focus and drafts survive picker cancellation. Late host responses
+- **Expected**: Both out-of-root attempts show a localized access error, not a
+  connection failure or raw diagnostic. Neither creates a project. Retrying
+  within the root succeeds without reconnecting. Focus and drafts survive
+  picker cancellation. Late host responses
   cannot replace the current host selection. Project metadata and sessions are
   local and stable after reload, including name/memory/instructions and ordinary
   sidebar/archive operations. Model requests and provider secrets never appear
@@ -513,6 +518,38 @@ browser milestones are scheduled.
   and the fixture's user approval action are controlled test boundaries.
 - **Status**: Candidate implementation; real SSH release validation remains the
   separately provisioned E2E-231 scenario.
+
+## Remote project Skills (E2E-231 companion)
+
+1. Pair a matching Host, choose a directory for a Desktop-owned project and
+   create a session. Place a single-file and a directory Skill under the remote
+   `.agents/skills`, plus a different local global document with the same ID.
+2. Verify Settings shows the remote directory and read-only rows, and `/`
+   offers each active entry once. Select and send a Skill; also invoke it from
+   an ordinary model turn. Verify metadata alone is advertised, both loads
+   return the remote body, and references point to its remote location.
+3. Switch to another host with the same path and IDs. Delay the first reply;
+   neither the menu nor the active turn may receive the other host's document.
+4. Disconnect, retry, reconnect, then remove the document. Confirm no stale
+   local fallback or lost project activation. Check empty and inaccessible
+   directories separately and verify the upgrade hint against an older Host;
+   its sessions still offer and load local global Skills. An oversized document
+   is skipped while the project's other Skills stay listed.
+5. Repeat with an escaping symlink and a non-owner device; neither may read
+   the target. Replace the selected root with a link to another browsable
+   project with the same Skill ID; both list and read must refuse the redirect.
+   Recheck ordinary local project and global Skills. A failed
+   `Skill` load on a legacy remote session, whose stored project path is the
+   remote directory, lists only the locally activated global Skill IDs and
+   never a same-named local project's documents.
+6. While a turn runs, add a same-ID remote Skill that shadows a global one and
+   steer with it: the steer is refused and the turn keeps loading the global
+   body. Send a second prompt while the catalog read fails: it is refused as
+   busy and the running turn still loads its remote Skill.
+
+`test:e2e:remote-host`, `test:e2e:remote-mvp` and `test:e2e:remote-mvp-ui`
+exercise isolated parts of this path. Real SSH transport and installation
+require a separately authorized target; loopback is not that acceptance.
 
 ## E2E-231: The desktop drives a remote Host over an SSH tunnel
 
@@ -631,7 +668,10 @@ browser milestones are scheduled.
   reconnect. 7) Bootstrap the key-only machine with a password supplied.
   8) Inspect the desktop's process arguments and `remote-hosts.json` while a
   password-authenticated host is connected. 9) Attempt to submit a password
-  containing a newline through the IPC channel directly.
+  containing a newline through the IPC channel directly. 10) On a Windows
+  client with forced askpass support, repeat the password steps and check that
+  the native helper does not open a database or write a password file. Try a
+  wrong pipe capability, a confirmation prompt and a request after disposal.
 - **Expected**: Key mode lets the user choose a local identity file; its path
   is read-only in the form and is passed to the existing `ssh -i` flow. The app
   never reads or uploads the key contents. Cancel preserves the prior choice, the
@@ -650,7 +690,8 @@ browser milestones are scheduled.
   `ssh` argument contains the password, no askpass file or directory remains
   after the connect completes, and the on-disk record stores the password only
   as keychain ciphertext — never in cleartext. A password containing a newline
-  is refused with `INVALID_ARGUMENT` before any remote command runs.
+  is refused with `INVALID_ARGUMENT` before any remote command runs. An invalid
+  capability, confirmation or expired pipe returns no password.
 - **Specs linked**: `05-security/02-remote-control-security.md` §§3.4 and 13
   (gate 21), `02-architecture/05-remote-agent-control.md` §5.2,
   `06-delivery/07-remote-control-rollout.md` §2
@@ -660,6 +701,8 @@ browser milestones are scheduled.
   required. The chooser control is covered by
   `apps/desktop/test/settings-remote-hosts.test.mjs`; the SSH credential seam is
   covered offline by `apps/desktop/test/remote-host-ssh-password.test.mjs`.
+  `apps/desktop/test/remote-host-windows-askpass.test.mjs` exercises the pipe
+  and, on Windows CI, the native helper with OpenSSH `ssh-keygen` offline.
 
 ## E2E-REMOTE-HOST-settings-compact-inventory
 
@@ -830,6 +873,8 @@ fixtures; do not use a user's running instance.
   configured model on the phone, and send. Fail the first start of a draft
   with a file, then retry. Retry during a running or queued turn and
   after a competing Desktop model change.
+  Open a PTC session on the phone. Repeat a model choice and a pending
+  approval from a stale browser after Desktop changes the mode to PTC.
   From idle, send two different prompts simultaneously from Desktop and the
   phone, first without queuing and then with explicit queue admission.
 - **Expected:** The initial double-tap/send yields one session and one user
@@ -847,15 +892,28 @@ fixtures; do not use a user's running instance.
   The selected model is used for the next turn and is visible on Desktop
   without changing its active conversation or default model. Draft text
   survives the switch. Running work and a newer model choice are not overwritten.
+  PTC history stays readable with a Desktop-only notice and no composer or
+  model picker. Send, model change and stale approval are rejected; the mode
+  remains PTC. See `lan-webui-tool-approvals.test.mjs` and the phone journey.
   A sent message shows immediately and is replaced, not duplicated, by the
   Host record; a failed send returns its text to the draft. Recent rows name
   their project, and running sessions stay listed. No conversation exists until
   the new-conversation page needs one; a failed start keeps the draft and its
   file, and its retry creates exactly one conversation that sends both.
+  Open the session context card from the conversation bar: it shows the branch,
+  the changed-file preview with **All N** expanding in place and the todo
+  checklist, fetched only when opened. Escape and an outside press close it and
+  return focus to the toggle. An unreadable source keeps the rest of the card
+  with **Try again**. The phone drop-down spans the page gutters, while a
+  tablet and a desktop window anchor a compact card to the bar's right edge,
+  without horizontal scroll or sub-44px targets.
 - **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
   covers the new-conversation page (model choice, first send, project switch,
-  failed start and retry) with a fixture Desktop; the Desktop side, streaming
-  and concurrent sends stay manual.
+  failed start and retry) and the phone session context card (fetch only while
+  open, preview, expand-all, folding, Escape and outside dismissal with focus
+  return, a partial failure with retry and ignoring a late reply) with a
+  fixture Desktop; the Desktop side, streaming, other viewport widths and
+  concurrent sends stay manual.
 - **Acceptance:** B, C, D; W03, W04, W05.
 
 ### E2E-272: Resolve eligible tool requests on a trusted device
@@ -914,6 +972,10 @@ fixtures; do not use a user's running instance.
   and an SSH-backed project. Use a controlled clock and a second interface.
 - **Steps:** Exercise catalog, histories, commands and SSE. Check wrong
   Origin/Host, missing CSRF, the device cap and rejected admin/owner operations.
+  Request the landing page as HTML under a different Host with forwarding
+  headers claiming the bound address. Then use a proxy that sends the bound
+  Host but preserves the browser Origin and submit a valid code. Retry directly
+  at the address shown in Settings.
   Check that an unpaired device cannot list models, and that a paired device
   cannot select an unconfigured model or alter mode or permissions via the
   model endpoint. Check that the picker exposes no credentials or endpoints.
@@ -923,6 +985,10 @@ fixtures; do not use a user's running instance.
   the fixture profile, logs and caches.
 - **Expected:** The SSH-backed project remains hidden. Paired devices have the
   same local WebUI operations, but no generic owner/SSH exemption or raw RPC.
+  The wrong Host gets a non-cacheable 403 page with direct LAN/private VPN
+  guidance and no reflected input, listener address, code or app scripts.
+  A foreign Origin at pairing returns JSON `FORBIDDEN_ORIGIN` (403), shows
+  actionable guidance in the page and leaves the code usable for direct pairing.
   Removal closes streams and refuses later requests, in-flight results and
   cached mutation results for that device. Other devices remain connected. The
   release also requires canceling revoked devices' not-started queued work.
@@ -931,6 +997,29 @@ fixtures; do not use a user's running instance.
   or authenticated response caches. An unavailable saved address is not
   replaced automatically.
 - **Acceptance:** D, E; W01, W02, W06.
+
+**E2E-274 public access variant** (isolated Desktop settings, real loopback
+HTTP listener and local HTTPS reverse proxy with a fixture certificate):
+
+1. Keep LAN off. Check that public access starts off, rejects a short or
+   mismatched password, then displays only the selected loopback upstream.
+   Let an action leave an error, then open the password dialog: it shows no
+   stale error until this attempt produces its own.
+2. Open the HTTPS site with no preconfigured external address. Submit a wrong
+   password, then the correct one, list projects and sign out. Confirm no
+   pairing code or script-readable cookie. Repeat on another domain, IP and
+   port: each works with a new login, never with another authority's cookie.
+3. Check missing/wrong scheme, foreign Origin, CSRF, and per-client login
+   throttling: five wrong passwords from one forwarded client address answer
+   429 `LOGIN_LIMIT` for that address only, while another `X-Forwarded-For`
+   address still signs in; without the header every client shares the
+   loopback bucket. Confirm the count recovers after the window slides and
+   that a correct login clears it. Verify public tool approvals default off.
+   Rotate the password with a stream open: it closes and old credentials and
+   cookies fail.
+4. Run both listeners, restart with the public port occupied, then retry.
+   Verify LAN pairings still work, public sessions do not survive restart,
+   and disabling public access forgets its verifier without disabling LAN.
 
 ### E2E-275: Preserve an existing desktop profile and disable cleanly
 
@@ -958,7 +1047,8 @@ fixtures; do not use a user's running instance.
   page, load older history, and measure catalog readiness and peer edits over
   30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
   a project and a conversation, organize a row with a secondary click, start a
-  new conversation and disconnect. Record device/browser/OS and Desktop
+  new conversation, open the session context card, fold and expand its groups,
+  dismiss it and disconnect. Record device/browser/OS and Desktop
   candidate/base revisions.
 - **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
   obstructed composer, horizontal page scrolling or accidental IME send. Back
@@ -967,9 +1057,13 @@ fixtures; do not use a user's running instance.
   peer changes each take ≤2 seconds; initial history fetch contains at most
   100 items. The rail marks the open page, lists a new conversation, never
   covers the page, and is absent on phones, narrower windows and pairing.
+  The session context card stays inside the viewport with ≥44 CSS px controls
+  and no horizontal scroll, and never shows a native path.
 - **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
   covers the phone journey at 390 CSS px (drawer, Search, lists, new
-  conversation) and the rail journey at 1280 CSS px with a fixture Desktop; real devices, screen readers and timing stay manual.
+  conversation, session context card), the context card at tablet (820) and
+  desktop (1280) widths, and the rail journey at 1280 CSS px with a fixture
+  Desktop; real devices, screen readers and timing stay manual.
 - **Acceptance:** C, D; W07.
 
 ### E2E-277: Send files and images from the LAN browser

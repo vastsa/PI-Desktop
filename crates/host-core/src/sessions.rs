@@ -6,22 +6,22 @@ use uuid::Uuid;
 
 use crate::db::{ms_to_ts, now_ms, ts_to_ms, Database};
 use crate::notifications::{self, Notification};
-use std::collections::HashMap;
 
-use crate::transcripts::{self, CompactionRecord, MessageRecord, RevisionRecord};
+use crate::transcripts::{self, CompactionRecord, MessageRecord};
 
-#[cfg(test)]
-mod active_revision_tests;
 mod fork_files;
 mod history_mutations;
-pub use history_mutations::{
-    activate_message_revision_canonical, delete_message, retract_pending_prompt, running_turn,
-};
+pub use history_mutations::{delete_message, retract_pending_prompt, running_turn};
+mod model_configuration;
 mod model_system;
+pub(crate) mod rounds;
+pub use model_configuration::configure_model;
+mod truncate;
+pub use truncate::truncate_from;
 mod usage;
 pub use usage::{record_usage, session_usage_cost};
 
-pub const MODES: [&str; 3] = ["plan", "goal", "agent"];
+pub const MODES: [&str; 4] = ["agent", "ptc", "plan", "goal"];
 
 /// Maximum number of Unicode scalar values accepted for a user-defined title.
 pub const MAX_SESSION_TITLE_CHARS: usize = 80;
@@ -52,12 +52,10 @@ pub fn normalize_mode(mode: Option<&str>) -> String {
     }
 }
 
-/// Builtin-only normalization for surfaces that never carry a custom mode
-/// (scheduled tasks): unknown ids read as `agent`.
 pub fn normalize_builtin_mode(mode: Option<&str>) -> String {
     match mode {
-        Some("plan") | Some("chat") => "plan".into(),
-        Some("goal") => "goal".into(),
+        Some("chat") => "plan".into(),
+        Some(id) if is_builtin_mode(id) => id.into(),
         _ => "agent".into(),
     }
 }
@@ -71,9 +69,9 @@ pub fn is_builtin_mode(mode: &str) -> bool {
     MODES.contains(&mode)
 }
 
-/// Plan and Goal negotiate a contract before executing (D198), so they share one
-/// tool allowlist and one hard deny. Agent is the only executing mode. This
-/// names the builtin modes only; authorization uses `tool_policy`.
+pub fn is_agent_like_mode(mode: &str) -> bool {
+    matches!(mode, "agent" | "ptc")
+}
 pub fn is_contract_mode(mode: &str) -> bool {
     matches!(mode, "plan" | "goal")
 }
@@ -132,16 +130,11 @@ fn validate_thinking_level(level: &str) -> Result<()> {
 
 /// Wire format is unchanged from v1: RFC3339 timestamps, `projectPath`
 /// resolved from the projects table, flat tool fields on messages. Storage is
-/// schema v7 (D119): transcript content lives in per-session JSONL files and
-/// SQLite keeps session metadata plus per-message index rows (`seq`, `text`
-/// for FTS, promoted filter columns).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     pub id: String,
     pub title: String,
-    /// Number of messages in the current canonical transcript. This is the
-    /// current value of the session's last_seq allocator after rewrites.
     #[serde(default)]
     pub message_count: i64,
     pub project_path: Option<String>,
@@ -152,23 +145,22 @@ pub struct SessionSummary {
     pub thinking_level: String,
     #[serde(default = "default_permission_mode")]
     pub permission_mode: String,
-    /// The `/fast` switch for this session's main turns (ADR 0334). Requests
-    /// use the priority tier only when the model binding also allows it.
     #[serde(default)]
     pub fast_mode: bool,
     pub updated_at: String,
     pub created_at: String,
-    /// True when this session is the transcript owned by a scheduled-task run.
-    /// Automation transcripts are entered from the Scheduled page, so the
-    /// sidebar and session search hide them (issue #1291). The value is derived
-    /// from `task_runs.session_id` on read; no session column stores it, and
-    /// deleting the task frees its sessions back into the ordinary lists.
     #[serde(default)]
     pub scheduled_run: bool,
-    /// The session's isolated worktree (ADR 0329); absent for every other
-    /// session. Filled in by the list and single-summary reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<crate::session_worktrees::lifecycle::WorktreeSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expert: Option<crate::session_experts::SessionExpertBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<crate::session_experts::SessionTaskSlot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -268,24 +260,11 @@ pub struct UiMessage {
     pub response_model_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<MessageUsage>,
-    /// Elapsed model streaming time for the response throughput statistic.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub response_duration_ms: Option<i64>,
-    /// Partial output estimate used when a user stops before final usage arrives.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub response_output_tokens: Option<i64>,
+    #[serde(flatten)]
+    pub response_metrics: usage::ResponseMetrics,
     /// Structured AppError for an assistant turn that failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<Value>,
-    /// Stable regenerate-family key shared across rewritten user prompts.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub revision_root_id: Option<String>,
-    /// For user messages that own regenerate history: total revision count.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub revision_count: Option<i64>,
-    /// 1-based active revision index for the branch rooted at this user turn.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub active_revision: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -487,23 +466,9 @@ pub(crate) fn ui_to_record(message: &UiMessage) -> (MessageRecord, Option<String
     if let Some(usage) = &message.usage {
         meta_obj.insert("usage".into(), json!(usage));
     }
-    if let Some(duration) = message.response_duration_ms {
-        meta_obj.insert("responseDurationMs".into(), json!(duration));
-    }
-    if let Some(tokens) = message.response_output_tokens {
-        meta_obj.insert("responseOutputTokens".into(), json!(tokens));
-    }
+    message.response_metrics.write_meta(&mut meta_obj);
     if let Some(error) = &message.error {
         meta_obj.insert("error".into(), error.clone());
-    }
-    if let Some(root_id) = &message.revision_root_id {
-        meta_obj.insert("revisionRootId".into(), json!(root_id));
-    }
-    if let Some(count) = message.revision_count {
-        meta_obj.insert("revisionCount".into(), json!(count));
-    }
-    if let Some(active) = message.active_revision {
-        meta_obj.insert("activeRevision".into(), json!(active));
     }
     if let Some(parent) = &message.parent_tool_call_id {
         meta_obj.insert("parentToolCallId".into(), json!(parent));
@@ -648,52 +613,14 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
         .get("providerId")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    let usage = meta.get("usage").and_then(|value| {
-        let input_tokens = value.get("inputTokens").and_then(|v| v.as_i64())?;
-        let output_tokens = value.get("outputTokens").and_then(|v| v.as_i64())?;
-        let total_tokens = value
-            .get("totalTokens")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(input_tokens + output_tokens);
-        Some(MessageUsage {
-            input_tokens,
-            output_tokens,
-            cache_read_tokens: value.get("cacheReadTokens").and_then(|v| v.as_i64()),
-            cache_write_tokens: value.get("cacheWriteTokens").and_then(|v| v.as_i64()),
-            reasoning_tokens: value.get("reasoningTokens").and_then(|v| v.as_i64()),
-            total_tokens,
-            accounting: value
-                .as_object()?
-                .iter()
-                .filter(|(key, _)| {
-                    !matches!(
-                        key.as_str(),
-                        "inputTokens"
-                            | "outputTokens"
-                            | "cacheReadTokens"
-                            | "cacheWriteTokens"
-                            | "reasoningTokens"
-                            | "totalTokens"
-                    )
-                })
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-        })
-    });
+    let usage = meta.get("usage").and_then(usage::decode_message_usage);
     let error = meta.get("error").cloned();
-    let response_duration_ms = meta.get("responseDurationMs").and_then(|v| v.as_i64());
-    let response_output_tokens = meta.get("responseOutputTokens").and_then(|v| v.as_i64());
+    let response_metrics = usage::ResponseMetrics::from_meta(&meta);
     let output_truncated = meta.get("outputTruncated").and_then(Value::as_bool);
     let response_model_id = meta
         .get("responseModelId")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    let revision_root_id = meta
-        .get("revisionRootId")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    let revision_count = meta.get("revisionCount").and_then(|v| v.as_i64());
-    let active_revision = meta.get("activeRevision").and_then(|v| v.as_i64());
     let parent_tool_call_id = meta
         .get("parentToolCallId")
         .and_then(|v| v.as_str())
@@ -790,13 +717,9 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             model_id,
             provider_id,
             usage,
-            response_duration_ms,
-            response_output_tokens,
+            response_metrics,
             response_model_id: response_model_id.clone(),
             error,
-            revision_root_id,
-            revision_count,
-            active_revision,
             tool_name: record.tool_name,
             tool_call_id: block
                 .get("callId")
@@ -848,13 +771,9 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             model_id,
             provider_id,
             usage,
-            response_duration_ms,
-            response_output_tokens,
+            response_metrics,
             response_model_id: response_model_id.clone(),
             error,
-            revision_root_id,
-            revision_count,
-            active_revision,
             tool_name: None,
             tool_call_id: None,
             tool_status: None,
@@ -1101,9 +1020,6 @@ fn clone_records_for_fork(
                         }
                     }
                 }
-                meta.remove("revisionRootId");
-                meta.remove("revisionCount");
-                meta.remove("activeRevision");
                 if meta.is_empty() {
                     record.meta = None;
                 }
@@ -1198,9 +1114,8 @@ pub(crate) fn insert_index_row(
 ) -> Result<()> {
     let mut stmt = conn.prepare_cached(
         "INSERT INTO messages (
-            id, session_id, turn_id, seq, role, tool_name, is_error, text, created_at,
-            streaming
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            id, session_id, turn_id, seq, role, tool_name, is_error, text, created_at, streaming, user_round
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?;
     stmt.execute(params![
         record.id,
@@ -1213,12 +1128,12 @@ pub(crate) fn insert_index_row(
         text,
         ts_to_ms(&record.created_at),
         i64::from(record_is_streaming(record)),
+        rounds::is_user_round(record),
     ])?;
     Ok(())
 }
 
-/// Whether a record's own metadata marks it as a provisional, streaming
-/// assistant row.
+/// Whether this is a provisional streaming assistant row.
 ///
 /// The index stores this answer so the write path can ask "is this message still
 /// streaming?" with one indexed lookup. The transcript remains the source of
@@ -1404,14 +1319,20 @@ fn session_created_at(db: &Database, session_id: &str) -> Result<String> {
 const SUMMARY_SELECT: &str =
     "SELECT s.id, s.title, s.last_seq, p.path, s.model_id, s.provider_id, s.mode,
             s.thinking_level, s.permission_mode, s.updated_at, s.created_at,
-            EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id) AS scheduled_run,
-            s.fast_mode
+            EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id AND COALESCE(r.owns_session, 1) = 1) AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id AND COALESCE(r.owns_session, 1) = 0) AS scheduled_run,
+            s.fast_mode, s.epoch, s.base_mode, s.expert_plugin_id, s.expert_id,
+            s.expert_bound_version, s.task_kind, s.task_phase, s.plan_file_path,
+            pa.request_id AS pending_plan_id
      FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
+     LEFT JOIN plan_approvals pa ON pa.session_id = s.id AND pa.status = 'pending'
      WHERE s.deleted_at IS NULL";
 
 pub(crate) fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionSummary> {
+    let id: String = row.get(0)?;
+    let (epoch, base_mode, expert, task) =
+        crate::session_experts::hydrate_orthogonal_meta(row, &id)?;
     Ok(SessionSummary {
-        id: row.get(0)?,
+        id,
         title: row.get(1)?,
         message_count: row.get(2)?,
         project_path: row.get(3)?,
@@ -1422,22 +1343,22 @@ pub(crate) fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sess
         permission_mode: row.get(8)?,
         updated_at: ms_to_ts(row.get(9)?),
         created_at: ms_to_ts(row.get(10)?),
-        // Read by name: search and listing build their own column lists, so the
-        // alias keeps this mapper independent of any one query's column order.
         scheduled_run: row.get("scheduled_run")?,
         fast_mode: row.get("fast_mode")?,
         worktree: None,
+        epoch,
+        base_mode,
+        expert,
+        task,
     })
 }
 
-/// Attach isolated-worktree badges. Sessions without a worktree are untouched.
 fn attach_worktrees(db: &Database, summaries: &mut [SessionSummary]) -> Result<()> {
     let mut worktrees = crate::session_worktrees::lifecycle::summaries(db)?;
-    if worktrees.is_empty() {
-        return Ok(());
-    }
-    for summary in summaries {
-        summary.worktree = worktrees.remove(&summary.id);
+    if !worktrees.is_empty() {
+        for summary in summaries {
+            summary.worktree = worktrees.remove(&summary.id);
+        }
     }
     Ok(())
 }
@@ -1573,12 +1494,14 @@ pub fn create_session_with_mode_snapshot(
         Some(id) => db.project_path(id)?,
         None => None,
     };
+    let base_mode = crate::session_experts::normalize_base_mode(Some(&mode)).to_string();
     db.conn()
         .prepare_cached(
             "INSERT INTO sessions (
                 id, title, project_id, provider_id, model_id, mode, thinking_level,
-                permission_mode, title_source, fast_mode, created_at, updated_at, mode_snapshot_hash
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)",
+                permission_mode, title_source, fast_mode, created_at, updated_at,
+                mode_snapshot_hash, epoch, base_mode, task_kind
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, 2, ?13, 'none')",
         )?
         .execute(params![
             id,
@@ -1592,7 +1515,8 @@ pub fn create_session_with_mode_snapshot(
             title_source,
             fast_mode,
             now,
-            prepared.as_ref().and_then(|value| value.snapshot_hash())
+            prepared.as_ref().and_then(|value| value.snapshot_hash()),
+            base_mode,
         ])?;
     if let Some(transaction) = transaction {
         transaction.commit()?;
@@ -1610,10 +1534,12 @@ pub fn create_session_with_mode_snapshot(
         fast_mode,
         updated_at: ms_to_ts(now),
         created_at: ms_to_ts(now),
-        // The run row that owns this transcript is written after creation.
         scheduled_run: false,
-        // A new or forked session starts without a worktree (ADR 0329).
         worktree: None,
+        epoch: Some(2),
+        base_mode: Some(base_mode),
+        expert: None,
+        task: Some(crate::session_experts::SessionTaskSlot::None),
     })
 }
 
@@ -1850,9 +1776,8 @@ pub(crate) fn get_session_with_snapshot(
 }
 
 /// Create an independent session from the source session's current canonical
-/// transcript and referenced pasted inputs. Regenerate revisions, turns,
-/// artifacts, notifications, other scratch data, and live runtime state are
-/// intentionally not copied.
+/// transcript and referenced pasted inputs. Turns, artifacts, notifications,
+/// other scratch data, and live runtime state are intentionally not copied.
 pub enum ForkSessionResult {
     Created(Box<SessionDetail>),
     NotFound,
@@ -1992,10 +1917,12 @@ pub fn fork_session_through(
                 "INSERT INTO sessions (
                     id, title, project_id, provider_id, model_id, mode, thinking_level,
                     permission_mode, fast_mode, mode_snapshot_hash, source, pinned, last_seq,
-                    created_at, updated_at
+                    created_at, updated_at, epoch, base_mode,
+                    expert_plugin_id, expert_id, expert_bound_version, task_kind
                  )
-                 SELECT ?1, ?2, project_id, provider_id, model_id, mode, thinking_level,
-                        permission_mode, fast_mode, mode_snapshot_hash, NULL, 0, ?3, ?4, ?4
+                 SELECT ?1, ?2, project_id, provider_id, model_id, base_mode, thinking_level,
+                        permission_mode, fast_mode, mode_snapshot_hash, NULL, 0, ?3, ?4, ?4,
+                        2, base_mode, expert_plugin_id, expert_id, expert_bound_version, 'none'
                  FROM sessions WHERE id = ?5",
             )?
             .execute(params![id, title, records.len() as i64, now, source_id])?;
@@ -2012,9 +1939,15 @@ pub fn fork_session_through(
         transcripts::remove_session_files(db.data_dir(), &id);
         return Err(error);
     }
+    if let Err(error) = crate::session_experts::fork_session_state(db, source_id, &id) {
+        let _ = delete_session(db, &id);
+        return Err(error);
+    }
     files.commit();
     visualization_files.commit();
-
+    let base_mode = source.summary.base_mode.clone().unwrap_or_else(|| {
+        crate::session_experts::normalize_base_mode(Some(&source.summary.mode)).to_string()
+    });
     let summary = SessionSummary {
         id,
         title,
@@ -2022,16 +1955,18 @@ pub fn fork_session_through(
         project_path: source.summary.project_path,
         model_id: source.summary.model_id,
         provider_id: source.summary.provider_id,
-        mode: source.summary.mode,
+        mode: base_mode.clone(),
         thinking_level: source.summary.thinking_level,
         permission_mode: source.summary.permission_mode,
         fast_mode: source.summary.fast_mode,
         updated_at: created_at.clone(),
         created_at,
-        // A fork is the user's own conversation, not the automation's transcript.
         scheduled_run: false,
-        // A new or forked session starts without a worktree (ADR 0329).
         worktree: None,
+        epoch: Some(2),
+        base_mode: Some(base_mode),
+        expert: source.summary.expert,
+        task: Some(crate::session_experts::SessionTaskSlot::None),
     };
     let messages = records.into_iter().map(record_to_ui).collect();
     Ok(ForkSessionResult::Created(Box::new(SessionDetail {
@@ -2169,8 +2104,7 @@ pub fn configure_session_with_mode_snapshot(
     if changed == 0 {
         return Ok(None);
     }
-    // Only the summary goes back; reading it through `get_session` parsed the
-    // whole transcript on every model, mode or permission switch.
+    crate::session_experts::sync_base_mode(db, id, &mode)?;
     session_summary(db, id)
 }
 
@@ -2180,9 +2114,8 @@ pub fn delete_session(db: &Database, id: &str) -> Result<bool> {
         .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
         .execute(params![id])?;
     if n > 0 {
-        // Here rather than in the RPC handler so every deletion path (UI,
-        // failed scheduled-run cleanup) also drops the transcript files.
         transcripts::remove_session_files(db.data_dir(), id);
+        crate::session_experts::remove_session_state(db.data_dir(), id);
     }
     Ok(n > 0)
 }
@@ -2264,37 +2197,92 @@ pub fn auto_title_context(db: &Database, id: &str) -> Result<Option<AutoTitleCon
         return Ok(None);
     }
 
-    let first_user: Option<(i64, Option<String>, String)> = db
+    let first_user: Option<BoundedUserPromptRow> = db
         .conn()
         .query_row(
-            "SELECT seq, turn_id, text FROM messages
+            "SELECT seq, turn_id,
+                substr(text, 1, 1000),
+                length(text),
+                instr(text, char(10)),
+                instr(text, char(10) || char(10)),
+                instr(text, char(13)),
+                CASE
+                  WHEN instr(text, 'Call the `Skill` tool with each of these ids before answering this request, in order: ') = 1
+                       AND instr(text, char(10) || char(10)) > 0
+                       AND instr(text, char(10)) = instr(text, char(10) || char(10))
+                  THEN substr(text, instr(text, char(10) || char(10)) + 2, 1000)
+                  ELSE NULL
+                END,
+                CASE
+                  WHEN instr(text, 'Call the `Skill` tool with each of these ids before answering this request, in order: ') = 1
+                       AND instr(text, char(10) || char(10)) > 126
+                       AND instr(text, char(10)) = instr(text, char(10) || char(10))
+                  THEN substr(text, instr(text, char(10) || char(10)) - 40, 40)
+                  WHEN instr(text, 'Call the `Skill` tool with each of these ids before answering this request, in order: ') = 1
+                       AND instr(text, char(10)) = 0
+                       AND instr(text, char(13)) = 0
+                       AND length(text) > 126
+                  THEN substr(text, length(text) - 39, 40)
+                  ELSE NULL
+                END
+             FROM messages
              WHERE session_id = ?1 AND role = 'user' AND text IS NOT NULL
+               AND (user_round = 1 OR user_round IS NULL)
              ORDER BY seq ASC LIMIT 1",
             params![id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| {
+                Ok(BoundedUserPromptRow {
+                    seq: row.get(0)?,
+                    turn_id: row.get(1)?,
+                    head: row.get(2)?,
+                    total_len: row.get(3)?,
+                    first_nl: row.get(4)?,
+                    first_dbl_nl: row.get(5)?,
+                    first_cr: row.get(6)?,
+                    tail_after_dbl_nl: row.get(7)?,
+                    wrapper_end: row.get(8)?,
+                })
+            },
         )
         .optional()?;
-    let Some((user_seq, turn_id, user_prompt)) = first_user else {
+    let Some(first_user) = first_user else {
         return Ok(None);
     };
+    let user_seq = first_user.seq;
+    let turn_id = first_user.turn_id.clone();
+    let user_prompt = resolve_auto_title_user_prompt(&first_user);
     if user_prompt.trim().is_empty() {
         return Ok(None);
     }
-    let assistant_reply: Option<String> = db
-        .conn()
-        .query_row(
-            "SELECT text FROM messages
-             WHERE session_id = ?1 AND role = 'assistant' AND text IS NOT NULL AND seq > ?2
+    let assistant_reply = {
+        let mut stmt = db.conn().prepare_cached(
+            "SELECT id, substr(text, 1, 500) FROM messages
+             WHERE session_id = ?1 AND role = 'assistant' AND text IS NOT NULL
+               AND trim(text, ' ' || char(9, 10, 13)) != ''
+               AND seq > ?2
                AND (?3 IS NULL OR turn_id = ?3)
-             ORDER BY seq ASC LIMIT 1",
-            params![id, user_seq, turn_id],
-            |row| row.get(0),
-        )
-        .optional()?;
+               AND seq < COALESCE((SELECT MIN(seq) FROM messages WHERE session_id = ?1
+                   AND role = 'user' AND (user_round = 1 OR user_round IS NULL) AND seq > ?2), 9223372036854775807)
+             ORDER BY seq ASC",
+        )?;
+        let mut rows = stmt.query(params![id, user_seq, turn_id])?;
+        let mut found = None;
+        while let Some(row) = rows.next()? {
+            let msg_id: String = row.get(0)?;
+            let text: String = row.get(1)?;
+            if !text.trim().is_empty() {
+                if transcripts::message_ownership(db.data_dir(), id, &msg_id)?
+                    != transcripts::MessageOwnership::Root
+                {
+                    continue;
+                }
+                found = Some(truncate_title_context(&text, 500));
+                break;
+            }
+        }
+        found
+    };
     let user_prompt = truncate_title_context(&user_prompt, 1_000);
-    let assistant_reply = assistant_reply
-        .map(|reply| truncate_title_context(&reply, 500))
-        .filter(|reply| !reply.trim().is_empty());
     Ok(Some(AutoTitleContext {
         session_id: id.to_string(),
         expected_title: title,
@@ -2304,6 +2292,348 @@ pub fn auto_title_context(db: &Database, id: &str) -> Result<Option<AutoTitleCon
             .zip(model_id)
             .map(|(provider, model)| format!("{provider}/{model}")),
     }))
+}
+
+const AUTO_TITLE_SKILL_WRAPPER_PREFIX: &str =
+    "Call the `Skill` tool with each of these ids before answering this request, in order: ";
+const AUTO_TITLE_SKILL_WRAPPER_SUFFIX: &str = ". Follow the loaded skill instructions.";
+
+struct BoundedUserPromptRow {
+    seq: i64,
+    turn_id: Option<String>,
+    head: String,
+    total_len: i64,
+    first_nl: i64,
+    first_dbl_nl: i64,
+    first_cr: i64,
+    tail_after_dbl_nl: Option<String>,
+    wrapper_end: Option<String>,
+}
+
+fn parse_canonical_skill_ids(ids_raw: &str) -> Option<Vec<String>> {
+    let Ok(ids) = serde_json::from_str::<Vec<String>>(&format!("[{ids_raw}]")) else {
+        return None;
+    };
+    if ids.is_empty() || ids.iter().any(|id| id.trim().is_empty()) {
+        return None;
+    }
+    let canonical = ids
+        .iter()
+        .filter_map(|id| serde_json::to_string(id).ok())
+        .collect::<Vec<_>>()
+        .join(", ");
+    (canonical == ids_raw).then_some(ids)
+}
+
+fn extract_canonical_skill_ids_prefix(ids_prefix: &str) -> Option<Vec<String>> {
+    if !ids_prefix.starts_with('"') {
+        return None;
+    }
+    let mut ids = Vec::new();
+    let mut rest = ids_prefix;
+    loop {
+        let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+        let Some(Ok(id)) = stream.next() else {
+            break;
+        };
+        let consumed = stream.byte_offset();
+        if id.trim().is_empty() {
+            return None;
+        }
+        let Ok(encoded) = serde_json::to_string(&id) else {
+            return None;
+        };
+        if &rest[..consumed] != encoded {
+            return None;
+        }
+        ids.push(id);
+        rest = &rest[consumed..];
+        if let Some(after_sep) = rest.strip_prefix(", ") {
+            rest = after_sep;
+        } else {
+            break;
+        }
+    }
+    (!ids.is_empty()).then_some(ids)
+}
+
+fn resolve_auto_title_user_prompt(row: &BoundedUserPromptRow) -> String {
+    let Some(head_after_prefix) = row.head.strip_prefix(AUTO_TITLE_SKILL_WRAPPER_PREFIX) else {
+        return row.head.clone();
+    };
+    let has_valid_wrapper_end = row.wrapper_end.as_deref().is_some_and(|end| {
+        end.starts_with('"')
+            && end.len() == 1 + AUTO_TITLE_SKILL_WRAPPER_SUFFIX.len()
+            && &end[1..] == AUTO_TITLE_SKILL_WRAPPER_SUFFIX
+    });
+
+    if row.first_nl > 0
+        && row.first_dbl_nl == row.first_nl
+        && (row.first_cr == 0 || row.first_cr > row.first_dbl_nl)
+    {
+        let first_line_chars = (row.first_dbl_nl - 1) as usize;
+        let ids = if first_line_chars <= 1_000 {
+            let first_line: String = row.head.chars().take(first_line_chars).collect();
+            let Some(ids_raw) = first_line
+                .strip_prefix(AUTO_TITLE_SKILL_WRAPPER_PREFIX)
+                .and_then(|rest| rest.strip_suffix(AUTO_TITLE_SKILL_WRAPPER_SUFFIX))
+            else {
+                return row.head.clone();
+            };
+            parse_canonical_skill_ids(ids_raw)
+        } else if has_valid_wrapper_end {
+            extract_canonical_skill_ids_prefix(head_after_prefix)
+        } else {
+            None
+        };
+        let Some(ids) = ids else {
+            return row.head.clone();
+        };
+        if let Some(tail) = row.tail_after_dbl_nl.as_deref() {
+            let body = tail.trim_start();
+            if !body.is_empty() {
+                return body.to_string();
+            }
+        }
+        return ids.join(", ");
+    }
+
+    if row.first_nl == 0 && row.first_cr == 0 {
+        let ids = if row.total_len <= 1_000 {
+            let Some(ids_raw) = head_after_prefix.strip_suffix(AUTO_TITLE_SKILL_WRAPPER_SUFFIX)
+            else {
+                return row.head.clone();
+            };
+            parse_canonical_skill_ids(ids_raw)
+        } else if has_valid_wrapper_end {
+            extract_canonical_skill_ids_prefix(head_after_prefix)
+        } else {
+            None
+        };
+        if let Some(ids) = ids {
+            return ids.join(", ");
+        }
+    }
+
+    row.head.clone()
+}
+
+fn strip_outer_code_fence(value: &str) -> &str {
+    let trimmed = value.trim();
+    let fence_char = if trimmed.starts_with("```") {
+        '`'
+    } else if trimmed.starts_with("~~~") {
+        '~'
+    } else {
+        return trimmed;
+    };
+    let fence_len = trimmed.chars().take_while(|&c| c == fence_char).count();
+    let Some((_, after_first_line)) = trimmed.split_once('\n') else {
+        return trimmed;
+    };
+    let mut body = after_first_line.trim_end();
+    if let Some((before_last, last_line)) = body.rsplit_once('\n') {
+        let last_trimmed = last_line.trim();
+        if last_trimmed.chars().count() >= fence_len
+            && last_trimmed.chars().all(|c| c == fence_char)
+        {
+            body = before_last;
+        }
+    }
+    body.trim()
+}
+
+fn is_tool_call_json_object(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    let has_name_in = |obj: &serde_json::Map<String, Value>| {
+        ["name", "tool", "tool_name", "toolName"].iter().any(|key| {
+            obj.get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+        })
+    };
+    let has_payload_in = |obj: &serde_json::Map<String, Value>| {
+        ["arguments", "args", "parameters", "params", "input"]
+            .iter()
+            .any(|key| obj.contains_key(*key))
+    };
+    let has_name = has_name_in(map);
+    let has_payload = has_payload_in(map);
+    if has_name && has_payload {
+        return true;
+    }
+    let nested_keys = [
+        "function",
+        "function_call",
+        "functionCall",
+        "tool_call",
+        "toolCall",
+        "tool_use",
+        "toolUse",
+    ];
+    let has_nested = nested_keys
+        .iter()
+        .any(|key| map.get(*key).and_then(Value::as_object).is_some());
+    for key in nested_keys {
+        if let Some(nested) = map.get(key).and_then(Value::as_object) {
+            if has_name_in(nested) && has_payload_in(nested) {
+                return true;
+            }
+        }
+    }
+    if map.get("type").and_then(Value::as_str).is_some_and(|t| {
+        matches!(
+            t.trim().to_ascii_lowercase().as_str(),
+            "function" | "tool_use" | "tool_call" | "function_call"
+        )
+    }) && (has_nested || has_name || has_payload)
+    {
+        return true;
+    }
+    ["tool_calls", "toolCalls", "function_calls", "functionCalls"]
+        .iter()
+        .any(|key| {
+            map.get(*key)
+                .and_then(Value::as_array)
+                .is_some_and(|arr| !arr.is_empty())
+        })
+}
+
+fn looks_like_truncated_tool_call_json(lower: &str) -> bool {
+    if !lower.starts_with('{') && !lower.starts_with('[') {
+        return false;
+    }
+    let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
+    let has_name_key = [
+        "\"name\":\"",
+        "\"tool\":\"",
+        "\"tool_name\":\"",
+        "\"toolname\":\"",
+    ]
+    .iter()
+    .any(|k| compact.contains(k));
+    let has_payload_key = [
+        "\"arguments\":",
+        "\"args\":",
+        "\"parameters\":",
+        "\"params\":",
+        "\"input\":",
+    ]
+    .iter()
+    .any(|k| compact.contains(k));
+    if has_name_key && has_payload_key {
+        return true;
+    }
+    let has_nested_wrapper = [
+        "\"function\":{",
+        "\"function_call\":{",
+        "\"functioncall\":{",
+        "\"tool_call\":{",
+        "\"toolcall\":{",
+        "\"tool_use\":{",
+        "\"tooluse\":{",
+    ]
+    .iter()
+    .any(|k| compact.contains(k));
+    if has_nested_wrapper && (has_name_key || has_payload_key) {
+        return true;
+    }
+    if (compact.contains("\"type\":\"function\"")
+        || compact.contains("\"type\":\"tool_use\"")
+        || compact.contains("\"type\":\"tool_call\"")
+        || compact.contains("\"type\":\"function_call\""))
+        && (has_nested_wrapper || has_name_key || has_payload_key)
+    {
+        return true;
+    }
+    [
+        "\"tool_calls\":[",
+        "\"toolcalls\":[",
+        "\"function_calls\":[",
+        "\"functioncalls\":[",
+    ]
+    .iter()
+    .any(|k| compact.contains(k))
+}
+
+fn looks_like_tag_call_payload(after: &str) -> bool {
+    let trimmed = after.trim_start();
+    trimmed.starts_with('{')
+        || trimmed.starts_with('[')
+        || trimmed.starts_with("<function")
+        || trimmed.starts_with("<invoke")
+        || trimmed.starts_with("<parameter")
+        || trimmed.starts_with("<arg")
+        || trimmed.starts_with("\"name\":")
+        || trimmed.starts_with("name:")
+}
+
+fn is_tool_call_like_auto_title(value: &str) -> bool {
+    let stripped = strip_outer_code_fence(value)
+        .trim()
+        .trim_matches(|c| {
+            matches!(
+                c,
+                '"' | '\'' | '“' | '”' | '‘' | '’' | '`' | '「' | '」' | '『' | '』'
+            )
+        })
+        .trim();
+    if stripped.is_empty() {
+        return false;
+    }
+    let lower = stripped.to_ascii_lowercase();
+
+    for (open, close) in [
+        ("<tool call>", "</tool call>"),
+        ("<tool_call>", "</tool_call>"),
+        ("<tool-call>", "</tool-call>"),
+        ("<function_call>", "</function_call>"),
+        ("<function call>", "</function call>"),
+        ("<function_calls>", "</function_calls>"),
+        ("<tool_use>", "</tool_use>"),
+    ] {
+        if lower == open || lower == close {
+            return true;
+        }
+        if let Some(pos) = lower.find(open) {
+            let after = &lower[pos + open.len()..];
+            if looks_like_tag_call_payload(after) || after.contains(close) {
+                return true;
+            }
+        }
+    }
+    if lower.contains("<function=")
+        || lower.contains("<invoke name=")
+        || lower.contains("<|dsml|")
+        || lower.contains("<｜dsml｜")
+        || lower.contains("<|tool_call")
+    {
+        return true;
+    }
+    if let Some(pos) = lower.find("[tool_calls]") {
+        let after = lower[pos + "[tool_calls]".len()..].trim_start();
+        if after.is_empty() || after.starts_with('[') || after.starts_with('{') {
+            return true;
+        }
+    }
+
+    if stripped.starts_with('{') || stripped.starts_with('[') {
+        if let Ok(parsed) = serde_json::from_str::<Value>(stripped) {
+            if let Some(arr) = parsed.as_array() {
+                if !arr.is_empty() && arr.iter().all(is_tool_call_json_object) {
+                    return true;
+                }
+            } else if is_tool_call_json_object(&parsed) {
+                return true;
+            }
+        } else if looks_like_truncated_tool_call_json(&lower) {
+            return true;
+        }
+    }
+
+    false
 }
 
 fn truncate_title_context(value: &str, limit: usize) -> String {
@@ -2319,6 +2649,9 @@ pub fn set_automatic_session_title(
     title: &str,
 ) -> Result<bool> {
     let title = normalize_session_title(title)?;
+    if is_tool_call_like_auto_title(&title) {
+        return Ok(false);
+    }
     let n = db
         .conn()
         .prepare_cached(
@@ -2346,8 +2679,8 @@ pub enum MoveSessionProjectResult {
 /// `project_path` is `None` (it then joins the temporary group).
 ///
 /// Only the session's project association and `updated_at` change: transcript,
-/// revisions, artifacts, notifications, scratch data, and runtime state belong
-/// to the session rather than the project and stay untouched. A session with a
+/// artifacts, notifications, scratch data, and runtime state belong to the
+/// session rather than the project and stay untouched. A session with a
 /// running turn is rejected so a live agent never switches instruction roots
 /// mid-turn.
 pub fn move_session_project(
@@ -2583,6 +2916,7 @@ fn repair_unindexed_transcript_message(
     let Some(position) = records.iter().position(|existing| existing.id == record.id) else {
         return Ok(false);
     };
+    history_mutations::invalidate_strategy_cache(db, session_id)?;
     if !transcripts::update_message(db.data_dir(), session_id, record)? {
         return Ok(false);
     }
@@ -2981,125 +3315,21 @@ pub fn append_compaction(
 }
 
 fn compaction_valid_for_records(compaction: &CompactionRecord, records: &[MessageRecord]) -> bool {
-    let Some(through_index) = records
-        .iter()
-        .position(|record| record.id == compaction.through_message_id)
-    else {
-        return false;
-    };
-    compaction.first_kept_message_id.as_ref().is_none_or(|id| {
-        records
-            .iter()
-            .position(|record| &record.id == id)
-            .is_some_and(|index| index <= through_index)
-    })
+    compaction.anchored_in(|id| records.iter().position(|record| record.id == id))
 }
 
-/// Store in full every regenerate family this rewrite is about to drop.
-///
-/// A branch that is still live is referenced rather than copied, so its
-/// reference line only resolves while its root is in the transcript. A rewrite
-/// that removes the root — deleting the turn that owns the family, a regenerate
-/// or edit that cuts a later family away, a revision switch that restores a
-/// prefix from before it — would otherwise leave the file naming a suffix that
-/// no longer exists. Every dropped family is written out first, from `before`,
-/// exactly as a revision switch writes the branch it pages away from.
-///
-/// A rewrite that only shortens a live branch is left alone: the reference then
-/// describes the transcript as the user just made it, which is the same
-/// authority the durable transcript has everywhere else.
-///
-/// `already_stored` names families the caller has just written itself, so the
-/// payload is not written twice.
-fn archive_dropped_live_branches(
-    db: &Database,
-    session_id: &str,
-    before: &[UiMessage],
-    kept: &[UiMessage],
-    already_stored: &[String],
-) -> Result<()> {
-    for root in dropped_revision_roots(db, session_id, kept, already_stored)? {
-        archive_live_branch(db, session_id, &root, before)?;
-    }
-    Ok(())
-}
-
-/// The families indexed for this session whose root `kept` no longer holds: the
-/// branches a rewrite from the current transcript would strand. Index rows only,
-/// so a rewrite that drops nothing pays no transcript read.
-fn dropped_revision_roots(
-    db: &Database,
-    session_id: &str,
-    kept: &[UiMessage],
-    already_stored: &[String],
-) -> Result<Vec<String>> {
-    let conn = db.conn();
-    let mut stmt = conn.prepare_cached(
-        "SELECT DISTINCT root_user_id FROM message_revisions WHERE session_id = ?1",
-    )?;
-    let rows = stmt.query_map(params![session_id], |row| row.get::<_, String>(0))?;
-    let mut dropped = Vec::new();
-    for row in rows {
-        let root = row?;
-        if already_stored.iter().any(|stored| stored == &root) {
-            continue;
-        }
-        if live_branch_start(kept, &root).is_none() {
-            dropped.push(root);
-        }
-    }
-    Ok(dropped)
-}
-
-/// Rewrite a session's whole transcript from `messages`, leaving every
-/// regenerate family the rewrite would drop stored in full.
+/// Rewrite a session's whole transcript from `messages` and reseat the index
+/// rows.
 pub fn replace_messages(db: &Database, session_id: &str, messages: &[UiMessage]) -> Result<()> {
-    rewrite_transcript(db, session_id, messages, &[])
+    rewrite_transcript(db, session_id, messages)
 }
 
 /// Rewrite the transcript and reseat the index rows.
-///
-/// `already_stored` names families the caller stored on its own way here, so
-/// [`archive_dropped_live_branches`] does not write them a second time.
-fn rewrite_transcript(
-    db: &Database,
-    session_id: &str,
-    messages: &[UiMessage],
-    already_stored: &[String],
-) -> Result<()> {
-    // The guard writes from the OLD transcript, so it has to read it before the
-    // rewrite below replaces it — and only when a family is actually dropped.
-    if !dropped_revision_roots(db, session_id, messages, already_stored)?.is_empty() {
-        if let Some(detail) = get_session(db, session_id)? {
-            archive_dropped_live_branches(
-                db,
-                session_id,
-                &detail.messages,
-                messages,
-                already_stored,
-            )?;
-        }
-    }
-    rewrite_transcript_body(db, session_id, messages)
-}
-
-/// The rewrite itself, with no regard for the revisions the caller drops.
-fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessage]) -> Result<()> {
+fn rewrite_transcript(db: &Database, session_id: &str, messages: &[UiMessage]) -> Result<()> {
     let session_created = session_created_at(db, session_id)?;
     crate::session_collaboration::validate_replacement(db, session_id, messages)?;
     let (records, texts) = records_and_texts(messages);
-    let compactions: Vec<CompactionRecord> =
-        transcripts::read_compactions(db.data_dir(), session_id)?
-            .into_iter()
-            .filter(|record| compaction_valid_for_records(record, &records))
-            .collect();
-    transcripts::write_transcript_with_compactions(
-        db.data_dir(),
-        session_id,
-        &session_created,
-        &records,
-        &compactions,
-    )?;
+    history_mutations::replace_canonical_history(db, session_id, &session_created, &records)?;
     let conn = db.conn();
     // A rewrite reseats every index row, so the turn each surviving message was
     // produced in has to be carried across it. Dropping it here cost the whole
@@ -3135,169 +3365,8 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
     tx.prepare_cached("UPDATE sessions SET last_seq = ?1, updated_at = ?2 WHERE id = ?3")?
         .execute(params![records.len() as i64, now_ms(), session_id])?;
     tx.commit()?;
+    crate::session_artifacts::prune_after_rewrite(db, session_id);
     Ok(())
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TruncateRevisionMeta {
-    pub root_user_id: String,
-    pub revision_count: i64,
-    pub active_revision: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TruncateFromResult {
-    pub ok: bool,
-    pub kept_count: i64,
-    pub discarded_count: i64,
-    pub aborted_turn_id: Option<String>,
-    pub revision: Option<TruncateRevisionMeta>,
-}
-
-/// Cut the live transcript at a named message (or a count) under the RPC lock.
-///
-/// Regenerating from Electron used to ship the kept prefix back through
-/// `session.replaceMessages`. That JSON-RPC line is one NDJSON record, so an
-/// 80 MB transcript both exceeds the 64 MiB stdin cap and races the 130 s
-/// client deadline. This call reads, archives the discarded tail, and rewrites
-/// the prefix inside host-core. No transcript snapshot crosses the process
-/// boundary.
-pub fn truncate_from(
-    db: &Database,
-    session_id: &str,
-    from_message_id: Option<&str>,
-    truncate_before: Option<i64>,
-) -> Result<TruncateFromResult> {
-    let Some(detail) = get_session(db, session_id)? else {
-        return Err(anyhow!("NOT_FOUND: session not found"));
-    };
-    let messages = detail.messages;
-    let cut = match from_message_id.map(str::trim).filter(|id| !id.is_empty()) {
-        Some(message_id) => messages
-            .iter()
-            .position(|message| message.id == message_id)
-            .ok_or_else(|| anyhow!("NOT_FOUND: truncateFromMessageId is not in this session"))?,
-        None => match truncate_before {
-            Some(count) if count >= 0 => (count as usize).min(messages.len()),
-            Some(_) => {
-                return Err(anyhow!(
-                    "INVALID_PARAMS: truncateBefore must be non-negative"
-                ));
-            }
-            None => {
-                return Err(anyhow!(
-                    "INVALID_PARAMS: fromMessageId or truncateBefore required"
-                ));
-            }
-        },
-    };
-    let discarded = &messages[cut..];
-    if discarded
-        .first()
-        .is_some_and(|message| message.session_message.is_some())
-    {
-        return Err(anyhow!(
-            "PERMISSION_DENIED: session messages cannot be edited or regenerated"
-        ));
-    }
-    let kept = &messages[..cut];
-
-    let aborted_turn_id = abort_running_turn(db, session_id)?;
-    let revision = archive_discarded_regenerate_branch(db, session_id, discarded)?;
-    // The regenerate root's branch is already stored above; every OTHER family
-    // the cut takes away is not, and the guard in `rewrite_transcript` stores
-    // those. Skipping the one that is done keeps it from being written twice.
-    let already_stored: Vec<String> = revision
-        .iter()
-        .map(|meta| meta.root_user_id.clone())
-        .collect();
-    rewrite_transcript(db, session_id, kept, &already_stored)?;
-    let _ = transcripts::remove_inflight(db.data_dir(), session_id);
-    Ok(TruncateFromResult {
-        ok: true,
-        kept_count: kept.len() as i64,
-        discarded_count: discarded.len() as i64,
-        aborted_turn_id,
-        revision,
-    })
-}
-
-fn abort_running_turn(db: &Database, session_id: &str) -> Result<Option<String>> {
-    let turn_id: Option<String> = db
-        .conn()
-        .prepare_cached("SELECT id FROM turns WHERE session_id = ?1 AND status = 'running'")?
-        .query_row(params![session_id], |row| row.get(0))
-        .optional()?;
-    let Some(turn_id) = turn_id else {
-        return Ok(None);
-    };
-    end_turn_settling(
-        db,
-        &turn_id,
-        "aborted",
-        Some("TURN_ABORTED"),
-        None,
-        false,
-        false,
-    )?;
-    Ok(Some(turn_id))
-}
-
-/// Archive the discarded regenerate tail the way Electron main used to, but
-/// without copying the branch across the JSON-RPC pipe.
-///
-/// The tail is about to be cut out of the transcript, so this always writes the
-/// payload in full: a live reference would stop resolving the moment
-/// `truncate_from` replaces the file.
-fn archive_discarded_regenerate_branch(
-    db: &Database,
-    session_id: &str,
-    discarded: &[UiMessage],
-) -> Result<Option<TruncateRevisionMeta>> {
-    let Some(root_user) = discarded
-        .iter()
-        .find(|message| message.role == "user" && !message.id.trim().is_empty())
-    else {
-        return Ok(None);
-    };
-    if discarded.is_empty() {
-        return Ok(None);
-    }
-    let stable_root = root_user
-        .revision_root_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .unwrap_or(root_user.id.as_str())
-        .to_string();
-    let existing = list_message_revisions(db, session_id, &stable_root)?;
-    let stamped = root_user.active_revision.unwrap_or(0);
-    let target = if stamped > 0 {
-        existing
-            .iter()
-            .find(|revision| revision.revision_index == stamped)
-    } else {
-        existing.iter().find(|revision| revision.is_active)
-    };
-    if let Some(target) = target {
-        refresh_message_revision(
-            db,
-            session_id,
-            &stable_root,
-            target.revision_index,
-            discarded,
-        )?;
-    } else {
-        save_message_revision(db, session_id, &stable_root, discarded, false)?;
-    }
-    let count = list_message_revisions(db, session_id, &stable_root)?.len() as i64;
-    Ok(Some(TruncateRevisionMeta {
-        root_user_id: stable_root,
-        revision_count: count + 1,
-        active_revision: count + 1,
-    }))
 }
 
 /// Persist the rollback state on the tool message that owns a review snapshot.
@@ -3371,690 +3440,6 @@ pub fn update_tool_review_state(
     Ok(true)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MessageRevisionSummary {
-    pub revision_index: i64,
-    pub is_active: bool,
-    pub created_at: String,
-    pub message_count: i64,
-}
-
-/// Persist a discarded (or current) regenerate branch for a user root turn.
-/// The branch payload goes to the append-only revisions file; SQLite keeps
-/// the index row (identity, ordering, active flag, count).
-pub fn save_message_revision(
-    db: &Database,
-    session_id: &str,
-    root_user_id: &str,
-    messages: &[UiMessage],
-    make_active: bool,
-) -> Result<MessageRevisionSummary> {
-    if root_user_id.trim().is_empty() {
-        return Err(anyhow!("rootUserId required"));
-    }
-    if messages.is_empty() {
-        return Err(anyhow!("messages required"));
-    }
-    let conn = db.conn();
-    let next_index: i64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(revision_index), 0) + 1
-             FROM message_revisions
-             WHERE session_id = ?1 AND root_user_id = ?2",
-            params![session_id, root_user_id],
-            |row| row.get(0),
-        )
-        .unwrap_or(1);
-    let created = now_ms();
-    let (records, _) = records_and_texts(messages);
-    let turns = owning_turns_for(db, session_id, messages)?;
-    transcripts::append_revision(
-        db.data_dir(),
-        session_id,
-        &RevisionRecord {
-            root_user_id: root_user_id.to_string(),
-            revision_index: next_index,
-            created_at: ms_to_ts(created),
-            messages: records,
-            turns,
-        },
-    )?;
-    let tx = conn.unchecked_transaction()?;
-    if make_active {
-        tx.prepare_cached(
-            "UPDATE message_revisions
-             SET is_active = 0
-             WHERE session_id = ?1 AND root_user_id = ?2",
-        )?
-        .execute(params![session_id, root_user_id])?;
-    }
-    let id = Uuid::new_v4().to_string();
-    tx.prepare_cached(
-        "INSERT INTO message_revisions (
-            id, session_id, root_user_id, revision_index, is_active, message_count, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-    )?
-    .execute(params![
-        id,
-        session_id,
-        root_user_id,
-        next_index,
-        if make_active { 1 } else { 0 },
-        messages.len() as i64,
-        created
-    ])?;
-    tx.commit()?;
-    Ok(MessageRevisionSummary {
-        revision_index: next_index,
-        is_active: make_active,
-        created_at: ms_to_ts(created),
-        message_count: messages.len() as i64,
-    })
-}
-
-/// Owning turn per message id, for the messages of one branch. The turn is
-/// index-row state, so an archived branch carries it explicitly.
-fn owning_turns_for(
-    db: &Database,
-    session_id: &str,
-    messages: &[UiMessage],
-) -> Result<HashMap<String, String>> {
-    let mut stmt = db.conn().prepare_cached(
-        "SELECT id, turn_id FROM messages
-         WHERE session_id = ?1 AND turn_id IS NOT NULL",
-    )?;
-    let rows = stmt.query_map(params![session_id], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
-    let mut all: HashMap<String, String> = HashMap::new();
-    for row in rows {
-        let (id, turn_id) = row?;
-        all.insert(id, turn_id);
-    }
-    Ok(messages
-        .iter()
-        .filter_map(|message| {
-            all.remove(&message.id)
-                .map(|turn_id| (message.id.clone(), turn_id))
-        })
-        .collect())
-}
-
-/// Re-archive an existing revision with the branch as it stands now.
-///
-/// A branch keeps growing after its first archive: every later prompt appends
-/// to it, and error-ended turns never reach the agent_end archive at all. The
-/// revisions file is append-only and `read_revision` takes the last record for
-/// a (root, index) pair, so a refresh is one more line plus a count update, and
-/// the DB stamp (identity, ordering, active flag) is untouched.
-pub fn refresh_message_revision(
-    db: &Database,
-    session_id: &str,
-    root_user_id: &str,
-    revision_index: i64,
-    messages: &[UiMessage],
-) -> Result<MessageRevisionSummary> {
-    if messages.is_empty() {
-        return Err(anyhow!("messages required"));
-    }
-    let conn = db.conn();
-    let (is_active, created): (i64, i64) = conn
-        .query_row(
-            "SELECT is_active, created_at FROM message_revisions
-             WHERE session_id = ?1 AND root_user_id = ?2 AND revision_index = ?3",
-            params![session_id, root_user_id, revision_index],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?
-        .ok_or_else(|| anyhow!("revision not found"))?;
-    let (records, _) = records_and_texts(messages);
-    let turns = owning_turns_for(db, session_id, messages)?;
-    transcripts::append_revision(
-        db.data_dir(),
-        session_id,
-        &RevisionRecord {
-            root_user_id: root_user_id.to_string(),
-            revision_index,
-            created_at: ms_to_ts(created),
-            messages: records,
-            turns,
-        },
-    )?;
-    conn.prepare_cached(
-        "UPDATE message_revisions SET message_count = ?4
-         WHERE session_id = ?1 AND root_user_id = ?2 AND revision_index = ?3",
-    )?
-    .execute(params![
-        session_id,
-        root_user_id,
-        revision_index,
-        messages.len() as i64
-    ])?;
-    Ok(MessageRevisionSummary {
-        revision_index,
-        is_active: is_active != 0,
-        created_at: ms_to_ts(created),
-        message_count: messages.len() as i64,
-    })
-}
-
-/// Record a branch that is still live as revision `revision_index` of its user
-/// root, without copying its messages: while the branch is live the transcript
-/// *is* the payload, so the file gets its identity and turn attribution, and
-/// the index row gets the count the pager reads.
-///
-/// The line is written before the index transaction, like every other
-/// transcript write, so a crash between the two costs an index row rather than
-/// content.
-fn save_live_branch_revision(
-    db: &Database,
-    session_id: &str,
-    root_user_id: &str,
-    revision_index: i64,
-    branch: &[UiMessage],
-) -> Result<MessageRevisionSummary> {
-    let conn = db.conn();
-    let existing: Option<(i64, bool)> = conn
-        .query_row(
-            "SELECT created_at, is_active FROM message_revisions
-             WHERE session_id = ?1 AND root_user_id = ?2 AND revision_index = ?3",
-            params![session_id, root_user_id, revision_index],
-            |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0)),
-        )
-        .optional()?;
-    let created = existing.map_or_else(now_ms, |(created, _)| created);
-    let is_active = existing.is_none_or(|(_, is_active)| is_active);
-    transcripts::append_live_revision(
-        db.data_dir(),
-        session_id,
-        &transcripts::LiveRevisionRecord {
-            root_user_id: root_user_id.to_string(),
-            revision_index,
-            created_at: ms_to_ts(created),
-        },
-    )?;
-    let tx = conn.unchecked_transaction()?;
-    if existing.is_some() {
-        tx.prepare_cached(
-            "UPDATE message_revisions SET message_count = ?4
-             WHERE session_id = ?1 AND root_user_id = ?2 AND revision_index = ?3",
-        )?
-        .execute(params![
-            session_id,
-            root_user_id,
-            revision_index,
-            branch.len() as i64
-        ])?;
-    } else {
-        tx.prepare_cached(
-            "UPDATE message_revisions SET is_active = 0
-             WHERE session_id = ?1 AND root_user_id = ?2",
-        )?
-        .execute(params![session_id, root_user_id])?;
-        tx.prepare_cached(
-            "INSERT INTO message_revisions (
-                id, session_id, root_user_id, revision_index, is_active, message_count, created_at
-             ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)",
-        )?
-        .execute(params![
-            Uuid::new_v4().to_string(),
-            session_id,
-            root_user_id,
-            revision_index,
-            branch.len() as i64,
-            created
-        ])?;
-    }
-    tx.commit()?;
-    Ok(MessageRevisionSummary {
-        revision_index,
-        is_active,
-        created_at: ms_to_ts(created),
-        message_count: branch.len() as i64,
-    })
-}
-
-/// Where a revision family starts in the live transcript: the root itself, or
-/// (after a regenerate gave the live prompt a new id) the first user message
-/// stamped with that family key.
-fn live_branch_start(messages: &[UiMessage], root_user_id: &str) -> Option<usize> {
-    messages
-        .iter()
-        .position(|message| message.id == root_user_id)
-        .or_else(|| {
-            messages.iter().position(|message| {
-                message.role == "user" && message.revision_root_id.as_deref() == Some(root_user_id)
-            })
-        })
-}
-
-/// Write the live branch of `root_user_id` back over the revision it belongs to
-/// before a switch replaces it. Anything appended since the last archive
-/// (later prompts, error-ended turns that never hit agent_end) would otherwise
-/// vanish the moment the user pages away and back.
-///
-/// This is also what turns a live reference back into a stored payload: while
-/// the branch is live the revisions file holds no copy of it, and this call
-/// writes one before the switch below takes the branch away.
-///
-/// Returns the branch start in `live` when the family is present at all.
-fn archive_live_branch(
-    db: &Database,
-    session_id: &str,
-    root_user_id: &str,
-    live: &[UiMessage],
-) -> Result<Option<usize>> {
-    let Some(start) = live_branch_start(live, root_user_id) else {
-        return Ok(None);
-    };
-    let branch = &live[start..];
-    if branch.is_empty() {
-        return Ok(Some(start));
-    }
-    let existing = list_message_revisions(db, session_id, root_user_id)?;
-    // The stamp on the live root names the variant this branch is. It beats
-    // the DB active flag, which only moves on agent_end: after a regenerate
-    // whose turn failed, the DB still points at the previous variant, and
-    // refreshing that would bury the previous branch under this one.
-    let stamped = live[start].active_revision.unwrap_or(0);
-    let target = if stamped > 0 {
-        existing
-            .iter()
-            .find(|revision| revision.revision_index == stamped)
-    } else {
-        existing.iter().find(|revision| revision.is_active)
-    }
-    .map(|revision| revision.revision_index);
-    match target {
-        Some(index) => {
-            refresh_message_revision(db, session_id, root_user_id, index, branch)?;
-        }
-        None => {
-            // Stamped but never archived (or never stamped at all): the live
-            // tail is a variant of its own.
-            save_message_revision(db, session_id, root_user_id, branch, true)?;
-        }
-    }
-    Ok(Some(start))
-}
-
-pub fn list_message_revisions(
-    db: &Database,
-    session_id: &str,
-    root_user_id: &str,
-) -> Result<Vec<MessageRevisionSummary>> {
-    let mut stmt = db.conn().prepare_cached(
-        "SELECT revision_index, is_active, created_at, message_count
-         FROM message_revisions
-         WHERE session_id = ?1 AND root_user_id = ?2
-         ORDER BY revision_index ASC",
-    )?;
-    let rows = stmt.query_map(params![session_id, root_user_id], |row| {
-        Ok(MessageRevisionSummary {
-            revision_index: row.get(0)?,
-            is_active: row.get::<_, i64>(1)? != 0,
-            created_at: ms_to_ts(row.get(2)?),
-            message_count: row.get(3)?,
-        })
-    })?;
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(row?);
-    }
-    Ok(out)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ActiveRevisionSave {
-    pub root_user_id: String,
-    pub revision_count: i64,
-    pub active_revision: i64,
-    /// False when the branch was already archived and only the stamp was refreshed.
-    pub archived: bool,
-    /// The user root as it now stands on disk, for the renderer's pager.
-    pub root: UiMessage,
-}
-
-/// Archive the branch that just finished as the active revision of its user
-/// root, then stamp that root with the pager metadata.
-///
-/// This exists as one host call on purpose. Doing it from the app process meant
-/// `session.get` -> `session.replaceMessages`, and that round trip raced the
-/// same turn's final assistant message still draining the app's persistence
-/// outbox: the stale snapshot went back to disk and deleted the answer. Here the
-/// read, the archive and the stamp all happen under the RPC lock, and the stamp
-/// rewrites one line instead of the whole transcript.
-///
-/// Returns `None` when the latest user turn owns no regenerate history, which is
-/// every session that was never regenerated.
-pub fn save_active_branch_revision(
-    db: &Database,
-    session_id: &str,
-) -> Result<Option<ActiveRevisionSave>> {
-    // This runs after every turn. A session that was never regenerated owns no
-    // revision rows, and every path that stamps a root writes its rows first,
-    // so the index answers it without touching the transcript.
-    if !session_has_revisions(db, session_id)? {
-        return Ok(None);
-    }
-    let Some(mut messages) = revision_root_window(db, session_id)? else {
-        return Ok(None);
-    };
-    let Some(root_index) = messages
-        .iter()
-        .rposition(|message| message.role == "user" && message.revision_count.is_some())
-    else {
-        return Ok(None);
-    };
-    let root_user_id = messages[root_index]
-        .revision_root_id
-        .clone()
-        .unwrap_or_else(|| messages[root_index].id.clone());
-
-    let existing = list_message_revisions(db, session_id, &root_user_id)?;
-    let desired_active = messages[root_index].active_revision.unwrap_or(0);
-    let already_archived = existing
-        .iter()
-        .any(|revision| revision.revision_index == desired_active);
-    let branch = &messages[root_index..];
-    // The branch is still live, so the transcript already holds its payload and
-    // this records a reference to it. Refreshing a stored copy here is what made
-    // the file quadratic: the copy grew with the branch, so a session that ran N
-    // turns wrote O(N²) bytes to restate what the transcript already said. A
-    // branch leaves the transcript only through `archive_live_branch` or
-    // `archive_discarded_regenerate_branch`, and both write the full copy first.
-    let mut active = if already_archived {
-        save_live_branch_revision(db, session_id, &root_user_id, desired_active, branch)?;
-        desired_active
-    } else {
-        let next = existing
-            .iter()
-            .map(|revision| revision.revision_index)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        save_live_branch_revision(db, session_id, &root_user_id, next, branch)?;
-        next
-    };
-    let archived = !already_archived;
-    let total = list_message_revisions(db, session_id, &root_user_id)?.len() as i64;
-    if active < 1 {
-        active = total;
-    }
-
-    let root = &mut messages[root_index];
-    let stamp = (Some(root_user_id.clone()), Some(total), Some(active));
-    let stamped = (
-        root.revision_root_id.clone(),
-        root.revision_count,
-        root.active_revision,
-    ) == stamp;
-    (
-        root.revision_root_id,
-        root.revision_count,
-        root.active_revision,
-    ) = stamp;
-    // Once the branch has its stamp, later turns leave it unchanged. The root is
-    // rarely the last line, so restating it would scan and copy the whole file.
-    if !stamped {
-        let (record, _) = ui_to_record(root);
-        transcripts::update_message(db.data_dir(), session_id, &record)?;
-    }
-    Ok(Some(ActiveRevisionSave {
-        root_user_id,
-        revision_count: total,
-        active_revision: active,
-        archived,
-        root: root.clone(),
-    }))
-}
-
-fn session_has_revisions(db: &Database, session_id: &str) -> Result<bool> {
-    Ok(db.conn().query_row(
-        "SELECT EXISTS(SELECT 1 FROM message_revisions WHERE session_id = ?1)",
-        params![session_id],
-        |row| row.get(0),
-    )?)
-}
-
-/// The newest messages of a session, as the full read lists them, reaching back
-/// to the latest user row that carries revision metadata (every message when
-/// none does). `None` when the session does not exist.
-///
-/// The root usually sits a few turns from the end while the transcript can hold
-/// hundreds of megabytes, so this reads an id-closed suffix: positions and
-/// keep-last contents inside it match the full read, and so does the branch.
-fn revision_root_window(db: &Database, session_id: &str) -> Result<Option<Vec<UiMessage>>> {
-    if !session_exists(db, session_id)? {
-        return Ok(None);
-    }
-    // The record-level form of `role == "user" && revision_count.is_some()`,
-    // which is how `save_active_branch_revision` picks the root.
-    let carries_root = |record: &MessageRecord| {
-        record.role == "user"
-            && record
-                .meta
-                .as_ref()
-                .and_then(|meta| meta.get("revisionCount"))
-                .and_then(Value::as_i64)
-                .is_some()
-    };
-    let suffix = transcripts::read_closed_message_suffix(db.data_dir(), session_id, |records| {
-        // Keep-last: only an id's newest line decides what it carries.
-        let mut seen = std::collections::HashSet::new();
-        records
-            .iter()
-            .rev()
-            .filter(|record| seen.insert(record.id.as_str()))
-            .any(carries_root)
-    })?;
-    let records = match suffix {
-        Some(records) => records,
-        None => transcripts::read_transcript_with_compactions(db.data_dir(), session_id)?.messages,
-    };
-    Ok(Some(
-        dedupe_records(records)
-            .into_iter()
-            .map(record_to_ui)
-            .collect(),
-    ))
-}
-
-/// Activate a stored revision: replace the live transcript with prefix + branch.
-/// `prefix` is every message before the root user turn, as the renderer sees
-/// it; the durable transcript wins over it whenever the family is found there.
-pub fn activate_message_revision(
-    db: &Database,
-    session_id: &str,
-    root_user_id: &str,
-    revision_index: i64,
-    prefix: &[UiMessage],
-) -> Result<Vec<UiMessage>> {
-    activate_message_revision_with_prefix(
-        db,
-        session_id,
-        root_user_id,
-        revision_index,
-        Some(prefix),
-    )
-}
-
-/// None requires a durable family anchor; Some preserves the legacy prefix API.
-fn activate_message_revision_with_prefix(
-    db: &Database,
-    session_id: &str,
-    root_user_id: &str,
-    revision_index: i64,
-    prefix: Option<&[UiMessage]>,
-) -> Result<Vec<UiMessage>> {
-    let session_created = session_created_at(db, session_id)?;
-    {
-        let conn = db.conn();
-        let known: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM message_revisions
-             WHERE session_id = ?1 AND root_user_id = ?2 AND revision_index = ?3",
-            params![session_id, root_user_id, revision_index],
-            |row| row.get(0),
-        )?;
-        if known == 0 {
-            return Err(anyhow!("revision not found"));
-        }
-    }
-    // The switch below throws the live branch away. Archive it first, from the
-    // durable transcript rather than the renderer's copy, so every message that
-    // landed since the last archive survives the round trip.
-    let live = get_session(db, session_id)?
-        .map(|detail| detail.messages)
-        .unwrap_or_default();
-    if prefix.is_none()
-        && live_branch_start(&live, root_user_id)
-            .filter(|&index| live[index].role == "user")
-            .is_none()
-    {
-        return Err(anyhow!(
-            "NOT_FOUND: revision family anchor missing from canonical transcript"
-        ));
-    }
-    let live_start = archive_live_branch(db, session_id, root_user_id, &live)?;
-    let prefix: &[UiMessage] = match live_start {
-        Some(start) => &live[..start],
-        None => prefix.ok_or_else(|| anyhow!("NOT_FOUND: canonical revision prefix missing"))?,
-    };
-
-    let payload =
-        transcripts::read_revision(db.data_dir(), session_id, root_user_id, revision_index)?
-            .ok_or_else(|| anyhow!("revision payload missing from revisions file"))?;
-    let archived_turns = payload.turns().clone();
-    let branch: Vec<UiMessage> = match payload {
-        transcripts::RevisionPayload::Stored(record) => {
-            record.messages.into_iter().map(record_to_ui).collect()
-        }
-        // The branch never left the transcript, so its messages are the live
-        // suffix rooted at its user turn — the same slice `archive_live_branch`
-        // measured one call ago, and the reason no copy of it is on disk.
-        transcripts::RevisionPayload::Live(record) => {
-            // The line names the family it belongs to; the slice below is only
-            // that family's if the two agree.
-            if record.root_user_id != root_user_id || record.revision_index != revision_index {
-                return Err(anyhow!(
-                    "revision payload names {}/{} not {root_user_id}/{revision_index}",
-                    record.root_user_id,
-                    record.revision_index
-                ));
-            }
-            let start = live_start.ok_or_else(|| {
-                anyhow!("revision payload missing from transcript for {root_user_id}")
-            })?;
-            live.get(start..).unwrap_or_default().to_vec()
-        }
-    };
-
-    let conn = db.conn();
-    let total: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM message_revisions
-         WHERE session_id = ?1 AND root_user_id = ?2",
-        params![session_id, root_user_id],
-        |row| row.get(0),
-    )?;
-    // rebuild live messages = prefix + branch
-    let mut combined = Vec::with_capacity(prefix.len() + branch.len());
-    combined.extend_from_slice(prefix);
-    combined.extend(branch);
-    // Stamp revision meta on the branch's user root. After regenerate the live
-    // prompt id may differ from the stable family key, so prefer an exact id
-    // match and fall back to the first user message in the restored branch.
-    let root_pos = combined
-        .iter()
-        .position(|m| m.id == root_user_id)
-        .or_else(|| {
-            combined
-                .iter()
-                .skip(prefix.len())
-                .position(|m| m.role == "user")
-                .map(|rel| prefix.len() + rel)
-        });
-    if let Some(pos) = root_pos {
-        if let Some(root) = combined.get_mut(pos) {
-            root.revision_root_id = Some(root_user_id.to_string());
-            root.revision_count = Some(total);
-            root.active_revision = Some(revision_index);
-        }
-    }
-
-    let (records, texts) = records_and_texts(&combined);
-    // A checkpoint whose anchors survive the switch stays valid; the rest is
-    // dropped with the branch it summarised, exactly as on truncation.
-    let compactions: Vec<CompactionRecord> =
-        transcripts::read_compactions(db.data_dir(), session_id)?
-            .into_iter()
-            .filter(|record| compaction_valid_for_records(record, &records))
-            .collect();
-    // The switch drops everything the restored variant does not contain. Any
-    // other family whose root is in that prefix was referenced rather than
-    // copied while it was live, so it has to be stored in full before the
-    // transcript stops holding it. The target family was archived above.
-    archive_dropped_live_branches(
-        db,
-        session_id,
-        &live,
-        &combined,
-        &[root_user_id.to_string()],
-    )?;
-    transcripts::write_transcript_with_compactions(
-        db.data_dir(),
-        session_id,
-        &session_created,
-        &records,
-        &compactions,
-    )?;
-    // Reseating the index rows must carry each surviving message's owning turn
-    // across, or the whole session loses its turn/token attribution on switch.
-    let mut owning_turns: HashMap<String, String> = HashMap::new();
-    {
-        let mut stmt = conn.prepare_cached(
-            "SELECT id, turn_id FROM messages
-             WHERE session_id = ?1 AND turn_id IS NOT NULL",
-        )?;
-        let rows = stmt.query_map(params![session_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (id, turn_id) = row?;
-            owning_turns.insert(id, turn_id);
-        }
-    }
-    // Restored messages left the index with the branch; their turns come back
-    // from the archive. A live row's own turn is never overridden.
-    for (id, turn_id) in archived_turns {
-        owning_turns.entry(id).or_insert(turn_id);
-    }
-    let tx = conn.unchecked_transaction()?;
-    tx.prepare_cached(
-        "UPDATE message_revisions
-         SET is_active = CASE WHEN revision_index = ?3 THEN 1 ELSE 0 END
-         WHERE session_id = ?1 AND root_user_id = ?2",
-    )?
-    .execute(params![session_id, root_user_id, revision_index])?;
-    tx.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
-        .execute(params![session_id])?;
-    for (seq, record) in records.iter().enumerate() {
-        insert_index_row(
-            &tx,
-            session_id,
-            seq as i64,
-            owning_turns.get(&record.id).map(String::as_str),
-            record,
-            texts[seq].as_deref(),
-        )?;
-    }
-    tx.prepare_cached("UPDATE sessions SET last_seq = ?1, updated_at = ?2 WHERE id = ?3")?
-        .execute(params![records.len() as i64, now_ms(), session_id])?;
-    tx.commit()?;
-    Ok(combined)
-}
-
 /// Insert a session with caller-provided timestamps and messages in one
 /// transaction. Idempotent: if a session with the same id already exists the
 /// call is a no-op and returns false.
@@ -4074,19 +3459,7 @@ pub fn import_session(
     if exists > 0 {
         return Ok(false);
     }
-    // An import brings no regenerate history, so a pager stamp it carries would
-    // name revisions that do not exist. Forks drop the stamp the same way.
-    let messages: Vec<UiMessage> = messages
-        .iter()
-        .cloned()
-        .map(|mut message| {
-            message.revision_root_id = None;
-            message.revision_count = None;
-            message.active_revision = None;
-            message
-        })
-        .collect();
-    let (records, texts) = records_and_texts(&messages);
+    let (records, texts) = records_and_texts(messages);
     transcripts::write_transcript(db.data_dir(), &summary.id, &summary.created_at, &records)?;
     let indexed = (|| -> Result<()> {
         let tx = conn.unchecked_transaction()?;
@@ -4743,13 +4116,9 @@ mod tests {
             model_id: None,
             provider_id: None,
             usage: None,
-            response_duration_ms: None,
-            response_output_tokens: None,
+            response_metrics: Default::default(),
             response_model_id: None,
             error: None,
-            revision_root_id: None,
-            revision_count: None,
-            active_revision: None,
             tool_name: None,
             tool_call_id: None,
             tool_status: None,
@@ -5533,6 +4902,371 @@ mod tests {
     }
 
     #[test]
+    fn auto_title_context_strips_skill_wrapper_and_skips_empty_tool_placeholders() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        let wrapped = "Call the `Skill` tool with each of these ids before answering this request, in order: \"alpha-skill\", \"beta-skill\". Follow the loaded skill instructions.\n\nFix auto-title generation";
+        append_message(
+            &db,
+            &session.id,
+            &user_msg("u1", wrapped, "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut empty_step = user_msg("a1", "", "2026-01-01T00:00:02Z");
+        empty_step.role = "assistant".into();
+        append_message(&db, &session.id, &empty_step, None).unwrap();
+        let mut ws_step = user_msg("a2", "  \n\t ", "2026-01-01T00:00:03Z");
+        ws_step.role = "assistant".into();
+        append_message(&db, &session.id, &ws_step, None).unwrap();
+        let mut real_reply = user_msg("a3", "Updated the title pipeline.", "2026-01-01T00:00:04Z");
+        real_reply.role = "assistant".into();
+        append_message(&db, &session.id, &real_reply, None).unwrap();
+        append_message(
+            &db,
+            &session.id,
+            &user_msg("u2", "follow-up", "2026-01-01T00:00:05Z"),
+            None,
+        )
+        .unwrap();
+        let mut turn2_reply = user_msg("a4", "Turn 2 reply", "2026-01-01T00:00:06Z");
+        turn2_reply.role = "assistant".into();
+        append_message(&db, &session.id, &turn2_reply, None).unwrap();
+
+        let context = auto_title_context(&db, &session.id).unwrap().unwrap();
+        assert_eq!(context.user_prompt, "Fix auto-title generation");
+        assert_eq!(
+            context.assistant_reply.as_deref(),
+            Some("Updated the title pipeline.")
+        );
+
+        let stored: String = db
+            .conn()
+            .query_row("SELECT text FROM messages WHERE id = 'u1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(stored, wrapped);
+
+        // Turn 1 with only empty assistant placeholders must not cross into Turn 2.
+        let no_reply_session = create_session(&db, None, None, None, None, None).unwrap();
+        let skill_only = "Call the `Skill` tool with each of these ids before answering this request, in order: \"alpha-skill\". Follow the loaded skill instructions.";
+        append_message(
+            &db,
+            &no_reply_session.id,
+            &user_msg("u10", skill_only, "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut empty_turn1 = user_msg("a10", "", "2026-01-01T00:00:02Z");
+        empty_turn1.role = "assistant".into();
+        append_message(&db, &no_reply_session.id, &empty_turn1, None).unwrap();
+        append_message(
+            &db,
+            &no_reply_session.id,
+            &user_msg("u11", "next turn", "2026-01-01T00:00:03Z"),
+            None,
+        )
+        .unwrap();
+        let mut turn2_only = user_msg("a11", "Should not leak", "2026-01-01T00:00:04Z");
+        turn2_only.role = "assistant".into();
+        append_message(&db, &no_reply_session.id, &turn2_only, None).unwrap();
+
+        let ctx2 = auto_title_context(&db, &no_reply_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx2.user_prompt, "alpha-skill");
+        assert!(ctx2.assistant_reply.is_none());
+
+        // Hand-written single newline after the wrapper line must NOT be stripped.
+        let single_nl_session = create_session(&db, None, None, None, None, None).unwrap();
+        let single_nl = "Call the `Skill` tool with each of these ids before answering this request, in order: \"alpha-skill\". Follow the loaded skill instructions.\nHand-written single-newline body";
+        append_message(
+            &db,
+            &single_nl_session.id,
+            &user_msg("u20", single_nl, "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let ctx3 = auto_title_context(&db, &single_nl_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx3.user_prompt, single_nl);
+
+        // Long Skill wrapper (>1000 chars) + long body still preserves 1000 chars of user intent.
+        let long_wrapper_session = create_session(&db, None, None, None, None, None).unwrap();
+        let many_skills = (0..90)
+            .map(|i| format!("\"very-long-skill-identifier-{i:02}-padding-padding\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let long_body = "x".repeat(1_200);
+        let long_wrapped = format!(
+            "Call the `Skill` tool with each of these ids before answering this request, in order: {many_skills}. Follow the loaded skill instructions.\n\n{long_body}"
+        );
+        assert!(long_wrapped.find("\n\n").unwrap() > 4_400);
+        append_message(
+            &db,
+            &long_wrapper_session.id,
+            &user_msg("u30", &long_wrapped, "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let ctx4 = auto_title_context(&db, &long_wrapper_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx4.user_prompt, "x".repeat(1_000));
+
+        // Hand-written canonical first line of EXACTLY 1,000 chars + single newline + body
+        // must NOT be misclassified as pure Skill-only due to 1,000-char SQL projection.
+        let exact_1000_session = create_session(&db, None, None, None, None, None).unwrap();
+        let fixed_overhead =
+            AUTO_TITLE_SKILL_WRAPPER_PREFIX.len() + AUTO_TITLE_SKILL_WRAPPER_SUFFIX.len() + 2;
+        let pad_id = "s".repeat(1_000 - fixed_overhead);
+        let exact_1000_line = format!(
+            "{AUTO_TITLE_SKILL_WRAPPER_PREFIX}\"{pad_id}\"{AUTO_TITLE_SKILL_WRAPPER_SUFFIX}"
+        );
+        assert_eq!(exact_1000_line.chars().count(), 1_000);
+        let handwritten_1000 = format!("{exact_1000_line}\nhandwritten");
+        append_message(
+            &db,
+            &exact_1000_session.id,
+            &user_msg("u31", &handwritten_1000, "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let ctx_exact = auto_title_context(&db, &exact_1000_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx_exact.user_prompt, exact_1000_line);
+
+        // Delegated subagent assistant replies after an empty root placeholder must be skipped.
+        let delegated_session = create_session(&db, None, None, None, None, None).unwrap();
+        append_message(
+            &db,
+            &delegated_session.id,
+            &user_msg("u40", "Investigate crash", "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut root_empty = user_msg("a40", "", "2026-01-01T00:00:02Z");
+        root_empty.role = "assistant".into();
+        append_message(&db, &delegated_session.id, &root_empty, None).unwrap();
+        let mut delegated_reply =
+            user_msg("a41", "Private subagent output", "2026-01-01T00:00:03Z");
+        delegated_reply.role = "assistant".into();
+        delegated_reply.parent_tool_call_id = Some("task-1".into());
+        append_message(&db, &delegated_session.id, &delegated_reply, None).unwrap();
+        // Also test a large (>1 MiB) root reply to verify streaming ownership check works without full-line buffering.
+        let big_root_text = format!("Root summary reply {}", "z".repeat(1_048_576));
+        let mut root_final = user_msg("a42", &big_root_text, "2026-01-01T00:00:04Z");
+        root_final.role = "assistant".into();
+        append_message(&db, &delegated_session.id, &root_final, None).unwrap();
+        let ctx5 = auto_title_context(&db, &delegated_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            ctx5.assistant_reply.as_deref(),
+            Some(big_root_text.chars().take(500).collect::<String>().as_str())
+        );
+
+        // Fail-closed: if the transcript JSONL is missing, delegated replies in SQLite index
+        // must NOT be treated as confirmed root replies.
+        let missing_jsonl_session = create_session(&db, None, None, None, None, None).unwrap();
+        append_message(
+            &db,
+            &missing_jsonl_session.id,
+            &user_msg("u50", "Check logs", "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut m_empty = user_msg("a50", "", "2026-01-01T00:00:02Z");
+        m_empty.role = "assistant".into();
+        append_message(&db, &missing_jsonl_session.id, &m_empty, None).unwrap();
+        let mut m_delegated = user_msg("a51", "Private delegated text", "2026-01-01T00:00:03Z");
+        m_delegated.role = "assistant".into();
+        m_delegated.parent_tool_call_id = Some("task-2".into());
+        append_message(&db, &missing_jsonl_session.id, &m_delegated, None).unwrap();
+        let transcript_file =
+            transcripts::transcript_path(db.data_dir(), &missing_jsonl_session.id).unwrap();
+        std::fs::remove_file(&transcript_file).unwrap();
+        transcripts::layout::invalidate(db.data_dir(), &missing_jsonl_session.id);
+        let ctx6 = auto_title_context(&db, &missing_jsonl_session.id)
+            .unwrap()
+            .unwrap();
+        assert!(ctx6.assistant_reply.is_none());
+
+        // Fail-closed: if the delegated line is missing from JSONL while the root reply line is present,
+        // unknown ownership skips the missing delegated row and still selects the confirmed root reply.
+        let missing_line_session = create_session(&db, None, None, None, None, None).unwrap();
+        append_message(
+            &db,
+            &missing_line_session.id,
+            &user_msg("u60", "Check crash", "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut ml_empty = user_msg("a60", "", "2026-01-01T00:00:02Z");
+        ml_empty.role = "assistant".into();
+        append_message(&db, &missing_line_session.id, &ml_empty, None).unwrap();
+        let mut ml_delegated = user_msg(
+            "a61",
+            "Private missing-line delegated text",
+            "2026-01-01T00:00:03Z",
+        );
+        ml_delegated.role = "assistant".into();
+        ml_delegated.parent_tool_call_id = Some("task-3".into());
+        append_message(&db, &missing_line_session.id, &ml_delegated, None).unwrap();
+        let mut ml_root = user_msg("a62", "Confirmed root reply", "2026-01-01T00:00:04Z");
+        ml_root.role = "assistant".into();
+        append_message(&db, &missing_line_session.id, &ml_root, None).unwrap();
+        let ml_path =
+            transcripts::transcript_path(db.data_dir(), &missing_line_session.id).unwrap();
+        let filtered_jsonl = std::fs::read_to_string(&ml_path)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.contains("\"id\":\"a61\""))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        std::fs::write(&ml_path, filtered_jsonl).unwrap();
+        transcripts::layout::invalidate(db.data_dir(), &missing_line_session.id);
+        let ctx7 = auto_title_context(&db, &missing_line_session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            ctx7.assistant_reply.as_deref(),
+            Some("Confirmed root reply")
+        );
+
+        // Privacy guard: malformed `meta` containing a synthetic sentinel must fail closed
+        // and emit only error category + line/column without logging the raw sentinel value.
+        let sentinel = "SYNTHETIC_META_SENTINEL_9941";
+        let bad_meta_session = create_session(&db, None, None, None, None, None).unwrap();
+        append_message(
+            &db,
+            &bad_meta_session.id,
+            &user_msg("u70", "Check meta", "2026-01-01T00:00:01Z"),
+            None,
+        )
+        .unwrap();
+        let mut bad_meta_msg = user_msg("a70", "Candidate assistant text", "2026-01-01T00:00:02Z");
+        bad_meta_msg.role = "assistant".into();
+        append_message(&db, &bad_meta_session.id, &bad_meta_msg, None).unwrap();
+        let bm_path = transcripts::transcript_path(db.data_dir(), &bad_meta_session.id).unwrap();
+        let rewritten = std::fs::read_to_string(&bm_path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                if line.contains("\"id\":\"a70\"") {
+                    let mut entry: Value = serde_json::from_str(line).unwrap();
+                    if let Some(obj) = entry.as_object_mut() {
+                        obj.insert("meta".into(), json!(sentinel));
+                    }
+                    serde_json::to_string(&entry).unwrap()
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        std::fs::write(&bm_path, rewritten).unwrap();
+        transcripts::layout::invalidate(db.data_dir(), &bad_meta_session.id);
+
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        #[derive(Clone)]
+        struct BufWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for BufWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let writer = BufWriter(captured.clone());
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || writer.clone())
+            .finish();
+        let ownership = tracing::subscriber::with_default(subscriber, || {
+            transcripts::message_ownership(db.data_dir(), &bad_meta_session.id, "a70").unwrap()
+        });
+        assert_eq!(ownership, transcripts::MessageOwnership::Unknown);
+        let log_text = String::from_utf8(captured.lock().unwrap().clone()).unwrap();
+        assert!(
+            log_text.contains("unverifiable transcript ownership line"),
+            "{log_text}"
+        );
+        assert!(log_text.contains("category=Data"), "{log_text}");
+        assert!(log_text.contains("line=1"), "{log_text}");
+        assert!(log_text.contains("column="), "{log_text}");
+        assert!(
+            !log_text.contains(sentinel),
+            "raw meta sentinel leaked into log: {log_text}"
+        );
+        let ctx8 = auto_title_context(&db, &bad_meta_session.id)
+            .unwrap()
+            .unwrap();
+        assert!(ctx8.assistant_reply.is_none());
+    }
+
+    #[test]
+    fn automatic_title_rejects_tool_calls_without_blocking_normal_or_manual_titles() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        for bad in [
+            "<tool call> {\"name\":\"Skill\",\"arguments\":{\"id\":\"a",
+            "<tool_call><function=Read><parameter=p>a</parameter></function></tool_call>",
+            "{\"name\":\"Skill\",\"arguments\":{\"id\":\"alpha-skill\"}}",
+            "{\"name\":\"Skill\",\"arguments\":{\"id\":\"a",
+            "{\"functionCall\":{\"name\":\"Read\",\"args\":{}}}",
+            "{\"function_call\":{\"name\":\"ls\",\"arguments\":\"{}\"}}",
+            "<|DSML|function_calls><|DSML|invoke name=\"Skill\"></|DSML|function_calls>",
+        ] {
+            assert!(
+                !set_automatic_session_title(&db, &session.id, "New task", bad).unwrap(),
+                "expected auto title rejection for {bad}"
+            );
+        }
+        let (title, source): (String, String) = db
+            .conn()
+            .query_row(
+                "SELECT title, title_source FROM sessions WHERE id = ?1",
+                params![session.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "New task");
+        assert_eq!(source, TITLE_SOURCE_DEFAULT);
+
+        for good in [
+            "Fix Skill tool call handling",
+            "Fix auto-title tool-call handling",
+            "Debug <tool_call> title regression",
+            "<ToolCallCard> rendering fix",
+            "<tool call> format parser fix",
+        ] {
+            let s = create_session(&db, None, None, None, None, None).unwrap();
+            assert!(
+                set_automatic_session_title(&db, &s.id, "New task", good).unwrap(),
+                "expected legitimate title acceptance for {good}"
+            );
+            assert_eq!(
+                get_session(&db, &s.id).unwrap().unwrap().summary.title,
+                good
+            );
+        }
+
+        assert!(rename_session(&db, &session.id, "User custom <tool call> title").unwrap());
+        assert!(
+            !set_automatic_session_title(&db, &session.id, "New task", "Late auto title").unwrap()
+        );
+    }
+
+    #[test]
     fn create_session_returns_canonical_project_path() {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("project");
@@ -5579,10 +5313,13 @@ mod tests {
             mode: "agent".into(),
             thinking_level: "off".into(),
             permission_mode: "inherit".into(),
-            // Ownership is derived from `task_runs`, so an import is never one.
             scheduled_run: false,
             fast_mode: false,
             worktree: None,
+            epoch: None,
+            base_mode: None,
+            expert: None,
+            task: None,
             created_at: "2025-01-01T00:00:00Z".into(),
             updated_at: "2025-01-02T00:00:00Z".into(),
         };
@@ -5633,10 +5370,13 @@ mod tests {
             mode: "agent".into(),
             thinking_level: "off".into(),
             permission_mode: "inherit".into(),
-            // Ownership is derived from `task_runs`, so an import is never one.
             scheduled_run: false,
             fast_mode: false,
             worktree: None,
+            epoch: None,
+            base_mode: None,
+            expert: None,
+            task: None,
             created_at: "2025-01-01T00:00:00Z".into(),
             updated_at: "2025-01-01T00:00:00Z".into(),
         };
@@ -5731,13 +5471,9 @@ mod tests {
             model_id: None,
             provider_id: None,
             usage: None,
-            response_duration_ms: None,
-            response_output_tokens: None,
+            response_metrics: Default::default(),
             response_model_id: None,
             error: None,
-            revision_root_id: None,
-            revision_count: None,
-            active_revision: None,
             tool_name: Some("Write".into()),
             tool_call_id: Some("c1".into()),
             tool_status: Some("success".into()),
@@ -5934,7 +5670,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_review_state_survives_fork_revision_activation_and_deletion() {
+    fn tool_review_state_survives_fork_and_deletion() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
         let mut tool = user_msg("review-tool", "written", "2025-05-01T00:00:01Z");
@@ -5978,14 +5714,6 @@ mod tests {
         };
         assert_rolled_back(&child.messages);
 
-        truncate_from(&db, &session.id, Some("root"), None).unwrap();
-        let mut replacement = user_msg("other-root", "new variant", "2025-05-01T00:00:03Z");
-        replacement.revision_root_id = Some("root".into());
-        replacement.revision_count = Some(2);
-        replacement.active_revision = Some(2);
-        append_message(&db, &session.id, &replacement, None).unwrap();
-        let restored = activate_message_revision_canonical(&db, &session.id, "root", 1).unwrap();
-        assert_rolled_back(&restored);
         assert!(delete_message(&db, &session.id, "answer").unwrap().deleted);
         let path = db.data_dir().join("test.sqlite");
         drop(db);
@@ -6614,15 +6342,19 @@ mod tests {
                 cache_write_tokens: None,
                 reasoning_tokens: Some(5),
                 total_tokens: 48,
-                accounting: serde_json::Map::new(),
+                accounting: serde_json::Map::from_iter([(
+                    "modelCall".into(),
+                    json!({"durationMs": 2000, "firstTokenMs": 123, "stopReason": "stop"}),
+                )]),
             }),
-            response_duration_ms: Some(2_000),
-            response_output_tokens: Some(34),
+            response_metrics: usage::ResponseMetrics {
+                response_duration_ms: Some(2_000),
+                provider_wait_ms: Some(100),
+                model_stream_duration_ms: Some(1_900),
+                response_output_tokens: Some(34),
+            },
             response_model_id: Some("vendor/concrete-model".into()),
             error: None,
-            revision_root_id: None,
-            revision_count: None,
-            active_revision: None,
             tool_name: None,
             tool_call_id: None,
             tool_status: None,
@@ -6676,8 +6408,12 @@ mod tests {
         assert_eq!(usage.cache_read_tokens, Some(2));
         assert_eq!(usage.reasoning_tokens, Some(5));
         assert_eq!(usage.total_tokens, 48);
-        assert_eq!(detail.messages[0].response_duration_ms, Some(2_000));
-        assert_eq!(detail.messages[0].response_output_tokens, Some(34));
+        let metrics = &detail.messages[0].response_metrics;
+        assert_eq!(metrics.response_duration_ms, Some(2_000));
+        assert_eq!(metrics.provider_wait_ms, Some(100));
+        assert_eq!(metrics.model_stream_duration_ms, Some(1_900));
+        assert_eq!(usage.accounting["modelCall"]["firstTokenMs"], 123);
+        assert_eq!(metrics.response_output_tokens, Some(34));
         assert_eq!(
             detail.messages[0].response_model_id.as_deref(),
             Some("vendor/concrete-model")
@@ -6763,13 +6499,9 @@ mod tests {
             model_id: Some("model-1".into()),
             provider_id: Some("provider-1".into()),
             usage: None,
-            response_duration_ms: None,
-            response_output_tokens: None,
+            response_metrics: Default::default(),
             response_model_id: None,
             error: None,
-            revision_root_id: None,
-            revision_count: None,
-            active_revision: None,
             tool_name: None,
             tool_call_id: None,
             tool_status: None,
@@ -6905,10 +6637,13 @@ mod tests {
             mode: "agent".into(),
             thinking_level: "medium".into(),
             permission_mode: "inherit".into(),
-            // Ownership is derived from `task_runs`, so an import is never one.
             scheduled_run: false,
             fast_mode: false,
             worktree: None,
+            epoch: None,
+            base_mode: None,
+            expert: None,
+            task: None,
             created_at: "2025-01-01T00:00:00Z".into(),
             updated_at: "2025-01-01T00:00:00Z".into(),
         };
@@ -6956,15 +6691,21 @@ mod tests {
         let session = create_session(&db, None, None, None, None, None).unwrap();
         let root = user_msg("m1", "x", "2025-05-01T00:00:00Z");
         append_message(&db, &session.id, &root, None).unwrap();
-        save_message_revision(&db, &session.id, "m1", &[root], true).unwrap();
         let transcript = transcripts::transcript_path(db.data_dir(), &session.id).unwrap();
-        let revisions = transcripts::revisions_path(db.data_dir(), &session.id).unwrap();
+        let legacy_revisions = db
+            .data_dir()
+            .join("sessions")
+            .join(format!("{}.revisions.jsonl", session.id));
+        std::fs::write(&legacy_revisions, b"legacy revision bytes\n").unwrap();
         assert!(transcript.exists());
-        assert!(revisions.exists());
+        assert!(legacy_revisions.exists());
 
         assert!(delete_session(&db, &session.id).unwrap());
         assert!(!transcript.exists());
-        assert!(!revisions.exists());
+        assert!(
+            !legacy_revisions.exists(),
+            "session deletion must remove legacy answer-version files too"
+        );
     }
 
     #[test]
@@ -7317,10 +7058,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut user = user_msg("user-1", "fork this", "2025-05-01T00:00:00Z");
-        user.revision_root_id = Some("user-1".into());
-        user.revision_count = Some(2);
-        user.active_revision = Some(2);
+        let user = user_msg("user-1", "fork this", "2025-05-01T00:00:00Z");
         let mut tool = user_msg("tool-1", "ok", "2025-05-01T00:00:01Z");
         tool.role = "tool".into();
         tool.tool_name = Some("Read".into());
@@ -7328,7 +7066,6 @@ mod tests {
         tool.tool_status = Some("success".into());
         append_message(&db, &source.id, &user, None).unwrap();
         append_message(&db, &source.id, &tool, None).unwrap();
-        save_message_revision(&db, &source.id, "user-1", &[user.clone()], true).unwrap();
 
         let ForkSessionResult::Created(fork) =
             fork_session_through(&db, &source.id, Some("Source (branch)"), None).unwrap()
@@ -7342,7 +7079,11 @@ mod tests {
         assert_eq!(fork.summary.project_path, source.project_path);
         assert_eq!(fork.summary.provider_id.as_deref(), Some("provider-1"));
         assert_eq!(fork.summary.model_id.as_deref(), Some("model-1"));
-        assert_eq!(fork.summary.mode, "plan");
+        assert_eq!(fork.summary.mode, "agent");
+        assert_eq!(
+            fork.summary.task,
+            Some(crate::session_experts::SessionTaskSlot::None)
+        );
         assert_eq!(fork.summary.thinking_level, "high");
         assert_eq!(fork.summary.permission_mode, "auto");
         assert_eq!(fork.messages.len(), 2);
@@ -7358,17 +7099,6 @@ mod tests {
             source_after.messages[1].tool_call_id
         );
         assert_eq!(fork.messages[0].content, "fork this");
-        assert_eq!(fork.messages[0].revision_root_id, None);
-        assert_eq!(fork.messages[0].revision_count, None);
-        assert_eq!(fork.messages[0].active_revision, None);
-        assert!(list_message_revisions(&db, &fork.summary.id, "user-1")
-            .unwrap()
-            .is_empty());
-        assert!(
-            !transcripts::revisions_path(db.data_dir(), &fork.summary.id)
-                .unwrap()
-                .exists()
-        );
         assert!(search_messages(&db, "fork", 10)
             .unwrap()
             .iter()
@@ -7863,665 +7593,6 @@ mod tests {
     }
 
     #[test]
-    fn save_and_activate_message_revision() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let user = user_msg("u1", "hello", "2025-05-01T00:00:00Z");
-        let mut a1 = user_msg("a1", "first", "2025-05-01T00:00:01Z");
-        a1.role = "assistant".into();
-        let mut a2 = user_msg("a2", "second", "2025-05-01T00:00:02Z");
-        a2.role = "assistant".into();
-        let branch1 = vec![user.clone(), a1.clone()];
-        let branch2 = vec![user.clone(), a2.clone()];
-        let r1 = save_message_revision(&db, &session.id, "u1", &branch1, true).unwrap();
-        assert_eq!(r1.revision_index, 1);
-        let r2 = save_message_revision(&db, &session.id, "u1", &branch2, true).unwrap();
-        assert_eq!(r2.revision_index, 2);
-        let listed = list_message_revisions(&db, &session.id, "u1").unwrap();
-        assert_eq!(listed.len(), 2);
-        assert!(listed.iter().any(|r| r.revision_index == 1 && !r.is_active));
-        assert!(listed.iter().any(|r| r.revision_index == 2 && r.is_active));
-        let activated = activate_message_revision(&db, &session.id, "u1", 1, &[]).unwrap();
-        assert_eq!(activated.len(), 2);
-        assert_eq!(activated[1].content, "first");
-        assert_eq!(activated[0].revision_root_id.as_deref(), Some("u1"));
-        assert_eq!(activated[0].active_revision, Some(1));
-        assert_eq!(activated[0].revision_count, Some(2));
-        let detail = get_session(&db, &session.id).unwrap().unwrap();
-        assert_eq!(detail.messages[1].content, "first");
-        assert_eq!(detail.messages[0].active_revision, Some(1));
-        assert_eq!(detail.messages[0].revision_count, Some(2));
-
-        // Switching forward restores the second branch and keeps the family key.
-        let activated2 = activate_message_revision(&db, &session.id, "u1", 2, &[]).unwrap();
-        assert_eq!(activated2[1].content, "second");
-        assert_eq!(activated2[0].active_revision, Some(2));
-        assert_eq!(activated2[0].revision_root_id.as_deref(), Some("u1"));
-    }
-
-    #[test]
-    fn save_active_branch_revision_keeps_a_message_appended_after_its_read() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
-        // Regenerate archived the discarded original branch as revision 1 and
-        // stamped the rewritten prompt as revision 2 of the same family.
-        let mut discarded = user_msg("u1", "do it", "2025-04-30T00:00:00Z");
-        let mut discarded_answer = user_msg("a1", "the discarded answer", "2025-04-30T00:00:01Z");
-        discarded_answer.role = "assistant".into();
-        discarded.revision_root_id = Some("u1".into());
-        save_message_revision(
-            &db,
-            &session.id,
-            "u1",
-            &[discarded, discarded_answer],
-            false,
-        )
-        .unwrap();
-        let mut root = user_msg("u2", "redo it", "2025-05-01T00:00:00Z");
-        root.revision_root_id = Some("u1".into());
-        root.revision_count = Some(2);
-        root.active_revision = Some(2);
-        append_message(&db, &session.id, &root, Some(&turn)).unwrap();
-        let mut tool = user_msg("t1", "ran a command", "2025-05-01T00:00:01Z");
-        tool.role = "assistant".into();
-        append_message(&db, &session.id, &tool, Some(&turn)).unwrap();
-
-        // The turn's final assistant message lands while the archive is already
-        // in flight — the case that used to lose it to a stale rewrite.
-        let mut answer = user_msg("a9", "the finished answer", "2025-05-01T00:00:02Z");
-        answer.role = "assistant".into();
-        append_message(&db, &session.id, &answer, Some(&turn)).unwrap();
-
-        let saved = save_active_branch_revision(&db, &session.id)
-            .unwrap()
-            .expect("a revision-bearing root is archived");
-        assert!(saved.archived);
-        assert_eq!(saved.root_user_id, "u1");
-        assert_eq!(saved.active_revision, 2);
-
-        // Nothing was dropped, and the pager stamp landed on the root.
-        let detail = get_session(&db, &session.id).unwrap().unwrap();
-        assert_eq!(
-            detail
-                .messages
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["u2", "t1", "a9"],
-        );
-        assert_eq!(detail.messages[0].revision_count, Some(2));
-        assert_eq!(detail.messages[0].active_revision, Some(2));
-        assert_eq!(detail.messages[0].revision_root_id.as_deref(), Some("u1"));
-
-        // The branch carries the final answer, so switching back to it later
-        // restores a complete turn. It is still live, so what the file holds is
-        // a reference to the transcript suffix rather than a second copy of it.
-        let payload = transcripts::read_revision(db.data_dir(), &session.id, "u1", 2)
-            .unwrap()
-            .expect("branch payload");
-        assert!(matches!(payload, transcripts::RevisionPayload::Live(_)));
-        let branch = &detail.messages[live_branch_start(&detail.messages, "u1").unwrap()..];
-        assert_eq!(branch.last().unwrap().id, "a9");
-
-        // A one-line stamp must not reseat the index: seq order and the owning
-        // turn stay intact.
-        let rows: Vec<(String, i64, Option<String>)> = {
-            let conn = db.conn();
-            let mut stmt = conn
-                .prepare("SELECT id, seq, turn_id FROM messages WHERE session_id = ?1 ORDER BY seq")
-                .unwrap();
-            let mapped = stmt
-                .query_map(params![session.id], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
-                .unwrap();
-            mapped.map(|row| row.unwrap()).collect()
-        };
-        assert_eq!(
-            rows,
-            vec![
-                ("u2".to_string(), 0, Some(turn.clone())),
-                ("t1".to_string(), 1, Some(turn.clone())),
-                ("a9".to_string(), 2, Some(turn.clone())),
-            ],
-        );
-    }
-
-    #[test]
-    fn save_active_branch_revision_is_none_without_regenerate_history() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        append_message(
-            &db,
-            &session.id,
-            &user_msg("u1", "hello", "2025-05-01T00:00:00Z"),
-            None,
-        )
-        .unwrap();
-        assert!(save_active_branch_revision(&db, &session.id)
-            .unwrap()
-            .is_none());
-        assert!(list_message_revisions(&db, &session.id, "u1")
-            .unwrap()
-            .is_empty());
-    }
-
-    #[test]
-    fn save_active_branch_revision_restamps_an_already_archived_branch() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let mut root = user_msg("u1", "hello", "2025-05-01T00:00:00Z");
-        root.revision_count = Some(1);
-        root.active_revision = Some(1);
-        append_message(&db, &session.id, &root, None).unwrap();
-        save_message_revision(&db, &session.id, "u1", &[root.clone()], true).unwrap();
-
-        let saved = save_active_branch_revision(&db, &session.id)
-            .unwrap()
-            .unwrap();
-        assert!(!saved.archived, "revision 1 is already on disk");
-        assert_eq!(saved.revision_count, 1);
-        assert_eq!(
-            list_message_revisions(&db, &session.id, "u1")
-                .unwrap()
-                .len(),
-            1,
-        );
-    }
-
-    #[test]
-    fn save_active_branch_revision_refreshes_an_already_archived_branch() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let mut root = user_msg("u1", "hello", "2025-05-01T00:00:00Z");
-        root.revision_count = Some(1);
-        root.active_revision = Some(1);
-        append_message(&db, &session.id, &root, None).unwrap();
-        save_message_revision(&db, &session.id, "u1", &[root.clone()], true).unwrap();
-
-        // A later prompt on the same branch: the archived copy is now short.
-        append_message(
-            &db,
-            &session.id,
-            &user_msg("u2", "and then", "2025-05-01T00:01:00Z"),
-            None,
-        )
-        .unwrap();
-        let mut answer = user_msg("a2", "done", "2025-05-01T00:01:01Z");
-        answer.role = "assistant".into();
-        append_message(&db, &session.id, &answer, None).unwrap();
-
-        let saved = save_active_branch_revision(&db, &session.id)
-            .unwrap()
-            .unwrap();
-        assert!(!saved.archived, "no new index is minted");
-        assert_eq!(saved.revision_count, 1);
-        // The branch is still live, so the refresh records a reference and the
-        // messages stay in the transcript instead of being copied into the
-        // revisions file again on every turn.
-        let payload = transcripts::read_revision(db.data_dir(), &session.id, "u1", 1)
-            .unwrap()
-            .unwrap();
-        assert!(matches!(payload, transcripts::RevisionPayload::Live(_)));
-        let live = get_session(&db, &session.id).unwrap().unwrap().messages;
-        let branch = &live[live_branch_start(&live, "u1").unwrap()..];
-        assert_eq!(
-            branch.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            vec!["u1", "u2", "a2"],
-        );
-        let listed = list_message_revisions(&db, &session.id, "u1").unwrap();
-        assert_eq!(listed[0].message_count, 3);
-        assert!(listed[0].is_active);
-    }
-
-    /// The reason a live branch is referenced and not copied: a branch that is
-    /// still in the transcript must cost the revisions file nothing, however
-    /// many turns run over it. Copying it per turn is what made a real session
-    /// reach 107 MB for 1152 messages — every turn rewrote a tail that had grown
-    /// since the turn before, which is O(N²) bytes for content the transcript
-    /// already held.
-    #[test]
-    fn a_live_branch_is_referenced_and_never_copied() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
-        let mut root = user_msg("u1", "start", "2025-05-01T00:00:00Z");
-        root.revision_count = Some(1);
-        root.active_revision = Some(1);
-        append_message(&db, &session.id, &root, Some(&turn)).unwrap();
-        // Regenerate writes a family's revision rows before it stamps the root.
-        save_message_revision(&db, &session.id, "u1", &[root.clone()], true).unwrap();
-
-        // Ten finished turns, each appending a sizeable answer, each archived
-        // exactly the way a real turn ends.
-        for index in 0..10 {
-            let mut answer = user_msg(
-                &format!("a{index}"),
-                &"x".repeat(20_000),
-                "2025-05-01T00:01:00Z",
-            );
-            answer.role = "assistant".into();
-            append_message(&db, &session.id, &answer, Some(&turn)).unwrap();
-            assert!(
-                save_active_branch_revision(&db, &session.id)
-                    .unwrap()
-                    .is_some(),
-                "the stamped root archives on every turn"
-            );
-        }
-
-        let path = transcripts::revisions_path(db.data_dir(), &session.id).unwrap();
-        let written = std::fs::metadata(&path).unwrap().len();
-        assert!(
-            written < 8 * 1024,
-            "ten turns over a 200 KB branch wrote {written} bytes; \
-             a live branch must be referenced, not copied"
-        );
-
-        // The branch is still one revision, still counted, and still resolves
-        // to every message the transcript holds.
-        let listed = list_message_revisions(&db, &session.id, "u1").unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].message_count, 11);
-        assert!(matches!(
-            transcripts::read_revision(db.data_dir(), &session.id, "u1", 1)
-                .unwrap()
-                .unwrap(),
-            transcripts::RevisionPayload::Live(_)
-        ));
-        let live = get_session(&db, &session.id).unwrap().unwrap().messages;
-        let branch = &live[live_branch_start(&live, "u1").unwrap()..];
-        assert_eq!(branch.len(), 11);
-        assert_eq!(branch.last().unwrap().id, "a9");
-        // The reference carries no turn map: a live branch's rows are the
-        // session's own index rows, so a restore reads their turns from there.
-        // That is what keeps the reference constant-sized instead of one entry
-        // per branch message on every turn.
-        let payload = transcripts::read_revision(db.data_dir(), &session.id, "u1", 1)
-            .unwrap()
-            .unwrap();
-        assert!(payload.turns().is_empty());
-        let line_bytes = {
-            let raw = std::fs::read_to_string(
-                transcripts::revisions_path(db.data_dir(), &session.id).unwrap(),
-            )
-            .unwrap();
-            raw.lines().last().unwrap().len()
-        };
-        assert!(
-            line_bytes < 160,
-            "the newest reference is {line_bytes} bytes; it must not grow with the branch"
-        );
-
-        // And the restore still re-attaches every message to its turn.
-        let restored = activate_message_revision(&db, &session.id, "u1", 1, &[]).unwrap();
-        assert_eq!(restored.len(), 11);
-        let with_turn: i64 = db
-            .conn()
-            .query_row(
-                "SELECT COUNT(*) FROM messages
-                 WHERE session_id = ?1 AND turn_id = ?2",
-                params![session.id, turn],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(with_turn, 11, "all eleven rows keep their owning turn");
-    }
-
-    /// Deleting the turn that owns a regenerate family takes its branch out of
-    /// the transcript, so the reference written while that branch was live has
-    /// to become a stored payload in the same breath. Otherwise the file names
-    /// a suffix that no longer exists and paging back to the variant fails.
-    #[test]
-    fn dropping_a_branch_root_stores_its_live_reference_first() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
-        let mut root = user_msg("u1", "start", "2025-05-01T00:00:00Z");
-        root.revision_count = Some(1);
-        root.active_revision = Some(1);
-        append_message(&db, &session.id, &root, Some(&turn)).unwrap();
-        // Regenerate writes a family's revision rows before it stamps the root.
-        save_message_revision(&db, &session.id, "u1", &[root.clone()], true).unwrap();
-        let mut answer = user_msg("a1", "the answer", "2025-05-01T00:01:00Z");
-        answer.role = "assistant".into();
-        append_message(&db, &session.id, &answer, Some(&turn)).unwrap();
-        save_active_branch_revision(&db, &session.id)
-            .unwrap()
-            .unwrap();
-        assert!(matches!(
-            transcripts::read_revision(db.data_dir(), &session.id, "u1", 1)
-                .unwrap()
-                .unwrap(),
-            transcripts::RevisionPayload::Live(_)
-        ));
-
-        // The user deletes the turn. No revision call of its own runs for it.
-        let mut other = user_msg("u2", "another question", "2025-05-01T00:02:00Z");
-        other.role = "assistant".into();
-        replace_messages(&db, &session.id, &[other]).unwrap();
-
-        let stored = match transcripts::read_revision(db.data_dir(), &session.id, "u1", 1)
-            .unwrap()
-            .expect("the dropped branch was stored before the rewrite")
-        {
-            transcripts::RevisionPayload::Stored(record) => record,
-            transcripts::RevisionPayload::Live(_) => {
-                panic!("a branch that left the transcript must be stored")
-            }
-        };
-        assert_eq!(
-            stored
-                .messages
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["u1", "a1"]
-        );
-    }
-
-    /// Two user turns each own a regenerate family and both are referenced, then
-    /// an edit cuts the earlier one away. The later family's root leaves the
-    /// transcript in that same rewrite, so its reference has to be stored in
-    /// full — it is not the branch the truncate archives itself.
-    #[test]
-    fn truncate_from_stores_a_later_familys_reference_first() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
-        let mut first = user_msg("u1", "one", "2025-05-01T00:00:00Z");
-        first.revision_count = Some(1);
-        first.active_revision = Some(1);
-        append_message(&db, &session.id, &first, Some(&turn)).unwrap();
-        // Regenerate writes a family's revision rows before it stamps the root.
-        save_message_revision(&db, &session.id, "u1", &[first.clone()], true).unwrap();
-        let mut first_answer = user_msg("a1", "first answer", "2025-05-01T00:00:01Z");
-        first_answer.role = "assistant".into();
-        append_message(&db, &session.id, &first_answer, Some(&turn)).unwrap();
-        save_active_branch_revision(&db, &session.id)
-            .unwrap()
-            .unwrap();
-
-        let mut second = user_msg("u2", "two", "2025-05-01T00:01:00Z");
-        second.revision_count = Some(1);
-        second.active_revision = Some(1);
-        append_message(&db, &session.id, &second, Some(&turn)).unwrap();
-        save_message_revision(&db, &session.id, "u2", &[second.clone()], true).unwrap();
-        let mut second_answer = user_msg("a2", "second answer", "2025-05-01T00:01:01Z");
-        second_answer.role = "assistant".into();
-        append_message(&db, &session.id, &second_answer, Some(&turn)).unwrap();
-        save_active_branch_revision(&db, &session.id)
-            .unwrap()
-            .unwrap();
-
-        let second_index =
-            list_message_revisions(&db, &session.id, "u2").unwrap()[0].revision_index;
-        assert!(matches!(
-            transcripts::read_revision(db.data_dir(), &session.id, "u2", second_index)
-                .unwrap()
-                .unwrap(),
-            transcripts::RevisionPayload::Live(_)
-        ));
-
-        // Editing the FIRST turn cuts the whole second turn away from the
-        // transcript, and only the first family is the regenerate root.
-        truncate_from(&db, &session.id, Some("u1"), None).unwrap();
-
-        let stored =
-            match transcripts::read_revision(db.data_dir(), &session.id, "u2", second_index)
-                .unwrap()
-                .expect("the later family was stored before its root left the transcript")
-            {
-                transcripts::RevisionPayload::Stored(record) => record,
-                transcripts::RevisionPayload::Live(_) => {
-                    panic!("a branch that left the transcript must be stored")
-                }
-            };
-        assert_eq!(
-            stored
-                .messages
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["u2", "a2"]
-        );
-    }
-
-    /// The other half of the same hazard: a revision switch restores a prefix
-    /// from before a later family, and that later family leaves the transcript
-    /// without the switch ever naming it.
-    #[test]
-    fn activate_message_revision_stores_a_later_familys_reference_first() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
-        // Family u1 has two variants: the first does not contain u2 at all.
-        let mut first = user_msg("u1", "one", "2025-05-01T00:00:00Z");
-        first.revision_count = Some(2);
-        first.active_revision = Some(2);
-        append_message(&db, &session.id, &first, Some(&turn)).unwrap();
-        let mut first_answer = user_msg("a1", "v1 answer", "2025-05-01T00:00:01Z");
-        first_answer.role = "assistant".into();
-        save_message_revision(
-            &db,
-            &session.id,
-            "u1",
-            &[first.clone(), first_answer.clone()],
-            false,
-        )
-        .unwrap();
-        append_message(&db, &session.id, &first_answer, Some(&turn)).unwrap();
-
-        let mut second = user_msg("u2", "two", "2025-05-01T00:01:00Z");
-        second.revision_count = Some(1);
-        second.active_revision = Some(1);
-        append_message(&db, &session.id, &second, Some(&turn)).unwrap();
-        let mut second_answer = user_msg("a2", "second answer", "2025-05-01T00:01:01Z");
-        second_answer.role = "assistant".into();
-        append_message(&db, &session.id, &second_answer, Some(&turn)).unwrap();
-        save_active_branch_revision(&db, &session.id)
-            .unwrap()
-            .unwrap();
-
-        let second_index =
-            list_message_revisions(&db, &session.id, "u2").unwrap()[0].revision_index;
-        assert!(matches!(
-            transcripts::read_revision(db.data_dir(), &session.id, "u2", second_index)
-                .unwrap()
-                .unwrap(),
-            transcripts::RevisionPayload::Live(_)
-        ));
-
-        // Variant 1 of u1 predates u2, so restoring it drops u2 entirely.
-        let restored = activate_message_revision(&db, &session.id, "u1", 1, &[]).unwrap();
-        assert_eq!(
-            restored.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            vec!["u1", "a1"]
-        );
-
-        let stored =
-            match transcripts::read_revision(db.data_dir(), &session.id, "u2", second_index)
-                .unwrap()
-                .expect("the later family was stored before the switch dropped it")
-            {
-                transcripts::RevisionPayload::Stored(record) => record,
-                transcripts::RevisionPayload::Live(_) => {
-                    panic!("a branch that left the transcript must be stored")
-                }
-            };
-        assert_eq!(
-            stored
-                .messages
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["u2", "a2"]
-        );
-    }
-
-    /// The incident shape: a branch archived on agent_end kept growing (later
-    /// prompts, an error-ended turn that never re-archived it). Paging away and
-    /// back must restore all of it, not the copy taken at the first archive.
-    #[test]
-    fn activate_message_revision_archives_the_grown_live_branch_first() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
-        let prefix_msg = user_msg("u0", "earlier", "2025-04-29T00:00:00Z");
-        append_message(&db, &session.id, &prefix_msg, Some(&turn)).unwrap();
-        // Regenerate archived the original tail as revision 1 ...
-        let mut discarded = user_msg("u1", "do it", "2025-04-30T00:00:00Z");
-        discarded.revision_root_id = Some("u1".into());
-        let mut discarded_answer = user_msg("a1", "old answer", "2025-04-30T00:00:01Z");
-        discarded_answer.role = "assistant".into();
-        save_message_revision(
-            &db,
-            &session.id,
-            "u1",
-            &[discarded, discarded_answer],
-            false,
-        )
-        .unwrap();
-        // ... and the rewritten prompt finished and was archived as revision 2.
-        let mut root = user_msg("u2", "redo it", "2025-05-01T00:00:00Z");
-        root.revision_root_id = Some("u1".into());
-        root.revision_count = Some(2);
-        root.active_revision = Some(2);
-        append_message(&db, &session.id, &root, Some(&turn)).unwrap();
-        let mut answer = user_msg("a2", "new answer", "2025-05-01T00:00:01Z");
-        answer.role = "assistant".into();
-        append_message(&db, &session.id, &answer, Some(&turn)).unwrap();
-        save_message_revision(&db, &session.id, "u1", &[root, answer], true).unwrap();
-        // The conversation went on; this turn ended in an error, so nothing
-        // re-archived the branch.
-        append_message(
-            &db,
-            &session.id,
-            &user_msg("u3", "continue", "2025-05-01T00:05:00Z"),
-            Some(&turn),
-        )
-        .unwrap();
-        let mut failed = user_msg("a3", "", "2025-05-01T00:05:01Z");
-        failed.role = "assistant".into();
-        failed.status = Some("error".into());
-        append_message(&db, &session.id, &failed, Some(&turn)).unwrap();
-
-        // Page back to the original, with a deliberately wrong renderer prefix:
-        // the durable transcript decides what stays in front of the branch.
-        let back = activate_message_revision(&db, &session.id, "u1", 1, &[]).unwrap();
-        assert_eq!(
-            back.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            vec!["u0", "u1", "a1"],
-        );
-        let listed = list_message_revisions(&db, &session.id, "u1").unwrap();
-        assert_eq!(listed.len(), 2, "no extra variant was minted");
-        assert_eq!(
-            listed[1].message_count, 4,
-            "revision 2 now holds the grown branch"
-        );
-
-        // Page forward again: the whole grown branch is back, including the
-        // failed turn, and the prefix kept its owning turn.
-        let forward = activate_message_revision(&db, &session.id, "u1", 2, &[]).unwrap();
-        assert_eq!(
-            forward.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            vec!["u0", "u2", "a2", "u3", "a3"],
-        );
-        assert_eq!(forward[1].active_revision, Some(2));
-        assert_eq!(forward[1].revision_count, Some(2));
-        let detail = get_session(&db, &session.id).unwrap().unwrap();
-        assert_eq!(detail.messages.len(), 5);
-        let prefix_turn: Option<String> = db
-            .conn()
-            .query_row(
-                "SELECT turn_id FROM messages WHERE session_id = ?1 AND id = 'u0'",
-                params![session.id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(prefix_turn.as_deref(), Some(turn.as_str()));
-        let restored_with_turn: i64 = db
-            .conn()
-            .query_row(
-                "SELECT COUNT(*) FROM messages
-                 WHERE session_id = ?1 AND turn_id = ?2 AND id IN ('u2', 'a2', 'u3', 'a3')",
-                params![session.id, turn],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            restored_with_turn, 4,
-            "rows that left the index with the branch get their turn back"
-        );
-    }
-
-    /// A regenerate stamped the new prompt as variant 2, then its turn failed
-    /// before agent_end archived it. Paging away must store that tail as its
-    /// own variant instead of writing it over variant 1.
-    #[test]
-    fn activate_message_revision_keeps_a_stamped_unarchived_branch_as_its_own_variant() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let mut discarded = user_msg("u1", "do it", "2025-04-30T00:00:00Z");
-        discarded.revision_root_id = Some("u1".into());
-        let mut discarded_answer = user_msg("a1", "old answer", "2025-04-30T00:00:01Z");
-        discarded_answer.role = "assistant".into();
-        save_message_revision(
-            &db,
-            &session.id,
-            "u1",
-            &[discarded, discarded_answer],
-            false,
-        )
-        .unwrap();
-        let mut root = user_msg("u2", "redo it", "2025-05-01T00:00:00Z");
-        root.revision_root_id = Some("u1".into());
-        root.revision_count = Some(2);
-        root.active_revision = Some(2);
-        append_message(&db, &session.id, &root, None).unwrap();
-        let mut failed = user_msg("a2", "", "2025-05-01T00:00:01Z");
-        failed.role = "assistant".into();
-        failed.status = Some("error".into());
-        append_message(&db, &session.id, &failed, None).unwrap();
-
-        let back = activate_message_revision(&db, &session.id, "u1", 1, &[]).unwrap();
-        assert_eq!(
-            back.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            vec!["u1", "a1"],
-        );
-        let listed = list_message_revisions(&db, &session.id, "u1").unwrap();
-        assert_eq!(listed.len(), 2);
-        let original = transcripts::read_revision(db.data_dir(), &session.id, "u1", 1)
-            .unwrap()
-            .unwrap();
-        let stored = match original {
-            transcripts::RevisionPayload::Stored(record) => record,
-            transcripts::RevisionPayload::Live(_) => {
-                panic!("variant 1 was archived before the switch and stays stored")
-            }
-        };
-        assert_eq!(
-            stored.messages.last().unwrap().id,
-            "a1",
-            "variant 1 is intact"
-        );
-        let forward = activate_message_revision(&db, &session.id, "u1", 2, &[]).unwrap();
-        assert_eq!(
-            forward.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            vec!["u2", "a2"],
-        );
-    }
-
-    #[test]
-    fn refresh_message_revision_rejects_an_unknown_index() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let root = user_msg("u1", "hello", "2025-05-01T00:00:00Z");
-        assert!(refresh_message_revision(&db, &session.id, "u1", 1, &[root]).is_err());
-    }
-
-    #[test]
     fn replace_messages_preserves_owning_turn_ids() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
@@ -8549,7 +7620,7 @@ mod tests {
     }
 
     #[test]
-    fn truncate_from_drops_the_tail_and_archives_the_discarded_branch() {
+    fn truncate_from_drops_the_tail_and_aborts_the_running_turn() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
         let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
@@ -8560,10 +7631,7 @@ mod tests {
             Some(&turn),
         )
         .unwrap();
-        let mut root = user_msg("u1", "do it", "2025-05-01T00:00:01Z");
-        root.revision_root_id = Some("u1".into());
-        root.revision_count = Some(1);
-        root.active_revision = Some(1);
+        let root = user_msg("u1", "do it", "2025-05-01T00:00:01Z");
         append_message(&db, &session.id, &root, Some(&turn)).unwrap();
         let mut answer = user_msg("a1", "old answer", "2025-05-01T00:00:02Z");
         answer.role = "assistant".into();
@@ -8573,10 +7641,6 @@ mod tests {
         assert_eq!(result.kept_count, 1);
         assert_eq!(result.discarded_count, 2);
         assert_eq!(result.aborted_turn_id.as_deref(), Some(turn.as_str()));
-        let revision = result.revision.unwrap();
-        assert_eq!(revision.root_user_id, "u1");
-        assert_eq!(revision.revision_count, 2);
-        assert_eq!(revision.active_revision, 2);
 
         let detail = get_session(&db, &session.id).unwrap().unwrap();
         assert_eq!(
@@ -8596,10 +7660,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(status, "aborted");
-        let listed = list_message_revisions(&db, &session.id, "u1").unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].message_count, 2);
-        assert!(!listed[0].is_active);
         let owning: Option<String> = db
             .conn()
             .query_row(
@@ -8631,51 +7691,6 @@ mod tests {
                 .messages
                 .len(),
             1
-        );
-    }
-
-    #[test]
-    fn truncate_from_refreshes_the_stamped_revision() {
-        let db = test_db();
-        let session = create_session(&db, None, None, None, None, None).unwrap();
-        let mut original = user_msg("u1", "do it", "2025-05-01T00:00:00Z");
-        original.revision_root_id = Some("u1".into());
-        original.active_revision = Some(1);
-        let mut original_answer = user_msg("a0", "stale", "2025-05-01T00:00:01Z");
-        original_answer.role = "assistant".into();
-        save_message_revision(
-            &db,
-            &session.id,
-            "u1",
-            &[original.clone(), original_answer],
-            true,
-        )
-        .unwrap();
-        append_message(&db, &session.id, &original, None).unwrap();
-        let mut grown = user_msg("a1", "grown answer", "2025-05-01T00:00:02Z");
-        grown.role = "assistant".into();
-        append_message(&db, &session.id, &grown, None).unwrap();
-
-        truncate_from(&db, &session.id, Some("u1"), None).unwrap();
-        let listed = list_message_revisions(&db, &session.id, "u1").unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].message_count, 2);
-        let payload = transcripts::read_revision(db.data_dir(), &session.id, "u1", 1)
-            .unwrap()
-            .unwrap();
-        let stored = match payload {
-            transcripts::RevisionPayload::Stored(record) => record,
-            transcripts::RevisionPayload::Live(_) => {
-                panic!("a branch that left the transcript must be stored in full")
-            }
-        };
-        assert_eq!(
-            stored
-                .messages
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["u1", "a1"]
         );
     }
 

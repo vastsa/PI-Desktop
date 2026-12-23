@@ -143,7 +143,7 @@ test("a host project group folds through the same disclosure a local group uses"
   });
 });
 
-test("collapsing a host project group folds its rows without dropping them", async () => {
+test("a folded host project group has no mounted rows or keyboard targets", async () => {
   await withGroups(({ render }) => {
     const html = render([session("s1", "Remote work")], true);
     assert.match(html, /aria-expanded="false"/);
@@ -153,9 +153,7 @@ test("collapsing a host project group folds its rows without dropping them", asy
     // closed group is not a focus trap.
     assert.match(html, /aria-hidden="true"/);
     assert.match(html, /inert=""/);
-    // The row is still in the DOM; only the collapsed row hides it, so
-    // expanding restores the list without a refetch.
-    assert.match(html, /Remote work/);
+    assert.doesNotMatch(html, /Remote work|sidebar-session-group-list/);
   });
 });
 
@@ -234,7 +232,7 @@ test("host groups sit under their own section heading beside Projects", () => {
   assert.match(sidebarSource, /insideRemoteSection: true/);
   assert.match(
     sidebarSource,
-    /isRemoteSession\(session\) && !options\?\.insideRemoteSection/,
+    /const remote = isRemoteSession\(session\);[\s\S]*?remote=\{remote && !options\.insideRemoteSection\}/,
   );
 });
 

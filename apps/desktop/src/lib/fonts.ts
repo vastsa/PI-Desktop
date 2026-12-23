@@ -143,18 +143,3 @@ export function fontFamilyPatch(
       return { fontFamily: value };
   }
 }
-
-let cachedSystemFonts: string[] | null = null;
-let pendingSystemFonts: Promise<string[]> | null = null;
-
-/** Installed system font families, fetched once per process via Electron main. */
-export async function loadSystemFonts(): Promise<string[]> {
-  if (cachedSystemFonts) return cachedSystemFonts;
-  pendingSystemFonts ??= import("./api")
-    .then(({ api }) => api.listSystemFonts())
-    .finally(() => {
-      pendingSystemFonts = null;
-    });
-  cachedSystemFonts = await pendingSystemFonts;
-  return cachedSystemFonts;
-}
