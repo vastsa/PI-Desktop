@@ -579,8 +579,9 @@ resolver rejects non-native selections with `CONTEXT_COMPACTION_FAILED`
 before it looks up provider credentials. There is no session or project override.
 
 Native strategies are internal policies, not bundled plugin packages. Both use
-inline automatic checkpoints at 90% of the derived `hardLimit` and accept
-`new_context` requests. Neither speculates in the background. A plugin strategy
+inline automatic checkpoints at their policy-specific threshold (below the host
+`hardLimit`) and accept `new_context` requests. Neither speculates in the
+background. A plugin strategy
 instead projects each logical request, including the first and tool follow-ups,
 using the plan contract in `07-plugins/16-trusted-extensions.md` §5.1. The host
 journals originals, validates the projection and checks the effective budget
@@ -607,9 +608,11 @@ For every pi loop turn:
    accounts for instruction and tool-schema history as projected for the
    selected adapter, including chronological updates when it retains them and
    updates that are still waiting to be journaled at dispatch.
-3. below 90% of `hardLimit`, and with no pending model request, the next turn
-   proceeds unchanged (a budget reminder may be added to that request)
-4. at or above the 90% trigger, or when the model called `new_context`,
+3. below the active strategy's automatic compaction threshold, and with no
+   pending model request, the next turn proceeds unchanged (a budget reminder
+   may be added to that request)
+4. at or above the active strategy's automatic compaction threshold, or when
+   the model called `new_context`,
    compaction runs synchronously before the next provider request. In the
    summary family, generation is mandatory; the runtime preflights the summary
    input against the model window, reduces it once, and then splits a range that
@@ -686,17 +689,32 @@ every system update into the leading system message, it is a request-only user
 message that is neither persisted nor carried into the next run. Neither
 reminder is shown in the transcript.
 
-The hard boundary is the model context window minus request headroom. Automatic
-compaction starts at 90% of `hardLimit`; this deterministic margin is not
-configurable. Headroom is the maximum of a 16,384-token reserve floor, model
-maximum output capped at 25% of the context window, and a 5% safety margin. The
-reserve floor is itself capped at half the window. The cut-point target used by
-the runtime-owned preparation is derived from the model window as 20% of the hard budget clamped to
-8,000–64,000 tokens, then capped at half the hard budget; it decides where the
-boundary falls, not what survives it. The active-user retention limit is
-20,000 tokens, capped at half the hard budget so retention alone cannot fill a
-small window and leave the summary no room. Codex style shares this aggregate
-user budget. None of these values are configurable.
+Context budgets are separated into five responsibilities (issue #3114), evaluated
+on the model's effective context window (clamped by `catalogContextWindow` when
+known) and effective input limit `W` (further bounded by any independent
+`limit.input < limit.context` or `inputLimit`):
+
+1. **Automatic compaction threshold (`autoCompactAt`)** — owned by the active
+   built-in policy and independent of `model.maxTokens`:
+   - `pi-desktop` (default): `W - min(max(16,000, floor(W * 0.15)), floor(W * 0.25))`
+     (85% on 128K–1M windows; 75% on 32K–64K small windows).
+   - `codex`: `floor(W * 0.90)` (90% of `W`).
+   Always clamped to `<= hardLimit`. None of these thresholds are user-configurable.
+2. **Host hard request boundary (`hardLimit`)** — `W - requestHeadroom`, where
+   `requestHeadroom = min(W - 1, min(max(4,096, ceil(W * 0.05)), floor(W * 0.08)))`.
+   Decoupled from `model.maxTokens` so high output capabilities never reject safe
+   requests ahead of `autoCompactAt`.
+3. **Dynamic output budget (`clampOutputToContext`)** — caps actual wire output
+   tokens against `model.maxTokens` (defaulting to 8,192 when absent/invalid)
+   and remaining window space (`contextWindow - inputTokens - min(max(4,096, 1%), 5%)`).
+4. **Summary budget** — derives its output allowance independently from
+   `min(floor(contextWindow * 0.20), model.maxTokens)` before applying the #3099
+   convergence caps, and bounds summary prompt input by both total window and
+   any independent `inputLimit`.
+5. **Retained context budget** — the cut-point target used by runtime-owned
+   preparation is 20% of `hardLimit` clamped to 8,000–64,000 tokens (capped at
+   half `hardLimit`); the active-user / Codex user retention limit is 20,000
+   tokens capped at half `hardLimit`. None of these values are configurable.
 
 **Estimate calibration (D606).** Every threshold above is compared against one
 number, corrected against observed request usage. The runtime estimator anchors
@@ -1479,17 +1497,21 @@ track the effective alternative, including after settlement and reload. If all
 alternatives fail, the result remains `failed` with the final provider error.
 See [ADR subagent-model-fallback](../../adr/subagent-model-fallback.md).
 
-**Context budget and compaction (ADR 0299, D623).** A delegate has the same
-window protection the session has, derived the same way. The budget comes
-from the model the run actually resolved — a `Task.model` override, a
-definition pin, or the inherited session model — through the shared
-derivation of §5.1, so `hardLimit` is that window minus the same request
-headroom and a per-definition `maxTokens` cap participates as the output
-budget. At a delegate turn boundary the run re-estimates its own context and
-starts compaction at `floor(hardLimit * 0.9)`, before the next provider
-request. A compaction result must still fit below `hardLimit`; that remains
-the non-negotiable provider-request guard. The retention mode follows the
-same lifecycle rule as the session, and there is no pre-computation.
+**Context budget and compaction (ADR 0299, D623, issue #3114).** A delegate has
+the same window protection and strategy threshold rules the session has,
+evaluated against the model the run actually resolved — a `Task.model` override,
+a definition pin, or the inherited session model — through the shared
+derivation of §5.1. The delegate inherits the session's built-in strategy rule
+(`codex` vs `pi-desktop`; third-party plugin selections inherit `pi-desktop` for
+in-memory delegate compaction) on its own model window and never reuses the
+parent's absolute token threshold. Per-definition `maxTokens` caps constrain
+the delegate's wire output via `clampOutputToContext` without pulling the
+automatic compaction trigger earlier. At a delegate turn boundary the run
+re-estimates its own context and starts compaction at its strategy's
+`autoCompactAt` before the next provider request. A compaction result must still
+fit below `hardLimit`; that remains the non-negotiable provider-request guard.
+The retention mode follows the same lifecycle rule as the session, and there is
+no pre-computation.
 
 When a summary cannot be generated or installed below the hard limit, the run
 degrades: it keeps the original task brief plus the most recent message(s),

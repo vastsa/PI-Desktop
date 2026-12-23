@@ -43,7 +43,7 @@ const provider: RuntimeProviderConfig = {
   supportedThinkingLevels: ["off"],
 };
 
-/** A 4 096-token window whose safe budget lands at 2 048 tokens. */
+/** A 4 096-token window: hardLimit 3 769, PI-Desktop autoCompactAt 3 072, Codex 3 686. */
 function smallModel(): Model<Api> {
   return {
     ...buildProviderModel(provider),
@@ -174,16 +174,16 @@ function turnContext(
   };
 }
 
-/** Messages that overflow the small model: brief plus ~750-token results. */
+/** Messages that overflow the small model (hardLimit 3 769): brief plus ~1 450-token results. */
 function overflowingMessages(brief: string): AgentMessage[] {
   return [
     userMessage(brief),
     assistantToolCall("call-1"),
-    toolResult("a".repeat(3_000), "call-1"),
+    toolResult("a".repeat(5_200), "call-1"),
     assistantToolCall("call-2"),
-    toolResult("b".repeat(3_000), "call-2"),
+    toolResult("b".repeat(5_200), "call-2"),
     assistantToolCall("call-3"),
-    toolResult("c".repeat(3_000), "call-3"),
+    toolResult("c".repeat(5_200), "call-3"),
   ];
 }
 
@@ -234,7 +234,7 @@ describe("prepareDelegateTurnContext", () => {
     const messages: AgentMessage[] = [
       userMessage(taskBrief),
       assistantToolCall("soft-trigger"),
-      toolResult("x".repeat(7_000), "soft-trigger"),
+      toolResult("x".repeat(12_000), "soft-trigger"),
     ];
     const budget = contextBudgetFor(smallModel(), messages);
     const { factory, prompts } = summaryModels(() => summarySuccess("SUMMARY TEXT"));
@@ -256,12 +256,70 @@ describe("prepareDelegateTurnContext", () => {
     expect(prompts).toHaveLength(1);
   });
 
+  it("applies PI-Desktop vs Codex automatic thresholds on the subagent's own model window", async () => {
+    const subagentModel: Model<Api> = { ...smallModel(), contextWindow: 128_000, maxTokens: 65_536 };
+    const taskBrief = "Inspect the target module.";
+    // 110 000 usage tokens: >= 108 800 (PI-Desktop 85%), < 115 200 (Codex 90%).
+    const messages: AgentMessage[] = [
+      userMessage(taskBrief),
+      { ...assistantToolCall("usage-anchor"), usage: {
+        ...ZERO_USAGE, input: 109_900, output: 100, totalTokens: 110_000,
+      } },
+      toolResult("ok", "usage-anchor"),
+    ];
+    const piModels = summaryModels(() => summarySuccess("PI SUMMARY"));
+    const piOutcome = await prepareDelegateTurnContext({
+      messages,
+      model: subagentModel,
+      contextStrategy: "pi-desktop",
+      taskBrief,
+      retentionMode: "active_turn",
+      summaryModels: piModels.factory,
+      signal: new AbortController().signal,
+    });
+    expect(piOutcome.kind).toBe("compacted");
+    expect(piModels.prompts).toHaveLength(1);
+
+    const codexModels = summaryModels(() => summarySuccess("CODEX SUMMARY"));
+    const codexOutcome = await prepareDelegateTurnContext({
+      messages,
+      model: subagentModel,
+      contextStrategy: "codex",
+      taskBrief,
+      retentionMode: "active_turn",
+      summaryModels: codexModels.factory,
+      signal: new AbortController().signal,
+    });
+    expect(codexOutcome.kind).toBe("unchanged");
+    expect(codexModels.prompts).toHaveLength(0);
+
+    // At 115 200 tokens, Codex triggers compaction on the subagent's 128K window.
+    const atCodexMessages: AgentMessage[] = [
+      userMessage(taskBrief),
+      { ...assistantToolCall("usage-anchor"), usage: {
+        ...ZERO_USAGE, input: 115_100, output: 100, totalTokens: 115_200,
+      } },
+      toolResult("ok", "usage-anchor"),
+    ];
+    const codexTriggerOutcome = await prepareDelegateTurnContext({
+      messages: atCodexMessages,
+      model: subagentModel,
+      contextStrategy: "codex",
+      taskBrief,
+      retentionMode: "active_turn",
+      summaryModels: codexModels.factory,
+      signal: new AbortController().signal,
+    });
+    expect(codexTriggerOutcome.kind).toBe("compacted");
+    expect(codexModels.prompts).toHaveLength(1);
+  });
+
   it("bounds delegate summaries and asks once more for one cut off at the output limit (#3099)", async () => {
     const taskBrief = "Read the permission flow.";
     const messages: AgentMessage[] = [
       userMessage(taskBrief),
       assistantToolCall("soft-trigger"),
-      toolResult("x".repeat(7_000), "soft-trigger"),
+      toolResult("x".repeat(12_000), "soft-trigger"),
     ];
     const requests: Array<{ maxTokens?: number; prompt: string }> = [];
     const replies = [
@@ -296,11 +354,11 @@ describe("prepareDelegateTurnContext", () => {
   it("keeps a full tool result that fits the bounded summary request on a large window", async () => {
     const model = { ...smallModel(), contextWindow: 265_000, maxTokens: 64_000 };
     const taskBrief = "Verify the final result.";
-    // ~225k input tokens: above the legacy 210k limit but below the bounded 250k limit.
+    // ~230k input tokens: above PI-Desktop 225 250 trigger and below bounded 250k summary limit.
     const text = "x".repeat(1_000) + "END_OF_FULL_RESULT";
     const { factory, prompts } = summaryModels(() => summarySuccess("Verified."));
     const outcome = await prepareDelegateTurnContext({
-      messages: [userMessage(taskBrief), assistantToolCall("big", "x".repeat(787_500)), toolResult(text, "big")],
+      messages: [userMessage(taskBrief), assistantToolCall("big", "x".repeat(805_000)), toolResult(text, "big")],
       model, taskBrief, retentionMode: "active_turn", summaryModels: factory,
       signal: new AbortController().signal,
     });
@@ -325,7 +383,7 @@ describe("prepareDelegateTurnContext", () => {
       } as AgentMessage,
       userMessage("continue the work"),
       assistantToolCall("big"),
-      toolResult("x".repeat(7_000), "big"),
+      toolResult("x".repeat(12_000), "big"),
     ];
     const { factory, prompts } = summaryModels(() => summarySuccess("UPDATED SUMMARY"));
 
@@ -352,7 +410,7 @@ describe("prepareDelegateTurnContext", () => {
     const messages: AgentMessage[] = [
       userMessage(taskBrief),
       { ...assistantToolCall("cached"), usage: {
-        ...ZERO_USAGE, input: 200, output: 10, cacheRead: 1_700, totalTokens: 210,
+        ...ZERO_USAGE, input: 400, output: 10, cacheRead: 2_800, totalTokens: 410,
       } },
       toolResult("Read completed.", "cached"),
     ];
@@ -372,9 +430,9 @@ describe("prepareDelegateTurnContext", () => {
     const messages: AgentMessage[] = [
       userMessage(taskBrief),
       assistantToolCall("call-1"),
-      toolResult("a".repeat(2_300), "call-1"),
+      toolResult("a".repeat(4_000), "call-1"),
       assistantToolCall("call-2"),
-      toolResult("b".repeat(2_300), "call-2"),
+      toolResult("b".repeat(4_000), "call-2"),
     ];
     const baseBudget = contextBudgetFor(smallModel(), messages);
     expect(baseBudget.tokens).toBeLessThan(
@@ -387,8 +445,8 @@ describe("prepareDelegateTurnContext", () => {
       additionalMessages: [userMessage("Continue scanning.")],
       model: smallModel(),
       taskBrief,
-      systemPrompt: "s".repeat(2_600),
-      tools: [{ name: "Read", description: "t".repeat(800) }],
+      systemPrompt: "s".repeat(4_200),
+      tools: [{ name: "Read", description: "t".repeat(1_200) }],
       retentionMode: "active_turn",
       summaryModels: factory,
       signal: new AbortController().signal,
@@ -462,7 +520,7 @@ describe("prepareDelegateTurnContext", () => {
   });
 
   it("keeps an ASCII brief at the character ceiling when the retention cap cuts it", async () => {
-    const brief = "a".repeat(60_000);
+    const brief = "a".repeat(90_000);
     const model = retentionModel();
     const { factory } = summaryModels(() => summarySuccess("SUMMARY TEXT"));
     const outcome = await prepareDelegateTurnContext({
@@ -508,11 +566,11 @@ describe("prepareDelegateTurnContext", () => {
     const messages: AgentMessage[] = [
       createCompactionSummaryMessage("SUMMARY ONE", 3_000, 1),
       assistantToolCall("call-9"),
-      toolResult("d".repeat(3_000), "call-9"),
+      toolResult("d".repeat(5_200), "call-9"),
       assistantToolCall("call-10"),
-      toolResult("e".repeat(3_000), "call-10"),
+      toolResult("e".repeat(5_200), "call-10"),
       assistantToolCall("call-11"),
-      toolResult("f".repeat(3_000), "call-11"),
+      toolResult("f".repeat(5_200), "call-11"),
     ];
     const outcome = await prepareDelegateTurnContext({
       messages,
@@ -549,7 +607,7 @@ describe("prepareDelegateTurnContext", () => {
 
   it("degrades when the compacted context still exceeds the hard limit", async () => {
     // A summary that is itself larger than the safe budget.
-    const { factory } = summaryModels(() => summarySuccess("s".repeat(12_000)));
+    const { factory } = summaryModels(() => summarySuccess("s".repeat(16_000)));
     const outcome = await prepareDelegateTurnContext({
       messages: overflowingMessages("Read the three files."),
       model: smallModel(),
@@ -564,7 +622,7 @@ describe("prepareDelegateTurnContext", () => {
 
   it("reports the terminal overflow when even the task brief does not fit", async () => {
     const { factory } = summaryModels(() => summaryFailure("invalid api key"));
-    const brief = "x".repeat(12_000);
+    const brief = "x".repeat(16_000);
     const outcome = await prepareDelegateTurnContext({
       messages: overflowingMessages(brief),
       model: smallModel(),
@@ -576,7 +634,7 @@ describe("prepareDelegateTurnContext", () => {
 
     expect(outcome.kind).toBe("overflow");
     if (outcome.kind !== "overflow") return;
-    expect(outcome.hardLimit).toBe(2_048);
+    expect(outcome.hardLimit).toBe(3_769);
     expect(outcome.tokens).toBeGreaterThanOrEqual(outcome.hardLimit);
   });
 
@@ -626,14 +684,14 @@ describe("degradedDelegateMessages", () => {
     ];
     const messages: AgentMessage[] = [
       brief,
-      ...exchange("call-1", "a".repeat(3_000)),
-      ...exchange("call-2", "b".repeat(3_000)),
-      ...exchange("call-3", "c".repeat(3_000)),
+      ...exchange("call-1", "a".repeat(6_000)),
+      ...exchange("call-2", "b".repeat(6_000)),
+      ...exchange("call-3", "c".repeat(6_000)),
     ];
 
     const degraded = degradedDelegateMessages(messages, "Survey the module.", smallModel());
 
-    // ~750 tokens per result against a 2 048-token budget: the oldest
+    // ~1 500 tokens per result against a 3 769-token budget: the oldest
     // exchange drops, and the kept suffix starts on an assistant, so every
     // retained result still has its call.
     expect(degraded).toEqual([brief, ...messages.slice(3)]);
@@ -643,8 +701,8 @@ describe("degradedDelegateMessages", () => {
     const brief = userMessage("Survey the module.");
     // The assistant's own bulk is what pushes the budget over, so the cut
     // lands between the call and its result.
-    const call = assistantToolCall("call-1", "p".repeat(5_200));
-    const result = toolResult("r".repeat(3_000), "call-1");
+    const call = assistantToolCall("call-1", "p".repeat(10_000));
+    const result = toolResult("r".repeat(6_000), "call-1");
 
     const degraded = degradedDelegateMessages(
       [brief, call, result],
@@ -713,10 +771,40 @@ describe("degradedDelegateMessages", () => {
   });
 
   it("returns undefined when the brief alone crosses the hard limit", () => {
-    const brief = "x".repeat(12_000);
+    const brief = "x".repeat(16_000);
     expect(
       degradedDelegateMessages([userMessage(brief)], brief, smallModel()),
     ).toBeUndefined();
+  });
+
+  it("does not double-count systemPrompt and tools when messages already include a canonical system row (#3114)", async () => {
+    const model64k: Model<Api> = { ...smallModel(), contextWindow: 64_000, maxTokens: 16_384 };
+    const systemPrompt = "s".repeat(40_000); // ~10,000 tokens
+    const tools = [{ name: "Read", description: "t".repeat(20_000), parameters: { type: "object" } }]; // ~5,000 tokens
+    const messages: AgentMessage[] = [
+      {
+        role: "system",
+        content: "",
+        sections: { runtime: systemPrompt },
+        toolsAdded: tools,
+        timestamp: 0,
+      } as AgentMessage,
+      userMessage("u".repeat(100_000)), // ~25,000 tokens -> total ~40,000 < 48,000 (PI-Desktop 64K)
+    ];
+    const { factory, prompts } = summaryModels(() => summarySuccess("SHOULD NOT RUN"));
+    const outcome = await prepareDelegateTurnContext({
+      messages,
+      model: model64k,
+      contextStrategy: "pi-desktop",
+      systemPrompt,
+      tools,
+      taskBrief: "Analyze files.",
+      retentionMode: "active_turn",
+      summaryModels: factory,
+      signal: new AbortController().signal,
+    });
+    expect(outcome.kind).toBe("unchanged");
+    expect(prompts).toHaveLength(0);
   });
 });
 
@@ -724,10 +812,10 @@ describe("carried-context budget check", () => {
   it("measures a carried context against a candidate model's own window", () => {
     const fits = contextBudgetFor(smallModel(), [userMessage("small")]);
     expect(fits).toEqual(
-      expect.objectContaining({ tokens: 2, hardLimit: 2_048 }),
+      expect.objectContaining({ tokens: 2, hardLimit: 3_769 }),
     );
     const tooBig = contextBudgetFor(smallModel(), [
-      userMessage("y".repeat(12_000)),
+      userMessage("y".repeat(16_000)),
     ]);
     expect(tooBig.tokens).toBeGreaterThanOrEqual(tooBig.hardLimit);
   });

@@ -21,7 +21,7 @@ export type ToolDeclarationPolicy = {
 /** The verified Flash route has chronological system updates, but no tool deltas. */
 export function toolDeclarationPolicy(
   model: Model<Api>, tools: readonly AgentTool[], deferred: ReadonlySet<string>, prompt: string, accountId: string,
-  direct?: ReadonlySet<string>,
+  direct?: ReadonlySet<string>, contextStrategy?: string,
 ): ToolDeclarationPolicy {
   const catalog = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   const key = createHash("sha256").update(JSON.stringify({
@@ -35,7 +35,7 @@ export function toolDeclarationPolicy(
   // DeepSeek Chat Completions permits at most 128 functions. Never truncate.
   const ordered = direct ? catalog.filter(tool => direct.has(tool.name)) : catalog;
   if (ordered.length > 128) return { key, fallback: "tool-count" };
-  const budget = contextBudgetLimitsFor(model);
+  const budget = contextBudgetLimitsFor(model, contextStrategy);
   const tokens = estimateOutputCapInputTokens({ messages: [], systemPrompt: prompt, tools: ordered }, model);
   // Leave the normal retained-tail budget available to the conversation. A
   // fixed catalog must not make every fresh/compacted request overflow again.
