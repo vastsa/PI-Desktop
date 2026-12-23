@@ -5119,9 +5119,10 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
      rewrite prompt; the oversized third summary is rejected, corrected once,
      and every stored summary stays within the cap with `contextTokens` below
      the threshold. Details keep the complete file list.
-  2. *Legacy checkpoint:* a restored 13k-token summary carrying a 500-path
-     appendix and an Expert reminder is passed back as its body only, and the
-     next checkpoint is a fraction of its size.
+  2. *Checkpoint restore:* a 13k-token summary quotes a standalone Expert
+     header followed by an active constraint. Preserve both, remove the
+     500-path appendix, and verify the next checkpoint shrinks. Repeat with a
+     recorded trailing Expert reminder; remove only the host-added suffix.
   3. *Truncated summary:* a reply cut at the output limit is asked for once
      more with a correction note; the truncated text is never stored.
   4. *Rejected twice:* two oversized replies fail the compaction with

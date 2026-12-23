@@ -139,7 +139,7 @@ function outputLimit(body) {
 }
 
 function previousSummaryOf(body) {
-  const prompt = promptOf(body);
+  const prompt = rawPromptOf(body);
   const start = prompt.indexOf("<previous-summary>");
   return start < 0 ? undefined : prompt.slice(start, prompt.indexOf("</previous-summary>"));
 }
@@ -353,25 +353,31 @@ try {
     { id: "legacy-user", role: "user", content: "Earlier task", createdAt, status: "complete" },
     { id: "legacy-assistant", role: "assistant", content: "Earlier answer", createdAt, status: "complete" },
   ];
-  await scenario("legacy-bloated-checkpoint", async ({ state, params, sidecar }) => {
-    state.turn = (index) => index === 1 ? { text: "Working.", usage: HIGH_USAGE } : { text: "Continued." };
-    await sidecar().prompt(params, "Continue the legacy task.");
-    await sidecar().prompt(params, "Next step.");
+  const legacyBody = `${summaryText("legacy progress", 13_000)}\n\n${reminder}\nKEEP_COMPATIBILITY_FLAG_ENABLED_3106`;
+  const withAppendix = `${legacyBody}\n\n${appendix}`;
+  for (const recorded of [false, true]) {
+    const name = recorded ? "recorded-expert-reminder" : "legacy-bloated-checkpoint";
+    await scenario(name, async ({ state, params, sidecar }) => {
+      state.turn = (index) => index === 1 ? { text: "Working.", usage: HIGH_USAGE } : { text: "Continued." };
+      await sidecar().prompt(params, "Continue the legacy task.");
+      await sidecar().prompt(params, "Next step.");
 
-    assert.equal(state.checkpoints.length, 1);
-    const previous = previousSummaryOf(state.summaries[0]);
-    assert.ok(previous.includes("legacy progress"));
-    assert.ok(!previous.includes("<read-files>") && !previous.includes("active revision requirement"));
-    assert.ok(state.checkpoints[0].summary.length < 20_000, "the new checkpoint is a fraction of the legacy one");
-    return { newChars: state.checkpoints[0].summary.length };
-  }, {
-    history: legacyHistory,
-    compaction: {
-      id: "legacy", summary: `${summaryText("legacy progress", 13_000)}\n\n${appendix}\n\n${reminder}`,
-      throughMessageId: "legacy-assistant", firstKeptMessageId: "legacy-user", retainedTail: [],
-      tokensBefore: 180_000, details: { retainedTailMode: "completed_turn", generation: 5 }, createdAt,
-    },
-  });
+      assert.equal(state.checkpoints.length, 1);
+      const previous = previousSummaryOf(state.summaries[0]);
+      assert.equal(previous, `<previous-summary>\n${legacyBody}\n`);
+      assert.ok(state.checkpoints[0].summary.length < 20_000, "the new checkpoint is a fraction of the legacy one");
+      return { newChars: state.checkpoints[0].summary.length };
+    }, {
+      history: legacyHistory,
+      compaction: {
+        id: "legacy", summary: recorded ? `${withAppendix}\n\n${reminder}` : withAppendix,
+        throughMessageId: "legacy-assistant", firstKeptMessageId: "legacy-user", retainedTail: [],
+        tokensBefore: 180_000, createdAt,
+        details: { retainedTailMode: "completed_turn", generation: 5,
+          ...(recorded ? { expertReminderOffset: withAppendix.length } : {}) },
+      },
+    });
+  }
 
   // 3. A summary cut at the output limit is asked for once more; a second failure moves nothing.
   await scenario("truncated-summary-correction", async ({ state, params, sidecar }) => {
