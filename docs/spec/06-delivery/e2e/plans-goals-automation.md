@@ -823,6 +823,13 @@ Make `goals.setNextDue` fail with `INTERNAL` when clearing `nextDueAt`.
 Repeat with `HOST_UNAVAILABLE`. Verify that Desktop reports each failure
 without pausing the goal or scheduling a retry. While the turn is active,
 poll the still-due goal again and verify that no second turn starts.
+Edit the objective and budget after continuation acceptance but before cleanup;
+verify the original checkpoint clears, the edit survives, and a fresh Host
+and scheduler after restart cannot dispatch that checkpoint again. Repeat
+with a pause and with a replacement at the same timestamp on the same run:
+cleanup must never overwrite the newer decision. The offline Host/scheduler
+fixture is `node scripts/e2e-goal-resume-cleanup.mjs` (with the isolated
+`PI_SCRATCH_DIR` and built Host).
 
 ### Goal run controls with a live model (opt-in, paid)
 
@@ -972,3 +979,15 @@ invalid identity metadata and absent-plugin fallback.
   real production sidecar, isolated Host, and loopback-only HTTP fixture; runtime
   positive/negative parsing and desktop catalog/coordinator coverage are also
   automated.
+
+## E2E-GOAL-pause-after-due-poll
+
+1. Checkpoint two Goals with a delay. Finish their turns and let both
+   deadlines pass. Hold the first continuation after Desktop has polled both.
+2. Pause the second Goal and wait for confirmation. Release the first.
+   Verify only the first starts. The second Goal and run stay paused, the
+   deadline stays empty and another poll starts no turn.
+3. Repeat with a changed deadline on the same run and revision. A stale
+   dispatch, retry, pause or clear must leave the new deadline intact.
+4. Let a current checkpoint become due. Reject its first dispatch as busy,
+   then allow it. Verify one accepted continuation and a cleared deadline.

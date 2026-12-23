@@ -69,6 +69,8 @@ pub struct SessionGoal {
     pub elapsed_ms: i64,
     /// Epoch ms after which the Host may resume the goal; `None` means never.
     pub next_due_at: Option<i64>,
+    /// Identity of the scheduled checkpoint, independent of goal edits.
+    pub due_id: Option<String>,
     /// The staged-mode run that last carried this goal.
     pub last_run_id: Option<String>,
     /// Usage counts of `last_run_id` at the last checkpoint. A new run starts
@@ -100,6 +102,7 @@ impl SessionGoal {
             "tokensUsed": self.tokens_used,
             "elapsedMs": self.elapsed_ms,
             "nextDueAt": self.next_due_at,
+            "dueId": self.due_id,
             "lastRunId": self.last_run_id,
             "lastNote": self.last_note,
             "createdAt": ms_to_ts(self.created_at),
@@ -154,11 +157,30 @@ pub struct UpdateParams {
     pub max_tokens: Option<Option<i64>>,
 }
 
+/// Identity of the checkpoint observed by the scheduler. Setting a deadline
+/// or recording the carrying run does not bump the goal revision.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DueSnapshot {
+    pub revision: i64,
+    pub next_due_at: i64,
+    pub due_id: String,
+    pub last_run_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResumeDueParams {
+    pub session_id: String,
+    pub expected_due: DueSnapshot,
+}
+
 /// `goals.setStatus`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetStatusParams {
     pub session_id: String,
+    pub expected_due: Option<DueSnapshot>,
     pub status: GoalStatus,
     pub expected_revision: i64,
 }
@@ -195,6 +217,7 @@ pub struct CheckpointParams {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetDueParams {
     pub session_id: String,
+    pub expected_due: Option<DueSnapshot>,
     #[serde(default)]
     pub next_due_at: Option<i64>,
 }
