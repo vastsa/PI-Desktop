@@ -28,7 +28,7 @@ function forkPluginProcess({ entry }) {
 }
 
 /** A plugin that contributes views, so `ui.revealView` has something to name. */
-function writeViewPlugin({ id, permissions, views, main }) {
+function writeViewPlugin({ id, permissions, views, main, fs }) {
   const dir = mkdtempSync(join(tmpdir(), "pi-session-follow-"));
   writeFileSync(
     join(dir, "manifest.json"),
@@ -39,6 +39,7 @@ function writeViewPlugin({ id, permissions, views, main }) {
       version: "0.0.1",
       main: "main.js",
       permissions,
+      fs,
       contributes: { views },
     }),
     "utf8",
@@ -59,6 +60,109 @@ async function runCommand(runtime, id) {
 }
 
 const CHANGES_VIEW = { id: "changes", title: "Changes", entry: "views/changes.html" };
+
+test("session artifacts are selected by the host, permission-gated and safe across A-B-A changes", async (context) => {
+  const selection = createPluginSessionContext({ getActiveTurn: () => null, announce() {} });
+  const select = sessionId => selection.setActiveSession({ sessionId, projectPath: "/same" });
+  select("one");
+  let active = true;
+  const calls = [];
+  const versionId = "43b3d211-8ea3-4bd2-9a2c-66dec5b41948";
+  const input = { expectedSessionId: "one", versionId };
+  const pending = Promise.withResolvers();
+  const host = { call: async (method, params) => {
+    calls.push([method, params]);
+    if (method === "sessionArtifacts.name") return { name: "report.csv" };
+    if (method === "sessionArtifacts.preview") return pending.promise;
+    return { items: [], turnCount: 3, nextBeforeRevision: null };
+  } };
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry, spawnProcess: forkPluginProcess,
+    getActiveSession: selection.snapshot, isPluginActiveInProject: () => active,
+    artifacts: {
+      getHost: () => host, getSelectionRevision: selection.getSelectionRevision,
+      chooseCopy: async name => { assert.equal(name, "report.csv"); select("two"); return "/tmp/copy"; },
+      reveal: () => assert.fail("no file should open"),
+    },
+  });
+  context.after(async () => { for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id); });
+  const load = async (id, permissions, main = "module.exports = {}") => {
+    const dir = writeViewPlugin({ id, permissions, views: [CHANGES_VIEW], main });
+    await runtime.loadFromPath(dir, permissions);
+    return (method, args) => runtime.invokePanelBridge(id, `session.artifacts.${method}`, args);
+  };
+  const basic = await load("demo.basic", ["ui.view"]);
+  const read = await load("demo.read", ["ui.view", "session.artifacts.read"]);
+  const full = await load("demo.full", ["ui.view", "session.artifacts.read", "session.artifacts.preview"], `
+    module.exports = { async onLoad() {
+      await pi.commands.register({ id: "history", title: "History", run: async () => {
+        const result = await pi.session.artifacts.list({ expectedSessionId: "one", recentTurns: 2 });
+        await pi.ui.showToast(String(result.turnCount));
+      }});
+    }};
+  `);
+  assert.equal(runtime.canReadArtifacts("demo.basic"), false);
+  await assert.rejects(basic("list", { expectedSessionId: "one" }), { code: "PERMISSION_DENIED" });
+  await assert.rejects(read("preview", input), { code: "PERMISSION_DENIED" });
+  await assert.rejects(read("saveAs", input), { code: "PERMISSION_DENIED" });
+  await assert.rejects(full("list", { expectedSessionId: "two" }), { code: "STALE_SESSION" });
+  for (const extra of [{ sessionId: "two" }, { limit: 201 }, { recentTurns: 0 }, { beforeRevision: 1.5 }]) {
+    await assert.rejects(full("list", { expectedSessionId: "one", ...extra }), { code: "INVALID_PARAMS" });
+  }
+  await assert.rejects(full("saveAs", { ...input, destination: "/tmp/attack" }), { code: "INVALID_PARAMS" });
+  active = false;
+  await assert.rejects(full("preview", input), { code: "PERMISSION_DENIED" });
+  active = true;
+  assert.deepEqual(calls, []);
+  await runCommand(runtime, "history");
+  assert.deepEqual(runtime.drainToasts(), ["3"]);
+  assert.deepEqual(calls[0], ["sessionArtifacts.list", { sessionId: "one", recentTurns: 2 }]);
+  const late = full("preview", input);
+  assert.equal(calls.at(-1)[0], "sessionArtifacts.preview");
+  select("two"); select("one");
+  pending.resolve({ base64: "cHJpdmF0ZQ==" });
+  await assert.rejects(late, { code: "STALE_SESSION" });
+  await assert.rejects(full("saveAs", input), { code: "STALE_SESSION" });
+  assert.equal(calls.at(-1)[0], "sessionArtifacts.name");
+});
+
+test("artifact notifications disclose only the selected session and revision", async () => {
+  const { artifactAnnouncements } = await import("../electron/main/services/plugin-session-artifacts.ts");
+  const events = [];
+  const send = artifactAnnouncements(() => ({ sessionId: "current" }), (...args) => events.push(args));
+  send({ sessionId: "other", revision: 3 });
+  send({ sessionId: "current", revision: 1.5 });
+  send({ sessionId: "current", revision: 4, path: "/private" });
+  assert.deepEqual(events, [["session:artifactsChanged", { sessionId: "current", revision: 4 }]]);
+});
+
+test("a plugin can discover only the selected directory with a workspace read grant", async (context) => {
+  const directory = { sessionId: "selected", projectPath: null, path: "/scratch/selected" };
+  let active = true;
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry, spawnProcess: forkPluginProcess,
+    isPluginActiveInProject: () => active,
+    getActiveDirectory: async () => directory,
+  });
+  context.after(async () => {
+    for (const plugin of runtime.listLoaded()) await runtime.unload(plugin.manifest.id);
+  });
+  for (const granted of [true, false]) {
+    const id = `demo.directory-${granted}`;
+    const permissions = granted ? ["ui.view", "fs.read"] : ["ui.view"];
+    const dir = writeViewPlugin({ id, permissions, views: [CHANGES_VIEW],
+      fs: granted ? { read: { root: "workspace", scope: ["**"] } } : undefined,
+      main: `module.exports = { async onPanelInvoke() {
+        try { return await pi.session.getActiveDirectory({ sessionId: 'other' }); }
+        catch (error) { return error.code; }
+      } };`,
+    });
+    await runtime.loadFromPath(dir, permissions);
+    assert.deepEqual(await runtime.invokePanelBridge(id, "inspect"), granted ? directory : "PERMISSION_DENIED");
+  }
+  active = false;
+  assert.equal(await runtime.invokePanelBridge("demo.directory-true", "inspect"), "PERMISSION_DENIED");
+});
 
 test("session snapshot reports the selection and the running turn", () => {
   const announced = [];

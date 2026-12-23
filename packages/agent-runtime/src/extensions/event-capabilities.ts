@@ -1,6 +1,7 @@
 /** Recognized Desktop events. Deferred names remain accepted for compatibility. */
 export const TRUSTED_EXTENSION_EVENTS = [
   "session_start",
+  "session_instructions",
   "session_shutdown",
   "session_info_changed",
   "project_trust",
@@ -38,6 +39,7 @@ export type TrustedExtensionEventName = (typeof TRUSTED_EXTENSION_EVENTS)[number
 /** Result means the Desktop caller consumes the returned value; mutation edits the payload. */
 export const TRUSTED_EXTENSION_EVENT_CAPABILITIES = {
   session_start: "notification",
+  session_instructions: "result",
   session_shutdown: "notification",
   session_info_changed: "notification",
   project_trust: "deferred",
@@ -77,4 +79,26 @@ export const TRUSTED_EXTENSION_EVENT_CAPABILITIES = {
 
 export function isKnownExtensionEvent(event: string): event is keyof typeof TRUSTED_EXTENSION_EVENT_CAPABILITIES {
   return Object.hasOwn(TRUSTED_EXTENSION_EVENT_CAPABILITIES, event);
+}
+
+export type ExtensionHandler = (event: unknown, ctx: unknown) => unknown;
+
+export class ExtensionHandlers extends Map<string, ExtensionHandler[]> {
+  readonly instructionRevisions: string[] = [];
+
+  register(event: string, handler: ExtensionHandler, options?: { revision?: string }): string | undefined {
+    if (typeof handler !== "function") return;
+    if (!isKnownExtensionEvent(event)) return `unknown event "${event}"`;
+    if (event === "session_instructions") {
+      const revision = options?.revision;
+      if (revision !== undefined && (typeof revision !== "string" || !/^[\w.-]{1,128}$/.test(revision))) {
+        return "invalid session_instructions revision";
+      }
+      this.instructionRevisions.push(revision ?? "");
+    }
+    const list = this.get(event) ?? [];
+    list.push(handler);
+    this.set(event, list);
+    if (TRUSTED_EXTENSION_EVENT_CAPABILITIES[event] === "deferred") return `event "${event}" is not emitted by Desktop`;
+  }
 }

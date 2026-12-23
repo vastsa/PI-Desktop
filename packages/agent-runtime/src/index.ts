@@ -33,6 +33,8 @@ export type {
 export { COMPLETE_STAGE_TOOL_NAME } from "./modes/complete-stage-tool.js";
 export { modePolicyLevel } from "./modes/mode-policy.js";
 export * from "./runtime.js";
+export * from "./expert-finish-gate.js";
+export * from "./expert-runtime-bridge.js";
 export * from "./parent-host-proxy.js";
 export * from "./plugin-skills.js";
 export * from "./plugin-skills-prompt.js";
@@ -50,6 +52,8 @@ export type { ProjectInstruction, ProjectInstructions } from "./project-instruct
 export * from "./project-instructions-prompt.js";
 export * from "./project-memory-prompt.js";
 export * from "./subagent.js";
+export * from "./subagent-scheduler.js";
+export * from "./bash-job-tools.js";
 export { classifySidecarCrash, sidecarCrashErrorCode } from "./sidecar-crash.js";
 export type { SidecarCrash, SidecarCrashKind } from "./sidecar-crash.js";
 export * from "./subagent-definitions.js";

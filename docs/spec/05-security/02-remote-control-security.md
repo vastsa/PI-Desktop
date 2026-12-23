@@ -189,17 +189,20 @@ password for a host the user paired that way, under these rules:
 - The password is supplied by the user in Settings, is passed to the system
   `ssh` client through OpenSSH's askpass helper, and is never an `ssh`
   argument, an environment variable value, or part of a URL.
-- Credential material exists on disk only inside a `0700` directory as a `0600`
-  file, only while an `ssh` child can still prompt for it, and is removed on
-  every path including a failed forward and `dispose`.
+- POSIX temporary password material exists only inside a `0700` directory as
+  a `0600` file. Windows uses the bundled native helper and a local named pipe
+  authenticated with a separate random capability, never a plaintext file
+  ([Windows native SSH askpass](../../adr/windows-ssh-askpass.md)). Release
+  material and pending clients as soon as no child can still prompt, including
+  a failed forward and `dispose`.
 - It is persisted at rest only through the same OS-keychain encryption the
   device token uses, and a password that cannot be decrypted costs the secret
   rather than the paired host.
 - The renderer never receives it: `RemoteHostSummary` and
   `RemoteHostSshMetadata` carry no secret field.
 - A password containing a line break cannot survive the askpass round trip and
-  is rejected before any remote command runs. Windows OpenSSH cannot execute
-  the helper and is refused with a remedy instead.
+  is rejected before any remote command runs. The Windows helper must not
+  answer confirmation or notification prompts or initialize the normal Host.
 - Password mode is exclusive: `PubkeyAuthentication=no` and
   `NumberOfPasswordPrompts=1`. Default identities are not tried, because an
   encrypted local key would consume the single askpass answer as a passphrase.
@@ -253,6 +256,19 @@ and a symlink escaping the root is skipped. Desktop validates the response and
 merges it after local global defaults; remote HOME defaults and nested directory
 traversal are excluded. Instruction text is untrusted repository data, not a grant
 of tool, filesystem or credential authority.
+
+Project Skill access uses owner-only `workspace/files`. The Host accepts the
+selected canonical root inside the browse root or as a registered project root.
+If the selected path now resolves elsewhere, reject both listing and reading
+even when the new target is also a browsable project.
+Only `.agents/skills/*.md` and `.agents/skills/<directory>/SKILL.md` qualify.
+The caller supplies no document path, glob, HOME override or write operation.
+Reject escaping links and non-regular files. Bound enumeration to 1,024
+directory entries, 256 records, 128 KiB per document and 768 KiB of list
+metadata; an oversized or non-UTF-8 document is skipped, an exceeded catalog
+limit fails. Validate replies before use. Skill text grants no new permissions;
+a missing, moved, disabled or disconnected remote source cannot redirect a call
+to a local document.
 
 Loss of a Write/Edit/Bash transport reply yields the Desktop-side
 `REMOTE_MUTATION_OUTCOME_UNKNOWN` error with `retriable: false`, not an automatic
@@ -398,6 +414,40 @@ context.
 
 Requests with an expired route context, stale session revision, or revoked
 connection fail before they reach the Agent runtime.
+
+### 5.4 Public WebUI reverse proxy profile
+
+The [Public WebUI](../../adr/public-webui-reverse-proxy.md) is a dedicated
+direct-to-Desktop browser surface, not a Gateway or RACP endpoint.
+
+- Bind only `127.0.0.1`. Require a loopback peer, one valid Host authority
+  and `X-Forwarded-Proto: https` overwritten by the local TLS terminator.
+  Do not trust forwarded hosts, and never treat a client address as
+  authorization: the rightmost valid `X-Forwarded-For` entry, which the
+  trusted proxy appends, only selects the password retry bucket. Without that
+  header every request shares the loopback bucket. No static external address
+  list is required. Compare Origin to the HTTPS origin of the current Host,
+  including any non-default port. Only GET may omit Origin. Do not rewrite
+  Origin, enable cross-origin reads, accept LAN codes or relax LAN guards.
+- A password must have at least 15 code points after trimming for the length
+  check and at most 256 UTF-16 code units. Verify the original input. Persist
+  only a versioned port, random 16-byte salt and 32-byte scrypt verifier
+  (`N=65536, r=8, p=2`) in a separate private file. No passwords in URLs,
+  admin responses or logs. Bound login bodies to 4 KiB. Allow one verification
+  at a time and limit each client address to five failed passwords in a
+  rolling minute, answering `LOGIN_LIMIT` (429) for that address only until
+  the window slides. A successful login clears that address's failures; other
+  addresses, including a correct password from one of them, are unaffected.
+  The failure map is in-memory only, bounded to 1024 addresses (oldest evicted
+  first), and cleared by a restart or password change.
+- Issue an opaque `__Host-pi_web` cookie with Secure, HttpOnly, SameSite=Strict
+  and Path=/, bound server-side to the login authority. Require a CSRF token
+  on authenticated writes. Keep only in-memory public sessions, for at most
+  12 hours. Revoke streams with the session. Rotation invalidates outstanding
+  logins and all public sessions without affecting LAN devices.
+- Apply the same local-project, attachment and permission boundaries as the
+  LAN WebUI. Public devices start without the ability to answer tool approvals;
+  Desktop may grant it per session. Auto remains subject to Desktop policy.
 
 ## 6. Workspace, file, and attachment security
 

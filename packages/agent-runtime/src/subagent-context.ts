@@ -43,16 +43,11 @@ import {
 import {
   COMPACTION_SUMMARY_RETRY_POLICY,
   addSummaryUsage,
-  compactionSummaryInputLimit,
-  compactionSummaryOutputBudget,
-  compactionSummaryReserveTokens,
-  estimateSummaryPromptTokens,
-  planSummaryChunks,
-  reduceSummaryInput,
-  type CompactionSummaryInput,
 } from "./compaction-summary-input.js";
 import { prepareCompaction } from "./pi-runtime-compaction-plan.js";
 import { generateSummaryWithUsage } from "./pi-runtime-compaction-summary.js";
+import { createSummaryRequestBudget } from "./compaction-summary-budget.js";
+import { planCompactionSummary } from "./compaction-summary-plan.js";
 import { createCompactionSummaryMessage, type CompactionSummaryMessage } from "./pi-runtime-messages.js";
 import type { CompactionSettings, Entry, MessageEntry } from "./pi-runtime-types.js";
 import type { UsageObserver } from "./request-usage.js";
@@ -60,17 +55,9 @@ import { ESTIMATED_TEXT_CHARS_PER_TOKEN } from "./pi-runtime-estimates.js";
 import { pruneOrphanToolResults } from "./compaction-tail.js";
 import { withCompactionRequestHeaders } from "./compaction-request.js";
 import {
-  DEFAULT_MAX_TOKENS,
   createProviderModels,
   type RuntimeProviderConfig,
 } from "./provider-binding.js";
-
-/**
- * Safety margin between the summary prompt and the model window. The session
- * applies the same 2 048-token reserve; the constant is local because
- * `runtime.ts` owns its private copy and importing the runtime would cycle.
- */
-const DELEGATE_SUMMARY_PROMPT_SAFETY_TOKENS = 2_048;
 
 /** Marker replacing the elided middle of a retained delegate task brief. */
 const DELEGATE_RETENTION_TRUNCATION_MARKER =
@@ -307,53 +294,31 @@ async function compactDelegateContext(
   ];
   if (messagesToSummarize.length === 0) return undefined;
 
-  let summaryInput: CompactionSummaryInput = {
+  // One summary budget for every request of this compaction, the same
+  // bounded limits and single content correction the session uses (#3099).
+  const summaryBudget = createSummaryRequestBudget({
+    hardLimit: budget.hardLimit,
+    requestHeadroom: budget.requestHeadroom,
+    modelMaxTokens: input.model.maxTokens,
+  });
+  const plan = planCompactionSummary({
+    ...prepared.value,
     messagesToSummarize,
     turnPrefixMessages: [],
+    retainedTail: [],
     isSplitTurn: false,
-    previousSummary,
-  };
-  // The summary request itself must fit the window; shrink it one bounded
-  // step the way the session does. When even the reduced input cannot fit one
-  // prompt — a CJK-bearing range the chars/3.5 baseline under-counts (issue
-  // #2364) — the shared chunk planner splits it into requests that each fit,
-  // the same machinery the session compaction uses (issue #827).
-  let chunkedRequests: AgentMessage[][] | undefined;
-  if (delegateSummaryInputExceedsBudget(summaryInput, input.model, budget)) {
-    const reduced = reduceSummaryInput(summaryInput);
-    if (reduced) summaryInput = reduced;
-    if (delegateSummaryInputExceedsBudget(summaryInput, input.model, budget)) {
-      // The reduced input still cannot fit one prompt — a CJK-bearing range
-      // the chars/3.5 baseline under-counts (issue #2364) — so the shared
-      // chunk planner splits it into requests that each fit, the same
-      // machinery the session compaction uses (issue #827).
-      const chunks = planSummaryChunks(summaryInput, {
-        summaryInputLimit: compactionSummaryInputLimit({
-          hardLimit: budget.hardLimit,
-          requestHeadroom: budget.requestHeadroom,
-          modelMaxTokens: input.model.maxTokens,
-        }),
-        reserveTokens: compactionSummaryReserveTokens({
-          previousSummary: summaryInput.previousSummary,
-          outputBudget: compactionSummaryOutputBudget({
-            requestHeadroom: budget.requestHeadroom,
-            modelMaxTokens: input.model.maxTokens,
-          }),
-        }),
-      });
-      if (!chunks) return undefined;
-      chunkedRequests = chunks;
-    }
-  }
-
-  let runningSummary = summaryInput.previousSummary;
+    ...(previousSummary !== undefined ? { previousSummary } : {}),
+  }, budget, input.model.maxTokens, summaryBudget);
+  if (plan.kind === "over_budget") return undefined;
+  const requests = plan.kind === "chunked" ? plan.chunks : [plan.input.messagesToSummarize];
+  let runningSummary = previousSummary;
   let summaryUsage: Usage | undefined;
-  for (const chunk of chunkedRequests ?? [summaryInput.messagesToSummarize]) {
+  for (const chunk of requests) {
     const result = await generateSummaryWithUsage(
       chunk,
       input.summaryModels(),
       input.model,
-      budget.requestHeadroom,
+      summaryBudget,
       undefined,
       runningSummary,
       input.thinkingLevel,
@@ -520,24 +485,6 @@ function delegateUserMessageText(message: UserMessage): string {
         : `[${block.type} content omitted from checkpoint]`,
     )
     .join("\n");
-}
-
-/** The summary prompt must fit beside the model's own output budget. */
-function delegateSummaryInputExceedsBudget(
-  input: CompactionSummaryInput,
-  model: Model<Api>,
-  budget: ContextBudget,
-): boolean {
-  const contextWindow = budget.hardLimit + budget.requestHeadroom;
-  const modelOutputBudget = Math.min(
-    Math.floor(budget.requestHeadroom * 0.8),
-    Math.max(1, Math.round(model.maxTokens || DEFAULT_MAX_TOKENS)),
-  );
-  const limit = Math.max(
-    1,
-    contextWindow - modelOutputBudget - DELEGATE_SUMMARY_PROMPT_SAFETY_TOKENS,
-  );
-  return estimateSummaryPromptTokens(input) > limit;
 }
 
 /**

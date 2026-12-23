@@ -37,19 +37,32 @@
 
 .composer-model-thinking {
   position: relative;
-  /* Keep the label-sized trigger inside its shrinking toolbar slot. */
   display: flex;
+  width: 10em;
+  max-width: max-content;
   min-width: 0;
-  flex: 0 1 auto;
+  flex: auto;
 }
 
 /* Permission-mode chip menu (D115): anchored left above the mode chips. */
 .composer-permission {
   position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.composer-permission .mode-chip {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.composer-permission .mode-chip > svg {
+  flex: none;
 }
 
 .composer-permission-menu,
-.composer-mode-menu {
+.composer-mode-menu,
+.composer-plus-menu {
   position: fixed;
   top: 0;
   left: 0;
@@ -68,6 +81,24 @@
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
+}
+
+.composer-plus-menu {
+  width: min(232px, calc(100vw - 24px));
+}
+
+.composer-plus-menu-section {
+  padding: 4px 8px 2px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.composer-plus-menu-meta {
+  margin-left: auto;
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
 }
 
 .composer-model-menu {
@@ -97,6 +128,7 @@
 
 .composer-permission-menu.is-open,
 .composer-mode-menu.is-open,
+.composer-plus-menu.is-open,
 .composer-model-menu.is-open {
   opacity: 1;
   pointer-events: auto;

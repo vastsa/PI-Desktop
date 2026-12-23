@@ -58,11 +58,13 @@ export async function createProductionWorkHarness(t, server, options = {}) {
       if (method === "settings.get") return {};
       if (method === "session.beginTurn") return { turnId: `durable-turn-${++durableTurnSequence}` };
       if (method === "session.appendMessage") { persistedMessages.push(params.message); return {}; }
+      if (method === "session.containsMessage") return { contains: false };
       if (method === "session.queueList") return { entries: [] };
       if (method === "session.queuePush") return {};
       if (method === "session.queueRemove") return { removed: true };
       if (method === "session.queuePrioritize") return {};
       if (method === "session.queueReorder") return { moved: true };
+      if (method === "session.queueSteerAttempt") return { updated: true };
       throw new Error(`unexpected Host RPC: ${method}`);
     },
   };

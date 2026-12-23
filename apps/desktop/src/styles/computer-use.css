@@ -10,10 +10,20 @@
   align-items: center;
   gap: 8px;
   min-height: 30px;
+  margin-inline: 8px;
   padding: 4px 8px;
   border-radius: var(--radius-sm);
   background: var(--ds-raised);
   font-size: var(--text-sm);
+}
+
+.computer-use-indicator-details {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
 }
 
 .computer-use-indicator-target {
@@ -26,6 +36,13 @@
 
 .computer-use-indicator-budget {
   color: var(--text-muted);
+}
+
+.computer-use-indicator .badge,
+.computer-use-indicator-budget,
+.computer-use-indicator > .btn {
+  white-space: nowrap;
+  flex: none;
 }
 
 /* Permission and backend diagnostics under the platform row. */

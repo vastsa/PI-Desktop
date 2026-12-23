@@ -65,14 +65,13 @@ mod tests {
             "sessions",
             "messages",
             "turns",
-            "message_revisions",
             "sqlite_master",
         ];
         let snapshots: Vec<_> = tables.iter().map(|table| rows(&before, table)).collect();
         drop(before);
         let files = [
             crate::transcripts::transcript_path(dir.path(), "fixture-session").unwrap(),
-            crate::transcripts::revisions_path(dir.path(), "fixture-session").unwrap(),
+            dir.path().join("sessions/fixture-session.revisions.jsonl"),
             crate::transcripts::inflight_path(dir.path(), "fixture-session").unwrap(),
         ];
         for file in &files {

@@ -133,6 +133,9 @@ fn start_with_snapshot(
     let (mode, hash) = repository::session_mode_row(conn, &params.session_id)?
         .ok_or_else(|| mode_error("MODE_SESSION_NOT_FOUND"))?;
     let explicit_goal_start = explicit.is_some();
+    // An explicit Goal turn normally replaces the durable Goal, unless the
+    // caller is starting the first run for a Goal already occupying the slot.
+    let replace_goal = explicit_goal_start && !params.bind_existing_goal;
     let snapshot = match explicit {
         Some(snapshot) => snapshot,
         None => match hash {
@@ -152,7 +155,7 @@ fn start_with_snapshot(
     // A persistent, editable Goal budget wins over the shipped default when
     // resuming an existing Goal. Zero token budget is preserved as a strict
     // zero cap; new Goals have no durable row yet and use the snapshot default.
-    let saved_goal_budget = if definition.id == GOAL_MODE_ID && !explicit_goal_start {
+    let saved_goal_budget = if definition.id == GOAL_MODE_ID && !replace_goal {
         crate::session_goals::read_goal(db, &params.session_id)?
             .filter(|goal| {
                 matches!(
@@ -231,10 +234,12 @@ fn start_with_snapshot(
     snapshot::store(&tx, &snapshot)?;
     repository::insert(&tx, &run)?;
     if definition.id == GOAL_MODE_ID {
-        if explicit_goal_start {
+        if replace_goal {
             crate::session_goals::replace_goal_for_run(&tx, &run)?;
         } else if crate::session_goals::read_goal_conn(&tx, &run.session_id)?.is_some() {
             crate::session_goals::bind_goal_run(&tx, &run)?;
+        } else if params.bind_existing_goal {
+            return Err(mode_error("MODE_GOAL_NOT_FOUND"));
         }
     }
     let goal_contract = if definition.id == GOAL_MODE_ID {
@@ -716,9 +721,9 @@ impl PreparedMode {
     }
 }
 
-/// Validate the mode a `session.configure` asks for. Builtin `agent` and
-/// `plan` never take a snapshot (their behavior is fixed); `goal` and custom
-/// ids use the snapshot Main sends, and a custom id without one is refused.
+/// Validate the mode a `session.configure` asks for. Simple builtins ignore
+/// supplied snapshots. Reconfiguring a pre-builtin PTC session without a mode
+/// change must retain its original policy, even on a model-only change.
 pub fn prepare_session_mode(
     db: &Database,
     session_id: &str,
@@ -726,11 +731,23 @@ pub fn prepare_session_mode(
     snapshot_value: Option<&Value>,
 ) -> Result<PreparedMode> {
     let mode = crate::sessions::normalize_mode(Some(requested));
-    let snapshot = match snapshot_value.filter(|value| !value.is_null()) {
-        Some(_) if matches!(mode.as_str(), "agent" | "plan") => None,
-        Some(value) => Some(snapshot::validate(value, &mode)?),
-        None if crate::sessions::is_builtin_mode(&mode) => None,
-        None => return Err(mode_error("MODE_SNAPSHOT_REQUIRED")),
+    let snapshot = match mode.as_str() {
+        "agent" | "plan" => None,
+        "ptc" => match repository::session_mode_row(db.conn(), session_id)? {
+            Some((previous, Some(hash))) if previous == mode => {
+                let previous = snapshot::require(db.conn(), &hash)?;
+                if previous.definition.id != mode {
+                    return Err(mode_error("MODE_SNAPSHOT_INVALID"));
+                }
+                Some(previous)
+            }
+            _ => None,
+        },
+        _ => match snapshot_value.filter(|value| !value.is_null()) {
+            Some(value) => Some(snapshot::validate(value, &mode)?),
+            None if crate::sessions::is_builtin_mode(&mode) => None,
+            None => return Err(mode_error("MODE_SNAPSHOT_REQUIRED")),
+        },
     };
     let mut pause = None;
     if let Some(run) = repository::open_run(db.conn(), session_id)? {

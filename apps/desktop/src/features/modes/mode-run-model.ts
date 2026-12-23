@@ -153,6 +153,12 @@ const MODE_ERROR_KEYS: Record<string, string> = {
 
 export const MODE_ERROR_MESSAGE_KEYS: readonly string[] = Object.values(MODE_ERROR_KEYS);
 
+const EXPERT_MODE_ERROR_KEYS: Record<string, string> = {
+  EXPERT_BASE_MODE_NOT_ALLOWED: "errors.EXPERT_BASE_MODE_NOT_ALLOWED",
+  EXPERT_BASE_MODE_RESTRICTED: "errors.EXPERT_BASE_MODE_NOT_ALLOWED",
+  MODES_RETIRED: "errors.MODES_RETIRED",
+};
+
 export function modeErrorCode(error: unknown): string | undefined {
   if (!error || typeof error !== "object") return undefined;
   const value = error as { code?: unknown; errorCode?: unknown };
@@ -168,7 +174,7 @@ export function modeErrorCode(error: unknown): string | undefined {
 export function modeErrorMessage(t: (key: string) => string, error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const code = modeErrorCode(error);
-  const key = code ? MODE_ERROR_KEYS[code] : undefined;
+  const key = code ? (MODE_ERROR_KEYS[code] ?? EXPERT_MODE_ERROR_KEYS[code]) : undefined;
   if (!key) return message;
   if (code === "MODE_DEFINITION_INVALID" && message) return `${t(key)} ${message}`;
   return t(key);

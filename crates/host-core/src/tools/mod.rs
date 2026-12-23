@@ -26,6 +26,9 @@ use crate::workspace::{
     resolve_tool_path_with_external, simple_canonicalize, ContainedRoots, ToolRoot,
 };
 
+mod bash_launch;
+pub(crate) use bash_launch::spawn_bash_runner;
+use bash_launch::tool_bash;
 #[cfg(test)]
 mod file_lease_tests;
 mod grep_rg;
@@ -53,8 +56,9 @@ pub const CAPTURE_MAX_BYTES: usize = SPILL_MAX_BYTES;
 pub const CAPTURE_MAX_LINES: usize = 200_000;
 pub const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 pub const MIN_BASH_TIMEOUT_MS: u64 = 1_000;
-pub const MAX_BASH_TIMEOUT_MS: u64 = 21_600_000;
+pub const MAX_BASH_TIMEOUT_MS: u64 = 86_400_000;
 pub const DEFAULT_BASH_TIMEOUT_MS: u64 = 60_000;
+pub const YIELDED_BASH_DEFAULT_TIMEOUT_MS: u64 = 1_800_000;
 const BASH_INITIAL_WAIT_MS: u64 = 10_000;
 pub const INTERNAL_TOOL_RUNNER_FLAG: &str = "--internal-tool-runner";
 // Windows inherits the parent process' Job Object unless the child is created
@@ -537,6 +541,7 @@ pub async fn run_internal_tool_runner() -> Result<i32> {
         .map_err(|error| anyhow!(error))?;
 
     let mut command = Command::new(&config.program);
+    command.env_remove("PI_OUTPUT_DIR");
     command
         .args(&config.args)
         .current_dir(&config.workspace)
@@ -719,8 +724,8 @@ pub struct ToolsExecuteParams {
     pub file_batch_ticket: Option<String>,
     #[serde(rename = "mode")]
     pub _mode: String,
-    #[serde(default)]
     pub declared_risk: Option<String>,
+    pub ptc_binding: Option<String>,
     /// Permission scope of a subagent's tool call (ADR 0089): when present,
     /// the call resolves under this mode instead of the session's effective
     /// permission mode. `inherit` and absent behave identically.
@@ -743,18 +748,18 @@ pub struct ToolsExecuteParams {
     #[serde(default)]
     pub yield_after_initial_wait: bool,
     pub timeout_ms: Option<u64>,
-    /// Action names that may run in Plan or Goal mode (ADR 0211). When
-    /// set and non-empty, host-core admits this `plugin_*` tool in
-    /// contract modes even though plugins are otherwise Plan-denied; the
-    /// plugin-runtime still enforces the per-action restriction at
-    /// execute time.
+    /// Action names allowed in contract modes (ADR 0211) for `plugin_*` and
+    /// `expert_*` tools; plugin-runtime enforces per-action gating at execution.
     #[serde(default)]
     pub plan_safe_actions: Option<Vec<String>>,
-    /// A Bash call that runs a staged mode's pending `run` exit gate (ADR
-    /// mode-definitions). host-core verifies it against the run before
-    /// executing and records the exit code for `modes.gateResult`.
+    /// Pending staged-mode `run` exit gate verified before Bash execution.
     #[serde(default)]
     pub mode_gate: Option<ModeGateRef>,
+    #[serde(default)]
+    pub expert_role: Option<String>,
+    #[serde(default)]
+    pub background_subagent: bool,
+    pub background_delegation_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -953,6 +958,7 @@ pub struct BashExecutionOptions {
     pub run_in_background: bool,
     pub yield_after_initial_wait: bool,
     pub continuation_turn_id: Option<String>,
+    pub(crate) artifact_capture: Option<crate::session_artifacts::Capture>,
     /// Host state the background spawn registers into. Present for RPC-driven
     /// calls; `None` for test/`local` constructions that never go background.
     pub app_state: Option<Arc<tokio::sync::Mutex<crate::state::AppState>>>,
@@ -971,6 +977,7 @@ impl BashExecutionOptions {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         }
     }
@@ -1000,7 +1007,7 @@ pub fn validate_timeout_ms(timeout_ms: Option<u64>) -> Result<(), (String, Strin
     Ok(())
 }
 
-fn validate_bash_timeout_ms(timeout_ms: u64) -> Result<(), (String, String)> {
+pub(crate) fn validate_bash_timeout_ms(timeout_ms: u64) -> Result<(), (String, String)> {
     validate_timeout_ms(Some(timeout_ms))?;
     if !(MIN_BASH_TIMEOUT_MS..=MAX_BASH_TIMEOUT_MS).contains(&timeout_ms) {
         return Err((
@@ -1155,16 +1162,13 @@ fn count_lines_fast(path: &Path) -> std::io::Result<usize> {
     }
 }
 
-/// Tools host-core gates but does not run itself: the plugin bridge and the
-/// user's MCP servers both live in Electron main, so both are forwarded over
-/// `plugins.execute` instead of being executed here.
-///
-/// `mcp_` is treated like `plugin_` for dispatch and read-only-mode purposes.
-/// For risk it matches a plugin tool without a valid declaration (`medium`):
-/// the user configured the server, but its tools and any risk they self-declare
-/// are opaque, so they keep the normal approval path (`permissions.rs`).
+/// Tools host-core gates and forwards over `plugins.execute` to Electron main
+/// (plugins, MCP servers, and expert private tools / private MCP tools).
+/// `mcp_` and `expert_mcp_` ignore self-declared risk and stay `Medium`.
 pub fn is_desktop_dispatched(tool_name: &str) -> bool {
-    tool_name.starts_with("plugin_") || tool_name.starts_with("mcp_")
+    tool_name.starts_with("plugin_")
+        || tool_name.starts_with("mcp_")
+        || tool_name.starts_with("expert_")
 }
 
 /// How long host-core waits for Electron main to answer an approved
@@ -1803,34 +1807,10 @@ fn resolve_mutation_path(
     scope: Option<&write_scope::BoundWriteScope>,
 ) -> Result<(PathBuf, ToolRoot), hashline::ToolError> {
     if let Some(scope) = scope {
-        scope.validate_target(input)?;
+        return scope.resolve(root, roots, input);
     }
-    let (resolved, kind) =
-        resolve_tool_path_with_external(root, roots, input, allow_external_paths).map_err(
-            |error| match scope {
-                Some(_) => write_scope::denied(input),
-                None => hashline::ToolError::new(error.clone(), error),
-            },
-        )?;
-    if let Some(scope) = scope {
-        scope.check(root, input, &resolved, kind)?;
-    }
-    Ok((resolved, kind))
-}
-
-/// Review capture can initialize managed directories. Skip it for denied
-/// scoped paths; the blocking mutation body still authorizes them again.
-pub(crate) fn can_review_scoped_write(
-    workspace: Option<&Path>,
-    roots: &ContainedRoots,
-    args: &Value,
-    scope: &write_scope::BoundWriteScope,
-) -> bool {
-    workspace
-        .zip(args.get("path").and_then(Value::as_str))
-        .is_some_and(|(root, path)| {
-            resolve_mutation_path(root, roots, path, false, Some(scope)).is_ok()
-        })
+    resolve_tool_path_with_external(root, roots, input, allow_external_paths)
+        .map_err(|error| hashline::ToolError::new(error.clone(), error))
 }
 
 fn tool_write(
@@ -2080,6 +2060,9 @@ fn tool_edit(
     if let Some(dest) = &success.moved_to {
         let (dest_resolved, dest_root) =
             resolve_mutation_path(root, roots, dest, allow_external_paths, scope)?;
+        if scope.is_some() && dest_root != root_kind {
+            return Err(write_scope::denied(dest));
+        }
         if ignore_rules::is_sensitive_path(&dest_resolved) {
             let (code, message) = ignore_rules::denied_error(dest);
             return Err(hashline::ToolError::new(code, message));
@@ -2980,6 +2963,7 @@ async fn wait_for_cancellation(receiver: &mut Option<watch::Receiver<bool>>) -> 
 }
 
 pub(crate) struct SpawnedToolRunner {
+    pub(crate) artifact_capture: Option<crate::session_artifacts::Capture>,
     pub(crate) pid: u32,
     pub(crate) ownership: ProcessOwnership,
     control: Option<ChildStdin>,
@@ -3017,6 +3001,7 @@ pub(crate) async fn spawn_tool_runner(
     #[cfg(test)]
     {
         command.args(&config.args).current_dir(&config.workspace);
+        command.env_remove("PI_OUTPUT_DIR");
         if let Some(scratch_dir) = config.scratch_dir.as_deref() {
             command.env("PI_SCRATCH_DIR", scratch_dir);
         }
@@ -3093,6 +3078,7 @@ pub(crate) async fn spawn_tool_runner(
     let stderr = child.stderr.take();
     let wait_task = tokio::spawn(async move { child.wait().await });
     Ok(SpawnedToolRunner {
+        artifact_capture: None,
         pid,
         ownership,
         control,
@@ -3194,128 +3180,28 @@ enum BashStop {
     LifecycleFailed(String),
 }
 
-async fn tool_bash(
-    workspace: Option<&Path>,
-    scratch: Option<&Path>,
-    args: &Value,
-    options: BashExecutionOptions,
-) -> Result<Value, (String, String)> {
-    let root = require_workspace(workspace)?;
-    let command = args
-        .get("command")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| ("INVALID_ARGUMENT".into(), "command required".into()))?;
-
-    // Background path: register the process with the detached registry and
-    // return immediately. No timeout budget, no cancellation wiring — the
-    // task outlives the turn by design and is reported via
-    // `backgroundTasks.changed` / `backgroundTasks.*` RPC.
-    if options.run_in_background {
-        let Some(app_state) = options.app_state.as_ref() else {
-            return Err((
-                "INVALID_ARGUMENT".into(),
-                "background execution requires host state (not available for local calls)".into(),
-            ));
-        };
-        let started = crate::background_tasks::spawn_background_task_with_continuation(
-            app_state,
-            &options.session_id,
-            command,
-            &options.command_shell_id,
-            root,
-            scratch,
-            options.continuation_turn_id.as_deref(),
-        )
-        .await?;
-        return Ok(serde_json::json!({
-            "backgroundTaskId": started,
-            "continuationRequested": options.continuation_turn_id.is_some(),
-            "job": { "kind": "bash", "id": started },
-            "command": command,
-            "commandShellId": options.command_shell_id,
-        }));
-    }
-
-    let timeout_ms = options.timeout_ms.unwrap_or(DEFAULT_BASH_TIMEOUT_MS);
-    validate_bash_timeout_ms(timeout_ms)?;
-
-    let resolved = shell::resolve_shell(&options.command_shell_id)
-        .map_err(|message| ("SHELL_NOT_FOUND".to_string(), message))?;
-    let invocation = shell::build_invocation_for_platform(
-        shell::current_platform(),
-        &options.command_shell_id,
-        resolved.program,
-        command,
-    )
-    .map_err(|message| {
-        let code = if message.contains("NUL") || message.contains("too long") {
-            "INVALID_ARGUMENT"
-        } else {
-            "SHELL_NOT_FOUND"
-        };
-        (code.into(), message)
-    })?;
-
-    let config = ToolRunnerStartConfig {
-        program: invocation.program,
-        args: invocation.args,
-        workspace: root.to_path_buf(),
-        scratch_dir: scratch.map(|path| {
-            shell::format_scratch_dir_for_shell(
-                shell::dialect_for_id(&options.command_shell_id),
-                path,
-            )
-        }),
-        env_path: shell::user_login_path().map(str::to_string),
-        extra_env: options.extra_env.clone(),
-    };
-    let (early, mut early_result) = oneshot::channel();
-    let mut execution = Box::pin(run_foreground_bash(
-        config,
-        scratch.map(Path::to_path_buf),
-        command.to_owned(),
-        options,
-        timeout_ms,
-        early,
-    ));
-    let yielded = poll_fn(|cx| {
-        // Observe the handoff in the same poll that performs it. Dropping an
-        // outstanding request must not strand a registered job with no owner.
-        if let Poll::Ready(result) = execution.as_mut().poll(cx) {
-            return Poll::Ready(Err(result));
-        }
-        match std::pin::Pin::new(&mut early_result).poll(cx) {
-            Poll::Ready(Ok(result)) => Poll::Ready(Ok(result)),
-            Poll::Ready(Err(_)) | Poll::Pending => Poll::Pending,
-        }
-    })
-    .await;
-    match yielded {
-        Ok(result) => {
-            // The same future retains the process, pipes and original deadline.
-            tokio::spawn(execution);
-            Ok(result)
-        }
-        Err(finished) => finished,
-    }
-}
-
 async fn run_foreground_bash(
     config: ToolRunnerStartConfig,
     scratch: Option<PathBuf>,
     command: String,
-    options: BashExecutionOptions,
-    timeout_ms: u64,
+    mut options: BashExecutionOptions,
+    mut timeout_ms: u64,
     early: oneshot::Sender<Value>,
 ) -> Result<Value, (String, String)> {
     let SpawnedToolRunner {
+        artifact_capture,
         pid,
         mut ownership,
         mut control,
         stdout,
         stderr,
         mut wait_task,
-    } = spawn_tool_runner(&config).await?;
+    } = spawn_bash_runner(
+        config,
+        &options.command_shell_id,
+        options.artifact_capture.take(),
+    )
+    .await?;
 
     // Drain both pipes in small chunks while the child is running. Waiting for
     // the process first can deadlock once a command exceeds the OS pipe size.
@@ -3324,6 +3210,7 @@ async fn run_foreground_bash(
     let stderr_task = tokio::spawn(read_pipe(stderr, OutputStream::Stderr, chunk_tx.clone()));
     drop(chunk_tx);
 
+    let explicit_timeout = options.timeout_ms.is_some();
     let started_at = Instant::now();
     let timeout_future = tokio::time::sleep(Duration::from_millis(timeout_ms));
     tokio::pin!(timeout_future);
@@ -3352,7 +3239,7 @@ async fn run_foreground_bash(
                     Err(error) => break BashStop::LifecycleFailed(error),
                 }
             }
-            _ = wait_for_cancellation(&mut cancellation) => {
+            _ = wait_for_cancellation(&mut cancellation), if job.is_none() => {
                 match kill_and_reap(pid, &mut ownership, &mut control, &mut wait_task).await {
                     Ok(()) => break BashStop::Aborted,
                     Err(error) => break BashStop::LifecycleFailed(error),
@@ -3371,15 +3258,13 @@ async fn run_foreground_bash(
                 match crate::background_tasks::yielded::register_yielded_task(
                     state, &options.session_id, &command, &options.command_shell_id,
                     started_at, cancellation.as_ref(), [stdout.result(), stderr.result()],
+                    options.continuation_turn_id.as_deref(),
                 ).await {
-                    Ok(Some((task, stop_rx, mut result))) => {
-                        // The foreground result interpreter expects exitCode only on completion.
-                        if let Some(fields) = result.as_object_mut() {
-                            fields.remove("exitCode");
+                    Ok(Some((task, stop_rx, result))) => {
+                        if !explicit_timeout {
+                            timeout_ms = YIELDED_BASH_DEFAULT_TIMEOUT_MS;
+                            timeout_future.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(timeout_ms));
                         }
-                        result["backgroundTaskId"] = json!(task.id);
-                        result["commandShellId"] = json!(options.command_shell_id);
-                        result["message"] = json!("Bash is still running. Use TaskWait with its job reference before relying on the result.");
                         background_stop = Some(stop_rx);
                         job = Some(task);
                         notifier.finish();
@@ -3458,6 +3343,17 @@ async fn run_foreground_bash(
         scratch.as_deref(),
         &options.command_shell_id,
     );
+    if let Some(capture) = artifact_capture {
+        use crate::session_artifacts::Outcome;
+        let outcome = match &result {
+            Ok(value) if value["exitCode"] == 0 => Outcome::Completed,
+            Err((code, _)) if code == "TOOL_TIMEOUT" || was_stopped => Outcome::Stopped,
+            _ => Outcome::Failed,
+        };
+        capture
+            .finish(job.as_ref().map(|task| task.id.clone()), outcome)
+            .await;
+    }
     if let Some(job) = job {
         let (state, exit_code, error) = match &result {
             Ok(value) => {
@@ -3599,6 +3495,7 @@ pub fn builtin_tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Existing regular file only, never a directory; workspace-relative or absolute inside the scratch directory" },
+                    "present": { "type": "boolean", "description": "Instead of returning text, register this authorized local deliverable (including binary files) in session artifacts. Use only for a requested deliverable outside PI_OUTPUT_DIR created by a command, never for inputs or credentials." },
                     "offset": { "type": "integer", "description": "0-based line to start at (default 0)", "minimum": 0 },
                     "limit": { "type": "integer", "description": format!("Lines to read (default {}, max {})", DEFAULT_READ_LINES, BUDGET_SEARCH.max_lines), "minimum": 1 }
                 },
@@ -3697,7 +3594,7 @@ pub fn builtin_tool_defs() -> Value {
             "name": "Edit",
             "description": "Replace, insert, or delete lines in an existing file. Names positions and supplies new content only — never old_string. Required args: path, tag (4 hex from the latest Read/Grep/Write/Edit), ops. \
     Ops: `PUT N.=M:` replace inclusive lines N–M (body rows required); `PUT <N:` insert before N; `PUT >N:` insert after N; `PUT >$:` append; `CUT N.=M` delete; `REM` delete the file; `MV DEST` rename after other ops. \
-    Delete with `CUT`, not an empty `PUT`. Do not paste unified-diff or Markdown wrappers into ops. Body rows are `+` plus the final line text; a bare `+` is an empty line. Every PUT with body rows must include the trailing colon, for example `PUT 48.=48:` followed by a `+replacement` row; `PUT 48.=48` followed by `+` rows is invalid. A colonless PUT is only for a register paste such as `PUT <1 @name`. No `-old` or context rows. Ranges name only the lines being changed — a pure insert uses a gap locator, not a widened PUT that restates survivors. \
+    Delete with `CUT`, not an empty `PUT`. Do not paste unified-diff or Markdown wrappers into ops. Body rows are `+TEXT` with no separator: `+---` writes `---` at column one, `+ ---` writes one leading space, and a bare `+` is an empty line. Every PUT with body rows must include the trailing colon, for example `PUT 48.=48:` followed by a `+replacement` row; `PUT 48.=48` followed by `+` rows is invalid. A colonless PUT is only for a register paste such as `PUT <1 @name`. No `-old` or context rows. Ranges name only the lines being changed — a pure insert uses a gap locator, not a widened PUT that restates survivors. \
     All line numbers refer to the tagged snapshot and are 1-indexed. Re-ground on the tag returned by every successful write. After one failed Edit, classify the error: Read the live file for a stale tag or unseen lines (or retry unchanged on a complete EDIT_LINES_UNSEEN reveal), but correct syntax or range errors directly; do not guess.",
             "risk": "high",
             "parameters": {
@@ -5297,6 +5194,9 @@ mod tests {
         let edit = by_name("Edit");
         assert!(edit["parameters"]["properties"]["tag"].is_object());
         assert!(edit["parameters"]["properties"]["ops"].is_object());
+        let description = edit["description"].as_str().unwrap();
+        assert!(description.contains("`+---` writes `---` at column one"));
+        assert!(description.contains("`+ ---` writes one leading space"));
         assert!(edit["description"]
             .as_str()
             .unwrap()
@@ -5537,6 +5437,7 @@ mod tests {
                 run_in_background: false,
                 yield_after_initial_wait: false,
                 continuation_turn_id: None,
+                artifact_capture: None,
                 app_state: None,
             }),
         )
@@ -5583,6 +5484,7 @@ mod tests {
                 run_in_background: false,
                 yield_after_initial_wait: false,
                 continuation_turn_id: None,
+                artifact_capture: None,
                 app_state: None,
             }),
         )
@@ -5624,6 +5526,7 @@ mod tests {
                 run_in_background: false,
                 yield_after_initial_wait: false,
                 continuation_turn_id: None,
+                artifact_capture: None,
                 app_state: None,
             }),
         )
@@ -5698,6 +5601,7 @@ mod tests {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         };
         let mut notifier = OutputNotifier::new(&options);
@@ -5728,6 +5632,7 @@ mod tests {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         };
 
@@ -5820,6 +5725,7 @@ mod tests {
             run_in_background: false,
             yield_after_initial_wait: false,
             continuation_turn_id: None,
+            artifact_capture: None,
             app_state: None,
         };
         execute_tool_with_options(
@@ -6044,40 +5950,40 @@ mod tests {
         assert_eq!(result.content["tag"].as_str().unwrap().len(), 4);
     }
 
+    async fn assert_edit_bytes(root: &Path, input: &str, ops: &str, expected: &str) {
+        let path = "agent.md";
+        std::fs::write(root.join(path), input).unwrap();
+        let read = execute_tool(Some(root), None, "Read", &json!({ "path": path }), 5_000).await;
+        assert!(read.ok, "Read failed: {:?}", read.content);
+        let args = json!({ "path": path, "tag": read.content["tag"], "ops": ops });
+        let edit = execute_tool(Some(root), None, "Edit", &args, 5_000).await;
+        assert!(edit.ok, "Edit failed for {ops:?}: {:?}", edit.content);
+        assert_eq!(edit.content["tag"].as_str().unwrap().len(), 4);
+        let written = std::fs::read(root.join(path)).unwrap();
+        assert_eq!(written, expected.as_bytes(), "{ops:?}");
+    }
+
     #[tokio::test]
     async fn edit_preserves_crlf_line_endings() {
         let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("crlf.txt");
-        std::fs::write(&target, "line one\r\nline two\r\nline three\r\n").unwrap();
+        let input = "line one\r\nline two\r\nline three\r\n";
+        let ops = "PUT 2.=2:\n+line TWO replaced\n";
+        let expected = "line one\r\nline TWO replaced\r\nline three\r\n";
+        assert_edit_bytes(dir.path(), input, ops, expected).await;
+    }
 
-        let read = execute_tool(
-            Some(dir.path()),
-            None,
-            "Read",
-            &serde_json::json!({ "path": "crlf.txt" }),
-            5_000,
-        )
-        .await;
-        assert!(read.ok, "Read failed: {:?}", read.content);
-        let tag = read.content["tag"].as_str().unwrap();
-
-        let result = execute_tool(
-            Some(dir.path()),
-            None,
-            "Edit",
-            &serde_json::json!({
-                "path": "crlf.txt",
-                "tag": tag,
-                "ops": "PUT 2.=2:\n+line TWO replaced\n"
-            }),
-            5_000,
-        )
-        .await;
-        assert!(result.ok, "Edit failed on CRLF file: {:?}", result.content);
-        assert_eq!(result.content["tag"].as_str().unwrap().len(), 4);
-
-        let written = std::fs::read_to_string(&target).unwrap();
-        assert_eq!(written, "line one\r\nline TWO replaced\r\nline three\r\n");
+    #[tokio::test]
+    async fn edit_ops_preserve_leading_whitespace() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = "\u{feff}old\r\n";
+        for (input, ops, expected) in [
+            (before, "PUT 1.=1:\n+---\n", "\u{feff}---\r\n"),
+            (before, "PUT 1.=1:\n+ ---\n", "\u{feff} ---\r\n"),
+            (before, "PUT 1.=1:\n+  indented\n", "\u{feff}  indented\r\n"),
+            ("old\n", "PUT <1:\n+---\n+ ---\n", "---\n ---\nold\n"),
+        ] {
+            assert_edit_bytes(dir.path(), input, ops, expected).await;
+        }
     }
 
     #[tokio::test]

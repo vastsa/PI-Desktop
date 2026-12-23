@@ -35,6 +35,14 @@ export function PluginToolCard({
   /** The host default card, shown instead when the plugin card throws. */
   fallback: ReactNode;
 }) {
+  return (
+    <SlotBoundary entry={entry} fallback={fallback}>
+      <LiveCard entry={entry} message={message} />
+    </SlotBoundary>
+  );
+}
+
+function LiveCard({ entry, message }: { entry: SlotEntry; message: UiMessage }) {
   const sessionId = useSlotSessionId();
   const toolName = entry.toolName ?? "";
   // The committed projection only advances on the cadence, never per tick.
@@ -69,9 +77,5 @@ export function PluginToolCard({
     return () => window.clearTimeout(timer);
   }, [message, sessionId, toolName]);
 
-  return (
-    <SlotBoundary entry={entry} fallback={fallback}>
-      {slotElement(entry, committed)}
-    </SlotBoundary>
-  );
+  return slotElement(entry, committed);
 }

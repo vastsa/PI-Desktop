@@ -11,6 +11,7 @@ ADR 记录那些不应被静默改变的架构选择。中文入口与英文索�
 
 | 决策 | 说明 |
 |---|---|
+| [解耦的异步后台任务与跨回合子代理调度](/adr/async-background-task-and-subagent-scheduling) | 移除阻塞式 Wait 工具；后台 Bash 与进程级 SubagentScheduler 独立跨回合运行并自动推送续跑，采用双层停止语义与三标签 TaskDock |
 | [插件远程工作区读取](/adr/plugin-remote-workspace-reads) | 通过独立 owner-only 服务保留插件文件范围；只读预览和工作区切换隔离 |
 | [配置同步中的本机项目列表](/adr/device-local-project-lists-in-config-sync) | 移除 projects 类别，忽略旧项目实体，保留云端历史及项目级能力的本地映射 |
 | [ADR 0001：Electron 桌面壳](/adr/0001-use-electron) | 桌面窗口与平台能力的承载层 |
@@ -20,7 +21,7 @@ ADR 记录那些不应被静默改变的架构选择。中文入口与英文索�
 | [ADR 0053：Plan checkpoint](/adr/0053-plan-checkpoint-artifact-and-execution-epoch) | 计划审批、artifact 和执行 epoch |
 | [ADR 0079：VitePress 文档站](/adr/0079-vitepress-documentation-site) | 双语文档站的结构与部署方式 |
 | [ADR 0083：自定义全局界面字体](/adr/0083-custom-global-ui-font) | 设置字体选择器与系统字体枚举（内置字体已由 ADR 0298 移除） |
-| [ADR 0089：主动后台子代理委托](/adr/0089-proactive-background-subagent-delegation) | 非阻塞 Task、TaskWait/TaskList/TaskStop 生命周期与权限作用域 |
+| [ADR 0089：主动后台子代理委托](/adr/0089-proactive-background-subagent-delegation) | 部分被 [async-background-task-and-subagent-scheduling](/adr/async-background-task-and-subagent-scheduling) 取代；保留正向触发、内置角色、permission 作用域与并发上限 10 |
 | [ADR 0090：用户可配置的关闭行为](/adr/0090-user-configurable-close-behavior-close-to-tray) | 首次关闭只问一次，关闭到托盘或退出，设置里可改 |
 | [ADR 0095：用厂商账户登录](/adr/0095-vendor-account-oauth-login) | 用订阅账户代替 API 密钥，凭据留在主进程，sidecar 按请求取短时令牌 |
 | [ADR 0106：核心五条内置命令](/adr/0106-core-five-builtin-commands) | 将命令面板和输入框 `/` 菜单冻结为五条第一方命令 |
@@ -47,7 +48,7 @@ ADR 记录那些不应被静默改变的架构选择。中文入口与英文索�
 | [ADR 0186：用宿主一次性补全总结首轮会话标题](/adr/0186-session-auto-title-summary) | 已由 ADR 0323 取代：标题生成由可配置的独立插件拥有 |
 | [ADR 0187：按焦点区分任务和交互式本机通知](/adr/0187-focus-aware-native-task-notifications) | 任务横幅仅在窗口失焦时出现；交互询问可通知聚焦的其他会话。字段名为 `kind` |
 | [ADR 0188：模型配置导入保留不同凭据](/adr/0188-preserve-distinct-import-credentials) | 同一端点的不同 API 密钥作为独立提供商导入，相同凭据仍保持幂等跳过 |
-| [ADR 0189：父级终态错误中止残留委托](/adr/0189-parent-fatal-error-aborts-leftover-delegates) | 父级空闲仍不中止委托；429 等终态错误会中止残留子智能体，让“继续”不再 AGENT_BUSY |
+| [ADR 0189：父级终态错误中止残留委托](/adr/0189-parent-fatal-error-aborts-leftover-delegates) | 已被 [async-background-task-and-subagent-scheduling](/adr/async-background-task-and-subagent-scheduling) 取代；跨回合子代理不再随父级错误中止 |
 | [ADR 0190：宿主门控的大文件与拖拽文件访问](/adr/0190-host-gated-large-file-and-drop-access) | 大文件范围读取与拖拽文件授权统一经过宿主权限网关，授权只覆盖单个文件且仅存于当前插件进程 |
 | [ADR 0191：明确标注两个 macOS 发布架构](/adr/0191-label-both-macos-release-architectures) | macOS DMG/ZIP 统一使用 `-arm64` / `-x64` 后缀，更新源 URL 与校验和保持一致 |
 | [ADR 0192：为已配置模型设置别名并允许复制模型 id](/adr/0192-model-alias) | 别名只用于展示；配置页模型 id 可选择复制，请求仍使用真实 id |
@@ -160,7 +161,7 @@ ADR 记录那些不应被静默改变的架构选择。中文入口与英文索�
 | 0086 | [macOS 保持常规激活策略](/adr/0086-macos-regular-activation-policy) | 已接受 |
 | 0087 | [用行锚定、标签校验的契约取代文本匹配 Edit](/adr/0087-line-anchored-edit-contract) | 已接受待实现（修订 ADR 0043 / ADR 0069） |
 | 0088 | [插件文件访问按模式声明，删除可恢复](/adr/0088-declared-file-scope-for-plugins) | 已接受（延续 ADR 0008 D009） |
-| 0089 | [主动后台子代理委托](/adr/0089-proactive-background-subagent-delegation) | 已接受待实现 |
+| 0089 | [主动后台子代理委托](/adr/0089-proactive-background-subagent-delegation) | 部分被 [async-background-task-and-subagent-scheduling](/adr/async-background-task-and-subagent-scheduling) 取代 |
 | 0090 | [用户可配置的关闭行为](/adr/0090-user-configurable-close-behavior-close-to-tray) | 已接受待实现 |
 | 0091 | [将 provider 限流路由到有界的同回合重试](/adr/0091-rate-limit-same-turn-retry) | 已接受（修订 ADR 0050） |
 | 0092 | [使用插件拥有的表面与宿主窗口控制胶囊](/adr/0092-plugin-owned-panel-surface) | 已接受 |
@@ -236,7 +237,7 @@ ADR 记录那些不应被静默改变的架构选择。中文入口与英文索�
 | 0163 | [转录文件引用渲染为可预览的芯片](/adr/0163-transcript-file-reference-chips) | 已接受 |
 | 0164 | [父级 agent 跨对话协作](/adr/0164-parent-cross-conversation-a2a) | 已被 ADR 0165 取代 |
 | 0165 | [撤回 A2A / Peer 协调栈](/adr/0165-withdraw-a2a-peer-stack) | 已接受（取代 ADR 0147 / ADR 0162 / ADR 0164） |
-| 0166 | [由父级判断的子智能体生命周期](/adr/0166-parent-judged-subagent-lifetime) | 已接受（修订 ADR 0089 / ADR 0119 / ADR 0129；致命错误路径由 ADR 0189 修订） |
+| 0166 | [由父级判断的子智能体生命周期](/adr/0166-parent-judged-subagent-lifetime) | 部分被 [async-background-task-and-subagent-scheduling](/adr/async-background-task-and-subagent-scheduling) 取代（修订 ADR 0089 / ADR 0119 / ADR 0129） |
 | 0167 | [由 Agent 选择的 Bash 超时](/adr/0167-agent-chosen-bash-timeout) | 已接受（修订 ADR 0054 / D190 / D273） |
 | 0168 | [主进程拥有的 `openExternal` http(s)/mailto 白名单](/adr/0168-main-owned-open-external-allowlist) | 已接受（修订 ADR 0109） |
 | 0169 | [插件视图的分类文件预览与实时工作区事件](/adr/0169-classified-file-preview-and-live-workspace-events) | 已接受（修订 ADR 0104 / ADR 0105 / ADR 0109 / ADR 0111） |
@@ -259,7 +260,7 @@ ADR 记录那些不应被静默改变的架构选择。中文入口与英文索�
 | 0186 | [用宿主一次性补全总结首轮会话标题](/adr/0186-session-auto-title-summary) | 已被 ADR 0323 取代 |
 | 0187 | [按焦点区分任务和交互式本机通知](/adr/0187-focus-aware-native-task-notifications) | 已接受（修订 ADR 0107 / D117） |
 | 0188 | [模型配置导入保留不同凭据](/adr/0188-preserve-distinct-import-credentials) | 已接受（修订 ADR 0179 / D342） |
-| 0189 | [父级终态错误中止残留委托](/adr/0189-parent-fatal-error-aborts-leftover-delegates) | 已接受（修订 ADR 0166 / D328） |
+| 0189 | [父级终态错误中止残留委托](/adr/0189-parent-fatal-error-aborts-leftover-delegates) | 已被 [async-background-task-and-subagent-scheduling](/adr/async-background-task-and-subagent-scheduling) 取代 |
 | 0190 | [宿主门控的大文件与拖拽文件访问](/adr/0190-host-gated-large-file-and-drop-access) | 已接受 |
 | 0191 | [明确标注两个 macOS 发布架构](/adr/0191-label-both-macos-release-architectures) | 已接受（修订 ADR 0145 / D353） |
 | 0192 | [为已配置模型设置别名并允许复制模型 id](/adr/0192-model-alias) | 已接受（修订 D266） |
@@ -319,6 +320,7 @@ ADR 记录那些不应被静默改变的架构选择。中文入口与英文索�
 | 0342 | [内置电脑操作是宿主拥有、以用户挑选的作用域授权为门的能力](/adr/0342-os-computer-use-capability) | 提议中（D681；修订非目标第 9 条） |
 | 0340 | [插件可访问任意会话（新增 .all 权限）](/adr/0340-plugin-session-all-scope) | 已接受（修订 ADR 0200、ADR 0323；D680） |
 | 0344 | [电脑操作默认授权整个桌面，“停止”就是边界](/adr/0344-computer-use-whole-desktop-grant) | 已接受（D682；修订 ADR 0342 第 4、6 条） |
+| global-context-strategies | [单一全局上下文策略，由宿主保障正确性](/adr/global-context-strategies) | 已实现候选 |
 
 ## 什么时候看 ADR
 

@@ -8,6 +8,7 @@ import { redactValue } from "./logger";
 import { getModuleDirectory } from "./module-path";
 
 export type {
+  ExpertSidecarBridge,
   LocalToolHandler,
   LocalToolResult,
   ProjectInstructionResolver,

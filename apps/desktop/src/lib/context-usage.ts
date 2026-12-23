@@ -2,6 +2,7 @@ import {
   contextOccupancyTokens,
   effectiveContextWindow,
   modelWireIdsEqual,
+  summarizeModelCalls,
   type ContextUsageDisplay,
   type MessageUsage,
   type ModelBinding,
@@ -45,9 +46,6 @@ export type TurnUsageBreakdown = {
  * buckets. Reasoning tokens are already part of `outputTokens`, so they are
  * never added again. Subagent spend stays out: only the parent messages'
  * usage is aggregated here, consistent with ADR 0171.
- *
- * This is a turn aggregate, unlike the composer context inspector, which
- * describes only the newest model request (D355 / ADR 0193).
  */
 export function turnUsageBreakdown(usage?: MessageUsage): TurnUsageBreakdown {
   const inputTokens = positiveTokenCount(usage?.inputTokens);
@@ -323,7 +321,10 @@ export function aggregateToolTokenUsage(
 export function calculateTokenRate(
   outputTokens: number,
   responseDurationMs: number | undefined,
+  usage?: MessageUsage,
 ): number | undefined {
+  const calls = usage && summarizeModelCalls(usage);
+  if (calls?.complete && calls.average !== undefined) return Math.round(calls.average * 10) / 10;
   if (
     !Number.isFinite(outputTokens) ||
     outputTokens <= 0 ||
@@ -368,14 +369,10 @@ export function settleStoppedAssistantMetrics(
   };
 }
 
-/**
- * Calculate the provider-reported prompt cache hit rate.
- * `inputTokens` is the uncached prompt portion and `cacheReadTokens` is the
- * portion served from cache, so cache writes do not affect this denominator.
- */
 export function calculateCacheRate(
   inputTokens: number,
   cacheReadTokens: number | undefined,
+  cacheWriteTokens = 0,
 ): number | undefined {
   if (
     !Number.isFinite(inputTokens) ||
@@ -387,7 +384,7 @@ export function calculateCacheRate(
     return undefined;
   }
 
-  const promptTokens = inputTokens + cacheReadTokens;
+  const promptTokens = inputTokens + cacheReadTokens + positiveTokenCount(cacheWriteTokens);
   if (promptTokens <= 0) return undefined;
-  return Math.round((cacheReadTokens / promptTokens) * 100);
+  return Math.round((cacheReadTokens / promptTokens) * 1000) / 10;
 }

@@ -17,12 +17,12 @@
 //! implementation this was modelled on:
 //!
 //! * A sender with `TokenUIAccess` is exempt, because UIPI exempts it.
-//! * A target whose token cannot be read is **not** treated as higher. Reading
-//!   a protected or service token can legitimately fail for a window the user
-//!   wants driven, and a hard refusal mislabelled as "elevated" is a dead end
-//!   the model can never work around. The failure mode of guessing wrong here is
-//!   a silent no-op, which the action layer reports as unattributed; the failure
-//!   mode of refusing is a capability that looks broken on a working window.
+//! * A target whose token cannot be read is `Unknown`, never "higher": the
+//!   refusal then says the level could not be read instead of naming an
+//!   elevation that was never observed. Callers still refuse it — input to a
+//!   window whose level could not be verified may be dropped silently — and
+//!   the window list has no separate reason for it, so it is listed under
+//!   `elevated`.
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -36,9 +36,11 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+use super::DesktopError;
+
 // The named levels document the scale the comparison uses, and keep `rid_name`
-// and the tests reading the same numbers. Only `blocks` needs the arithmetic, so
-// most of them have no production caller.
+// and the tests reading the same numbers. Only `rid_name` and the tests
+// reference most of them directly.
 /// `SECURITY_MANDATORY_UNTRUSTED_RID`
 #[allow(dead_code)]
 pub(super) const RID_UNTRUSTED: u32 = 0x0000;
@@ -91,25 +93,38 @@ pub(super) fn rid_name(rid: u32) -> &'static str {
 /// The integrity RID of this process.
 pub(super) fn sender() -> Option<Sender> {
     // A failed read must not be memoised: an early failure would otherwise
-    // disable every later check for the life of the process.
-    static SENDER: OnceLock<Option<Sender>> = OnceLock::new();
-    *SENDER.get_or_init(|| {
-        // SAFETY: `GetCurrentProcess` returns a pseudo-handle that needs no
-        // closing; the token handle is closed below.
-        unsafe {
-            let mut token = HANDLE::default();
-            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
-                return None;
-            }
-            let rid = token_integrity_rid(token);
-            let ui_access = token_ui_access(token);
-            let _ = CloseHandle(token);
-            Some(Sender {
-                rid: rid?,
-                ui_access,
-            })
+    // disable every later check for the life of the process. Only a
+    // successful read is stored, so a transient failure is retried next time.
+    static SENDER: OnceLock<Sender> = OnceLock::new();
+    if let Some(sender) = SENDER.get() {
+        return Some(*sender);
+    }
+    let sender = read_sender()?;
+    let _ = SENDER.set(sender);
+    Some(sender)
+}
+
+/// Read this process's own integrity level and UIPI exemption.
+fn read_sender() -> Option<Sender> {
+    // SAFETY: `GetCurrentProcess` returns a pseudo-handle that needs no
+    // closing; the token handle is closed below.
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            tracing::warn!("computer use: failed to open own process token for integrity check");
+            return None;
         }
-    })
+        let rid = token_integrity_rid(token);
+        let ui_access = rid.map(|_| token_ui_access(token));
+        let _ = CloseHandle(token);
+        match (rid, ui_access) {
+            (Some(rid), Some(ui_access)) => Some(Sender { rid, ui_access }),
+            _ => {
+                tracing::warn!("computer use: failed to read own token integrity level");
+                None
+            }
+        }
+    }
 }
 
 /// The integrity RID of a process, or `None` when its token cannot be read.
@@ -164,19 +179,60 @@ pub(super) enum Verdict {
 
 /// Decide whether input to this process can be delivered.
 ///
-/// This is separate from [`blocks`] because "allowed" and "cannot tell" lead to
-/// different actions. `blocks` is used where the caller only needs to know
-/// whether a refusal is required; the action path uses the verdict, because
-/// sending input whose delivery is unverified is exactly the silent failure the
-/// module exists to prevent.
+/// This is separate from [`blocks`] (used only by tests) because "allowed" and
+/// "cannot tell" lead to different outcomes: sending input whose delivery is
+/// unverified is exactly the silent failure the module exists to prevent.
 pub(super) fn verdict(pid: u32) -> Verdict {
+    if pid == 0 {
+        return Verdict::Unknown;
+    }
     let Some(sender) = sender() else {
         return Verdict::Unknown;
     };
     if sender.ui_access {
         return Verdict::Allowed;
     }
-    match process_integrity_rid(pid) {
+    classify(sender, process_integrity_rid(pid))
+}
+
+/// Whether the integrity comparison puts a window out of reach.
+///
+/// The window list and the bind path ask the same question the action path
+/// does: a target is out of reach only when its integrity level really is
+/// above ours, or when the level cannot be read. A window at our own level
+/// stays reachable even when both processes run elevated — the token's
+/// elevation flag cannot tell those apart, and using it here left a fully
+/// elevated desktop with no usable window at all. The shared target-refusal
+/// contract has no separate reason for an unreadable level, so it is listed
+/// under `elevated`.
+pub(super) fn elevated_refusal(verdict: Verdict) -> bool {
+    !matches!(verdict, Verdict::Allowed)
+}
+
+/// Fail closed when the target process's integrity level blocks or cannot be verified.
+pub(super) fn ensure_allowed(pid: u32, subject: &str) -> Result<(), DesktopError> {
+    match verdict(pid) {
+        Verdict::Blocked(_, _) => Err(DesktopError::Elevated),
+        // Pending an answer is not the same as "safe": UIPI drops input to a
+        // higher target without telling us, so an unverified target is refused
+        // rather than guessed at.
+        Verdict::Unknown => Err(DesktopError::Failed(format!(
+            "the integrity level of {subject} could not be read"
+        ))),
+        Verdict::Allowed => Ok(()),
+    }
+}
+
+/// The comparison itself, without reading any token.
+///
+/// Split out so the whole scale — below, equal, above, unreadable, and the
+/// `TokenUIAccess` exemption — is tested on synthetic levels instead of only
+/// on whatever level this process happens to run at.
+fn classify(sender: Sender, target: Option<u32>) -> Verdict {
+    if sender.ui_access {
+        return Verdict::Allowed;
+    }
+    match target {
         Some(target) if target > sender.rid => Verdict::Blocked(sender.rid, target),
         Some(_) => Verdict::Allowed,
         None => Verdict::Unknown,
@@ -190,24 +246,33 @@ fn token_integrity_rid(token: HANDLE) -> Option<u32> {
     let mut needed: u32 = 0;
     // SAFETY: a null buffer with zero length asks only for the size.
     let sized = unsafe { GetTokenInformation(token, TokenIntegrityLevel, None, 0, &mut needed) };
-    if sized.is_ok() || needed == 0 {
+    let min_size = std::mem::size_of::<TOKEN_MANDATORY_LABEL>();
+    if sized.is_ok() || (needed as usize) < min_size {
         return None;
     }
-    let mut buffer = vec![0u8; needed as usize];
-    // SAFETY: the buffer is at least `needed` bytes and outlives the call.
+    // Back the query with `u64` words so the buffer satisfies the alignment of
+    // `TOKEN_MANDATORY_LABEL` (which carries a `PSID` pointer) and the inline
+    // `SID` that follows it.
+    let words = (needed as usize).div_ceil(std::mem::size_of::<u64>());
+    let mut buffer = vec![0u64; words];
+    let mut returned: u32 = 0;
+    // SAFETY: the buffer is at least `needed` bytes, 8-byte aligned, and
+    // outlives the call.
     unsafe {
         GetTokenInformation(
             token,
             TokenIntegrityLevel,
             Some(buffer.as_mut_ptr().cast::<c_void>()),
             needed,
-            &mut needed,
+            &mut returned,
         )
     }
     .ok()?;
-    // SAFETY: the call filled a `TOKEN_MANDATORY_LABEL` at the start of the
-    // buffer, so the label must be read from the buffer's first byte — not from
-    // the `Vec`'s own stack header, which is what a reference to `buffer` gives.
+    if (returned as usize) < min_size {
+        return None;
+    }
+    // SAFETY: the call filled a `TOKEN_MANDATORY_LABEL` at the aligned start of
+    // the buffer and wrote at least `size_of::<TOKEN_MANDATORY_LABEL>()` bytes.
     // The SID is validated by the count read below before any sub-authority is
     // addressed.
     unsafe {
@@ -247,7 +312,7 @@ fn token_ui_access(token: HANDLE) -> bool {
             &mut returned,
         )
     };
-    result.is_ok() && value != 0
+    result.is_ok() && returned == std::mem::size_of::<u32>() as u32 && value != 0
 }
 
 #[cfg(test)]
@@ -280,6 +345,39 @@ mod tests {
     fn an_unreadable_target_is_unknown_rather_than_elevated() {
         // pid 0 is the idle process; it is never readable and never a target.
         assert_eq!(process_integrity_rid(0), None);
+        assert_eq!(verdict(0), Verdict::Unknown);
         assert_eq!(blocks(0), None);
+    }
+
+    /// The rule is "strictly above us is blocked": the same level is allowed,
+    /// which is what keeps a fully elevated desktop operable, and an unreadable
+    /// level is unknown rather than blocked.
+    #[test]
+    fn only_a_strictly_higher_level_is_blocked() {
+        let sender = Sender {
+            rid: RID_HIGH,
+            ui_access: false,
+        };
+        assert_eq!(classify(sender, Some(RID_HIGH)), Verdict::Allowed);
+        assert_eq!(classify(sender, Some(RID_MEDIUM)), Verdict::Allowed);
+        assert_eq!(
+            classify(sender, Some(RID_SYSTEM)),
+            Verdict::Blocked(RID_HIGH, RID_SYSTEM)
+        );
+        assert_eq!(classify(sender, None), Verdict::Unknown);
+        let medium = Sender {
+            rid: RID_MEDIUM,
+            ui_access: false,
+        };
+        assert_eq!(
+            classify(medium, Some(RID_MEDIUM_PLUS)),
+            Verdict::Blocked(RID_MEDIUM, RID_MEDIUM_PLUS)
+        );
+        let ui_access = Sender {
+            rid: RID_MEDIUM,
+            ui_access: true,
+        };
+        assert_eq!(classify(ui_access, Some(RID_SYSTEM)), Verdict::Allowed);
+        assert_eq!(classify(ui_access, None), Verdict::Allowed);
     }
 }

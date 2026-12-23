@@ -21,7 +21,7 @@ solved.
    atomic inline chip a file gets, serialized to `@name` only at send time with a
    space on either side when a neighbor is not whitespace.
 2. **Resolution at send.** Main resolves `@name` tokens against the launch's subagent
-   catalog, and a token is a delegation only in Agent mode (ADR 0062 §4), only for a
+   catalog, and a builtin-mode token delegates in Agent or PTC (ADR 0062 §4), only for a
    catalog subagent, and only when the workspace root holds no file or folder of that
    name; Plan and Goal omit the group.
 3. **Prompt.** The model receives a short instruction to call `Task` with the named
