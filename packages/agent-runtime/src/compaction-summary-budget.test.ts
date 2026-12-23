@@ -32,6 +32,27 @@ describe("compactionSummaryLimits (#3099)", () => {
     expect(compactionSummaryLimits({ hardLimit: 15_616, requestHeadroom: 16_384, modelMaxTokens: 1_500 }))
       .toEqual({ summaryCap: 1_500, fileCap: 187, legacyOutput: 1_500 });
   });
+
+  it("does not truncate summary output when normal request headroom is narrowed (#3114)", () => {
+    // 32K window with decoupled 8% request safety headroom (2 560) still gets a 2 048 summary cap
+    // and full 6 400-token output allowance (enough for bodyCap + low reasoning reserve).
+    const small = compactionSummaryLimits({
+      contextWindow: 32_000,
+      hardLimit: 29_440,
+      requestHeadroom: 2_560,
+      modelMaxTokens: 8_192,
+    });
+    expect(small).toEqual({ summaryCap: 2_048, fileCap: 256, legacyOutput: 6_400 });
+
+    // 272K / 105K with 5% request safety headroom (13 600) keeps full 8 192 summary cap.
+    const large = compactionSummaryLimits({
+      contextWindow: 272_000,
+      hardLimit: 258_400,
+      requestHeadroom: 13_600,
+      modelMaxTokens: 105_000,
+    });
+    expect(large).toEqual({ summaryCap: 8_192, fileCap: 1_024, legacyOutput: 54_400 });
+  });
 });
 
 describe("summary request output ceiling", () => {

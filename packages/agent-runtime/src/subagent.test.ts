@@ -1065,7 +1065,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     const tools = [{
       name: "Read",
       label: "Read",
-      description: "t".repeat(2_200),
+      description: "t".repeat(4_000),
       parameters: Type.Object({}),
       execute: async () => ({
         content: [{ type: "text" as const, text: "unused" }],
@@ -1074,7 +1074,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     }];
     const { run } = createRun({
       provider: smallProvider,
-      systemPrompt: "s".repeat(6_200),
+      systemPrompt: "s".repeat(12_000),
       tools,
     });
     const prompt = vi.spyOn(run.agent, "prompt").mockResolvedValue(undefined);
@@ -1192,7 +1192,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     const { run } = createRun({
       fallbackModels: [{ key: "small/small-model", provider: small }],
     });
-    const brief = { role: "user", content: "y".repeat(12_000), timestamp: 1 };
+    const brief = { role: "user", content: "y".repeat(16_000), timestamp: 1 };
     const failure = {
       ...assistantMessage({ content: [], stopReason: "error" }),
       errorMessage: "prompt is too long",
@@ -1225,7 +1225,7 @@ describe("SubagentRun context budget (ADR 0299)", () => {
     const { run, events } = createRun({
       fallbackModels: [{ key: "big/big-model", provider: big }],
     });
-    const brief = { role: "user", content: "y".repeat(12_000), timestamp: 1 };
+    const brief = { role: "user", content: "y".repeat(16_000), timestamp: 1 };
     const failure = {
       ...assistantMessage({ content: [], stopReason: "error" }),
       errorMessage: "prompt is too long",

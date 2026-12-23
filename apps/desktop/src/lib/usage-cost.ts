@@ -56,11 +56,11 @@ function knownCost(usage: MessageUsage): number | undefined {
 }
 
 /** Per-provider buckets of one turn's ledger, shaped like the session rollup. */
-export function turnProviderCosts(usage: MessageUsage | undefined): ProviderUsageCost[] {
+export function turnProviderCosts(usage: MessageUsage | undefined, legacy?: readonly MessageUsage[]): ProviderUsageCost[] {
   if (!usage) return [];
   const records: MessageUsage[] = usage.operations?.length
-    ? usage.operations
-    : [usage];
+    ? [...usage.operations, ...(legacy ?? [])]
+    : legacy?.length ? [...legacy] : [usage];
   const buckets = new Map<string | undefined, ProviderUsageCost>();
   for (const record of records) {
     const providerId = record.providerId || undefined;
@@ -81,7 +81,19 @@ export function turnProviderCosts(usage: MessageUsage | undefined): ProviderUsag
     }
     buckets.set(providerId, bucket);
   }
-  return [...buckets.values()];
+  const costs = [...buckets.values()];
+  if (usage.operations?.length && usage.totalTokens > records.reduce((sum, record) => sum + record.totalTokens, 0)) {
+    const aggregate = knownCost(usage);
+    const attributed = costs.reduce((sum, bucket) => sum + bucket.total, 0);
+    const priced = aggregate !== undefined && aggregate >= attributed && costs.every(bucket => !bucket.unpricedRequests);
+    costs.push({
+      total: priced ? aggregate - attributed : 0,
+      pricedRequests: priced ? 1 : 0,
+      reportedRequests: priced && usage.costStatus === "reported" ? 1 : 0,
+      unpricedRequests: priced ? 0 : 1,
+    });
+  }
+  return costs;
 }
 
 export function summarizeUsageCost(

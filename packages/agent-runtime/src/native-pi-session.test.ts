@@ -854,12 +854,17 @@ describe("native fork children", () => {
         void gate.then(() => { const message = response(); stream.push({ type: "done", reason: "stop", message }); stream.end(message); });
         return stream;
       });
-      await service.prompt(summary.id, "hold the turn", () => {});
+      expect(service.hasActiveTurn()).toBe(false);
+      const opening = service.prompt(summary.id, "hold the turn", () => {});
+      expect(service.hasActiveTurn()).toBe(true);
+      await opening;
       await expect.poll(() => service.status(summary.id).status.isRunning).toBe(true);
+      expect(service.hasActiveTurn()).toBe(true);
       expect(errorCode(() => service.fork({ id: summary.id }))).toBe("AGENT_BUSY");
       expect(groupEntries(f.group)).toEqual(before);
       release();
       await expect.poll(() => service.status(summary.id).status.isRunning).toBe(false);
+      expect(service.hasActiveTurn()).toBe(false);
     } finally { service.disposeAll(); }
 
 

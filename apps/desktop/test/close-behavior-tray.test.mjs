@@ -129,7 +129,7 @@ test("close behavior is not settable on macOS", () => {
   assert.match(body, /behavior !== "tray" && behavior !== "quit"/);
 });
 
-test("explicit quit asks for confirmation except probes and update restarts", () => {
+test("probes and update restarts bypass the explicit quit decision", () => {
   assert.match(closeBehaviorSource, /const confirmQuitDialog = async/);
   assert.match(closeBehaviorSource, /labels\.tray\.confirmQuitTitle/);
   const quitHandler = shutdownSource.slice(
@@ -140,7 +140,7 @@ test("explicit quit asks for confirmation except probes and update restarts", ()
   assert.match(
     body,
     /!state\.quitConfirmed && !isAutomatedMode && !isUpdateRestart/,
-    "automated probes and update restarts are the only confirmation exemptions",
+    "automated probes and update restarts bypass activity checks and dialogs",
   );
   assert.match(
     body,
@@ -150,10 +150,10 @@ test("explicit quit asks for confirmation except probes and update restarts", ()
   // The installer for an in-app update is spawned before app.quit(); a dialog
   // in front of that quit makes the installer time out and the update fail.
   assert.ok(
-    body.indexOf("isUpdateRestart") < body.indexOf("confirmQuitDialog()"),
+    body.indexOf("isUpdateRestart") < body.indexOf("confirmExplicitQuit()"),
     "the update-restart exemption must gate the dialog, not follow it",
   );
-  assert.match(body, /confirmQuitDialog\(\)/);
+  assert.match(body, /confirmExplicitQuit\(\)/);
   // Window-close Quit already chose to exit in the close-behavior dialog.
   assert.match(
     windowSource,

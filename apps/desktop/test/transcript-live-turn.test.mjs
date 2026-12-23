@@ -28,7 +28,7 @@ test("the history list keeps a non-tail live turn active", () => {
   assert.match(transcript, /liveTurnId=\{liveTurnId\}/);
   assert.match(
     assistantTurn,
-    /isActive=\{entry\.kind === "assistant-turn" && entry\.id === liveTurnId\}/,
+    /isActive=\{entry\.kind === "assistant-turn" && \(activeEntries\?\.has\(entry\.id\) \?\? entry\.id === liveTurnId\)\}/,
   );
   // The bail-out comparator must hear the same signal, or a settled list would
   // keep a turn that just went live frozen in its inactive rendering.
@@ -63,9 +63,11 @@ test("a non-tail live turn renders running and open until its rows settle", asyn
     const liveId = liveHistoryTurnId(history, tail);
     assert.equal(tail.kind, "message");
     assert.notEqual(liveId, undefined);
-    const render = (liveTurnId) => renderToStaticMarkup(createElement(I18nextProvider, { i18n },
+    const render = (liveTurnId, activeEntries) => renderToStaticMarkup(createElement(I18nextProvider, { i18n },
       createElement(SlotSessionProvider, { sessionId: "fixture" },
-        createElement(TranscriptHistory, { entries: history, isRunning: true, liveTurnId }))));
+        createElement(TranscriptHistory, { entries: history, isRunning: true, liveTurnId, activeEntries }))));
+    assert.match(render(undefined, new Set([liveId])), /class="turn-process open active"/);
+    assert.doesNotMatch(render(liveId, new Set(["other"])), /class="turn-process open active"/);
     const live = render(liveId);
     assert.match(live, /Running/);
     assert.match(live, /class="turn-process open active"/);

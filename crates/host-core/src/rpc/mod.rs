@@ -20,6 +20,7 @@ mod review_actions_rpc;
 mod review_query_rpc;
 mod scheduled_rpc;
 mod scheduled_tools;
+mod session_append;
 mod session_artifacts_rpc;
 mod session_configuration;
 mod session_display;
@@ -2916,19 +2917,16 @@ pub(crate) async fn handle_request(
                     .ok_or_else(|| rpc_err(1002, "message required", "INVALID_PARAMS"))?,
             )
             .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let turn_id = params
-                .get("turnId")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
+            let turn_id = params.get("turnId").and_then(Value::as_str);
             let st = state.lock().await;
-            let inserted_user_message_id = sessions::append_message_with_receipt(
+            session_append::append(
                 &st.db,
                 session_id,
                 &message,
-                turn_id.as_deref(),
+                turn_id,
+                params.get("retryFromTurnId"),
+                params.get("retryFromTurnIds"),
             )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "ok": true, "insertedUserMessageId": inserted_user_message_id }))
         }
         "session.saveInflightMessage" => {
             let session_id = params

@@ -37,12 +37,14 @@ export function ContextCostKpis({
   open,
   sessionId,
   turnUsage,
+  legacyUsage,
   refreshKey,
   loadSessionCost,
 }: {
   open: boolean;
   sessionId?: string;
   turnUsage: MessageUsage;
+  legacyUsage?: MessageUsage[];
   /** Changes whenever the session may have been billed again. */
   refreshKey: string;
   loadSessionCost?: (sessionId: string) => Promise<SessionUsageCost>;
@@ -56,7 +58,7 @@ export function ContextCostKpis({
     refreshKey,
     ...(loadSessionCost ? { load: loadSessionCost } : {}),
   });
-  const turnView = usageCostView(summarizeUsageCost(turnProviderCosts(turnUsage), subscriptions));
+  const turnView = usageCostView(summarizeUsageCost(turnProviderCosts(turnUsage, legacyUsage), subscriptions));
   const turn = turnView.kind === "unknown" ? undefined : usageCostText(turnView, t, i18n.language);
   const total = sessionCostValue(session, subscriptions, t, i18n.language);
   if (!turn && !total) return null;
