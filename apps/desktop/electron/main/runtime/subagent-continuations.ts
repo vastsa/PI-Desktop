@@ -198,9 +198,19 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
     if (disposed || deps.isQuitting()) return;
     const claimed = new Set<string>();
     for (const batch of batches.values()) {
-      if (batch.source !== source) continue;
+      const lostDispatch = confirmed && batch.dispatch?.sidecar === source;
+      if (batch.source !== source && !lostDispatch) continue;
       for (const id of batch.ids) claimed.add(recovery.key(batch.sessionId, id));
       if (batch.acceptedTurnId || pendingAcks.has(batch)) continue;
+      if (lostDispatch) {
+        // No further receipt can arrive. Retain the result, not the dead
+        // dispatch or permission to replay a possibly accepted prompt.
+        batch.cancelled = true;
+        batch.dispatch = undefined;
+        batches.delete(batch.key);
+        recovery.show(batch, "delivery_unconfirmed");
+        continue;
+      }
       batch.recovered = true;
       recovery.show(batch, "delivery_unconfirmed");
     }

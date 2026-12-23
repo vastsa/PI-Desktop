@@ -3,7 +3,7 @@ import test from "node:test";
 import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { createSubagentContinuationCoordinator } = await import("../electron/main/runtime/subagent-continuations.ts");
-const { persistTaskReport, recordPromptReceipt } = await import("../electron/main/runtime/subagent-handoff.ts");
+const { assertReportCurrent, persistTaskReport, recordPromptReceipt } = await import("../electron/main/runtime/subagent-handoff.ts");
 const summary = { sessionId: "s", delegationId: "d", parentToolCallId: "call", taskTurnId: "t", agentName: "fixer", startedAt: 1, turns: 1, toolCalls: 2, status: "running" };
 const delivery = { delegationId: "d", agentName: "fixer", turns: 2, toolCalls: 3, durationMs: 10, status: "completed", report: "done", reportKind: "final" };
 const started = { sessionId: "s", phase: "started", summary };
@@ -236,7 +236,8 @@ test("exit after ambiguous dispatch retains the report without replay on a repla
   const f = fixture(t, { start: () => { throw new Error("lost response"); } });
   f.enqueue();
   await t.waitFor(() => assert.equal(f.notices.at(-1)?.[0]?.issue, "delivery_unconfirmed"));
-  await f.exit();
+  const old = await f.exit();
+  assert.throws(() => assertReportCurrent(f.starts[0], old, "s"), { errorCode: "SUBAGENT_DELIVERY_REVOKED" });
   f.coordinator.observe(f.sidecar(), { sessionId: "s", turnId: "turn-1", event: { type: "turn_start" } });
   const [row] = await f.list();
   assert.equal(row.issue, "delivery_unconfirmed");

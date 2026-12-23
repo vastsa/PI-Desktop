@@ -97,7 +97,7 @@ export function createSubagentRecovery(deps: {
         parentToolCallId: item.parentToolCallId ?? row?.parentToolCallId, issue,
         deliveryErrorCode: batch.rejected,
       });
-      if (issue === "delivery_rejected") runs.delete(id);
+      if (issue === "delivery_rejected" || batch.cancelled) runs.delete(id);
       dirty = true;
     }
     if (dirty) changed(batch.sessionId);

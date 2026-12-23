@@ -38,6 +38,7 @@ const retry = createRetryScenario();
 let fixtureError;
 
 const server = createServer(async (req, res) => {
+  if (fixtureError) return res.writeHead(500).end();
   if (req.method === "GET" && req.url === "/v1/models") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ object: "list", data: [{ id: "deepseek-flash", object: "model" }] }));
@@ -47,6 +48,7 @@ const server = createServer(async (req, res) => {
   try {
     let raw = "";
     for await (const chunk of req) raw += chunk;
+    if (fixtureError) return res.writeHead(500).end();
     body = JSON.parse(raw);
     requests.push(body);
     if (requests.length > 4) requests.shift();

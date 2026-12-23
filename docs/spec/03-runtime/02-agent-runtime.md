@@ -2386,6 +2386,8 @@ Main freezes ordered membership on first attempt. Retry the same `TaskReport`
 identity separately from newer results. A claim is a lease, not acceptance.
 After acceptance retry only outstanding item ACKs, not the prompt or the task.
 An ambiguous prompt waits for evidence from its original turn and sidecar.
+Confirmed exit of that sidecar retires the outstanding dispatch and preserves
+its report as delivery unconfirmed, without admitting a duplicate prompt.
 For TaskReport prompts the sidecar marks explicit pre-dispatch RPC errors
 with `data.promptAccepted: false`. Only this negative receipt (not a local
 timeout) permits retry after an ambiguous transport boundary. Stop all,
