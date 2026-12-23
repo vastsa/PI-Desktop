@@ -10,6 +10,10 @@
   When the context refills right after every compaction, or compaction keeps
   failing, automatic compaction pauses with a message; run `/compact` to retry
   (#3099).
+- Automatic background Bash and subagent continuations now reach the model as
+  framed untrusted tool data on Anthropic Messages providers with thinking
+  enabled, instead of a fabricated unsigned tool call that strict endpoints
+  rejected and that kept poisoning later turns (#3102).
 - Long-running chats now keep pending background results when automatic
   continuation reaches its limit. Continue from the composer without sending
   a new message, or change the limit under Settings → Behavior (#3074).
