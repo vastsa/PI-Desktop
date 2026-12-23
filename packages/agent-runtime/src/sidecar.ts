@@ -22,6 +22,7 @@ import {
   type RuntimePromptAttachment,
   type RuntimeProviderConfig,
 } from "./runtime.js";
+import { getSidecarHealth } from "./sidecar-health.js";
 import { SubagentScheduler } from "./subagent-scheduler.js";
 import { dispatchSubagentSchedulerRpc } from "./sidecar-subagent-rpc.js";
 import type { PluginSkillDef } from "./plugin-skills-prompt.js";
@@ -438,12 +439,7 @@ async function handle(method: string, params: any, admission?: ReportAdmission):
     case "sidecar.health":
       // Retained runtimes may be idle. Never open a service or scan session
       // files just to decide whether quitting would interrupt work.
-      return {
-        ok: true,
-        runtimes: runtimes.size,
-        busy: (nativePiServiceFactory?.().hasActiveTurn() ?? false) ||
-          [...runtimes.values()].some((runtime) => runtime.getStatus().isRunning),
-      };
+      return getSidecarHealth(runtimes, subagentScheduler, nativePiServiceFactory?.().hasActiveTurn() ?? false);
     case "native.session.list": {
       const service = await getNativePiService();
       return { sessions: await service.list({ projectPaths: nativeProjectPaths(params) }) };

@@ -34,6 +34,10 @@ const { onConfirmedQuit, resetConfirmedQuitForTests } = await import(
 const { createScheduledRunner } = await import("../electron/main/runtime/scheduled-runner.ts");
 const { createBackgroundContinuationCoordinator } = await import("../electron/main/runtime/background-continuations.ts");
 
+const { createSubagentContinuationCoordinator } = await import("../electron/main/runtime/subagent-continuations.ts");
+const { SubagentScheduler } = await import("../../../packages/agent-runtime/src/subagent-scheduler.ts");
+const { getSidecarHealth } = await import("../../../packages/agent-runtime/src/sidecar-health.ts");
+
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 function installQuitHandler(answers, overrides = {}) {
@@ -99,6 +103,91 @@ test("idle Quit skips the dialog and still drains persistence before stopping th
   await state.shutdownPromise;
   assert.equal(state.shutdownComplete, true);
   assert.deepEqual(calls, ["backgroundTasks.list", "sidecar.health", "teardown", "sidecar", "persist", "host"]);
+});
+
+test("Quit preserves running or undelivered delegates, including Main-owned ACKs, until settled", async (t) => {
+  const scheduler = new SubagentScheduler();
+  const sessionId = "detached-session";
+  const record = {
+    delegationId: "delegate", agentName: "explorer", modelId: "fixture",
+    thinkingLevel: "off", status: "running", startedAt: Date.now(),
+    completion: Promise.resolve(), abort() {}, stopRequested: false,
+    turns: 1, toolCalls: 0, reportDelivered: false,
+  };
+  scheduler.sessionDelegations(sessionId).set(record.delegationId, record);
+  const runtimes = new Map([["parent", { getStatus: () => ({ isRunning: false }) }]]);
+  const ackApplied = Promise.withResolvers();
+  const ackResponse = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const admit = Promise.withResolvers();
+  const host = { async call() { return { tasks: [] }; }, async dispose() {} };
+  const sidecar = {
+    async call(method, params) {
+      if (method === "sidecar.health") return getSidecarHealth(runtimes, scheduler, false);
+      if (method === "agent.listPendingSubagentDeliveries") return { sessions: scheduler.listPendingDeliveries() };
+      if (method === "agent.claimSubagentDeliveries") return { deliveries: scheduler.claimDeliveries(params.sessionId, params.ids) };
+      if (method === "agent.ackSubagentDeliveries") {
+        const acknowledged = scheduler.ackDeliveries(params.sessionId, params.ids);
+        ackApplied.resolve();
+        await ackResponse.promise;
+        return { ok: true, acknowledged };
+      }
+      assert.fail(method);
+    },
+    async dispose() {},
+  };
+  const coordinator = createSubagentContinuationCoordinator({
+    getSidecar: () => sidecar, getHost: () => host, isQuitting: () => false,
+    log: assert.fail, debounceMs: 0,
+    async start(sid, origin) {
+      assert.equal(sid, sessionId);
+      assert.equal(origin.deliveries[0].report, "Finished.");
+      started.resolve();
+      await admit.promise;
+    },
+  });
+  t.after(() => { admit.resolve(); ackResponse.resolve(); coordinator.dispose(); });
+  const { state, calls } = installIdleHandler(t, {
+    getHost: () => host, getSidecar: () => sidecar,
+    hasActiveSessionWork: coordinator.hasOutstandingWork,
+  });
+  async function cancelQuit() {
+    app.quit();
+    await settle();
+    assert.equal(state.quitting, false);
+    assert.equal(state.shutdownComplete, false);
+    assert.equal(calls.at(-1), "dialog");
+  }
+  // A stopped parent does not imply an idle sidecar.
+  await cancelQuit();
+  assert.equal(record.status, "running");
+  // No active children, but a completed report has not yet been delivered.
+  record.status = "completed";
+  record.completedAt = Date.now();
+  record.result = { status: "completed", report: "Finished." };
+  scheduler.recordSettled(sessionId, record);
+  assert.equal(scheduler.activeCount(sessionId), 0);
+  assert.equal(scheduler.outstandingDeliveryCount(sessionId), 1);
+  await cancelQuit();
+  coordinator.wake();
+  await started.promise;
+  assert.equal(scheduler.outstandingDeliveryCount(sessionId), 1);
+  await cancelQuit();
+  // Scheduler ACK has been applied, but Main has not received the response.
+  admit.resolve();
+  await ackApplied.promise;
+  assert.equal((await sidecar.call("sidecar.health")).busy, false);
+  assert.equal(coordinator.hasOutstandingWork(), true);
+  await cancelQuit();
+  ackResponse.resolve();
+  await settle();
+  assert.equal(coordinator.hasOutstandingWork(), false);
+  assert.equal(scheduler.outstandingDeliveryCount(sessionId), 0);
+  app.quit();
+  await settle();
+  await state.shutdownPromise;
+  assert.equal(state.shutdownComplete, true);
+  assert.equal(calls.filter(item => item === "dialog").length, 4);
 });
 
 for (const alreadyFocused of [true, false]) {

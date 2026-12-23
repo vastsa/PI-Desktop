@@ -195,5 +195,5 @@ export function createSubagentRecovery(deps: {
       }
     }
   }
-  return { status, lifecycle, show, list, cancel, exited, key, dispose() { runs.clear(); views.clear(); snapshots.clear(); } };
+  return { status, lifecycle, show, list, cancel, exited, key, hasOutstandingWork: () => runs.size > 0, dispose() { runs.clear(); views.clear(); snapshots.clear(); } };
 }

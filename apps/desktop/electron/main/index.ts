@@ -1273,7 +1273,8 @@ registerShutdownHandlers({
     isDictating() ||
     liveCallService.hasActiveCall() ||
     scheduledRunsBySession.size > 0 ||
-    claimedExecutionSessions.size > 0,
+    claimedExecutionSessions.size > 0 ||
+    subagentContinuations.hasOutstandingWork(),
   getHost,
   getSidecar,
   getMcpControl: () => mainState.mcpControl,

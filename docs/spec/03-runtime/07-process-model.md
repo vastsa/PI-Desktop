@@ -289,8 +289,10 @@ intercepted by a stale shell affordance.
 all sessions for turns, finalization, queued session operations, claimed
 executions, scheduled runs, dictation and live calls. If quiet, Main checks
 Host `backgroundTasks.list` and sidecar `sidecar.health` concurrently. The
-additive `busy` flag covers running runtimes and opening or active native Pi
-turns. Retained idle runtimes do not count. Main checks local activity and backend identity
+additive `busy` flag covers running runtimes, opening or active native Pi
+turns, running subagents, pending and claimed-but-unacknowledged reports. Main
+also tracks its own outstanding delivery batches and recovery work. Retained
+idle runtimes do not count. Main checks local activity and backend identity
 again after the replies. Only verified idle skips confirmation. Missing,
 invalid or failed replies and a one-second timeout keep the warning. Cancel
 leaves the app running. Only the shutdown

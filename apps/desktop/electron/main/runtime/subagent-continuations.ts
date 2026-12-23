@@ -227,6 +227,7 @@ export function createSubagentContinuationCoordinator(deps: CoordinatorDeps & {
     observe(sidecar: DeliveryClient, event: AgentEventEnvelope) {
       for (const batch of batches.values()) if (observePromptReceipt(batch, sidecar, event)) wake();
     },
+    hasOutstandingWork: () => batches.size > 0 || recovery.hasOutstandingWork(),
     pending: (sessionId: string) => [...batches.values()].some(b => b.sessionId === sessionId && !b.dispatch && !b.rejected),
     dispose() {
       disposed = true;
