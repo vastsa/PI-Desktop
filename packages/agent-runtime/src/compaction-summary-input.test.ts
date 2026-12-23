@@ -241,6 +241,19 @@ describe("compactionSummaryInputLimit", () => {
 
     expect(limit).toBe(1_200_000 - 8_192 - COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS);
   });
+
+  it("enforces an independent input limit on summary requests (#3114)", () => {
+    const limit = compactionSummaryInputLimit({
+      contextWindow: 272_000,
+      inputLimit: 200_000,
+      hardLimit: 190_000,
+      requestHeadroom: 10_000,
+      modelMaxTokens: 105_000,
+      outputCeiling: 12_288,
+    });
+
+    expect(limit).toBe(200_000 - COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS);
+  });
 });
 
 describe("planSummaryChunks", () => {

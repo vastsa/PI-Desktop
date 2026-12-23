@@ -1499,6 +1499,10 @@
   color: var(--ds-accent);
 }
 
+.context-inspector[data-level="caution"] {
+  color: var(--ds-caution);
+}
+
 .context-inspector[data-level="warning"] {
   color: var(--ds-warning);
 }

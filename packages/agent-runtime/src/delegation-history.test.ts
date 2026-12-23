@@ -42,7 +42,7 @@ function generousBudget(): ContextBudgetLimits {
 
 /** Limits with an exact hard limit, for truncation tests. */
 function budgetAt(hardLimit: number): ContextBudgetLimits {
-  return { hardLimit, requestHeadroom: 0, keepRecentTokens: 0 };
+  return { contextWindow: hardLimit, inputLimit: hardLimit, hardLimit, autoCompactAt: hardLimit, requestHeadroom: 0, keepRecentTokens: 0 };
 }
 
 /** Estimated size of a seeded list, the same heuristic the truncation applies. */

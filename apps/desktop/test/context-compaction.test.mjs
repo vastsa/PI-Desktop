@@ -169,7 +169,7 @@ test("a delegate gets the session's turn-boundary budget protection (ADR 0299)",
   assert.match(subagent, /error\.code === "CONTEXT_TOO_LARGE"/);
   // Fallback alternatives are re-evaluated against their own window before
   // switching; one that cannot fit is skipped with the reason recorded.
-  assert.match(subagent, /contextBudgetFor\(binding\.model, carried\)/);
+  assert.match(subagent, /contextBudgetFor\(binding\.model, carried, this\.opts\.contextStrategy\)/);
   assert.match(
     subagent,
     /budget\.tokens >= budget\.hardLimit[\s\S]*?recordModelFailure\(identity/,
@@ -189,7 +189,7 @@ test("a delegate gets the session's turn-boundary budget protection (ADR 0299)",
   // A resumed chain is seeded within the delegate's own budget (decision 7):
   // the oldest tool call/result pairs leave first, and a stripped carrier
   // stops claiming "toolUse".
-  assert.match(runtime, /budget: contextBudgetLimitsFor\(model\)/);
+  assert.match(runtime, /budget: contextBudgetLimitsFor\(model, this\.coordinator\.id\)/);
   assert.match(delegationHistory, /truncateSeededMessages/);
   assert.match(delegationHistory, /\.\.\.message, content, stopReason: "stop"/);
   // The compaction itself uses the runtime-owned preparation, the session's
