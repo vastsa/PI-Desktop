@@ -933,7 +933,14 @@ card again. Both must display the plan. Extended coverage edits a draft,
 repeats the click and switches
 A-to-B-to-A without replaying the consumed command. Disk contents stay intact.
 `scripts/e2e-plan-artifact-reopen.mjs` proves document content; the existing
-plan-history fixture proves renderer routing and fallback only. Request/store
+plan-history fixture proves renderer routing and fallback only. Run
+`node scripts/e2e-plan-artifact-reopen.mjs --automatic-only` to submit a pending
+plan in a fresh session and verify its actual document appears without clicking
+an opener. `plugin-standby-user-path.test.mjs` additionally holds a real sandboxed
+view's bootstrap response: an automatic plan request arriving after document
+load but before the first `view:open` subscription must be delivered once when
+that subscription is installed. Only the latest queued request is delivered,
+and an older initial URL must not supersede it. Request/store
 and IPC contract tests additionally cover proposal restoration, late receipts,
 invalid identity metadata and absent-plugin fallback.
 

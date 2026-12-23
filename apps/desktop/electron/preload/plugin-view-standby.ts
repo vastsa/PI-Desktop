@@ -10,20 +10,22 @@ const activated = standby ? new Promise<void>(resume => {
   ipcRenderer.once(PLUGIN_VIEW_ACTIVATE, () => { waiting = false; resume(); });
 }) : undefined;
 
-// A warmed page may install its location listener only after its bootstrap
-// invoke returns. Keep only the latest subject until that first subscription.
+// A loaded page may still be awaiting bootstrap before it subscribes. This
+// also applies to ordinary cold pages. Retain the latest open until then.
 let pendingLocation: unknown[] | undefined;
-let awaitingLocationSubscription = standby;
+let awaitingLocationSubscription = true;
 const locationChannel = "pi-plugin-panel-event:view:open";
 const remember = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => { if (awaitingLocationSubscription) pendingLocation = args; };
-if (standby) ipcRenderer.on(locationChannel, remember);
-export function adoptStandbyLocation(event: string, handler: (...args: unknown[]) => void) {
-  if (!standby || event !== "view:open") return;
+ipcRenderer.on(locationChannel, remember);
+export function adoptInitialViewLocation(event: string, handler: (...args: unknown[]) => void) {
+  if (event !== "view:open") return;
   awaitingLocationSubscription = false;
   ipcRenderer.removeListener(locationChannel, remember);
   const args = pendingLocation;
   pendingLocation = undefined;
-  if (args) handler(...args);
+  // Subscribers may read their initial URL immediately after registering.
+  // Replay afterwards so that an older URL cannot replace this newer command.
+  if (args) queueMicrotask(() => handler(...args));
 }
 
 // Coalesce repeated standby polling calls (e.g. appearance/workspace timers)
