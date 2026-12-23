@@ -134,10 +134,32 @@ returned as `legacy` single-root groups. Group memory and instructions are
 shared by all sessions whose primary path belongs to the group. The first
 selected root is primary at creation; `project-group/update` may promote any
 other selected root by naming it as `primary`, and the host then stores that
-root first. The primary path is the default builtin-tool workspace. The runtime
-advertises all registered roots; an absolute path under an additional root is
-canonicalized and executed against that root, while arbitrary external paths
-still require the ordinary permission flow.
+root first. A folder can be registered as an additional root in several
+groups, including when one group owns it as `primary`. Session group context
+prefers the primary owner and falls back to a sole exact secondary membership.
+The primary path is the default builtin-tool workspace. The runtime advertises
+all registered roots; an absolute path under an additional root of that group
+is canonicalized and executed against that root under the normal session
+permission mode, while arbitrary external paths still require the ordinary
+permission flow. Windows case-insensitive fallback for workspace roots requires
+a single primary match with no distinct registered spelling of the same folded
+path, and an exact registered spelling always resolves that registration first.
+Project deletion distinguishes primary conflicts (`details.ownerName`) and
+shared membership (`details.reason = "SHARED_ROOT"`) from busy sessions or tasks.
+Adding a folder that still owns chats, memory, or scheduled work without a stored
+owner — its own standalone project, or only another project's additional folder —
+is refused with `details.reason = "INDEPENDENT_OWNER"` or
+`"SECONDARY_WITHOUT_OWNER"` and `details.ownerName`, because that project keeps
+what it owns and the folder has to become a primary folder first. Another group
+cannot make a standalone project's folder its primary folder
+(`INDEPENDENT_OWNER`) either; creating a group or upgrading that project itself
+still merges it. A folder without a primary owner that several groups register
+accepts neither a primary claim nor another registration until one of them
+promotes it. Detaching a root another project still registers returns
+`details.reason = "SHARED_ROOT_IN_USE"` and that project's name. Group ownership,
+membership, and deletion compare one identity key: the normalized stored
+spelling, with case left to `canonicalize`, so two spellings of one folder never
+become two owners.
 
 Desktop compares registered roots after normalizing separators, trailing
 slashes and Windows extended drive and UNC prefixes. Preserve drive roots,
@@ -954,7 +976,8 @@ Main sends two events:
 - `pi-desktop/notification/event/changed` after `session.endTurn` returns a
   newly inserted record. Renderer merges the record into its bounded local list
   and recalculates the exact unread count. A terminal result already visible in
-  the focused current chat, repeated terminal updates, and aborted turns emit
+  the focused current chat, a `completed` turn whose session still has a running
+  background subagent, repeated terminal updates, and aborted turns emit
   nothing.
 - The durable `id` is the renderer and Electron native-delivery idempotency key.
   A repeated `notification.changed` payload for an id already present in the
@@ -1196,7 +1219,10 @@ Minimal interface:
   `WORKTREE_*` code
 - `session/open(sessionId)` — validate and select an existing durable session
   through the reviewed desktop-control path; it does not create or mutate the
-  session
+  session. When trusted plugin UI input starts an open synchronously in the
+  plugin callback and the open succeeds, the host restores, shows, and focuses
+  the main window before delivering one selection event. Deferred plugin calls,
+  MCP callers, and other non-gesture calls remain focus-neutral.
 - `session/fork({ sessionId, title?, throughMessageId? }) -> { session: SessionDetail }`
 - `session/get({ id, messageBefore?, messageAround?, messageLimit?, contentLimit? })` — without
   read-window options returns the complete UI projection; with them returns a

@@ -32,6 +32,7 @@ pub(crate) mod binary_storage;
 #[cfg(test)]
 mod binary_storage_tests;
 pub(crate) mod context_restore;
+pub(crate) mod cut;
 pub mod layout;
 pub(crate) mod restore;
 #[cfg(test)]
@@ -270,8 +271,6 @@ pub fn message_ownership(
     session_id: &str,
     message_id: &str,
 ) -> Result<MessageOwnership> {
-    use std::io::{Seek, SeekFrom};
-
     #[derive(Deserialize)]
     struct ParentMeta {
         #[serde(rename = "parentToolCallId")]

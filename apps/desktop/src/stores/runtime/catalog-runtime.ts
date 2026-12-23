@@ -1,6 +1,8 @@
 export type CatalogRuntime = {
   beginProviderRefresh: () => number;
   providerGeneration: () => number;
+  completeLiveContextRefresh: (providerId: string | undefined, startedAt?: number) => void;
+  liveContextRefreshCutoff: (providerId: string) => number | null;
   /** Generation for notification list requests; newer mutations invalidate old reads. */
   notificationGeneration: () => number;
   invalidateNotificationRefresh: () => number;
@@ -45,6 +47,8 @@ export function createCatalogRuntime(): CatalogRuntime {
   const refreshedProviderModels = new Set<string>();
   const providerModelRetry = new Map<string, ProviderModelRetry>();
   const providerModelLoads = new Map<string, Promise<void>>();
+  let globalLiveContextRefreshCutoff: number | null = null;
+  const providerLiveContextRefreshCutoffs = new Map<string, number>();
   const notificationReadIds = new Set<string>();
 
   const rememberNotificationRead = (id: string): void => {
@@ -69,6 +73,26 @@ export function createCatalogRuntime(): CatalogRuntime {
       return providerModelsGeneration;
     },
     providerGeneration: () => providerModelsGeneration,
+    completeLiveContextRefresh: (providerId, startedAt = Date.now()) => {
+      if (!Number.isFinite(startedAt)) return;
+      if (providerId === undefined) {
+        globalLiveContextRefreshCutoff = Math.max(
+          globalLiveContextRefreshCutoff ?? -Infinity,
+          startedAt,
+        );
+        return;
+      }
+      providerLiveContextRefreshCutoffs.set(
+        providerId,
+        Math.max(providerLiveContextRefreshCutoffs.get(providerId) ?? -Infinity, startedAt),
+      );
+    },
+    liveContextRefreshCutoff: (providerId) => {
+      const global = globalLiveContextRefreshCutoff;
+      const provider = providerLiveContextRefreshCutoffs.get(providerId);
+      if (global === null && provider === undefined) return null;
+      return Math.max(global ?? -Infinity, provider ?? -Infinity);
+    },
     notificationGeneration: () => notificationStateGeneration,
     invalidateNotificationRefresh: () => {
       notificationStateGeneration += 1;

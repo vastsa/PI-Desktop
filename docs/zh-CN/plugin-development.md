@@ -652,9 +652,10 @@ body {
 用 `pi.ui.revealView({ viewId, sessionId, location })` 显示自己的工作面板视图；指定已不在前台的
 会话会被拒绝。首次位置通过 URL 参数 `piViewOpen` 传入，加载后的新位置通过
 `view:open` 事件 `{ path }` 传入，不重载页面，也不丢弃未保存状态。
-在插件自己的面板或视图页面里，用户刚刚点击或按键（5 秒内），也可以用
-`window.pluginBridge.invoke("ui.revealView", { viewId })` 打开本插件声明的侧栏页面；
-插件后台进程直接调用 `pi.ui.revealView` 打开侧栏页面会被 `PERMISSION_DENIED` 拒绝。
+在插件自己的面板或视图页面里，在用户的点击或按键处理函数中直接调用
+`window.pluginBridge.invoke("ui.revealView", { viewId })`（可信手势仅在当前任务有效，
+定时器、后台刷新不会携带手势），可打开本插件声明的侧栏页面；插件后台进程直接调用
+`pi.ui.revealView` 打开侧栏页面会被 `PERMISSION_DENIED` 拒绝。
 
 `examples/plugins/hello` 在 `views/greetings.html` 提供可运行的视图。PI-Desktop 自带的文件
 视图也以相同方式实现为内置插件：`apps/desktop/resources/plugins/pi.file-manager` 是通过

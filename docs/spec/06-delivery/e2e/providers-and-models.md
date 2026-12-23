@@ -347,6 +347,72 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
 - **Milestone:** Maintenance.
 - **Status:** Candidate regression coverage added.
 
+## E2E-PROVIDER-gemini3-synthetic-tool-thought-signature
+
+- **Preconditions:** A Gemini 3+ provider using Google Generative AI or Google
+  Vertex behind a stubbed transport, with no live credentials or external API
+  calls.
+- **Steps:** Run an automatic cross-turn `TaskReport` continuation and a
+  background `BashOutput` continuation against a session whose prior turn has
+  real Base64 `thoughtSignature` values. Rebuild the runtime with an assistant
+  row carrying a real `textSignature` followed by a persisted `TaskReport` tool
+  row. Also convert parallel unsigned calls, sequential unsigned steps,
+  cross-provider/cross-model tool calls, real Base64 / URL-safe signatures, and
+  non-Gemini-3+ / non-Gemini Vertex models through `google-shared`.
+- **Expected:** Real Base64 signatures are preserved verbatim, and parallel
+  sibling `functionCall` parts after the first remain unsigned. On Gemini 3+
+  (including rolling `-latest` aliases and versionless Gemini models with
+  `thinkingLevelMap`), the first unsigned `functionCall` in each `model` step
+  emits `thoughtSignature: "skip_thought_signature_validator"` without
+  mutating the in-memory carrier entry. Gemini < 3 and non-Gemini Vertex models
+  (`claude-*`, `gpt-oss-*`) emit no sentinel.
+- **Coverage:** `packages/agent-runtime/src/google-thought-signature.test.ts`
+  and `packages/agent-runtime/src/assistant-provider-replay.test.ts`. Live
+  Gemini API / Vertex verification and Host-backed E2E (`pnpm test:e2e`,
+  `pnpm test:e2e:background-continuation`, `pnpm test:e2e:async-scheduling`)
+  remain separate from these offline unit tests.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime/adapter regression coverage added.
+
+## E2E-PROVIDER-anthropic-thinking-synthetic-completion
+
+- **Preconditions:** An `anthropic_messages` provider with thinking enabled,
+  behind a stubbed transport with no live credentials or external API calls.
+- **Steps:** Run an automatic cross-turn `TaskReport` continuation and a
+  background `BashOutput` continuation against a session whose prior assistant
+  turns carry signed thinking blocks. Rebuild the runtime from a persisted
+  history that ends with a signed assistant row followed by a host-synthesized
+  automatic completion row, then run a manual follow-up turn. Also run a
+  continuation with thinking off, a plugin/MCP tool result whose details copy the
+  completion marker, and a completion-shaped row whose stored text lacks the
+  framing header. Restore a session with a completion row under thinking off,
+  queue a thinking-level switch (and separately a provider switch to an
+  `anthropic_messages` provider) while the first request is in flight, return a
+  real tool call, and capture the next serialized request.
+- **Expected:** With thinking on, the completion reaches the model as the final
+  `user` message carrying the untrusted tool-data framing rebuilt at the
+  projection boundary; no fabricated
+  `tool_use`/`tool_result` pair for the synthetic call is sent, no `:carrier`
+  entry enters the live model context, the previous signed assistant row is
+  replayed unmutated, and its thinking signatures are preserved verbatim. A
+  plugin/MCP tool result with a copied `details` marker stays an ordinary
+  `tool_result`. With
+  thinking off, the tool pair carrier projection is kept. A queued thinking or
+  provider switch re-projects the completion for the outgoing request: the
+  second request carries no fabricated carrier, keeps signed thinking and the
+  real tool call, and delivers the completion as framed user text. Other
+  providers keep the Gemini 3+ sentinel behavior unchanged.
+- **Coverage:** `packages/agent-runtime/src/anthropic-synthetic-completion.test.ts`.
+  Live Anthropic Messages / Anthropic-format gateway verification and Host-backed
+  E2E (`pnpm test:e2e`, `pnpm test:e2e:background-continuation`,
+  `pnpm test:e2e:async-scheduling`) remain separate from these offline unit tests.
+- **Specs:** [Agent runtime](../../03-runtime/02-agent-runtime.md).
+- **Acceptance:** B (model configuration), C (conversation & stream), Quality.
+- **Milestone:** M6+.
+- **Status:** Offline runtime regression coverage added.
+
 ## Provider & Key
 
 ## E2E-169: Default model picker selects a configured model

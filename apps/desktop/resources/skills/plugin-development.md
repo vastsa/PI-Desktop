@@ -276,8 +276,9 @@ host turn to live listeners, without replay; late tools can still be running.
 `pi.ui.revealView` needs `ui.view` and may reveal only your own declared view
 for the session still on screen. A work panel view opens from anywhere; a
 sidebar page opens only from `window.pluginBridge.invoke("ui.revealView", { viewId })`
-in your own panel or view page right after the user clicks or presses a key
-there (within five seconds), never from a background plugin call.
+inside the user's click or key handler in your own panel or view page (the
+trusted gesture lasts only for that task), never from a timer or background
+plugin call.
 
 `pi.session.getLlmContext()` and `includeSessionContext` completions need
 `session.read` and an active invocation of this plugin's Agent tool. A service,

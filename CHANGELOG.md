@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Automatic background Bash and subagent continuations now reach the model as
+  framed untrusted tool data on Anthropic Messages providers with thinking
+  enabled, instead of a fabricated unsigned tool call that strict endpoints
+  rejected and that kept poisoning later turns (#3102).
+- Long-running chats now keep pending background results when automatic
+  continuation reaches its limit. Continue from the composer without sending
+  a new message, or change the limit under Settings → Behavior (#3074).
 - LAN WebUI conversations now show a session context card from the right side
   of the bar: the branch, the files the session changed and the todo
   checklist. It fits phones as a full-width drop-down and tablets and desktop
@@ -60,6 +67,8 @@
   already showed, and from then on the two sizes are independent. Portable
   backups and config sync now carry the reply size, reply font, and the
   typography axes marker.
+- Regenerating, retrying or editing a message in a long conversation no longer
+  freezes other conversations and settings while the kept history is rewritten.
 
 Stable release notes shown in the app remain in
 `packages/shared/src/changelog-*.ts`; this unreleased entry does not change the

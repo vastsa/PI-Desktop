@@ -37,6 +37,31 @@ fn mapped_project_paths(config: &StoredConfig, payload: &Value) -> Result<Option
     Ok(Some(paths))
 }
 
+/// The local stored project group a synced group-scoped entity belongs to.
+///
+/// The synced logical identity wins, so an import keeps updating one project
+/// across a primary-folder change on either device; the mapped paths are only a
+/// fallback for a group this device has never seen.
+fn synced_project_group(
+    st: &mut AppState,
+    entity: &PortableEntity,
+    paths: &[String],
+) -> Result<Option<crate::db::ProjectGroupRecord>> {
+    if let Some(logical_id) = entity
+        .payload
+        .get("projectGroupLogicalId")
+        .and_then(Value::as_str)
+    {
+        if let Some(group) = domains::project_group_by_logical_id(st, logical_id)? {
+            return Ok(Some(group));
+        }
+    }
+    Ok(st
+        .db
+        .primary_group_for_path(&paths[0])?
+        .filter(|group| !group.legacy))
+}
+
 fn mapped_project_path(config: &StoredConfig, entity: &PortableEntity) -> Result<Option<String>> {
     if let Some(root_id) = entity.root_mapping_key() {
         if let Some(path) = config.project_mappings.get(&root_id) {
@@ -324,11 +349,14 @@ fn apply_entity(
             let Some(paths) = mapped_project_paths(config, &entity.payload)? else {
                 bail!("CONFIG_SYNC_MAPPING_REQUIRED: project memory needs a local folder");
             };
-            let group = st.db.stored_project_group_for_path(&paths[0])?;
+            // Follow the group by its synced identity first: the mapped paths
+            // are ordered by the sender, and a primary-folder change there must
+            // not turn this import into a second project that takes the memory.
+            let group = synced_project_group(st, entity, &paths)?;
             let group_id = if let Some(group) = group {
                 group.id
             } else if entity.deleted {
-                if let Some(group) = st.db.project_group_for_path(&paths[0])? {
+                if let Some(group) = st.db.primary_group_for_path(&paths[0])? {
                     st.db.delete_project_memory(&group.primary_path)?;
                 }
                 return Ok(());
@@ -341,6 +369,9 @@ fn apply_entity(
                     .to_string();
                 st.db.create_project_group(&name, &paths)?.id
             };
+            if let Some(logical_id) = group_logical_id {
+                domains::bind_project_group_logical_id(st, &group_id, logical_id)?;
+            }
             if entity.deleted {
                 st.db.set_project_group_memory(&group_id, &json!([]))?;
             } else if let Some(memory) = entity.payload.get("memory") {
@@ -451,8 +482,10 @@ fn apply_entity(
         }
         let paths = mapped_project_paths(config, &entity.payload)?;
         let group_id = if let Some(paths) = paths {
-            if let Some(group) = st.db.project_group_for_path(&paths[0])? {
+            if let Some(group) = synced_project_group(st, entity, &paths)? {
                 group.id
+            } else if entity.deleted {
+                return Ok(());
             } else {
                 let name = entity
                     .payload
@@ -465,6 +498,13 @@ fn apply_entity(
         } else {
             bail!("CONFIG_SYNC_MAPPING_REQUIRED: project instructions need a group")
         };
+        if let Some(logical_id) = entity
+            .payload
+            .get("projectGroupLogicalId")
+            .and_then(Value::as_str)
+        {
+            domains::bind_project_group_logical_id(st, &group_id, logical_id)?;
+        }
         st.db.set_project_group_instructions(
             &group_id,
             if entity.deleted {

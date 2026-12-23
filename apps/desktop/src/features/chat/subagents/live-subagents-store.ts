@@ -7,6 +7,7 @@ type LiveSubagentsState = {
   bySession: Record<string, SubagentLiveSummary[]>;
   runningBashBySession: Record<string, number>;
   setSessionSubagents: (sessionId: string, subagents: SubagentLiveSummary[]) => void;
+  clearSessionSubagents: () => void;
   setSessionRunningBash: (sessionId: string, count: number) => void;
   syncRunningBashTasks: (tasks: ReadonlyArray<{ sessionId: string; state: string }>) => void;
 };
@@ -18,6 +19,8 @@ export const useLiveSubagentsStore = create<LiveSubagentsState>((set) => ({
     set((state) => ({
       bySession: { ...state.bySession, [sessionId]: subagents },
     })),
+  clearSessionSubagents: () =>
+    set((state) => (Object.keys(state.bySession).length === 0 ? state : { bySession: {} })),
   setSessionRunningBash: (sessionId, count) =>
     set((state) =>
       state.runningBashBySession[sessionId] === count
@@ -128,6 +131,13 @@ export function ensureLiveSubagentsSubscribed(): void {
     useLiveSubagentsStore.getState().setSessionSubagents(sessionId, subagents);
   });
   api.onBackgroundTasksChanged(syncLiveBackgroundTasks);
+  // The sidecar owns live subagent snapshots and its registry dies with it;
+  // host-reported sidecar loss therefore clears them once. Background Bash
+  // counts belong to host-core and are deliberately left alone.
+  api.onHostStatus((status) => {
+    if (status.component !== "sidecar" || status.ok) return;
+    invalidateLiveSubagents();
+  });
 }
 
 /**
@@ -164,6 +174,29 @@ export function loadLiveSubagents(sessionId: string, options: { force?: boolean 
       if (loadsInFlight.get(sessionId) === request) loadsInFlight.delete(sessionId);
     });
   loadsInFlight.set(sessionId, request);
+}
+
+/**
+ * Drop every cached live subagent snapshot after the owning sidecar died.
+ * Advances each session epoch so replies from the dead generation cannot
+ * revive a stale snapshot, and forgets the loaded marks so the next read
+ * repopulates from the replacement sidecar. Background Bash counts belong to
+ * host-core and stay untouched.
+ */
+export function invalidateLiveSubagents(): void {
+  const sessions = new Set([
+    ...loadedSessions,
+    ...loadsInFlight.keys(),
+    ...loadRetryTimers.keys(),
+    ...loadRetryAttempts.keys(),
+  ]);
+  for (const sessionId of sessions) {
+    bumpSessionEpoch(sessionId);
+    clearLoadRetry(sessionId);
+    loadsInFlight.delete(sessionId);
+  }
+  loadedSessions.clear();
+  useLiveSubagentsStore.getState().clearSessionSubagents();
 }
 
 const EMPTY_SUBAGENTS: SubagentLiveSummary[] = [];

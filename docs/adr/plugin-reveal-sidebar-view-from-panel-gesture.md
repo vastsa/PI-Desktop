@@ -24,11 +24,13 @@ must not take over the main area on its own.
   session required, stale `sessionId` refused, `location` transported through
   `piViewOpen` / `view:open`, the session's tab opened and focused.
 - A sidebar view opens only from the plugin's own panel window or docked view:
-  the page calls `window.pluginBridge.invoke("ui.revealView", { viewId })` and
-  Main has observed real user input on that WebContents within five seconds
-  (`input-event` pipeline, same observation as the Browser popup gate). A
-  background `pi.ui.revealView` call from the plugin process, or a panel call
-  without fresh input, rejects a sidebar view with `PERMISSION_DENIED`.
+  the page calls `window.pluginBridge.invoke("ui.revealView", { viewId })`
+  inside a trusted user gesture. Main accepts only the task-scoped trusted
+  gesture the panel preload already forwards from a real `isTrusted` DOM input
+  event in the current task; a timer, background refresh, or synthetic event
+  carries no gesture. A background `pi.ui.revealView` call from the plugin
+  process, or a panel call outside such a gesture, rejects a sidebar view with
+  `PERMISSION_DENIED`.
 - A sidebar reveal takes no `location` (`INVALID_ARGUMENT`) and needs no active
   session when the view is global; a project- or session-scoped page follows
   the current project or conversation, never one the plugin names.

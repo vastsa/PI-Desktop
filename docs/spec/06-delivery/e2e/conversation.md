@@ -360,6 +360,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   In rendered Electron, both delegate nodes remain running with Stop controls
   (including cross-turn after the parent ends), then become completed after
   their reports arrive; the ordinary queued row remains until settlement.
+  The parent turn's `completed` settlement creates no durable task notification
+  while a delegate is still running, and the first `completed` turn after both
+  delegates settle notifies normally; a `failed` turn and a running delegate in
+  another session never suppress it.
 - **Coverage:** `pnpm test:e2e:async-scheduling` is the **current scheduling
   Electron E2E** against built Desktop, real Main/sidecar/Host, and a local
   deterministic provider: it starts two non-blocking delegates, requests
@@ -369,7 +373,15 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   acknowledgement routes through the dispatch layer with
   `pendingDeliveryCount === 0` and no duplicate continuation, then exercises
   Composer **Stop all** while delegates are running to confirm abort and
-  pending-delivery suppression. `pnpm test:e2e:send-now-subagents` exercises
+  pending-delivery suppression. It also releases nine sequential delegate
+  reports: the ninth remains pending at the default limit, the Composer pause
+  survives a renderer reload, Continue delivers it once without adding a user
+  message, Stop all suppresses it, and a saved limit of 16 allows delivery
+  beyond eight. The same suite runs nine real background Bash processes and
+  verifies the ninth result stays pending in Host until Continue delivers one
+  `BashOutput` and the final assistant report without a new user message.
+  CI runs this suite in the Trusted extensions Electron E2E job.
+  `pnpm test:e2e:send-now-subagents` exercises
   the production Composer queue, Main IPC, AgentHost, Rust Host and sidecar
   with a local SSE provider and a held steering transcript append. It checks
   durable queue retention until acknowledgement and automatic `TaskReport`
@@ -383,6 +395,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   covers the steering transcript path, parent settlement, ordinary-turn
   boundaries, compaction, and terminal Task snapshots through the real React
   rendering. The Electron E2E does not replace the rendered Send now check above.
+  `queued-turn-finalization.test.mjs` drives the real background-subagent
+  registry through the real `finishTurn` and asserts the `session.endTurn`
+  `createNotification` flag for the cross-turn-running, settled, failed,
+  explicitly-overridden, and other-session cases.
 
 ## E2E-CHAT-fork-completed-reply-while-running
 
@@ -3456,7 +3472,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   `fromMessageId` only — no `session.replaceMessages` of the discarded array
   and no revision metadata in the response. The kept prefix never appears in an
   NDJSON request. The leftover running turn is `aborted` before `beginTurn`.
-  The discarded tail is removed, not archived. A second retry while a cut is in
+  The discarded tail is removed, not archived, and the kept messages are not
+  re-encoded or re-indexed. A second retry while a cut is in
   flight does not ship another full transcript. The UI error is not
   `host RPC timeout: session.replaceMessages`.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
@@ -3467,7 +3484,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Status**: Covered by host-core unit tests:
   `truncate_from_drops_the_tail_and_aborts_the_running_turn`,
   `truncate_from_rejects_an_unknown_message`,
-  `truncate_from_rpc_cuts_without_shipping_the_kept_prefix`. Desktop journey
+  `truncate_from_rpc_cuts_without_shipping_the_kept_prefix`, and
+  `crates/host-core/src/sessions/truncate/tests.rs`, which compares a cut at
+  every message with a full rewrite and checks that the kept bytes and index
+  rows are untouched. Desktop journey
   remains Draft.
 
 ## E2E-146: A turn that produces no visible text re-runs once

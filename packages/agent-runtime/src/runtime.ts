@@ -93,6 +93,7 @@ import { Type } from "typebox";
 import {
   DEFAULT_COMMAND_TIMEOUT_MS,
   OAUTH_AUTH_KIND,
+  type AutomaticCompletionKind,
   type TrustedExtensionCommand,
   type TrustedExtensionDiagnostic,
   type TrustedExtensionSpec,
@@ -137,6 +138,11 @@ import type {
 } from "@pi-desktop/shared";
 import {
   addUsage,
+  AUTOMATIC_BACKGROUND_COMPLETION_ID_PREFIX,
+  AUTOMATIC_BACKGROUND_COMPLETION_TOOL_NAME,
+  AUTOMATIC_SUBAGENT_COMPLETION_ID_PREFIX,
+  AUTOMATIC_SUBAGENT_COMPLETION_TOOL_NAME,
+  automaticCompletionHeader,
   checkpointGeneration,
   contextCompactionMark,
   cumulativeDelta,
@@ -1498,6 +1504,134 @@ function withoutInlineBinary(value: unknown): unknown {
   return next;
 }
 
+/** Validated Host-synthesized automatic completion row (#3102). */
+type AutomaticCompletionRow = { kind: AutomaticCompletionKind; count: number };
+
+/** Host-synthesized automatic background/subagent completion row identity (#3102).
+ * Provenance is the producer's tool name, call-id prefix, matching result flag,
+ * and result payload key together: a plugin/MCP result that copies a marker
+ * into its own details never matches and keeps ordinary tool-result replay.
+ * The payload key is a shape check only; it never grants framing authority. */
+function automaticCompletionFrom(
+  toolName: string | undefined,
+  toolCallId: string | undefined,
+  details: unknown,
+): AutomaticCompletionRow | undefined {
+  if (!isRecord(details)) return undefined;
+  const callId = toolCallId ?? "";
+  const hasCallIdSuffix = (prefix: string) =>
+    callId.startsWith(prefix) && callId.length > prefix.length;
+  if (
+    toolName === AUTOMATIC_BACKGROUND_COMPLETION_TOOL_NAME &&
+    hasCallIdSuffix(AUTOMATIC_BACKGROUND_COMPLETION_ID_PREFIX) &&
+    details.automaticBackgroundCompletion === true &&
+    (Array.isArray(details.jobs) || isRecord(details.job))
+  ) {
+    const count = Array.isArray(details.jobs) ? details.jobs.length : 0;
+    return { kind: "background", count: Math.max(1, count) };
+  }
+  if (
+    toolName === AUTOMATIC_SUBAGENT_COMPLETION_TOOL_NAME &&
+    hasCallIdSuffix(AUTOMATIC_SUBAGENT_COMPLETION_ID_PREFIX) &&
+    details.automaticSubagentCompletion === true &&
+    Array.isArray(details.delegations)
+  ) {
+    return { kind: "subagent", count: Math.max(1, details.delegations.length) };
+  }
+  return undefined;
+}
+
+function automaticCompletionRow(m: UiMessage): AutomaticCompletionRow | undefined {
+  if (!isRecord(m.toolResult)) return undefined;
+  return automaticCompletionFrom(m.toolName, m.toolCallId, m.toolResult.details);
+}
+
+/** Rebuilds the fixed untrusted-data header from shared constants instead of
+ * trusting row-provided text; keeps non-text blocks and the payload untouched. */
+function framedCompletionContent(
+  content: ToolResultMessage["content"],
+  row: AutomaticCompletionRow,
+): ToolResultMessage["content"] {
+  const prefix = `${automaticCompletionHeader(row.kind, row.count)}\n`;
+  return content.map((block, index) => {
+    if (index !== 0 || block.type !== "text") return block;
+    const payload = block.text.startsWith(prefix) ? block.text.slice(prefix.length) : block.text;
+    return { ...block, text: `${prefix}${payload}` };
+  });
+}
+
+/** User-role projection of a host-synthesized automatic completion row. The
+ * untrusted-data header is rebuilt from shared constants instead of trusting
+ * row-provided text; reuses toolResultFromUi for content and placeholder rules. */
+function automaticCompletionUserMessage(
+  m: UiMessage,
+  row: AutomaticCompletionRow,
+  timestamp: number,
+): UserMessage {
+  const result = toolResultFromUi(m, timestamp);
+  return { role: "user", content: framedCompletionContent(result.content, row), timestamp };
+}
+
+/** #3102: whether an outgoing request's provider/thinking binding cannot carry
+ * automatic completions as a synthetic tool_use/tool_result pair. */
+function automaticCompletionsAsUserText(
+  provider: RuntimeProviderConfig,
+  thinkingLevel: SessionThinkingLevel,
+): boolean {
+  return apiBindingForProviderModel(provider).api === "anthropic-messages" &&
+    agentThinkingLevel(thinkingLevel) !== "off";
+}
+
+/** #3102: an outgoing request's binding can differ from the one history entries
+ * were built under (restored rows, live continuations, or a queued model or
+ * thinking switch). Re-project the still-canonical completion tool pairs as
+ * user text for that request only: the fabricated unsigned carrier call is
+ * removed from its assistant message (signed blocks stay as they were) and the
+ * result becomes fixed-header untrusted user text. Stored entries are untouched
+ * so later requests project for their own binding. */
+function projectAutomaticCompletionsForRequest(
+  messages: AgentMessage[],
+  asUserText: boolean,
+): AgentMessage[] {
+  if (!asUserText) return messages;
+  const completions = new Map<string, AutomaticCompletionRow>();
+  for (const message of messages) {
+    if (message.role !== "toolResult") continue;
+    const row = automaticCompletionFrom(message.toolName, message.toolCallId, message.details);
+    if (row) completions.set(message.toolCallId, row);
+  }
+  if (completions.size === 0) return messages;
+  const projected: AgentMessage[] = [];
+  for (const message of messages) {
+    if (message.role === "toolResult") {
+      const row = completions.get(message.toolCallId);
+      if (!row) {
+        projected.push(message);
+        continue;
+      }
+      projected.push({
+        role: "user",
+        content: framedCompletionContent(message.content, row),
+        timestamp: message.timestamp,
+      });
+      continue;
+    }
+    if (message.role === "assistant" && message.content.some(
+      (block) => block.type === "toolCall" && completions.has(block.id),
+    )) {
+      const content = message.content.filter(
+        (block) => block.type !== "toolCall" || !completions.has(block.id),
+      );
+      if (content.length === 0) continue;
+      const stopReason = content.some((block) => block.type === "toolCall") ? "toolUse" : "stop";
+      projected.push({ ...message, content, stopReason });
+      continue;
+    }
+    projected.push(message);
+  }
+  return projected;
+}
+
 /** Rebuild a pi-ai tool result from a persisted tool row. Rows that never
  * finished (app quit / abort mid-tool) restore as errored results so the
  * model knows the call produced nothing. Exported for tests. */
@@ -2185,6 +2319,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const sessionAffinity = { provider, api: m.api, baseUrl: m.baseUrl, sessionId: this.sessionId };
         let extensionReplacedPayload = false;
         let payloadFailure: LocalRequestError | undefined;
+        // Not provider usage: that already contains earlier extension additions.
+        let dispatchedTokens = 0;
         // Only main turns ask for the priority tier: subagents, compaction and
         // one-shot requests build their own options and keep the default.
         const hookedOptions = withFastModeOptions(
@@ -2192,7 +2328,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             this.withExtensionProviderHooks(baseOptions, m, provider, (failure) => {
               extensionReplacedPayload = true;
               payloadFailure = failure;
-            }),
+            }, () => dispatchedTokens),
             sessionAffinity,
           ),
           m.api,
@@ -2215,7 +2351,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const instructionOwners = this.sessionInstructions.owners;
         const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext,
           pluginContextCanChange = readPluginContext !== undefined, lease?: string) => {
-          if (estimateOutputCapInputTokens(input, m) >= contextBudgetLimitsFor(m).hardLimit) {
+          dispatchedTokens = estimateOutputCapInputTokens(input, m);
+          if (dispatchedTokens >= contextBudgetLimitsFor(m).hardLimit) {
             this.rejectModelPreparation(
               binding,
               new LocalRequestError("context-validation", { cause: new RangeError("Request exceeds the model context budget") }),
@@ -2370,7 +2507,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           });
           checkTurn();
           if (requested) this.pendingModelCompaction = false;
-          return this.modelRequestMessages(this.dropDuplicateToolCalls(projected.messages));
+          const requestBinding = binding ?? this.currentModelBinding();
+          const requestMessages = projectAutomaticCompletionsForRequest(
+            projected.messages,
+            automaticCompletionsAsUserText(requestBinding.provider, requestBinding.thinkingLevel),
+          );
+          return this.modelRequestMessages(this.dropDuplicateToolCalls(requestMessages));
         } catch (error) {
           if (binding) this.rejectModelPreparation(binding, error);
           throw error;
@@ -3310,6 +3452,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           | { requiresReasoningContentOnAssistantMessages?: boolean }
           | undefined
       )?.requiresReasoningContentOnAssistantMessages === true;
+    // #3102: anthropic-messages with thinking on cannot carry host-synthesized
+    // automatic completions as a tool_use/tool_result pair. There is no
+    // Google-style signature sentinel on this protocol and no way to sign the
+    // fabricated call, so strict endpoints reject the turn; those rows are
+    // delivered as fixed-header untrusted tool data in a user message.
+    // A later binding change re-projects per request below.
+    const completionRowsAsUserText = automaticCompletionsAsUserText(this.provider, this.thinkingLevel);
     const entries: MessageEntry[] = [];
     const append = (id: string, message: AgentMessage): MessageEntry => {
       const entry: MessageEntry = {
@@ -3443,6 +3592,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         carrierToolSignatures = providerReplayToolCallSignatures(m.providerReplay);
       } else if (m.role === "tool") {
         if (!m.toolCallId || !m.toolName) continue;
+        const completionRow = completionRowsAsUserText ? automaticCompletionRow(m) : undefined;
+        if (completionRow) {
+          // Fresh continuation and history rebuild both land here: no carrier
+          // is fabricated and the previous signed assistant row stays as it
+          // ended instead of gaining an unsigned toolCall (#3102).
+          toolCarrier = undefined;
+          compactedCarrier = undefined;
+          append(m.id, automaticCompletionUserMessage(m, completionRow, timestamp));
+          continue;
+        }
         if (!toolCarrier) {
           // Tool row whose assistant row was lost (truncated branch):
           // synthesize a carrier so the call/result pair stays well-formed.
@@ -5069,8 +5228,27 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     } else if (model.source === "session") {
       provider = this.provider;
     } else {
-      provider = await this.delegationOverrideProvider(model.key, true);
+      // This turn's launch catalog already resolves the key by exact provider
+      // id; forcing a fresh host call would re-derive the provider from the
+      // key's alias, which is ambiguous when several accounts share a vendor
+      // key (#2926). On-demand grants stay per-turn, so revocation still
+      // re-authorizes on the next turn.
+      provider = await this.delegationOverrideProvider(model.key, false);
     }
+    return matchesDelegationModel(provider, model) ? provider : undefined;
+  }
+
+  /**
+   * Post-approval confirmation of a one-shot role model change. The user
+   * consented to the exact recorded binding, and the launch catalog or an
+   * on-demand grant may predate a revocation made while the confirmation was
+   * open, so the host is asked for the current grant of that binding. The
+   * exact `providerId/modelId` key avoids re-parsing the recorded alias, which
+   * can match several accounts; `matchesDelegationModel` still requires the
+   * host to return the same provider and model id.
+   */
+  private async reconfirmDelegationModelGrant(model: DelegationModelSelection): Promise<RuntimeProviderConfig | undefined> {
+    const provider = await this.resolveSubagentModel(`${model.providerId}/${model.modelId}`, true);
     return matchesDelegationModel(provider, model) ? provider : undefined;
   }
 
@@ -5299,7 +5477,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           if (!restored) modelChangedFrom = resumedChain.latestModelId;
           if (provider) selected = this.legacyDelegationModelSelection(provider, definition);
         } else if (override && !this.isSessionModelOverride(override)) {
-          provider = await awaitAuthorization(this.delegationOverrideProvider(override, !!definition.modeOwner, signal)).catch(() => undefined);
+          // Prefer this turn's launch catalog, which binds the key by exact
+          // provider id; an alias lookup through the host is ambiguous when
+          // several accounts share a vendor key (#2926). A key outside the
+          // catalog, and a private role's approved change, still get the live
+          // host check.
+          provider = await awaitAuthorization(this.delegationOverrideProvider(override, false, signal)).catch(() => undefined);
           if (cancelled()) return fail(parentEnded);
           if (provider) selected = delegationModelSelection("override", override, provider);
         } else {
@@ -5324,9 +5507,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           if (cancelled()) return fail(parentEnded);
           if (!approved) return fail(`The user did not authorize a model change for ${definition.name}. Omit \`model\` on a new Task to keep its configured model.`);
           // Opt-in may have changed while the confirmation was open. The
-          // user's one-shot consent only applies to the exact resolved binding.
+          // user's one-shot consent only applies to the exact resolved binding,
+          // confirmed against the host's current grant rather than the turn's
+          // launch snapshot.
           if (selected.source === "override") {
-            provider = await awaitAuthorization(this.revalidateDelegationModel(selected, definition)).catch(() => undefined);
+            provider = await awaitAuthorization(this.reconfirmDelegationModelGrant(selected)).catch(() => undefined);
             if (cancelled()) return fail(parentEnded);
             if (!provider) return fail("The approved model is no longer available for delegation. No work was started.");
           }
@@ -9261,6 +9446,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     model: Model<any>,
     provider: RuntimeProviderConfig,
     notePayloadReplacement: (failure?: LocalRequestError) => void,
+    requestTokens: () => number,
   ): SimpleStreamOptions {
     const runner = this.extensionRunner;
     if (!runner) return options;
@@ -9277,7 +9463,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const replaced = await runner.emitBeforeProviderRequest(current, { contextRequestId });
         if (replaced == null) return base;
         try {
-          const replacement = validateReplacement(replaced, contextBudgetLimitsFor(model).hardLimit);
+          const replacement = validateReplacement(replaced, contextBudgetLimitsFor(model).hardLimit,
+            { payload: current, tokens: requestTokens() });
           notePayloadReplacement();
           return replacement;
         } catch (cause) {

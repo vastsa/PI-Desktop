@@ -18,6 +18,7 @@ import {
   initialThinkingLevelForBinding,
   initialThinkingLevelForUnmatchedModel,
   isImageOnlyChatModel,
+  isLocalEngineBaseUrl,
   keybindingDisplayParts,
   normalizeLargePasteThreshold,
   resolveKeybinding,
@@ -25,6 +26,7 @@ import {
 } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { latestTurnContextInspector } from "../lib/latest-turn-context";
+import { api } from "../lib/api";
 import { isActivePlanExecution, isSessionInPlanDrafting, pendingRevisionPlan } from "../lib/plan-mode-state";
 import { headAsk, queuedAskCount } from "../lib/pending-asks";
 import type { QueuedPrompt } from "../lib/queued-prompts";
@@ -37,6 +39,7 @@ import { ComposerAutocomplete } from "./ComposerAutocomplete";
 import { AskToolCard } from "./AskToolCard";
 import { ExitWritingPlan, PlanApprovalBar } from "./PlanApprovalBar";
 import { TaskDock } from "./TaskDock";
+import { BackgroundContinuationPause } from "../features/chat/background-tasks/BackgroundContinuationPause";
 import { ModeRunStatusBar } from "../features/modes/ModeRunStatusBar";
 import { useSessionModeRun } from "../features/modes/use-session-mode-run";
 import { GoalBar, useSessionGoal } from "../features/goals/GoalBar";
@@ -137,6 +140,8 @@ export function Composer({
   const workspacePath = remoteSession ? "" : localWorkspacePath;
   const providers = useAppStore((s) => s.providers);
   const providerModels = useAppStore((s) => s.providerModels);
+  const liveContextWindows = useAppStore((s) => s.liveContextWindows);
+  const setLiveContextWindow = useAppStore((s) => s.setLiveContextWindow);
   const liveMessages = useAppStore((s) => s.messages);
   const sessionCompactions = useAppStore((s) =>
     s.activeSessionId ? s.sessionCompactions[s.activeSessionId] : undefined,
@@ -150,9 +155,23 @@ export function Composer({
         providers,
         sessionCompactions,
         activeSessionSummary,
+        liveContextWindows,
       ),
-    [liveMessages, providerModels, providers, sessionCompactions, activeSessionSummary],
+    [liveMessages, providerModels, providers, sessionCompactions, activeSessionSummary, liveContextWindows],
   );
+  const loadProviderModels = useAppStore((s) => s.loadProviderModels);
+  useEffect(() => {
+    return api.onProviderContextChanged(({ providerId, modelId, contextWindow, baseUrl, probeStartedAt }) => {
+      setLiveContextWindow(providerId, modelId, contextWindow, { baseUrl, probeStartedAt });
+    });
+  }, [setLiveContextWindow]);
+  useEffect(() => {
+    const providerId = activeSessionSummary?.providerId;
+    const provider = providers.find((candidate) => candidate.id === providerId);
+    if (!providerId || !provider) return;
+    if (!isLocalEngineBaseUrl(provider.baseUrl)) return;
+    void loadProviderModels(providerId);
+  }, [activeSessionSummary?.providerId, activeSessionSummary?.modelId, loadProviderModels, providers]);
   const configureActiveSession = useAppStore((s) => s.configureActiveSession);
   const showToast = useAppStore((s) => s.showToast);
   const composerPrefill = useAppStore((s) => s.composerPrefill);
@@ -641,10 +660,9 @@ export function Composer({
       data-composer-dock={variant}
     >
       <div className="composer-stack">
-        {/* One container for todo and background tasks: the tabs live in the
-            header, so the gate now covers both the way it already covered the
-            todo dock. */}
+        {/* The task tabs and continuation controls are local-session only. */}
         {activeSessionId && localToolsAllowed ? <TaskDock sessionId={activeSessionId} /> : null}
+        {activeSessionId && localToolsAllowed ? <BackgroundContinuationPause key={activeSessionId} sessionId={activeSessionId} blocked={runActive || approvalPending} /> : null}
         {/* The durable goal sits above the run that carries it: the goal is the
             longer-lived thing, the run reports on this execution of it. */}
         {activeSessionId ? <GoalBar sessionId={activeSessionId} currentRun={activeModeRun} /> : null}

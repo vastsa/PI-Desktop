@@ -10,7 +10,6 @@ import { builtinWindowBackground } from "@pi-desktop/shared";
 import { suppressLinuxFramelessSystemMenu } from "./frameless-system-menu";
 import { getModuleDirectory } from "./module-path";
 import { PanelSenders, panelReadyWithin, pageGoneWithin, resolvePanelInvocation } from "./plugin-panel-senders";
-import { hasFreshPluginUserGesture, trackPluginUserGesture } from "./plugin-user-gesture";
 import { PanelOperationSerializer } from "./plugin-panel-senders";
 import {
   isPluginPanelWindowControlAction,
@@ -237,7 +236,7 @@ export class PluginPanelHost {
 
     ipcMain.handle(
       "pi-plugin-panel-invoke",
-      async (event, rawChannel: unknown, rawPayload: unknown) => {
+      async (event, rawChannel: unknown, rawPayload: unknown, rawGesture: unknown) => {
         const invocation = resolvePanelInvocation(
           this.pluginIdForSender(event.sender.id),
           event.sender.isDestroyed(),
@@ -257,13 +256,10 @@ export class PluginPanelHost {
           channel === "fs.registerDropped"
             ? this.consumeDroppedPath(event.sender.id, payload?.path)
             : undefined;
-        // Only a fresh real input on this panel or view can raise a sidebar
-        // page; a background call from the plugin process never reaches here.
-        const userGesture = hasFreshPluginUserGesture(event.sender.id);
         return this.bridge(pluginId, channel, payload, {
           senderId: event.sender.id,
           ...(droppedPath ? { droppedPath } : {}),
-          ...(userGesture ? { userGesture: true } : {}),
+          ...(rawGesture === true ? { userGesture: true } : {}),
         });
       },
     );
@@ -280,7 +276,7 @@ export class PluginPanelHost {
     // Legacy sync bridge used by older sample panels.
     ipcMain.on(
       "pi-plugin-panel-bridge",
-      (event, rawChannel: unknown, rawPayload: unknown) => {
+      (event, rawChannel: unknown, rawPayload: unknown, rawGesture: unknown) => {
         const pluginId = this.pluginIdForSender(event.sender.id);
         if (!pluginId) {
           event.returnValue = {
@@ -298,7 +294,12 @@ export class PluginPanelHost {
         // rejects when the plugin is unloaded or times out, and a panel page
         // can call this at will, so the rejection must be observed here
         // rather than surfacing as an unhandled rejection in main.
-        this.bridge(pluginId, channel, payload).catch((error) => {
+        this.bridge(
+          pluginId,
+          channel,
+          payload,
+          rawGesture === true ? { userGesture: true } : undefined,
+        ).catch((error) => {
           this.onBridgeError?.(pluginId, channel, error);
         });
         event.returnValue = { ok: true, accepted: true };
@@ -568,9 +569,6 @@ export class PluginPanelHost {
         }
       });
       this.windows.set(request.pluginId, win);
-      // Real input on this window is what lets the panel raise its own
-      // sidebar page through the bridge; observe it before the document loads.
-      trackPluginUserGesture(win.webContents);
       // The page can call the bridge from its first script, so its identity is
       // registered before the document loads and released only when the page is
       // gone (see the `closed` handler above).

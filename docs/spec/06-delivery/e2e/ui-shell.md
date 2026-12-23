@@ -2076,6 +2076,12 @@ Status: Automated (unit / component / Electron E2E):
   idle native macOS window must show no continuous frames from these markers.
   Start a new turn and reopen the hover card: the bounded animation can play again.
   GPU measurements must distinguish app frame submissions from whole-system load.
+- Repeat that scenario with a background subagent: end the main turn while the
+  delegate keeps running and expect the same orange dot, title, and accessible
+  name on the parent row only. A pending permission still outranks it, running
+  background Bash alone paints no dot, and host running state stays unchanged.
+  When the sidecar restarts, the stale dot clears and its late replies cannot
+  restore it while running Bash counts stay.
 - Repeat with the three idle-reachable indicators, one per idle window: leave a
   session parked on a tool approval request, turn plan mode on, and raise a
   backend warning banner. After 3.2 seconds none of the permission dot, the

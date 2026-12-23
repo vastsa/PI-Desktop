@@ -40,10 +40,16 @@ lifetimes:
      `DesktopAgentRuntime` rebuilds. Settled subagents automatically deliver their
      reports to the main AI via Electron Main's `SubagentContinuationCoordinator`,
      merging concurrent completions in a ~350ms window into a single continuation turn.
-   - Both continuation coordinators share a consecutive-continuation circuit breaker
-     (reset on user prompts) and emit focus-aware Layer 1 status notifications.
-   - Users never click manual handoff ("send to AI") or "cancel continuation" controls;
-     they only stop individual items or stop everything.
+   - Both coordinators share a bounded, configurable per-session continuation
+     budget and a separate identical-failure guard. Reaching the budget pauses
+     claiming without discarding results. Users can continue from the Composer
+     without sending a message, or stop all to withdraw pending deliveries.
+     Notifications remain focus-aware; resuming the budget does not clear the
+     failure guard.
+     The pause survives renderer reload while the live processes remain. It does
+     not extend the lifetime of Host-owned Bash intents or sidecar-owned delegate
+     reports across process shutdown. Already delivered transcript entries keep
+     their existing persistence guarantees.
 3. **Dual Stop semantics**:
    - `agent.abort({ scope: "turn" })` (default): stops only the main agent turn; running
      subagents and background Bash keep running and still auto-deliver when settled.

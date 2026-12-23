@@ -10,7 +10,7 @@
  *   settled notifications.
  * - Shares `ContinuationCircuitBreaker` to guard against runaway auto loops.
  */
-import type { SubagentDeliveryItem } from "@pi-desktop/shared";
+import { resolveBackgroundContinuationLimit, type AppSettings, type SubagentDeliveryItem } from "@pi-desktop/shared";
 import type { TrustedBackgroundContinuation } from "@pi-desktop/agent-host";
 import { catalogs, resolveLocale } from "@pi-desktop/i18n";
 import {
@@ -76,13 +76,15 @@ async function acknowledgeSubagentDeliveries(
 
 export function createSubagentContinuationCoordinator(deps: {
   getSidecar: () => RpcClient | null;
-  getHost: () => object | null;
+  getHost: () => RpcClient | null;
   start: (sessionId: string, origin: TrustedBackgroundContinuation) => Promise<unknown>;
   isQuitting: () => boolean;
   log: (message: string, error: unknown) => void;
   circuitBreaker?: ContinuationCircuitBreaker;
   onSettledNotify?: (sessionId: string, deliveries: readonly SubagentDeliveryItem[]) => void;
   onCircuitBreakerTripped?: (sessionId: string) => void;
+  readLimit?: (host: RpcClient) => Promise<number>;
+  onBudgetPaused?: (sessions: ReadonlySet<string>) => void;
   onSessionSettledWithoutStart?: (sessionId: string) => void;
   debounceMs?: number;
 }) {
@@ -143,6 +145,7 @@ export function createSubagentContinuationCoordinator(deps: {
     const host = deps.getHost();
     try {
       if (!sidecar || !host) return;
+      const paused = new Set<string>();
       if (pendingAcks.size > 0) {
         const flushed = await flushPendingAcks(sidecar);
         if (!flushed) {
@@ -156,6 +159,7 @@ export function createSubagentContinuationCoordinator(deps: {
       const { sessions } = await sidecar.call<{
         sessions: Array<{ sessionId: string; ids: string[] }>;
       }>("agent.listPendingSubagentDeliveries", {});
+      const limit = sessions.length > 0 ? await deps.readLimit?.(host) : undefined;
       readFailures = 0;
 
       const liveIds = new Set(sessions.flatMap((entry) => entry.ids));
@@ -169,7 +173,12 @@ export function createSubagentContinuationCoordinator(deps: {
         }
         if (entry.ids.length === 0) continue;
 
-        if (deps.circuitBreaker && !deps.circuitBreaker.canContinue(entry.sessionId)) {
+        const blocked = deps.circuitBreaker?.blockReason(entry.sessionId, limit);
+        if (blocked === "budget") {
+          paused.add(entry.sessionId);
+          continue;
+        }
+        if (blocked === "identical-failures") {
           let suppressed = false;
           for (let attempt = 0; attempt < 3; attempt += 1) {
             if (disposed || deps.isQuitting() || deps.getSidecar() !== sidecar) break;
@@ -205,11 +214,22 @@ export function createSubagentContinuationCoordinator(deps: {
           continue;
         }
 
+        const release = deps.circuitBreaker?.tryAcquireDispatch(entry.sessionId);
+        if (deps.circuitBreaker && !release) {
+          retry = true;
+          continue;
+        }
         const { deliveries } = await sidecar.call<{ deliveries: SubagentDeliveryItem[] }>(
           "agent.claimSubagentDeliveries",
           { sessionId: entry.sessionId, ids: entry.ids },
-        );
-        if (deliveries.length === 0) continue;
+        ).catch((error: unknown) => {
+          release?.();
+          throw error;
+        });
+        if (deliveries.length === 0) {
+          release?.();
+          continue;
+        }
 
         const freshDeliveries = deliveries.filter((d) => !notifiedIds.has(d.delegationId));
         if (freshDeliveries.length > 0) {
@@ -230,6 +250,7 @@ export function createSubagentContinuationCoordinator(deps: {
             deliveries,
             host,
           });
+          deps.circuitBreaker?.recordContinuation(entry.sessionId, failureSignature);
           const acknowledgedIds = deliveries.map((d) => d.delegationId);
           const acknowledged = await acknowledgeSubagentDeliveries(
             sidecar,
@@ -251,7 +272,6 @@ export function createSubagentContinuationCoordinator(deps: {
               new Error("acknowledgement incomplete"),
             );
           }
-          deps.circuitBreaker?.recordContinuation(entry.sessionId, failureSignature);
         } catch (error) {
           const code = errorCode(error);
           if (isPermanentSubagentError(code)) {
@@ -303,7 +323,12 @@ export function createSubagentContinuationCoordinator(deps: {
             // requeues the deliveries and wakes this coordinator on expiry.
             deps.log("Subagent delivery will retry after its claim lease", error);
           }
+        } finally {
+          release?.();
         }
+      }
+      if (!disposed && deps.getSidecar() === sidecar && deps.getHost() === host) {
+        deps.onBudgetPaused?.(new Set([...paused].filter((id) => deps.circuitBreaker?.blockReason(id, limit) === "budget")));
       }
     } catch (error) {
       const code = errorCode(error);
@@ -419,8 +444,19 @@ export function createAsyncContinuationServices(deps: {
   sendToast: (message: string) => void;
   getLocale: () => string;
   onSessionDrained: (sessionId: string) => void;
+  onPausedSessionsChanged: () => void;
 }) {
   const circuitBreaker = createContinuationCircuitBreaker();
+  const paused = { bash: new Set<string>(), subagent: new Set<string>() };
+  const isPaused = (sessionId: string) => paused.bash.has(sessionId) || paused.subagent.has(sessionId);
+  const updatePaused = (source: keyof typeof paused, sessions: ReadonlySet<string>) => {
+    const previous = paused[source];
+    if (previous.size === sessions.size && [...previous].every((id) => sessions.has(id))) return;
+    paused[source] = new Set(sessions);
+    deps.onPausedSessionsChanged();
+  };
+  const readLimit = async (host: RpcClient) =>
+    resolveBackgroundContinuationLimit((await host.call<AppSettings>("settings.get")).backgroundContinuationLimit);
   const catalog = () => catalogs[resolveLocale(deps.getLocale())].taskDock;
   const hasPendingBackgroundWork = (sessionId: string) =>
     sessionHasPendingBackgroundWork(sessionId, deps.getSidecar, deps.getHost);
@@ -437,6 +473,8 @@ export function createAsyncContinuationServices(deps: {
     isQuitting: deps.isQuitting,
     log: deps.log,
     circuitBreaker,
+    readLimit,
+    onBudgetPaused: (sessions) => updatePaused("bash", sessions),
     onSettledNotify: (sessionId, count) => {
       if (!deps.shouldNotifySession(sessionId)) return;
       const t = catalog();
@@ -457,6 +495,8 @@ export function createAsyncContinuationServices(deps: {
     isQuitting: deps.isQuitting,
     log: deps.log,
     circuitBreaker,
+    readLimit,
+    onBudgetPaused: (sessions) => updatePaused("subagent", sessions),
     onSettledNotify: (sessionId, deliveries) => {
       if (!deps.shouldNotifySession(sessionId)) return;
       const t = catalog();
@@ -470,8 +510,24 @@ export function createAsyncContinuationServices(deps: {
     onSessionSettledWithoutStart: deps.onSessionDrained,
   });
 
+  const wake = () => {
+    backgroundContinuations.wake();
+    subagentContinuations.wake();
+  };
+
   return {
     circuitBreaker,
+    wake,
+    isPaused,
+    resume(sessionId: string): boolean {
+      if (!isPaused(sessionId) || circuitBreaker.blockReason(sessionId) === "identical-failures") return false;
+      paused.bash.delete(sessionId);
+      paused.subagent.delete(sessionId);
+      circuitBreaker.resetBudget(sessionId);
+      deps.onPausedSessionsChanged();
+      wake();
+      return true;
+    },
     hasPendingBackgroundWork,
     backgroundContinuations,
     subagentContinuations,

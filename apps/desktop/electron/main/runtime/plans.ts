@@ -9,6 +9,7 @@ import type {
 } from "./session-coordination";
 import type { ScheduledRunsBySession } from "./scheduled-runner";
 import { peekScheduledRun, releaseScheduledRun, scheduledRunIdsForSession } from "./scheduled-runner";
+import { hasActiveBackgroundSubagents } from "./background-subagent-registry";
 
 /**
  * Identity and per-call switches of one turn finalization. `turnId` is
@@ -219,9 +220,15 @@ function finishTurn(
   // dispatched into the same session, and its run must survive this finish.
   const runId = peekScheduledRun(scheduledRunsBySession, id, turnId);
   const wasPlanSubmission = planSubmissionTurnIds.has(finalizationKey);
+  // A completed main turn whose session still has a running background
+  // subagent announces nothing: the delegated work is not finished yet. The
+  // next completed turn announces once the registry reports it settled. Failed
+  // turns keep their notification, and an explicit caller override always wins.
   const createNotification =
     options.createNotification ??
-    (!wasPlanSubmission && shouldCreateTaskNotification(id));
+    (!wasPlanSubmission &&
+      shouldCreateTaskNotification(id) &&
+      (reason !== "completed" || !hasActiveBackgroundSubagents(runtimeState, id)));
   const recoverInflight = options.recoverInflight === true;
   // A user Stop locked before the crash owns the outcome: the turn ends as an
   // ordinary abort, without a crash card or a crash code in Agent Host.

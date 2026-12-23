@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import type { Stats } from "node:fs";
 import { open as openFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -296,7 +297,10 @@ export type PluginPanelBridgeContext = {
   senderId?: number;
   /** Absolute path recorded by the panel preload for a real drop gesture. */
   droppedPath?: string;
-  /** True when Main observed a fresh real input on the calling panel or view. */
+  /**
+   * Set by the host when the calling bridge call began inside a trusted user
+   * gesture, or Main observed fresh real input on the calling panel or view.
+   */
   userGesture?: boolean;
 };
 
@@ -1437,6 +1441,10 @@ export class PluginRuntime {
   private busRate = new Map<string, { windowStart: number; count: number }>();
   private readonly toolInvocations = new PluginToolInvocations();
   private readonly rendererCalls = new RendererCallRelay();
+  /** Gesture tokens issued for one in-flight plugin UI call, keyed by plugin id. */
+  private readonly activeGestureTokens = new Map<string, Set<string>>();
+  /** Whether the current child host-API call runs inside a trusted UI gesture. */
+  private readonly userGestureContext = new AsyncLocalStorage<boolean>();
   private completeRate = new Map<string, { windowStart: number; count: number }>();
   /**
    * File accesses the user allowed for the rest of the run, keyed
@@ -1720,16 +1728,35 @@ export class PluginRuntime {
    * The `plugin.call` relay: a renderer slot component asks its own plugin
    * for one JSON answer (`docs/plugin-plan/render/plugin-call/`).
    */
-  async callRenderer(pluginId: string, method: string, args: unknown): Promise<unknown> {
+  async callRenderer(
+    pluginId: string,
+    method: string,
+    args: unknown,
+    userGesture = false,
+  ): Promise<unknown> {
     const loaded = this.loaded.get(pluginId);
-    return this.rendererCalls.call(
-      pluginId,
-      loaded?.child ? loaded : undefined,
-      method,
-      args,
-      (plugin, payload, timeoutMs) =>
-        this.sendToChild(plugin, { t: "call", method: "renderer.call", payload }, timeoutMs),
-    );
+    const gestureToken = this.beginUserGesture(pluginId, userGesture === true);
+    try {
+      return await this.rendererCalls.call(
+        pluginId,
+        loaded?.child ? loaded : undefined,
+        method,
+        args,
+        (plugin, payload, timeoutMs) =>
+          this.sendToChild(
+            plugin,
+            {
+              t: "call",
+              method: "renderer.call",
+              payload,
+              ...(gestureToken ? { userGestureToken: gestureToken } : {}),
+            },
+            timeoutMs,
+          ),
+      );
+    } finally {
+      this.endUserGesture(pluginId, gestureToken);
+    }
   }
 
   /** User-facing transform actions from loaded plugins with explicit consent. */
@@ -2601,7 +2628,40 @@ export class PluginRuntime {
     payload?: Record<string, unknown>,
     context?: PluginPanelBridgeContext,
   ): Promise<unknown> {
-    return this.toolInvocations.withoutContext(() => this.invokePanelWithoutToolContext(pluginId, channel, payload, context));
+    const gestureToken = this.beginUserGesture(pluginId, context?.userGesture === true);
+    try {
+      return await this.toolInvocations.withoutContext(() =>
+        this.invokePanelWithoutToolContext(pluginId, channel, payload, context, gestureToken),
+      );
+    } finally {
+      this.endUserGesture(pluginId, gestureToken);
+    }
+  }
+
+  private beginUserGesture(pluginId: string, userGesture: boolean): string | undefined {
+    if (!userGesture) return undefined;
+    const token = randomUUID();
+    let tokens = this.activeGestureTokens.get(pluginId);
+    if (!tokens) {
+      tokens = new Set();
+      this.activeGestureTokens.set(pluginId, tokens);
+    }
+    tokens.add(token);
+    return token;
+  }
+
+  private endUserGesture(pluginId: string, token: string | undefined): void {
+    if (!token) return;
+    const tokens = this.activeGestureTokens.get(pluginId);
+    if (!tokens) return;
+    tokens.delete(token);
+    if (tokens.size === 0) this.activeGestureTokens.delete(pluginId);
+  }
+
+  private acceptUserGestureToken(pluginId: string, invocationId: unknown, token: unknown): boolean {
+    if (invocationId !== undefined) return false;
+    if (typeof token !== "string" || !token) return false;
+    return this.activeGestureTokens.get(pluginId)?.has(token) === true;
   }
 
   private async invokePanelWithoutToolContext(
@@ -2609,11 +2669,17 @@ export class PluginRuntime {
     channel: string,
     payload?: Record<string, unknown>,
     context?: PluginPanelBridgeContext,
+    gestureToken?: string,
   ): Promise<unknown> {
     const loaded = this.loaded.get(pluginId);
     if (!loaded) throw apiError("NOT_FOUND", `plugin not loaded: ${pluginId}`);
     const forwardToPanel = () => this.sendToChild(loaded,
-      { t: "call", method: "panel.invoke", payload: { channel, payload: payload ?? {} } }, PLUGIN_PANEL_TIMEOUT_MS);
+      {
+        t: "call",
+        method: "panel.invoke",
+        payload: { channel, payload: payload ?? {} },
+        ...(gestureToken ? { userGestureToken: gestureToken } : {}),
+      }, PLUGIN_PANEL_TIMEOUT_MS);
     if (PANEL_SKILL_CHANNELS.has(channel)) return forwardToPanel();
     if (artifactChannels.includes(channel)) return this.dispatchHostCall(loaded, channel, [payload]);
     const api = this.hostApi(loaded);
@@ -2877,29 +2943,36 @@ export class PluginRuntime {
       return;
     }
     if (message.t === "call") {
-      void this.toolInvocations.run(loaded, message.invocationId, async () => {
-        if (this.loaded.get(loaded.manifest.id) !== loaded) { throw apiError("PLUGIN_UNLOADED", "Plugin host process is no longer active"); }
-        if (message.api === "ui.refreshContextCard") return this.services.refreshContextCard?.(loaded, message.args?.[0], message.args?.[1]);
-        if (typeof message.api === "string" && message.api.startsWith("experts.state.")) {
-          if (!this.services.handleExpertStateCall) throw apiError("UNSUPPORTED", "Expert state API unavailable");
-          return this.services.handleExpertStateCall(loaded.manifest.id, message.api, message.args ?? []);
-        }
-        return this.dispatchHostCall(loaded, String(message.api ?? ""), message.args ?? []);
-      })
-        .then((value) =>
-          loaded.child?.postMessage({ t: "res", id: message.id, ok: true, value: value ?? null }),
-        )
-        .catch((error: PluginApiError) =>
-          loaded.child?.postMessage({
-            t: "res",
-            id: message.id,
-            ok: false,
-            error: {
-              code: pluginCallErrorCode(error),
-              message: error?.message ?? String(error),
-            },
-          }),
-        );
+      const userGesture = this.acceptUserGestureToken(
+        loaded.manifest.id,
+        message.invocationId,
+        message.userGestureToken,
+      );
+      void this.userGestureContext.run(userGesture, () =>
+        this.toolInvocations.run(loaded, message.invocationId, async () => {
+          if (this.loaded.get(loaded.manifest.id) !== loaded) { throw apiError("PLUGIN_UNLOADED", "Plugin host process is no longer active"); }
+          if (message.api === "ui.refreshContextCard") return this.services.refreshContextCard?.(loaded, message.args?.[0], message.args?.[1]);
+          if (typeof message.api === "string" && message.api.startsWith("experts.state.")) {
+            if (!this.services.handleExpertStateCall) throw apiError("UNSUPPORTED", "Expert state API unavailable");
+            return this.services.handleExpertStateCall(loaded.manifest.id, message.api, message.args ?? []);
+          }
+          return this.dispatchHostCall(loaded, String(message.api ?? ""), message.args ?? []);
+        })
+          .then((value) =>
+            loaded.child?.postMessage({ t: "res", id: message.id, ok: true, value: value ?? null }),
+          )
+          .catch((error: PluginApiError) =>
+            loaded.child?.postMessage({
+              t: "res",
+              id: message.id,
+              ok: false,
+              error: {
+                code: pluginCallErrorCode(error),
+                message: error?.message ?? String(error),
+              },
+            }),
+          ),
+      );
     }
   }
 
@@ -5749,6 +5822,7 @@ export class PluginRuntime {
           sessionUserMessagePersisted: loaded.permissions.has("session.observe"),
           composerSuggestionCandidates: true,
           composerSessionSuggestions: true,
+          sessionOpenActivatesWindow: true,
         }),
         getAppearance: async () =>
           this.services.getAppearance?.() ?? {
@@ -6126,11 +6200,16 @@ export class PluginRuntime {
           }
           try {
             const invocation = this.inFlightTool(pluginId);
+            const userGesture =
+              operation === "session/open" &&
+              invocation === undefined &&
+              this.userGestureContext.getStore() === true;
             const result = await this.services.desktopControl.invoke({
               operation,
               args,
               confirm: input.confirm === true,
               source: "plugin",
+              ...(userGesture ? { userGesture: true } : {}),
               pluginContext: {
                 pluginId,
                 ...(invocation?.sessionId ? { sessionId: invocation.sessionId } : {}),

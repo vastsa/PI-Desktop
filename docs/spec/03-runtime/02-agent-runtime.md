@@ -1162,8 +1162,15 @@ Execution requires an agent-level mode or stage:
   Explicit global inclusion adds only active, project-authorized definitions;
   private names win. A role pin is not a dispatcher permission: switching away
   from a private role's primary pin requires explicit approval for that task,
-  in addition to model availability. Neither the bundle nor a task can change
-  the parent session model.
+  in addition to model availability. A `Task.model` key in the launch catalog
+  resolves to that catalog's exact provider binding, not a host lookup by
+  vendor alias, for private and global roles alike. The approval covers only
+  the exact resolved binding: for a `Task.model` override, the runtime
+  reconfirms the host's current grant for the recorded `providerId/modelId`
+  after the dialog closes, not the turn's launch snapshot, so an opt-in
+  revoked while the dialog was open starts no work. Resuming keeps the
+  recorded binding resolved from the launch catalog without asking again.
+  Neither the bundle nor a task can change the parent session model.
   `Task.thinkingLevel` accepts the canonical levels and `omit`. Resolution is
   `Task.thinkingLevel` → selected model pin level → definition level → parent
   session level, followed by clamping against the resolved model. `omit` sends
@@ -1331,9 +1338,15 @@ Resume is strictly same-session and never queues: resuming a running
 delegation is a tool error directing the parent to the automatic report,
 and a chain has at most one live record at a time. `model` and `resume`
 together are rejected, and a resumed run keeps the chain's recorded binding:
-the `providerId/modelId` key it resolved is preferred and reauthorized on demand
-when its turn grant has expired. A chain rebuilt from the transcript is matched
-by model id only among the current definition pin/fallbacks, the session binding,
+the recorded key is resolved through the current turn's launch catalog, which
+binds it by exact provider id, so several enabled accounts sharing one vendor
+key cannot make a resume fail the way an alias lookup would (#2926). A key the
+catalog does not offer is authorized on demand through the host, and an opt-in
+revoked after the run is re-checked on the next turn because the catalog is
+rebuilt every turn. The resolved binding must still equal the recorded provider
+id and model id, so a key that now names another account is refused instead of
+continuing on that account. A chain rebuilt from the transcript is matched by
+model id only among the current definition pin/fallbacks, the session binding,
 and currently authorized overrides. Other definitions' private pins are excluded.
 A known key never falls through to another account just because its model id
 matches. When nothing authorized resolves it the run
@@ -2323,12 +2336,37 @@ breaker is separate.
 Host retains pending Bash intents (at most 64 per Host) and supports atomic
 batched claiming via `backgroundContinuations.claimBatch` (returning terminal
 `state` and `exitCode`). Main uses trusted in-process identity through
-AgentHost admission; active turns and queued user input win, and a shared
-`ContinuationCircuitBreaker` pauses automatic loops after 8 consecutive
-auto-continuations or 3 consecutive identical failures (reset on user prompt).
+AgentHost admission; active turns and queued user input win. Bash and subagents
+share one per-session consecutive continuation budget, configurable in Settings
+→ Behavior → Execution (8 by default; 16 and 32 are also supported). At the
+limit, unclaimed results stay pending and the Composer shows a pause until the
+results can run or are withdrawn. Continue background work resets only the
+budget, without adding a user message; increasing the limit also rechecks
+pending work. Stop all withdraws pending deliveries. The separate guard still
+suppresses further deliveries after 3 consecutive identical failures. A new
+user prompt resets both counters.
+The Composer pause can be restored after a renderer reload while Main and the
+result-owning processes keep running. Unclaimed Bash intents and delegate
+reports are process-local; a full application restart does not restore them.
+Already delivered tool results retain the normal transcript persistence.
 Bash results enter the transcript as `BashOutput` tool results; subagent reports
 enter as structured JSON `TaskReport` tool results (never synthetic user
 instructions). Output remains untrusted tool data and grants no new authority.
+On `anthropic-messages` providers with thinking enabled, the model projection
+of these host-synthesized rows is a user message carrying the fixed untrusted-data
+framing instead of a fabricated `tool_use`/`tool_result` carrier pair (#3102):
+that protocol has no signature sentinel for unsigned calls, and strict endpoints
+reject the synthesized carrier; history rebuild also leaves the previous signed
+assistant row unmutated. Only rows whose tool name, call-id prefix, and matching
+result marker all identify a Host-produced completion take this path; the
+framing header is rebuilt from shared constants at the projection boundary, and
+plugin or MCP tool results that copy a marker stay ordinary tool results. Other
+providers keep the tool pair projection. The projection follows the provider and
+thinking binding of each outgoing request rather than the one that was active
+when history entries were built: a queued model, thinking-level, or provider
+switch applies it to already-restored and live completion rows before the next
+request, while stored entries and the original signed assistant messages stay
+unmutated.
 
 `agent.abort({ scope: "turn" })` (default) stops only the main turn while
 preserving running subagents, background Bash, and subagent permission prompts.

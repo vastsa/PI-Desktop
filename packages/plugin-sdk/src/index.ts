@@ -1265,6 +1265,8 @@ export type PluginAppCapabilities = {
   sessionUserMessagePersisted?: boolean;
   composerSuggestionCandidates?: boolean;
   composerSessionSuggestions?: boolean;
+  /** Host brings the main window forward for a click-originated `session/open`. */
+  sessionOpenActivatesWindow?: boolean;
 };
 
 
@@ -1365,9 +1367,10 @@ export type PluginHostApi = {
      * given a `location`.
      *
      * A sidebar view opens only from the plugin's own panel or view page
-     * (`window.pluginBridge.invoke("ui.revealView", …)`) while Main has
-     * observed real user input on that surface within the last five seconds.
-     * A background call from the plugin process rejects that sidebar view with
+     * (`window.pluginBridge.invoke("ui.revealView", …)`) inside a trusted user
+     * gesture: a real input event handled in that task, not a timer, background
+     * refresh, or synthetic event. A background call from the plugin process,
+     * or a panel call outside such a gesture, rejects that sidebar view with
      * `PERMISSION_DENIED`; work panel views keep working from both places. A
      * global sidebar page opens without an active session; a scoped page
      * follows the current project or conversation.

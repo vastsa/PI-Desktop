@@ -488,17 +488,18 @@ shell — the plugin names the view and the subject, the shell opens and focuses
 it — so the `location` still travels through `piViewOpen` / `view:open` and a
 live view is never reloaded.
 
-A sidebar view is a navigation destination, so it opens only from a real user
-gesture on the plugin's own surface: the plugin's panel or view page calls
-`window.pluginBridge.invoke("ui.revealView", { viewId })` while the main process
-has observed real input on that web contents within the last five seconds (the
-same `input-event` observation the Browser popup gate uses; synthetic DOM
-events and page scripts cannot produce it). A background `pi.ui.revealView` call
-from the plugin process, or a panel call without fresh input, rejects a sidebar
-view with `PERMISSION_DENIED`. A global sidebar page needs no active session;
-the shell opens it through the same route as its sidebar entry (history, focus
-and stale-view guard), and a project- or session-scoped page follows the
-current project or conversation, never one the plugin names.
+A sidebar view is a navigation destination, so it opens only from a trusted
+user gesture on the plugin's own surface: the plugin's panel or view page calls
+`window.pluginBridge.invoke("ui.revealView", { viewId })` from the input
+handler. Main accepts only the task-scoped trusted gesture the panel preload
+forwards from a real `isTrusted` DOM input event; a timer, background refresh,
+or synthetic event that runs after the handler carries no gesture. A background
+`pi.ui.revealView` call from the plugin process, or a panel call outside such a
+gesture, rejects a sidebar view with `PERMISSION_DENIED`. A global sidebar page
+needs no active session; the shell opens it through the same route as its
+sidebar entry (history, focus and stale-view guard), and a project- or
+session-scoped page follows the current project or conversation, never one the
+plugin names.
 
 `pi.ui.openPanel()` opens a separate window, `pi.browser.reveal()` activates the
 Browser, and `pi.fs.openDefault` / `pi.fs.reveal` hand a file to the operating
@@ -1632,6 +1633,20 @@ The reviewed catalog includes `session/open(sessionId)` for a plugin UI to
 open an existing durable session. Plugin-originated `session/create` and
 `agent/prompt` calls refresh session state without changing the active
 renderer session; `session/open` is explicit navigation.
+
+To bring the main window forward, begin the panel/widget/view bridge call or
+renderer slot `plugin.call` directly from trusted UI input. In the plugin's
+`onPanelInvoke` or `onRendererCall` handler, start `pi.desktop.invoke` before
+yielding to asynchronous work. You can await the navigation itself; an open
+started later from a timer, I/O callback, or promise continuation instead
+navigates in the background, even if the original handler is still pending.
+When the target resolves successfully, the host restores, shows, and focuses
+the main window (waiting for the renderer as needed) before delivering one
+selection event. MCP, agent tools, and unrelated operations remain
+focus-neutral. Invalid IDs, permission refusals, and failed opens do not
+select a session or activate the window. A plugin can feature-detect this
+with `(await pi.app.getCapabilities?.())?.sessionOpenActivatesWindow === true`;
+the resolved `pi.desktop.invoke` promise is the UI receipt.
 
 The catalog also includes the read `agent/pendingInteractive({ sessionId })`
 (`sessionId` is required), which returns `{ asks, permissions }`: the session's

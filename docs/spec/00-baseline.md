@@ -201,7 +201,9 @@
 42. Project activation: **one visible host workspace via existing
     `project.set`; group sessions and context default to the primary root,
     while explicit absolute paths under registered group roots use host
-    canonical containment**
+    canonical containment. A local path can be primary in one project group
+    and additional in multiple groups. Group context prefers the primary
+    owner and retains sole secondary membership for compatibility**
 43. Context management: **one global strategy in Settings → Conversation.
     The internal pi-desktop default retains only the active user request with
     the summary; Codex-style retains budgeted recent user text before it.

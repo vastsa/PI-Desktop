@@ -126,3 +126,23 @@ test("a work panel reveal without a session opens nothing", () => {
     [],
   );
 });
+
+test("the panel bridge forwards only the preload's task-scoped gesture to a reveal", () => {
+  const panelHost = readFileSync(
+    new URL("../electron/main/plugin-panel-host.ts", import.meta.url),
+    "utf8",
+  );
+  const invokeHandler = panelHost.slice(
+    panelHost.indexOf('"pi-plugin-panel-invoke"'),
+    panelHost.indexOf('ipcMain.on("pi-plugin-panel-drop"'),
+  );
+  assert.match(
+    invokeHandler,
+    /\.\.\.\(rawGesture === true \? \{ userGesture: true \} : \{\}\)/,
+    "a sidebar reveal follows the trusted gesture the preload forwards for the current task",
+  );
+  // The trusted gesture lasts only for the input handler's task; no separate
+  // time-window input observation may let a later timer borrow it.
+  assert.doesNotMatch(panelHost, /plugin-user-gesture/);
+  assert.doesNotMatch(invokeHandler, /Date\.now\(\)|input-event|setTimeout/);
+});
