@@ -457,6 +457,7 @@ describe("Pi 1.4 client identity", () => {
 
     try {
       await runtime.prompt("Say ready.", "identity-user", "identity-turn");
+      // The Desktop identity overrides pi-agent-core's default attribution and client token.
       expect(identities).toEqual([DESKTOP_AGENT_IDENTITY]);
     } finally {
       await runtime.dispose();
