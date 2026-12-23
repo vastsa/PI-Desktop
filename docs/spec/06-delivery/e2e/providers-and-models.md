@@ -2739,3 +2739,37 @@ Image-model marking explains chat/default-menu exclusion and distinguishes gener
 - **Acceptance:** Offline runtime/contract and isolated process validation.
 - **Milestone:** Maintenance.
 - **Status:** Candidate validation recorded in `docs/project/pi-180-adoption.md`.
+
+## E2E-PI-1110-kernel-upgrade
+
+- **Preconditions:** Exact Pi 1.11.0 release-group pins and rebased package
+  patches in a dedicated worktree, isolated fixture state, and no real provider
+  credentials.
+- **Steps:** Run the runtime, native Pi session, identity, and patch-gate
+  suites against the installed 1.11.0 packages. Send a Desktop-owned turn and
+  an Anthropic OAuth token request through fixture transports, then compute the
+  identity headers for OpenRouter, NVIDIA, OpenCode, Anthropic, and a pi.dev
+  (Radius) target. Send one turn each for Gemini Helium (models.dev effort
+  options) and Gemini 2.5 Pro (token-budget options) through the Desktop
+  binding to intercepted Google HTTP. Run the offline hosted-search and
+  trusted-extension scenarios against a freshly built sidecar.
+- **Expected:** Desktop-owned paths keep `attribution: null` and `client: ""`.
+  Every request, including pi.dev targets and Anthropic OAuth token requests,
+  carries only `User-Agent: pi/1.11.0 (<platform>; <runtime>; <arch>)` with no
+  client token or attribution headers. Gemini Helium sends `thinkingLevel`
+  without `thinkingBudget`; Gemini 2.5 Pro keeps `thinkingBudget`. Native sessions send
+  pi-coding-agent's identity with Pi attribution and report 1.11.0. Existing
+  Radius credentials without an issuing gateway keep working. Hosted-search
+  capture, replay, local request-error mapping, and the Gemini 3+
+  `thoughtSignature` fallback from the Desktop patches remain intact. No
+  provider credentials or live services are used.
+- **Coverage:** `google-compat.test.ts`, `native-pi-session.test.ts`,
+  `pi-upstream-1.5-identity.test.ts`,
+  `runtime.test.ts` (Pi client identity), `anthropic-oauth-retry.test.mjs`,
+  `scripts/pi-patch-hash.test.mjs`, `pnpm check:pi-patches`,
+  `pnpm check:pi-dependencies`, plus the existing `test:e2e:hosted-search` and
+  `test:e2e:trusted-extensions` commands.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
+- **Acceptance:** Offline runtime/contract and isolated process validation.
+- **Milestone:** Maintenance.
+- **Status:** Candidate validation recorded in `docs/project/pi-1110-adoption.md`.
