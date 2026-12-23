@@ -25,6 +25,37 @@ export const DESKTOP_TOOL_DISPATCH_TIMEOUT_MS = 150_000;
  * caller hung on a connection the provider never closes.
  */
 export const STREAM_IDLE_TIMEOUT_MS = 180_000;
+/** Default provider stream idle watchdog timeout in seconds (180s). */
+export const DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS = 180;
+/** Minimum positive provider stream idle watchdog timeout in seconds (30s). `0` disables the watchdog. */
+export const MIN_STREAM_IDLE_TIMEOUT_SECONDS = 30;
+/** Maximum positive provider stream idle watchdog timeout in seconds (24h). */
+export const MAX_STREAM_IDLE_TIMEOUT_SECONDS = 86_400;
+
+/**
+ * Normalize a persisted or user-supplied stream idle timeout (in seconds).
+ * `0` disables the watchdog; positive values must be integers within
+ * `[MIN_STREAM_IDLE_TIMEOUT_SECONDS, MAX_STREAM_IDLE_TIMEOUT_SECONDS]`.
+ * Anything else falls back to `DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS`.
+ */
+export function normalizeStreamIdleTimeoutSeconds(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    return DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS;
+  }
+  if (value === 0) return 0;
+  if (
+    value < MIN_STREAM_IDLE_TIMEOUT_SECONDS ||
+    value > MAX_STREAM_IDLE_TIMEOUT_SECONDS
+  ) {
+    return DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS;
+  }
+  return value;
+}
+
+/** Convert a normalized stream idle timeout in seconds to milliseconds (`0` stays `0`). */
+export function streamIdleTimeoutSecondsToMs(seconds: unknown): number {
+  return normalizeStreamIdleTimeoutSeconds(seconds) * 1_000;
+}
 /**
  * Retries the summary request may claim after its first failure. Mirrors
  * `COMPACTION_SUMMARY_MAX_RETRIES` in
@@ -54,6 +85,36 @@ export const AGENT_COMPACT_RPC_TIMEOUT_MS =
   (1 + COMPACTION_SUMMARY_MAX_RETRIES) * STREAM_IDLE_TIMEOUT_MS +
   COMPACTION_SUMMARY_RETRY_BUDGET_MS +
   COMMAND_RPC_BUFFER_MS;
+
+/**
+ * Derive the `agent.compact` RPC deadline for a configured stream idle timeout
+ * (in milliseconds). `0` disables the stream watchdog, so compaction becomes
+ * unbounded (`undefined`) rather than timing out prematurely at the transport
+ * layer. Any positive value uses the same `(1 + retries) * watchdog + backoff +
+ * buffer` formula as `AGENT_COMPACT_RPC_TIMEOUT_MS`.
+ */
+export function agentCompactRpcTimeoutMs(
+  streamIdleTimeoutMs?: unknown,
+): number | undefined {
+  if (streamIdleTimeoutMs === undefined) return AGENT_COMPACT_RPC_TIMEOUT_MS;
+  if (
+    typeof streamIdleTimeoutMs !== "number" ||
+    !Number.isFinite(streamIdleTimeoutMs) ||
+    streamIdleTimeoutMs < 0
+  ) {
+    return AGENT_COMPACT_RPC_TIMEOUT_MS;
+  }
+  if (streamIdleTimeoutMs === 0) return undefined;
+  const effectiveWatchdogMs = Math.max(
+    MIN_STREAM_IDLE_TIMEOUT_SECONDS * 1_000,
+    Math.floor(streamIdleTimeoutMs),
+  );
+  return (
+    (1 + COMPACTION_SUMMARY_MAX_RETRIES) * effectiveWatchdogMs +
+    COMPACTION_SUMMARY_RETRY_BUDGET_MS +
+    COMMAND_RPC_BUFFER_MS
+  );
+}
 
 /**
  * `worktree.delegate.create` / `.settle` (ADR 0329) checkpoint and merge in a
@@ -91,9 +152,15 @@ export function isRpcTimeoutError(error: unknown): boolean {
  */
 export function rpcTimeoutMs(
   method: string,
-  _params: unknown,
+  params: unknown,
 ): number | undefined {
-  if (method === "agent.compact") return AGENT_COMPACT_RPC_TIMEOUT_MS;
+  if (method === "agent.compact") {
+    const configured =
+      params && typeof params === "object"
+        ? (params as { streamIdleTimeoutMs?: unknown }).streamIdleTimeoutMs
+        : undefined;
+    return agentCompactRpcTimeoutMs(configured);
+  }
   if (method === "worktree.delegate.create" || method === "worktree.delegate.settle") {
     return WORKTREE_DELEGATE_RPC_TIMEOUT_MS;
   }

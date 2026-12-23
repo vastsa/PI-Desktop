@@ -182,6 +182,7 @@ import {
   isCommandShellId,
   normalizeBuiltinMode,
   normalizeLargePasteThreshold,
+  normalizeStreamIdleTimeoutSeconds,
   normalizeMode,
   normalizeNetworkProxy,
   normalizeNetworkPolicy,
@@ -509,6 +510,9 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     largePasteThreshold: normalizeLargePasteThreshold(
       (settings as { largePasteThreshold?: unknown }).largePasteThreshold,
     ),
+    streamIdleTimeoutSeconds: normalizeStreamIdleTimeoutSeconds(
+      (settings as { streamIdleTimeoutSeconds?: unknown }).streamIdleTimeoutSeconds,
+    ),
     fontScale: resolveFontScale(settings),
     // Reply scale: explicit wins; absent keeps the default so interface and
     // reply stay independent. A document written before the split (no
@@ -583,6 +587,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
   const value = settings as AppSettings & {
     defaultCommandShell?: unknown;
     largePasteThreshold?: unknown;
+    streamIdleTimeoutSeconds?: unknown;
     fontScale?: unknown;
     fontScaleReply?: unknown;
     codeFontFamily?: unknown;
@@ -614,6 +619,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
       value.largePasteThreshold
   ) {
     throw Object.assign(new Error("largePasteThreshold is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "streamIdleTimeoutSeconds") &&
+    normalizeStreamIdleTimeoutSeconds(value.streamIdleTimeoutSeconds) !==
+      value.streamIdleTimeoutSeconds
+  ) {
+    throw Object.assign(new Error("streamIdleTimeoutSeconds is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }

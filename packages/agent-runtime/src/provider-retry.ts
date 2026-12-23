@@ -669,22 +669,35 @@ export const STREAM_IDLE_TIMEOUT_DEFAULT_MS = 180_000;
 export const STREAM_IDLE_TIMEOUT_FLOOR_MS = 30_000;
 
 /**
- * `PI_DESKTOP_STREAM_IDLE_TIMEOUT_MS` overrides the zero-event idle budget;
- * `0` disables the watchdog, and any other override is clamped up to
- * `STREAM_IDLE_TIMEOUT_FLOOR_MS` (see above). A value that is not a number, or
+ * Resolve the active zero-event idle budget in milliseconds.
+ *
+ * Precedence:
+ * 1. `PI_DESKTOP_STREAM_IDLE_TIMEOUT_MS` env override (if set and non-empty).
+ * 2. `configuredMs` from user settings (if supplied).
+ * 3. `STREAM_IDLE_TIMEOUT_DEFAULT_MS` (180s).
+ *
+ * `0` disables the watchdog; any other positive value is clamped up to
+ * `STREAM_IDLE_TIMEOUT_FLOOR_MS` (30s). A value that is not a finite number, or
  * is negative, keeps the default.
  */
-export function streamIdleTimeoutMs(): number {
+export function streamIdleTimeoutMs(configuredMs?: number): number {
   const raw = process.env.PI_DESKTOP_STREAM_IDLE_TIMEOUT_MS;
-  if (raw === undefined || raw.trim() === "") {
-    return STREAM_IDLE_TIMEOUT_DEFAULT_MS;
+  if (raw !== undefined && raw.trim() !== "") {
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) {
+      return STREAM_IDLE_TIMEOUT_DEFAULT_MS;
+    }
+    if (value === 0) return 0;
+    return Math.max(STREAM_IDLE_TIMEOUT_FLOOR_MS, Math.floor(value));
   }
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < 0) {
-    return STREAM_IDLE_TIMEOUT_DEFAULT_MS;
+  if (configuredMs !== undefined) {
+    if (!Number.isFinite(configuredMs) || configuredMs < 0) {
+      return STREAM_IDLE_TIMEOUT_DEFAULT_MS;
+    }
+    if (configuredMs === 0) return 0;
+    return Math.max(STREAM_IDLE_TIMEOUT_FLOOR_MS, Math.floor(configuredMs));
   }
-  if (value === 0) return 0;
-  return Math.max(STREAM_IDLE_TIMEOUT_FLOOR_MS, Math.floor(value));
+  return STREAM_IDLE_TIMEOUT_DEFAULT_MS;
 }
 
 function streamIdleTimeoutMessage(timeoutMs: number): string {

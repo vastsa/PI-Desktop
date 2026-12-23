@@ -73,7 +73,7 @@ test("the manual-compaction deadline outlasts the summary request it wraps", () 
   // The constants can be right while the call site ignores them.
   assert.match(
     sharedTimeouts,
-    /method === "agent\.compact"[\s\S]{0,60}?AGENT_COMPACT_RPC_TIMEOUT_MS/,
+    /method === "agent\.compact"[\s\S]{0,220}?(?:AGENT_COMPACT_RPC_TIMEOUT_MS|agentCompactRpcTimeoutMs)/,
     "agent.compact must not fall back to the flat default deadline",
   );
 });

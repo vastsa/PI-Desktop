@@ -46,6 +46,7 @@ pub(crate) const PORTABLE_APPLICATION_FIELDS: &[&str] = &[
     "sessionContextDefaultOpen",
     "enterToSend",
     "largePasteThreshold",
+    "streamIdleTimeoutSeconds",
     "defaultProviderId",
     "defaultModelId",
     "defaultMode",
