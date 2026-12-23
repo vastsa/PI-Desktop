@@ -1,5 +1,6 @@
 import { useChatSessionCapability } from "../../../hooks/use-chat-session-capability";
 import { SubagentStopButton } from "./SubagentStopButton";
+import { SubagentIssueNotice } from "./SubagentIssueNotice";
 import { PlanHistoryCard } from "./PlanHistoryCard";
 import { planSubmission } from "../../../lib/plan-history";
 import { reviewChangeFromMessage } from "../../../lib/workspace-review";
@@ -386,6 +387,7 @@ function HostToolRow({
                 {summary}
               </span>
             ) : null}
+            {delegationId ? <SubagentIssueNotice delegationId={delegationId} outcome={outcome} /> : null}
             {delegate?.items.length ? (
               <span className="subagent-topology-node-steps">
                 {t("chat.processingSteps", { count: delegate.items.length })}

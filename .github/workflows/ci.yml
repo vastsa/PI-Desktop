@@ -199,7 +199,7 @@ jobs:
       - name: Run background completion Host/process E2E
         run: pnpm test:e2e:background-continuation
 
-      - name: Run async scheduling and continuation budget Electron E2E
+      - name: Run async scheduling and report delivery Electron E2E
         env:
           PI_SCRATCH_DIR: ${{ runner.temp }}
         run: xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh pnpm test:e2e:async-scheduling

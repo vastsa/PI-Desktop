@@ -12057,7 +12057,8 @@ describe("DesktopAgentRuntime subagents", () => {
     subagentRuns.result = {
       agentName: "explorer",
       status: "failed",
-      report: "The explorer subagent failed after 1 turn(s): no route.",
+      report: "Checked two files.",
+      reportKind: "partial",
       turns: 1,
       toolCalls: 0,
       scratchReportPath: "/tmp/session-scratch/delegations/task-1/report.md",
@@ -12077,9 +12078,10 @@ describe("DesktopAgentRuntime subagents", () => {
       delegationId,
       agentName: "explorer",
       status: "failed",
-      error: { code: "NETWORK_ERROR", message: "no route" },
+      report: "Checked two files.", reportKind: "partial",
+      error: { code: "NETWORK_ERROR", message: expect.stringContaining("network") },
     });
-    expect(claimed[0].report).toContain("The explorer subagent failed after 1 turn(s): no route.");
+    expect(JSON.stringify(claimed)).not.toContain("no route");
     // Claiming is one-shot.
     expect(subagentScheduler.claimDeliveries("session-1")).toEqual([]);
 
@@ -12108,10 +12110,11 @@ describe("DesktopAgentRuntime subagents", () => {
     await runtime.dispose();
   });
 
-  it("stops running delegates with TaskStop and queues a stopped delivery report", async () => {
+  it("emits native lifecycle once per actual run and suppresses only the TaskStop delivery", async () => {
     const { SubagentScheduler } = await import("./subagent-scheduler.js");
-    const subagentScheduler = new SubagentScheduler();
-    const runtime = createRuntime({ subagents: [explorer], subagentScheduler: subagentScheduler as any });
+    const onLifecycle = vi.fn();
+    const subagentScheduler = new SubagentScheduler<DelegationRecord>({ onLifecycle });
+    const runtime = createRuntime({ subagents: [explorer], subagentScheduler });
     subagentRuns.calls.length = 0;
     subagentRuns.instances.length = 0;
     subagentRuns.deferred = true;
@@ -12148,6 +12151,14 @@ describe("DesktopAgentRuntime subagents", () => {
     const deliveries = subagentScheduler.claimDeliveries("session-1");
     expect(deliveries.map((d) => d.delegationId)).toEqual([firstId]);
     expect(deliveries[0]?.status).toBe("completed");
+    expect(onLifecycle.mock.calls.map(([event]) => event)).toMatchObject([
+      { sessionId: "session-1", phase: "started", summary: { delegationId: firstId, status: "running" } },
+      { sessionId: "session-1", phase: "started", summary: { delegationId: secondId, status: "running" } },
+      { phase: "settled", summary: { delegationId: firstId, status: "completed" }, delivery: deliveries[0] },
+      { phase: "settled", summary: { delegationId: secondId, status: "stopped", stopRequested: true } },
+    ]);
+    expect(onLifecycle.mock.calls[3][0]).not.toHaveProperty("delivery");
+    expect(deliveries[0]).toMatchObject({ reportKind: "final", report: "Found it in src/app.ts:12." });
 
     subagentRuns.deferred = false;
     await runtime.dispose();
@@ -12186,7 +12197,8 @@ describe("DesktopAgentRuntime subagents", () => {
   it.each(["tool", "desktop"])("returns pending cancellation when a delegate ignores %s stop", async (entry) => {
     const { SubagentScheduler } = await import("./subagent-scheduler.js");
     const onStatusChanged = vi.fn();
-    const subagentScheduler = new SubagentScheduler<DelegationRecord>({ onStatusChanged });
+    const onLifecycle = vi.fn();
+    const subagentScheduler = new SubagentScheduler<DelegationRecord>({ onStatusChanged, onLifecycle });
     const runtime = createRuntime({ subagents: [explorer], subagentScheduler });
     subagentRuns.calls.length = 0;
     subagentRuns.instances.length = 0;
@@ -12202,6 +12214,10 @@ describe("DesktopAgentRuntime subagents", () => {
       task: "Keep working unless cancellation reaches you.",
     });
     const delegationId = (started.details as any).delegationId as string;
+    let stopVisibleAtAbort = false;
+    subagentRuns.calls[0].signal.addEventListener("abort", () => {
+      stopVisibleAtAbort = onStatusChanged.mock.lastCall?.[1][0].stopRequested === true;
+    });
 
     vi.useFakeTimers();
     try {
@@ -12211,6 +12227,8 @@ describe("DesktopAgentRuntime subagents", () => {
       expect(onStatusChanged).toHaveBeenCalledWith("session-1", [
         expect.objectContaining({ delegationId, stopRequested: true }),
       ]);
+      expect(stopVisibleAtAbort).toBe(true);
+      expect(onLifecycle).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(5_000);
       const result = await stopping;
       expect(result.content[0].text).toContain("remain running");
@@ -12227,15 +12245,17 @@ describe("DesktopAgentRuntime subagents", () => {
       subagentRuns.deferred = false;
     }
 
-    (subagentRuns as any).resolveRun?.({
-      agentName: "explorer",
-      status: "aborted",
-      report: "The delegated task was aborted.",
-      turns: 0,
-      toolCalls: 0,
+    const record = subagentScheduler.sessionDelegations("session-1").get(delegationId)!;
+    subagentRuns.instances[0].resolve({
+      agentName: "explorer", status: "completed", report: "Late result", turns: 1, toolCalls: 0,
     });
-    await Promise.resolve();
-    await Promise.resolve();
+    await record.completion;
+    expect(record.status).toBe("stopped");
+    expect(onLifecycle).toHaveBeenCalledTimes(2);
+    const settled = onLifecycle.mock.calls[1][0];
+    expect(settled).toMatchObject({ phase: "settled", summary: { status: "stopped", stopRequested: true } });
+    if (entry === "tool") expect(settled).not.toHaveProperty("delivery");
+    else expect(settled.delivery).toMatchObject({ delegationId, status: "stopped", reportKind: "partial" });
     await runtime.dispose();
   });
 
@@ -14979,7 +14999,10 @@ describe("DesktopAgentRuntime delegation wait settlement safety", () => {
     );
   }
   it("does not register a running delegation when SubagentRun initialization throws", async () => {
-    const runtime = createRuntime({ subagents: [explorer] });
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const onLifecycle = vi.fn();
+    const subagentScheduler = new SubagentScheduler<DelegationRecord>({ onLifecycle });
+    const runtime = createRuntime({ subagents: [explorer], subagentScheduler });
     subagentRuns.calls.length = 0;
     subagentRuns.constructorError = new Error("agent initialization failed");
     try {
@@ -14989,9 +15012,43 @@ describe("DesktopAgentRuntime delegation wait settlement safety", () => {
       });
 
       expect(String((started.details as any)?.error)).toMatch(/initialize/i);
+      expect(started.details.errorCode).toBe("SUBAGENT_INITIALIZATION_FAILED");
+      expect(started.content[0].text).toContain("SUBAGENT_INITIALIZATION_FAILED");
+      expect(onLifecycle).not.toHaveBeenCalled();
+      expect(subagentScheduler.listSummaries("session-1")).toEqual([]);
+      expect(subagentScheduler.claimDeliveries("session-1")).toEqual([]);
       expect((runtime as any).runningDelegations()).toHaveLength(0);
     } finally {
       subagentRuns.constructorError = undefined;
+      await runtime.dispose();
+    }
+  });
+
+  it("settles a rejected run once with a safe diagnostic and ignores late model callbacks", async () => {
+    const { SubagentScheduler } = await import("./subagent-scheduler.js");
+    const onLifecycle = vi.fn();
+    const subagentScheduler = new SubagentScheduler<DelegationRecord>({ onLifecycle });
+    const runtime = createRuntime({ subagents: [explorer], subagentScheduler });
+    subagentRuns.instances.length = 0;
+    subagentRuns.deferred = true;
+    try {
+      const start = await taskTool(runtime).execute("task-reject", { agent: "explorer", task: "Check." });
+      const record = subagentScheduler.sessionDelegations("session-1").get(start.details.delegationId)!;
+      const originalModel = record.modelId;
+      subagentRuns.instances[0].resolve(Promise.reject(new Error("sensitive upstream response")));
+      await record.completion;
+      subagentRuns.calls.at(-1).onModelChange({ modelId: "too-late" }, "high", "provider/late");
+      const [item] = subagentScheduler.claimDeliveries("session-1");
+      expect(item).toMatchObject({
+        status: "failed", reportKind: "diagnostic", report: expect.stringMatching(/\S/),
+        error: { code: "UNEXPECTED_DELEGATION_REJECTION", message: expect.stringMatching(/\S/) },
+      });
+      expect(record.modelId).toBe(originalModel);
+      expect(onLifecycle).toHaveBeenCalledTimes(2);
+      expect(onLifecycle.mock.calls[1][0]).toMatchObject({ phase: "settled", delivery: item });
+      expect(JSON.stringify(onLifecycle.mock.calls)).not.toContain("sensitive upstream response");
+    } finally {
+      subagentRuns.deferred = false;
       await runtime.dispose();
     }
   });
@@ -15982,7 +16039,8 @@ describe("isolated-session subagent worktrees (ADR 0329)", () => {
     });
     const result = await tool(runtime, "Task").execute("task-x", { agent: "fixer", task: "Do it." });
     expect(result.details.error).toContain("Could not prepare an isolated worktree");
-    expect(result.details.error).toContain("unfinished merge conflict");
+    expect(result.details.errorCode).toBe("SUBAGENT_INITIALIZATION_FAILED");
+    expect(JSON.stringify(result)).not.toContain("unfinished merge conflict");
     expect(subagentRuns.calls).toHaveLength(0);
     await runtime.dispose();
   });

@@ -741,21 +741,20 @@ const onBackgroundWorkDrained = (sessionId: string) => {
   void modeServices.runs.resumeIfDeferred(sessionId);
 };
 const continuationServices = createAsyncContinuationServices({
-  getHost,
-  getSidecar,
-  start: async (sessionId, origin) => {
-    if (!mainState.agentHostBridge) throw new Error("Agent Host unavailable");
-    return mainState.agentHostBridge.startBackgroundContinuation(sessionId, origin);
-  },
+  getHost, getSidecar, acquireSessionOperation,
+  onRecoveredTask: (sessionId, message) => sendToRenderer(IPC.event.agentMessage, { sessionId, turnId: message.turnId, ts: Date.now(), event: { type: "message_end", message } }),
+  onChanged: (sessionId, subagents) => sendToRenderer(IPC.event.subagentsChanged, { sessionId, subagents }),
+  start: async (sessionId, origin) => mainState.agentHostBridge
+    ? mainState.agentHostBridge.startBackgroundContinuation(sessionId, origin)
+    : Promise.reject(new Error("Agent Host unavailable")),
   isQuitting: () => mainState.quitting,
   log: (message, error) => logger.app("session", "warn", message, { data: String(error) }),
   shouldNotifySession: (sessionId) => sessionCoordination.shouldCreateTaskNotification(sessionId),
   sendToast: (message) => sendToRenderer(IPC.event.toast, { message }),
   getLocale: () => mainState.updaterLocale,
   onSessionDrained: onBackgroundWorkDrained,
-  onPausedSessionsChanged: () => sendToRenderer(IPC.event.backgroundContinuationStatusChanged, {}),
 });
-const { hasPendingBackgroundWork, backgroundContinuations, subagentContinuations } = continuationServices;
+const { circuitBreaker: continuationCircuitBreaker, hasPendingBackgroundWork, backgroundContinuations, subagentContinuations } = continuationServices;
 
 const modeServices = createModeServices({
   getHost,
@@ -806,7 +805,8 @@ const planRuntime = createPlanRuntime({
     try {
       await sessionCollaboration.settle(sessionId, turnId);
     } finally {
-      continuationServices.wake();
+      backgroundContinuations.wake();
+      subagentContinuations.wake();
     }
   },
   onTurnEnded: (sessionId, turnId, end) => modeServices.runs.settleTurn(sessionId, turnId, end),
@@ -864,7 +864,7 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
 let expertServices: ExpertServices | undefined;
 const sidecarRuntime = createSidecarRuntime({
   observeBackgroundResult: backgroundContinuations.observe,
-  onSubagentDeliveriesReady: () => subagentContinuations.wake(),
+  subagentContinuations,
   runtimeState,
   steeringReplies,
   logger,
@@ -1113,7 +1113,7 @@ function registerIpc() {
     respondLifecycleDialog,
     executeNativeMenuAction,
     scheduledRunsBySession,
-    continuationServices,
+    continuationCircuitBreaker, subagentContinuations,
     onBackgroundWorkDrained,
     isQuitting: () => mainState.quitting,
     isDevelopmentBuild,

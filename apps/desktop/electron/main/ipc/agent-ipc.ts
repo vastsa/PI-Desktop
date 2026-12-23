@@ -1,9 +1,9 @@
 import {
   backgroundContinuationOrigin,
   backgroundBatchCompletionMessage,
-  subagentBatchCompletionMessage,
   type ContinuationCircuitBreaker,
 } from "../runtime/background-continuations";
+import { assertReportCurrent, persistTaskReport, recordPromptReceipt, type DeliveryView } from "../runtime/subagent-handoff";
 import { stopBackgroundWorkOrThrow } from "../runtime/background-stop";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, type RemoteWorkspace, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
@@ -71,6 +71,7 @@ export type AgentIpcDependencies = {
   modeRuns: Pick<ModeRunCoordinator, "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput">;
   expertServices?: ExpertServices;
   continuationCircuitBreaker?: ContinuationCircuitBreaker;
+  subagentContinuations?: DeliveryView;
   onBackgroundWorkDrained?: (sessionId: string) => void;
 };
 
@@ -137,6 +138,7 @@ export function registerAgentIpc({
   modeRuns,
   expertServices,
   continuationCircuitBreaker,
+  subagentContinuations,
   onBackgroundWorkDrained,
 }: AgentIpcDependencies): void {
   // Sessions with a manual compaction request in flight (issue #2289).
@@ -327,8 +329,8 @@ export function registerAgentIpc({
   }
 
   handle(IPC.invoke.agentPrompt, async (req: AgentPromptRequest) => {
-    // Set only on an in-process request built by the Agent Host bridge for a
-    // Host-started mode run turn; a renderer or plugin request never has it.
+    // Pin the admission generation across awaits, independent of other IPC calls.
+    const host = getHost(), sidecar = getSidecar();
     const modeOrigin = modeContinuationOrigin(req);
     const background = backgroundContinuationOrigin(req);
     const trustedMessageId = (req as AgentPromptRequest & { [TRUSTED_AGENT_HOST_MESSAGE_ID]?: unknown })[
@@ -387,6 +389,7 @@ export function registerAgentIpc({
     }
     const releaseSessionOperation = await acquireSessionOperation(req.sessionId);
     try {
+    if (background?.kind === "subagent") assertReportCurrent(background, sidecar, req.sessionId);
     // The mark is added while the compaction still holds the operation and
     // cleared only when the sidecar call settles, so a prompt that acquires
     // the operation after a compaction started always sees it here — checking
@@ -463,8 +466,10 @@ export function registerAgentIpc({
     const launch = await resolveAgentRuntimeLaunch(req.sessionId, session, settings);
     if (truncateFromMessageId || truncateBefore !== undefined) {
       cancelSessionTools(req.sessionId, "Session turn was replaced");
+      subagentContinuations?.cancel(req.sessionId);
       // Fail closed: never truncate while background work may still append.
       await stopBackgroundWorkOrThrow({ sidecar, host, sessionId: req.sessionId, onFailure: (reason) => logger.app("session", "warn", "background work stop before transcript rewrite failed", { sessionId: req.sessionId, data: String(reason) }) });
+      subagentContinuations?.cancel(req.sessionId);
       // Host-owned cut: the kept prefix never crosses the JSON-RPC pipe
       // (issue #211). Abort any leftover running turn first so beginTurn
       // cannot see AGENT_BUSY after a timed-out retry.
@@ -824,15 +829,8 @@ export function registerAgentIpc({
       let completion: UiMessage | undefined;
       if (background) {
         if (background.kind === "subagent") {
-          if (getHost() !== host || getSidecar() !== sidecar || !isTurnDispatchable(req.sessionId, durableTurnId)) {
-            throw new Error("Subagent continuation admission expired");
-          }
-          completion = subagentBatchCompletionMessage(durableTurnId, background.deliveries);
-          await host.call("session.appendMessage", { sessionId: req.sessionId, message: completion, turnId: durableTurnId });
-          emitAgentEvent({ sessionId: req.sessionId, turnId: durableTurnId, ts: Date.now(), event: { type: "message_end", message: completion } });
-          if (getHost() !== host || getSidecar() !== sidecar || !isTurnDispatchable(req.sessionId, durableTurnId)) {
-            throw new Error("Subagent continuation dispatch expired");
-          }
+          completion = await persistTaskReport(background, req.sessionId, durableTurnId, host, sidecar,
+            () => getHost() === host && getSidecar() === sidecar && isTurnDispatchable(req.sessionId, durableTurnId), emitAgentEvent);
         } else {
           if (getHost() !== host || getSidecar() !== sidecar || launch.sidecarParams.remoteWorkspace || !isTurnDispatchable(req.sessionId, durableTurnId)) {
             throw new Error("Background continuation admission expired");
@@ -913,6 +911,7 @@ export function registerAgentIpc({
           ...(modeOrigin || background ? {} : { userMessageId: userMessage.id }),
         },
       );
+      if (background?.kind === "subagent") recordPromptReceipt(background, durableTurnId, result);
     } catch (e) {
       if (background && background.kind !== "subagent") {
         const batchIds = background.ids && background.ids.length > 0 ? background.ids : [background.id];
@@ -1028,6 +1027,7 @@ export function registerAgentIpc({
 
   handle(IPC.invoke.agentAbort, async (req: { sessionId: string; turnId?: string; scope?: "turn" | "all" }) => {
     const scope = req.scope === "all" ? "all" : "turn";
+    if (scope === "all") subagentContinuations?.cancel(req.sessionId);
     if (!sidecar && scope !== "all") throw new Error("sidecar unavailable");
     // Prompt admission holds this same session operation until the sidecar has
     // accepted the turn. Waiting here closes the startup window where the
@@ -1091,6 +1091,7 @@ export function registerAgentIpc({
         });
       }
       if (scope === "all") {
+        subagentContinuations?.cancel(req.sessionId);
         onBackgroundWorkDrained?.(req.sessionId);
       }
       if (executionId) {
@@ -1110,9 +1111,8 @@ export function registerAgentIpc({
   handle(IPC.invoke.subagentsList, async (req: { sessionId?: string } | string) => {
     const sessionId = typeof req === "string" ? req : String(req?.sessionId ?? "").trim();
     if (!sessionId) throw new Error("sessionId required");
-    if (sessionId.startsWith("native-pi:") || !sidecar) {
-      return { subagents: [], pendingDeliveryCount: 0 };
-    }
+    if (!sessionId.startsWith("native-pi:") && subagentContinuations) return subagentContinuations.list(sessionId, sidecar);
+    if (sessionId.startsWith("native-pi:") || !sidecar) return { subagents: [], pendingDeliveryCount: 0 };
     return sidecar.call("agent.listSubagents", { sessionId });
   });
 

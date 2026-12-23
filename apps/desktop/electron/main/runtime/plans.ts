@@ -8,7 +8,7 @@ import type {
   TurnEndReason,
 } from "./session-coordination";
 import type { ScheduledRunsBySession } from "./scheduled-runner";
-import { peekScheduledRun, releaseScheduledRun, scheduledRunIdsForSession } from "./scheduled-runner";
+import { boundScheduledRuns, peekScheduledRun, releaseScheduledRun } from "./scheduled-runner";
 import { hasActiveBackgroundSubagents } from "./background-subagent-registry";
 
 /**
@@ -396,6 +396,10 @@ function finishTurn(
     }
     // Settlement of the durable turn is the trigger for the collaborators that
     // follow it; a turn with no durable end has nothing to settle.
+    // The final report ACK may already have arrived while this turn was active.
+    if (!isQuitting() && settledTurnId && scheduledRunsBySession.has(id)) {
+      void reconcileScheduledRun(id);
+    }
     if (!isQuitting() && settledTurnId && typeof onTurnSettled === "function") {
       void onTurnSettled(id, settledTurnId).catch((error: unknown) => {
         logger.app("persistence", "warn", "session collaboration settlement failed", {
@@ -633,18 +637,19 @@ async function dispatchExecutionForProposal(proposalId: string): Promise<void> {
   }
 }
   async function reconcileScheduledRun(sessionId: string): Promise<void> {
-    const runIds = scheduledRunIdsForSession(scheduledRunsBySession, sessionId);
-    if (!runIds.length || !runtimeState.host || activeTurns.has(sessionId)) return;
-    const stillPending =
-      typeof hasPendingBackgroundWork === "function" &&
-      (await hasPendingBackgroundWork(sessionId).catch(() => false));
-    if (stillPending) return;
-    for (const runId of runIds) {
-      // A turn may have started while the background check ran; its own
-      // finishTurn owns the run then, so only release runs still recorded.
-      if (!scheduledRunIdsForSession(scheduledRunsBySession, sessionId).includes(runId)) continue;
-      releaseScheduledRun(scheduledRunsBySession, sessionId, "", runId);
-      await runtimeState.host
+    const host = runtimeState.host;
+    if (!host || activeTurns.has(sessionId)) return;
+    const runs = boundScheduledRuns(scheduledRunsBySession, sessionId);
+    if (!runs.length) return;
+    if (await hasPendingBackgroundWork?.(sessionId).catch((error: unknown) => {
+      logger.app("persistence", "warn", "scheduled background check failed", { sessionId, data: String(error) });
+      return true;
+    })) return;
+    for (const [turnId, runId] of runs) {
+      if (activeTurns.has(sessionId) || runtimeState.host !== host) return;
+      if (peekScheduledRun(scheduledRunsBySession, sessionId, turnId) !== runId) continue;
+      releaseScheduledRun(scheduledRunsBySession, sessionId, turnId, runId);
+      await host
         .call("scheduled.finishRun", { runId, status: "completed" })
         .catch((e) =>
           logger.app("persistence", "warn", "finishRun failed during background drain", {

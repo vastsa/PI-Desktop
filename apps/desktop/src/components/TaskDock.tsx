@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { isModeRunOpen } from "@pi-desktop/shared";
 import type { BackgroundTaskOutput, BackgroundTaskSummary } from "../lib/api";
 import { requestSubagentStop, useStops } from "../lib/subagent-stops";
+import { isSubagentRunning } from "../lib/subagent-live";
 import { Button } from "./ui";
 import { IconArrowDown, IconChevronDown, IconChevronUp } from "./icons";
 import { SubagentsPanel } from "./TaskDockSubagentsPanel";
@@ -75,7 +76,7 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
 
   const hasTasks = tasks.length > 0;
   const runningTasks = tasks.filter((task) => task.state === "running").length;
-  const runningSubagents = subagents.filter((s) => s.status === "running").length;
+  const runningSubagents = subagents.filter(isSubagentRunning).length;
   const totalRunning = runningTasks + runningSubagents;
   const visibleSides = Number(hasTodo) + Number(hasSubagents) + Number(hasTasks);
   const showTabs = visibleSides >= 2;
@@ -93,7 +94,7 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
       for (const id of stopBusy.ids) ids.add(id);
     } else if (stopBusy) {
       for (const item of subagents) {
-        if (item.status === "running") ids.add(item.delegationId);
+        if (isSubagentRunning(item)) ids.add(item.delegationId);
       }
     }
     return ids;
@@ -102,7 +103,7 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     if (!stopPending?.length) return;
     const live = new Set(
-      subagents.filter((item) => item.status === "running").map((item) => item.delegationId),
+      subagents.filter(isSubagentRunning).map((item) => item.delegationId),
     );
     const settled = stopPending.filter((id) => !live.has(id));
     if (settled.length === 0) return;

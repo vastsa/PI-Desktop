@@ -32,7 +32,7 @@ import type {
 } from "@pi-desktop/shared";
 import { IPC, isGlobalPermissionMode } from "@pi-desktop/shared";
 import { publishLanAgentEvent } from "./lan-webui/agent-tap";
-import { backgroundContinuationRequest } from "./runtime/background-continuations";
+import { backgroundContinuationRequest, subagentBatchKey } from "./runtime/background-continuations";
 import { modeContinuationRequest } from "./runtime/mode-runs";
 
 type IpcInvoke = (channel: string, args: readonly unknown[]) => Promise<unknown>;
@@ -386,7 +386,12 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         [TRUSTED_BACKGROUND_CONTINUATION]: continuation,
         sessionId, admission: "reject_if_busy",
         input: { text: "Background job result ready" },
-        context: { requestId: `background-continuation-${continuation.id}` },
+        context: {
+          requestId: `background-continuation-${continuation.id}`,
+          ...(continuation.kind === "subagent"
+            ? { idempotencyKey: `task-report-${subagentBatchKey(sessionId, continuation.ids)}` }
+            : {}),
+        },
       });
     },
     startModeContinuation(sessionId: string, origin: TrustedModeOrigin, content: string) {
