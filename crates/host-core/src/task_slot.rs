@@ -452,8 +452,14 @@ mod tests {
         assert!(err.to_string().contains("TASK_SLOT_OCCUPIED"));
 
         // Terminate (abandon) Goal -> releases slot -> Plan now allowed.
-        session_goals::change_goal_status(&db, &s.id, GoalStatus::Abandoned, paused.goal.revision, None)
-            .unwrap();
+        session_goals::change_goal_status(
+            &db,
+            &s.id,
+            GoalStatus::Abandoned,
+            paused.goal.revision,
+            None,
+        )
+        .unwrap();
         sync_goal_phase(&db, &s.id, "abandoned").unwrap();
         let slot = enter_plan(&db, &s.id, None).unwrap();
         assert!(matches!(slot, SessionTaskSlot::Plan { .. }));

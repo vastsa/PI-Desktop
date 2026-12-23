@@ -107,7 +107,8 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
   const guard = modelRequestContext.slice(modelRequestContext.indexOf("export function checkModelRequestBudget("),
     modelRequestContext.indexOf("/** Await before Pi"));
   assert.match(guard, /if \(budget\.tokens < budget\.hardLimit\) return;/);
-  assert.match(guard, /if \(!enabled\) \{\s*throw new Error\("CONTEXT_TOO_LARGE:/);
+  assert.match(guard, /if \(!enabled\) throw new LocalContextLimitError\(\);/);
+  assert.match(modelRequestContext, /class LocalContextLimitError extends Error[\s\S]*?CONTEXT_TOO_LARGE:/);
   assert.match(guard, /CONTEXT_COMPACTION_FAILED: checkpoint remained above/);
   assert.match(modelRequestContext, /if \(!outcome\.ok\) \{[\s\S]*?throw new Error\(`CONTEXT_COMPACTION_FAILED: unable to create a checkpoint/);
   assert.match(modelRequestContext, /checkModelRequestBudget\(input\.budget\(context\), input\.enabled\)/);
