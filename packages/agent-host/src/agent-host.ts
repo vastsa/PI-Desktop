@@ -767,7 +767,8 @@ export class AgentHost {
     const modeOrigin = params[TRUSTED_MODE_ORIGIN];
     const backgroundContinuation = params[TRUSTED_BACKGROUND_CONTINUATION];
     const busy = backgroundContinuation
-      ? this.isOccupied(state) || this.queue.isHeld(state.id) || this.queue.peek(state.id)?.priority !== undefined
+      ? this.isOccupied(state) || this.queue.isHeld(state.id) || this.queue.peek(state.id)?.priority !== undefined ||
+        (this.queue.size(state.id) > 0 && !this.runtime.isWaitingForResults?.(state.id))
       : this.isBusy(state);
     if ((modeOrigin || backgroundContinuation) && (busy || forceQueue)) {
       throw racpError("AGENT_BUSY", "the session already has an active or queued turn");

@@ -60,27 +60,55 @@ test("turn_end keeps the foreground active and only the final agent_end complete
   assert.equal(useAppStore.getState().latestTurnResults[sessionId]?.turnId, "resume");
 });
 
-test("compaction never transfers live ownership to the latest unrelated question", async () => {
+test("compaction never transfers live ownership to the latest unrelated question and preserves compaction marks", async () => {
   const { useAppStore } = harness();
   await useAppStore.getState().bootstrap();
+  await useAppStore.getState().selectSession("running");
   const emit = event => useAppStore.getState().handleAgentEvent({ sessionId: "running", ts: 1, event });
+  const mark = { id: "cp-active", anchorMessageId: "m-1", summary: "compacted", createdAt: "2026-12-23T00:00:00.000Z" };
   useAppStore.setState({ requestTurnIds: { running: ["first", "resume"] } });
   emit({ type: "compaction_start" });
   assert.deepEqual(useAppStore.getState().requestTurnIds.running, ["first", "resume"]);
-  emit({ type: "compaction_end", reason: "manual" });
+  emit({ type: "compaction_end", reason: "manual", ok: true, mark });
   assert.equal(useAppStore.getState().runningSessions.running, true);
+  assert.equal(useAppStore.getState().isRunning, true);
+  assert.deepEqual(useAppStore.getState().sessionCompactions.running?.map(entry => entry.id), ["cp-active"]);
 });
 
-test("a pending terminal releases the parent permission but retains a live delegate's card", async () => {
+test("a pending terminal releases the parent permission but retains a live delegate's card, and request_idle clears asks and drafts", async () => {
   const { useAppStore } = harness();
   await useAppStore.getState().bootstrap();
+  await useAppStore.getState().selectSession("running");
   const sessionId = "running";
   const child = { sessionId, requestId: "child", parentToolCallId: "delegate", toolCallId: "gate" };
-  useAppStore.setState({ pendingPermissions: { running: [{ sessionId, requestId: "parent" }, child] } });
+  const ask = { sessionId, requestId: "ask-1", toolCallId: "ask-tool", questions: [{ question: "Proceed?", options: ["Yes"] }] };
+  const otherAsk = { sessionId: "idle", requestId: "ask-other", toolCallId: "ask-tool-2", questions: [{ question: "Keep?", options: ["Yes"] }] };
+  useAppStore.setState({
+    pendingPermissions: { running: [{ sessionId, requestId: "parent" }, child] },
+    pendingAsks: { running: [ask], idle: [otherAsk] },
+    askDrafts: {
+      "ask-1": { index: 0, answers: [{ values: ["Yes"], customSelected: false, customText: "", skipped: false }] },
+      "ask-other": { index: 0, answers: [{ values: ["Yes"], customSelected: false, customText: "", skipped: false }] },
+    },
+  });
   useAppStore.getState().handleAgentEvent({ sessionId, turnId: "parent", requestPending: true, ts: 1, event: { type: "agent_end" } });
   assert.deepEqual(useAppStore.getState().pendingPermissions.running, [child]);
+  // A running delegate can still emit an asktool_request while waiting after parent agent_end.
+  useAppStore.setState(state => ({
+    pendingAsks: { ...state.pendingAsks, running: [ask] },
+    askDrafts: {
+      ...state.askDrafts,
+      "ask-1": { index: 0, answers: [{ values: ["Yes"], customSelected: false, customText: "", skipped: false }] },
+    },
+  }));
   useAppStore.getState().handleAgentEvent({ sessionId, turnId: "parent", ts: 2, event: { type: "request_idle" } });
+  assert.equal(useAppStore.getState().runningSessions.running, false);
+  assert.equal(useAppStore.getState().isRunning, false);
   assert.equal(useAppStore.getState().pendingPermissions.running, undefined);
+  assert.equal(useAppStore.getState().pendingAsks.running, undefined);
+  assert.equal(useAppStore.getState().askDrafts["ask-1"], undefined);
+  assert.deepEqual(useAppStore.getState().pendingAsks.idle, [otherAsk]);
+  assert.ok(useAppStore.getState().askDrafts["ask-other"]);
 });
 
 test("waiting survives background selection, turn stop and release without a success result", async () => {

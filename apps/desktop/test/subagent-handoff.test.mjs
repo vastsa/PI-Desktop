@@ -8,9 +8,10 @@ const summary = { sessionId: "s", delegationId: "d", parentToolCallId: "call", t
 const delivery = { delegationId: "d", agentName: "fixer", turns: 2, toolCalls: 3, durationMs: 10, status: "completed", report: "done", reportKind: "final" };
 const started = { sessionId: "s", phase: "started", summary };
 const settled = { sessionId: "s", phase: "settled", summary: { ...summary, status: "completed" }, delivery };
-function fixture(t, { admit, start, taskStatus = "running", onRead, competingResult, afterAccept, beforeAck, onAcknowledged, onSessionSettledWithoutStart, status, loseAppendAck } = {}) {
+function fixture(t, { admit, start, taskStatus = "running", onRead, competingResult, afterAccept, beforeAck, onAcknowledged, onSessionSettledWithoutStart, status, loseAppendAck, failSecondAppend } = {}) {
   const messages = [], starts = [], notices = [], acks = [];
   let pending = [];
+  let appendCalls = 0;
   const makeSidecar = () => ({ async call(method, params) {
     if (method === "agent.getStatus" && status) return { status: status() };
     if (method === "agent.listSubagents") return { subagents: [], pendingDeliveryCount: pending.length };
@@ -23,9 +24,18 @@ function fixture(t, { admit, start, taskStatus = "running", onRead, competingRes
   let task = { id: "call", turnId: "t", toolName: "Task", toolCallId: "call", role: "tool", toolResult: { details: { delegationId: "d", status: taskStatus } } };
   const host = { async call(method, params) {
     if (method === "session.appendMessage") {
-      if (params.retryFromTurnId) {
-        const prior = messages.find(row => row.id === params.message.id && row.turnId === params.retryFromTurnId);
-        assert.ok(prior);
+      appendCalls += 1;
+      if (failSecondAppend && appendCalls === 2) throw new Error("transient host unavailable");
+      if (params.retryFromTurnId || params.retryFromTurnIds) {
+        const candidates = [...new Set([...(params.retryFromTurnIds ?? []), ...(params.retryFromTurnId ? [params.retryFromTurnId] : [])])];
+        const prior = messages.find(row => row.id === params.message.id && candidates.includes(row.turnId));
+        if (!prior) {
+          if (messages.some(row => row.id === params.message.id)) {
+            throw Object.assign(new Error("Invalid TaskReport retry"), { errorCode: "INVALID_PARAMS" });
+          }
+          messages.push(params.message);
+          return { ok: true, rebound: true };
+        }
         prior.turnId = params.turnId;
         return { ok: true, rebound: true };
       }
@@ -87,6 +97,15 @@ test("a lost append acknowledgement rebinds the saved report to the admitted ret
   state.enqueue();
   await context.waitFor(() => assert.deepEqual(state.acks, ["d"]), { timeout: 4000 });
   assert.deepEqual(state.messages.map(row => row.turnId), ["turn-2"]);
+});
+
+test("a lost append acknowledgement followed by a failed retry still rebinds the original saved report", async context => {
+  const state = fixture(context, { loseAppendAck: true, failSecondAppend: true });
+  state.enqueue();
+  await context.waitFor(() => assert.deepEqual(state.acks, ["d"]), { timeout: 6000 });
+  assert.equal(state.starts.length, 3);
+  assert.deepEqual(state.messages.map(row => row.turnId), ["turn-3"]);
+  assert.equal((await state.list()).some(row => row.issue === "delivery_rejected"), false);
 });
 
 test("a sidecar exit holds the source session while its saved Task is being verified", async context => {

@@ -1065,6 +1065,29 @@ describe("AgentHost turns", () => {
     await vi.waitFor(() => expect(runtime.prompts.map(request => request.content)).toEqual(["result", "follow-up"]));
   });
 
+  it("blocks background continuation behind ordinary FIFO when the session is not waiting for results", async () => {
+    const { host, runtime } = build({ permissionMode: "ask" });
+    let pending = true;
+    (runtime as RuntimePort).isWaitingForResults = () => pending;
+    await host.startTurn(controller, {
+      sessionId: "s1",
+      admission: "queue",
+      input: { text: "follow-up" },
+      context: { requestId: "queued" },
+    });
+    // Waiting ended before drain shifted the queued user input.
+    pending = false;
+    await expect(host.startTurn(owner, {
+      sessionId: "s1",
+      input: { text: "late-result" },
+      context: { requestId: "late-report" },
+      [TRUSTED_BACKGROUND_CONTINUATION]: { id: "job", host: {}, sourceTurnId: "initial" },
+    })).rejects.toMatchObject({ code: "AGENT_BUSY" });
+    expect(runtime.prompts).toHaveLength(0);
+    host.kick("s1");
+    await vi.waitFor(() => expect(runtime.prompts.map(request => request.content)).toEqual(["follow-up"]));
+  });
+
   it("passes a trusted mode origin to the runtime and never queues a mode continuation", async () => {
     const { host, runtime } = build({ permissionMode: "auto" });
     const started = await host.startTurn(owner, {

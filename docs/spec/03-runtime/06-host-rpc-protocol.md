@@ -942,8 +942,10 @@ threads. Results and error codes are unchanged; a blocking task that panics
 returns `INTERNAL` instead of dropping the response.
 
 `session.appendMessage` is idempotent by message id. For a trusted TaskReport
-retry only, `retryFromTurnId` rebinds the existing indexed receipt from an
-errored admission to a running one in the same session and returns `rebound`.
+retry only, `retryFromTurnId` (and optional bounded `retryFromTurnIds` when
+multiple prior unconfirmed attempts exist) rebinds the existing indexed receipt
+from an errored admission to a running one in the same session and returns
+`rebound`.
 Neither turn may contain any other message. If the first append never committed,
 insert the missing receipt once after the same turn checks. Never append another
 copy or mutate permissions, physical usage or success state on retry.

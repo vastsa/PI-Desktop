@@ -2925,6 +2925,7 @@ pub(crate) async fn handle_request(
                 &message,
                 turn_id,
                 params.get("retryFromTurnId"),
+                params.get("retryFromTurnIds"),
             )
         }
         "session.saveInflightMessage" => {

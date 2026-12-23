@@ -289,6 +289,8 @@ export function createEventsSlice({
           runningSessions: { ...state.runningSessions, [envelope.sessionId]: false },
           requestTurnIds: withoutRecordKey(state.requestTurnIds, envelope.sessionId),
           pendingPermissions: clearSessionPermissions(state.pendingPermissions, envelope.sessionId),
+          pendingAsks: clearSessionAsks(state.pendingAsks, envelope.sessionId),
+          askDrafts: dropSessionAskDrafts(state.askDrafts, state.pendingAsks, envelope.sessionId),
           ...(state.activeSessionId === envelope.sessionId ? { isRunning: false } : {}),
         }));
         void flushPendingSessionConfiguration(envelope.sessionId);
@@ -408,15 +410,16 @@ export function createEventsSlice({
           ),
         }));
       } else if (event.type === "compaction_end" && event.reason === "manual") {
-        if (get().requestTurnIds[envelope.sessionId]?.length) return;
-        set((state) => ({
-          runningSessions: {
-            ...state.runningSessions,
-            [envelope.sessionId]: false,
-          },
-        }));
-        void flushPendingSessionConfiguration(envelope.sessionId);
-        void get().refreshQueuedPrompts(envelope.sessionId);
+        if (!get().requestTurnIds[envelope.sessionId]?.length) {
+          set((state) => ({
+            runningSessions: {
+              ...state.runningSessions,
+              [envelope.sessionId]: false,
+            },
+          }));
+          void flushPendingSessionConfiguration(envelope.sessionId);
+          void get().refreshQueuedPrompts(envelope.sessionId);
+        }
       } else if (event.type === "agent_end" || event.type === "error") {
         set((state) => ({
           runningSessions: { ...state.runningSessions, [envelope.sessionId]: !!envelope.requestPending },
@@ -601,7 +604,7 @@ export function createEventsSlice({
           set({ isRunning: true });
           break;
         case "compaction_end":
-          if (event.reason === "manual") set({ isRunning: false });
+          if (!get().requestTurnIds[envelope.sessionId]?.length && event.reason === "manual") set({ isRunning: false });
           if (event.ok) {
             get().showToast(i18n.t("contextCompaction.longThreadWarning"), {
               variant: "warning",
