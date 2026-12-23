@@ -3906,6 +3906,18 @@ describe("DesktopAgentRuntime configuration matching", () => {
     await runtime.dispose();
   });
 
+  it("distinguishes staggered background jobs from daemons in Agent instructions", async () => {
+    const runtime = createRuntime({ backgroundJobContinuationEnabled: true });
+    try {
+      const { state } = Reflect.get(runtime, "agent") as Agent;
+      const bash = state.tools.find(tool => tool.name === "Bash")!;
+      expect(state.systemPrompt).toContain("even when the user asks to run in the background");
+      expect(state.systemPrompt).toMatch(/staggered jobs.*omit runInBackground/i);
+      expect(bash.description).toMatch(/omit runInBackground.*finite/i);
+      expect(bash.parameters.properties.runInBackground.description).toMatch(/daemon.*normal exit does not resume/i);
+    } finally { await runtime.dispose(); }
+  });
+
   it("omits legacy notifyOnExit from Bash schema and forwards runInBackground cleanly", async () => {
     for (const enabled of [false, true]) {
       const host = { call: vi.fn().mockResolvedValue({ ok: true, content: "done" }) };

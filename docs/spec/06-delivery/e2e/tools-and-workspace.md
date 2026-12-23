@@ -3352,6 +3352,10 @@ session data is used.
   for eligible local parent Agent sessions (explicit `false` disables it);
   yielded finite commands auto-deliver terminal outcomes while explicit daemons
   auto-deliver only on abnormal failure (`failed`).
+  For a local Agent request with three subagents and five staggered background
+  tests, check that the model receives guidance to omit `runInBackground` for
+  the tests. Verify successful `on_settle` results can resume the parent
+  after the last subagent report without polling or another user message.
   Main refuses a pending automatic turn in PTC without appending a tool result.
   Host also denies automatic continuation registration in PTC regardless of the
   caller's mode hint.

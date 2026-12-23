@@ -2390,6 +2390,11 @@ The base runtime system section keeps shell dialect, scratch-variable syntax and
 legacy settings); only an explicit `false` disables automatic background Bash
 continuation. Legacy `notifyOnExit` is removed from the model `Bash` schema.
 
+Agent instructions choose Bash mode by command lifetime, not the word
+"background". Omit `runInBackground` for finite tests, builds and staggered
+jobs; reserve it for persistent services. Use the returned `delivery` to
+identify which outcomes can resume the session.
+
 - **Yielded finite Bash (`BackgroundTaskKind::Yielded`):** Foreground commands
   start with a 60s budget (explicit cap raised to 24h / `86_400`s). If a finite
   command yields to the background at 10s without an explicit timeout, its
