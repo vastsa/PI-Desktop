@@ -127,12 +127,15 @@ test("cancelled Quit preserves an exited task's pending continuation", async (t)
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let continuation = "pending";
   let active = false;
+  let continuationPolls = 0;
+  const debounceMs = 100;
   const starts = [];
   const errors = [];
   const host = {
     async call(method) {
       if (method === "backgroundTasks.list") return { tasks: [{ state: "exited", continuation }] };
       assert.equal(method, "backgroundContinuations.list");
+      continuationPolls++;
       return { tasks: continuation === "pending" ? [{ id: "job", sessionId: "session" }] : [] };
     },
     async dispose() { continuation = undefined; },
@@ -142,6 +145,8 @@ test("cancelled Quit preserves an exited task's pending continuation", async (t)
   });
   const coordinator = createBackgroundContinuationCoordinator({
     getHost: () => host,
+    // Keep the fake-clock advance tied to the injected debounce, not a production default.
+    debounceMs,
     isQuitting: () => state.quitting,
     log: (...args) => errors.push(args),
     async start(sessionId, { id }) {
@@ -163,9 +168,10 @@ test("cancelled Quit preserves an exited task's pending continuation", async (t)
 
   for (let i = 0; i < 2; i++) {
     coordinator.wake();
-    t.mock.timers.tick(100);
+    t.mock.timers.tick(debounceMs);
     await settle();
   }
+  assert.equal(continuationPolls, 2);
   assert.deepEqual(starts, [["session", "job"]]);
   assert.deepEqual(errors, []);
   app.quit();
