@@ -91,14 +91,14 @@ test("command folding defaults on and rejects non-boolean writes before IPC", ()
   }
 });
 
-test("transcript display mode defaults to fully folded and validates its three values", () => {
+test("transcript display mode defaults to fully folded and validates its two values", () => {
   const previousWindow = globalThis.window;
   globalThis.window = { piDesktop: { platform: "win32" } };
   try {
     const base = { defaultMode: "agent", theme: "light", enterToSend: true };
     assert.equal(renderer.normalizeSettings(base).transcriptDisplayMode, "fully-folded");
     assert.equal(main.normalizeSettings(base).transcriptDisplayMode, "fully-folded");
-    for (const mode of ["flat", "command-first", "fully-folded"]) {
+    for (const mode of ["command-first", "fully-folded"]) {
       assert.equal(
         renderer.normalizeSettings({ ...base, transcriptDisplayMode: mode }).transcriptDisplayMode,
         mode,
@@ -122,50 +122,6 @@ test("transcript display mode defaults to fully folded and validates its three v
         /transcriptDisplayMode is invalid/,
       );
     }
-  } finally {
-    if (previousWindow === undefined) delete globalThis.window;
-    else globalThis.window = previousWindow;
-  }
-});
-
-test("radial menu preferences normalize per direction and reject unknown actions", () => {
-  const previousWindow = globalThis.window;
-  globalThis.window = { piDesktop: { platform: "win32" } };
-  try {
-    const base = { defaultMode: "agent", theme: "light", enterToSend: true };
-    assert.deepEqual(renderer.normalizeSettings(base).radialMenu, {});
-    assert.deepEqual(main.normalizeSettings(base).radialMenu, {});
-    const radialMenu = {
-      enabled: true,
-      up: "copy-last-answer",
-      right: "none",
-      down: "scroll-bottom",
-      left: "scroll-top",
-    };
-    assert.deepEqual(
-      renderer.normalizeSettings({ ...base, radialMenu }).radialMenu,
-      radialMenu,
-    );
-    assert.deepEqual(
-      main.normalizeSettings({ ...base, radialMenu }).radialMenu,
-      radialMenu,
-    );
-    assert.equal(
-      renderer.validateSettingsWrite({ ...base, radialMenu }).radialMenu.up,
-      "copy-last-answer",
-    );
-    assert.throws(
-      () => renderer.validateSettingsWrite({ radialMenu: { up: "nope" } }),
-      /radialMenu\.up is invalid/,
-    );
-    assert.throws(
-      () => main.validateSettingsWrite({ radialMenu: { up: "nope" } }),
-      /radialMenu\.up is invalid/,
-    );
-    assert.throws(
-      () => renderer.validateSettingsWrite({ radialMenu: { enabled: "yes" } }),
-      /radialMenu\.enabled is invalid/,
-    );
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
@@ -210,6 +166,58 @@ test("settings write round-trips command folding through the preload boundary", 
 
     const reread = await renderer.api.getSettings();
     assert.equal(reread.keepCommandsExpanded, false);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
+
+test("the code font stack crosses both settings boundaries and old data still reads as default", () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { piDesktop: { platform: "win32" } };
+  try {
+    const base = { defaultMode: "agent", theme: "light" };
+    const codeStack = `'Fira Code', ui-monospace, monospace`;
+    for (const normalize of [
+      renderer.normalizeSettings,
+      main.normalizeSettings,
+    ]) {
+      // A stored stack reads back unchanged, next to the interface font it is
+      // independent of.
+      const normalized = normalize({
+        ...base,
+        fontFamily: `'Arial', sans-serif`,
+        codeFontFamily: codeStack,
+      });
+      assert.equal(normalized.codeFontFamily, codeStack);
+      assert.equal(normalized.fontFamily, `'Arial', sans-serif`);
+      // Absent, non-string and "" all keep the built-in stack: an existing
+      // settings file must never fail to load because it predates the field.
+      assert.equal(normalize(base).codeFontFamily, undefined);
+      assert.equal(
+        normalize({ ...base, codeFontFamily: 42 }).codeFontFamily,
+        undefined,
+      );
+      assert.equal(
+        normalize({ ...base, codeFontFamily: "" }).codeFontFamily,
+        "",
+      );
+    }
+    for (const validate of [
+      renderer.validateSettingsWrite,
+      main.validateSettingsWrite,
+    ]) {
+      assert.equal(
+        validate({ ...base, codeFontFamily: codeStack }).codeFontFamily,
+        codeStack,
+      );
+      assert.equal(validate({ ...base, codeFontFamily: "" }).codeFontFamily, "");
+      // A write of the wrong type is still rejected before IPC.
+      assert.throws(
+        () => validate({ ...base, codeFontFamily: 42 }),
+        /codeFontFamily is invalid/,
+      );
+    }
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;

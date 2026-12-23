@@ -361,6 +361,13 @@ pub(crate) async fn map_project(state: Arc<Mutex<AppState>>, params: Value) -> R
     if paths.is_empty() {
         bail!("CONFIG_SYNC_INVALID: mapping paths are empty");
     }
+    if ["project:", "project-root:", "project-path:"]
+        .iter()
+        .any(|prefix| logical_id.starts_with(prefix))
+        && paths.len() != 1
+    {
+        bail!("CONFIG_SYNC_INVALID: a project root requires exactly one folder");
+    }
     let mut st = state.lock().await;
     let mut config =
         load_config(&st)?.ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync is not configured"))?;

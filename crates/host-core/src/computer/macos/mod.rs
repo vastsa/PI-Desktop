@@ -19,8 +19,9 @@ mod ffi;
 use ffi::*;
 
 use super::backend::{
-    Desktop, DesktopError, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
+    Desktop, DesktopError, Dispatch, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
 };
+use super::uid::{identity_digest, make_uid, parse_uid};
 use super::{
     Action, ActionKind, Capabilities, Fidelity, Node, PermissionState, Rect, MAX_LABEL_CHARS,
 };
@@ -559,12 +560,15 @@ impl Desktop for MacDesktop {
         target: &TargetRef,
         uid: Option<&str>,
         action: &Action,
-    ) -> Result<Dispatched, DesktopError> {
+    ) -> Result<Dispatch, DesktopError> {
         let kind = action.kind.ok_or(DesktopError::NotActionable)?;
+        if kind == ActionKind::LongPress {
+            return Err(DesktopError::NotActionable);
+        }
         if kind == ActionKind::PressKeys {
             let keys = action.keys.as_ref().ok_or(DesktopError::NotActionable)?;
             self.press_keys(target.pid, keys)?;
-            return Ok(Dispatched::WindowEvent);
+            return Ok(Dispatch::Complete(Dispatched::WindowEvent));
         }
         let window = self.window_element(target)?;
         let uid = uid.ok_or(DesktopError::ElementNotFound)?;
@@ -592,38 +596,15 @@ impl Desktop for MacDesktop {
                 };
                 self.perform_ax_action(element, name)?;
             }
-            ActionKind::PressKeys => unreachable!("handled above"),
+            ActionKind::PressKeys | ActionKind::LongPress => unreachable!("handled above"),
         }
-        Ok(Dispatched::AccessibilityAction)
+        Ok(Dispatch::Complete(Dispatched::AccessibilityAction))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_uid_round_trips_its_path_and_identity() {
-        let uid = make_uid(&[0, 3, 2], "AXButton", Some("Save"));
-        let (path, digest) = parse_uid(&uid).expect("parse");
-        assert_eq!(path, vec![0, 3, 2]);
-        assert_eq!(digest, identity_digest("AXButton", Some("Save")));
-    }
-
-    #[test]
-    fn a_uid_whose_element_changed_identity_does_not_verify() {
-        let uid = make_uid(&[1], "AXButton", Some("Save"));
-        let (_, digest) = parse_uid(&uid).expect("parse");
-        assert_ne!(digest, identity_digest("AXButton", Some("Delete")));
-        assert_ne!(digest, identity_digest("AXTextField", Some("Save")));
-    }
-
-    #[test]
-    fn malformed_uids_are_refused() {
-        for uid in ["", "abc", "1.2", "1.x#ff", "1.2#zz", "-1#ff", "1.2#"] {
-            assert!(parse_uid(uid).is_none(), "accepted {uid}");
-        }
-    }
 
     #[test]
     fn the_scope_root_has_an_empty_path() {
@@ -651,6 +632,7 @@ mod tests {
         let actions = supported_actions(&names);
         assert!(actions.contains(&ActionKind::Click));
         assert!(actions.contains(&ActionKind::RightClick));
+        assert!(!actions.contains(&ActionKind::LongPress));
         assert!(
             !actions.contains(&ActionKind::SetValue),
             "value comes from AXValue, not an action"

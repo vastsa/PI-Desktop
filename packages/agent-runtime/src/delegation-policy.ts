@@ -100,12 +100,13 @@ export function thinkingForDelegationModel(input: {
   provider: RuntimeProviderConfig;
   model: DelegationModelSelection;
   inherited: SubagentThinkingLevel;
+  override?: SubagentThinkingLevel;
 }): SubagentThinkingLevel {
-  const { role, provider, model, inherited } = input;
+  const { role, provider, model, inherited, override } = input;
   const pin = model.source === "pin"
     ? [role.model, ...(role.fallbackModels ?? [])].find((candidate) => candidate && subagentModelKey(candidate) === model.key)
     : undefined;
-  const requested = pin?.thinkingLevel ?? role.thinkingLevel ?? inherited;
+  const requested = override ?? pin?.thinkingLevel ?? role.thinkingLevel ?? inherited;
   return requested === "omit" ? requested : clampThinkingLevel(provider, requested);
 }
 

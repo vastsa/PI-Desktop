@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { AgentSidecar } from "../packages/host-runtime/dist/agent-sidecar.js";
 import { RuntimeService } from "../packages/host-runtime/dist/runtime-service.js";
-import { isolatedEnv } from "./e2e/hosted-search-sidecar.mjs";
+import { fixtureRestoreContext, isolatedEnv } from "./e2e/hosted-search-sidecar.mjs";
 
 // Build host-runtime and the production sidecar bundle first. Only host-core
 // and the provider HTTP endpoint are fixtures; admission, cancellation,
@@ -66,7 +66,7 @@ for (const phase of ["begin", "append", "restore"]) {
       async call(method, params = {}) {
         const shouldHold = phase === "begin" ? method === "session.beginTurn"
           : phase === "append" ? method === "session.appendMessage"
-          : method === "session.get" && params.messageLimit === undefined;
+          : method === "session.restoreContext";
         if (!held && shouldHold) {
           held = true;
           entered.resolve();
@@ -74,6 +74,7 @@ for (const phase of ["begin", "append", "restore"]) {
         }
         switch (method) {
           case "settings.get": return {};
+          case "session.restoreContext": return fixtureRestoreContext({ messages: history }, params);
           case "session.get": return { session: {
             id: params.id, mode: "agent", permissionMode: "ask", messages: history,
             providerId: "fixture", modelId: "fixture-model",

@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { parseContextCardItems, resolvePluginLocalizedString } from "@pi-desktop/plugin-sdk";
-import type { ContextCardActionRequest, ContextCardGroup } from "@pi-desktop/shared";
+import { normalizeProjectPath, type ContextCardActionRequest, type ContextCardGroup } from "@pi-desktop/shared";
 import type { PluginRuntime } from "./plugin-runtime";
 
-type SelectedSession = { id: string; projectPath: string | null };
+type SelectedSession = { id: string; projectPath: string | null; isolatedWorktree?: boolean };
 type Dependencies = {
   plugins: Pick<PluginRuntime, "listLoaded" | "getLoaded" | "callContextCard">;
   selection: () => SelectedSession | null;
   currentWorkspacePath: () => string | null;
   pluginActiveInProject: (pluginId: string, path: string | null) => boolean;
   locale: () => string;
+  sendRefresh?: (sessionId: string, cards: { pluginId: string; id: string }[]) => void;
 };
 type Loaded = NonNullable<ReturnType<PluginRuntime["getLoaded"]>>;
 type Grant = Pick<ContextCardGroup, "id" | "pluginId" | "onAction"> & {
@@ -23,6 +24,30 @@ type Snapshot = {
 };
 const MAX_GROUPS = 32;
 const MAX_BYTES = 256 * 1024;
+const FILE_MANAGER_PLUGIN_ID = "pi.file-manager";
+const FILE_MANAGER_HISTORY_CARD_ID = "history";
+export function sameProjectPath(
+  left: string,
+  right: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const a = normalizeProjectPath(left);
+  const b = normalizeProjectPath(right);
+  if (a === b) return true;
+  if (platform === "win32" || platform === "darwin") {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return false;
+}
+const suppressesCard = (
+  pluginId: string,
+  cardId: string,
+  session: SelectedSession,
+  workspace: string | null,
+) =>
+  pluginId === FILE_MANAGER_PLUGIN_ID &&
+  cardId === FILE_MANAGER_HISTORY_CARD_ID &&
+  Boolean(session.isolatedWorktree || (session.projectPath && workspace && !sameProjectPath(session.projectPath, workspace)));
 const localId = (id: unknown): id is string => typeof id === "string" &&
   /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id) && !/^(?:remote|remote-project|native-pi):/.test(id);
 const error = (errorCode: string, message: string) => Object.assign(new Error(message), { errorCode });
@@ -47,10 +72,12 @@ function actionRequest(input: unknown): input is ContextCardActionRequest {
 }
 
 /** Owns at most one selection's action allowlist; retains neither row text nor plugin processes. */
-export function createPluginContextCards({ plugins, selection, currentWorkspacePath, pluginActiveInProject, locale }: Dependencies) {
+export function createPluginContextCards({ plugins, selection, currentWorkspacePath, pluginActiveInProject, locale, sendRefresh }: Dependencies) {
   let current: Snapshot | null = null;
   let latestRead = 0;
   let waitingForSelection: (() => void) | undefined;
+  const pending = new Map<string, { plugin: Loaded; id: string; revision: number }>();
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   function invalidate() {
     current?.reads.abort();
@@ -58,6 +85,9 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
   }
   function selectionChanged() {
     invalidate();
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
+    pending.clear();
     waitingForSelection?.();
   }
   // A child React effect can issue the read one IPC turn before the shell
@@ -79,6 +109,30 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
       plugins.getLoaded(id) === plugin && pluginActiveInProject(id, session.projectPath) && pluginActiveInProject(id, currentWorkspacePath());
   }
 
+  function refresh(plugin: Loaded, id: unknown, sessionId: unknown) {
+    if (!plugin.permissions.has("ui.contextCards")) throw error("PERMISSION_DENIED", "Context card grant required");
+    if (typeof id !== "string" || !plugin.manifest.contributes?.contextCards?.some(card => card.id === id) || !localId(sessionId)) {
+      throw error("INVALID_ARGUMENT", "A declared context card and local session ID are required");
+    }
+    const session = selection();
+    const workspace = currentWorkspacePath();
+    if (!session || session.id !== sessionId || session.projectPath?.startsWith("remote-project:") ||
+        workspace?.startsWith("remote-project:") || !eligible(plugin, session) ||
+        suppressesCard(plugin.manifest.id, id, session, workspace)) return;
+    const key = JSON.stringify([plugin.manifest.id, id]);
+    if (pending.size < MAX_GROUPS || pending.has(key)) pending.set(key, { plugin, id, revision: scopeVersion(plugin) });
+    refreshTimer ??= setTimeout(() => {
+      refreshTimer = undefined;
+      const batch = [...pending.values()];
+      pending.clear();
+      if (selection() !== session || currentWorkspacePath() !== workspace) return;
+      const admitted = batch.filter(row => eligible(row.plugin, session) && row.revision === scopeVersion(row.plugin))
+        .map(row => ({ pluginId: row.plugin.manifest.id, id: row.id }));
+      if (admitted.length) sendRefresh?.(sessionId, admitted);
+    }, 350);
+    refreshTimer.unref?.();
+  }
+
   async function read(sessionId: unknown, ownsSelection: () => boolean): Promise<ContextCardGroup[]> {
     if (!localId(sessionId)) return [];
     const serial = ++latestRead;
@@ -92,7 +146,12 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
     current = state;
     const candidates = plugins.listLoaded()
       .filter(plugin => plugin.manifest.id.length <= 128 && eligible(plugin, session))
-      .flatMap(plugin => (plugin.manifest.contributes?.contextCards ?? []).map(card => ({ plugin, card, revision: scopeVersion(plugin) })))
+      .flatMap(plugin => (plugin.manifest.contributes?.contextCards ?? [])
+        // File Manager's commit history reads the parent checkout via workspace.get().
+        // Suppress it when the session runs in an isolated worktree (its header branch
+        // belongs to the worktree) or while a cross-project workspace switch is mid-flight.
+        .filter(card => !suppressesCard(plugin.manifest.id, card.id, session, workspace))
+        .map(card => ({ plugin, card, revision: scopeVersion(plugin) })))
       .sort((a, b) => (a.card.order ?? 0) - (b.card.order ?? 0) ||
         a.plugin.manifest.id.localeCompare(b.plugin.manifest.id) || a.card.id.localeCompare(b.card.id))
       .slice(0, MAX_GROUPS);
@@ -117,6 +176,7 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
       const group: ContextCardGroup = {
         pluginId, id: card.id, generation: randomUUID(), title: resolvePluginLocalizedString(card.title, state.locale, card.id),
         previewCount: card.previewCount ?? 3, items: answer.value, ...(card.onAction && { onAction: card.onAction }),
+        ...(card.layout && { layout: card.layout, maxVisibleRows: card.maxVisibleRows, rowStyle: card.rowStyle }),
       };
       const size = Buffer.byteLength(JSON.stringify(group)) + (groups.length ? 1 : 0);
       if (bytes + size > MAX_BYTES) return;
@@ -153,5 +213,5 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
     if (selection()?.id !== state.session.id) return;
     if (!stillAllowed()) throw stale();
   }
-  return { read, act, selectionChanged };
+  return { read, act, selectionChanged, refresh };
 }

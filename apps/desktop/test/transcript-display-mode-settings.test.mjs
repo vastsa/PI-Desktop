@@ -18,9 +18,6 @@ const copy = flattenCatalog(en);
 const t = (key) => copy[key] ?? key;
 
 test("transcript display mode is searchable from the Conversation destination beside show thinking", () => {
-  // Presentation rows live on Conversation since D684, indexed in the order
-  // they render: Show thinking and its sub-row, then Transcript display and
-  // its sub-row.
   const chat = SETTINGS_NAV.find((entry) => entry.id === "chat");
   assert.ok(chat, "Conversation settings entry is registered");
   const showThinkingAt = chat.keywordKeys.indexOf("settings.showThinking");

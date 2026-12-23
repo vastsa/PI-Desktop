@@ -1,4 +1,4 @@
-import { networkInterfaces } from "node:os";
+import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import {
   IPC,
   type LanAdminAction,
@@ -8,6 +8,7 @@ import {
 import { onLanAgentEvent } from "./agent-tap";
 import { getLanOrganization } from "./organization";
 import { LanError } from "./ports";
+import { createPublicWebUi } from "./public-service";
 import { createLanServer, type LanAsset } from "./server";
 import { createLanStateStore, type LanBinding, type LanSavedState } from "./state";
 import { createLanWorkspace, type LanWorkspaceDeps } from "./workspace";
@@ -19,15 +20,22 @@ function actionError(error: unknown): string {
   return (error as NodeJS.ErrnoException)?.code === "EADDRINUSE" ? "PORT_IN_USE" : "FAILED";
 }
 
-/** IPv4 private LAN addresses plus loopback, in that order. */
+/** Bindable LAN address candidates: IPv4 private and RFC 6598 CGNAT ranges only. */
+function isBindableAddress(entry: NetworkInterfaceInfo): boolean {
+  if (entry.family !== "IPv4") return false;
+  const [a, b] = entry.address.split(".").map(Number);
+  const isPrivate = a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168);
+  // RFC 6598 shared address space (100.64.0.0/10), used by Tailscale/Netbird/WireGuard tunnels.
+  const isShared = a === 100 && b! >= 64 && b! <= 127;
+  return isPrivate || isShared;
+}
+
 export function listLanInterfaces(source = networkInterfaces()): LanInterface[] {
   const result: LanInterface[] = [];
   for (const [name, entries] of Object.entries(source)) {
     for (const entry of entries ?? []) {
-      if (entry.family !== "IPv4" || entry.internal) continue;
-      const [a, b] = entry.address.split(".").map(Number);
-      const isPrivate = a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168);
-      if (isPrivate) result.push({ address: entry.address, name });
+      if (entry.internal) continue;
+      if (isBindableAddress(entry)) result.push({ address: entry.address, name });
     }
   }
   result.push({ address: "127.0.0.1", name: "loopback" });
@@ -40,6 +48,7 @@ export function createLanWebUiService(deps: {
   assets: () => ReadonlyMap<string, LanAsset>;
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn", message: string, data?: unknown): void;
+  now?: () => number;
 }) {
   const organization = getLanOrganization(deps.dataDir);
   organization.setNotifier((event) => deps.sendToRenderer(IPC.event.lanWebUiCatalogChanged, event));
@@ -62,6 +71,12 @@ export function createLanWebUiService(deps: {
   let restoreError: string | null = null;
   let disposal: Promise<void> | null = null;
   const notifyAdmin = () => deps.sendToRenderer(IPC.event.lanWebUiChanged, null);
+  const publicAccess = createPublicWebUi({
+    dataDir: deps.dataDir, handler: workspace, assets: deps.assets, onChange: notifyAdmin,
+    disposing: () => disposal !== null,
+    warn: (code) => deps.log("warn", "public webui action failed", { code }),
+    now: deps.now,
+  });
 
   function save(state: LanSavedState) {
     try {
@@ -115,7 +130,7 @@ export function createLanWebUiService(deps: {
   }
 
   // State reads and start/stop actions wait for restore and for each other.
-  let pending = restore();
+  let pending = restore().then(() => publicAccess.restore());
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
     const result = pending.then(work);
     pending = result.then(() => undefined, () => undefined);
@@ -124,6 +139,7 @@ export function createLanWebUiService(deps: {
 
   function view(error = restoreError): LanAdminView {
     return {
+      publicAccess: publicAccess.view(),
       enabled: saved.enabled,
       running: server !== null,
       origin: server?.origin() ?? null,
@@ -140,6 +156,9 @@ export function createLanWebUiService(deps: {
     try {
       if (disposal) throw new LanError(409, "NOT_RUNNING");
       switch (action?.kind) {
+        case "public":
+          await publicAccess.admin(action);
+          break;
         case "state":
           break;
         case "start": {
@@ -195,7 +214,7 @@ export function createLanWebUiService(deps: {
       offWrites();
       disposal = enqueue(async () => {
         try {
-          await close();
+          await Promise.all([close(), publicAccess.close()]);
         } finally {
           workspace.dispose();
         }

@@ -3,17 +3,16 @@ import { sessionAllows } from "../lib/remote-session-safety";
 import { useSlotSessionId } from "../plugins/renderer-slots/use-slots";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { isActiveInProject } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { api } from "../lib/api";
 import { isHtmlFilePath, toWorkspaceRel, type ChatPreviewTarget } from "../lib/chat-links";
 import { openHttpUrl } from "../lib/open-http-url";
 import {
   BROWSER_PLUGIN_TAB,
-  FILE_MANAGER_PLUGIN_TAB,
   fileManagerPluginTab,
   hasPluginView,
 } from "../lib/work-panel-tabs";
+import { createFileManagerLoader } from "../lib/file-manager-open";
 
 /**
  * Open one target the transcript named.
@@ -107,65 +106,18 @@ export type ChatFileOpenOptions = {
   allowDirectory?: boolean;
 };
 
-/**
- * Load the bundled file view on demand when a user explicitly opens a project
- * file. Its enabled state can be off or its runtime can have failed even though
- * the app still ships the plugin; project scope and the recorded ui.view grant
- * remain authoritative.
- */
-const fileManagerViewLoads = new Map<string, Promise<boolean>>();
+const ensureFileManagerView = createFileManagerLoader({
+  listViews: api.listPluginViews,
+  listPlugins: api.listPlugins,
+  enable: api.enablePlugin,
+  reload: api.reloadPlugin,
+  workspace: () => useAppStore.getState().workspace?.path ?? null,
+  publishViews: (pluginViews) => useAppStore.setState({ pluginViews }),
+  reportFailure: (error) => console.warn("[file-manager] View preparation failed", error instanceof Error ? error.name : "unknown"),
+});
 
-async function ensureFileManagerView(workspacePath: string | null): Promise<boolean> {
-  const key = workspacePath ?? "";
-  const pending = fileManagerViewLoads.get(key);
-  if (pending) return pending;
-
-  const load = (async () => {
-    try {
-      const views = await api.listPluginViews();
-      useAppStore.setState({ pluginViews: views });
-      if (hasPluginView(views, FILE_MANAGER_PLUGIN_TAB)) return true;
-
-      const { plugins } = await api.listPlugins();
-      const fileManager = plugins.find(
-        (plugin) => plugin.id === FILE_MANAGER_PLUGIN_TAB.pluginId,
-      );
-      if (
-        !fileManager?.bundled ||
-        !fileManager.permissions.includes("ui.view") ||
-        useAppStore.getState().workspace?.path !== workspacePath ||
-        !isActiveInProject(
-          { ...fileManager, enabled: true },
-          workspacePath,
-        )
-      ) {
-        return false;
-      }
-
-      if (!fileManager.enabled) {
-        await api.enablePlugin(fileManager.id);
-      } else {
-        // The host can finish booting before the bundled plugin runtime has
-        // restored its view. Reloading here joins that gap and retries a failed
-        // startup without changing the user's scope or permission grants.
-        const result = await api.reloadPlugin(fileManager.id);
-        if (result.review) return false;
-      }
-
-      const refreshedViews = await api.listPluginViews();
-      useAppStore.setState({ pluginViews: refreshedViews });
-      return hasPluginView(refreshedViews, FILE_MANAGER_PLUGIN_TAB);
-    } catch {
-      return false;
-    }
-  })();
-  fileManagerViewLoads.set(key, load);
-  try {
-    return await load;
-  } finally {
-    if (fileManagerViewLoads.get(key) === load) fileManagerViewLoads.delete(key);
-  }
-}
+// A newer click supersedes older work across distinct transcript components.
+let chatFileOpenGeneration = 0;
 
 function useResolveChatFileRef() {
   const paneSessionId = useSlotSessionId();
@@ -243,14 +195,9 @@ function useResolveChatFileRef() {
 /**
  * Open a file reference the conversation mentioned.
  *
- * A project or session-scratch `.html` page stays with the side browser
- * (ADR 0163): it is a page to run, not a file to read. A direct click on a
- * plain project file starts or retries the bundled file view; a positioned
- * `path:line` reference uses the host file tab, which can scroll to the line.
- * The plugin view accepts opaque path locations and has no line-navigation
- * contract, so positioned references keep their path unchanged and use the
- * host viewer's existing scroll support. Other scratch and attachment files
- * also use the host file tab.
+ * HTML pages keep the side browser. Local file references prefer the File
+ * Manager, including positioned source links and host-selected external files.
+ * Older plugins and unavailable views retain the host file viewer fallback.
  */
 export function useOpenChatFileRef() {
   const { t } = useTranslation();
@@ -273,14 +220,17 @@ export function useOpenChatFileRef() {
       const line = options?.line;
       const column = options?.column;
       const destination = options?.destination;
+      const generation = ++chatFileOpenGeneration;
+      const isCurrent = () => {
+        const state = useAppStore.getState();
+        return generation === chatFileOpenGeneration &&
+          (state.workspace?.path ?? null) === workspacePath && state.activeSessionId === sessionId;
+      };
       void (async () => {
         const resolved = await resolveRef(path, baseDir, options);
         if (!resolved) return;
         const current = useAppStore.getState();
-        if (
-          (current.workspace?.path ?? null) !== workspacePath ||
-          current.activeSessionId !== sessionId
-        ) {
+        if (!isCurrent()) {
           return;
         }
         if (resolved.target === "directory" && !destination) {
@@ -292,12 +242,8 @@ export function useOpenChatFileRef() {
             showToast(t("chat.fileManagerOpenFailed"), { variant: "error" });
             return;
           }
-          if (await ensureFileManagerView(workspacePath)) {
-            const latest = useAppStore.getState();
-            if (
-              (latest.workspace?.path ?? null) !== workspacePath ||
-              latest.activeSessionId !== sessionId
-            ) {
+          if ((await ensureFileManagerView(workspacePath)).available) {
+            if (!isCurrent()) {
               return;
             }
             openTab(
@@ -307,6 +253,7 @@ export function useOpenChatFileRef() {
             );
             return;
           }
+          if (!isCurrent()) return;
           showToast(t("chat.fileManagerUnavailable"), { variant: "error" });
           return;
         }
@@ -316,20 +263,18 @@ export function useOpenChatFileRef() {
             return;
           }
           const ready = await ensureFileManagerView(workspacePath);
-          const latest = useAppStore.getState();
-          if (
-            (latest.workspace?.path ?? null) !== workspacePath ||
-            latest.activeSessionId !== sessionId
-          ) {
+          if (!isCurrent()) {
             return;
           }
-          if (!ready) {
+          if (!ready.available || ((line !== undefined || mimeType !== undefined) && !ready.positioned)) {
             showToast(t("chat.fileManagerOpenFailed"), { variant: "error" });
             return;
           }
           openTab(
             fileManagerPluginTab(
               resolved.inProject ? resolved.path : resolved.absolutePath,
+              undefined,
+              { line, column, mimeType },
             ),
           );
           return;
@@ -377,24 +322,21 @@ export function useOpenChatFileRef() {
           openUrl(resolved.absolutePath);
           return;
         }
-        if (!current.workspace?.remote && resolved.inProject && !hasPosition) {
-          if (await ensureFileManagerView(workspacePath)) {
-            const latest = useAppStore.getState();
-            if (
-              (latest.workspace?.path ?? null) !== workspacePath ||
-              latest.activeSessionId !== sessionId
-            ) {
+        if (!current.workspace?.remote) {
+          const ready = await ensureFileManagerView(workspacePath);
+          if (!isCurrent()) return;
+          const needsProtocol = hasPosition || mimeType !== undefined;
+          if (ready.available && (!needsProtocol || ready.positioned)) {
+            let tab;
+            try {
+              tab = fileManagerPluginTab(resolved.path, undefined, { line, column, mimeType });
+            } catch (error) {
+              console.warn("[file-manager] Invalid open location", error instanceof Error ? error.name : "unknown");
+            }
+            if (tab) {
+              openTab(tab);
               return;
             }
-            openTab(fileManagerPluginTab(resolved.path));
-            return;
-          }
-          const latest = useAppStore.getState();
-          if (
-            (latest.workspace?.path ?? null) !== workspacePath ||
-            latest.activeSessionId !== sessionId
-          ) {
-            return;
           }
           showToast(t("chat.fileManagerUnavailable"), { variant: "error" });
         }

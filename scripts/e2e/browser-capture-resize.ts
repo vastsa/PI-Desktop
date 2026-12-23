@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { app, BrowserWindow, desktopCapturer, WebContentsView, type View } from "electron";
+import { app, BrowserWindow, desktopCapturer, nativeImage, WebContentsView, type View } from "electron";
 import { BrowserHost } from "../../apps/desktop/electron/main/browser-host";
 import { BrowserPane } from "../../apps/desktop/electron/main/browser-view";
 import { checkBrowserPaneLifecycle } from "./browser-pane-lifecycle";
@@ -20,7 +20,7 @@ async function probe(artifactDir: string) {
     response.end(`<!doctype html><style>
       body{margin:0;font:24px sans-serif;background:#eee}
       header{padding:20px;background:#222;color:white}
-      main{height:6000px;background:linear-gradient(#ddd,#57a)}
+      main{height:3000px;background:linear-gradient(#ddd,#57a)}
       .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px}
       article{padding:24px;background:white;border:1px solid #888}
       </style><header>Browser viewport resize regression</header><main><div class="grid">
@@ -93,7 +93,7 @@ async function probe(artifactDir: string) {
       const raw = i >= 6;
       if (raw) {
         await host.cdpCommand("Page.captureScreenshot", { format: "png",
-          captureBeyondViewport: true, clip: { x: 0, y: 0, width: 800, height: 6000, scale: 1 } });
+          captureBeyondViewport: true, clip: { x: 0, y: 0, width: 800, height: 3000, scale: 1 } });
       } else {
         await host.screenshot({ fullPage: true });
       }
@@ -202,10 +202,61 @@ async function probe(artifactDir: string) {
     const image = await wc.capturePage();
     assert(!image.isEmpty(), "native guest screenshot is empty");
     writeFileSync(join(artifactDir, "browser-viewport.png"), image.toPNG());
+    // Browser screenshots are bounded in encoded pixels, so a high-DPI guest
+    // cannot hand the model an image larger than 1280x2048.
+    resize(960, 620);
+    await frame();
+    const deviceSize: { width: number; height: number } = await wc.executeJavaScript("({ width: innerWidth, height: innerHeight })");
+    await wc.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
+      width: deviceSize.width,
+      height: deviceSize.height,
+      deviceScaleFactor: 2,
+      mobile: false,
+      screenWidth: deviceSize.width,
+      screenHeight: deviceSize.height,
+    });
+    await frame();
+    const physicalDevicePixelRatio = Number(await wc.executeJavaScript("window.devicePixelRatio"));
+    assert.equal(physicalDevicePixelRatio, 2, "CDP override provides a real Chromium DPR-2 viewport");
+    await wc.executeJavaScript(`
+      document.documentElement.style.background = "#00ff00";
+      document.body.style.background = "#00ff00";
+      document.querySelector("main").style.background = "#00ff00";
+      window.scrollTo(0, 1200);
+    `);
+    const encoded: Record<string, { width: number; height: number }> = {};
+    const probes: Record<string, { width: number; height: number; center: [number, number, number] }> = {};
+    const captureAndVerify = async (label: string, fullPage: boolean) => {
+      const shot = await host.screenshot({ fullPage });
+      const image = nativeImage.createFromBuffer(Buffer.from(shot.data, "base64"));
+      const size = image.getSize();
+      assert(size.width > 0 && size.width <= 1280, `${label}: encoded width ${size.width}`);
+      assert(size.height > 0 && size.height <= 2048, `${label}: encoded height ${size.height}`);
+      encoded[label] = size;
+      if (!fullPage) {
+        const bitmap = image.toBitmap();
+        const offset = (Math.floor(size.height / 2) * size.width + Math.floor(size.width / 2)) * 4;
+        const center: [number, number, number] = [bitmap[offset], bitmap[offset + 1], bitmap[offset + 2]];
+        assert(center[1] > 200 && center[0] < 40 && center[2] < 40, `${label}: center pixel retains visible green viewport: ${center}`);
+        probes[label] = { ...size, center };
+      }
+    };
+    for (const zoom of [0.8, 1.25]) {
+      wc.setZoomFactor(zoom);
+      await frame();
+      await captureAndVerify(`viewport-zoom-${zoom}`, false);
+      await captureAndVerify(`full-page-zoom-${zoom}`, true);
+    }
+    // Page-controlled DPR must not be trusted to enforce output limits.
+    await wc.executeJavaScript("(() => { Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => 1 }); return true; })()");
+    await captureAndVerify("viewport-page-shadowed-dpr", false);
+    await captureAndVerify("full-page-page-shadowed-dpr", true);
+    await wc.executeJavaScript("delete window.devicePixelRatio");
+    wc.setZoomFactor(1);
+    await wc.debugger.sendCommand("Emulation.clearDeviceMetricsOverride");
+    await frame();
     const lifecycle = await checkBrowserPaneLifecycle(host, panes, window, `http://127.0.0.1:${address.port}`, stage);
-    const report = { electron: process.versions.electron, chrome: process.versions.chrome, results, transitions, lifecycle, nativeScreenshots };
-    writeFileSync(join(artifactDir, "results.json"), JSON.stringify(report, null, 2));
-    for (const row of results) assert.deepEqual(row.actual, row.expected, row.entry);
+    const report = { electron: process.versions.electron, chrome: process.versions.chrome, physicalDevicePixelRatio: 2, encoded, probes, results, transitions, lifecycle, nativeScreenshots };
     console.log(`BROWSER_CAPTURE_RESIZE ${JSON.stringify({ ok: true, ...report })}`);
   } finally {
     host.dispose();

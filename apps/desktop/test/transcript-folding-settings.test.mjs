@@ -11,7 +11,7 @@ const { createProviderCatalogRuntime } = await import(
   "../electron/main/runtime/provider-catalog.ts"
 );
 const main = createProviderCatalogRuntime({ getHost: () => null, modelsDevCatalog: {} });
-const { resolveAutoCollapseSettledGroups, resolveAutoCollapseThinking } = await import(
+const { resolveAutoCollapseThinking } = await import(
   "../src/lib/transcript-folding.ts"
 );
 const { SETTINGS_NAV } = await import("../src/lib/settings-search.ts");
@@ -39,13 +39,10 @@ test("folding defaults are on; only an explicit false turns them off", () => {
     {},
     { showThinking: true },
     { autoCollapseThinking: true },
-    { autoCollapseSettledGroups: true },
   ]) {
     assert.equal(resolveAutoCollapseThinking(settings), true);
-    assert.equal(resolveAutoCollapseSettledGroups(settings), true);
   }
   assert.equal(resolveAutoCollapseThinking({ autoCollapseThinking: false }), false);
-  assert.equal(resolveAutoCollapseSettledGroups({ autoCollapseSettledGroups: false }), false);
 });
 
 test("both settings boundaries default to on and keep an explicit false", () => {
@@ -53,24 +50,14 @@ test("both settings boundaries default to on and keep an explicit false", () => 
     for (const stored of [
       {},
       { autoCollapseThinking: false },
-      { autoCollapseSettledGroups: false },
-      { autoCollapseThinking: false, autoCollapseSettledGroups: false },
     ]) {
       const received = structuredClone(main.normalizeSettings(stored));
       const displayed = renderer.normalizeSettings(received);
       assert.equal(displayed.autoCollapseThinking, stored.autoCollapseThinking !== false);
-      assert.equal(
-        displayed.autoCollapseSettledGroups,
-        stored.autoCollapseSettledGroups !== false,
-      );
       const persisted = main.validateSettingsWrite(
         structuredClone(renderer.validateSettingsWrite(displayed)),
       );
       assert.equal(persisted.autoCollapseThinking, stored.autoCollapseThinking !== false);
-      assert.equal(
-        persisted.autoCollapseSettledGroups,
-        stored.autoCollapseSettledGroups !== false,
-      );
     }
   });
 });
@@ -92,37 +79,25 @@ test("non-boolean folding writes are rejected at both boundaries", () => {
   assert.equal(typeof IPC, "object");
 });
 
-test("the two switches are sub-rows of the settings that gate them", async () => {
+test("only thinking exposes a nested auto-fold switch", async () => {
   const [rows, page] = await Promise.all([
     readFile(ROWS, "utf8"),
     readFile(PAGE, "utf8"),
   ]);
-  // Hidden, never rewritten: the row bails out of rendering, so the stored value
-  // survives turning `Show thinking` off or switching to the flat layout.
   assert.match(rows, /if \(!resolveShowThinking\(settings\)\) return null;/);
-  assert.match(rows, /if \(resolveTranscriptDisplayMode\(settings\) === "flat"\) return null;/);
   assert.match(rows, /<SettingsRow\s*\n\s*nested/);
-  assert.equal(
-    rows.match(/saveSettings\(/g)?.length,
-    2,
-    "only the two toggles write, so hiding a row can never persist a default",
-  );
   const showThinkingAt = page.indexOf("<ShowThinkingRow");
+  assert.doesNotMatch(page, /AutoCollapseSettledGroupsRow|smoothStreaming/);
   const thinkingAt = page.indexOf("<AutoCollapseThinkingRow");
   assert.ok(showThinkingAt >= 0 && thinkingAt > showThinkingAt);
-  const modeAt = page.indexOf("<TranscriptDisplayModeRow");
-  const groupsAt = page.indexOf("<AutoCollapseSettledGroupsRow");
-  assert.ok(modeAt >= 0 && groupsAt > modeAt);
 });
 
-test("both switches are searchable inside the Conversation destination", () => {
+test("the thinking switch is searchable inside the Conversation destination", () => {
   const chat = SETTINGS_NAV.find((entry) => entry.id === "chat");
   assert.ok(chat);
   for (const key of [
     "settings.autoCollapseThinking",
     "settings.autoCollapseThinkingDesc",
-    "settings.autoCollapseSettledGroups",
-    "settings.autoCollapseSettledGroupsDesc",
   ]) {
     assert.ok(chat.keywordKeys.includes(key), `${key} is not indexed`);
   }

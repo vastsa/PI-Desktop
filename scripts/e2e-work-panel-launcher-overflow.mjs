@@ -17,6 +17,9 @@ const scenarios = [
   { count: 40, width: 360, height: 320, explicitTab: true, theme: "dark", language: "zh-CN" },
   { count: 40, width: 720, height: 600, explicitTab: true, theme: "light", language: "en" },
   { count: 3, width: 244, height: 520, explicitTab: false, theme: "dark", language: "zh-CN" },
+  { count: 2, width: 360, height: 560, explicitTab: false, theme: "light", language: "zh-CN" },
+  { count: 2, width: 720, height: 560, explicitTab: true, theme: "dark", language: "en" },
+  { count: 2, width: 196, height: 560, explicitTab: true, theme: "light", language: "en" },
   { count: 0, width: 360, height: 260, explicitTab: true, theme: "light", language: "en" },
 ];
 try {
@@ -25,7 +28,7 @@ try {
       readFile(join(root, `apps/desktop/src/styles/${name}.css`), "utf8"),
     ),
   );
-  await writeFile(join(temp, "style.css"), styles.join("\n"));
+  await writeFile(join(temp, "style.css"), styles.join("\n").replace(/@theme(?: inline)?/g, ":root"));
   await build({
     entryPoints: [join(root, "scripts/e2e/work-panel-launcher-overflow.tsx")],
     outfile: join(temp, "renderer.js"),

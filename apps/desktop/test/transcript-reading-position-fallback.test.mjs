@@ -192,3 +192,10 @@ test("an anchor changes only after its full row leaves the intended viewport", (
   assert.equal(isTranscriptReadingAnchorVisible(scroller, content, bookmark({ messageId: undefined })), false);
   assert.equal(isTranscriptReadingAnchorVisible({ ...scroller, clientHeight: 0 }, content, bookmark()), false);
 });
+
+test("a pinned bookmark records the steady-state window, not a grown one", async () => {
+  const { TRANSCRIPT_WINDOW_MIN } = await import("../src/lib/transcript-window.ts");
+  const position = captureTranscriptReadingPosition(fakeScroller({ scrollTop: 900 }), fakeContent(), true, 180);
+  assert.equal(position?.pinned, true);
+  assert.equal(position?.windowSize, TRANSCRIPT_WINDOW_MIN);
+});

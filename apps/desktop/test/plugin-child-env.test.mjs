@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -67,6 +68,33 @@ test("the child environment stays closed to host secrets", () => {
   });
 });
 
+test("only the packaged File Manager can use the host's SSH agent", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "file-manager-agent-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const resources = join(root, "resources");
+  const bundled = join(resources, "plugins", "pi.file-manager");
+  const replacement = join(root, "installed", "pi.file-manager");
+  mkdirSync(bundled, { recursive: true });
+  mkdirSync(replacement, { recursive: true });
+
+  const socket = join(root, "agent.sock");
+  withHostEnv({ SSH_AUTH_SOCK: undefined }, () => {
+    assert.equal(pluginChildEnv("pi.file-manager", bundled, resources).SSH_AUTH_SOCK, undefined);
+  });
+  withHostEnv({ SSH_AUTH_SOCK: socket }, () => {
+    assert.equal(pluginChildEnv("pi.file-manager", bundled, resources).SSH_AUTH_SOCK, socket);
+    assert.equal(pluginChildEnv("pi.file-manager", replacement, resources).SSH_AUTH_SOCK, undefined);
+    assert.equal(pluginChildEnv("other.plugin", bundled, resources).SSH_AUTH_SOCK, undefined);
+    assert.equal(pluginChildEnv("pi.file-manager", bundled).SSH_AUTH_SOCK, undefined);
+    assert.equal(minimalChildEnv().SSH_AUTH_SOCK, undefined);
+    assert.equal(mcpProcessEnv("pi.file-manager", {}).SSH_AUTH_SOCK, undefined);
+
+    rmSync(bundled, { recursive: true });
+    symlinkSync(replacement, bundled, "junction");
+    assert.equal(pluginChildEnv("pi.file-manager", bundled, resources).SSH_AUTH_SOCK, undefined);
+  });
+});
+
 test("a stdio MCP server gets the same identity, and declared values still win", () => {
   withHostEnv({ HOME: "/tmp/pi-home" }, () => {
     const env = mcpProcessEnv("com.example.plugin", { TOKEN: "t0ken" });
@@ -84,7 +112,8 @@ test("both plugin child environments are built from the one allowlist", () => {
   const runtimeSrc = readFileSync(join(desktopRoot, "electron/main/plugin-runtime.ts"), "utf8");
   const mcpSrc = readFileSync(join(desktopRoot, "electron/main/plugin-mcp.ts"), "utf8");
   const envSrc = readFileSync(join(desktopRoot, "electron/main/child-process-env.ts"), "utf8");
-  assert.match(runtimeSrc, /env: pluginChildEnv\(pluginId\)/);
+  assert.match(runtimeSrc, /const env = pluginChildEnv\(pluginId, pluginPath, app\.isPackaged \? process\.resourcesPath : undefined\)/);
+  assert.match(runtimeSrc, /utilityProcess\.fork\(entry, \[\], \{[\s\S]*?\n    env,/);
   assert.match(mcpSrc, /minimalChildEnv\(\)/);
   assert.match(mcpSrc, /MCP_STDIO_HOST_ENV_KEYS/);
   // A second private allowlist is how the identity variables went missing once.

@@ -40,7 +40,7 @@ async function run() {
     assert.equal(await page.executeJavaScript('window.leaked'), false);
     assert.deepEqual(calls, []);
 
-    host.open({ ...req, location: 'notes/a.md' }); visible(true);
+    host.open({ ...req, location: 'notes/a.md', requestId: 'warm-first', restoreOnly: true }); visible(true);
     assert.equal(pageForView(), page);
     assert.equal(await within('first location after deferred bootstrap', page.executeJavaScript('window.firstLocation')), 'notes/a.md');
     assert.deepEqual(calls, ['bootstrap']);
@@ -49,16 +49,49 @@ async function run() {
     visible(false); host.prewarm(req); host.open({ ...req, location: 'notes/b.md' }); visible(true);
     assert.equal(await within('next location', page.executeJavaScript('window.secondLocation')), 'notes/b.md');
     assert.equal(await page.executeJavaScript('document.querySelector("textarea").value'), 'unsaved');
+    let navigations = 0;
+    const navigated = () => { navigations++; };
+    page.on('did-start-loading', navigated);
+    const count = () => page.executeJavaScript('window.deliveries.length');
+    const before = await count();
+    host.open({ ...req, location: 'notes/b.md', requestId: 'click-one' });
+    assert.equal(await count(), before + 1, 'fresh same-path command must arrive');
+    host.open({ ...req, location: 'notes/b.md', requestId: 'click-one' });
+    assert.equal(await count(), before + 1, 'duplicate identity must not arrive twice');
+    host.open({ ...req, location: 'notes/a.md', requestId: 'click-two' });
+    host.open({ ...req, location: 'notes/b.md', requestId: 'click-one' });
+    assert.equal(await count(), before + 2, 'interleaved duplicate must stay consumed');
+    host.open({ ...req, location: 'notes/b.md', requestId: 'click-three' });
+    host.open({ ...req, location: 'notes/a.md', requestId: 'retained-A', restoreOnly: true });
+    assert.equal(await count(), before + 3, 'restoration cannot command a live page');
+    assert.equal(await page.executeJavaScript('window.deliveries.at(-1).requestId'), 'click-three');
+    assert.equal(await page.executeJavaScript('document.querySelector("textarea").value'), 'unsaved');
+    for (let i = 0; i < 300; i++) host.open({ ...req, location: 'notes/b.md', requestId: `burst-${i}` });
+    host.open({ ...req, location: 'notes/b.md', requestId: 'click-one' });
+    assert.equal(await count(), before + 303, 'an old duplicate stays consumed throughout the page lifetime');
+    assert.equal(navigations, 0, 'live commands must never reload the page');
+    page.off('did-start-loading', navigated);
 
     const gone = once(page, 'destroyed'); host.closePlugin(req.pluginId);
     await within('unload', gone);
     assert.equal(host.pluginIdForSender(sender), null);
-    host.open(req);
+    host.open({ ...req, location: '计划 #?& 空格.md', requestId: 'restore-cold', restoreOnly: true });
     const cold = pageForView(), loaded = once(cold, 'did-finish-load');
     visible(true); assert.equal(window.contentView.children.length, initialChildren);
     visible(false); await within('cold document load', loaded);
+    const coldUrl = new URL(cold.getURL());
+    assert.equal(coldUrl.searchParams.get('piViewOpen'), '计划 #?& 空格.md');
+    assert.equal(coldUrl.searchParams.get('piViewOpenRequestId'), 'restore-cold');
     assert.equal(window.contentView.children.length, initialChildren);
     visible(true); assert.equal(window.contentView.children.length, initialChildren + 1);
+    host.closePlugin(req.pluginId);
+    host.open({ ...req, location: 'old.md', requestId: 'cold-old' });
+    host.open({ ...req, location: 'latest.md', requestId: 'cold-latest' });
+    const racing = pageForView();
+    await within('latest loading request', once(racing, 'did-finish-load'));
+    const latestUrl = new URL(racing.getURL());
+    assert.equal(latestUrl.searchParams.get('piViewOpen'), 'latest.md');
+    assert.equal(latestUrl.searchParams.get('piViewOpenRequestId'), 'cold-latest');
   } finally { await host.dispose(); window.destroy(); }
 }
 

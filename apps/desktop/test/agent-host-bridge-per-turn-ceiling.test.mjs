@@ -45,6 +45,7 @@ function fixture({ sessionPermissionMode, queueEntries = [] }) {
       if (method === "session.queueRemove") return { removed: true };
       if (method === "session.queuePrioritize") return {};
       if (method === "session.queueReorder") return { moved: true };
+      if (method === "session.queueSteerAttempt") return { updated: true };
       throw new Error(`unexpected host call: ${method}`);
     },
   };

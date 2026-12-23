@@ -23,8 +23,10 @@
 @import "./theme-overrides.css";
 @import "./composer-menus.css";
 @import "./settings.css";
+@import "./usage-details.css";
 @import "./lan-webui.css";
 @import "./startup-overlays.css";
+@import "./update-cards.css";
 @import "./destinations.css";
 @import "./projects.css";
 @import "./project-create-dialog.css";

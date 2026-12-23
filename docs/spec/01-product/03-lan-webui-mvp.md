@@ -33,7 +33,9 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
 ## 2. Enable, pair and leave (W01, W06)
 
 1. On Desktop, **Settings → System → LAN WebUI** shows the service off on a
-   fresh install. The user chooses a private IPv4 interface (or loopback) and a
+   fresh install. The user chooses an IPv4 interface address (or loopback)
+   from the candidates: RFC 1918 private ranges plus the RFC 6598 shared/CGNAT
+   range 100.64.0.0/10 (WireGuard tunnels such as Tailscale/Netbird), and
    port, and sees the exact origin after starting. Bind only the selected
    address; never fall back to a wildcard, another adapter, or public
    exposure. IPv6-only networks are outside this first release.
@@ -44,6 +46,15 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
    rebinding) or whose `Origin` is foreign, requires a CSRF token on every
    authenticated mutation, and serves a restrictive CSP. Adding HTTPS later must
    not change the browser API.
+   Use the displayed address directly on a trusted LAN or private VPN. The LAN
+   listener does not support proxies; forwarding headers grant it no trust.
+   Use the separate Public WebUI listener below for reverse proxy access.
+   For a rejected browser navigation to `/` or `/index.html` requesting HTML,
+   return a non-cacheable, script-free 403 page with `FORBIDDEN_ORIGIN` and
+   connection guidance, without reflecting the request or revealing the bound
+   address. API errors retain their JSON code. The browser explains the same
+   restriction if the proxy passes the page request but pairing fails the
+   Origin check. No pairing attempt is consumed by a rejected origin.
 3. Once the listener is on, **Add device** shows the address and a copyable
    one-time 6-digit code. For a LAN address, Desktop generates a QR code locally.
    Scanning opens the browser with the code prefilled, not submitted. The
@@ -87,6 +98,43 @@ and sets the session cookie in the same response. `/pair/status` checks an
 already-established cookie for older browser tabs; there is no pending state.
 `/v1/me` retains the former access flags as fixed compatibility metadata.
 
+### 2.1 Public WebUI via a same-machine HTTPS proxy (W01, W06)
+
+**Settings → System → Public WebUI** is independent of LAN pairing and off
+unless explicitly enabled. Choose a loopback port (default 37181, range
+1024–65535) and confirm a password. Do not ask for an external address or
+provide a tunnel. Display the copyable upstream, proxy requirements and the
+scope of access. Any HTTPS domain or IP and valid external port may be used.
+The operator supplies a dedicated HTTPS site at `/` and a trusted proxy on
+the Desktop computer. Never publish the LAN pairing port.
+
+The main-window `public` admin actions start, stop, retry, change the password,
+revoke a session or change its tool-approval preference. The optional
+`publicAccess` view has only enabled/running state, port, devices and error;
+older LAN clients can ignore it. Store the opt-in and password verifier
+separately. Restore the exact loopback binding on restart, never fall back
+to a different interface or port. A failed restore can be retried or disabled.
+Turning access off forgets the verifier and does not touch LAN state.
+
+`GET /v1/me` advertises `X-PI-WebUI-Auth: password` even on 401 for this
+listener. The HTTPS browser submits `POST /login` with a password and optional
+device label instead of a code. Success returns the same paired state and
+WebUI access as LAN, except that per-device tool approvals start **off**.
+This is not read-only access and does not override Desktop Auto mode. Public
+sessions last at most 12 hours, do not survive a Desktop restart, and end on
+sign-out, revocation, password change or disable. Only a password change or
+disable prevents reuse of a known password. See the [security profile](../05-security/02-remote-control-security.md#54-public-webui-reverse-proxy-profile).
+
+The listener limits password retries per client address: five failures in a
+rolling minute answer `LOGIN_LIMIT` (429) for that address only until the
+window slides, and a successful login clears that address's count. The count
+is in-memory only, bounded and cleared by a restart or password change; other
+addresses, including a correct password from one of them, are unaffected. The
+proxy must append the real client address to `X-Forwarded-For`; without it
+every client shares the loopback bucket. Settings shows an error left by an
+earlier action only outside the password dialog, which reports its own
+attempt's result.
+
 ## 3. Projects and sessions (W02, W03)
 
 | Surface | Required behavior |
@@ -101,8 +149,19 @@ Only existing locally owned, local-workspace projects and ordinary local Agent
 sessions are writable in P0. Local-Agent projects backed by an SSH workspace,
 legacy remote-Agent sessions, and sessions outside a registered project or
 the Temporary scope are **not exposed**. In a local project, existing special
-sessions (e.g. Plan/Goal) may show safe history and “Continue on Desktop”, but
+sessions (e.g. PTC/Plan/Goal) may show safe history and “Continue on Desktop”, but
 no unsupported mutation. Never convert them to Agent or change their workspace.
+An occupied task slot also makes an Agent-base session read-only, including
+Plan writing and paused Goals. Recheck the slot for send, queue and model
+selection, including the Host's guarded model write, rather than trusting the
+mode previously displayed by the browser.
+PTC uses `readOnly: true` and the optional `readOnlyReason: "ptc"` hint. Explain
+that sending, approving tools and selecting a model require Desktop. A stale
+Agent client cannot use a saved revision or approval to bypass that boundary.
+A shared folder's sessions follow its primary owner for listing, archive
+checks and turn admission regardless of catalog order. An exclusive secondary
+keeps its existing chats visible. A secondary shared by several groups with
+no primary owner is outside the WebUI catalog.
 Desktop-only deletion or a change of project membership must
 invalidate stale rows and deep links; do not redirect to a different session.
 
@@ -112,6 +171,18 @@ invalidate stale rows and deep links; do not redirect to a different session.
   A new session inherits the configured desktop default; an existing one uses
   its own configuration. If no usable model exists, preserve the draft and
   point to model setup on Desktop. Never ask the phone for a provider key.
+- The conversation bar's **Session context** control opens a read-only card with
+  the checkout branch, the files this session changed (file name, folder, root
+  label and +/− line counts) and the live todo checklist with its progress.
+  Fetch it only while the card is open and refresh it as committed work
+  changes; a branch alone never pops it open. Send no native path,
+  parent-escaping path (show `.../<file name>`) or snapshot id. Phones show a
+  full-width drop-down under the bar; tablets and larger windows anchor a
+  compact card to the bar's right edge. **All N** expands the preview in place,
+  each group folds, and the close control, Escape or a press elsewhere dismisses
+  it and returns focus to the toggle. A failed read keeps the rest of the card
+  and offers **Try again**; a session with no context says so. The browser has
+  no control to change the branch, files or checklist.
 - In an idle, writable local Agent conversation, tap the model chip under the
   draft to search the Desktop's configured chat models by model or service.
   The picker marks the session's saved selection and applies a new choice to
@@ -119,6 +190,10 @@ invalidate stale rows and deep links; do not redirect to a different session.
   Desktop defaults. Keep the previous binding on failure and let the user
   reload the choices. Running, queued, waiting, archived, scheduled, and
   extension-owned sessions cannot be changed from this picker.
+- Beside the model chip, the reasoning chip names the level the next turn
+  applies and opens a sheet of the levels the current model accepts (Desktop
+  Composer's list, including "Do not send"). It is hidden when the model offers
+  a single level and follows the model picker's eligibility and idle rules.
 - Page older history backwards without losing the reading position. A page
   requested before navigating away must not change the new view's messages,
   pagination cursor or scroll position. Render
@@ -168,9 +243,15 @@ transcript store, remote provider copy, or browser-owned execution/queue.
 |---|---|
 | Project/session IDs, membership, labels, pins, archives, transcripts, turns, queue, pending interactions and their resolutions | Selected project/session, route, filters, sidebar expansion, scroll, focus and unsent draft |
 
+When a turn the WebUI admitted ends, Desktop re-reads that session's open
+conversation once, so the phone's prompt appears there. Turns started on Desktop
+already hold their live rows: their end re-reads nothing, whether or not the
+WebUI service is enabled.
+
 The browser API is a small WebUI-specific HTTP surface with JSON responses and same-origin SSE
 change notices (`/v1/projects`, `/v1/sessions`, `/v1/sessions/:id[/history]`,
-`/v1/sessions/:id/turns`, `/v1/turns/:id:interrupt|:cancel`, `…/organize`). It
+`/v1/sessions/:id/context`, `/v1/sessions/:id/turns`,
+`/v1/turns/:id:interrupt|:cancel`, `…/organize`). It
 maps onto existing Desktop handlers and Agent Host turn admission rather than
 implementing the full RACP browser profile. `/v1/sessions` without a
 `projectId` lists every visible scope (running first, then most recent; sessions
@@ -188,6 +269,24 @@ accepts only `{ providerId, modelId, revision }` and returns `{ ok: true }`.
 The server revalidates session eligibility, idleness, and the binding against
 the current local catalog. A stale selection returns `CONFLICT` rather than
 overwriting a newer edit. See [LAN model selection](../../adr/lan-webui-session-model-selection.md).
+
+For the same eligible conversations, `GET /v1/sessions/:id` adds
+`thinking: { level, levels, revision }`. `POST /v1/sessions/:id/thinking`
+accepts only `{ level, revision }` and returns `{ ok: true }`; it saves the
+level with the model the next turn resolves to. A level the model no longer
+offers returns `THINKING_UNAVAILABLE`, running or queued work
+`THINKING_BUSY`, and a moved model or project `CONFLICT`. See
+[LAN reasoning level](../../adr/lan-webui-session-reasoning-level.md).
+
+`GET /v1/sessions/:id/context` returns the session context card's read-only
+projection for a visible local session: `{ branch, detached, changes: { total,
+files }, todos: { items, done, total } | null, failed? }`. Each file carries
+only its workspace-relative `path` (anything outside becomes `.../name`), a
+`root` label that is only a name, and line counts; snapshot ids, hunks and
+native paths stay on the Desktop. Todo items carry text and status, and `total`
+excludes cancelled items. The three host reads (git, file review, checklist)
+fail independently, so a partial result sets `failed: true` while the rest
+stays readable. The browser fetches it only while the card is open.
 
 `GET /v1/sessions/:id` adds `toolApproval: { requestId, turnId, toolName }`
 for the first eligible live request, or `null`. `turnId` is the runtime turn,
@@ -236,6 +335,9 @@ client file IDs are accepted. See [LAN attachments](../../adr/lan-webui-attachme
 **Organization ownership.** Pins, archives and display names stay in the
 existing Desktop sidebar record ([ADR 0016](../../adr/0016-sidebar-organization-and-multi-project-tabs.md));
 logical groups keep their [host-owned identities](../../adr/0249-chatgpt-style-logical-project-groups.md).
+LAN and Desktop use the same case-preserving normalized keys for project
+metadata, including ordinary and extended UNC paths. Host catalog membership
+and archive admission do not infer access from a case-only match.
 A browser edit is written to that record by Electron Main and kept pending until
 the open Desktop renderer acknowledges it, so an older sidebar snapshot cannot
 overwrite it. Session and group renames go through the existing host calls.
@@ -260,7 +362,7 @@ diagnostics that the safe transcript projection does not already expose.
 | Operation | Available after pairing | Not exposed by pairing |
 |---|---|---|
 | View | Local project and temporary catalogs, safe history, activity and scoped events | Remote project metadata, paths, secrets or arbitrary file reads |
-| Chat | Create, select a configured model in an idle local Agent conversation, send/queue text and bounded attachments, interrupt, cancel queued work, answer ordinary typed questions when supported | Host-file uploads by path, attachment downloads, shell endpoint, remote approvals, raising permission mode, configuring providers |
+| Chat | Create, select a configured model and its reasoning level in an idle local Agent conversation, send/queue text and bounded attachments, interrupt, cancel queued work, answer ordinary typed questions when supported | Host-file uploads by path, attachment downloads, shell endpoint, remote approvals, raising permission mode, configuring providers |
 | Organize | Rename, set pin, set archive/restore on eligible objects | Permanent delete, project registration/root editing, granting roles |
 | Tool approvals | Allow once or deny a live `Bash`, `Write`, or `Edit` request in an eligible local Agent turn from the same device | Tool arguments, Desktop-originated or other-device approvals, remembered grants, Plan/Goal decisions |
 
@@ -326,8 +428,8 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
   one composer pill) in the most recent project. The bar's title switches where
   it runs; the bar's menu opens recent conversations, projects, Search, the
   archive and Disconnect as a modal drawer. The conversation is created only
-  with its first message or a model choice, takes the page's place in history
-  and then sends that message or opens the model chooser itself. A failed
+  with its first message, a model or a reasoning choice, takes the page's place
+  in history and then sends that message or opens that chooser itself. A failed
   start keeps the draft and its files, and a retry reuses the same request, so
   one draft never creates two conversations. Projects → Sessions → Conversation
   stays usable with one hand: Browser Back returns to the prior list and
@@ -420,8 +522,8 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
 roots, moving/forking or permanently deleting sessions, downloading
 attachments or browsing project files/diffs, Plan/Goal authoring and approvals,
 terminal, plugins/settings, notifications and offline sending.
-No public relay, account service, Internet exposure or standalone WebUI Agent
-is part of this product increment.
+There is no hosted relay, account service, direct public listener or
+standalone WebUI Agent. Internet access requires the separate §2.1 profile.
 
 ## 9. Implementation status (MVP)
 
@@ -433,7 +535,7 @@ settings) and `apps/desktop/src/features/lan-webui/lan-catalog-sync.ts`
 
 | Area | Delivered | Not yet |
 |---|---|---|
-| W01 | Off by default; remembers opt-in, binding and unexpired pairings across launches; one-time-code pairing with copy and QR; explicit disable revokes access | HTTPS (deliberately deferred) |
+| W01 | Independent opt-ins for LAN code pairing and password sign-in behind a local HTTPS proxy; explicit disable revokes that profile | Built-in TLS termination |
 | W02/W03 | Local projects and temporary conversations; search; archived filter; rename, pin, archive/restore with revision conflicts; new session in the explicit project; conversations of an archived project read-only until the project is restored | Reuse of an existing empty session |
 | W04 | Paged history; live assistant text; send/queue text and attachments; cancel queued; stop the named turn; device-scoped one-time tool approvals with Desktop fallback, “waiting on Desktop” when the grant is off or input is required | Answering ordinary questions from the browser |
 | W05 | Idempotency keys for every mutation; SSE change notices with refetch; reconnect banner | Cursor-based replay (refetch is used instead) |
@@ -442,7 +544,8 @@ settings) and `apps/desktop/src/features/lan-webui/lan-catalog-sync.ts`
 | W08 | Existing names, pins and archives keep working; browser edits survive stale sidebar writes | — |
 
 Automated coverage: `apps/desktop/test/lan-webui-organization.test.mjs`,
-`lan-webui-restart.test.mjs` (saved startup and pairing lifecycle),
+`lan-webui-restart.test.mjs` (saved startup, pairing lifecycle, per-client
+password retry limits and public session expiry),
 `lan-webui-user-path.test.mjs` (real HTTP listener, fake Desktop),
 `lan-webui-archive-admission.test.mjs` (archived-parent read-only, archive/send
 ordering, refused ceiling), `lan-webui-attachments.test.mjs` (HTTP limits,

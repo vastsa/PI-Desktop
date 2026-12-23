@@ -118,7 +118,16 @@ async fn custom_mode_selection_on_legacy_database_works_through_session_rpc() {
     .unwrap();
     assert_eq!(created["session"]["mode"], "brainstorm");
 
-    for mode in ["agent", "plan", "goal", "review"] {
+    let ptc = handle_request(
+        state.clone(),
+        "session.create",
+        serde_json::json!({ "mode": "ptc" }),
+        tx.clone(),
+    )
+    .await
+    .unwrap();
+    let ptc_id = ptc["session"]["id"].as_str().unwrap();
+    for mode in ["agent", "ptc", "plan", "goal", "review"] {
         let mut params = serde_json::json!({ "id": "existing", "mode": mode });
         if mode == "review" {
             params["modeSnapshot"] = definition(mode);
@@ -154,6 +163,17 @@ async fn custom_mode_selection_on_legacy_database_works_through_session_rpc() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
+    let restored: (String, Option<String>) = db
+        .conn()
+        .query_row(
+            "SELECT mode,mode_snapshot_hash FROM sessions WHERE id=?1",
+            [ptc_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(restored, ("ptc".into(), None));
+    assert_eq!(crate::sessions::normalize_builtin_mode(Some("ptc")), "ptc");
+    assert!(!crate::sessions::is_contract_mode("ptc"));
     assert_eq!(mode, "review");
     assert!(snapshot.is_some());
 }

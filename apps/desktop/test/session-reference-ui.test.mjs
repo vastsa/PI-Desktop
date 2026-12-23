@@ -73,9 +73,6 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
   "react-i18next": { useTranslation: () => ({ t, i18n: { language: locale } }) },
   "@pi-desktop/shared": await import("@pi-desktop/shared"),
   "./disclosure": {},
-  "./TextShimmer": {
-    TextShimmer: ({ text }) => React.createElement("span", null, text),
-  },
   // The usage capsule has its own render contract; this fixture only proves
   // the session-chip graph still loads and renders.
   "./TurnUsageCapsule": { TurnUsageCapsule: () => null },
@@ -92,7 +89,6 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
   "../../../components/ContextMenu": { ContextMenu: () => null },
   "../../../components/ImageHoverCard": { ImageHoverCard: () => null },
   "../../../components/Markdown": {
-    Markdown: ({ source }) => source,
     useCopy: () => ({ copied: false, copy: () => {} }),
   },
   "../../../components/icons": new Proxy({}, { get: () => Icon }),
@@ -101,12 +97,11 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
       React.createElement("button", { ...props, "aria-label": ariaLabel ?? tooltip }),
   },
   "../../../lib/disclosure-anchor-context": { useDisclosureAnchorNotifier: () => {} },
-  "../../../lib/turn-process": { isThinkingActive: () => false },
-  "../../../lib/thinking-visibility": { resolveShowThinking: () => true },
   "../../../lib/transcript-search-context": { TranscriptSearchContext: React.createContext(null) },
-  "../../../lib/assistant-turns": { messageThinking: () => "" },
   "../../../lib/use-referenced-image-data-url": { useReferencedImageDataUrl: () => undefined },
+  "./transcript-image-gallery": { useTranscriptImageEntry: () => null },
   "../../../lib/chat-links": { isHtmlFilePath: () => false },
+  "../../../lib/chat-node-kind": await import("../src/lib/chat-node-kind.ts"),
   "../../../lib/context-usage": {
     calculateTokenRate: () => 0,
     turnUsageBreakdown: () => ({
@@ -118,9 +113,13 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
     }),
   },
   "../../../stores/app-store": { useAppStore },
+  "../../experts/experts-store": {
+    useExpertsStore: (selector) => selector({ resolutions: {} }),
+  },
 });
 
 const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.tsx", import.meta.url), {
+  "../../../lib/composer-command-source": { cachedSkillTitle: () => undefined },
   react: React,
   "react/jsx-runtime": jsxRuntime,
   "react-i18next": { useTranslation: () => ({ t, i18n: { language: locale } }) },
@@ -135,19 +134,29 @@ const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.
       React.createElement("button", { ...props, "aria-label": ariaLabel ?? tooltip }),
   },
   "../../../stores/app-store": { useAppStore },
+  "../../experts/experts-store": {
+    useExpertsStore: (selector) => selector({ resolutions: {} }),
+  },
   "../../../lib/remote-session-safety": {
     isRemoteSession,
     safeSessionSummary,
     sessionAllows,
   },
-  "../../../plugins/renderer-slots/use-slots": { useSlotSessionId: () => "local-session" },
+  "../../../plugins/renderer-slots/use-slots": {
+    useSlotSessionId: () => "local-session",
+    useHasMessageEntries: () => false,
+  },
   "../../../plugins/renderer-slots/slot-message": { slotMessage: () => undefined },
   "./menu-items": { userMessageMenuItems: () => [] },
   "./ActionBarSlots": { ActionSlotSide: () => null },
   "./SessionMessageOrigin": { SessionMessageOrigin: () => null },
   "./extra-attachments": { getExtraMessageAttachments },
+  "./ResendConfirmDialog": { ResendConfirmDialog: () => null },
    "./CollapsibleUserText": { CollapsibleUserText: ({ children }) =>
      React.createElement("div", { className: "message-user-text selectable" }, children) },
+  "./transcript-image-gallery": {
+    TranscriptImageGallery: ({ children }) => React.createElement(React.Fragment, null, children),
+  },
   "./TranscriptMenu": {
     useTranscriptMenu: () => () => {},
     useChatTextActions: () => ({ copyText: () => {}, selectText: () => {} }),
@@ -155,6 +164,21 @@ const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.
   "../DirectoryReferenceCard": { DirectoryReferenceCard: () => null },
   "./shared": shared,
 });
+
+const { DirectoryReferenceCard } = load(
+  new URL("../src/features/chat/DirectoryReferenceCard.tsx", import.meta.url),
+  {
+    "react/jsx-runtime": jsxRuntime,
+    "react-i18next": { useTranslation: () => ({ t, i18n: { language: locale } }) },
+    "@pi-desktop/shared": await import("@pi-desktop/shared"),
+    "../../components/icons": { IconFolder: Icon, IconX: Icon },
+    "../../components/ui": {
+      Button: ({ variant: _variant, ...props }) => React.createElement("button", props),
+    },
+    "../../lib/api": { api: { fsRevealDirectory: async () => undefined } },
+    "../../stores/app-store": { useAppStore: { getState: () => ({ showToast: () => undefined }) } },
+  },
+);
 
 const referenced = {
   kind: "session",
@@ -375,4 +399,82 @@ test("a session link in the message body renders as that chip", () => {
   );
   assert.match(source, /data-action="open-session-reference"/);
   assert.match(source, /session\.id === sessionId/);
+});
+
+test("sending references between words keeps file labels, ranges and sizes in place", async () => {
+  const { serializeComposerFileReferences } = await import("@pi-desktop/shared");
+  const content = serializeComposerFileReferences("before\ue001then\ue002and\ue003after", [
+    { kind: "file", path: "src/a.ts", token: "\ue001" },
+    { kind: "file", path: "/repo/b.ts", token: "\ue002", lineRange: { start: 4, end: 8 } },
+    { kind: "file", path: "/repo/notes.md", token: "\ue003" },
+  ]);
+  const html = renderRow({ ...userMessage, content, attachments: [
+    { kind: "file", ref: "/repo/b.ts", name: "b.ts", lineRange: { start: 4, end: 8 }, inlinePath: "/repo/b.ts (4:8)" },
+    { kind: "file", ref: "/repo/notes.md", name: "notes.md", localReference: "local", size: 2048, inlinePath: "@/repo/notes.md" },
+  ] });
+  assert.match(html, /before .*?>a\.ts<.*?then .*?>b\.ts<span class="composer-chip-extra"> \(4:8\)<.*?and .*?>notes\.md · 2 KiB<.*?after/);
+  assert.doesNotMatch(html, /message-attachment-image-chip/);
+});
+
+test("a sent file reference renders its type hue and extension badge", () => {
+  // The transcript classifies from the leaf name alone here: LinkifiedText
+  // passes no attachment kind or MIME type for a plain `@path`.
+  locale = "en";
+  const html = renderToStaticMarkup(
+    React.createElement(shared.LinkifiedText, {
+      text: "open @src/editor.ts and @shots/shot.png now",
+    }),
+  );
+  assert.match(html, /<button[^>]*data-kind="code"[^>]*>/, "the code file keeps its family");
+  assert.match(
+    html,
+    /<span class="composer-chip-icon" data-mono="TS" aria-hidden="true"><\/span>/,
+    "the sent file wears the same extension monogram as the draft",
+  );
+  assert.doesNotMatch(html, />TS</, "the monogram is painted from data-mono, not a text node");
+  assert.match(html, /<span class="composer-chip-name">editor\.ts<\/span>/);
+  assert.match(
+    html,
+    /<button[^>]*data-kind="image"[^>]*>/,
+    "an image path reads as media without an attachment kind",
+  );
+  assert.match(html, /<span class="composer-chip-name">shot\.png<\/span>/);
+  assert.doesNotMatch(html, />PNG</, "an image wears its glyph, not a monogram");
+  const positioned = renderToStaticMarkup(
+    React.createElement(shared.FileRefChip, {
+      name: "editor.ts",
+      path: "src/editor.ts",
+      line: 320,
+      column: 470,
+      onOpen: () => {},
+    }),
+  );
+  assert.match(positioned, /data-kind="code"/);
+  assert.match(positioned, /<span class="composer-chip-name">editor\.ts<\/span>/);
+  assert.doesNotMatch(positioned, /composer-chip-extra/);
+  assert.match(positioned, /aria-label="editor\.ts — src\/editor\.ts"/);
+});
+
+test("a folder reference carries the folder kind on its card", () => {
+  // The folder keeps its two-line card (name, folder label, reveal action); the
+  // folder hue is painted by class, and data-kind names the family for the
+  // tests and future styling that share the chip vocabulary.
+  locale = "en";
+  const html = renderToStaticMarkup(
+    React.createElement(DirectoryReferenceCard, {
+      path: "/workspace/docs",
+      name: "docs",
+      sessionId: "session-a",
+      onRemove: () => {},
+    }),
+  );
+  assert.match(html, /class="directory-reference-card" data-kind="dir"/);
+  assert.match(html, /class="directory-reference-name">docs<\/span>/);
+  assert.ok(html.includes(catalogs.en.chat.directoryReference), "the folder label stays");
+  assert.match(
+    html,
+    new RegExp(`aria-label="${catalogs.en.chat.removeFileReference.replace("{{name}}", "docs")}"`),
+    "the remove button keeps its localized label",
+  );
+  assert.match(html, /title="\/workspace\/docs"/);
 });

@@ -1,5 +1,36 @@
 # 06. Host RPC Protocol
 
+### Session artifacts (local Host only)
+
+- `sessionArtifacts.list({sessionId, recentTurns?, beforeRevision?, limit?})`
+  returns `{items, turnCount, nextBeforeRevision}`. Omit `recentTurns` for all
+  active rounds or use 1–1,000. Count actual user prompts, including empty
+  rounds, before selecting versions. Pages use descending capture revision,
+  exclusive cursor and 1–200 rows (default 100). Items contain `versionId`,
+  `revision`, `turnId` (user message ID), `turnNumber` (one-based), `source`
+  (`native`, `declared` or `managed-output`), `path`, `outcome`, `size`, `createdAt` (ms)
+  and nullable `unavailable`. A null cursor denotes the last page.
+- `sessionArtifacts.preview({sessionId, versionId})` returns `{base64}` for
+  verified bytes up to 2 MiB. Otherwise it returns `{unavailable}` with
+  `tooLarge` (single-file store/safety bound), `previewLimit`,
+  `missingOrChanged` or `notFound`. Foreign, inactive and unknown versions are
+  indistinguishable. Neither method accepts a file path.
+- `sessionArtifacts.name` and `sessionArtifacts.target` take the same selector.
+  The first returns just the suggested filename, even after deletion. The
+  second returns the checked original path to Main for system reveal only,
+  whenever the original file still exists — regardless of size, `tooLarge`,
+  digest or missing stored object. It returns `notFound` after the file, turn
+  version or session is removed. Managed command outputs are kept under their
+  Host-managed output path for every recorded version until that cleanup.
+- `sessionArtifacts.saveCopy` takes the selector and an absolute `destination`
+  from Main's native dialog, exclusively creates a new file outside host data,
+  and returns `{saved:true}` or `{unavailable}`. It supports retained files
+  beyond the preview limit without sending the file to the plugin.
+- `sessionArtifacts.changed({sessionId, revision})` is a post-commit notification.
+
+These methods are internal to the host transport, not a renderer, network or
+plugin API. The [public selection-bound gateway](../07-plugins/03-plugin-api.md#session-artifacts-local-selected-session-only)
+is separate. They do not change protocol v11 or the Review RPCs.
 
 ### Bounded existing-history operations (#1868)
 
@@ -11,12 +42,10 @@ Host verifies canonical message/turn ownership and meaningful reply activity;
 a refused retract leaves history intact. Repeating an already completed deletion
 or retraction does not delete another prompt. No history array is required.
 
-`session.activateRevision` accepts optional `requireCanonicalPrefix: true` to
-require a durable Host prefix; a missing family/anchor fails explicitly. Existing
-explicit-prefix activation, `session.replaceMessages`, `session.saveRevision`
-and their original request/response forms remain supported. Existing edit and
-regenerate continue using `session.truncateFrom`; branch archival and fork
-remain Host-owned. Oversized local requests report the method and UTF-8 byte count without payload
+Answer-version activation, save, and list methods no longer exist. Existing
+edits and regenerate use `session.truncateFrom`; branch archival and fork remain
+Host-owned. `session.replaceMessages` keeps its original request/response form.
+Oversized local requests report the method and UTF-8 byte count without payload
 content; the caller sees a local-transport explanation and the existing session
 Fork recovery path. No identical oversized payload is retried.
 The unchanged 64 MiB limit still applies to arbitrary incoming
@@ -199,14 +228,24 @@ Rules:
    advertises `"a2a"`. A v10 host or client is rejected before the UI becomes
    interactive, so a mixed pair cannot call a missing domain.
 
-Protocol v11 is paired with host-core storage schema v23. Schema v12 had added
-the A2A tables (`a2a_tasks`, `a2a_messages`, `a2a_artifacts`,
+Protocol v11 originally shipped with host-core storage schema v23. Since then,
+schema v12 added the A2A tables (`a2a_tasks`, `a2a_messages`, `a2a_artifacts`,
 `a2a_push_configs`) via `migrate_v11_to_v12`; `migrate_v12_to_v13` drops those
 tables, and v14 adds the plugin-session ownership sidecar and soft-delete
 column. Schema v15 adds the Host-owned turn queue, and schema v16 adds the
 session collaboration ledger and its turn-queue binding. Schema v23 adds
 `sessions.title_source` to preserve default, manual, and plugin-generated title
-ownership. A fresh database
+ownership. Schema v41 adds `turn_queue.steer_attempted` and
+`turn_queue.steering_message_id`: promotion mints a UUID steering transcript id
+independent of the queue row id, and recovery restores pre-v41 or steering
+attempts as uncertain for manual confirmation; rows that never entered steering
+keep their queue position for boundary delivery. Schema v42 adds session-owned
+artifact versions, content objects and the user-round projection. Schema v43
+normalizes legacy `quotaExceeded` and `captureLimit` unavailable values to
+`tooLarge`; stored objects and original output files are unchanged. Schema v44
+brings stable v43 databases into Epoch 2 with a guarded backup and the same
+orthogonal base-mode, expert and task-slot columns as the v40-to-v41 path.
+Schema v45 records that shared project roots may exist (ADR 0249). A fresh database
 creates neither A2A tables nor unowned plugin-session rows. The schema version is an
 internal persistence invariant, not an additional JSON-RPC field; the
 checkpoint architecture remains host-owned.
@@ -249,7 +288,14 @@ type ToolBudgetHealth = {
   prefers the stored selected path; it must not delete another stored project
   merely because a symlink now resolves there. Missing paths, distinct
   case-sensitive directories and opaque remote ids are preserved. See storage
-  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`.
+  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`. Schema v45 records
+  that shared project roots may exist, so a build that predates sharing refuses
+  the database instead of deleting an owner's chats with a borrowing project.
+  Ownership, membership, and deletion decisions compare one identity key: the
+  normalized stored spelling (separators, trailing slashes, Windows
+  extended-length and UNC prefixes), with case left to `canonicalize`, so two
+  spellings of one folder never become two owners while two case-distinct
+  directories stay two projects. The stored spelling is never rewritten.
 - `projects.list` — returns durable project records ordered pinned-first, then
   by last-opened time; includes records materialized by session imports
 - `projects.create({ path })` — upserts a durable project record without
@@ -258,13 +304,26 @@ type ToolBudgetHealth = {
   every session attached to it, removing those sessions' transcript, scratch,
   and review files and the project's durable memory, and never touching the
   project folder on disk. Idempotent: an unknown path returns
-  `{ removed: false, sessionsRemoved: 0 }`. If the path belongs to a stored
-  project group, deletion detaches that root in the same flow; deleting the
-  primary promotes the first remaining root, and deleting the last root also
-  removes the group record. The call is refused (1008 / `CONFLICT`) while any
-  attached session has a running turn, before changing group membership, so a
-  live turn never loses the transcript it is writing and a rejected delete
-  leaves the project group unchanged.
+  `{ removed: false, sessionsRemoved: 0 }`. A single-path delete detaches the
+  root from its primary owner or its sole group, promoting the first remaining
+  root if available and removing the group record when the last root is deleted.
+  A path-only request cannot select between multiple secondary memberships.
+  Ambiguous removal or a group delete through a secondary returns
+  `CONFLICT` with `data.reason = "SHARED_ROOT"`. This is a deliberate tightening:
+  a group delete must name the group's primary path, because accepting a borrowed
+  folder as the entry point let one delete remove the whole owning group.
+  A blocked promotion includes
+  `data.ownerName` so the UI can identify the conflicting project.
+  With `deleteGroup: true`, pass the group's primary path. The host deletes its
+  group record, primary root record, and exclusive secondary root records.
+  Secondary roots used by another group keep their sessions, memory, scheduled
+  tasks, and project records. The owner's own chats, memory, and project record
+  are deleted with it, and a surviving shared folder resolves session context to
+  its sole remaining member. Replaying a delete whose project record is already
+  gone changes nothing when another project still registers the folder as an
+  additional root. `removedPaths` reports only the targeted paths.
+  A running session or task on a targeted path blocks the operation before any
+  deletion (1008 / `CONFLICT`).
 - `project.memory.get({ path })` — returns the durable memory for the canonical
   project path, or an empty record when no memory has been saved
 - `project.memory.set({ path, entries })` — normalizes and stores visual memory
@@ -276,41 +335,72 @@ type ToolBudgetHealth = {
   project. Existing path-only records are compatibility `legacy` groups.
 - `project.group.create({ name, folders })` — validates the display name and
   local directories, stores the ordered roots, and returns the new group
-  without changing the active workspace. A non-legacy root cannot belong to a
-  second group.
+  without changing the active workspace. A canonical local path can be
+  primary in one stored group and secondary in any number of groups. Existing
+  standalone legacy rows can be adopted by a named group.
 - `project.group.rename({ groupId, name })` — persists the group display name.
 - `project.group.update({ groupId, name, folders, primary? })` — edits the group
   name and ordered roots. The stored primary root must remain first; naming a
   `primary` promotes that selected root and reorders the roots around it, while
   omitting it keeps the stored primary and refuses dropping it. Duplicate roots
-  are removed, a `primary` outside `folders` is rejected, roots owned by
-  another non-legacy group are rejected, and a root with existing chats cannot
-  be detached. Removed roots are retained as suppressed historical paths rather
-  than reappearing as standalone legacy groups. When the old root no longer
-  exists on disk, replacing the only root of a legacy or stored single-root
-  group instead relocates its existing project row: the canonical path and
+  are removed and the primary must be one of the submitted folders. A primary
+  claim held by another group returns 1008 / `CONFLICT` with `data.ownerName`.
+  This applies to creating, editing, and promotion during a single-root delete.
+  A folder that is still its own standalone project and owns chats, memory, or
+  scheduled work cannot become an additional root of an existing group, and
+  another existing group cannot make it its primary root: both return 1008 /
+  `CONFLICT` with `data.reason = "INDEPENDENT_OWNER"` and `data.ownerName`,
+  because that project keeps what it owns. A folder that is only
+  another group's additional root and owns chats, memory, or scheduled work is
+  refused the same way with `data.reason = "SECONDARY_WITHOUT_OWNER"`, because
+  registering it again would leave it without an owner; it must become a primary
+  folder first. `project.group.create` applies the same rule to its additional
+  folders but still merges standalone projects, which is the explicit merge path;
+  an edit that upgrades a standalone project into a group likewise merges the
+  other standalone projects it selects, but still refuses another group's
+  additional root with `data.reason = "SECONDARY_WITHOUT_OWNER"`.
+  Claiming a folder another project uses as an additional root returns
+  `data.reason = "SECONDARY_WITHOUT_OWNER"` and `data.ownerName` while that
+  folder owns data; the same refusal covers a folder several groups use as an
+  additional root without a primary owner, while a group that already registers
+  it may still promote it to primary. Detaching that folder from the owner, or
+  demoting it from the primary root, returns `data.reason = "SHARED_ROOT_IN_USE"`
+  until the other project drops it. An empty
+  folder can still be shared or claimed, and creating a group from several
+  folders and upgrading a standalone project into a group remain the explicit
+  merge path.
+  Detached roots keep their sessions. Unused detached paths are suppressed
+  as legacy projections. When the old root no longer exists on disk, replacing
+  the only root of a legacy or stored single-root group instead relocates its
+  existing project row. The canonical path and
   path-scoped memory move while the project id, chats, scheduled tasks, and
-  group id remain stable. An empty shadow row at the new path is absorbed; a
+  group id remain stable. A folder another project registered as an additional
+  root follows the relocation to the new path, deduplicated when that project
+  already registers it. An empty shadow row at the new
+  path is absorbed; a
   target with its own chats, tasks, or memory is rejected, and every database
   change rolls back together on failure. If the old root still exists, the
   replacement is an ordinary swap and nothing is relocated. The two-step repair
   (first save the replacement next to the missing root, then save with only
   the replacement) relocates the same way when exactly one removed root is
   missing on disk and owns chats, tasks, or memory and the remaining root's
-  project owns none; otherwise removed roots detach as described above. When
-  the active workspace's project is relocated, the host moves the workspace to
-  the new path exactly as `workspace.set` does (hashline anchors are dropped
+  project owns none. A shared source path can relocate only from its primary
+  owner.
+  When a relocation affects the active workspace, the host moves it to the new
+  path as `workspace.set` does (hashline anchors are dropped
   and `currentProjectId` follows).
 - `project.group.memory.get/set({ groupId, entries })` — reads or normalizes
   shared group memory using the existing 32 KiB entry limit.
 - `project.group.instructions.get/set({ groupId, content })` — reads or stores
   shared group instructions using a bounded host-owned value.
-- `project.group.context({ path })` — resolves the group containing a primary or
-  member root and returns its shared instructions and memory for runtime launch.
-  Legacy groups return no group context so the path-scoped compatibility APIs
-  remain authoritative. Builtin tools default to the primary root; absolute
-  paths under registered additional roots use the same canonical containment
-  resolver and never become arbitrary external access.
+- `project.group.context({ path })` — returns shared instructions and memory
+  for the primary owner, falling back to a sole secondary membership. Legacy
+  and ambiguous secondary paths use path-scoped context. Builtin tools default
+  to the session's workspace. Absolute paths under a registered root of the
+  resolved group use canonical containment under the normal session permission
+  mode.
+  Registering a shared folder grants only that root, including when its primary
+  owner has other registered folders.
 
 ### Secrets
 - `secrets.set`
@@ -359,7 +449,7 @@ to later refresh and inference; the vendor picker does not collect them.
   transcript, truncated inclusively at the selected message when supplied.
   The child inherits project/provider/model/mode/thinking and
   permission configuration, receives new message/tool-call ids, and starts
-  without turns, revisions, notifications, artifacts, grants, or scratch data.
+  without turns, notifications, artifacts, grants, or scratch data.
   Missing sources or anchors return `NOT_FOUND`. While a Desktop source runs,
   only a completed assistant prefix containing no indexed messages owned by a
   running turn is allowed. This check and publication share the host RPC lock.
@@ -386,10 +476,20 @@ to later refresh and inference; the vendor picker does not collect them.
   contains the latest matching Task tool-call projection from the same canonical
   transcript. It is capped separately and does not widen the window or alter its
   cursors. Ordinary and uncapped reads omit this navigation-only field.
+- `session.containsMessage({ id, messageId }) -> { contains }` — exact
+  transcript message-id lookup through the indexed message identities,
+  independent of history page boundaries. A missing session returns
+  `{ contains: false }`; missing or empty arguments are `INVALID_PARAMS`.
 - `session.delete` — for an isolated session, also removes its worktree and
   branch (discarding unmerged work)
-- `session.getScratchPath` — the session's scratch directory (D114), created
-  on demand
+- `session.getScratchPath({ sessionId })` — resolve the scratch path (D114)
+  without creating it or checking whether the session still exists.
+- `session.ensureScratchDirectory({ sessionId, projectPath })` — internal
+  request for a local session. Require the exact persisted project path or
+  explicit `null` for temporary sessions. Check the binding and lazily create
+  the directory under the session deletion lock. Return `{ path }`, with a
+  null path for missing sessions, stale bindings, remote projects or unsafe
+  directories. Invalid inputs and unexpected I/O failures are RPC errors.
 - `session.usageCost({ sessionId })` — read-only cost rollup of the session's
   `turns.usage_json` ledgers, grouped by `providerId`: `{ sessionId, turnCount,
   requestCount, providers: [{ providerId?, total, pricedRequests,
@@ -427,7 +527,8 @@ to later refresh and inference; the vendor picker does not collect them.
   `thinkingLevel` preserves the current value; optional boolean `fastMode`
   (ADR 0334) follows the same rule, and a non-boolean is `INVALID_PARAMS`;
   invalid modes or levels return
-  `INVALID_PARAMS`; mode is `plan | goal | agent` and changing any session
+  `INVALID_PARAMS`; mode is `agent | ptc | plan | goal` or a custom mode id
+  with its validated snapshot. Changing any session
   configuration is allowed only while idle and without a pending/queued/running
   Plan or Goal record. An internal model-only caller may pass
   `expectedAgentModel: { projectPath, providerId, modelId }` (all three keys
@@ -435,10 +536,21 @@ to later refresh and inference; the vendor picker does not collect them.
   a local, non-scheduled Agent session matching these values under the same
   lock as the write. A mismatch is `CONFLICT`; guarded requests cannot also
   update its mode, permissions, thinking level, or fast mode.
+- `session.configureModel({ id, providerId, modelId, thinkingLevel, turnId?, executionId? })`
+  returns `{ session }`. The required fields are nonblank strings and
+  `thinkingLevel` uses the same level enum as `session.configure`. Extra fields
+  return `INVALID_PARAMS`. The supplied `turnId` must match the running turn
+  exactly, or be omitted while idle. A stale turn returns `INVALID_PARAMS` with
+  `MODEL_SELECTION_TURN_STALE`. Pending approval and queued execution
+  block the write. Running approved execution requires the matching
+  `executionId` and its admitted durable `turnId`. Admission is process-local
+  and ends with turn settlement, execution completion/interruption or deletion.
+  The RPC persists the provider, model and thinking preference and updates
+  `updatedAt`. Desktop owns catalog resolution and separate runtime delivery.
 - `session.moveProject({ sessionId, projectPath })` moves an idle session to a
   project and returns `{ session }` carrying the canonical project path. It
   upserts the project row and updates only `sessions.project_id` and
-  `updated_at`; transcript, revisions, artifacts, notifications, and scratch
+  `updated_at`; transcript, artifacts, notifications, and scratch
   data stay with the session. An explicit `projectPath: null` moves the
   session out of its project into the temporary group (`project_id` becomes
   `NULL`, `projectPath` is omitted from the summary); older hosts reject it as
@@ -479,36 +591,13 @@ to later refresh and inference; the vendor picker does not collect them.
 - `session.truncateFrom` — host-owned suffix cut for regenerate / retry /
   edit-resend: `{ sessionId, fromMessageId?, truncateBefore? }`. Identity
   wins; an unknown `fromMessageId` is `NOT_FOUND`. Under the state lock it
-  aborts a leftover running turn, archives the discarded regenerate tail
-  (refreshing the stamped variant, or minting an inactive one), rewrites the
-  kept prefix, and drops the in-flight checkpoint. Returns
-  `{ ok, keptCount, discardedCount, abortedTurnId, revision }` where `revision`
-  is the pager stamp for the upcoming user prompt, or null when the discarded
-  tail has no user root. No transcript snapshot is in the request or the
-  result. Additive on protocol v11 (ADR 0216)
+  aborts a leftover running turn, discards the tail without archiving,
+  keeps the prefix unchanged, and drops the in-flight checkpoint. The kept
+  messages are not decoded or re-indexed, so the time the lock is held does
+  not follow their size (exceptions: 04-data-storage §5). Returns
+  `{ ok, keptCount, discardedCount, abortedTurnId }`. No transcript snapshot
+  is in the request or the result. Additive on protocol v11 (ADR 0216)
 
-- `session.saveRevision` — archive a regenerate branch under
-  `(sessionId, rootUserId)`. With `revisionIndex`, refresh that existing
-  variant's payload in place (the branch grew since it was archived) instead
-  of minting a new index; the DB row keeps its identity and active flag and
-  only `message_count` changes
-- `session.saveActiveRevision` — archive the branch of the newest
-  revision-bearing user root as its active revision and stamp that root's pager
-  metadata, all under the RPC lock. The stamp rewrites one transcript line
-  instead of the file, so a concurrent `session.appendMessage` survives.
-  Returns `{ saved: null }` when the session owns no regenerate history.
-  An already-archived active variant is refreshed, not skipped.
-  Turn-completion callers use this instead of
-  `session.get` + `session.replaceMessages`
-- `session.listRevisions` — list linear variants for a root user family
-- `session.activateRevision` — replace live transcript with `prefix + branch`
-  and stamp root pager metadata. Before the switch it re-archives the live
-  branch of that family from the durable transcript (refreshing the variant
-  the live root's `activeRevision` stamp names, or storing a stamped but
-  never-archived branch as its own variant), so nothing appended since the
-  last archive is lost. When the family is present in the durable transcript,
-  the prefix in front of the restored branch is taken from there rather than
-  from the caller. Surviving messages keep their owning `turn_id`
 - `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId?, permissionCeiling? })` —
   starts one durable turn. For a collaboration dispatch, host-core checks the
   target and permission bound, freezes the queued members, binds them to the
@@ -518,14 +607,18 @@ to later refresh and inference; the vendor picker does not collect them.
   queue preview or caller-supplied replacement. Ordinary turns have no
   `sessionMessage` payload.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
-  `session.queuePrioritize` / `session.queueReorder` — the Host-owned turn queue
-  (D386 / ADR 0213 / ADR 0265, schema v18); push is idempotent per principal and
-  key, bounded at eight entries per session. `queuePrioritize` appends an entry
-  to the end of its session's priority block (`priority = MAX + 1`) and refuses
-  an already promoted entry with `CONFLICT`; `queueReorder` swaps one
-  non-promoted entry with its adjacent non-promoted neighbour and reports
-  `{ moved }`. Listing and delivery order is `priority ASC` for promoted entries
-  followed by `position ASC` for the rest
+  `session.queuePrioritize` / `session.queueReorder` / `session.queueSteerAttempt`
+  — the Host-owned turn queue (D386 / ADR 0213 / ADR 0265, schema v18); push is
+  idempotent per principal and key, bounded at eight entries per session.
+  `queuePrioritize` appends an entry to the end of its session's priority block
+  (`priority = MAX + 1`), refuses an already promoted entry with `CONFLICT`, and
+  returns the entry with a server-minted UUID `steeringMessageId` for its
+  transcript message; `queueSteerAttempt({ id, attempted })` records whether a
+  promoted entry entered steering delivery (schema v41); `queueReorder` swaps
+  one non-promoted entry with its adjacent non-promoted neighbour and reports
+  `{ moved }`.
+  Listing and delivery order is `priority ASC` for promoted entries followed by
+  `position ASC` for the rest
 - `session.endTurn` — atomically moves a running turn to its terminal state and
   conditionally returns the newly created notification for `completed`/`error`;
   returns no notification when `createNotification=false`, for `aborted`, or
@@ -542,6 +635,18 @@ to later refresh and inference; the vendor picker does not collect them.
 Plugin-owned session methods are additive to protocol v11 and are called only by
 Electron main after plugin permission and manifest-source checks:
 
+- `plugin.sessionContext` — resolve a [frozen reference](../../adr/frozen-plugin-session-context.md).
+  Main supplies `sessionId`, `turnId`, `projectPath` (nullable), `pluginId`,
+  `key`, `window` (active checkpoint ID or `""`), `lease` (64 hex digits)
+  and `anchor` (the last projected user ordinal, zero-based). Host Core checks
+  the running turn, declared contribution, grant, scope, checkpoint and bounds.
+  A hit returns `{ text, anchor }`; a miss returns `{ permit }`. To publish,
+  repeat the same request with `snapshot: { text, permit }` (up to 4,096 UTF-8
+  bytes). Only the most recent permit for the session and plugin is valid;
+  publication consumes it and returns the saved snapshot. The permit is never
+  stored in the database or sent to a plugin or model. A settled turn, stale window,
+  mismatched request or replay cannot publish. The existing cache format is
+  unchanged. Main omits optional data when this method is unavailable.
 - `plugin.session.import` — import one host-owned session with an idempotency
   key `(pluginId, source, externalId)`; the host generates ids and binds to a
   project only when the caller supplies an existing `projectId` created by
@@ -579,10 +684,13 @@ the plugin permission and active Agent tool invocation. They are not renderer
 or general MCP operations:
 
 - `session.collaboration.spawn` — create a bounded Agent worker session that
-  inherits the source project's, thinking, and permission configuration, create
-  its first `task` delivery, and return the real target `sessionId` plus the
-  message record. Worker creation is limited per parent and plugin; a worker
-  cannot create another worker.
+  inherits the source project's and permission configuration, create its first
+  `task` delivery, and return the real target `sessionId`, message record, and
+  effective `modelKey` / `thinkingLevel`. Omitting `thinkingLevel` preserves
+  the source session's existing inherited value. An explicit canonical level is
+  validated against the selected model's configured thinking levels before
+  creation; unsupported levels fail without clamping. Worker creation is limited
+  per parent and plugin; a worker cannot create another worker.
 - `session.collaboration.send` — enqueue a `task` or `message` delivery to an
   existing Agent session. The host binds `sourceSessionId` and `sourceTurnId`
   to the current plugin tool invocation, enforces idempotency, a target inbox
@@ -626,7 +734,8 @@ deletes per 60 seconds. P2/P3 methods are not present in protocol v11.
   with a warning, demotes later `in_progress` items to `pending`, and rejects
   more than 50 items or malformed values. The owner session and running turn
   come from the trusted transport fields, never from tool arguments.
-- TodoWrite is allowed only for an Agent session's own running turn. Plan/Goal,
+- TodoWrite requires the session's own running turn and Host-resolved Agent
+  policy, including PTC and Agent-level stages. Contract-level,
   delegated, plugin, and MCP calls receive a tool result error and do not mutate
   storage. A successful replacement advances the session revision even when
   `todos` is empty and emits `todos.changed` after the transaction commits.
@@ -650,13 +759,13 @@ deletes per 60 seconds. P2/P3 methods are not present in protocol v11.
 
 ### Plan and Goal state and approvals
 
-Both contract kinds share these methods; the optional `kind`
-(`plan | goal`, default `plan` so a pre-D198 sidecar still works) selects which
-contract is being negotiated.
+The optional `kind` (`plan | goal`, default `plan`) distinguishes Plan from
+stored legacy Goal approvals. New Goal input starts a staged run. Both entry
+and submission reject `kind: "goal"` with `PLAN_GOAL_ACTIVATION_DISABLED`.
 
-- `plans.enter` — accepts only the active Agent turn's `sessionId`, `turnId`,
-  and `toolCallId` plus the `kind`; host-core performs the mode transition to
-  that kind's mode with a compare-and-swap update and emits `plans.changed`
+- `plans.enter` — accepts the active Agent or PTC turn's `sessionId`, `turnId`,
+  and `toolCallId` plus the `kind`; host-core performs the transition to
+  Plan with a compare-and-swap update and emits `plans.changed`
   carrying the `kind`. An unrecognized `kind` fails with `INVALID_PARAMS`
 - `plans.submit` — writes the host-owned artifact under the kind's directory and
   creates a pending proposal whose `kind` is persisted on the row
@@ -678,8 +787,28 @@ contract is being negotiated.
 
 - `scheduled.list` / `scheduled.create` / `scheduled.update` /
   `scheduled.delete`
-- `scheduled.import` — imports task records and normalizes their persisted mode
+- `scheduled.import` — one-time import of the pre-PTC Electron JSON store.
+  Preserve the legacy Agent fallback for `ptc` in the effective mode field,
+  including `operatingMode` and embedded task configuration. New task creation
+  and updates support explicit PTC. [Cloud restore](22-config-sync.md) uses
+  a separate portable representation.
 - `scheduled.run` / `scheduled.finishRun` / `scheduled.listRuns`
+
+`config_json.sessionMode` is `perRun` or `reuse`; only `reuse` uses the
+optional `targetSessionId` accepted by `scheduled.create` / `scheduled.update`
+and projected by `scheduled.list` onto `ScheduledTask`. Passing `null` clears
+the pin; `perRun` ignores it. Create/update validate the target against the
+task's workspace, and a workspace-scoped caller (`allow_workspace_override ==
+false`, e.g. mobile/LAN/tools) cannot pin a session outside its own workspace.
+`scheduled.run` revalidates at dispatch: a deleted, cross-project or
+mode-incompatible target falls back to Auto in the task's workspace. Clearing
+the pin likewise resumes Auto reuse of the newest scheduler-owned run
+(`COALESCE(owns_session, 1) = 1`) instead of continuing to write into the
+previously targeted chat. A run admitted into an existing conversation writes
+`task_runs.owns_session = 0`, so that user chat stays visible in the sidebar
+and session search; legacy NULL rows are read as `1` (scheduler-owned). The
+field stays in `config_json`; the additive contract needs no protocol version
+bump. See `04-data-storage.md` §4.11 for the storage rules.
 
 The wire `ScheduledTask.mode` is a normalized projection of the durable
 `config_json.mode`; create, update, and import map legacy `chat` to `plan` and
@@ -786,9 +915,10 @@ selected output preview. A terminal snapshot includes the final drained output,
 and shutdown signals every registered task even during a concurrent output read.
 
 `backgroundTasks.list` stays session-agnostic: it returns every task in the
-registry, each carrying its `sessionId`, and the renderer filters to the session
-on screen. Filtering is presentation, so the wire contract does not grow a
-session parameter and no consumer loses visibility of other sessions' work.
+registry newest-first by actual start time (across all task states), each
+carrying its `sessionId`, and the renderer filters to the session on screen.
+Filtering is presentation, so the wire contract does not grow a session
+parameter and no consumer loses visibility of other sessions' work.
 Deleting a session signals its running tasks host-side; the deletion path does
 not wait for them to settle and does not fail when one cannot be killed.
 Removing a row in the UI is purely a view action and issues no RPC, so a removed
@@ -821,9 +951,12 @@ queue. A `PERMISSION_DENIED:` append is dropped the same way so a poison head
 cannot stall the FIFO (D597). An append the outbox cannot classify is retried
 on a bounded backoff and then quarantined to an application-owned dead-letter
 file instead of holding that head, so one refused append cannot stall every
-session's writes (D656). A missing sessions row is restored from the live JSONL (or created as a
-stub under the same id when the file is gone) so a queued outbox can drain
-(D318). `session.delete` drops that session's outbox entries. In-flight
+session's writes (D656). Transcript durability is acknowledged after a host
+append succeeds or returns an idempotent duplicate response. Quarantined
+entries remain in the dead-letter file. A missing sessions row is restored from the live
+JSONL (or created as a stub under the same id when the file is gone) so a
+queued outbox can drain (D318). `session.delete` drops that session's outbox
+entries. In-flight
 checkpoints never go through the outbox: a checkpoint is only meaningful
 against a live host, and replaying one after the final row would be wrong.
 
@@ -892,6 +1025,17 @@ against a live host, and replaying one after the final row would be wrong.
   `skills.update` / `skills.remove` / `skills.import` /
   `skills.setEnabled` / `skills.setScope` / `skills.transfer` — user skill
   documents (`SKILL_INVALID` on validation failure)
+- `skills.workspaceList({ path })` / `skills.workspaceRead({ path, id })` —
+  private paired-Host RPCs behind the owner-only, read-only
+  [`workspace/files` Skill operations](19-remote-agent-control-protocol.md).
+  They return `{ skills }` (metadata only) or `{ skill, body }` (both null
+  when absent) under the same canonical-root, path and size constraints.
+- `skills.remoteBinding({ projectPath })` resolves a Desktop project identity
+  to `{ remote: { hostKey, path } }`. `skills.remoteCatalog({ projectPath,
+  skills })` validates remote metadata and returns `{ active, project }`
+  using Desktop activation and project shadowing. Partial lists never prune
+  project preferences. Neither private RPC is exposed directly over RACP or
+  renderer IPC. See [remote project Skills](../../adr/remote-project-skills.md).
 - `agents.list` / `agents.active` / `agents.read` / `agents.create` /
   `agents.update` / `agents.remove` / `agents.setEnabled` /
   `agents.setScope` — user subagent documents (`SUBAGENT_INVALID`)
@@ -1023,7 +1167,8 @@ type ToolsExecuteParams = {
   toolName: string
   args: unknown
   /** Diagnostic/request context only; never used for authorization. */
-  requestedMode?: "plan" | "goal" | "agent"
+  mode: string
+  ptcBinding?: string
   expectedCommandShellId?: CommandShellId
   /** Bash only: dialect pinned by the same runtime turn. */
   expectedCommandShellDialect?: "powershell" | "cmd" | "posix"
@@ -1032,15 +1177,18 @@ type ToolsExecuteParams = {
   /** Isolated `Write`/`Edit` delegate chain id; re-roots the call to that
    * delegate's worktree (ADR 0329). Omitted for every other call. */
   delegationId?: string
+  /** Frozen delegation limits for local project Write/Edit calls, outside args. */
+  writeScope?: string[]
 }
 ```
 
 Authoritative mode and workspace resolution are session-scoped:
 
 1. Host loads `sessionId` and resolves its persisted `project_id`/path.
-2. Host reads the persisted `sessions.mode` and validates it as `plan | agent`.
-   A conflicting `requestedMode` is ignored for authorization and recorded only
-   as diagnostic data.
+2. Host resolves policy from the session, its run and saved snapshot. A
+   conflicting request `mode` never authorizes a call. For scripted plugin
+   and MCP calls, including opt-in Agent scripts, forward the opaque
+   `ptcBinding` for Main's registration recheck regardless of policy mode.
 3. That path becomes the tool sandbox root for permission preview, execution,
    artifact paths, and audit context. A tool's explicit `path` may name an
    outside location only after the host applies the outside-path permission
@@ -1048,14 +1196,20 @@ Authoritative mode and workspace resolution are session-scoped:
 4. The mutable `workspace.get` selection is not consulted for a valid durable
    session, so switching a retained project tab cannot redirect a background
    call.
-5. A durable path-less session resolves no root and receives
-   `WORKSPACE_REQUIRED` where the tool requires one. A selected project is not
-   inherited.
+5. A durable path-less session normally uses its own scratch workspace
+   (ADR 0124). Scoped writes require a local project and otherwise return
+   `WORKSPACE_REQUIRED`. A selected project is not inherited.
 6. Legacy calls whose session does not exist may temporarily fall back to the
    selected workspace; new renderer flows must always provide a valid
    `sessionId`.
 7. A database/session-resolution error returns `INTERNAL` and fails closed;
    only a confirmed missing session may use the legacy fallback.
+
+`writeScope` can only narrow a delegate's access. The host binds entries to
+the verified delegate workspace or, for explicit absolute paths, the current
+session's scratch directory. Other sessions, visualizations, external paths
+and cross-root moves are out of scope even in Auto. An empty array denies all
+writes. A refused target returns `WRITE_SCOPE_VIOLATION` without creating it.
 
 For `Read`/`Glob`/`Grep`/`Write`/`Edit`, the host classifies an explicit path
 outside the workspace and scratch roots before the low-risk auto-allow rule.
@@ -1067,23 +1221,22 @@ not inherit this exception.
 
 Before generic permission evaluation, host-core applies the mode policy:
 
-- Plan and Goal allow `Read`, `Glob`, `Grep`, `BrowserPreview`, `Bash`, and the
-  kind's submit tool (`SubmitPlan` / `SubmitGoal`) as applicable to the live
-  planning state.
-- Plan and Goal deny `Write`, `Edit`, every plugin tool, and unknown tools under
-  all permission modes and grants. The host reads the session's **durable** mode
-  for this check, so a sidecar claiming `agent` in `tools.execute` cannot widen
-  it, and the `*_IN_PLAN` error codes are shared by both kinds.
-- Plan and Goal `Bash` follows the resolved permission mode: `ask` and
-  `accept-edits`
-  emit `permissions.request`; `auto` executes without confirmation and may
+- Plan permits `Read`, `Glob`, `Grep`, `BrowserPreview`, `Bash` and plugin
+  actions declared plan-safe. Only Plan accepts a new proposal via `SubmitPlan`.
+- The Host resolves policy from the durable session, snapshot and claimed
+  stage. Contract policy denies `Write`, `Edit`, unsafe plugin actions and
+  unknown tools regardless of grants or the sidecar's `mode` field. A Goal
+  run follows its stage policy; the shipped `work` stage uses Agent policy.
+- In Plan, `Bash` follows the resolved permission mode: `ask` and
+  `accept-edits` emit `permissions.request`; `auto` runs without confirmation and may
   mutate. The host re-resolves the effective shell ID/dialect and requires the
   exact `expectedCommandShellId` and `expectedCommandShellDialect` before
   permission evaluation and again before spawn; it streams stdout/stderr
   separately. A configured shell may fall back to the first available platform
   shell before the turn pin is created, but execution never changes shell
   after the pin.
-- Agent applies the normal registered-tool and permission policy.
+- Agent and builtin PTC apply the normal registered-tool and permission policy
+  to each call. A PTC script does not receive a blanket grant.
 
 The visible tool list is not the security boundary; a forged RPC call is
 authorized by this host-side matrix.
@@ -1110,9 +1263,17 @@ type ToolsExecuteResult = {
 
 ### 5.1 Plan and Goal submission and approval contracts
 
-`SubmitPlan` and `SubmitGoal` are handled as host transitions before generic
-tool execution. The host preserves the exact Markdown bytes in a new unique
-artifact under the kind's directory before publishing the proposal.
+`SubmitPlan` is a host transition before generic tool execution. The host
+publishes a new proposal only after writing the exact Markdown bytes to the
+Plan task's file. Revisions reuse its path, not its proposal identity. If the
+file changed before approval, `PLAN_FILE_MODIFIED` leaves the proposal pending
+until the user confirms the current file hash or rejects the proposal.
+An explicit `acknowledgeModifiedSha256` must match the bytes read for this
+approval, even when the file reverted to the submitted snapshot. External
+edits must also be nonblank UTF-8 Markdown within 512 KiB; invalid or oversized
+edits leave the proposal pending without queuing execution.
+The `goal` kind remains readable for legacy rows; `SubmitGoal` is
+not offered and the Host rejects new Goal proposals.
 
 ```ts
 // Identical shape for both kinds; the tool name selects the kind.
@@ -1203,6 +1364,7 @@ type PlanResolveRequest =
   | (PlanResolveIdentity & {
       action: "approve";
       targetPermissionMode: GlobalPermissionMode;
+      acknowledgeModifiedSha256?: string;
     })
   | (PlanResolveIdentity & { action: "reject" });
 
@@ -1256,20 +1418,22 @@ the shared `IPC.event.plansChanged` renderer channel.
 proposal, session, turn, tool-call, and version match. `approve` requires an
 explicit permission mode and atomically commits the `plan_approvals` row to
 `status = approved`, assigns `execution_id`, sets `execution_state = queued`,
-sets `sessions.mode = agent`, and stores the selected
+restores `sessions.mode` from the Plan's `base_mode` (Agent or PTC), and stores the selected
 `sessions.permission_mode`; that selection is not written into app settings
 as the next approval default. The renderer defaults approval to the owning
-Session's effective permission, with Ask as the final fallback. The same Agent then receives a new provider
-request with Agent tools.
+Session's effective permission, with Ask as the final fallback. Execution uses
+the tool surface of the restored base mode.
 
 `reject` records `rejected` and leaves the session in its contract mode (Plan or
-Goal). The absolute
+Goal). Plan rejection returns the task to `writing`; execution finish releases
+the Plan slot. Both transitions commit the task update and approval record
+together or roll both back so the caller can retry. The absolute
 30-minute deadline records `expired` with `PLAN_APPROVAL_TIMEOUT`. Abort, host
 restart, sidecar restart, or persistence failure records `interrupted`. Before
 serving RPC after startup, the host transactionally interrupts prior pending
 approvals and queued/running execution states. Pending, queued, and running
-work is never replayed; queued/running interruption after approval leaves the
-session in Agent. The process epoch is internal and is not a wire or database
+work is never replayed; queued/running interruption after Plan approval leaves the
+session in its base mode. The process epoch is internal and is not a wire or database
 field.
 
 ### 5.2 Shell catalog
@@ -1388,6 +1552,7 @@ numeric slot; the string is the contract, the number is transport detail.
 | 1024 | PLUGIN_MARKET_NO_SOURCE | no distribution target can serve the package |
 | 1025 | WORKTREE_* | every isolated-session worktree failure (`WORKTREE_NOT_GIT`, `WORKTREE_CONFLICT`, `WORKTREE_PROJECT_DIRTY`, `WORKTREE_MISSING`, …) shares this slot; the string code distinguishes them |
 | -32029 | HOST_OVERLOADED | RPC dispatcher capacity exhausted |
+| -32030 | HOST_RPC_TIMEOUT | host RPC deadline elapsed |
 | -32601 | — | unknown method |
 | -32700 | — | unparseable request line |
 | 1002 | LIMIT_EXCEEDED | an NDJSON request line over 64 MiB; Electron rejects the write before it reaches the pipe; if the host still sees it, the remainder of the line is drained, the reply keeps the request id when it can be peeked from the prefix, and the stdin reader keeps running |
@@ -1448,38 +1613,36 @@ Tool outcomes (`TOOL_DENIED`, `TOOL_TIMEOUT`, `PATH_OUTSIDE_WORKSPACE`,
    remain bounded to the newest 200 durable rows
 8. Forking an idle session produces an independently mutable child with the
    same active transcript and durable execution configuration while leaving
-   the source and its regenerate revisions unchanged
+   the source unchanged
 9. Forking through a message excludes every later source row and rejects an
    unknown message without creating a child
-10. A forged `requestedMode` cannot authorize a tool against the durable mode;
-    Plan and Goal deny Write/Edit/plugin/unknown tools and apply permission
+10. A forged `mode` cannot authorize a tool against the durable mode;
+    Contract policy denies Write/Edit/unsafe plugin/unknown tools and applies permission
     prompts to Bash according to `ask`/`accept-edits`/`auto`
-11. SubmitPlan and SubmitGoal write exact Markdown bytes to a unique
-    `.pi/plan/*.md` or `.pi/goal/*.md` file with
+11. SubmitPlan writes exact Markdown bytes to a unique `.pi/plan/*.md` file with
     hash/size and structured title/question fields; only matching
     approve/reject responses can resolve the live `plan_approvals` row, and a
     submit tool run against the other kind fails with `PLAN_KIND_MISMATCH`
     without writing an artifact
-12. Plan and Goal expiry, abort, crash, scheduled rejection, and stale responses
+12. Plan and legacy Goal expiry, abort, crash, scheduled rejection, and stale responses
     produce the documented durable statuses and events
 13. Bash validates the pinned shell ID/dialect, streams stdout/stderr, enforces
     the 60s default/bounded override, and shuts down the complete process tree
 
 ## Scheduled automation tools
 
-Agent mode advertises on-demand ScheduledTaskList, ScheduledTaskCreate,
-ScheduledTaskUpdate and ScheduledTaskDelete tools. They run through
+Agent offers on-demand ScheduledTaskList, ScheduledTaskCreate,
+ScheduledTaskUpdate and ScheduledTaskDelete tools. Builtin PTC retains these
+as direct controls, outside the script SDK. They run through
 `tools.execute`, including existing permissions and audit records, and reuse
 the scheduled RPC domain handlers. List is low risk; mutations require normal
 approval in Ask/Accept Edits. Plan/Goal deny all four even under Auto.
 
-`AppSettings.scheduledTasksEnabled` is an optional boolean, enabled when absent.
-When false, `tools.list` omits all four tools and stale calls are rejected.
-The Host returns no ids from `scheduled.due` and rejects `scheduled.run`,
-create/update/delete with `INVALID_PARAMS` before admission or mutation.
-Read/import/finish-run operations remain available so saved data and in-flight
-completion are preserved. Re-enabling retains per-task enable states and the
-existing no-catch-up due-time policy; no schema or protocol version changes.
+`tools.list` includes all four scheduled tools. The former global switch and
+`sidebarModules.scheduled` do not gate discovery, task operations, `scheduled.due`
+or execution. Per-task pause, project scope, execution permissions, overlap and
+no-catch-up rules are unchanged. `settings.get` ignores the retired switch;
+`settings.set` rejects it with `INVALID_PARAMS` before persisting any fields.
 
 The Host rechecks durable session mode and derives project scope from the
 calling session, never the foreground workspace or model-supplied paths.
@@ -1576,7 +1739,9 @@ Register takes sessionId, optional delegationId, batchId, ordinal, toolCallId,
 toolName and args, and returns {ticket}. Only builtin file tool names are
 accepted. Seal/Close take sessionId/batchId; Abandon takes sessionId/ticket.
 The latter methods return {ok:true}. Metadata is bounded (512 calls, 128 per
-batch, 32 MiB retained arguments), process-local and never grants permission.
+batch, 32 MiB retained arguments plus toolCallIds), process-local and never
+grants permission. sessionId, batchId and delegationId are at most 256 bytes;
+the provider-issued toolCallId is opaque, non-empty and at most 64 KiB.
 
 The additive tools.execute field fileBatchTicket binds the actual request to a
 sealed single-use registration. Session/delegation, call/name and args must
@@ -1639,6 +1804,7 @@ backgroundTasks methods remain outside the model proxy.
 | --- | --- | --- |
 | backgroundJobs.capabilities | sessionId | {version: 1, supported: true} |
 | backgroundJobs.list | sessionId | {tasks: BackgroundJobSummary[]} |
+| backgroundJobs.output | sessionId, id | BackgroundJobSnapshot (immediate) |
 | backgroundJobs.wait | sessionId, id, timeoutMs? | BackgroundJobSnapshot |
 | backgroundJobs.stop | sessionId, id, timeoutMs? | BackgroundJobSnapshot |
 
@@ -1651,6 +1817,14 @@ existing `backgroundJobs.*` methods observe and stop the same process. The
 original command timeout still applies, and a timeout after handoff appears
 as a failed job with the timeout diagnostic in its stderr tail.
 
+Background Bash launch results, `backgroundJobs.list` summaries and
+`backgroundJobs.output`/`wait`/`stop` snapshots include `delivery`: `on_settle`
+for a pending all-outcomes continuation, `on_failure` for a pending abnormal-only
+continuation, or `none` without a pending registration. This describes intent at
+observation time, not guaranteed future dispatch. `continuationRequested` on a
+daemon launch is not proof of registration. The field is additive to version 1;
+older Hosts may omit it. A missing value never authorizes automatic handoff.
+
 Each method requires an existing local Agent-mode session. Foreign and missing
 job IDs both return NOT_FOUND. Invalid parameters return INVALID_PARAMS; a
 contract-mode session returns PERMISSION_DENIED. Calls never rebind an existing
@@ -1662,7 +1836,7 @@ observing completion. The returned state is authoritative; stopRequested is
 only an acknowledgement, and a running job may need another wait. Snapshot
 metadata includes job {kind: bash, id}, command (a UTF-8 prefix of at most 1024 bytes),
 commandTruncated (whether that prefix omits bytes; older Hosts may omit the flag),
-elapsedMs, state, nullable exitCode and stopRequested. Wait/stop additionally
+elapsedMs, state, nullable exitCode and stopRequested. Output/wait/stop additionally
 return stdout and stderr (each at most 8192 UTF-8 bytes), and truncated for
 either Host retention loss or this observation's clipping.
 
@@ -1682,18 +1856,23 @@ ADR `mode-definitions` adds the following Host methods. Parameters use camelCase
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `modes.get` | `sessionId` | `{ run }`, null when no open run exists |
+| `modes.get` | `sessionId, includePtcSnapshot?: boolean` | `{ run, ptcSnapshot? }`; `run` is null when no open run exists. PTC launch, prompt, role and skill lookups opt into the saved pre-upgrade definition. |
 | `modes.start` | `sessionId, input, turnId` | `{ claimed, run, enteredStage, definition }` |
-| `modes.startGoal` | `sessionId, input, turnId, modeSnapshot` | claim result for an explicit builtin Goal, independent of the input mode; the Host validates the Goal snapshot and rejects a second open run |
+| `modes.startGoal` | `sessionId, input, turnId, modeSnapshot, bindExistingGoal?` | claim result for an explicit builtin Goal, independent of the input mode; the Host validates the Goal snapshot and rejects a second open run. With `bindExistingGoal: true`, the run binds to the session's active Goal and preserves its objective, acceptance, revision and remaining budget instead of replacing it |
 | `modes.resetGoalInput` | `sessionId` | `{ ok: true }`; compare-and-reset only a Goal input preference to Agent, preserving the run, permission/model fields and any newer non-Goal mode |
 | `modes.claimTurn` | `sessionId, runId, expectedRevision, turnId, origin` | claim result; origins: user, approval, host |
 | `modes.completeStage` | `sessionId, runId, turnId, summary, artifacts?, input?, report?` | failed, run, awaiting_approval, advanced, goto, blocked or finished outcome; `MODE_INPUT_CHANGED` when `input` (the input the turn was claimed with) differs from the run's current input |
 | `modes.gateResult` | `sessionId, runId, turnId, gateIndex, toolCallId` | next stage outcome |
 | `modes.settleTurn` | `sessionId, runId, turnId, tokens, outcome, error?` | `{ run, continue }` |
-| `modes.control` | `sessionId, runId, expectedRevision, action` | `{ run, continue }`; pause, resume, stop or remove. Stop and remove both end the run; Electron main interrupts the active turn only for stop |
+| `modes.control` | `sessionId, runId, expectedRevision, action` | `{ run, continue }`; pause, resume, stop or remove. Stop and remove both end the run; Main interrupts the active turn for stop and releases it to the claimed snapshot's `returnTo` for remove |
 | `modes.update` | `sessionId, runId, expectedRevision, input?, budget?` | `{ run, continue: false }`; edits an open run's input and `{ maxTurns, maxTokens }` budget (both fields required, `null` is unlimited), effective from the next claim |
 | `modes.resolve` | `sessionId, runId, expectedRevision, action` | `{ run, continue }`; approve or reject |
 | `modes.settleReturn` | `sessionId, runId, mode?, modeSnapshot?` | `{ pending, applied }`; after a run closed, reports the custom `returnTo` the session waits on (`pending`). Called again with that `mode`, it stores `modeSnapshot` for it, or moves the session to `agent` when the snapshot is absent because the mode no longer exists |
+
+With `includePtcSnapshot: true`, read the session and run under the same Host
+lock. Reject missing sessions, a switch away from `ptc` (`MODE_SESSION_CHANGED`),
+or a dangling or mismatched snapshot. Omit `ptcSnapshot` for a builtin without
+a saved definition. Normal run readers and notifications never receive it.
 
 `session.configure` accepts an optional validated `modeSnapshot`. Custom mode
 ids require a snapshot. Agent and Plan retain their builtin policies. Host
@@ -1749,4 +1928,62 @@ user messages; this metadata is not an execution credential.
 
 ### Background continuation control plane
 
-Main-only methods: `backgroundContinuations.list {}` returns ready `{id, sessionId}` entries in job start order; `claim {sessionId,id,turnId}` atomically starts one intent and returns the original bounded BackgroundJobSnapshot; `consume {sessionId,id}` records terminal tool-result receipt; `cancel {id? ,sessionId?,turnId?}` withdraws matching pending entries (id or sessionId required); `fail {sessionId,id}` records failed dispatch. None is in the model-side proxy allowlist. Only Bash `notifyOnExit: true` creates an intent, with a live source turn, enabled setting and local parent Agent identity. `backgroundTasks.list` adds optional `continuation: pending|started|consumed|cancelled|failed`. Settings writes that disable continuation revoke pending entries atomically. No persisted database schema changes are needed.
+Main-only Bash methods (none is in the model-side proxy allowlist):
+
+- `backgroundContinuations.list {}` returns ready `{id, sessionId, state, exitCode}` entries in job start order.
+- `backgroundContinuations.claim {sessionId, id, turnId}` atomically starts one pending intent and returns the original bounded `BackgroundJobSnapshot`; it fails with `PERMISSION_DENIED` when the turn is no longer running or the intent is not claimable.
+- `backgroundContinuations.claimBatch {sessionId, turnId, ids?}` atomically starts the requested (or all ready) pending intents for that live turn and returns `{jobs: BackgroundJobSnapshot[]}`; a turn that is no longer running or has nothing claimable fails with `PERMISSION_DENIED`.
+- `backgroundContinuations.consume {sessionId, id}` records terminal tool-result receipt.
+- `backgroundContinuations.cancel {id?, sessionId?, turnId?}` withdraws matching pending entries (id or sessionId required).
+- `backgroundContinuations.fail {sessionId, id}` records failed dispatch.
+
+Intent registration is automatic, not model-flag driven: with `backgroundJobContinuationEnabled !== false` (the default, including absent legacy settings), a local parent-Agent Bash task creates an intent when it settles. Yielded finite commands register terminal delivery generally; explicit background daemons (`runInBackground`) register only abnormal `failed` delivery. Explicit `backgroundJobContinuationEnabled: false`, a non-Agent tool policy, a remote workspace, or settings writes that disable continuation revoke pending entries atomically. `notifyOnExit` is not a model tool argument. `backgroundTasks.list` adds optional `continuation: pending|started|consumed|cancelled|failed`. `backgroundTasks.stop {id, suppressDelivery?}` stops one task (default keeps delivery); `backgroundTasks.stopSession {sessionId, suppressDelivery?}` defaults `suppressDelivery` to `true`, stops running tasks for the session, and suppresses pending automatic deliveries. No persisted database schema changes are needed.
+
+Subagent continuation control plane (Main-only sidecar RPC): every `agent.*` method first goes through the shared sidecar dispatch guard that offers it to the scheduler handler. `agent.listSubagents {sessionId}` returns summaries plus `pendingDeliveryCount` covering ready and claimed-but-unacknowledged deliveries and `hasActiveOrPending` that also covers isolated disposal tombstones; `agent.listPendingSubagentDeliveries {sessionId?}`, `agent.claimSubagentDeliveries {sessionId, ids?}`, `agent.requeueSubagentDeliveries {sessionId, deliveries}`, `agent.ackSubagentDeliveries {sessionId, ids?}`, `agent.suppressSubagentDeliveries {sessionId}`, and `agent.stopSubagents {sessionId, delegationIds?, suppressDelivery?}` manage the process-level scheduler. Claimed deliveries carry a lease: unacknowledged claims remain outstanding and are requeued when the lease expires, while distinct tombstone buckets track old disposing work separately so new session delegations are never hidden or dropped. `agent.ackSubagentDeliveries` accepts at most 100 IDs per call and is idempotent: it acknowledges or consumes already requeued IDs and returns every requested ID, so Main retries incomplete or failed batches and flushes pending acknowledgements before claiming again. Main splits acknowledgements into batches of at most 100 IDs, requires every requested ID in `acknowledged`, and keeps its delivered markers until the full acknowledgement succeeds; transient or unrecognized dispatch failures requeue and retry with bounded backoff instead of reporting the session drained.
+
+### Session Experts & Exclusive Host Task Slot (`experts.*`, `task.*`)
+
+Implemented in `crates/host-core/src/rpc/experts_rpc.rs`. See
+[19-session-experts.md](../07-plugins/19-session-experts.md) and
+[session-experts-and-task-slots](../../adr/session-experts-and-task-slots.md).
+
+#### Host RPC methods (17 total)
+
+| Method | Params | Response |
+| --- | --- | --- |
+| `experts.state.get` | `{ sessionId, key }` | `{ value }` |
+| `experts.state.set` | `{ sessionId, key, value }` | `{ ok: true }` |
+| `experts.state.delete` | `{ sessionId, key }` | `{ deleted: boolean }` |
+| `experts.state.list` | `{ sessionId }` | `{ keys: string[] }` |
+| `experts.state.readFile` | `{ sessionId, name }` | `{ content: string \| null }` (`spawn_blocking`) |
+| `experts.state.writeFile` | `{ sessionId, name, content }` | `{ ok: true }` (`spawn_blocking`) |
+| `experts.state.deleteFile` | `{ sessionId, name }` | `{ deleted: boolean }` (`spawn_blocking`) |
+| `experts.binding.get` | `{ sessionId }` | `{ expert: SessionExpertBinding \| null }` |
+| `experts.updateBoundVersion` | `{ sessionId, pluginId, expertId, version }` | `{ updated: boolean }` |
+| `experts.confirmations.create` | `{ sessionId, turnId, checkId, pluginId, expertId, expertLabel?, expertVersion?, kind?, title, summary?, previewFilePath?, actions }` | `{ confirmation }` |
+| `experts.confirmations.list` | `{ sessionId, statuses? }` | `{ confirmations }` (latest 20) |
+| `experts.confirmations.resolve` | `{ confirmationId, sessionId, actionId, note? }` | `{ confirmation }` |
+| `experts.confirmations.cancel` | `{ sessionId }` | `{ cancelled: number }` |
+| `task.get` | `{ sessionId }` | `{ task, goalDefaults: { maxRounds: 256, blockedAfterConsecutiveRounds: 3 } }` |
+| `task.enterPlan` | `{ sessionId, filePath? }` | `{ ok: true, task }` (emits `task.changed`) |
+| `task.exitPlan` | `{ sessionId }` | `{ ok: true, task }` (emits `task.changed`, `plans.changed`) |
+| `task.startGoal` | `{ sessionId, objective, acceptance?, maxTurns? }` | `{ ok: true, task, goal }` (emits `task.changed`, `goals.changed`) |
+
+#### Notifications
+
+- `task.changed`: `{ sessionId, task: SessionTaskSlot }` — emitted on `task.enterPlan`, `task.exitPlan`, `task.startGoal`, `goals.start`, `goals.setStatus`, `goals.clear`, and Plan phase transitions.
+
+#### Tool routing (`expertRole`)
+
+- `tools.execute` accepts optional `expertRole` (`string`). When present, Host Core forwards `"expertRole"` in the `plugins.execute` payload so Electron Main verifies per-role grants for both `expert_*` private tools and `expert_mcp_*` private MCP tools.
+- For delegated calls, the runtime supplies `backgroundSubagent: true` and `backgroundDelegationId` (the scheduler ID, distinct from a worktree key). Host Core forwards both to `plugins.execute`. The marker alone grants no authority. Main requires a live session/project and a matching running, non-stopping delegation reported by the current sidecar for that session and origin turn. Expert roles must match the registered agent. Only that delegation may outlive its parent turn. Ordinary plugin and MCP calls require a dispatchable turn. Main rechecks ownership before MCP dispatch, including after connection and recovery waits; stale calls return `TOOL_TURN_CANCELLED`.
+
+#### Numeric error mappings
+
+| Numeric code | Detail code | Meaning |
+| --- | --- | --- |
+| `1002` | `INVALID_ARGUMENT` | Missing/malformed parameter, invalid filename, invalid `actionId`, disallowed `note`, or unsafe `previewFilePath` |
+| `1003` | `SESSION_NOT_FOUND` | Session does not exist or is soft-deleted |
+| `1009` | `TASK_SLOT_OCCUPIED` / `EXPERT_CONFIRMATION_STALE` / `EXPERT_LOCKED` | Mutual-exclusion conflict, stale confirmation, or immutable binding |
+| `1012` | `EXPERT_UNSUPPORTED_SURFACE` | Expert operation attempted on a remote workspace (`remote-project:`) |
+| `1013` | `LIMIT_EXCEEDED` | Session state quota exceeded (10 MiB / 512 keys / 256 files) |

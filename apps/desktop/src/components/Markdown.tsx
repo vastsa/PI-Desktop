@@ -51,6 +51,7 @@ import {
 import { TooltipButton } from "./ui";
 import { ContextMenu, useContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { MarkdownTable } from "./MarkdownTable";
+import { MarkdownBoundary, MarkdownPlainText } from "./MarkdownFallback";
 import { MermaidSvgActions } from "./MermaidSvgActions";
 import { markdownTableData } from "../lib/markdown-table";
 import { PluginBlockRenderer } from "./PluginBlockRenderer";
@@ -69,8 +70,8 @@ import {
 } from "../lib/latex-math";
 import { useAppStore } from "../stores/app-store";
 import { useReferencedImageDataUrl } from "../lib/use-referenced-image-data-url";
-import { copyImageDataUrlToClipboard } from "../lib/image-clipboard";
-import { imageDownloadName } from "../lib/image-download-name";
+import { useTranscriptImageButton } from "../features/chat/transcript/transcript-image-gallery";
+import { copyMarkdownImage, downloadMarkdownImage } from "./markdown-image-actions";
 import { absoluteImagePath, remarkLocalImagePaths } from "../lib/markdown-image-paths";
 import { remarkNormalizeWrappedMarkdownLinkDestinations } from "../lib/markdown-link-destinations";
 import { useOpenChatFileRef } from "../hooks/use-preview-target";
@@ -172,7 +173,7 @@ function tokenStyle(token: ThemedToken): CSSProperties | undefined {
 }
 
 /* Rows are cached by reference in the line cache, so settled lines memo-skip. */
-const TokenLine = memo(function TokenLine({ line }: { line: ThemedToken[] }) {
+export const TokenLine = memo(function TokenLine({ line }: { line: ThemedToken[] }) {
   return (
     <>
       {line.map((token, i) => (
@@ -184,7 +185,7 @@ const TokenLine = memo(function TokenLine({ line }: { line: ThemedToken[] }) {
   );
 });
 
-function useHighlightedTokens(
+export function useHighlightedTokens(
   code: string,
   lang: string,
 ): ThemedToken[][] | null {
@@ -503,7 +504,7 @@ function PreBlock({
   if (blockEntry) {
     return (
       <PluginBlockRenderer
-        key={blockEntry.id}
+        key={blockEntry.sequence}
         entry={blockEntry}
         language={info.lang}
         source={info.code}
@@ -711,8 +712,8 @@ function Anchor({
 /**
  * Local image references can't load over the renderer origin; the host
  * resolves them into a bounded data URL so they render inline. Missing,
- * escaped, or oversized files fall back to a chip. Remote images render
- * inline and click through to the browser tab.
+ * escaped, or oversized files fall back to a chip. In a transcript message a
+ * click opens the message's image viewer; elsewhere it opens the file or URL.
  */
 function MarkdownImage({
   node: _node,
@@ -741,6 +742,10 @@ function MarkdownImage({
   const dataUrl = useReferencedImageDataUrl(isRemote ? null : localRef);
 
   const { t } = useTranslation();
+  const viewerTrigger = useTranscriptImageButton(isRemote
+    ? localToolsAllowed ? { kind: "url", url: source, alt } : null
+    : dataUrl && localRef ? { kind: "file", path: localRef, baseDir, alt } : null,
+  () => (isRemote ? openHttpUrl(source) : localRef && openFileRef(localRef, baseDir)));
 
   /*
     A file the renderer can already show is still a file whose folder the user
@@ -774,7 +779,7 @@ function MarkdownImage({
         alt={alt ?? ""}
         className="chat-image-remote"
         title={urlTitle}
-        onClick={localToolsAllowed ? () => openHttpUrl(source) : undefined}
+        {...viewerTrigger}
       />
     );
   }
@@ -786,7 +791,7 @@ function MarkdownImage({
         alt={alt ?? ""}
         className="chat-image-local"
         title={rel ? fileTitle : source}
-        onClick={localRef ? () => openFileRef(localRef, baseDir) : undefined}
+        {...viewerTrigger}
         onContextMenu={onLocalContextMenu}
       />
     );
@@ -807,24 +812,6 @@ function MarkdownImage({
     );
   }
   return <img {...rest} src={source} alt={alt ?? ""} />;
-}
-
-async function copyMarkdownImage(dataUrl: string, t: (key: string) => string) {
-  const { showToast } = useAppStore.getState();
-  try {
-    await copyImageDataUrlToClipboard(dataUrl);
-    showToast(t("chat.copied"));
-  } catch {
-    showToast(t("chat.copyFailed"), { variant: "error" });
-  }
-}
-
-/** Saves the shown bytes under the referenced file's own name. */
-function downloadMarkdownImage(dataUrl: string, reference: string) {
-  const link = document.createElement("a");
-  link.href = dataUrl;
-  link.download = imageDownloadName(reference);
-  link.click();
 }
 
 function Table({
@@ -1065,13 +1052,7 @@ const Block = memo(function MarkdownBlock({
   );
 });
 
-export const Markdown = memo(function Markdown({
-  source,
-  renderDiagrams = true,
-  renderEmbeds = true,
-  baseDir,
-  streaming = false,
-}: {
+type MarkdownProps = {
   source: string;
   renderDiagrams?: boolean;
   /** Allow inline media reads and plugin block renderers, as in assistant replies. */
@@ -1080,7 +1061,23 @@ export const Markdown = memo(function Markdown({
   streaming?: boolean;
   /** Workspace-relative directory of the source file, for `./` / `../` links. */
   baseDir?: string;
-}) {
+};
+
+export const Markdown = memo(function Markdown(props: MarkdownProps) {
+  return (
+    <MarkdownBoundary source={props.source}>
+      <MarkdownContent {...props} />
+    </MarkdownBoundary>
+  );
+});
+
+function MarkdownContent({
+  source,
+  renderDiagrams = true,
+  renderEmbeds = true,
+  baseDir,
+  streaming = false,
+}: MarkdownProps) {
   const workspaceRoot = useAppStore((s) => s.workspace?.path);
 
   /*
@@ -1109,7 +1106,6 @@ export const Markdown = memo(function Markdown({
     },
     [fileMenuItems, openFileMenu],
   );
-  const { t } = useTranslation();
   const fullSourceTooLarge = source.length > MAX_SYNC_MARKDOWN_CODE_UNITS;
   const markdownTailLimit = streaming
     ? MAX_STREAMING_MARKDOWN_TAIL_CODE_UNITS
@@ -1141,31 +1137,14 @@ export const Markdown = memo(function Markdown({
     <MarkdownFileMenuContext.Provider value={openMarkdownFileMenu}>
       <MarkdownBaseDirContext.Provider value={baseDir ?? ""}>
         {fullSourceTooLarge ? (
-          <div
-            className="markdown-plain-fallback"
-            data-source-start={0}
-            data-source-end={source.length}
-          >
-            <div role="status">{t("chat.markdownPlainTextFallback")}</div>
-            <pre>{source}</pre>
-          </div>
+          <MarkdownPlainText source={source} reason="size" />
         ) : blocks.map((raw, i) => {
           const start = sourceOffset;
           sourceOffset = start + raw.length;
           const originalRaw = source.slice(start, start + raw.length);
           const tailTooLarge = streaming && raw.length > markdownTailLimit;
           if (tailTooLarge) {
-            return (
-              <div
-                className="markdown-plain-fallback"
-                key={i}
-                data-source-start={start}
-                data-source-end={start + raw.length}
-              >
-                <div role="status">{t("chat.markdownPlainTextFallback")}</div>
-                <pre>{originalRaw}</pre>
-              </div>
-            );
+            return <MarkdownPlainText key={i} source={originalRaw} offset={start} reason="size" />;
           }
           return (
             <Block
@@ -1184,4 +1163,4 @@ export const Markdown = memo(function Markdown({
       <ContextMenu state={fileMenu} onClose={closeFileMenu} />
     </MarkdownFileMenuContext.Provider>
   );
-});
+}

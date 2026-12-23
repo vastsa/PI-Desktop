@@ -29,7 +29,7 @@ test("file autocomplete rows show the leaf name with the full relative path", ()
   );
 });
 
-test("accepted files become compact references while directories keep completion", () => {
+test("accepted files become compact references while folder browsing keeps completion", () => {
   assert.match(autocomplete, /title=\{item\.entry\.path\}/);
   assert.match(autocomplete, /aria-label=\{item\.entry\.path\}/);
   assert.match(
@@ -61,7 +61,7 @@ test("accepted files become compact references while directories keep completion
     composer,
     /Boolean\(fileReference\.plugin\) \|\|[\s\S]*?fileReference\.kind === "session" \|\|[\s\S]*?isPersistedScratchReference\(fileReference\.path\)/,
   );
-  assert.match(composer, /kept = current\.filter\(survives\)/);
+  assert.match(composer, /const kept = references\.filter\(survives\)/);
   assert.doesNotMatch(
     composer,
     /current\.filter\(\(fileReference\) => Boolean\(fileReference\.token\)\)/,

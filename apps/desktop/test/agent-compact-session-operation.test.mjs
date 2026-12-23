@@ -46,7 +46,7 @@ function createSessionOperations() {
   };
 }
 
-function buildHarness({ hostCall, sidecarCall }) {
+function buildHarness({ hostCall, sidecarCall, subagentContinuations }) {
   const handlers = new Map();
   const acquireSessionOperation = createSessionOperations();
   const activeTurns = new Map();
@@ -56,6 +56,10 @@ function buildHarness({ hostCall, sidecarCall }) {
     setProjectInstructionRoot() {},
   };
   const agentIpc = load("../electron/main/ipc/agent-ipc.ts", {
+    "../agent-host-bridge": {
+      TRUSTED_STEERING_DELIVERY: Symbol("test-trusted-steering-delivery"),
+      TRUSTED_AGENT_HOST_MESSAGE_ID: Symbol("test-trusted-agent-host-message-id"),
+    },
     "@pi-desktop/shared": {
       IPC,
       ErrorCodes,
@@ -65,9 +69,16 @@ function buildHarness({ hostCall, sidecarCall }) {
       isGlobalPermissionMode: () => false,
       isRpcTimeoutError: () => false,
     },
+    "./composer-ipc": {},
     "../composer-mcp": { expandMcpInvocation: () => null },
     "../runtime/mode-runs": { modeContinuationOrigin: () => undefined },
     "../runtime/mode-sidecar-definition": load("../electron/main/runtime/mode-sidecar-definition.ts", {}),
+    "../runtime/background-stop": {
+      stopBackgroundWorkForTranscriptRewrite: async () => ({ ok: true }),
+    },
+    "../runtime/subagent-handoff": load("../electron/main/runtime/subagent-handoff.ts", {
+      "./background-continuations": {},
+    }),
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,
       backgroundCompletionMessage: () => assert.fail("compaction must not deliver a background result"),
@@ -82,19 +93,21 @@ function buildHarness({ hostCall, sidecarCall }) {
     "../session-references": { resolveSessionReferences: async () => [] },
     "../agent-mentions": { resolvePromptAgentMentions: async () => [] },
     "../runtime/user-message-provenance": { isAutomationRequest: () => false },
+    "../runtime/scheduled-runner": { bindScheduledRun: () => undefined, soleLegacyRunIdForSession: () => undefined },
     "@pi-desktop/host-runtime": hostRuntime,
   });
   agentIpc.registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     getHost: () => host,
     getSidecar: () => sidecar,
-    getAgentHostBridge: () => ({ markAborting() {} }),
+    getAgentHostBridge: () => ({ markAborting() {}, reserveTranscriptMessageId: () => () => {} }),
     logger: { app() {} },
     agentExtensions: { cancelPrompts() {} },
     cancelSessionTools() {},
     persistenceOutbox: { dropSession: async () => undefined },
     dataDir: "data-dir",
     activeTurns,
+    subagentContinuations,
     completionNoticeTurns: new Set(),
     recordTurnStart() {},
     isTurnDispatchable: () => true,
@@ -128,17 +141,40 @@ const compact = (h, req) => h.handlers.get(IPC.invoke.agentCompact)(req);
 const prompt = (h, req) => h.handlers.get(IPC.invoke.agentPrompt)(req);
 const abort = (h, req) => h.handlers.get(IPC.invoke.agentAbort)(req);
 
+test("Stop All revokes reports claimed while the session is stopping, unlike a turn-only abort", async () => {
+  const pending = new Set(["before-stop"]);
+  const h = buildHarness({
+    hostCall: async () => ({ ok: true }),
+    sidecarCall: async (method, { scope }) => {
+      assert.equal(method, "agent.abort");
+      if (scope === "all") pending.add("settled-during-stop");
+      return { ok: true };
+    },
+    subagentContinuations: { cancel(sessionId) {
+      assert.equal(sessionId, "s1");
+      pending.clear();
+    } },
+  });
+  await abort(h, { sessionId: "s1", scope: "turn" });
+  assert.deepEqual([...pending], ["before-stop"]);
+  await abort(h, { sessionId: "s1", scope: "all" });
+  assert.deepEqual([...pending], []);
+});
+
 test("a prompt that queues behind compaction setup is refused by the compacting mark", async () => {
   let releaseSettings;
   let releaseCompact;
   let turnHostCalls = 0;
   const h = buildHarness({
-    hostCall: async (method) => {
+    hostCall: async (method, input) => {
       if (method === "settings.get") {
         await new Promise((resolve) => { releaseSettings = resolve; });
         return {};
       }
-      if (method === "session.get") return { session: { id: "s1", compactionRecordId: "c0" } };
+      if (method === "session.get") {
+        assert.deepEqual(input, { id: "s1", messageLimit: 1, contentLimit: 1 });
+        return { session: { id: "s1", compactionRecordId: "c0" } };
+      }
       turnHostCalls += 1;
       return {};
     },

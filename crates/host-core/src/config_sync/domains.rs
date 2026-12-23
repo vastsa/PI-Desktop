@@ -13,7 +13,8 @@ use uuid::Uuid;
 #[path = "domains_capture.rs"]
 mod capture_impl;
 pub(crate) use capture_impl::{
-    capture, global_instruction_path_for_sync, remove_instruction_file, write_instruction_file,
+    capture, global_instruction_path_for_sync, read_instruction_file, remove_instruction_file,
+    write_instruction_file,
 };
 #[cfg(test)]
 pub(crate) use capture_impl::{capture_instructions, capture_memory};
@@ -32,12 +33,15 @@ pub(crate) const PORTABLE_APPLICATION_FIELDS: &[&str] = &[
     "theme",
     "language",
     "fontFamily",
+    "replyFontFamily",
+    "codeFontFamily",
     "fontScale",
+    "fontScaleReply",
+    "typographyAxesVersion",
     "showThinking",
     "thinkingDisplayMode",
     "transcriptDisplayMode",
     "keepCommandsExpanded",
-    "autoCollapseSettledGroups",
     "autoCollapseThinking",
     "sessionContextDefaultOpen",
     "enterToSend",
@@ -102,13 +106,16 @@ pub const DOMAIN_ADAPTERS: &[DomainAdapterSpec] = &[
             "theme",
             "language",
             "fontFamily",
+            "replyFontFamily",
+            "codeFontFamily",
             "fontScale",
+            "fontScaleReply",
+            "typographyAxesVersion",
             "showThinking",
             "thinkingDisplayMode",
             "transcriptDisplayMode",
             "enterToSend",
             "keepCommandsExpanded",
-            "autoCollapseSettledGroups",
             "autoCollapseThinking",
             "sessionContextDefaultOpen",
             "keybindings",
@@ -354,24 +361,18 @@ impl CategorySelection {
 #[derive(Debug, Clone, Default)]
 pub struct ProjectIdentityOverrides {
     pub project_ids: BTreeMap<String, String>,
-    pub group_ids: BTreeMap<String, String>,
 }
 
 impl ProjectIdentityOverrides {
-    pub fn from_mappings(
-        project_mappings: &BTreeMap<String, String>,
-        project_group_mappings: &BTreeMap<String, Vec<String>>,
-    ) -> Self {
+    pub fn from_mappings(project_mappings: &BTreeMap<String, String>) -> Self {
         let mut overrides = Self::default();
         for (logical_id, path) in project_mappings {
+            if logical_id.starts_with("project-root:") {
+                continue;
+            }
             overrides
                 .project_ids
                 .insert(path.clone(), logical_id.clone());
-        }
-        for (logical_id, paths) in project_group_mappings {
-            for path in paths {
-                overrides.group_ids.insert(path.clone(), logical_id.clone());
-            }
         }
         overrides
     }
@@ -497,6 +498,57 @@ fn project_group_logical_id(
     Ok(identity)
 }
 
+/// Record the synced logical identity for a local stored group so subsequent
+/// imports and captures keep following that group across primary changes.
+pub(crate) fn bind_project_group_logical_id(
+    st: &mut AppState,
+    group_id: &str,
+    logical_id: &str,
+) -> Result<()> {
+    let mut identities = st
+        .db
+        .kv_get(PROJECT_IDENTITY_NAMESPACE, PROJECT_GROUP_IDENTITY_KEY)?
+        .map(serde_json::from_value::<BTreeMap<String, String>>)
+        .transpose()?
+        .unwrap_or_default();
+    if identities.get(group_id).map(String::as_str) == Some(logical_id) {
+        return Ok(());
+    }
+    identities.insert(group_id.to_string(), logical_id.to_string());
+    st.db.kv_set(
+        PROJECT_IDENTITY_NAMESPACE,
+        PROJECT_GROUP_IDENTITY_KEY,
+        &serde_json::to_value(identities)?,
+    )?;
+    Ok(())
+}
+
+/// Resolve the stored group that carries a synced logical identity, so an
+/// import follows the group across a primary-folder change instead of creating
+/// a second project out of the mapped paths.
+pub(crate) fn project_group_by_logical_id(
+    st: &mut AppState,
+    logical_id: &str,
+) -> Result<Option<crate::db::ProjectGroupRecord>> {
+    let identities = st
+        .db
+        .kv_get(PROJECT_IDENTITY_NAMESPACE, PROJECT_GROUP_IDENTITY_KEY)?
+        .map(serde_json::from_value::<BTreeMap<String, String>>)
+        .transpose()?
+        .unwrap_or_default();
+    let Some(group_id) = identities
+        .into_iter()
+        .find_map(|(group_id, identity)| (identity == logical_id).then_some(group_id))
+    else {
+        return Ok(None);
+    };
+    Ok(st
+        .db
+        .list_project_groups()?
+        .into_iter()
+        .find(|group| !group.legacy && group.id == group_id))
+}
+
 fn project_identity_for_path(st: &mut AppState, path: &str) -> Result<String> {
     let project = st
         .db
@@ -525,37 +577,41 @@ fn project_identity_for_path(st: &mut AppState, path: &str) -> Result<String> {
     Ok(identity)
 }
 
-fn project_scope(
+pub(super) fn project_scope(
     st: &mut AppState,
     path: &str,
     overrides: &ProjectIdentityOverrides,
-) -> Result<(String, Option<String>, Option<usize>)> {
-    let mapped_project_id = overrides.project_ids.get(path).cloned();
-    let project_id = mapped_project_id
-        .clone()
-        .unwrap_or(project_identity_for_path(st, path)?);
-    let Some(group) = st.db.project_group_for_path(path)? else {
-        return Ok((project_id, None, None));
-    };
-    if group.legacy {
-        return Ok((project_id, None, None));
+) -> Result<String> {
+    let canonical = crate::db::canonical_project_path(path).unwrap_or_else(|| path.to_string());
+    match overrides.project_ids.get(&canonical) {
+        Some(identity) => Ok(identity.clone()),
+        None => project_identity_for_path(st, &canonical),
     }
-    let group_id = match overrides
-        .group_ids
-        .get(path)
-        .or_else(|| overrides.group_ids.get(&group.primary_path))
-        .cloned()
-    {
-        Some(group_id) => group_id,
-        None => project_group_logical_id(st, &group)?,
-    };
-    let root_position = group.roots.iter().position(|root| root.path == path);
-    let project_id = mapped_project_id.unwrap_or_else(|| {
-        root_position
-            .map(|position| stable_id("project-root", &format!("{group_id}:{position}")))
-            .unwrap_or(project_id)
-    });
-    Ok((project_id, Some(group_id), root_position))
+}
+
+impl PortableEntity {
+    pub(crate) fn retired_root_key(&self) -> bool {
+        self.payload
+            .get("projectLogicalId")
+            .and_then(Value::as_str)
+            .is_some_and(|identity| identity.starts_with("project-root:"))
+    }
+
+    pub(crate) fn root_mapping_key(&self) -> Option<String> {
+        let identity = self
+            .payload
+            .get("projectLogicalId")
+            .or_else(|| self.payload.get("workspaceProjectLogicalId"))
+            .or_else(|| self.payload.get("logicalId"))
+            .and_then(Value::as_str)?;
+        if identity.starts_with("project-root:") {
+            return Some(format!(
+                "project-root:review:{}:{}",
+                self.digest, self.deleted
+            ));
+        }
+        Some(identity.to_string())
+    }
 }
 
 pub fn snapshot_digest(snapshot: &LocalSnapshot) -> String {
@@ -654,6 +710,16 @@ mod tests {
         assert!(application
             .exportable_fields
             .contains(&"keepCommandsExpanded"));
+        // The reply typography axes and the marker that says the document
+        // already split them travel with the interface ones, so a restore to
+        // another device keeps the reply size and font the user chose.
+        for field in ["replyFontFamily", "fontScaleReply", "typographyAxesVersion"] {
+            assert!(PORTABLE_APPLICATION_FIELDS.contains(&field), "{field}");
+            assert!(
+                application.exportable_fields.contains(&field),
+                "application adapter advertises {field}"
+            );
+        }
         for domain in ALL_DOMAINS {
             let adapter = adapter_for(domain).expect("portable domain adapter");
             assert_eq!(adapter.schema_version, 1);
@@ -758,15 +824,15 @@ mod tests {
             &ProjectIdentityOverrides::default(),
         )
         .unwrap();
-        assert_eq!(first.0, second.0);
-        assert!(first.0.starts_with("project:"));
+        assert_eq!(first, second);
+        assert!(first.starts_with("project:"));
 
         let mut overrides = ProjectIdentityOverrides::default();
         overrides
             .project_ids
             .insert(stored_path.clone(), "project:from-other-device".into());
         let mapped = project_scope(&mut state, &stored_path, &overrides).unwrap();
-        assert_eq!(mapped.0, "project:from-other-device");
+        assert_eq!(mapped, "project:from-other-device");
     }
 
     #[test]

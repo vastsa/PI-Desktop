@@ -2,6 +2,7 @@ import { clipboard } from "electron";
 import { registerSidebarPreferencesIpc } from "./sidebar-preferences-ipc";
 import { readComposerClipboardDirectories } from "../composer-clipboard-directories";
 import { pasteComposerClipboardFiles } from "../composer-file-references";
+import { composerDraftFiles } from "../composer-draft-files";
 import { BrowserWindow, dialog, shell, type OpenDialogOptions } from "electron";
 import { dirname } from "node:path";
 import { homedir } from "node:os";
@@ -11,6 +12,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import {
   ErrorCodes,
   IPC,
+  isBrowserAction,
   type ComposerPasteFile,
   type FsChatRefProjectRoot,
   type FsChatRefResolveResult,
@@ -471,10 +473,19 @@ export function registerWorkspaceIpc({
     const result = await openProjectPicker({
       properties: ["openDirectory", "multiSelections", "createDirectory"],
     });
-    if (!result || result.canceled || result.filePaths.length === 0) {
-      return { folders: [], canceled: true };
-    }
-    return { folders: result.filePaths, canceled: false };
+    if (!result || result.canceled || !result.filePaths.length) return { folders: [], canceled: true };
+    const folders = await Promise.all(
+      result.filePaths.map(async (path) => {
+        try {
+          return await realpath(path);
+        } catch {
+          // A path that vanished or cannot be resolved keeps its picked
+          // spelling, so one stale entry cannot drop every other folder.
+          return path;
+        }
+      }),
+    );
+    return { folders: [...new Set(folders)], canceled: false };
   });
   handle(IPC.invoke.projectClone, async (input: { url?: string } = {}) => {
     const parentDefault = currentWorkspacePath()
@@ -532,33 +543,32 @@ export function registerWorkspaceIpc({
     if (!host) throw new Error("host unavailable");
     return host.call("workspace.clear");
   });
-  handle(IPC.invoke.projectRemove, async (input: { path?: unknown } = {}) => {
-    const requestedPath =
-      typeof input.path === "string" ? input.path.trim() : "";
-    if (!requestedPath) {
-      throw Object.assign(new Error("project path required"), {
-        errorCode: ErrorCodes.INVALID_ARGUMENT,
-      });
-    }
+  handle(IPC.invoke.projectRemove, async (input: { path?: unknown; deleteGroup?: unknown } = {}) => {
+    const requestedPath = typeof input.path === "string" ? input.path.trim() : "";
+    if (!requestedPath) throw Object.assign(new Error("project path required"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
     if (!host) throw new Error("host unavailable");
-    // Deletion only touches host records, so a project whose folder was moved
-    // or deleted on disk stays deletable: deliberately no existence check.
-    const projectPath = requestedPath.startsWith("remote-project:") ? requestedPath : resolve(requestedPath);
+    // Deletion only touches host records, so a moved/deleted folder stays deletable.
+    const resolveLocal = (raw: string) => (raw.startsWith("remote-project:") ? raw : resolve(raw));
+    const projectPath = resolveLocal(requestedPath);
     const result = (await host.call("projects.remove", {
       path: projectPath,
-    })) as { removed?: boolean; sessionsRemoved?: number };
+      ...(input.deleteGroup === true ? { deleteGroup: true } : {}),
+    })) as { removed?: boolean; sessionsRemoved?: number; removedPaths?: unknown };
     const removed = Boolean(result?.removed);
-    if (removed) onProjectRemoved?.(projectPath);
+    const removedPaths = Array.isArray(result?.removedPaths)
+      ? result.removedPaths.filter((item): item is string => typeof item === "string" && item.length > 0)
+      : [projectPath];
+    const affected = [...new Set([projectPath, ...removedPaths].map(resolveLocal))];
+    if (removed) {
+      for (const path of affected) onProjectRemoved?.(path);
+      void refreshProjectGroups(host);
+    }
     const workspacePath = currentWorkspacePath();
-    if (removed && workspacePath && (workspacePath.startsWith("remote-project:") ? workspacePath : resolve(workspacePath)) === projectPath) {
-      // Leaving the host bound to a deleted project would re-create it on boot.
+    if (removed && workspacePath && affected.includes(resolveLocal(workspacePath))) {
       setCurrentWorkspacePath(null);
       await host.call("workspace.clear");
     }
-    return {
-      removed,
-      sessionsRemoved: Number(result?.sessionsRemoved ?? 0),
-    };
+    return { removed, sessionsRemoved: Number(result?.sessionsRemoved ?? 0), removedPaths };
   });
 
   handle(
@@ -605,41 +615,39 @@ export function registerWorkspaceIpc({
     }),
   );
 
+  const attachmentOwner = async (sessionId: string) => {
+    if (!host) throw new Error("host unavailable");
+    if (!sessionId) throw Object.assign(new Error("session required"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
+    const { session } = await host.call<{ session?: { projectPath?: string; remoteWorkspace?: unknown } }>(
+      "session.get", { id: sessionId, messageLimit: 1 },
+    );
+    if (!session) throw Object.assign(new Error("session not found"), { errorCode: ErrorCodes.NOT_FOUND });
+    return session.remoteWorkspace ? undefined : session.projectPath;
+  };
+
   handleWithEvent(
     IPC.invoke.composerImportFiles,
     async (
       event,
-      input: { sessionId?: unknown; token?: unknown; reference?: unknown } = {},
+      input: { sessionId?: unknown; token?: unknown; reference?: unknown; retain?: unknown; adopt?: unknown } = {},
     ) => {
       assertMainWindowSender(event);
       if (!host) throw new Error("host unavailable");
       const sessionId =
         typeof input.sessionId === "string" ? input.sessionId.trim() : "";
-      if (!sessionId) {
-        throw Object.assign(new Error("session required"), {
-          errorCode: ErrorCodes.INVALID_ARGUMENT,
-        });
+      if (input.sessionId === "" && Array.isArray(input.retain)) {
+        const paths = consumeComposerPickerSelection(input.token, event.sender.id);
+        return { files: await composerDraftFiles(event.sender).pick(paths, input.retain, input.reference === true, currentWorkspacePath()) };
       }
-      const session = (await host.call("session.get", { id: sessionId, messageLimit: 1 })) as {
-        session?: { projectPath?: string; remoteWorkspace?: unknown };
-      };
-      if (!session.session) {
-        throw Object.assign(new Error("session not found"), {
-          errorCode: ErrorCodes.NOT_FOUND,
-        });
+      const localProject = await attachmentOwner(sessionId);
+      if (input.adopt !== undefined) {
+        return { files: await composerDraftFiles(event.sender).adopt(dataDir, sessionId, localProject, input.adopt) };
       }
       const paths = consumeComposerPickerSelection(input.token, event.sender.id);
       if (input.reference === true) {
-        const localProject = session.session.remoteWorkspace ? undefined : session.session.projectPath;
         return { files: await pasteComposerClipboardFiles(dataDir, sessionId, localProject, paths) };
       }
-      return {
-        files: await importComposerFiles(
-          dataDir,
-          sessionId,
-          paths,
-        ),
-      };
+      return { files: await importComposerFiles(dataDir, sessionId, paths) };
     },
   );
 
@@ -664,30 +672,23 @@ export function registerWorkspaceIpc({
 
 handleWithEvent(
     IPC.invoke.composerPasteFiles,
-    async (event, input: { sessionId?: unknown; files?: unknown } = {}) => {
+    async (event, input: { sessionId?: unknown; files?: unknown; retain?: unknown } = {}) => {
       assertMainWindowSender(event);
       if (!host) throw new Error("host unavailable");
       const sessionId =
         typeof input.sessionId === "string" ? input.sessionId.trim() : "";
-      if (!sessionId) {
-        throw Object.assign(new Error("session required"), {
-          errorCode: ErrorCodes.INVALID_ARGUMENT,
-        });
-      }
-      const session = (await host.call("session.get", { id: sessionId, messageLimit: 1 })) as {
-        session?: unknown;
-      };
-      if (!session.session) {
-        throw Object.assign(new Error("session not found"), {
-          errorCode: ErrorCodes.NOT_FOUND,
-        });
-      }
       if (!Array.isArray(input.files)) {
         throw Object.assign(new Error("files must be an array"), {
           errorCode: ErrorCodes.INVALID_ARGUMENT,
         });
       }
       const files = input.files as ComposerPasteFile[];
+      if (input.sessionId === "" && Array.isArray(input.retain)) {
+        const staged = composerDraftFiles(event.sender).paste(files, input.retain);
+        recordPastedClipboardFiles(files);
+        return { files: staged };
+      }
+      await attachmentOwner(sessionId);
       const saved = await saveComposerPasteFiles(dataDir, sessionId, files);
       recordPastedClipboardFiles(files);
       return { files: saved };
@@ -695,7 +696,7 @@ handleWithEvent(
   );
 
   const remoteFileWorkspace = (sessionId?: string) => remoteWorkspaceForFiles(getHost, sessionId, getSidecar);
-  const readRemoteFiles = (remote: RemoteWorkspace, operation: WorkspaceFilesRequest["operation"], ref?: string, mimeType?: string) => {
+  const readRemoteFiles = (remote: RemoteWorkspace, operation: Exclude<WorkspaceFilesRequest["operation"], `skills.${string}`>, ref?: string, mimeType?: string) => {
     const boot = getActiveRemoteHostsBoot();
     if (!boot) throw new Error("remote hosts unavailable");
     return boot.workspaceFiles(remote.hostKey, { path: remote.path, operation, ...(ref ? { ref } : {}), ...(mimeType ? { mimeType } : {}) });
@@ -781,13 +782,8 @@ handleWithEvent(
         errorCode: "UNAVAILABLE",
       });
     }
-    const action = String(input.action ?? "");
-    if (
-      action === "back" ||
-      action === "forward" ||
-      action === "reload" ||
-      action === "stop"
-    ) {
+    const action = input.action;
+    if (isBrowserAction(action)) {
       browserHost.action(action);
     }
     return { ok: true };
@@ -971,10 +967,14 @@ handleWithEvent(
     }
   };
 
-  handle(
+  handleWithEvent(
     IPC.invoke.fsRead,
-    async (input: { path?: string; mimeType?: string; sessionId?: string } = {}) => {
+    async (event, input: { path?: string; mimeType?: string; sessionId?: string } = {}) => {
       const requested = String(input.path ?? "").trim();
+      if (requested.startsWith("pi-draft:")) {
+        assertMainWindowSender(event);
+        return composerDraftFiles(event.sender).preview(requested, false);
+      }
       if (await isLocalStoredFile(requested)) return readOpenableFile(requested, null, localFileStores, input.mimeType);
       const remote = await remoteFileWorkspace(input.sessionId);
       if (remote) {
@@ -997,10 +997,14 @@ handleWithEvent(
     },
   );
 
-  handle(
+  handleWithEvent(
     IPC.invoke.fsReadImageDataUrl,
-    async (input: { ref?: string; mimeType?: string; sessionId?: string } = {}) => {
+    async (event, input: { ref?: string; mimeType?: string; sessionId?: string } = {}) => {
       const ref = String(input.ref ?? "").trim();
+      if (ref.startsWith("pi-draft:")) {
+        assertMainWindowSender(event);
+        return composerDraftFiles(event.sender).preview(ref, true);
+      }
       if (await isLocalStoredFile(ref)) return readOpenableImage(ref, null, localFileStores, input.mimeType);
       const remote = await remoteFileWorkspace(input.sessionId);
       if (remote) {

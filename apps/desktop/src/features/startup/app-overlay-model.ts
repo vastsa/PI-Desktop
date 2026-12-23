@@ -1,19 +1,19 @@
 /**
- * Pure rules for the app-level modal overlays: the startup guide, the release
- * announcement and the Settings dialog. Only one is on screen at a time, in
- * the fixed priority guide > announcement > settings; a lower one waits until
- * every higher one is gone.
+ * Pure rules for the app-level modal overlays: the startup guide and the
+ * Settings dialog. Only one is on screen at a time, in the fixed priority
+ * guide > settings; Settings waits until the guide is gone.
+ *
+ * Release notes are not part of this set: they are a non-modal surface
+ * (features/updates) that steps aside while a dialog here is open.
  */
 
-export type AppOverlay = "guide" | "announcement" | "settings";
+export type AppOverlay = "guide" | "settings";
 
 export function resolveAppOverlay(pending: {
   guide: boolean;
-  announcement: boolean;
   settings: boolean;
 }): AppOverlay | null {
   if (pending.guide) return "guide";
-  if (pending.announcement) return "announcement";
   if (pending.settings) return "settings";
   return null;
 }
@@ -53,59 +53,4 @@ export function planStartupGuide(input: {
 }): StartupGuidePlan | null {
   if (input.completedVersion >= STARTUP_GUIDE_VERSION) return null;
   return startupGuideFor(input.hasUsableModel);
-}
-
-// ---------------------------------------------------------------------------
-// Release announcement
-
-/** The announcement a release ships (see features/startup/announcements). */
-export type AnnouncementSchedule = {
-  /**
-   * The release version it belongs to, e.g. `0.24.0`; also the content folder
-   * name. Each id is shown at most once.
-   */
-  id: string;
-};
-
-/** Announcement ids this renderer has already shown. */
-export type AnnouncementRecord = {
-  shownIds: readonly string[];
-};
-
-/** Most recent ids kept; older releases can never be shipped again anyway. */
-const ANNOUNCEMENT_HISTORY_LIMIT = 20;
-
-/** Show a release's announcement once; closing it retires it for good. */
-export function shouldShowAnnouncement(
-  schedule: AnnouncementSchedule | null,
-  record: AnnouncementRecord,
-): boolean {
-  return schedule !== null && !record.shownIds.includes(schedule.id);
-}
-
-export function announcementShown(
-  schedule: AnnouncementSchedule,
-  record: AnnouncementRecord,
-): AnnouncementRecord {
-  if (record.shownIds.includes(schedule.id)) return record;
-  return {
-    shownIds: [...record.shownIds, schedule.id].slice(-ANNOUNCEMENT_HISTORY_LIMIT),
-  };
-}
-
-/**
- * Content locale candidates, most specific first: `zh-TW` → `zh-TW`, `zh`,
- * then English as the release baseline.
- */
-export function announcementLocaleCandidates(language: string | undefined): string[] {
-  const candidates: string[] = [];
-  const push = (value: string) => {
-    if (value && !candidates.includes(value)) candidates.push(value);
-  };
-  if (language) {
-    push(language);
-    push(language.split("-")[0] ?? "");
-  }
-  push("en");
-  return candidates;
 }

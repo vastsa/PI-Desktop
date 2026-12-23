@@ -229,3 +229,23 @@ test("a session root stands in when the window shows no project", async (t) => {
   );
   assert.equal(existsSync(join(other, "notes/panel.md")), false);
 });
+
+test("cancelling a tool session aborts a pending glob", async (t) => {
+  const files = Object.fromEntries(
+    Array.from({ length: 600 }, (_, index) => [`docs/spec-${index}.md`, "fixture"]),
+  );
+  const project = makeProject("session-cancel", files);
+  const { runtime, tool } = await harness(t, {
+    id: "fs.session.cancel",
+    visible: project,
+    sessions: { "session-b": project },
+  });
+  assert.ok(tool);
+
+  const pending = tool.execute({ list: true }, { sessionId: "session-b" });
+  runtime.cancelSessionTools("session-b", "cancelled by test");
+  await assert.rejects(pending, (error) => error.code === "PLUGIN_TOOL_ABORTED");
+  // A cancelled call must not poison the next call in a fresh session.
+  const next = await tool.execute({ list: true }, { sessionId: "session-c" });
+  assert.ok(Array.isArray(next.glob));
+});

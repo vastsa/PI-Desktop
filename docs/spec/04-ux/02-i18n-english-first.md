@@ -114,7 +114,7 @@ required for flat identity fields.
    engineering terms (`host`/`backend`/`repo refresh`/`workspace` where the UI
    already says project). Status, empty states, errors, and setup hints explain
     what happened and what to do next (D149)
-10. Agent/Plan/Goal selector, contract states, title/artifact-opener/
+10. Agent/PTC/Plan/Goal selector, contract states, title/artifact-opener/
     remembered approval-mode actions, Bash/Auto mutation warning,
     shell catalog/unavailable state, fail-closed recovery, and shared
     Plan/Goal error codes

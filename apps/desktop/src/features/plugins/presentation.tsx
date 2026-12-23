@@ -102,7 +102,8 @@ export function FsScopeChips({ policy }: { policy: PluginFsPolicy | undefined })
 /** What the plugin contributes, in a fixed order so rows stay comparable. */
 export function CapabilityChips({ capabilities }: { capabilities: readonly PluginCapability[] | undefined }) {
   const { t } = useTranslation();
-  const ordered = CAPABILITY_ORDER.filter((cap) => capabilities?.includes(cap));
+  const capabilityList = capabilities as readonly string[] | undefined;
+  const ordered = CAPABILITY_ORDER.filter((cap) => capabilityList?.includes(cap));
   if (ordered.length === 0) return null;
   return (
     <span className="plugins-cap-chips">

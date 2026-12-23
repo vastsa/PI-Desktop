@@ -144,39 +144,20 @@ export async function readModeSkillsState(
  * handed to the OS is the one the catalog derived.
  */
 export async function openModeSkillsDirectory(
-  catalog: ModeCatalogService,
-  modeId: string,
-  openPath: (path: string) => Promise<string>,
+  _catalog: ModeCatalogService,
+  _modeId: string,
+  _openPath: (path: string) => Promise<string>,
 ): Promise<{ directory: string }> {
-  const directory = await catalog.skillsDirectory(modeId, true);
-  const failure = await openPath(directory);
-  if (failure) {
-    throw settingError("MODE_SKILLS_OPEN_FAILED", `The skills folder could not be opened: ${failure}`);
-  }
-  return { directory };
+  throw settingError("MODES_RETIRED", "Custom modes and ~/.pi/modes/ overrides are retired. Use Session Expert plugins instead.");
 }
 
 /**
- * Apply a mode-level patch and save the bundle.
- *
- * The rest of the bundle is passed through unchanged, so the prompt and every
- * private role document keep their content; a patch that leaves the file as it
- * was returns the freshly read catalog without writing.
+ * Apply a mode-level patch and save the bundle. Retired with `~/.pi/modes/`.
  */
 export async function saveModeBundleSettings(
-  catalog: ModeCatalogService,
-  modeId: string,
-  patch: ModeBundleSettingsPatch,
+  _catalog: ModeCatalogService,
+  _modeId: string,
+  _patch: ModeBundleSettingsPatch,
 ): Promise<ModeCatalog> {
-  if (!hasBundleSettingsPatch(patch)) {
-    throw settingError("INVALID_ARGUMENT", "nothing to update");
-  }
-  const bundle = await catalog.readBundle(modeId);
-  const source = applyModeBundleSettings(bundle.source, patch);
-  if (source === bundle.source) return catalog.catalog();
-  return catalog.writeBundle(modeId, {
-    source,
-    prompt: bundle.prompt,
-    agents: bundle.agents,
-  });
+  throw settingError("MODES_RETIRED", "Custom modes and ~/.pi/modes/ overrides are retired. Use Session Expert plugins instead.");
 }

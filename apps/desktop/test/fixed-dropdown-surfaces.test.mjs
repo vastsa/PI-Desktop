@@ -74,6 +74,10 @@ test("anchored menus portal, measure, and reposition without reflowing parents",
   assert.match(anchoredMenuSource, /addEventListener\("scroll", onViewportChange, true\)/);
   assert.match(anchoredMenuSource, /visibility: hidden/);
   assert.match(anchoredMenuSource, /anchorRef\?\.current/);
+  // Measure synchronously before paint so throttled rAF or inline onClose
+  // callbacks cannot leave an open menu stuck hidden at (0, 0).
+  assert.match(anchoredMenuSource, /useLayoutEffect\(\(\) => \{\s*if \(!open\) return;[\s\S]*?updatePosition\(false\);/);
+  assert.match(anchoredMenuSource, /onCloseRef\.current = onClose;/);
 });
 
 test("custom page and composer menus use the shared anchored surface", () => {

@@ -1,9 +1,15 @@
 import type { PluginLocalizedString } from "./localized-string.js";
 
+const rowStyles = ["compact", "collaboration", "fileChange", "activity", "checklist", "keyValue"] as const;
+type ContextCardRowStyle = typeof rowStyles[number];
+
 export type PluginContextCardContrib = {
   id: string;
   title: string | PluginLocalizedString;
   previewCount?: number;
+  layout?: "inlineList";
+  maxVisibleRows?: number;
+  rowStyle?: ContextCardRowStyle;
   onAction?: string;
   order?: number;
 };
@@ -14,6 +20,9 @@ export type PluginContextCardItem = {
   detail?: string;
   status?: "running" | "completed" | "failed" | "idle";
   onSelect?: string;
+  additions?: number;
+  deletions?: number;
+  value?: string;
 };
 
 export type PluginContextCardInput = { id: string; sessionId: string; locale: string };
@@ -26,8 +35,8 @@ export type PluginContextCardHooks = {
 const token = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const itemId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const encoder = new TextEncoder();
-const fields = ["id", "title", "previewCount", "onAction", "order"];
-const rowFields = ["id", "title", "detail", "status", "onSelect"];
+const fields = ["id", "title", "previewCount", "order", "onAction", "layout", "maxVisibleRows", "rowStyle"];
+const rowFields = ["id", "title", "detail", "status", "onSelect", "additions", "deletions", "value"];
 function isStatus(value: unknown): value is NonNullable<PluginContextCardItem["status"]> {
   return value === "running" || value === "completed" || value === "failed" || value === "idle";
 }
@@ -69,6 +78,12 @@ export function validateContextCardDeclarations(value: unknown): string | undefi
         ("onAction" in group && !(typeof group.onAction === "string" && token.test(group.onAction)))) {
       return "invalid context card previewCount, order or onAction";
     }
+    if (("layout" in group && group.layout !== "inlineList") ||
+        (("maxVisibleRows" in group || "rowStyle" in group) && group.layout !== "inlineList") ||
+        ("rowStyle" in group && !rowStyles.some(style => style === group.rowStyle)) ||
+        ("maxVisibleRows" in group && !(typeof group.maxVisibleRows === "number" && integer(group.maxVisibleRows * 2, 6, 16)))) {
+      return "invalid context card layout, maxVisibleRows or rowStyle";
+    }
   }
   return undefined;
 }
@@ -84,15 +99,20 @@ export function parseContextCardItems(value: unknown): PluginContextCardItem[] {
     if (!slot?.enumerable || !("value" in slot)) throw invalid();
     const row: unknown = slot.value;
     if (!record(row, rowFields)) throw invalid();
-    const { id, title: label, detail, status, onSelect } = row;
+    const { id, title: label, detail, status, onSelect, additions, deletions, value: displayValue } = row;
     if (typeof id !== "string" || !itemId.test(id) || seen.has(id) || !title(label) ||
         ("detail" in row && !boundedText(detail, 1024)) ||
         ("status" in row && !isStatus(status)) ||
+        ("additions" in row && !integer(additions, 0, Number.MAX_SAFE_INTEGER)) ||
+        ("deletions" in row && !integer(deletions, 0, Number.MAX_SAFE_INTEGER)) ||
+        ("value" in row && !boundedText(displayValue, 256)) ||
         ("onSelect" in row && !(typeof onSelect === "string" && token.test(onSelect)))) throw invalid();
     seen.add(id);
     rows.push({
       id, title: label, ...(typeof detail === "string" && { detail }),
       ...(isStatus(status) && { status }), ...(typeof onSelect === "string" && { onSelect }),
+      ...(typeof additions === "number" && { additions }), ...(typeof deletions === "number" && { deletions }),
+      ...(typeof displayValue === "string" && { value: displayValue }),
     });
   }
   if (encoder.encode(JSON.stringify(rows)).length > 64 * 1024) throw invalid();

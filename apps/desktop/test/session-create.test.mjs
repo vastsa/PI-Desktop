@@ -11,6 +11,8 @@ const {
   sessionIsReusableEmpty,
 } = await import("../src/lib/session-create.ts");
 const { createSessionRuntime } = await import("../src/stores/runtime/session-runtime.ts");
+const { createSessionSlice } = await import("../src/stores/slices/session-slice.ts");
+const { createSessionCoordination } = await import("../src/stores/runtime/session-coordination.ts");
 
 const sessionSlice = await readStoreModule("slices/session-slice.ts");
 const sessionCoordination = await readStoreModule("runtime/session-coordination.ts");
@@ -117,15 +119,14 @@ test("empty sessions have a whole, already-known transcript window", () => {
   });
 });
 
-test("new task reuses renderer-empty sessions without a blocking list refresh", () => {
+test("new task opens pure in-memory draft without creating a DB session or blocking list refresh (D8)", () => {
   const newSession =
     sessionSlice.match(/newSession: async [\s\S]*?\n    forkSession: async/)?.[0] ?? "";
   assert.ok(newSession.length > 0, "newSession implementation not found");
-  assert.match(newSession, /sessionIsReusableEmpty/);
-  assert.match(newSession, /liveMessageCountForSession/);
+  assert.match(newSession, /openDraft/);
+  assert.match(newSession, /activeSessionId: undefined/);
   assert.doesNotMatch(newSession, /refreshSessions/);
-  assert.match(newSession, /persistSessionAndSelect/);
-  assert.match(newSession, /pendingNewSessionRequests/);
+  assert.doesNotMatch(newSession, /persistSessionAndSelect/);
 });
 
 test("creating a session reveals the empty destination before host IO", () => {
@@ -170,3 +171,51 @@ test("opening an unpinned session snapshots its first selected model", () => {
   assert.match(select, /api\.configureSession\(id,/);
 });
 
+
+test("New Task enters pure in-memory draft without persisting a DB row until first send (D8)", async () => {
+  let state = {
+    activeSessionId: "session-empty-b",
+    page: "home",
+    messages: [],
+    sessions: [
+      { id: "session-active-a", projectPath: null, messageCount: 5, scheduledRun: false, updatedAt: "2026-11-17T10:00:00Z" },
+      { id: "session-empty-c", projectPath: null, messageCount: 0, scheduledRun: false, worktree: { branch: "pi-desktop/c", status: "active" }, updatedAt: "2026-11-17T09:30:00Z" },
+      { id: "session-empty-b", projectPath: null, messageCount: 0, scheduledRun: false, updatedAt: "2026-11-17T09:00:00Z" },
+    ],
+    runningSessions: {},
+    sessionMeta: {},
+    sessionHistory: {},
+    retainedTranscripts: {},
+    pendingPlans: {},
+    planningStates: {},
+    workspace: null,
+    selectSessionCalls: [],
+  };
+  state.selectSession = async (id) => {
+    state.selectSessionCalls.push(id);
+    state.activeSessionId = id;
+  };
+  const access = {
+    get: () => state,
+    set: (patch) => {
+      state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
+    },
+  };
+  const runtime = createSessionRuntime(access);
+  const coordination = createSessionCoordination({ ...access, runtime });
+  const persisted = [];
+  const slice = createSessionSlice({
+    ...access,
+    runtime,
+    ...coordination,
+    persistSessionAndSelect: async (payload) => {
+      persisted.push(payload);
+      return "session-created";
+    },
+  });
+
+  await slice.newSession();
+  assert.equal(state.activeSessionId, undefined, "newSession enters the pure in-memory Draft");
+  assert.equal(persisted.length, 0, "no SQLite session is created before first send");
+  assert.equal(state.page, "chat");
+});

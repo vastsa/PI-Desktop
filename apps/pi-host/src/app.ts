@@ -90,6 +90,8 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     sessions: createHostSessionPort(getHost),
     approvals,
     queueStore: createHostQueueStore(getHost),
+    hasPendingTranscriptMessage: async (sessionId, messageId) =>
+      runtime.hasPendingTranscriptMessage(sessionId, messageId),
     localApprovalLifetimeMs: APPROVAL_REQUEST_TIMEOUT_MS,
   });
   const plans = new PlanExecutionDispatcher({ getHost, getSidecar, launch, runtime, log });
@@ -104,6 +106,15 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     } catch (error) {
       log("warn", "agent host ingest failed", { sessionId: envelope.sessionId, type: envelope.event.type, error: String(error) });
     }
+  });
+  runtime.onSteeringPersistence((sessionId, messageId, persisted) => {
+    if (!persisted) {
+      void agentHost.failPromotedDeliveryPersistence(sessionId, messageId);
+      return;
+    }
+    void agentHost.retryPendingQueueAttachment(sessionId).catch((error: unknown) => {
+      log("warn", "queue attachment after steering persistence failed", { sessionId, error: String(error) });
+    });
   });
   runtime.onTurnEnded((info) => {
     abortingSessions.delete(info.sessionId);
@@ -219,8 +230,9 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     state.stopping = true;
     await admin?.close();
     plans.dispose();
-    await runtime.dispose();
     await state.sidecar?.dispose();
+    await runtime.dispose();
+    agentHost.dispose();
     await state.host?.dispose();
     throw error;
   }
@@ -250,9 +262,11 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       dataDir: config.dataDir,
       disposeSession: async (sessionId) => {
         const sidecar = getSidecar();
-        if (!sidecar) return;
-        sidecar.clearProjectInstructionRoot(sessionId);
-        await sidecar.call("agent.disposeSession", { sessionId }).catch(() => undefined);
+        if (sidecar) {
+          sidecar.clearProjectInstructionRoot(sessionId);
+          await sidecar.call("agent.disposeSession", { sessionId }).catch(() => undefined);
+        }
+        agentHost.forgetSession(sessionId);
       },
       revokeDevice: (deviceId) => store.revokeDevice(deviceId, new Date().toISOString()),
     }),
@@ -268,8 +282,9 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     server.close();
     await terminal?.closeAll();
     plans.dispose();
-    await runtime.dispose();
     await state.sidecar?.dispose();
+    await runtime.dispose();
+    agentHost.dispose();
     await state.host?.dispose();
     throw error;
   }
@@ -293,8 +308,9 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       await binding.close();
       await terminal?.closeAll();
       plans.dispose();
-      await runtime.dispose();
       await state.sidecar?.dispose();
+      await runtime.dispose();
+      agentHost.dispose();
       await state.host?.dispose();
       state.sidecar = null;
       state.host = null;

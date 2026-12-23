@@ -143,9 +143,24 @@ test("an image that has not loaded keeps the native context menu", () => {
   assert.equal(calls.menus.length, 0);
 });
 
+test("a transcript image in the viewer offers the same menu under its own name", async () => {
+  const { mod, calls } = setup();
+  const reports = [];
+  const menu = renderHook(() =>
+    mod.useImageContextMenu(PNG, { label: "diagram.png", downloadName: "diagram.png", onCopied: (copied) => reports.push(copied) }),
+  );
+  menu.onContextMenu(rightClick());
+  const [request] = calls.menus;
+  assert.equal(request.label, "diagram.png");
+  assert.deepEqual(request.items.map((item) => item.id), ["copy-image", "download-image"]);
+  await request.items[0].onSelect("");
+  assert.deepEqual(calls.copies, [PNG]);
+  assert.deepEqual(reports, [true]);
+});
+
 test("the card preview and the viewer image both open the image menu", () => {
   const card = read("../src/features/chat/transcript/GeneratedImages.tsx");
-  const viewer = read("../src/features/chat/transcript/GeneratedImageViewer.tsx");
+  const viewer = read("../src/features/chat/transcript/ImageViewer.tsx");
   assert.match(card, /onContextMenu=\{imageMenu\.onContextMenu\}/);
   assert.match(viewer, /onContextMenu=\{imageMenu\.onContextMenu\}/);
   assert.match(viewer, /container: dialogRef\.current/);

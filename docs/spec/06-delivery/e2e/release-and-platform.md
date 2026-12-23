@@ -3,6 +3,113 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Packaging, boot, hardening, storage, configuration sync, power, and platform integration.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-1176: GitHub mention changes and automatic PR review
+
+- **Preconditions** — A test repository with Pi configured, a writable topic
+  branch, a fork PR, and permission to run the provider.
+- **Steps** — Ask a question, then request a change with `@pi` on an issue.
+  Request a follow-up in a PR comment. Exercise an untrusted PR and a
+  non-writer mention. Deliver successful, pending, failed, repeated and
+  superseded PR workflow runs. Include a docs-only PR and a binary change.
+  Replay a 64-file PR like #2965. Inspect a file beyond the initial patch
+  budget, a caller outside the diff, and both revisions of the implementation.
+  Try traversal, symlinks, untracked files, credential paths and arbitrary refs. Repeat with a
+  stage that only lists changes. Send a long Markdown report with headings,
+  bullets, inline code, a mention and an image, then exceed one comment.
+  Interrupt publication after two parts and retry with a shorter review.
+  Replay a large change like #2732. Use scoped searches and short line
+  windows. With a local provider fixture, keep requesting tools until the
+  budget closes, then return a final answer. Simulate a stalled provider,
+  a truncated response and a run with no valid reports. Retry a failed job
+  on the same head, then change the base or workflow run ID.
+  Replay the subscription-only changes in #2953 and the Code font addition
+  in Appearance. Add adjacent rows below the fold, then try a hidden row,
+  an unsupported dialog, identical captures and artifacts for an older base.
+  Try `@pi help` in a new issue, an issue or PR comment, an inline comment
+  and a submitted review. Rerun the same request; repeat as a non-writer
+  and a bot. Try `@pi review:`, `@pi analyze:` and `@pi refine：` on comments and
+  reviews. Request one literal Windows path comparison and a brief explanation
+  of an authorization failure. Without asking for examples, analyze an issue
+  where a user can start a task but cannot resume it with two accounts enabled.
+  Review a proposed fix that must still reject a different account. Compare
+  the automatic summary, then repeat with no usable scenario evidence.
+  Trigger an English review request on a Chinese PR and a Chinese request on
+  a French PR. Use bilingual form headings, a quoted log in a third language
+  and an English commit title. Repeat with a Japanese issue, a title-only
+  issue, a failed summary and a Chinese UI PR with incomplete evidence.
+  Review a fork with a green historical base
+  check but a newer main revision, one passing browser test and one skipped
+  Node test. Repeat with missing logs, a pending retry and a changed head.
+  Change or rename a Windows snap file, starting without the snap
+  run, then deliver a pending run and a success. Remove the successful run
+  before publication. Dispatch Pi Triage with just an issue number, then
+  explicitly apply to a test issue. Try an invalid number and a PR number.
+- **Expected** — Questions, forks and non-writers produce no code changes.
+  A successful issue change links to a new PR, and a trusted topic PR gets an
+  additional commit. Only a current green head receives a single report on
+  correctness, security, data safety and documentation, with gaps disclosed.
+  The only inspection tool reads pinned Git data, including unchanged callers;
+  no untracked content, followed links or arbitrary revisions are available.
+  Credential filenames remain visible, but their patches and contents do not.
+  A list-only stage is unavailable. Headings, bullets and code render as
+  Markdown without active images, mentions or leaked event data. Long reports
+  survive synthesis and fallback; oversized comments continue in order.
+  A shorter retry leaves no stale parts and preserves other authors and heads.
+  At the exploration boundary, the next model request has no tools and can
+  still submit Markdown. A budget-limited report is marked as such. A timed
+  out stage preserves only known usage and reports the reason, not a clean
+  verdict. No reports means no synthesis call. A successful same-run retry
+  reuses the other reports and updates the partial comment in place; another
+  run or a changed base cannot overwrite it.
+  Check the four parallel reports and AI summary, simulate one failed review
+  and missing usage, and verify a single comment with a measured subtotal.
+  The folded usage section credits pi-agent-action and shows USD estimates
+  from the configured rates; missing usage or an unknown price leaves the
+  amount empty and marks the total partial.
+  #2953 produces no capture jobs, UI section or demo usage. For Code font,
+  open the linked offline comparison and verify Settings → Appearance on both
+  sides, not the workspace. Only the new side shows the extra picker. Compare
+  the raw PNGs byte-for-byte with the selected Electron frames and check both
+  revision IDs. Switch views and hide the measured highlights. A scrolled
+  addition shows the same neighboring rows; adjacent controls can share one
+  comparison. Hidden, unsupported, stale or identical evidence never supplies
+  a substitute image or fails a completed text review. An idle composer is
+  not evidence of #2965's active suggestion controls. No scene is invented.
+  AI review does not execute PR code, inspect pixels or decide on a merge.
+  Help posts one localized guide per authorized run, with no model selection,
+  PR inspection or code changes. Unauthorized help requests post nothing.
+  The original post controls the reply language, not the trigger or form.
+  Chinese posts get a single Chinese answer. For other posts, model replies
+  give Chinese followed by the author's language, not always English. Both
+  versions agree on the story, evidence, uncertainty and next action. The
+  automatic summary and its fallback preserve the same language choice.
+  Chinese review notices, coverage gaps and usage labels remain readable
+  with intact artifact links. The static guide uses Chinese plus Japanese
+  or Korean for kana or Hangul, with English as the other-language fallback.
+  Punctuated commands get no shell, editing or PR creation. Read-only answers
+  lead with a concise conclusion, respect the requested example count and
+  link evidence at the correct revision. Analysis, review and the automatic
+  summary put a visible story after the opening answer: a user can start a
+  task but loses access to its context on resume. Distinguish the expected
+  or proposed outcome from verified behavior. Contrast continuing with the
+  original authorized account against refusing a switch to another account.
+  Readers need no code identifiers to follow either case. Missing context is
+  disclosed, not filled in with fictional results. Review identifies the base
+  gap as blocking, distinguishes passing from skipped tests and never substitutes
+  stale or absent evidence. Raw logs and test titles do not enter system
+  instructions. Neither automatic review nor publication proceeds with
+  missing applicable checks or an
+  incomplete file list. Default manual triage validates configuration and
+  labels without model calls or issue writes. Explicit apply rejects invalid
+  targets before inference; valid issues and new issue events retain live
+  labeling and duplicate detection.
+- **Spec** — [AI development workflow](../03-ai-development-workflow.md), §9.
+- **Acceptance** — Security and Quality, M6+.
+- **Status** — Partially automated with
+  `node --test scripts/pi-mention.test.mjs scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs`,
+  the CI Electron capture matrix and upstream mention tests. Live delivery requires an
+  authorized test repository.
+
 ## Windows background process snapshot clock
 
 - **Preconditions:** Isolated Windows Host and a synthetic background task.
@@ -120,6 +227,19 @@
   The separate Linux RSS measurement verifies that `TranscribeModel.dispose()`
   returns memory to the OS and that the existing lazy-load path reloads it.
 - **Specs:** [Live Voice](../../03-runtime/live-voice.md).
+
+## E2E-POWER-macos-lid-reopen-keeps-painting
+
+- **Preconditions:** macOS laptop running a packaged build with a running agent
+  turn in the focused main window.
+- **Steps:** Close the lid for a few seconds, reopen it and unlock. Repeat with
+  display sleep (`pmset displaysleepnow`).
+- **Expected:** The main window keeps presenting new frames: streaming output
+  advances and input responds without reloading, minimizing or restarting the
+  app. The GPU process command line does not enable `CADisplayLinkInBrowser` or
+  `CADisplayLinkInGpu`.
+- **Status:** Manual on hardware (lid close cannot be automated). The switch
+  contract is covered by `apps/desktop/test/chromium-switches.test.mjs`.
 
 ## E2E-POWER-keep-awake-setting
 
@@ -666,7 +786,8 @@
   ADR 0022
 - **Acceptance**: A (app startup), Quality
 - **Milestone**: M5
-- **Status**: Unit-covered (`auto-update.test.mjs` asserts
+- **Status**: Unit-covered (`auto-update.test.mjs` and
+  `update-preference.test.mjs` assert the stable channel keeps
   `allowPrerelease = false`); packaged discovery scenario Draft
 
 ## E2E-067B: Shipped-locale update notes and full changelog dialog (D164/D345/D349)
@@ -728,6 +849,40 @@
 - **Milestone**: M5
 - **Status**: Script-covered (`scripts/check-release-docs.mjs`); manual release
   rehearsal Draft
+
+## E2E-067D: Preview program selects the discovery feed (D692/#2846)
+
+- **Preconditions**: Packaged build. GitHub Releases carries a release tag and a
+  newer prerelease tag, each with `latest*.yml` feeds and no `beta*.yml`.
+- **Steps**: 1) Open Settings → Info → Updates and confirm the row reads
+  *Preview program* with a *Join the preview program* action. 2) Check for
+  updates. 3) Choose *Join the preview program*; read the consent dialog, cancel
+  it once, then join by accepting. 4) Inspect the row and the check that
+  follows. 5) Restart the app and reopen Settings → Info. 6) From a newer test
+  build, leave the program and read the leaving dialog. 7) While a download is
+  in flight, join or leave again.
+- **Expected**: The row starts unjoined and the dialog names all three facts —
+  test builds arrive first, they share local data with the release version, and
+  a migrated data set cannot be rolled back. Cancelling leaves the state
+  untouched; accepting persists `beta` and the row then shows a joined badge
+  with *Leave the preview program*. The release channel keeps
+  `allowPrerelease = false`, so only the latest published release is offered.
+  The preview channel sets `allowPrerelease = true` with the `beta` provider
+  channel and offers the newest published release, prerelease or release; the
+  missing `beta*.yml` falls back to `latest*.yml` without surfacing an error
+  state. The choice survives the restart. Neither program offers a downgrade:
+  leaving from a newer test build reports up-to-date until the next release. A
+  download that was already running when the program changed keeps downloading;
+  a check that was in flight is superseded, its download cancelled, and the
+  channel's discovery replaces the old notice. No IPC channel is added and the
+  renderer still cannot supply a feed URL.
+- **Specs linked**: `04-ux/09-interaction-patterns.md` §1.9,
+  `03-runtime/07-process-model.md`, `05-security/01-security.md`,
+  `08-meta/decisions-log.md` (D692), ADR 0022
+- **Acceptance**: A (app startup), Quality
+- **Milestone**: M5
+- **Status**: Unit-covered (`updater-channel.test.mjs`,
+  `update-preference.test.mjs`); packaged discovery scenario Draft
 
 ## E2E-070: Native select menus follow the Windows theme across the app
 
@@ -931,6 +1086,18 @@
   8. Hold an in-flight manual sync, navigate away from Settings and return.
      Verify Host still reports `syncing`, duplicate actions stay disabled, and
      releasing the fixture completes the operation and refreshes Host state.
+  9. Sync a PTC default alongside a disjoint language edit. Switch to Plan,
+     restore the earlier revision and restart the receiving Host. Repeat with
+     a local-only backup restore. Both restores must retain the explicit PTC
+     choice. With a pre-v40 fixture, import a bare `defaultMode: "ptc"` by
+     sync and restore: expect Agent, including when choosing the remote side
+     of a conflict. Legacy tasks export Agent and arrive disabled. New PTC
+     tasks retain PTC on import without inheriting execution ownership.
+  10. Map two roots with identical instructions to different folders on a
+      second Host. Promote the second root, edit its instructions, then delete
+      that file and sync each change. Only the second target may change. On
+      upgrade, neither old slot may become a synthetic delete. Require a new
+      explicit mapping for each legacy change, including a subsequent delete.
 - **Expected:** Only S3 is supported, with mandatory conditional writes and
   encrypted vault contents. Identical/disjoint edits converge; conflicts and
   tombstones preserve changes; excluded categories do not imply deletion.
@@ -1087,28 +1254,66 @@
   Dismiss it, navigate away and back, repeat the check, then restart and check
   again. 4) Confirm the same version does not raise another notice, while the
   Settings row still shows it and opens Releases. 5) Select Automatic and
-  surface an available version. Dismiss the in-app banner while downloading;
-  verify the transfer is cancelled and the update will not install on quit.
-  Restart, check the same version again, and verify it remains dismissed and
-  does not download. Then surface a newer version and verify automatic
-  downloading resumes. 6) Launch the portable ZIP profile and confirm Manual
+  surface an available version. Start the automatic download, then dismiss the
+  in-app banner while downloading: verify the transfer is NOT cancelled — it
+  completes, the banner stays hidden for the rest of this session, the staged
+  version stays installable from Settings, and install-on-quit remains
+  enabled (the session dismissal only hides the banner, it is not persisted).
+  Restart, check the same version again, and verify the banner re-appears for
+  it (the session-only dismissal did not survive the restart and nothing was
+  written to settings). Then restore the legacy once-only opt-out for that
+  version (persisted dismissal): check the same version and verify it remains
+  dismissed, does not download, and will not install on quit. Then surface a
+  newer version and verify automatic downloading resumes. 6) Launch the
+  portable ZIP profile and confirm Manual
   is the default; inspect the warning before explicitly selecting Automatic.
+  7) On the installed package, verify the preference selector remains enabled
+  during a download, then switch from Automatic to Manual. Verify the HTTP
+  connection closes (also after a redirect), progress clears, and quitting
+  cannot install it. Repeat with a delayed check result that exposes its
+  cancellation token only after Manual is selected. Switch back to Automatic
+  before cancellation finishes and verify the same version downloads again
+  after cleanup; late progress/completion from the cancelled transfer must
+  not enable installation.
+  8) After a download completes, switch to Manual and back to Automatic.
+  Verify an already-settled download does not block retry, the verified cached
+  installer is reused, and Restart to update hands it to the native installer.
 - **Expected**: The preference persists per installation. Manual performs
   discovery only and stores the last reminded version so repeated checks and
   app restarts do not repeat the notice; the Info row remains actionable. A
-  dismissed version stays ignored across restarts in either mode. In-app
-  dismissal cancels an active transfer and prevents install-on-quit for that
-  version; a newer release clears the dismissal and resumes automatic delivery.
-  ZIP and legacy portable builds default to Manual, and Automatic is an
-  explicit, warned opt-in that can replace the extracted copy with NSIS.
+  version dismissed through the legacy persisted opt-out stays ignored across
+  restarts in either mode. In Automatic mode the two dismissal layers are
+  distinct: closing the session banner hides the notice for this session only —
+  the transfer continues, install-on-quit stays enabled, and the dismissal
+  does not survive a restart; restoring the legacy persisted opt-out for a
+  version still cancels an active transfer for it, blocks install-on-quit, and
+  survives restarts; a newer release clears the legacy dismissal and resumes
+  Selecting Manual cancels active automatic downloads, including late check
+  results, without recording a dismissal or preventing a later Automatic retry.
+  automatic delivery. ZIP and legacy portable builds default to Manual, and
+  Automatic is an explicit, warned opt-in that can replace the extracted copy
+  with NSIS.
 - **Specs linked**: `03-runtime/07-process-model.md`,
   `04-ux/09-interaction-patterns.md`, ADR 0022 / D628
 - **Acceptance**: Quality (settings interaction and release safety)
 - **Milestone**: M6+
 - **Status**: Setting selection/persistence covered by
-  `pnpm test:e2e:settings-scroll`; dismissal and download cancellation covered
-  by `updater-controller.test.mjs`. Packaged Windows installer journey remains
-  runner validation.
+  `pnpm test:e2e:settings-scroll`; session dismissal (banner-only, transfer
+  continues, install-on-quit intact) and legacy persisted opt-out (transfer
+  cancelled) covered by `updater-controller.test.mjs`. Packaged Windows
+  installer journey remains runner validation.
+  `pnpm test:e2e:settings-scroll`; dismissal, preference changes during download,
+  delayed check results, and returning to automatic delivery are covered
+  by `updater-controller.test.mjs`. `pnpm test:e2e:updater` runs a packaged Linux
+  Electron fixture (`app.isPackaged === true`) with the production Settings
+  page, preload, settings IPC, controller, and real `AppImageUpdater`. A
+  loopback feed verifies redirect cancellation, preference persistence across
+  process restarts, no installation on Manual quit, cached retry after
+  settlement, checksum verification, and installer file replacement/launch.
+  The Host settings store is a disposable JSON fixture; the installer payload
+  is a harmless executable that records its launch. This does not qualify
+  released AppImage/FUSE loading, NSIS, or signed macOS installation; those
+  native release journeys remain runner validation.
 
 ## E2E-217: Windows host starts on a clean x64-emulated ARM64 install
 
@@ -1146,6 +1351,25 @@
 - **Milestone**: M3+
 - **Status**: source-contract covered by
   `apps/desktop/test/host-boot-diagnostics.test.mjs`
+
+## E2E-RUNTIME-renderer-stall
+
+- **Preconditions**: Built desktop, isolated profile, local streaming provider,
+  real sidecar and Host, and a visible window without DevTools open. The
+  fixture supplies OS focus and dialog responses, not renderer health.
+- **Steps**: Hold a turn open and stall the renderer event loop. Confirm the
+  native reload action, reopen the running session, then finish the stream.
+  Use the native tray recovery entry twice: cancel first, then confirm.
+- **Expected**: One prompt with waiting as the default, one renderer exit,
+  a fresh renderer in the same window, Stop available on the running session,
+  and the original reply completed once. The diagnostics identify the stall
+  without recording conversation content. No app restart or prompt replay.
+  Tray cancellation leaves the renderer intact; confirmation replaces it.
+- **Automation**: `pnpm test:e2e:renderer-stall` (Playwright via
+  `PI_TEST_PLAYWRIGHT` or local installation); `renderer-stall.test.mjs`
+  covers frame-only stalls, delayed answers, backgrounding, waiting and the
+  manual tray action. This does not simulate a physical GPU failure.
+- **Specs linked**: `03-runtime/07-process-model.md`, `03-runtime/09-logging-and-observability.md`.
 
 ## E2E-RUNTIME-renderer-crash-recovery
 

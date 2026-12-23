@@ -10,7 +10,7 @@
 //! #2141 by new-Beginner (`goals/*`), generalized from one autonomous goal to
 //! staged definitions with gates.
 
-mod artifacts;
+pub(crate) mod artifacts;
 mod budget;
 mod completion_report;
 mod engine;
@@ -21,14 +21,25 @@ mod repository;
 mod return_mode;
 mod snapshot;
 
+pub(crate) use engine::control_in;
+pub(crate) use repository::open_run as open_run_conn;
+
 pub use engine::{
     claim_turn, configure_session_mode, control, open_run, prepare_session_mode, recover,
     reset_goal_input, resolve, settle_turn, start, start_goal, store_session_snapshot, update,
     verify_gate_command, PreparedMode,
 };
+pub(crate) use gates::claimed_run_only;
 pub use gates::{complete_stage, gate_result, GateExecution, GateExecutions};
-pub use model::{CompleteStageParams, GateResultParams, ModeRun, SessionParams, StartParams};
-pub use policy::{authorization, tool_policy, tool_policy_conn, Authorization, ToolPolicy};
+pub use model::{
+    CompleteStageParams, ControlAction, ControlParams, GateResultParams, ModeRun, RunState,
+    SessionParams, StartParams,
+};
+pub use policy::{
+    allows_builtin_agent_tools, authorization, ptc_session_snapshot, tool_policy, tool_policy_conn,
+    Authorization, ToolPolicy,
+};
+pub(crate) use return_mode::migrate_ptc_returns;
 pub use return_mode::settle_return;
 
 /// Mode ids are `^[a-z][a-z0-9-]{0,39}$`, shared with `MODE_ID_RE` in
@@ -67,3 +78,6 @@ mod elapsed_tests;
 
 #[cfg(test)]
 mod completion_report_tests;
+
+#[cfg(test)]
+mod goal_tests;
