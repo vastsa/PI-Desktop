@@ -33,7 +33,7 @@ const PATCHED = [
   },
   {
     name: "@earendil-works/pi-coding-agent",
-    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens"],
+    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens", "SUMMARIZATION_HANDOFF_RULES"],
     extra: "+export declare function estimateProjectedContextTokens(",
   },
 ];

@@ -207,7 +207,7 @@ overrides:
 patchedDependencies:
   '@earendil-works/pi-agent-core@1.10.0': 6b0f73a0f81182104828f96515afc8f4ba6050fce6ce56d11f84aa4f7e29d5ec
   '@earendil-works/pi-ai@1.10.0': 4befe2563b2fd6a69887b4a358cc88e1f50b099d7e5706dd6483ff0724e59ad5
-  '@earendil-works/pi-coding-agent@1.10.0': a0c33da9420b0d533c8b6e545058318b16457057ceb64687406982b1274e0810
+  '@earendil-works/pi-coding-agent@1.10.0': cb30593f0edb34105d311d43ba295ea4c5f93e024f1a4e80567423369294c91a
   builder-util-runtime@9.7.0: d00a74bd711fd034af78533a067cb05933dbabc821b20f0e9c15581ee4a80467
 
 importers:
@@ -448,7 +448,7 @@ importers:
         version: 1.10.0
       '@earendil-works/pi-coding-agent':
         specifier: 1.10.0
-        version: 1.10.0(patch_hash=a0c33da9420b0d533c8b6e545058318b16457057ceb64687406982b1274e0810)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.21.1)(zod@4.4.3)
+        version: 1.10.0(patch_hash=cb30593f0edb34105d311d43ba295ea4c5f93e024f1a4e80567423369294c91a)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.21.1)(zod@4.4.3)
       '@pi-desktop/shared':
         specifier: workspace:*
         version: link:../shared
@@ -5243,7 +5243,7 @@ snapshots:
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-coding-agent@1.10.0(patch_hash=a0c33da9420b0d533c8b6e545058318b16457057ceb64687406982b1274e0810)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.21.1)(zod@4.4.3)':
+  '@earendil-works/pi-coding-agent@1.10.0(patch_hash=cb30593f0edb34105d311d43ba295ea4c5f93e024f1a4e80567423369294c91a)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.21.1)(zod@4.4.3)':
     dependencies:
       '@earendil-works/pi-agent-core': 1.10.0(patch_hash=6b0f73a0f81182104828f96515afc8f4ba6050fce6ce56d11f84aa4f7e29d5ec)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.21.1)(zod@4.4.3)
       '@earendil-works/pi-ai': 1.10.0(patch_hash=4befe2563b2fd6a69887b4a358cc88e1f50b099d7e5706dd6483ff0724e59ad5)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.21.1)(zod@4.4.3)

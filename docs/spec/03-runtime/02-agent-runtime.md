@@ -774,7 +774,7 @@ estimator carries (Han, kana, and Hangul run ~1 token per character, not the
 window it tries exactly one reduced input (tool results cut to a short prefix,
 thinking dropped, no message removed). If even that input does not fit, the range
 is split into contiguous chunks that each do: at most 16 requests, each carrying
-the previous chunk's summary through pi's update-the-summary prompt, with the
+the previous chunk's running summary through the update prompt, with the
 range's file list appended on the last one, and the checkpoint reports the summed
 usage of the requests that produced it. A budget therefore decides how many
 requests a summary takes, not whether the model is asked at all (ADR 0302); only
@@ -796,6 +796,49 @@ the thrown `LocalContextLimitError` marker, captured at the throw site for
 the in-loop path because pi-agent-core forwards only the error message text;
 message wording never grants it, so provider text that repeats the guard
 message stays a provider failure.
+
+**Summary size and convergence (issue #3099).** Each checkpoint summary is a
+handoff rewritten from scratch, not the previous summary plus new progress: the
+update prompt treats the previous summary as reference, lets newer messages and
+the user's latest direction win, and drops stale plans, answered questions,
+resolved blockers, and intermediate attempts. Only the previous summary's
+model-written body is passed back; the host strips its trailing file appendix
+and Expert reminder and appends them afresh (the same markers quoted inside the
+body are kept). Checkpoint preparation removes host text once, at the recorded
+`fileAppendixOffset` and `expertReminderOffset` UTF-16 positions. Missing or
+invalid boundaries preserve ambiguous text. One budget covers every request of a logical
+compaction — single, chunked, and delegate — and every intermediate running
+summary: the visible summary is at most `min(legacy output allowance,
+clamp(5% of hardLimit, 2,048, 8,192))` tokens including a file appendix of at
+most `min(1,024, 12.5%)` of that; the prompt targets `min(4,096, 60%)` of the
+remaining body, and an active Expert reminder counts against the cap. The
+summary request asks for at most `low` reasoning and, where reasoning shares the
+output ceiling, reserves room for it above the body — shrinking the body, then
+stepping reasoning down to `minimal` and off, when the model's own output limit
+cannot hold both; a correction for an empty or cut-off reply is sent without
+reasoning. A
+reply that is empty, cut at the output limit, or over the body cap is rejected;
+one logical compaction may ask once more, shorter, and a cancelled request is
+never retried. The file appendix admits whole paths — modified by the compacted
+range, modified earlier, then read — and checkpoint details keep the complete
+lists. Before anything is persisted, the checkpoint is re-estimated with the
+same model, tool declarations, system messages, and reasoning replay as the
+context it replaces: it must be smaller than that context, below the hard limit,
+and only for threshold-triggered compaction below the automatic threshold (overflow recovery
+takes the provider's overflow verdict as the size before). When only the
+optional Codex user-message tail stops it, the tail is shrunk — the newest
+message always kept whole — without regenerating the summary. A plugin
+strategy's new summary follows the previous body under the same cap, the oldest
+previous paragraphs dropped first; only a new summary that alone exceeds the cap
+is rejected, without committing it or its staged state. Because a plugin
+strategy's model context is its own projection, its checkpoint is held to the
+hard limit only. Automatic compaction pauses, without
+sending a request, after three consecutive checkpoints that each followed the
+previous one within three model rounds (the streak is stored in checkpoint
+details, so it survives a restart; the first automatic compaction after a new
+user prompt still runs) and after three consecutive automatic failures on one
+model binding (reset by a manual compaction or another model). A long turn may
+otherwise compact as often as it needs; manual compaction is never paused.
 
 For the native strategies, provider-reported context overflow is the last recovery layer: omit the failed
 assistant from model context, compact once, and retry once. A second overflow
