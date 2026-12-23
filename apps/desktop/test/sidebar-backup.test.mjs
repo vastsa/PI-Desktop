@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { readSidebarBackup, writeSidebarBackup } from "../electron/main/sidebar-preferences.ts";
+import { readSidebarBackup, setSessionArchivedInSidebarBackup, writeSidebarBackup } from "../electron/main/sidebar-preferences.ts";
 import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { registerSidebarPreferencesIpc } = await import("../electron/main/ipc/sidebar-preferences-ipc.ts");
@@ -53,4 +53,29 @@ test("unreadable and corrupt backups remain errors instead of permission to over
   await writeFile(path, "{broken");
   assert.throws(() => readSidebarBackup(root), SyntaxError);
   assert.equal(await readFile(path, "utf8"), "{broken");
+});
+
+test("plugin archive changes are durable before renderer notification and preserve other sidebar metadata", async t => {
+  const root = await mkdtemp(join(tmpdir(), "sidebar-archive-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const original = {
+    openProjectPaths: ["/synthetic/alpha"],
+    projectSort: "manual",
+    projectMeta: { "/synthetic/alpha": { name: "Alpha", pinned: true } },
+    sessionView: { sort: "updated", archived: false },
+    sessionMeta: { s1: { title: "Keep this", pinned: true, archived: false } },
+  };
+  writeSidebarBackup(root, original);
+
+  assert.equal(setSessionArchivedInSidebarBackup(root, "s1", true), true);
+  const archived = readSidebarBackup(root);
+  assert.equal(archived.sessionMeta.s1.archived, true);
+  assert.equal(archived.sessionMeta.s1.title, "Keep this");
+  assert.equal(archived.sessionMeta.s1.pinned, true);
+  assert.deepEqual(archived.projectMeta, original.projectMeta);
+  assert.deepEqual(archived.openProjectPaths, original.openProjectPaths);
+  assert.equal(setSessionArchivedInSidebarBackup(root, "s1", true), false, "repeated writes are idempotent");
+
+  assert.equal(setSessionArchivedInSidebarBackup(root, "s1", false), true);
+  assert.equal(readSidebarBackup(root).sessionMeta.s1.archived, false);
 });

@@ -842,8 +842,32 @@ export function useAppShellRuntime() {
     });
     const offRemoteInteractions = subscribeRemoteInteractions();
     const offLanCatalog = subscribeLanCatalogSync();
+    const pendingPluginArchiveChanges = new Map<string, boolean>();
+    const flushPluginArchiveChanges = () => {
+      const state = useAppStore.getState();
+      if (!state.ready || !pendingPluginArchiveChanges.size) return;
+      const changes = [...pendingPluginArchiveChanges];
+      pendingPluginArchiveChanges.clear();
+      for (const [sessionId, archived] of changes) {
+        if (archived) state.archiveSession(sessionId);
+        else state.restoreSession(sessionId);
+      }
+    };
+    const offStoreReady = useAppStore.subscribe(flushPluginArchiveChanges);
     const offSessionsChanged = api.onSessionsChanged((event) => {
       const store = useAppStore.getState();
+      if (
+        event.reason === "plugin.session.setArchived" &&
+        event.sessionId &&
+        typeof event.archived === "boolean"
+      ) {
+        if (store.ready) {
+          if (event.archived) store.archiveSession(event.sessionId);
+          else store.restoreSession(event.sessionId);
+        } else {
+          pendingPluginArchiveChanges.set(event.sessionId, event.archived);
+        }
+      }
       const revealImportedProjects =
         event.reason === "plugin.session.import" ||
         event.reason === "plugin.session.importBatch";
@@ -1025,6 +1049,7 @@ export function useAppShellRuntime() {
       offComposerSuggestion();
       unmountSuggestionControls();
       offSessionsChanged();
+      offStoreReady();
       offRemoteInteractions();
       offLanCatalog();
       offNotificationActivated();

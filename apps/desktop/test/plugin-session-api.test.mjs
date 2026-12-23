@@ -291,6 +291,7 @@ test("plugin session read, update, and delete permissions are independent", asyn
               for (const [name, call] of [
                 ["read", () => pi.session.list()],
                 ["update", () => pi.session.rename({ sessionId: "s1", title: "Renamed" })],
+                ["archive", () => pi.session.setArchived({ sessionId: "s1", archived: true })],
                 ["delete", () => pi.session.delete({ sessionId: "s1" })]
               ]) {
                 try { await call(); }
@@ -308,8 +309,50 @@ test("plugin session read, update, and delete permissions are independent", asyn
   assert.deepEqual(runtime.drainToasts(), [
     "read:PERMISSION_DENIED",
     "update:PERMISSION_DENIED",
+    "archive:PERMISSION_DENIED",
     "delete:PERMISSION_DENIED",
   ]);
+});
+
+test("session.setArchived requires session.update.all and forwards an explicit boolean", async (t) => {
+  const calls = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: forkPluginProcess,
+    session: {
+      setArchived: async (pluginId, input) => {
+        calls.push([pluginId, input]);
+        return { ...input, updated: true };
+      },
+    },
+  });
+  t.after(async () => {
+    for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
+  });
+  const dir = writePlugin({
+    id: "demo.session-archive",
+    permissions: ["session.update.all"],
+    main: `
+      module.exports = {
+        async onLoad() {
+          await pi.commands.register({
+            id: "archive",
+            title: "Archive",
+            run: async () => {
+              const result = await pi.session.setArchived({ sessionId: "s1", archived: true });
+              await pi.ui.showToast("archived:" + result.archived);
+              try { await pi.session.setArchived({ sessionId: "s1", archived: "true" }); }
+              catch (error) { await pi.ui.showToast("invalid:" + error.code); }
+            }
+          });
+        }
+      };
+    `,
+  });
+  await runtime.loadFromPath(dir, ["session.update.all"]);
+  await runCommand(runtime, "archive");
+  assert.deepEqual(calls, [["demo.session-archive", { sessionId: "s1", archived: true }]]);
+  assert.deepEqual(runtime.drainToasts(), ["archived:true", "invalid:INVALID_PARAMS"]);
 });
 
 test("plugin auto-title APIs require the narrow permission and forward only bounded inputs", async (t) => {

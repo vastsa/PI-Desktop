@@ -1149,6 +1149,7 @@ History management is a separate ownership boundary. Declare
 | Import history | `session.import`, `session.importBatch` | `session.import` |
 | Read imported history | `session.list`, `get`, `listMessages` | `session.read.own` |
 | Rename imported session | `session.rename` | `session.update.own` |
+| Archive or restore a session in the sidebar | `session.setArchived({ sessionId, archived })` | `session.update.all` |
 | Trash or purge imported session | `session.delete` | `session.delete.own` |
 | Create/reuse an explicit project binding | `project.create`; import with `projectId` | `project.create` |
 | Generate a default title | `session.getAutoTitleContext`, `setAutoTitle` | `session.autoTitle` |
@@ -1159,6 +1160,10 @@ timestamps, monotonic message times, and the host-generated ids returned by
 import. Imported provider/model/path strings are historical metadata, not live
 bindings. Supply an existing `projectId` to bind a project; creating it does not
 activate the workspace. Host-owned `sessionsChanged` refreshes the UI.
+
+`session.setArchived` changes only the session's sidebar archive flag. Main
+commits that preference before reporting success, so it works without an open
+renderer; it does not change transcript contents or project archive state.
 
 Reads and mutations address only this plugin's imported sessions. Batch `skip`
 continues per item; `fail` is atomic. `trash` preserves transcript/origin and

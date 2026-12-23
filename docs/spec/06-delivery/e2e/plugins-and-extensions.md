@@ -4561,3 +4561,28 @@ bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
   `scripts/e2e-session-experts-composer-ux.mjs` (`test:e2e:session-experts:composer-ux`, 31 checks),
   `scripts/e2e-session-experts-mcp.mjs` (`test:e2e:session-experts:mcp`, 18 checks covering real stdio bare/relative commands, real loopback Streamable HTTP, remote HTTPS `netGrant` egress denial and cross-origin `302` redirect rejection, Host Core `ask`/`auto`/`plan` permissions, PTC QuickJS projection, subagent role isolation, and child PID cleanup).
 - **Status**: Automated & Passed (all 9 scripts present and passing).
+
+## E2E-269: A plugin archives and restores a session durably
+
+- **Preconditions**: A development plugin granted `session.update.all`, a
+  session containing a transcript, and a sidebar backup with unrelated session
+  and project metadata.
+- **Steps**:
+  1. Call `pi.session.setArchived({ sessionId, archived: true })` and verify the
+     session moves to the archived list without changing its transcript.
+  2. Close the app immediately after the call returns, then restart and verify
+     the session remains archived and unrelated pins, ordering, and project
+     metadata remain intact.
+  3. Restore the session and restart once more.
+  4. Repeat the archive call with the already-current value and inspect the
+     result and renderer refresh count.
+  5. Repeat with a plugin lacking `session.update.all`.
+- **Expected**: Main atomically commits the sidebar backup before reporting
+  success; a missing session fails without changing the backup, and a same-value
+  request reports `updated: false` without a renderer notification. The
+  transcript and project archive state are unchanged, restoration also survives
+  restart, and a plugin without permission receives `PERMISSION_DENIED`.
+- **Coverage**: `apps/desktop/test/sidebar-backup.test.mjs` covers durable,
+  idempotent flag updates and metadata preservation; the plugin API test covers
+  permission and input validation. The full restart scenario remains an
+  interactive Electron validation.

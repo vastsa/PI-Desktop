@@ -545,6 +545,7 @@ export type PluginHostServices = {
     import: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
     importBatch: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
     rename: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
+    setArchived: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
     delete: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
     appendMessage: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
     replaceMessages: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
@@ -710,6 +711,7 @@ const HOST_API_ALLOWLIST = new Set([
   "session.import",
   "session.importBatch",
   "session.rename",
+  "session.setArchived",
   "session.delete",
   "session.appendMessage",
   "session.replaceMessages",
@@ -3532,6 +3534,23 @@ export class PluginRuntime {
           throw apiError("UNSUPPORTED", "host api not available: session.rename");
         }
         return this.services.session.rename(loaded.manifest.id, { ...input, scope });
+      }
+      case "session.setArchived": {
+        this.assertPermission(loaded, "session.update.all");
+        const input = normalizePluginSessionInput(args[0] ?? {}, "other");
+        const sessionId = typeof input.sessionId === "string" ? input.sessionId.trim() : "";
+        if (!sessionId || sessionId.length > 128 || typeof input.archived !== "boolean") {
+          throw apiError("INVALID_PARAMS", "sessionId and a boolean archived value are required");
+        }
+        if (!this.services.session?.setArchived) {
+          throw apiError("UNSUPPORTED", "host api not available: session.setArchived");
+        }
+        const result = await this.services.session.setArchived(
+          loaded.manifest.id,
+          { sessionId, archived: input.archived },
+        );
+        this.services.audit?.({ pluginId, api, ok: true, sessionId, archived: input.archived, ts: Date.now() });
+        return result;
       }
       case "session.delete": {
         const scope = this.assertSessionScope(loaded, "delete", api);
