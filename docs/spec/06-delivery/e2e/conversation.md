@@ -4538,8 +4538,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      fills by `usedRatio` (nearly empty at low occupancy), the percentage
      shows ≈ used %, the popover heading shows used tokens + percentage,
      and the tooltip/aria-label use used-capacity vocabulary.
-  4. Confirm warning/critical ring colors still follow remaining capacity:
-     at remaining > 25 % the ring stays neutral even when used % is high.
+  4. Confirm ring severity colors still follow actual remaining capacity:
+     `> 30 %` stays neutral (`comfortable`), `16 %–30 %` yellow (`caution`),
+     `11 %–15 %` orange (`warning`), and `≤ 10 %` red (`critical`) in both
+     display modes.
   5. Switch back to Remaining and confirm the original display returns.
 - **Expected**: The display mode flips the ring arc, percentage, token
   count, heading, tooltip, and aria-label consistently. Color thresholds
@@ -4549,8 +4551,39 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   ADR 0223, `08-meta/decisions-log.md` (D398)
 - **Acceptance**: C (conversation & stream), Quality (preference)
 - **Milestone**: M5
-- **Status**: Unit-covered (`context-usage.test.mjs`,
-  `settings-general.test.mjs`); full scenario Draft
+- **Status**: Unit- and component-covered (`context-usage.test.mjs`,
+  `context-usage-inspector-ring.test.mjs`, `settings-general.test.mjs`)
+
+## E2E-CHAT-context-strategy-budget: Built-in compaction strategies and separated budgets
+
+- **Preconditions**: Production sidecar bundle (`packages/agent-runtime/dist-bundle/sidecar.js`)
+  talks to an isolated localhost Responses gateway with controlled usage and
+  model limits (`272K / 105K` and `64K / 32K`).
+- **Steps**:
+  1. Run a `272K / 105K` session under `pi-desktop` across `204,000`, `230,600`,
+     and `231,500` tokens.
+  2. Run a `272K / 105K` session under `codex` across `235,100` and `245,000`
+     tokens and verify `codex-users-v1` checkpoint creation.
+  3. Restore the Codex checkpoint in a fresh sidecar configured with
+     `pi-desktop` and continue the session.
+  4. Return a single tool output on a `64K` window that directly crosses
+     `hardLimit` and verify compaction runs before the next provider request.
+  5. Send a large prompt near the `64K` threshold and inspect wire
+     `max_output_tokens`.
+  6. Delegate from a `272K` parent to a pinned `64K` worker and verify its
+     successful completion and the finding queued for the parent Task call.
+- **Expected**: `pi-desktop` does not compact at `204,000` or `230,600` and
+  compacts at `231,500`; `codex` does not compact at `235,100` and compacts at
+  `245,000`; cross-strategy checkpoint restore preserves history without data
+  loss; oversized tool results compact before dispatch; wire output tokens clamp
+  dynamically below `maxTokens`.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`,
+  `04-ux/08-component-spec.md`, `docs/adr/global-context-strategies.md`
+- **Acceptance**: C (chat/stream), F (persistence), Quality
+- **Milestone**: M5
+- **Status**: Automated in CI by `pnpm test:e2e:context-strategy-budget`
+  (`scripts/e2e-context-strategy-budget.mjs`), `context-strategy-budget.test.ts`,
+  and `context-usage-inspector-ring.test.mjs`.
 
 ## E2E-AGENT-alt-enter-steers-active-turn: Enter follows up and Alt+Enter steers the active turn
 
@@ -5101,8 +5134,8 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
 - **Preconditions:** A production sidecar, an isolated in-memory Host fixture
   that persists checkpoints and restores sessions, and a loopback Chat
   Completions gateway. The model mirrors issue #3099: 265,000-token window,
-  128,000 max output, reasoning on (hardLimit 198,750, automatic threshold
-  178,875, summary cap 8,192). No real provider or credentials.
+  128,000 max output, reasoning on (hardLimit 251,750, automatic threshold
+  225,250, summary cap 8,192). No real provider or credentials.
 - **Steps and expected results** (one isolated sidecar per scenario):
   0. *Replay with mock data* (`scripts/e2e/compaction-session-fixture.mjs`):
      five generations, each four tool rounds of Write/Read batches plus a

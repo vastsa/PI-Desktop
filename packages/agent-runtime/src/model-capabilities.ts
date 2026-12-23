@@ -181,6 +181,10 @@ export function modelConfigWithBinding(
     limit: {
       ...(model.limit ?? {}),
       context: contextWindow,
+      ...(model.limit?.input !== undefined &&
+      model.limit.input === model.limit.context
+        ? { input: contextWindow }
+        : {}),
     },
     maxTokens: binding.maxTokens,
     reasoning: model.source === "pi"
