@@ -76,10 +76,13 @@ export function createGoalResumptions(options: {
       throw failure("MODE_RUN_CLOSED", `the goal run is ${run.state}`);
     }
     await options.startContinuation(sessionId);
-    // Only a successful dispatch clears the deadline. Until then the goal
-    // stays due, so a crash or a busy session cannot silently lose it; another
-    // tick may dispatch again and the run claim rejects a duplicate.
-    await host.call("goals.setNextDue", { sessionId, nextDueAt: null });
+    // The turn has started. A failed clear must never pause or reschedule it.
+    // If the deadline remains due, the run claim guards against a duplicate.
+    try {
+      await host.call("goals.setNextDue", { sessionId, nextDueAt: null });
+    } catch (error) {
+      options.report(error);
+    }
   }
 
   return {

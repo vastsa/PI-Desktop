@@ -2087,7 +2087,11 @@ A docked view may also be given one subject to show. The `location` a work-panel
 tab already carries is delivered to any contributed view — not only
 `pi.browser`, whose address bar keeps its own navigation channel: on creation it
 travels as the view entry URL's `piViewOpen` query parameter, and once the
-document has finished loading it arrives as the `view:open` event. A location
+document has finished loading it arrives as the `view:open` event. If the page
+has not installed its first `view:open` subscription yet, preload retains the
+latest request for both ordinary and standby pages. It delivers that request
+in a microtask after subscription, allowing the plugin to consume its older
+initial URL first; unsubscribing before delivery cancels that callback. A location
 that reaches the host before the first load restarts the load instead, and a
 view that is already loaded is never navigated, so unsaved work inside a plugin
 is not discarded. Explicit opens carry an optional request identity: distinct

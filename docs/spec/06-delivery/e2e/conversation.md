@@ -4186,8 +4186,12 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   choose File Manager, built-in browser, and default browser; repeat for the
   scratch HTML file. 9) Use Copy full path and Copy relative path, then do the
   same on a reference that resolves in the session scratch store. 10) Choose
-  Show in folder on a project file and on a scratch file.
+  Show in folder on a project file and on a scratch file. 11) In a narrow reply,
+  put a long inline-code path after a short list prefix, first as a Markdown
+  link label and then as a standalone reference.
 - **Expected**:
+  - The linked path starts beside the prefix and wraps with the prose. Only the
+    Markdown link is actionable; the standalone reference still offers preview.
   - Right-clicking a file reference offers Copy full path and Copy relative
     path on each transcript surface that names it, plus Show in folder in a
     local session. An unpositioned HTML reference also has a second-level

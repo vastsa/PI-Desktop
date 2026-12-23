@@ -1673,7 +1673,9 @@ Project drag/drop follows these patterns:
   at their starting line. Ambiguous shorthand paths do not resolve. Unavailable
   browser views report an error without auto-enabling.
   Source coordinates come from the actual link destination, independent of its
-  displayed label. Positioned files activate source mode and reveal the requested
+  displayed label. Inline code in a Markdown link label wraps with the surrounding
+  prose and never creates a second preview action. Standalone code references
+  keep their preview action. Positioned files activate source mode and reveal the requested
   line/column in File Manager without changing ordinary Markdown preview preferences.
   Repeated clicks reveal the position again and retain unsaved document drafts.
   Plugin read refusals remain visible and do not trigger a host read workaround.
